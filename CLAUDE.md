@@ -1,18 +1,31 @@
-# DAEMON MASTER TTRPG
+# DAEMON//MASTER
 
-A tabletop role-playing game project.
+AI-driven Game Master for solo Cyberpunk Red players.
 
 ## Quick Start
 
 ```bash
-# (Commands to be added as project develops)
+# Development
+npm install
+npm run dev          # Vite + Node hot reload (localhost:3000)
+
+# Docker deployment
+cp .env.example .env  # Configure API keys
+docker-compose up -d --build
+
+# Testing
+npm test
+npm run typecheck    # TypeScript validation
 ```
 
 ## Structure
 
-- `docs/` - Game rules, mechanics, and documentation
-- `assets/` - Character sheets, maps, and game materials
-- `src/` - Digital tools and utilities (if applicable)
+- `src/main/` - Node.js backend (Express, SQLite, LLM clients, RAG)
+- `src/renderer/` - React frontend (Vite, Tailwind, shadcn/ui, Zustand)
+- `src/shared/` - Shared types and constants
+- `data/` - SQLite database (Docker volume, gitignored)
+- `pdfs/` - Uploaded rulebooks (Docker volume, gitignored)
+- `vector-db/` - Embeddings storage (Docker volume, gitignored)
 
 ## Workflow
 
@@ -110,9 +123,26 @@ At conversation start, BEFORE any work:
 
 ## Conventions
 
-- Focus on tabletop gaming mechanics and storytelling
-- Maintain clear documentation for game rules
-- Organize content by game system component (character creation, combat, magic, etc.)
+### Tech Stack
+- **Frontend**: React 18+, TypeScript, Vite, Tailwind CSS, shadcn/ui
+- **Backend**: Node.js 18+, Express, TypeScript
+- **Database**: SQLite (better-sqlite3)
+- **LLM**: Anthropic SDK (Claude), OpenAI SDK (OpenRouter compatible)
+- **Vector DB**: Chroma or Qdrant
+- **Deployment**: Docker + Docker Compose (Unraid optimized)
+
+### Code Style
+- TypeScript strict mode enabled
+- ESLint + Prettier for formatting
+- Component-based architecture
+- Zustand for state management (not Redux)
+- API routes follow REST conventions
+
+### Game System
+- Cyberpunk Red ruleset (R. Talsorian Games)
+- RAG-enhanced rule lookup from PDF rulebooks
+- Solo play mechanics with AI-driven oracle system
+- Privacy-first: all data stored locally
 
 ## Working Style
 

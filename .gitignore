@@ -14,11 +14,16 @@ node_modules/
 __pycache__/
 venv/
 .venv/
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
 
 # Build artifacts
 dist/
 build/
 *.pyc
+.next/
+out/
 
 # IDE
 .vscode/
@@ -44,3 +49,18 @@ coverage/
 
 # Claude Code / HumanLayer workflow artifacts
 .omc/
+
+# Docker
+docker-compose.override.yml
+.dockerignore
+
+# Application data (Docker volumes)
+data/
+pdfs/
+vector-db/
+chroma-data/
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
