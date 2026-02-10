@@ -1,0 +1,26 @@
+export interface Campaign {
+  id: string;
+  name: string;
+  created_at: string;
+  last_played: string | null;
+  session_count: number;
+  character_name: string | null;
+  tone: CampaignTone;
+  corpo_heat_decay: number;
+  reputation_base: number;
+}
+
+export type CampaignTone = 'gritty' | 'heroic' | 'neon-noir' | 'survival';
+
+export interface CampaignMetadata {
+  id: string;
+  name: string;
+  session_count: number;
+  last_played: string | null;
+}
+
+export interface CreateCampaignInput {
+  name: string;
+  tone: CampaignTone;
+  character_name?: string;
+}
