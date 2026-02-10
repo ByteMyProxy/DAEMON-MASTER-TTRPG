@@ -1,0 +1,16 @@
+node_modules/
+.git/
+data/
+pdfs/
+temp-uploads/
+vector-db/
+test-data*/
+*.sqlite
+.env
+.env.*
+.omc/
+.claude/
+*.md
+*.test.ts
+vitest.config.*
+tsconfig.json

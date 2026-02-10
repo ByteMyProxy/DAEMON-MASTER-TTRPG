@@ -1,17 +1,28 @@
 import { ChromaClient, Collection } from 'chromadb';
-import path from 'path';
 import { ValidationError } from '../../../shared/errors.js';
 
-// I-3: ChromaDB collection name constraints
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
+
+export interface ChromaQueryResult {
+  ids: string[][];
+  documents: (string | null)[][];
+  metadatas: (Record<string, string> | null)[][];
+  distances: number[][];
+}
 
 export class ChromaDBService {
   private client: ChromaClient;
   private collections: Map<string, Collection> = new Map();
 
-  constructor(persistPath: string = './vector-db') {
+  constructor(serverUrl: string = 'http://localhost:8000') {
+    try {
+      new URL(serverUrl);
+    } catch {
+      throw new ValidationError('ChromaDB server URL must be a valid URL');
+    }
+
     this.client = new ChromaClient({
-      path: path.resolve(persistPath)
+      path: serverUrl
     });
   }
 
@@ -57,17 +68,45 @@ export class ChromaDBService {
   async query(
     collectionName: string,
     queryText: string,
-    nResults: number = 5
-  ): Promise<unknown> {
-    const clampedResults = Math.min(Math.max(1, nResults), 100);
+    nResults: number = 5,
+    where?: Record<string, string>
+  ): Promise<ChromaQueryResult> {
+    const clampedResults = Math.min(Math.max(1, nResults), 20);
     const collection = await this.getOrCreateCollection(collectionName);
-    return await collection.query({
+    const result = await collection.query({
       queryTexts: [queryText],
-      nResults: clampedResults
+      nResults: clampedResults,
+      ...(where ? { where } : {})
     });
+    return result as unknown as ChromaQueryResult;
+  }
+
+  async deleteDocuments(
+    collectionName: string,
+    ids: string[]
+  ): Promise<void> {
+    const collection = await this.getOrCreateCollection(collectionName);
+    await collection.delete({ ids });
+  }
+
+  async countDocuments(collectionName: string): Promise<number> {
+    const collection = await this.getOrCreateCollection(collectionName);
+    return await collection.count();
+  }
+
+  async isHealthy(): Promise<boolean> {
+    try {
+      await this.client.heartbeat();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async reset(): Promise<void> {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('reset() is not allowed in production');
+    }
     await this.client.reset();
     this.collections.clear();
   }

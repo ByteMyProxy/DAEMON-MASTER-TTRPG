@@ -42,7 +42,37 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(1);
+    expect(version.version).toBe(2);
+    db.close();
+  });
+
+  it('creates v2 RAG tables', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const tables = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    ).all() as { name: string }[];
+
+    const tableNames = tables.map(t => t.name);
+    expect(tableNames).toContain('pdf_documents');
+    expect(tableNames).toContain('text_chunks');
+
+    db.close();
+  });
+
+  it('creates v2 indexes', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const indexes = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
+    ).all() as { name: string }[];
+
+    const indexNames = indexes.map(i => i.name);
+    expect(indexNames).toContain('idx_pdf_documents_campaign');
+    expect(indexNames).toContain('idx_pdf_documents_hash');
+    expect(indexNames).toContain('idx_text_chunks_document');
+    expect(indexNames).toContain('idx_text_chunks_unique');
+
     db.close();
   });
 
@@ -142,6 +172,79 @@ describe('DatabaseService - security', () => {
     expect(session).toBeUndefined();
     db.close();
   });
+
+  it('cascades deletes from campaigns to pdf_documents', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    db.getDatabase().prepare('DELETE FROM campaigns WHERE id = ?').run('camp-1');
+
+    const doc = db.getDatabase().prepare(
+      'SELECT * FROM pdf_documents WHERE id = ?'
+    ).get('doc-1');
+
+    expect(doc).toBeUndefined();
+    db.close();
+  });
+
+  it('cascades deletes from pdf_documents to text_chunks', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('chunk-1', 'doc-1', 0, 'test content', 1, 1);
+
+    db.getDatabase().prepare('DELETE FROM pdf_documents WHERE id = ?').run('doc-1');
+
+    const chunk = db.getDatabase().prepare(
+      'SELECT * FROM text_chunks WHERE id = ?'
+    ).get('chunk-1');
+
+    expect(chunk).toBeUndefined();
+    db.close();
+  });
+
+  it('enforces unique compound index on text_chunks', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('chunk-1', 'doc-1', 0, 'content a', 1, 1);
+
+    expect(() => {
+      db.getDatabase().prepare(
+        'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run('chunk-2', 'doc-1', 0, 'content b', 1, 1);
+    }).toThrow();
+
+    db.close();
+  });
 });
 
 describe('DatabaseService - migrations', () => {
@@ -156,7 +259,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(1);
+    expect(version.version).toBe(2);
     db2.close();
   });
 });
