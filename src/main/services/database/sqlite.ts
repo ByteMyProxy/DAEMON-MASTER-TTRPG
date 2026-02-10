@@ -33,6 +33,10 @@ export class DatabaseService {
     if (currentVersion < 1) {
       this.migrateToV1();
     }
+
+    if (currentVersion < 2) {
+      this.migrateToV2();
+    }
   }
 
   private migrateToV1(): void {
@@ -72,6 +76,41 @@ export class DatabaseService {
       CREATE INDEX idx_snapshots_campaign ON snapshots(campaign_id);
 
       INSERT INTO schema_version (version) VALUES (1);
+    `);
+  }
+
+  private migrateToV2(): void {
+    this.db.exec(`
+      CREATE TABLE pdf_documents (
+        id TEXT PRIMARY KEY,
+        campaign_id TEXT NOT NULL,
+        filename TEXT NOT NULL,
+        file_hash TEXT NOT NULL,
+        page_count INTEGER NOT NULL DEFAULT 0,
+        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        uploaded_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'uploaded',
+        error_message TEXT,
+        FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE text_chunks (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        page_start INTEGER NOT NULL,
+        page_end INTEGER NOT NULL,
+        token_count INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (document_id) REFERENCES pdf_documents(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX idx_pdf_documents_campaign ON pdf_documents(campaign_id);
+      CREATE INDEX idx_pdf_documents_hash ON pdf_documents(file_hash);
+      CREATE INDEX idx_text_chunks_document ON text_chunks(document_id);
+      CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
+
+      INSERT INTO schema_version (version) VALUES (2);
     `);
   }
 

@@ -51,11 +51,11 @@ coverage/
 
 # Docker
 docker-compose.override.yml
-.dockerignore
 
 # Application data (Docker volumes)
 data/
 pdfs/
+temp-uploads/
 vector-db/
 chroma-data/
 
