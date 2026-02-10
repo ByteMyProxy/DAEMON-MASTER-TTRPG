@@ -14,7 +14,6 @@ node_modules/
 __pycache__/
 venv/
 .venv/
-package-lock.json
 yarn.lock
 pnpm-lock.yaml
 
@@ -64,3 +63,6 @@ chroma-data/
 *.db
 *.sqlite
 *.sqlite3
+
+# Snyk Security Extension - AI Rules (auto-generated)
+.github/instructions/snyk_rules.instructions.md

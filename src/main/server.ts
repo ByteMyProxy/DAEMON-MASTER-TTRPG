@@ -1,0 +1,174 @@
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
+import dotenv from 'dotenv';
+import { DatabaseService } from './services/database/sqlite.js';
+import { CampaignManager } from './services/campaign/CampaignManager.js';
+import { SessionManager } from './services/campaign/SessionManager.js';
+import { ValidationError, NotFoundError, AppError } from '../shared/errors.js';
+import campaignRoutes from './routes/campaigns.js';
+import sessionRoutes from './routes/sessions.js';
+
+dotenv.config();
+
+// I-4: Typed service request interface (replaces `any` on req)
+export interface ServiceRequest extends Request {
+  services: {
+    db: DatabaseService;
+    campaignManager: CampaignManager;
+    sessionManager: SessionManager;
+  };
+}
+
+// H-1: UUID format validation for route parameters
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export function isValidUUID(value: string): boolean {
+  return UUID_REGEX.test(value);
+}
+
+const app = express();
+const PORT = parseInt(process.env.PORT || '3000', 10);
+
+// TIER 1 Fix #6: CORS Validation - Explicit origin whitelist
+const corsOptions: cors.CorsOptions = {
+  origin: process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000'],
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+};
+app.use(cors(corsOptions));
+
+// M-3: Tighter body size limit (no endpoint needs more than 64kb)
+app.use(express.json({ limit: '64kb' }));
+
+// Security headers (TIER 1 Fix #2 + L-1, L-2, L-3 hardening)
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('Content-Security-Policy',
+    "default-src 'self'; " +
+    "script-src 'self'; " +
+    "style-src 'self' 'unsafe-inline'; " +  // L-3: Required by Tailwind CSS
+    "img-src 'self' data:; " +
+    "font-src 'self'; " +
+    "connect-src 'self'; " +
+    "object-src 'none'; " +
+    "base-uri 'self'"
+  );
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  // L-2: Disable deprecated XSS auditor (CSP provides protection)
+  res.setHeader('X-XSS-Protection', '0');
+  // L-1: HSTS for reverse proxy deployments
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
+
+// TIER 1 Fix #1: Rate Limiting (general)
+const generalRateLimit = rateLimit({
+  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
+  max: parseInt(process.env.RATE_LIMIT_MAX || '200', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please slow down' }
+});
+
+// M-4: Stricter write rate limit for mutation endpoints
+const writeRateLimit = rateLimit({
+  windowMs: 60000,
+  max: parseInt(process.env.RATE_LIMIT_WRITE_MAX || '30', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many write requests, please slow down' }
+});
+
+app.use('/api', generalRateLimit);
+
+// L-4: Request logging with sanitized paths (strip control characters)
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  const sanitizedPath = req.path.replace(/[\x00-\x1f\x7f]/g, '');
+  console.log(`${req.method} ${sanitizedPath}`);
+  next();
+});
+
+// Initialize services
+const db = new DatabaseService();
+const campaignManager = new CampaignManager(db);
+const sessionManager = new SessionManager(db, campaignManager);
+
+// Attach services to request (I-4: properly typed middleware)
+app.use((req: Request, _res: Response, next: NextFunction) => {
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager };
+  next();
+});
+
+// Apply write rate limit to mutation routes
+app.post('/api/campaigns', writeRateLimit);
+app.delete('/api/campaigns/:id', writeRateLimit);
+app.post('/api/campaigns/:id/activate', writeRateLimit);
+app.post('/api/sessions/*', writeRateLimit);
+
+// Routes
+app.use('/api/campaigns', campaignRoutes);
+app.use('/api/sessions', sessionRoutes);
+
+// Health check
+app.get('/health', (_req: Request, res: Response) => {
+  res.json({ status: 'ok' });
+});
+
+// TIER 1 Fix #3: Error Sanitization - Hybrid whitelist approach
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  // L-5: Only log stack traces in non-production environments
+  if (process.env.NODE_ENV === 'production') {
+    console.error('[Internal Error]:', err.message);
+  } else {
+    console.error('[Internal Error]:', err.stack);
+  }
+
+  // Class-based whitelist
+  if (err instanceof ValidationError) {
+    return res.status(400).json({ error: err.message });
+  }
+  if (err instanceof NotFoundError) {
+    return res.status(404).json({ error: err.message });
+  }
+  if (err instanceof AppError) {
+    return res.status(err.statusCode).json({ error: err.message });
+  }
+
+  // Message whitelist for known safe messages
+  const SAFE_MESSAGES = new Set([
+    'Campaign not found',
+    'Invalid campaign name',
+    'Session not found',
+    'Snapshot not found',
+    'Active campaign required',
+    'Missing required fields',
+    'Invalid tone',
+    'Invalid tone value',
+    'campaign_id required'
+  ]);
+
+  if (SAFE_MESSAGES.has(err.message)) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  // Sanitize everything else
+  res.status(500).json({ error: 'Internal server error' });
+});
+
+// I-1: No CSRF middleware needed - JSON content type + CORS preflight provides protection.
+//      If cookie-based auth is added later, implement CSRF tokens.
+// I-2: No authentication layer - by design for local single-player deployment.
+//      MUST NOT be exposed to untrusted networks without adding auth.
+// NEW-5: Rate limiters use in-memory store - correct for single-process deployment.
+//        Switch to external store (Redis) if multi-process scaling is needed.
+
+// Only start listening if this file is run directly (not imported for testing)
+if (process.env.NODE_ENV !== 'test') {
+  app.listen(PORT, () => {
+    console.log(`DAEMON//MASTER server running on http://localhost:${PORT}`);
+  });
+}
+
+export { app, db, campaignManager, sessionManager };
+export default app;

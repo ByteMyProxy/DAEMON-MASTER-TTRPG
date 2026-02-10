@@ -1,0 +1,162 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { DatabaseService } from './sqlite.js';
+import fs from 'fs';
+import path from 'path';
+
+const TEST_DB_DIR = './test-data-db';
+const TEST_DB = path.join(TEST_DB_DIR, 'test.sqlite');
+
+beforeEach(() => {
+  if (fs.existsSync(TEST_DB_DIR)) {
+    fs.rmSync(TEST_DB_DIR, { recursive: true });
+  }
+});
+
+afterEach(() => {
+  if (fs.existsSync(TEST_DB_DIR)) {
+    fs.rmSync(TEST_DB_DIR, { recursive: true });
+  }
+});
+
+describe('DatabaseService - schema', () => {
+  it('creates all tables on first run', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const tables = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    ).all() as { name: string }[];
+
+    const tableNames = tables.map(t => t.name);
+    expect(tableNames).toContain('campaigns');
+    expect(tableNames).toContain('sessions');
+    expect(tableNames).toContain('snapshots');
+    expect(tableNames).toContain('schema_version');
+
+    db.close();
+  });
+
+  it('tracks schema version', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const version = db.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+
+    expect(version.version).toBe(1);
+    db.close();
+  });
+
+  it('enables WAL journal mode', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const result = db.getDatabase().prepare(
+      'PRAGMA journal_mode'
+    ).get() as { journal_mode: string };
+
+    expect(result.journal_mode).toBe('wal');
+    db.close();
+  });
+
+  it('enables foreign keys', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const result = db.getDatabase().prepare(
+      'PRAGMA foreign_keys'
+    ).get() as { foreign_keys: number };
+
+    expect(result.foreign_keys).toBe(1);
+    db.close();
+  });
+
+  it('creates indexes', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const indexes = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
+    ).all() as { name: string }[];
+
+    const indexNames = indexes.map(i => i.name);
+    expect(indexNames).toContain('idx_campaigns_last_played');
+    expect(indexNames).toContain('idx_sessions_campaign');
+    expect(indexNames).toContain('idx_snapshots_campaign');
+
+    db.close();
+  });
+});
+
+describe('DatabaseService - security', () => {
+  it('prevents SQL injection in campaign names', () => {
+    const db = new DatabaseService(TEST_DB);
+    const malicious = "'; DROP TABLE campaigns; --";
+
+    const stmt = db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    expect(() => {
+      stmt.run('test-id', malicious, new Date().toISOString(), 'gritty', 0.1, 0);
+    }).not.toThrow();
+
+    // Verify table still exists and data is stored correctly
+    const result = db.getDatabase().prepare(
+      'SELECT name FROM campaigns WHERE id = ?'
+    ).get('test-id') as { name: string };
+
+    expect(result.name).toBe(malicious);
+    db.close();
+  });
+
+  it('enforces foreign key constraints', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    expect(() => {
+      db.getDatabase().prepare(
+        'INSERT INTO sessions (id, campaign_id, started_at) VALUES (?, ?, ?)'
+      ).run('session-1', 'nonexistent-campaign', new Date().toISOString());
+    }).toThrow();
+
+    db.close();
+  });
+
+  it('cascades deletes from campaigns to sessions', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    // Create campaign
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    // Create session linked to campaign
+    db.getDatabase().prepare(
+      'INSERT INTO sessions (id, campaign_id, started_at) VALUES (?, ?, ?)'
+    ).run('sess-1', 'camp-1', now);
+
+    // Delete campaign
+    db.getDatabase().prepare('DELETE FROM campaigns WHERE id = ?').run('camp-1');
+
+    // Verify session was cascade deleted
+    const session = db.getDatabase().prepare(
+      'SELECT * FROM sessions WHERE id = ?'
+    ).get('sess-1');
+
+    expect(session).toBeUndefined();
+    db.close();
+  });
+});
+
+describe('DatabaseService - migrations', () => {
+  it('handles reopening existing database', () => {
+    // First open creates schema
+    const db1 = new DatabaseService(TEST_DB);
+    db1.close();
+
+    // Second open should not error
+    const db2 = new DatabaseService(TEST_DB);
+    const version = db2.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+
+    expect(version.version).toBe(1);
+    db2.close();
+  });
+});
