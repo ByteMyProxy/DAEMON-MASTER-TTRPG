@@ -5,9 +5,13 @@ import dotenv from 'dotenv';
 import { DatabaseService } from './services/database/sqlite.js';
 import { CampaignManager } from './services/campaign/CampaignManager.js';
 import { SessionManager } from './services/campaign/SessionManager.js';
-import { ValidationError, NotFoundError, AppError } from '../shared/errors.js';
+import { ChromaDBService } from './services/rag/chromadb.js';
+import { PDFExtractor } from './services/pdf/PDFExtractor.js';
+import { VectorizationService } from './services/rag/VectorizationService.js';
+import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
+import ragRoutes from './routes/rag.js';
 
 dotenv.config();
 
@@ -17,6 +21,9 @@ export interface ServiceRequest extends Request {
     db: DatabaseService;
     campaignManager: CampaignManager;
     sessionManager: SessionManager;
+    chromadb: ChromaDBService;
+    pdfExtractor: PDFExtractor;
+    vectorService: VectorizationService;
   };
 }
 
@@ -28,6 +35,9 @@ export function isValidUUID(value: string): boolean {
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
+
+// L-5: Trust first proxy for correct client IP in rate limiters (Docker/reverse proxy)
+app.set('trust proxy', 1);
 
 // TIER 1 Fix #6: CORS Validation - Explicit origin whitelist
 const corsOptions: cors.CorsOptions = {
@@ -57,6 +67,7 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Frame-Options', 'DENY');
   // L-2: Disable deprecated XSS auditor (CSP provides protection)
   res.setHeader('X-XSS-Protection', '0');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   // L-1: HSTS for reverse proxy deployments
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   next();
@@ -94,9 +105,22 @@ const db = new DatabaseService();
 const campaignManager = new CampaignManager(db);
 const sessionManager = new SessionManager(db, campaignManager);
 
+const chromadb = new ChromaDBService(
+  process.env.CHROMADB_URL || 'http://localhost:8000'
+);
+
+const pdfExtractor = new PDFExtractor(db, {
+  pdfDir: process.env.PDF_DIR || './pdfs',
+  maxFileSizeMB: parseInt(process.env.MAX_PDF_SIZE_MB || '50', 10),
+  maxPageCount: parseInt(process.env.MAX_PAGE_COUNT || '1000', 10),
+  maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '10', 10)
+});
+
+const vectorService = new VectorizationService(chromadb, db);
+
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService };
   next();
 });
 
@@ -109,6 +133,7 @@ app.post('/api/sessions/*', writeRateLimit);
 // Routes
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/sessions', sessionRoutes);
+app.use('/api/rag', ragRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -122,6 +147,11 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[Internal Error]:', err.message);
   } else {
     console.error('[Internal Error]:', err.stack);
+  }
+
+  // Multer error handling
+  if (err && 'code' in err && (err as { code: string }).code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ error: 'File too large. Maximum 50MB.' });
   }
 
   // Class-based whitelist
@@ -145,7 +175,13 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'Missing required fields',
     'Invalid tone',
     'Invalid tone value',
-    'campaign_id required'
+    'campaign_id required',
+    'PDF file required',
+    'Only PDF files are accepted',
+    'query required',
+    'query must be <= 1000 characters',
+    'Invalid document ID format',
+    'Invalid campaign_id format'
   ]);
 
   if (SAFE_MESSAGES.has(err.message)) {
@@ -170,5 +206,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager };
+export { app, db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService };
 export default app;
