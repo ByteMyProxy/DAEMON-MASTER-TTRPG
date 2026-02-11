@@ -1,3 +1,5 @@
+import type { CyberpunkCharacter } from './character.js';
+
 export interface Session {
   id: string;
   campaign_id: string;
@@ -21,36 +23,6 @@ export interface EntitySource {
   entity_id?: string;
   chunk_id?: string;
   document_id?: string;
-}
-
-export interface CyberpunkCharacter {
-  name: string;
-  role: 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy';
-  handle?: string;
-  stats?: {
-    INT?: number;
-    REF?: number;
-    DEX?: number;
-    COOL?: number;
-    WILL?: number;
-    LUCK?: number;
-    MOVE?: number;
-    BODY?: number;
-    EMP?: number;
-  };
-  hp?: { current?: number; max?: number };
-  humanity?: number;
-  death_save?: number;
-  skills?: Array<{ name: string; level: number; stat: string }>;
-  cyberware?: string[];
-  gear?: string[];
-  weapons?: string[];
-  armor?: { head?: number; body?: number };
-  money?: number;
-  lifepath?: string;
-  ip?: number;
-  wounds?: string[];
-  conditions?: string[];
 }
 
 export interface WorldStateNPC {
@@ -105,3 +77,5 @@ export interface WorldState {
   reputation: ReputationState;
   corpo_heat: CorpoHeatState;
 }
+
+export type { CyberpunkCharacter } from './character.js';

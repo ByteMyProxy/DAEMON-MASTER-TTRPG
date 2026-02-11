@@ -11,10 +11,13 @@ import { VectorizationService } from './services/rag/VectorizationService.js';
 import { LLMClient } from './services/llm/LLMClient.js';
 import { EntityExtractor } from './services/rag/EntityExtractor.js';
 import { RAGSearchService } from './services/rag/RAGSearchService.js';
+import { CombatService } from './services/combat/CombatService.js';
+import { ReputationService } from './services/reputation/ReputationService.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
 import ragRoutes from './routes/rag.js';
+import gameRoutes from './routes/game.js';
 
 dotenv.config();
 
@@ -30,6 +33,8 @@ export interface ServiceRequest extends Request {
     llmClient: LLMClient;
     entityExtractor: EntityExtractor;
     ragSearch: RAGSearchService;
+    combatService: CombatService;
+    reputationService: ReputationService;
   };
 }
 
@@ -97,6 +102,14 @@ const writeRateLimit = rateLimit({
   message: { error: 'Too many write requests, please slow down' }
 });
 
+const readRateLimit = rateLimit({
+  windowMs: 60000,
+  max: parseInt(process.env.RATE_LIMIT_READ_MAX || '60', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many read requests, please slow down' }
+});
+
 app.use('/api', generalRateLimit);
 
 // L-4: Request logging with sanitized paths (strip control characters)
@@ -110,6 +123,8 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 const db = new DatabaseService();
 const campaignManager = new CampaignManager(db);
 const sessionManager = new SessionManager(db, campaignManager);
+const combatService = new CombatService(db, campaignManager);
+const reputationService = new ReputationService(db, campaignManager);
 
 const chromadb = new ChromaDBService(
   process.env.CHROMADB_URL || 'http://localhost:8000'
@@ -130,7 +145,7 @@ const ragSearch = new RAGSearchService(vectorService, db);
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService };
   next();
 });
 
@@ -140,11 +155,14 @@ app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
 app.post('/api/sessions/*', writeRateLimit);
 app.delete('/api/rag/entities/:id', writeRateLimit);
+app.post('/api/game/*', writeRateLimit);
+app.get('/api/game/*', readRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/rag', ragRoutes);
+app.use('/api/game', gameRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -227,5 +245,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
 export default app;
