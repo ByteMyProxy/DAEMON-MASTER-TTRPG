@@ -7,6 +7,8 @@ import fs from 'fs/promises';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
+import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
+import type { EntityType } from '../../shared/types/rag.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 
@@ -242,6 +244,101 @@ router.post('/search',
   }
 );
 
+// POST /api/rag/search/unified - Unified vector + entity search
+router.post('/search/unified',
+  searchRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const { query, campaign_id, max_results, entity_types, document_filter } = req.body;
+
+      if (!query || typeof query !== 'string') {
+        throw new ValidationError('Search query required');
+      }
+      if (query.length > 1000) {
+        throw new ValidationError('query must be <= 1000 characters');
+      }
+      if (!campaign_id || typeof campaign_id !== 'string') {
+        throw new ValidationError('campaign_id required');
+      }
+      if (!isValidUUID(campaign_id)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+      if (document_filter && !isValidUUID(document_filter)) {
+        throw new ValidationError('Invalid document ID format');
+      }
+      if (entity_types) {
+        if (!Array.isArray(entity_types)) {
+          throw new ValidationError('entity_types must be an array');
+        }
+        for (const et of entity_types) {
+          if (typeof et !== 'string' || !VALID_ENTITY_TYPES.has(et as EntityType)) {
+            throw new ValidationError('entity_type must be one of: npc, location, corporation, gear');
+          }
+        }
+      }
+
+      const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
+        ? max_results
+        : undefined;
+
+      const results = await svc.ragSearch.search({
+        query,
+        campaign_id,
+        max_results: safeMaxResults,
+        entity_types,
+        document_filter,
+      });
+
+      res.json(results);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /api/rag/context - GM context builder
+router.post('/context',
+  searchRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const { query, campaign_id, max_results, document_filter } = req.body;
+
+      if (!query || typeof query !== 'string') {
+        throw new ValidationError('Search query required');
+      }
+      if (query.length > 1000) {
+        throw new ValidationError('query must be <= 1000 characters');
+      }
+      if (!campaign_id || typeof campaign_id !== 'string') {
+        throw new ValidationError('campaign_id required');
+      }
+      if (!isValidUUID(campaign_id)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+      if (document_filter && !isValidUUID(document_filter)) {
+        throw new ValidationError('Invalid document ID format');
+      }
+
+      const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
+        ? max_results
+        : undefined;
+
+      const context = await svc.ragSearch.getGMContext({
+        query,
+        campaign_id,
+        max_results: safeMaxResults,
+        document_filter,
+      });
+
+      res.json({ context });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // GET /api/rag/health
 router.get('/health', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -316,6 +413,48 @@ router.get('/entities', async (req: Request, res: Response, next: NextFunction) 
     next(error);
   }
 });
+
+// GET /api/rag/entities/search - Entity search by name/type across campaign documents
+router.get('/entities/search',
+  searchRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const campaignId = req.query.campaign_id as string;
+      const q = req.query.q as string;
+      const entityType = req.query.entity_type as string | undefined;
+
+      if (!campaignId || typeof campaignId !== 'string') {
+        throw new ValidationError('campaign_id required');
+      }
+      if (!isValidUUID(campaignId)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+      if (!q || typeof q !== 'string') {
+        throw new ValidationError('Search query required');
+      }
+      if (q.length > 1000) {
+        throw new ValidationError('query must be <= 1000 characters');
+      }
+
+      if (entityType) {
+        if (!VALID_ENTITY_TYPES.has(entityType as EntityType)) {
+          throw new ValidationError('entity_type must be one of: npc, location, corporation, gear');
+        }
+      }
+
+      const results = await svc.ragSearch.search({
+        query: q,
+        campaign_id: campaignId,
+        entity_types: entityType ? [entityType as EntityType] : undefined,
+      });
+
+      res.json({ entities: results.entities });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 // GET /api/rag/entities/:id
 router.get('/entities/:id', async (req: Request, res: Response, next: NextFunction) => {
