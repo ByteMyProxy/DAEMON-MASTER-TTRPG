@@ -8,6 +8,8 @@ import { SessionManager } from './services/campaign/SessionManager.js';
 import { ChromaDBService } from './services/rag/chromadb.js';
 import { PDFExtractor } from './services/pdf/PDFExtractor.js';
 import { VectorizationService } from './services/rag/VectorizationService.js';
+import { LLMClient } from './services/llm/LLMClient.js';
+import { EntityExtractor } from './services/rag/EntityExtractor.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -24,6 +26,8 @@ export interface ServiceRequest extends Request {
     chromadb: ChromaDBService;
     pdfExtractor: PDFExtractor;
     vectorService: VectorizationService;
+    llmClient: LLMClient;
+    entityExtractor: EntityExtractor;
   };
 }
 
@@ -118,9 +122,12 @@ const pdfExtractor = new PDFExtractor(db, {
 
 const vectorService = new VectorizationService(chromadb, db);
 
+const llmClient = new LLMClient();
+const entityExtractor = new EntityExtractor(llmClient, db);
+
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor };
   next();
 });
 
@@ -129,6 +136,7 @@ app.post('/api/campaigns', writeRateLimit);
 app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
 app.post('/api/sessions/*', writeRateLimit);
+app.delete('/api/rag/entities/:id', writeRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -181,7 +189,13 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'query required',
     'query must be <= 1000 characters',
     'Invalid document ID format',
-    'Invalid campaign_id format'
+    'Invalid campaign_id format',
+    'Entity not found',
+    'Invalid entity ID format',
+    'Document has no text chunks for extraction',
+    'Document has too many chunks for extraction (max 50)',
+    'Extraction already in progress for this document',
+    'Entity extraction rate limit exceeded. Try again later.'
   ]);
 
   if (SAFE_MESSAGES.has(err.message)) {
@@ -206,5 +220,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService };
+export { app, db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor };
 export default app;
