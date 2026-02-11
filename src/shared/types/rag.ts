@@ -95,3 +95,29 @@ export interface ExtractionResult {
     source_text: string;
   }>;
 }
+
+// === Unified Search Types ===
+
+export interface SearchQuery {
+  query: string;
+  campaign_id: string;
+  max_results?: number;
+  entity_types?: EntityType[];
+  document_filter?: string;
+}
+
+export interface EntitySearchResult {
+  entity: Entity;
+  match_type: 'name' | 'description';
+  relevance: number;
+}
+
+export interface UnifiedSearchResult {
+  chunks: ChunkResult[];
+  entities: EntitySearchResult[];
+  query: string;
+  total_results: number;
+}
+
+/** Alias for acceptance criteria naming */
+export type SearchResult = UnifiedSearchResult;

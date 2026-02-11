@@ -1,0 +1,374 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { RAGSearchService, escapeLikePattern, escapeXml } from './RAGSearchService.js';
+import { VectorizationService } from './VectorizationService.js';
+import { DatabaseService } from '../database/sqlite.js';
+import fs from 'fs';
+import path from 'path';
+import type { ChunkResult } from '../../../shared/types/rag.js';
+
+const TEST_DB_DIR = './test-data-rag-search';
+const TEST_DB = path.join(TEST_DB_DIR, 'test.sqlite');
+const CAMPAIGN_ID = '00000000-0000-4000-8000-000000000001';
+
+let db: DatabaseService;
+let mockVectorService: VectorizationService;
+let service: RAGSearchService;
+
+function insertTestData() {
+  const now = new Date().toISOString();
+
+  db.getDatabase().prepare(
+    'INSERT OR IGNORE INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run(CAMPAIGN_ID, 'Test Campaign', now, 'gritty', 0.1, 0);
+
+  db.getDatabase().prepare(
+    'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at, status) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run('doc-1', CAMPAIGN_ID, 'rulebook.pdf', 'hash123', now, 'ready');
+
+  db.getDatabase().prepare(
+    'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run('chunk-1', 'doc-1', 0, 'Rules about netrunning in Night City', 1, 2, 100);
+}
+
+function insertEntity(name: string, type: string, description: string, properties: Record<string, unknown> = {}) {
+  const now = new Date().toISOString();
+  db.getDatabase().prepare(
+    'INSERT INTO entities (id, document_id, chunk_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(`entity-${name.toLowerCase().replace(/\s/g, '-')}`, 'doc-1', 'chunk-1', name, type, description, JSON.stringify(properties), 'Source text', now);
+}
+
+beforeEach(() => {
+  if (fs.existsSync(TEST_DB_DIR)) fs.rmSync(TEST_DB_DIR, { recursive: true });
+
+  db = new DatabaseService(TEST_DB);
+  insertTestData();
+
+  mockVectorService = {
+    search: vi.fn().mockResolvedValue([]),
+    vectorizeDocument: vi.fn(),
+    removeDocument: vi.fn(),
+    healthCheck: vi.fn(),
+  } as unknown as VectorizationService;
+
+  service = new RAGSearchService(mockVectorService, db);
+});
+
+afterEach(() => {
+  db.close();
+  if (fs.existsSync(TEST_DB_DIR)) fs.rmSync(TEST_DB_DIR, { recursive: true });
+});
+
+describe('escapeLikePattern', () => {
+  it('escapes % wildcard', () => {
+    expect(escapeLikePattern('100%')).toBe('100\\%');
+  });
+
+  it('escapes _ wildcard', () => {
+    expect(escapeLikePattern('a_b')).toBe('a\\_b');
+  });
+
+  it('escapes backslash first to avoid double-escaping', () => {
+    expect(escapeLikePattern('a\\b')).toBe('a\\\\b');
+  });
+
+  it('escapes combined wildcards', () => {
+    expect(escapeLikePattern('%_\\')).toBe('\\%\\_\\\\');
+  });
+
+  it('passes through normal text unchanged', () => {
+    expect(escapeLikePattern('hello world')).toBe('hello world');
+  });
+});
+
+describe('escapeXml', () => {
+  it('escapes ampersand', () => {
+    expect(escapeXml('a & b')).toBe('a &amp; b');
+  });
+
+  it('escapes angle brackets', () => {
+    expect(escapeXml('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  it('escapes quotes', () => {
+    expect(escapeXml('"hello" & \'world\'')).toBe('&quot;hello&quot; &amp; &apos;world&apos;');
+  });
+
+  it('strips control characters', () => {
+    expect(escapeXml('hello\x00\x01\x08\x0B\x0C\x0E\x1Fworld')).toBe('helloworld');
+  });
+
+  it('preserves newlines and tabs', () => {
+    expect(escapeXml('hello\n\t\rworld')).toBe('hello\n\t\rworld');
+  });
+});
+
+describe('RAGSearchService - search', () => {
+  it('rejects empty query', async () => {
+    await expect(service.search({ query: '', campaign_id: CAMPAIGN_ID }))
+      .rejects.toThrow('Search query required');
+  });
+
+  it('rejects query over 1000 characters', async () => {
+    const longQuery = 'a'.repeat(1001);
+    await expect(service.search({ query: longQuery, campaign_id: CAMPAIGN_ID }))
+      .rejects.toThrow('query must be <= 1000 characters');
+  });
+
+  it('rejects missing campaign_id', async () => {
+    await expect(service.search({ query: 'test', campaign_id: '' }))
+      .rejects.toThrow('campaign_id required');
+  });
+
+  it('rejects invalid entity_types', async () => {
+    await expect(service.search({
+      query: 'test',
+      campaign_id: CAMPAIGN_ID,
+      entity_types: ['invalid' as any],
+    })).rejects.toThrow('entity_type must be one of: npc, location, corporation, gear');
+  });
+
+  it('fires vector and entity queries in parallel', async () => {
+    insertEntity('Rogue', 'npc', 'A famous fixer');
+
+    const mockChunks: ChunkResult[] = [{
+      chunk_id: 'chunk-1',
+      content: 'Rules about netrunning',
+      score: 0.9,
+      metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 1, page_end: 2, filename: 'rulebook.pdf' },
+    }];
+
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(mockChunks);
+
+    const result = await service.search({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(result.chunks).toHaveLength(1);
+    expect(result.entities).toHaveLength(1);
+    expect(result.total_results).toBe(2);
+    expect(result.query).toBe('Rogue');
+  });
+
+  it('scores exact name match as 1.0', async () => {
+    insertEntity('Rogue', 'npc', 'A famous fixer');
+
+    const result = await service.search({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities[0].relevance).toBe(1.0);
+    expect(result.entities[0].match_type).toBe('name');
+  });
+
+  it('scores partial name match as 0.8', async () => {
+    insertEntity('Rogue Amendiares', 'npc', 'A famous fixer');
+
+    const result = await service.search({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities[0].relevance).toBe(0.8);
+    expect(result.entities[0].match_type).toBe('name');
+  });
+
+  it('scores description-only match as 0.5', async () => {
+    insertEntity('The Fixer', 'npc', 'Rogue is a famous fixer in Night City');
+
+    const result = await service.search({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities[0].relevance).toBe(0.5);
+    expect(result.entities[0].match_type).toBe('description');
+  });
+
+  it('clamps max_results to 1-20', async () => {
+    const result = await service.search({
+      query: 'test',
+      campaign_id: CAMPAIGN_ID,
+      max_results: 100,
+    });
+
+    // Should have been clamped to 20
+    expect((mockVectorService.search as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe(20);
+  });
+
+  it('defaults max_results to 5', async () => {
+    await service.search({ query: 'test', campaign_id: CAMPAIGN_ID });
+
+    expect((mockVectorService.search as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe(5);
+  });
+
+  it('passes document_filter to vectorService', async () => {
+    const docFilterId = '12345678-1234-4567-8901-234567890abc';
+    await service.search({
+      query: 'test',
+      campaign_id: CAMPAIGN_ID,
+      document_filter: docFilterId,
+    });
+
+    expect((mockVectorService.search as ReturnType<typeof vi.fn>).mock.calls[0][3]).toBe(docFilterId);
+  });
+
+  it('returns empty result when no matches', async () => {
+    const result = await service.search({ query: 'nonexistent', campaign_id: CAMPAIGN_ID });
+
+    expect(result.chunks).toEqual([]);
+    expect(result.entities).toEqual([]);
+    expect(result.total_results).toBe(0);
+  });
+
+  it('returns entity-only results when vector returns empty', async () => {
+    insertEntity('Rogue', 'npc', 'A famous fixer');
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+
+    const result = await service.search({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(result.chunks).toEqual([]);
+    expect(result.entities).toHaveLength(1);
+  });
+
+  it('filters by entity_types', async () => {
+    insertEntity('Rogue', 'npc', 'A famous fixer');
+    insertEntity('Afterlife', 'location', 'A famous bar');
+
+    const result = await service.search({
+      query: 'famous',
+      campaign_id: CAMPAIGN_ID,
+      entity_types: ['location'],
+    });
+
+    expect(result.entities).toHaveLength(1);
+    expect(result.entities[0].entity.entity_type).toBe('location');
+  });
+
+  it('parses entity properties from JSON', async () => {
+    insertEntity('Rogue', 'npc', 'A fixer', { role: 'fixer', faction: 'independent' });
+
+    const result = await service.search({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities[0].entity.properties).toEqual({ role: 'fixer', faction: 'independent' });
+  });
+
+  it('handles malformed properties JSON gracefully', async () => {
+    // Insert entity with invalid JSON in properties
+    const now = new Date().toISOString();
+    db.getDatabase().prepare(
+      'INSERT INTO entities (id, document_id, chunk_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('entity-bad-json', 'doc-1', 'chunk-1', 'BadEntity', 'npc', 'Has bad JSON', 'not-json', 'Source', now);
+
+    const result = await service.search({ query: 'BadEntity', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities[0].entity.properties).toEqual({});
+  });
+
+  it('LIKE wildcard query % does not match all entities', async () => {
+    insertEntity('Alpha', 'npc', 'First');
+    insertEntity('Beta', 'npc', 'Second');
+
+    // The query "%" should be escaped to "\%" and only match entities with literal % in name/desc
+    const result = await service.search({ query: '%', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities).toHaveLength(0);
+  });
+
+  it('LIKE wildcard query _ does not match single characters', async () => {
+    insertEntity('A', 'npc', 'Single char name');
+
+    // The query "_" should be escaped to "\_" and not match single-char names
+    const result = await service.search({ query: '_', campaign_id: CAMPAIGN_ID });
+
+    expect(result.entities).toHaveLength(0);
+  });
+});
+
+describe('RAGSearchService - getGMContext', () => {
+  it('returns empty context when no results', async () => {
+    const context = await service.getGMContext({ query: 'nonexistent', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toBe('<world_context query="nonexistent"></world_context>');
+  });
+
+  it('includes chunk data in XML format', async () => {
+    const mockChunks: ChunkResult[] = [{
+      chunk_id: 'chunk-1',
+      content: 'Netrunning rules text',
+      score: 0.85,
+      metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 12, page_end: 13, filename: 'rulebook.pdf' },
+    }];
+
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(mockChunks);
+
+    const context = await service.getGMContext({ query: 'netrunning', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('<world_context query="netrunning">');
+    expect(context).toContain('<relevant_rules>');
+    expect(context).toContain('<chunk source="rulebook.pdf" pages="12-13" relevance="0.85">');
+    expect(context).toContain('Netrunning rules text');
+    expect(context).toContain('</relevant_rules>');
+    expect(context).toContain('</world_context>');
+  });
+
+  it('includes entity data in XML format', async () => {
+    insertEntity('Rogue', 'npc', 'A famous fixer', { role: 'fixer', faction: 'independent' });
+
+    const context = await service.getGMContext({ query: 'Rogue', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('<entities>');
+    expect(context).toContain('<npc name="Rogue"');
+    expect(context).toContain('<description>A famous fixer</description>');
+    expect(context).toContain('<properties role="fixer" faction="independent" />');
+    expect(context).toContain('</npc>');
+    expect(context).toContain('</entities>');
+  });
+
+  it('escapes XML special characters in entity names', async () => {
+    insertEntity('Test<script>', 'npc', 'XSS attempt & more');
+
+    const context = await service.getGMContext({ query: 'Test<script>', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('&lt;script&gt;');
+    expect(context).toContain('&amp; more');
+    expect(context).not.toContain('<script>');
+  });
+
+  it('escapes query attribute in world_context tag', async () => {
+    const context = await service.getGMContext({ query: 'test "query" & <more>', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('query="test &quot;query&quot; &amp; &lt;more&gt;"');
+  });
+
+  it('strips XML control characters from content', async () => {
+    insertEntity('Test\x00\x01Entity', 'npc', 'Description\x0B\x0Cwith\x0Econtrols');
+
+    const context = await service.getGMContext({ query: 'TestEntity', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('TestEntity');
+    expect(context).not.toContain('\x00');
+    expect(context).not.toContain('\x01');
+  });
+
+  it('respects maxLength truncation', async () => {
+    // Insert many entities to exceed a small budget
+    for (let i = 0; i < 10; i++) {
+      insertEntity(`Entity${i}`, 'npc', `Description for entity ${i} with some extra text to take up space`);
+    }
+
+    const context = await service.getGMContext(
+      { query: 'Entity', campaign_id: CAMPAIGN_ID },
+      500 // Very small budget
+    );
+
+    expect(context.length).toBeLessThanOrEqual(500);
+    expect(context).toContain('<world_context');
+    expect(context).toContain('</world_context>');
+  });
+
+  it('shows single page number when start equals end', async () => {
+    const mockChunks: ChunkResult[] = [{
+      chunk_id: 'chunk-1',
+      content: 'Single page content',
+      score: 0.9,
+      metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 5, page_end: 5, filename: 'test.pdf' },
+    }];
+
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(mockChunks);
+
+    const context = await service.getGMContext({ query: 'test', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('pages="5"');
+    expect(context).not.toContain('pages="5-5"');
+  });
+});

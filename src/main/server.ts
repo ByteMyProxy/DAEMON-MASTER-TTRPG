@@ -10,6 +10,7 @@ import { PDFExtractor } from './services/pdf/PDFExtractor.js';
 import { VectorizationService } from './services/rag/VectorizationService.js';
 import { LLMClient } from './services/llm/LLMClient.js';
 import { EntityExtractor } from './services/rag/EntityExtractor.js';
+import { RAGSearchService } from './services/rag/RAGSearchService.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -28,6 +29,7 @@ export interface ServiceRequest extends Request {
     vectorService: VectorizationService;
     llmClient: LLMClient;
     entityExtractor: EntityExtractor;
+    ragSearch: RAGSearchService;
   };
 }
 
@@ -124,10 +126,11 @@ const vectorService = new VectorizationService(chromadb, db);
 
 const llmClient = new LLMClient();
 const entityExtractor = new EntityExtractor(llmClient, db);
+const ragSearch = new RAGSearchService(vectorService, db);
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
   next();
 });
 
@@ -195,7 +198,11 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'Document has no text chunks for extraction',
     'Document has too many chunks for extraction (max 50)',
     'Extraction already in progress for this document',
-    'Entity extraction rate limit exceeded. Try again later.'
+    'Entity extraction rate limit exceeded. Try again later.',
+    'entity_type must be one of: npc, location, corporation, gear',
+    'Search query required',
+    'entity_types must be an array',
+    'Invalid document_filter format'
   ]);
 
   if (SAFE_MESSAGES.has(err.message)) {
@@ -220,5 +227,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor };
+export { app, db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
 export default app;

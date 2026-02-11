@@ -94,7 +94,7 @@ export class SessionManager {
     const campaignDir = path.join(this.dataDir, 'campaigns', campaignId);
     const worldState = await readJson<WorldState>(
       path.join(campaignDir, 'world-state.json'),
-      { character: null, npcs: [], locations: [], facts: [], reputation: null, corpo_heat: null },
+      { character: null, npcs: [], locations: [], facts: [], reputation: { base: 0 }, corpo_heat: { level: 0, decay: 0.1 } },
       this.dataDir
     );
 
