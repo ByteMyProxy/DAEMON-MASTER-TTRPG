@@ -45,20 +45,28 @@ export const WorldStateSchema = {
       type: 'object' as const,
       required: ['base'] as const,
       properties: {
-        base: { type: 'number' as const }
+        base: { type: 'number' as const },
+        faction_modifiers: {
+          type: 'object' as const,
+          additionalProperties: { type: 'number' as const },
+          maxProperties: 50
+        }
       },
-      additionalProperties: true,
-      maxProperties: 100
+      additionalProperties: false
     },
     corpo_heat: {
       type: 'object' as const,
       required: ['level', 'decay'] as const,
       properties: {
         level: { type: 'number' as const },
-        decay: { type: 'number' as const }
+        decay: { type: 'number' as const },
+        sources: {
+          type: 'array' as const,
+          items: { type: 'string' as const, maxLength: 500 },
+          maxItems: 100
+        }
       },
-      additionalProperties: true,
-      maxProperties: 50
+      additionalProperties: false
     }
   },
   required: ['character', 'npcs', 'locations', 'facts', 'reputation', 'corpo_heat'] as const,

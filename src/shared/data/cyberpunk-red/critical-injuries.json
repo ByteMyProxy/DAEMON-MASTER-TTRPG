@@ -1,0 +1,18 @@
+{
+  "body": {
+    "1": { "name": "Broken Ribs", "effect": "-1 to MOVE (min 1). Painful to breathe.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "2": { "name": "Broken Arm", "effect": "Cannot use one arm until treated. -2 to actions requiring both arms.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "3": { "name": "Collapsed Lung", "effect": "-2 to MOVE (min 1). Cannot hold breath.", "death_save_penalty": 1, "treatment_dv": 15 },
+    "4": { "name": "Broken Leg", "effect": "MOVE halved (min 1). Cannot run or leap.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "5": { "name": "Torn Muscle", "effect": "-2 to Melee attacks and feats of strength.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "6": { "name": "Spinal Injury", "effect": "REF reduced by 2 (min 1). MOVE reduced by 2 (min 1).", "death_save_penalty": 1, "treatment_dv": 17 }
+  },
+  "head": {
+    "1": { "name": "Damaged Eye", "effect": "-2 to Perception checks and ranged attacks. Lost eye.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "2": { "name": "Brain Injury", "effect": "-2 to all INT-based skill checks.", "death_save_penalty": 1, "treatment_dv": 17 },
+    "3": { "name": "Cracked Skull", "effect": "Stunned for 1 round. -1 to all actions until treated.", "death_save_penalty": 1, "treatment_dv": 15 },
+    "4": { "name": "Damaged Ear", "effect": "-2 to Perception checks involving hearing.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "5": { "name": "Concussion", "effect": "-2 to REF-based skill checks. Confused.", "death_save_penalty": 0, "treatment_dv": 13 },
+    "6": { "name": "Crushed Windpipe", "effect": "Cannot speak. Choking. Death Save penalty +1 each round until treated.", "death_save_penalty": 1, "treatment_dv": 15 }
+  }
+}

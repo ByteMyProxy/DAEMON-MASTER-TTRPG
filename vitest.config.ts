@@ -5,6 +5,11 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    env: {
+      RATE_LIMIT_MAX: '10000',
+      RATE_LIMIT_WRITE_MAX: '10000',
+      RATE_LIMIT_READ_MAX: '10000'
+    },
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],

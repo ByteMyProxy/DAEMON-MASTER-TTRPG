@@ -1,0 +1,19 @@
+[
+  { "name": "Medium Pistol", "type": "ranged", "damage": "2d6", "rof": 2, "magazine": 12, "cost": 50, "skill": "Handgun", "concealability": "jacket", "availability": "common" },
+  { "name": "Heavy Pistol", "type": "ranged", "damage": "3d6", "rof": 2, "magazine": 8, "cost": 100, "skill": "Handgun", "concealability": "jacket", "availability": "premium" },
+  { "name": "Very Heavy Pistol", "type": "ranged", "damage": "4d6", "rof": 1, "magazine": 8, "cost": 100, "skill": "Handgun", "concealability": "long_coat", "availability": "premium" },
+  { "name": "SMG", "type": "ranged", "damage": "2d6", "rof": 1, "magazine": 30, "cost": 100, "skill": "Shoulder Arms", "concealability": "long_coat", "availability": "premium" },
+  { "name": "Heavy SMG", "type": "ranged", "damage": "3d6", "rof": 1, "magazine": 40, "cost": 100, "skill": "Shoulder Arms", "concealability": "long_coat", "availability": "premium" },
+  { "name": "Shotgun", "type": "ranged", "damage": "5d6", "rof": 1, "magazine": 4, "cost": 100, "skill": "Shoulder Arms", "concealability": "cannot", "availability": "premium" },
+  { "name": "Assault Rifle", "type": "ranged", "damage": "5d6", "rof": 1, "magazine": 25, "cost": 500, "skill": "Shoulder Arms", "concealability": "cannot", "availability": "expensive" },
+  { "name": "Sniper Rifle", "type": "ranged", "damage": "5d6", "rof": 1, "magazine": 4, "cost": 500, "skill": "Shoulder Arms", "concealability": "cannot", "availability": "expensive" },
+  { "name": "Bow", "type": "ranged", "damage": "4d6", "rof": 1, "magazine": 1, "cost": 100, "skill": "Archery", "concealability": "cannot", "availability": "premium" },
+  { "name": "Grenade Launcher", "type": "ranged", "damage": "6d6", "rof": 1, "magazine": 2, "cost": 500, "skill": "Heavy Weapons", "concealability": "cannot", "availability": "expensive" },
+  { "name": "Rocket Launcher", "type": "ranged", "damage": "8d6", "rof": 1, "magazine": 1, "cost": 500, "skill": "Heavy Weapons", "concealability": "cannot", "availability": "expensive" },
+  { "name": "Light Melee Weapon", "type": "melee", "damage": "1d6", "rof": 2, "cost": 50, "skill": "Melee Weapon", "concealability": "pocket", "availability": "common" },
+  { "name": "Medium Melee Weapon", "type": "melee", "damage": "2d6", "rof": 2, "cost": 50, "skill": "Melee Weapon", "concealability": "long_coat", "availability": "common" },
+  { "name": "Heavy Melee Weapon", "type": "melee", "damage": "3d6", "rof": 2, "cost": 100, "skill": "Melee Weapon", "concealability": "cannot", "availability": "premium" },
+  { "name": "Very Heavy Melee Weapon", "type": "melee", "damage": "4d6", "rof": 1, "cost": 100, "skill": "Melee Weapon", "concealability": "cannot", "availability": "premium" },
+  { "name": "Martial Arts", "type": "melee", "damage": "1d6", "rof": 2, "cost": 0, "skill": "Brawling", "concealability": "pocket", "availability": "common", "notes": "Uses Brawling skill, damage based on BODY" },
+  { "name": "Cyberarm", "type": "melee", "damage": "3d6", "rof": 2, "cost": 500, "skill": "Brawling", "concealability": "pocket", "availability": "expensive", "notes": "Requires Cyberarm installation" }
+]
