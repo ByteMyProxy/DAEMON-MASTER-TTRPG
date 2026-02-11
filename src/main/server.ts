@@ -45,6 +45,7 @@ export function isValidUUID(value: string): boolean {
 }
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = parseInt(process.env.PORT || '3000', 10);
 
 // L-5: Trust first proxy for correct client IP in rate limiters (Docker/reverse proxy)
