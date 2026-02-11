@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import type { Campaign, CreateCampaignInput, CampaignMetadata } from '../../../shared/types/campaign.js';
+import type { WorldState } from '../../../shared/types/session.js';
 
 export class CampaignManager {
   private db: DatabaseService;
@@ -73,13 +74,13 @@ export class CampaignManager {
     await fs.mkdir(path.join(campaignDir, 'saves'), { recursive: true });
 
     // Initialize world state
-    const emptyState = {
+    const emptyState: WorldState = {
       character: null,
       npcs: [],
       locations: [],
       facts: [],
-      reputation: { base: 0 },
-      corpo_heat: { level: 0, decay: 0.1 }
+      reputation: { base: 0, faction_modifiers: {} },
+      corpo_heat: { level: 0, decay: 0.1, sources: [] }
     };
 
     await writeJsonAtomic(
