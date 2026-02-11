@@ -29,14 +29,16 @@ npm run typecheck    # TypeScript validation
 
 ## Workflow
 
-For complex features: `/hl-research` -> `/hl-plan` -> `/hl-implement`
+For complex features: `/hl-research` -> `/hl-plan` -> `/hl-review` -> `/hl-implement` -> `/hl-ship`
+
+Or use the orchestrator: `/from-issue <number>` (sequences all phases automatically)
 
 ### HumanLayer Workflow vs Plan Mode
 
 **Two separate planning systems exist - DO NOT CONFLATE:**
 
 #### HumanLayer (Preferred for Complex Features)
-- **Commands**: `/hl-research` → `/hl-plan` → `/hl-implement` (available globally from `~/.claude/commands/`)
+- **Commands**: `/hl-research` → `/hl-plan` → `/hl-review` → `/hl-implement` → `/hl-ship` (available globally from `~/.claude/commands/`)
 - **Locations**: `.omc/01_research/`, `.omc/02_plans/`, `.omc/03_milestones/`
 - **Not plan mode** - full tool access, no user approval gates
 - Persistent artifacts in .omc/ folder structure
@@ -52,7 +54,7 @@ For complex features: `/hl-research` -> `/hl-plan` -> `/hl-implement`
 
 **Default**: Use HumanLayer workflow for this project.
 
-**Note**: HumanLayer commands (`/hl-research`, `/hl-plan`, `/hl-implement`, `/from-issue`, `/to-issues`, `/gh-sync`) are installed globally at the user level (`~/.claude/commands/`) and are available in all projects without per-project setup.
+**Note**: HumanLayer commands (`/hl-research`, `/hl-plan`, `/hl-review`, `/hl-implement`, `/hl-ship`, `/from-issue`, `/to-issues`, `/gh-sync`) are installed globally at the user level (`~/.claude/commands/`) and are available in all projects without per-project setup.
 
 ### .omc Folder Structure
 

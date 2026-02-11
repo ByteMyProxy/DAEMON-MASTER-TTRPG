@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(2);
+    expect(version.version).toBe(3);
     db.close();
   });
 
@@ -109,6 +109,35 @@ describe('DatabaseService - schema', () => {
     expect(indexNames).toContain('idx_campaigns_last_played');
     expect(indexNames).toContain('idx_sessions_campaign');
     expect(indexNames).toContain('idx_snapshots_campaign');
+
+    db.close();
+  });
+
+  it('creates v3 entities table', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const tables = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    ).all() as { name: string }[];
+
+    const tableNames = tables.map(t => t.name);
+    expect(tableNames).toContain('entities');
+
+    db.close();
+  });
+
+  it('creates v3 indexes', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const indexes = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
+    ).all() as { name: string }[];
+
+    const indexNames = indexes.map(i => i.name);
+    expect(indexNames).toContain('idx_entities_document');
+    expect(indexNames).toContain('idx_entities_type');
+    expect(indexNames).toContain('idx_entities_name');
+    expect(indexNames).toContain('idx_entities_dedup');
 
     db.close();
   });
@@ -245,6 +274,141 @@ describe('DatabaseService - security', () => {
 
     db.close();
   });
+
+  it('enforces unique constraint on entities (document_id, name, entity_type)', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    db.getDatabase().prepare(
+      'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('ent-1', 'doc-1', 'Johnny Silverhand', 'npc', 'A rockerboy', '{}', 'source text', now);
+
+    // INSERT OR IGNORE should silently skip duplicate
+    const result = db.getDatabase().prepare(
+      'INSERT OR IGNORE INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('ent-2', 'doc-1', 'Johnny Silverhand', 'npc', 'Different desc', '{}', 'source text', now);
+
+    expect(result.changes).toBe(0);
+
+    // Direct INSERT should throw
+    expect(() => {
+      db.getDatabase().prepare(
+        'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run('ent-3', 'doc-1', 'Johnny Silverhand', 'npc', 'Yet another desc', '{}', 'source text', now);
+    }).toThrow();
+
+    db.close();
+  });
+
+  it('cascades deletes from pdf_documents to entities', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    db.getDatabase().prepare(
+      'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('ent-1', 'doc-1', 'Arasaka', 'corporation', 'A megacorp', '{}', 'source text', now);
+
+    db.getDatabase().prepare('DELETE FROM pdf_documents WHERE id = ?').run('doc-1');
+
+    const entity = db.getDatabase().prepare(
+      'SELECT * FROM entities WHERE id = ?'
+    ).get('ent-1');
+
+    expect(entity).toBeUndefined();
+    db.close();
+  });
+
+  it('sets chunk_id to NULL when text_chunk is deleted', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('chunk-1', 'doc-1', 0, 'test content', 1, 1);
+
+    db.getDatabase().prepare(
+      'INSERT INTO entities (id, document_id, chunk_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('ent-1', 'doc-1', 'chunk-1', 'Night City', 'location', 'A city', '{}', 'source text', now);
+
+    // Delete the chunk directly (not via cascade)
+    db.getDatabase().prepare('DELETE FROM text_chunks WHERE id = ?').run('chunk-1');
+
+    const entity = db.getDatabase().prepare(
+      'SELECT * FROM entities WHERE id = ?'
+    ).get('ent-1') as { chunk_id: string | null };
+
+    expect(entity).toBeDefined();
+    expect(entity.chunk_id).toBeNull();
+    db.close();
+  });
+
+  it('rejects invalid entity_type via CHECK constraint', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    expect(() => {
+      db.getDatabase().prepare(
+        'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run('ent-1', 'doc-1', 'Test', 'vehicle', 'Invalid type', '{}', 'source text', now);
+    }).toThrow();
+
+    db.close();
+  });
+
+  it('rejects source_text exceeding 5000 characters via CHECK constraint', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
+
+    db.getDatabase().prepare(
+      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+
+    const longText = 'x'.repeat(5001);
+
+    expect(() => {
+      db.getDatabase().prepare(
+        'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run('ent-1', 'doc-1', 'Test', 'npc', 'A test', '{}', longText, now);
+    }).toThrow();
+
+    db.close();
+  });
 });
 
 describe('DatabaseService - migrations', () => {
@@ -259,7 +423,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(2);
+    expect(version.version).toBe(3);
     db2.close();
   });
 });

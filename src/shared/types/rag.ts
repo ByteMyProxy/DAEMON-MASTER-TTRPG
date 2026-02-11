@@ -42,3 +42,56 @@ export interface ChunkResult {
   score: number;
   metadata: ChunkMetadata;
 }
+
+export type EntityType = 'npc' | 'location' | 'corporation' | 'gear';
+
+/** Valid entity types as a Set, for runtime validation in application code */
+export const VALID_ENTITY_TYPES = new Set<EntityType>(['npc', 'location', 'corporation', 'gear']);
+
+export interface NPCProperties {
+  role?: string;
+  faction?: string;
+  stats?: Record<string, number>;
+}
+
+export interface LocationProperties {
+  district?: string;
+  type?: string;
+  dangerLevel?: string;
+}
+
+export interface CorporationProperties {
+  industry?: string;
+  size?: string;
+  reputation?: string;
+}
+
+export interface GearProperties {
+  category?: string;
+  cost?: string;
+  availability?: string;
+}
+
+export type EntityProperties = NPCProperties | LocationProperties | CorporationProperties | GearProperties;
+
+export interface Entity {
+  id: string;
+  document_id: string;
+  chunk_id: string | null;
+  name: string;
+  entity_type: EntityType;
+  description: string;
+  properties: EntityProperties;
+  source_text: string;
+  created_at: string;
+}
+
+export interface ExtractionResult {
+  entities: Array<{
+    name: string;
+    entity_type: EntityType;
+    description: string;
+    properties: EntityProperties;
+    source_text: string;
+  }>;
+}
