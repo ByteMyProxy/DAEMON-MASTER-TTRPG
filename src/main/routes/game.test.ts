@@ -1,0 +1,675 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import request from 'supertest';
+import { app } from '../server.js';
+import fs from 'fs/promises';
+import path from 'path';
+
+process.env.NODE_ENV = 'test';
+
+let campaignId: string;
+
+// Helper to set up world state with a character
+async function setupCharacter(cId: string) {
+  const wsDir = path.join('./data', 'campaigns', cId);
+  await fs.mkdir(wsDir, { recursive: true });
+  const worldState = {
+    character: {
+      name: 'V',
+      role: 'Solo',
+      stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 7, BODY: 7, EMP: 5 },
+      hp: { current: 40, max: 40 },
+      armor: { head_sp: { current: 11, max: 11 }, body_sp: { current: 11, max: 11 } },
+      weapons: [],
+      cyberware: [],
+      skills: [],
+      critical_injuries: [],
+      death_save: 0
+    },
+    npcs: [],
+    locations: [],
+    facts: [],
+    reputation: { base: 0, faction_modifiers: {} },
+    corpo_heat: { level: 0, decay: 0.1, sources: [] }
+  };
+  await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify(worldState, null, 2));
+}
+
+// ================================================================
+// Dice Roll Tests
+// ================================================================
+
+describe('Game API - dice roll', () => {
+  it('POST /api/game/roll - succeeds with valid input', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 7, skill: 5, dv: 15 });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('total');
+    expect(res.body).toHaveProperty('success');
+    expect(typeof res.body.total).toBe('number');
+    expect(typeof res.body.success).toBe('boolean');
+  });
+
+  it('POST /api/game/roll - accepts optional modifier', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 5, skill: 5, modifier: 2, dv: 10 });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('total');
+  });
+
+  it('POST /api/game/roll - rejects stat < 1', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 0, skill: 5, dv: 15 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/roll - rejects stat > 10', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 11, skill: 5, dv: 15 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/roll - rejects negative dv', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 5, skill: 5, dv: -1 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/roll - rejects non-number modifier', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 5, skill: 5, modifier: 'abc', dv: 10 });
+    expect(res.status).toBe(400);
+  });
+});
+
+// ================================================================
+// Combat Tests
+// ================================================================
+
+describe('Game API - combat', () => {
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Combat Test', tone: 'gritty' });
+    campaignId = res.body.id;
+    await setupCharacter(campaignId);
+  });
+
+  it('POST /api/game/attack - resolves attack', async () => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({
+        campaign_id: campaignId,
+        attacker_stat: 8,
+        attacker_skill: 5,
+        weapon_damage: '3d6',
+        dv: 13,
+        location: 'body'
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('attack');
+    expect(res.body).toHaveProperty('hp_before');
+    expect(res.body).toHaveProperty('hp_after');
+    expect(res.body).toHaveProperty('death_save_required');
+    expect(res.body.attack).toHaveProperty('hit');
+    expect(res.body.attack).toHaveProperty('rollResult');
+    expect(res.body.attack).toHaveProperty('dv');
+  });
+
+  it('POST /api/game/attack - rejects invalid weapon_damage format', async () => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({
+        campaign_id: campaignId,
+        attacker_stat: 8,
+        attacker_skill: 5,
+        weapon_damage: 'bad',
+        dv: 13
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/damage - applies direct damage', async () => {
+    // Reset character state first
+    await setupCharacter(campaignId);
+    const res = await request(app)
+      .post('/api/game/damage')
+      .send({
+        campaign_id: campaignId,
+        amount: 5,
+        location: 'body'
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('hp_before');
+    expect(res.body).toHaveProperty('hp_after');
+    expect(res.body.hp_before).toBe(40);
+    expect(res.body.hp_after).toBe(35);
+  });
+
+  it('POST /api/game/damage - rejects negative amount', async () => {
+    const res = await request(app)
+      .post('/api/game/damage')
+      .send({
+        campaign_id: campaignId,
+        amount: -5
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/heal - heals character', async () => {
+    // Set character to damaged state
+    await setupCharacter(campaignId);
+    // Apply some damage first
+    await request(app)
+      .post('/api/game/damage')
+      .send({ campaign_id: campaignId, amount: 10 });
+
+    const res = await request(app)
+      .post('/api/game/heal')
+      .send({
+        campaign_id: campaignId,
+        amount: 5
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('hp_before', 30);
+    expect(res.body).toHaveProperty('hp_after', 35);
+    expect(res.body).toHaveProperty('amount_healed', 5);
+  });
+
+  it('POST /api/game/heal - rejects zero amount', async () => {
+    const res = await request(app)
+      .post('/api/game/heal')
+      .send({
+        campaign_id: campaignId,
+        amount: 0
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/repair-armor - repairs armor', async () => {
+    await setupCharacter(campaignId);
+    // First apply an attack to ablate armor, then repair
+    const res = await request(app)
+      .post('/api/game/repair-armor')
+      .send({
+        campaign_id: campaignId,
+        location: 'body',
+        amount: 1
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('location', 'body');
+    expect(res.body).toHaveProperty('sp_before');
+    expect(res.body).toHaveProperty('sp_after');
+  });
+
+  it('POST /api/game/death-save - performs death save', async () => {
+    const res = await request(app)
+      .post('/api/game/death-save')
+      .send({ campaign_id: campaignId });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('roll');
+    expect(res.body).toHaveProperty('target');
+    expect(res.body).toHaveProperty('survived');
+  });
+
+  it('GET /api/game/combat-status/:campaignId - returns status', async () => {
+    const res = await request(app)
+      .get(`/api/game/combat-status/${campaignId}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('hp');
+    expect(res.body).toHaveProperty('armor');
+    expect(res.body).toHaveProperty('critical_injuries');
+    expect(res.body).toHaveProperty('death_save_penalty');
+    expect(res.body.hp).toHaveProperty('current');
+    expect(res.body.hp).toHaveProperty('max');
+  });
+});
+
+// ================================================================
+// Combat Flow Test
+// ================================================================
+
+describe('Game API - combat flow', () => {
+  let flowCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Combat Flow Test', tone: 'gritty' });
+    flowCampaignId = res.body.id;
+    await setupCharacter(flowCampaignId);
+  });
+
+  it('attack -> check status -> heal flow', async () => {
+    // Step 1: Apply direct damage
+    const dmgRes = await request(app)
+      .post('/api/game/damage')
+      .send({ campaign_id: flowCampaignId, amount: 10 });
+    expect(dmgRes.status).toBe(200);
+    expect(dmgRes.body.hp_after).toBe(30);
+
+    // Step 2: Check combat status
+    const statusRes = await request(app)
+      .get(`/api/game/combat-status/${flowCampaignId}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.hp.current).toBe(30);
+
+    // Step 3: Heal
+    const healRes = await request(app)
+      .post('/api/game/heal')
+      .send({ campaign_id: flowCampaignId, amount: 5 });
+    expect(healRes.status).toBe(200);
+    expect(healRes.body.hp_after).toBe(35);
+  });
+});
+
+// ================================================================
+// Treat Injury Tests
+// ================================================================
+
+describe('Game API - treat injury', () => {
+  let injuryCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Injury Test', tone: 'gritty' });
+    injuryCampaignId = res.body.id;
+    // Set up a character with an existing critical injury
+    const wsDir = path.join('./data', 'campaigns', injuryCampaignId);
+    await fs.mkdir(wsDir, { recursive: true });
+    const worldState = {
+      character: {
+        name: 'V',
+        role: 'Solo',
+        stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 7, BODY: 7, EMP: 5 },
+        hp: { current: 10, max: 40 },
+        armor: { head_sp: { current: 11, max: 11 }, body_sp: { current: 11, max: 11 } },
+        weapons: [],
+        cyberware: [],
+        skills: [],
+        critical_injuries: [
+          { name: 'Broken Arm', effect: 'Cannot use arm', body_part: 'body', treated: false }
+        ],
+        death_save: 0
+      },
+      npcs: [],
+      locations: [],
+      facts: [],
+      reputation: { base: 0, faction_modifiers: {} },
+      corpo_heat: { level: 0, decay: 0.1, sources: [] }
+    };
+    await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify(worldState, null, 2));
+  });
+
+  it('POST /api/game/treat-injury - attempts treatment', async () => {
+    const res = await request(app)
+      .post('/api/game/treat-injury')
+      .send({
+        campaign_id: injuryCampaignId,
+        injury_name: 'Broken Arm',
+        medtech_skill: 5
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('success');
+    expect(res.body).toHaveProperty('roll');
+    expect(res.body).toHaveProperty('dv');
+    expect(res.body).toHaveProperty('injury');
+    expect(typeof res.body.success).toBe('boolean');
+  });
+
+  it('POST /api/game/treat-injury - rejects nonexistent injury', async () => {
+    const res = await request(app)
+      .post('/api/game/treat-injury')
+      .send({
+        campaign_id: injuryCampaignId,
+        injury_name: 'Nonexistent Injury',
+        medtech_skill: 5
+      });
+    expect(res.status).toBe(404);
+  });
+});
+
+// ================================================================
+// Reputation Tests
+// ================================================================
+
+describe('Game API - reputation', () => {
+  let repCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Rep Test', tone: 'gritty' });
+    repCampaignId = res.body.id;
+    await setupCharacter(repCampaignId);
+  });
+
+  it('POST /api/game/reputation - modifies reputation', async () => {
+    const res = await request(app)
+      .post('/api/game/reputation')
+      .send({
+        campaign_id: repCampaignId,
+        amount: 5,
+        reason: 'Completed a high-profile gig'
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('previous_base', 0);
+    expect(res.body).toHaveProperty('new_base', 5);
+    expect(res.body).toHaveProperty('reason');
+  });
+
+  it('POST /api/game/faction-rep - modifies faction reputation', async () => {
+    const res = await request(app)
+      .post('/api/game/faction-rep')
+      .send({
+        campaign_id: repCampaignId,
+        faction: 'Arasaka',
+        amount: -3,
+        reason: 'Stole corporate data'
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('previous_base', 0);
+    expect(res.body).toHaveProperty('new_base', -3);
+    expect(res.body).toHaveProperty('reason');
+  });
+
+  it('GET /api/game/reputation-status/:campaignId - returns reputation status', async () => {
+    const res = await request(app)
+      .get(`/api/game/reputation-status/${repCampaignId}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('base', 5);
+    expect(res.body).toHaveProperty('faction_modifiers');
+    expect(res.body).toHaveProperty('corpo_heat');
+    expect(res.body.faction_modifiers).toHaveProperty('Arasaka', -3);
+  });
+});
+
+// ================================================================
+// Reputation Flow Test
+// ================================================================
+
+describe('Game API - reputation flow', () => {
+  let flowRepCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Rep Flow Test', tone: 'gritty' });
+    flowRepCampaignId = res.body.id;
+    await setupCharacter(flowRepCampaignId);
+  });
+
+  it('modify reputation -> check status', async () => {
+    // Step 1: Modify reputation
+    const modRes = await request(app)
+      .post('/api/game/reputation')
+      .send({
+        campaign_id: flowRepCampaignId,
+        amount: 3,
+        reason: 'Helped the locals'
+      });
+    expect(modRes.status).toBe(200);
+
+    // Step 2: Check status
+    const statusRes = await request(app)
+      .get(`/api/game/reputation-status/${flowRepCampaignId}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.base).toBe(3);
+  });
+});
+
+// ================================================================
+// Heat Tests
+// ================================================================
+
+describe('Game API - heat', () => {
+  let heatCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Heat Test', tone: 'gritty' });
+    heatCampaignId = res.body.id;
+    await setupCharacter(heatCampaignId);
+  });
+
+  it('POST /api/game/heat - adds corpo heat', async () => {
+    const res = await request(app)
+      .post('/api/game/heat')
+      .send({
+        campaign_id: heatCampaignId,
+        amount: 5,
+        source: 'Raided Arasaka warehouse'
+      });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('previous_level', 0);
+    expect(res.body).toHaveProperty('new_level', 5);
+    expect(res.body).toHaveProperty('source');
+    expect(res.body).toHaveProperty('consequence_tier');
+  });
+
+  it('POST /api/game/heat-decay - applies heat decay', async () => {
+    const res = await request(app)
+      .post('/api/game/heat-decay')
+      .send({ campaign_id: heatCampaignId });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('previous_level', 5);
+    expect(res.body.new_level).toBeLessThan(5);
+    expect(res.body).toHaveProperty('consequence_tier');
+  });
+});
+
+// ================================================================
+// Heat Flow Test
+// ================================================================
+
+describe('Game API - heat flow', () => {
+  let heatFlowCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Heat Flow Test', tone: 'gritty' });
+    heatFlowCampaignId = res.body.id;
+    await setupCharacter(heatFlowCampaignId);
+  });
+
+  it('add heat -> check status -> decay', async () => {
+    // Step 1: Add heat
+    const heatRes = await request(app)
+      .post('/api/game/heat')
+      .send({
+        campaign_id: heatFlowCampaignId,
+        amount: 4,
+        source: 'Killed corpo guards'
+      });
+    expect(heatRes.status).toBe(200);
+    expect(heatRes.body.new_level).toBe(4);
+
+    // Step 2: Check reputation status includes heat
+    const statusRes = await request(app)
+      .get(`/api/game/reputation-status/${heatFlowCampaignId}`);
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.corpo_heat.level).toBe(4);
+
+    // Step 3: Apply decay
+    const decayRes = await request(app)
+      .post('/api/game/heat-decay')
+      .send({ campaign_id: heatFlowCampaignId });
+    expect(decayRes.status).toBe(200);
+    expect(decayRes.body.new_level).toBeLessThan(4);
+  });
+});
+
+// ================================================================
+// Input Validation Tests
+// ================================================================
+
+describe('Game API - input validation', () => {
+  it('rejects invalid UUID format', async () => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({
+        campaign_id: 'not-a-uuid',
+        attacker_stat: 8,
+        attacker_skill: 5,
+        weapon_damage: '3d6',
+        dv: 13
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects missing campaign_id', async () => {
+    const res = await request(app)
+      .post('/api/game/damage')
+      .send({ amount: 5 });
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 404 for nonexistent campaign with valid UUID', async () => {
+    const res = await request(app)
+      .post('/api/game/damage')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        amount: 5
+      });
+    expect(res.status).toBe(404);
+  });
+
+  it('rejects stat out of range (0)', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 0, skill: 5, dv: 10 });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects stat out of range (11)', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 11, skill: 5, dv: 10 });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects negative damage amount', async () => {
+    const res = await request(app)
+      .post('/api/game/damage')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        amount: -5
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects oversized reason string (501 chars)', async () => {
+    const res = await request(app)
+      .post('/api/game/reputation')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        amount: 1,
+        reason: 'a'.repeat(501)
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects invalid faction name with special characters', async () => {
+    const res = await request(app)
+      .post('/api/game/faction-rep')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        faction: '<script>alert("xss")</script>',
+        amount: 1,
+        reason: 'test'
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects prototype pollution key as faction name', async () => {
+    const res = await request(app)
+      .post('/api/game/faction-rep')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        faction: '__proto__',
+        amount: 1,
+        reason: 'test'
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects invalid weapon_damage format (no dice notation)', async () => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        attacker_stat: 5,
+        attacker_skill: 5,
+        weapon_damage: 'fifteen',
+        dv: 10
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects invalid location', async () => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        attacker_stat: 5,
+        attacker_skill: 5,
+        weapon_damage: '3d6',
+        dv: 10,
+        location: 'arm'
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects non-finite amount for reputation', async () => {
+    const res = await request(app)
+      .post('/api/game/reputation')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        amount: Infinity,
+        reason: 'test'
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects invalid campaign_id format for GET combat-status', async () => {
+    const res = await request(app)
+      .get('/api/game/combat-status/not-a-uuid');
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects invalid campaign_id format for GET reputation-status', async () => {
+    const res = await request(app)
+      .get('/api/game/reputation-status/not-a-uuid');
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects zero heat amount', async () => {
+    const res = await request(app)
+      .post('/api/game/heat')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        amount: 0,
+        source: 'test'
+      });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects empty string for source', async () => {
+    const res = await request(app)
+      .post('/api/game/heat')
+      .send({
+        campaign_id: '00000000-0000-4000-8000-000000000000',
+        amount: 1,
+        source: ''
+      });
+    expect(res.status).toBe(400);
+  });
+});

@@ -1,0 +1,229 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { CombatService } from './CombatService.js';
+import { CampaignManager } from '../campaign/CampaignManager.js';
+import { DatabaseService } from '../database/sqlite.js';
+import { writeJsonAtomic } from '../../utils/json.js';
+import fs from 'fs';
+import path from 'path';
+import type { WorldState } from '../../../shared/types/session.js';
+import type { RngFn } from '../../../shared/dice/index.js';
+
+const TEST_DIR = './test-data-combat';
+const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
+
+let db: DatabaseService;
+let campaignManager: CampaignManager;
+let service: CombatService;
+
+function createSeededRng(values: number[]): RngFn {
+  let index = 0;
+  return (_min: number, _max: number) => {
+    const value = values[index % values.length];
+    index++;
+    return value;
+  };
+}
+
+async function createCampaignWithCharacter(hp: number = 40, bodySp: number = 11, headSp: number = 7) {
+  const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
+  const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
+  const state: WorldState = {
+    character: {
+      name: 'V',
+      role: 'Solo',
+      stats: { INT: 6, REF: 8, DEX: 7, COOL: 6, WILL: 5, LUCK: 4, MOVE: 6, BODY: 7, EMP: 5 },
+      hp: { current: hp, max: 40 },
+      armor: { head: headSp, body: bodySp },
+      death_save: 0,
+      critical_injuries: [],
+    },
+    npcs: [],
+    locations: [],
+    facts: [],
+    reputation: { base: 0, faction_modifiers: {} },
+    corpo_heat: { level: 0, decay: 0.1, sources: [] },
+  };
+  await writeJsonAtomic(wsPath, state, TEST_DIR);
+  return campaign;
+}
+
+beforeEach(() => {
+  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
+  fs.mkdirSync(TEST_DIR, { recursive: true });
+  db = new DatabaseService(TEST_DB);
+  campaignManager = new CampaignManager(db, TEST_DIR);
+  service = new CombatService(db, campaignManager, TEST_DIR);
+});
+
+afterEach(() => {
+  db.close();
+  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
+});
+
+describe('CombatService', () => {
+  describe('resolveAttack', () => {
+    it('resolves a hit with damage and SP ablation', async () => {
+      const campaign = await createCampaignWithCharacter(40, 11);
+      // rollPool: d10=8 (total: stat6+skill5+8=19, vs DV 15 = hit)
+      // rollDamage: 3d6 = [3,4,5] = 12
+      const rng = createSeededRng([8, 3, 4, 5]);
+      const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
+      expect(result.attack.hit).toBe(true);
+      expect(result.damage).toBeDefined();
+      expect(result.damage!.raw_damage).toBe(12);
+      expect(result.damage!.armor_sp).toBe(11);
+      expect(result.damage!.sp_after_ablation).toBe(10); // 11 - 1
+      expect(result.damage!.penetrating_damage).toBe(1); // 12 - 11
+      expect(result.hp_before).toBe(40);
+      expect(result.hp_after).toBe(39); // 40 - 1
+    });
+
+    it('resolves a miss', async () => {
+      const campaign = await createCampaignWithCharacter();
+      // d10=2, total = stat6 + skill5 + 2 = 13, vs DV 15 = miss
+      const rng = createSeededRng([2]);
+      const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
+      expect(result.attack.hit).toBe(false);
+      expect(result.damage).toBeUndefined();
+      expect(result.hp_after).toBe(40);
+    });
+
+    it('assigns critical injury when HP reaches 0', async () => {
+      const campaign = await createCampaignWithCharacter(5, 0);
+      // d10=8 (hit), damage: 3d6=[6,6,6]=18, crit injury d6=1
+      const rng = createSeededRng([8, 6, 6, 6, 1]);
+      const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
+      expect(result.hp_after).toBe(0);
+      expect(result.death_save_required).toBe(true);
+      expect(result.critical_injury).toBeDefined();
+      expect(result.critical_injury!.body_part).toBe('body');
+      expect(result.critical_injury!.treated).toBe(false);
+    });
+
+    it('persists SP ablation across attacks', async () => {
+      const campaign = await createCampaignWithCharacter(40, 11);
+      const rng1 = createSeededRng([8, 1, 1, 1]); // hit, damage 3
+      await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      const status = await service.getStatus(campaign.id);
+      expect(status.armor.body_sp.current).toBe(10); // 11 - 1 ablation
+    });
+
+    it('throws for nonexistent campaign', async () => {
+      await expect(
+        service.resolveAttack('nonexistent', 6, 5, '3d6', 15),
+      ).rejects.toThrow('not found');
+    });
+
+    it('throws for no character', async () => {
+      const campaign = await campaignManager.create({ name: 'Empty', tone: 'gritty' });
+      await expect(
+        service.resolveAttack(campaign.id, 6, 5, '3d6', 15),
+      ).rejects.toThrow('No character');
+    });
+  });
+
+  describe('applyDamage', () => {
+    it('applies direct damage', async () => {
+      const campaign = await createCampaignWithCharacter(40);
+      const result = await service.applyDamage(campaign.id, 15);
+      expect(result.hp_before).toBe(40);
+      expect(result.hp_after).toBe(25);
+    });
+
+    it('caps HP at 0', async () => {
+      const campaign = await createCampaignWithCharacter(10);
+      const result = await service.applyDamage(campaign.id, 20);
+      expect(result.hp_after).toBe(0);
+      expect(result.death_save_required).toBe(true);
+    });
+  });
+
+  describe('heal', () => {
+    it('restores HP', async () => {
+      const campaign = await createCampaignWithCharacter(20);
+      const result = await service.heal(campaign.id, 10);
+      expect(result.hp_before).toBe(20);
+      expect(result.hp_after).toBe(30);
+      expect(result.amount_healed).toBe(10);
+    });
+
+    it('caps at max HP', async () => {
+      const campaign = await createCampaignWithCharacter(35);
+      const result = await service.heal(campaign.id, 20);
+      expect(result.hp_after).toBe(40);
+      expect(result.amount_healed).toBe(5);
+    });
+  });
+
+  describe('treatInjury', () => {
+    it('treats an injury on success', async () => {
+      const campaign = await createCampaignWithCharacter(5, 0);
+      // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, crit d6=1
+      const rng1 = createSeededRng([8, 6, 6, 6, 1]);
+      const attackResult = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      const injuryName = attackResult.critical_injury!.name;
+
+      // Treat: d10=9, total=TECH(5)+medtech(6)+9=20, vs DV13=success
+      const rng2 = createSeededRng([9]);
+      const treatResult = await service.treatInjury(campaign.id, injuryName, 6, rng2);
+      expect(treatResult.success).toBe(true);
+      expect(treatResult.injury.treated).toBe(true);
+    });
+  });
+
+  describe('repairArmor', () => {
+    it('repairs armor SP', async () => {
+      const campaign = await createCampaignWithCharacter(40, 11);
+      // First ablate
+      const rng1 = createSeededRng([8, 1, 1, 1]);
+      await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      // Repair
+      const result = await service.repairArmor(campaign.id, 'body');
+      expect(result.sp_before).toBe(10);
+      expect(result.sp_after).toBe(11);
+    });
+
+    it('does not exceed max SP', async () => {
+      const campaign = await createCampaignWithCharacter(40, 11);
+      const result = await service.repairArmor(campaign.id, 'body', 5);
+      expect(result.sp_after).toBe(11); // already at max
+    });
+  });
+
+  describe('deathSave', () => {
+    it('survives when roll > penalty', async () => {
+      const campaign = await createCampaignWithCharacter(0);
+      const rng = createSeededRng([5]); // roll 5 vs target 1 = survive
+      const result = await service.deathSave(campaign.id, rng);
+      expect(result.survived).toBe(true);
+      expect(result.roll).toBe(5);
+    });
+
+    it('fails when roll <= penalty', async () => {
+      const campaign = await createCampaignWithCharacter(0);
+      const rng1 = createSeededRng([1]); // roll 1 vs target 1 = fail (1 is not > 1)
+      const result = await service.deathSave(campaign.id, rng1);
+      expect(result.survived).toBe(false);
+    });
+  });
+
+  describe('getStatus', () => {
+    it('returns current combat state', async () => {
+      const campaign = await createCampaignWithCharacter(35, 11, 7);
+      const status = await service.getStatus(campaign.id);
+      expect(status.hp.current).toBe(35);
+      expect(status.hp.max).toBe(40);
+      expect(status.armor.body_sp.current).toBe(11);
+      expect(status.armor.head_sp.current).toBe(7);
+      expect(status.critical_injuries).toEqual([]);
+    });
+  });
+
+  describe('NaN/Infinity guards', () => {
+    it('guards against NaN in damage', async () => {
+      const campaign = await createCampaignWithCharacter(40);
+      const result = await service.applyDamage(campaign.id, NaN);
+      expect(Number.isFinite(result.hp_after)).toBe(true);
+    });
+  });
+});

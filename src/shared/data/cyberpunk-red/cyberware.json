@@ -1,0 +1,23 @@
+[
+  { "name": "Neural Link", "type": "neuralware", "humanity_loss": "0", "cost": 500, "description": "Required for chipware and smartgun links", "slots": 5 },
+  { "name": "Chipware Socket", "type": "neuralware", "humanity_loss": "0", "cost": 500, "description": "Slot for behavior/skill chips" },
+  { "name": "Kerenzikov", "type": "neuralware", "humanity_loss": "2d6", "cost": 500, "description": "+2 to Initiative", "notes": "Requires Neural Link" },
+  { "name": "Sandevistan", "type": "neuralware", "humanity_loss": "2d6", "cost": 500, "description": "+3 to Initiative for one turn, 1/session", "notes": "Requires Neural Link" },
+  { "name": "Cyberoptic", "type": "cyberoptics", "humanity_loss": "2d6", "cost": 100, "description": "Cybernetic eye replacement, required for eye options", "slots": 3 },
+  { "name": "Anti-Dazzle", "type": "cyberoptics", "humanity_loss": "0", "cost": 100, "description": "Immune to flashbang effects on eyes" },
+  { "name": "Low Light/IR/UV", "type": "cyberoptics", "humanity_loss": "0", "cost": 500, "description": "See in darkness or through smoke" },
+  { "name": "Targeting Scope", "type": "cyberoptics", "humanity_loss": "2d6", "cost": 500, "description": "+1 to ranged attacks" },
+  { "name": "Cyberaudio Suite", "type": "cyberaudio", "humanity_loss": "2d6", "cost": 500, "description": "Cybernetic ear replacement, required for audio options", "slots": 3 },
+  { "name": "Amplified Hearing", "type": "cyberaudio", "humanity_loss": "0", "cost": 100, "description": "+2 to Perception checks involving hearing" },
+  { "name": "Radio Communicator", "type": "cyberaudio", "humanity_loss": "0", "cost": 100, "description": "Internal radio with 1 mile range" },
+  { "name": "Cyberarm", "type": "external", "humanity_loss": "2d6", "cost": 500, "description": "Cybernetic arm replacement", "slots": 4 },
+  { "name": "Cyberleg", "type": "external", "humanity_loss": "2d6", "cost": 100, "description": "Cybernetic leg replacement", "slots": 3 },
+  { "name": "Popup Melee Weapon", "type": "external", "humanity_loss": "2d6", "cost": 500, "description": "Concealed melee weapon in cyberarm", "notes": "Requires Cyberarm" },
+  { "name": "Popup Ranged Weapon", "type": "external", "humanity_loss": "2d6", "cost": 500, "description": "Concealed ranged weapon in cyberarm", "notes": "Requires Cyberarm" },
+  { "name": "Nasal Filters", "type": "internal", "humanity_loss": "2d6", "cost": 100, "description": "Immune to gas attacks and airborne toxins" },
+  { "name": "Gills", "type": "internal", "humanity_loss": "2d6", "cost": 1000, "description": "Can breathe underwater" },
+  { "name": "Grafted Muscle/Bone Lace", "type": "internal", "humanity_loss": "2d6", "cost": 1000, "description": "+2 BODY stat", "notes": "Cannot exceed natural BODY maximum" },
+  { "name": "Biomonitor", "type": "fashionware", "humanity_loss": "0", "cost": 100, "description": "Displays vitals, alerts when wounded" },
+  { "name": "Chemskin", "type": "fashionware", "humanity_loss": "0", "cost": 100, "description": "Skin changes color on demand" },
+  { "name": "EMP Threading", "type": "fashionware", "humanity_loss": "0", "cost": 10, "description": "Light-up hair or tattoos" }
+]
