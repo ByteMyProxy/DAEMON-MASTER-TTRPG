@@ -1,4 +1,5 @@
 import type { CyberpunkCharacter } from './character.js';
+import type { NetrunState } from './netrun.js';
 
 export interface Session {
   id: string;
@@ -76,6 +77,8 @@ export interface WorldState {
   facts: WorldStateFact[];
   reputation: ReputationState;
   corpo_heat: CorpoHeatState;
+  netrun_state?: NetrunState;
 }
 
 export type { CyberpunkCharacter } from './character.js';
+export type { NetrunState } from './netrun.js';
