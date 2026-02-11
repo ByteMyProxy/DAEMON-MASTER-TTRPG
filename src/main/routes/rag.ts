@@ -55,6 +55,12 @@ const searchRateLimit = rateLimit({
   message: { error: 'Search rate limit exceeded. Try again later.' }
 });
 
+const extractRateLimit = rateLimit({
+  windowMs: 60000,
+  max: 5,
+  message: { error: 'Entity extraction rate limit exceeded. Try again later.' }
+});
+
 const router = Router();
 
 // POST /api/rag/upload
@@ -242,6 +248,128 @@ router.get('/health', async (req: Request, res: Response, next: NextFunction) =>
     const svc = (req as ServiceRequest).services;
     const health = await svc.vectorService.healthCheck();
     res.json(health);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/rag/documents/:id/extract-entities
+router.post('/documents/:id/extract-entities',
+  extractRateLimit,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const documentId = req.params.id;
+
+      if (!isValidUUID(documentId)) {
+        throw new ValidationError('Invalid document ID format');
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5 * 60 * 1000);
+
+      try {
+        const entities = await svc.entityExtractor.extractFromDocument(documentId, controller.signal);
+        res.json({ entities, count: entities.length });
+      } catch (error: unknown) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          res.status(504).json({ error: 'Entity extraction timed out' });
+          return;
+        }
+        throw error;
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/rag/entities?document_id=xxx
+router.get('/entities', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const documentId = req.query.document_id as string;
+
+    if (!documentId) {
+      throw new ValidationError('document_id required');
+    }
+    if (!isValidUUID(documentId)) {
+      throw new ValidationError('Invalid document ID format');
+    }
+
+    const rows = svc.db.getDatabase().prepare(
+      'SELECT * FROM entities WHERE document_id = ? ORDER BY name'
+    ).all(documentId) as Array<Record<string, unknown>>;
+
+    const entities = rows.map(row => ({
+      ...row,
+      properties: (() => {
+        try { return JSON.parse(row.properties as string); }
+        catch { return {}; }
+      })()
+    }));
+
+    res.json({ entities });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/rag/entities/:id
+router.get('/entities/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const entityId = req.params.id;
+
+    if (!isValidUUID(entityId)) {
+      throw new ValidationError('Invalid entity ID format');
+    }
+
+    const row = svc.db.getDatabase().prepare(
+      'SELECT * FROM entities WHERE id = ?'
+    ).get(entityId) as Record<string, unknown> | undefined;
+
+    if (!row) {
+      throw new NotFoundError('Entity');
+    }
+
+    const entity = {
+      ...row,
+      properties: (() => {
+        try { return JSON.parse(row.properties as string); }
+        catch { return {}; }
+      })()
+    };
+
+    res.json({ entity });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/rag/entities/:id
+router.delete('/entities/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const entityId = req.params.id;
+
+    if (!isValidUUID(entityId)) {
+      throw new ValidationError('Invalid entity ID format');
+    }
+
+    const row = svc.db.getDatabase().prepare(
+      'SELECT id FROM entities WHERE id = ?'
+    ).get(entityId);
+
+    if (!row) {
+      throw new NotFoundError('Entity');
+    }
+
+    svc.db.getDatabase().prepare('DELETE FROM entities WHERE id = ?').run(entityId);
+
+    res.status(204).send();
   } catch (error) {
     next(error);
   }
