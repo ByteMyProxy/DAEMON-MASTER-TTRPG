@@ -52,8 +52,8 @@ coverage/
 # Docker
 docker-compose.override.yml
 
-# Application data (Docker volumes)
-data/
+# Application data (Docker volumes, top-level only)
+/data/
 pdfs/
 temp-uploads/
 vector-db/

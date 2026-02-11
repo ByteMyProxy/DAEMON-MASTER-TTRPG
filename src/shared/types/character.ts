@@ -1,0 +1,69 @@
+export type CyberpunkRole = 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy';
+
+export interface CharacterStats {
+  INT?: number;
+  REF?: number;
+  DEX?: number;
+  TECH?: number;
+  COOL?: number;
+  WILL?: number;
+  LUCK?: number;
+  MOVE?: number;
+  BODY?: number;
+  EMP?: number;
+}
+
+export interface CharacterWeapon {
+  name: string;
+  type: 'melee' | 'ranged' | 'exotic';
+  damage: string;
+  ammo?: number;
+  equipped: boolean;
+}
+
+export interface CharacterCyberware {
+  name: string;
+  type: string;
+  humanity_cost: number;
+  active: boolean;
+}
+
+export interface CharacterArmor {
+  head_sp: { current: number; max: number };
+  body_sp: { current: number; max: number };
+}
+
+export interface CharacterSkill {
+  name: string;
+  level: number;
+  stat: string;
+  ip_spent?: number;
+}
+
+export interface ActiveCriticalInjury {
+  name: string;
+  effect: string;
+  body_part: 'head' | 'body';
+  treated: boolean;
+}
+
+export interface CyberpunkCharacter {
+  name: string;
+  role: CyberpunkRole;
+  handle?: string;
+  stats?: CharacterStats;
+  hp?: { current?: number; max?: number };
+  humanity?: number;
+  death_save?: number;
+  skills?: CharacterSkill[];
+  cyberware?: (string | CharacterCyberware)[];
+  gear?: string[];
+  weapons?: (string | CharacterWeapon)[];
+  armor?: { head?: number; body?: number } | CharacterArmor;
+  money?: number;
+  lifepath?: string;
+  ip?: number;
+  wounds?: string[];
+  conditions?: string[];
+  critical_injuries?: ActiveCriticalInjury[];
+}
