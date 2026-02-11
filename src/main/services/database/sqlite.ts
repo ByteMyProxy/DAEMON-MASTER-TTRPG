@@ -37,6 +37,10 @@ export class DatabaseService {
     if (currentVersion < 2) {
       this.migrateToV2();
     }
+
+    if (currentVersion < 3) {
+      this.migrateToV3();
+    }
   }
 
   private migrateToV1(): void {
@@ -111,6 +115,31 @@ export class DatabaseService {
       CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
 
       INSERT INTO schema_version (version) VALUES (2);
+    `);
+  }
+
+  private migrateToV3(): void {
+    this.db.exec(`
+      CREATE TABLE entities (
+        id TEXT PRIMARY KEY,
+        document_id TEXT NOT NULL,
+        chunk_id TEXT,
+        name TEXT NOT NULL CHECK(length(name) <= 500),
+        entity_type TEXT NOT NULL CHECK(entity_type IN ('npc', 'location', 'corporation', 'gear')),
+        description TEXT NOT NULL CHECK(length(description) <= 5000),
+        properties TEXT NOT NULL DEFAULT '{}' CHECK(length(properties) <= 10240),
+        source_text TEXT NOT NULL CHECK(length(source_text) <= 5000),
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (document_id) REFERENCES pdf_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (chunk_id) REFERENCES text_chunks(id) ON DELETE SET NULL
+      );
+
+      CREATE INDEX idx_entities_document ON entities(document_id);
+      CREATE INDEX idx_entities_type ON entities(entity_type);
+      CREATE INDEX idx_entities_name ON entities(name);
+      CREATE UNIQUE INDEX idx_entities_dedup ON entities(document_id, name, entity_type);
+
+      INSERT INTO schema_version (version) VALUES (3);
     `);
   }
 
