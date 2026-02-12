@@ -1,0 +1,246 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { ValidationError } from '../../shared/errors.js';
+import type { ServiceRequest } from '../server.js';
+import { isValidUUID } from '../server.js';
+import type { MissionType } from '../../shared/types/mission.js';
+
+const router = Router();
+
+// TODO SEC-7: Add authentication middleware to all routes
+
+// POST /generate/:campaignId - Generate new mission
+router.post('/generate/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign_id format');
+    }
+
+    const body = req.body as { type?: MissionType; context?: string };
+
+    // Validate type
+    if (!body.type || !['datasteal', 'extraction', 'sabotage'].includes(body.type)) {
+      throw new ValidationError('type must be one of: datasteal, extraction, sabotage');
+    }
+
+    // Validate context (optional)
+    if (body.context !== undefined) {
+      if (typeof body.context !== 'string') {
+        throw new ValidationError('context must be a string');
+      }
+      if (body.context.length > 1000) {
+        throw new ValidationError('context must be 1000 characters or less');
+      }
+    }
+
+    const mission = await svc.missionService.generateMission(
+      req.params.campaignId,
+      body.type,
+      body.context
+    );
+
+    res.json(mission);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /available/:campaignId - List available gigs
+router.get('/available/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign_id format');
+    }
+
+    const missions = await svc.missionService.getAvailableGigs(req.params.campaignId);
+
+    res.json(missions);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /accept/:campaignId/:missionId - Accept mission
+router.post(
+  '/accept/:campaignId/:missionId',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+
+      if (!isValidUUID(req.params.campaignId)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+
+      if (!isValidUUID(req.params.missionId)) {
+        throw new ValidationError('Invalid mission_id format');
+      }
+
+      const mission = await svc.missionService.acceptMission(
+        req.params.campaignId,
+        req.params.missionId
+      );
+
+      res.json(mission);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /reveal/:campaignId/:missionId - Reveal NPC info
+router.post(
+  '/reveal/:campaignId/:missionId',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+
+      if (!isValidUUID(req.params.campaignId)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+
+      if (!isValidUUID(req.params.missionId)) {
+        throw new ValidationError('Invalid mission_id format');
+      }
+
+      const body = req.body as { npcName?: string; interactionContext?: string };
+
+      // Validate npcName
+      if (!body.npcName || typeof body.npcName !== 'string') {
+        throw new ValidationError('npcName must be a string');
+      }
+      if (body.npcName.length > 100) {
+        throw new ValidationError('npcName must be 100 characters or less');
+      }
+
+      // Validate interactionContext
+      if (!body.interactionContext || typeof body.interactionContext !== 'string') {
+        throw new ValidationError('interactionContext must be a string');
+      }
+      if (body.interactionContext.length > 1000) {
+        throw new ValidationError('interactionContext must be 1000 characters or less');
+      }
+
+      const result = await svc.missionService.revealInfo(
+        req.params.campaignId,
+        req.params.missionId,
+        body.npcName,
+        body.interactionContext
+      );
+
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /status/:campaignId/:missionId - Get visible mission info
+router.get(
+  '/status/:campaignId/:missionId',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+
+      if (!isValidUUID(req.params.campaignId)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+
+      if (!isValidUUID(req.params.missionId)) {
+        throw new ValidationError('Invalid mission_id format');
+      }
+
+      const info = await svc.missionService.getVisibleMissionInfo(
+        req.params.campaignId,
+        req.params.missionId
+      );
+
+      res.json(info);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /progress/:campaignId/:missionId - Update mission progress
+router.post(
+  '/progress/:campaignId/:missionId',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+
+      if (!isValidUUID(req.params.campaignId)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+
+      if (!isValidUUID(req.params.missionId)) {
+        throw new ValidationError('Invalid mission_id format');
+      }
+
+      const body = req.body as { objectiveId?: string; status?: 'completed' | 'failed' };
+
+      // Validate objectiveId
+      if (!body.objectiveId || typeof body.objectiveId !== 'string') {
+        throw new ValidationError('objectiveId must be a string');
+      }
+      if (!isValidUUID(body.objectiveId)) {
+        throw new ValidationError('Invalid objectiveId format');
+      }
+
+      // Validate status
+      if (!body.status || !['completed', 'failed'].includes(body.status)) {
+        throw new ValidationError('status must be either "completed" or "failed"');
+      }
+
+      const mission = await svc.missionService.updateMissionProgress(
+        req.params.campaignId,
+        req.params.missionId,
+        body.objectiveId,
+        body.status
+      );
+
+      res.json(mission);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /complete/:campaignId/:missionId - Complete mission
+router.post(
+  '/complete/:campaignId/:missionId',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+
+      if (!isValidUUID(req.params.campaignId)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
+
+      if (!isValidUUID(req.params.missionId)) {
+        throw new ValidationError('Invalid mission_id format');
+      }
+
+      const body = req.body as { outcome?: 'success' | 'failure' | 'partial' };
+
+      // Validate outcome
+      if (!body.outcome || !['success', 'failure', 'partial'].includes(body.outcome)) {
+        throw new ValidationError('outcome must be one of: success, failure, partial');
+      }
+
+      const result = await svc.missionService.completeMission(
+        req.params.campaignId,
+        req.params.missionId,
+        body.outcome
+      );
+
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+export default router;
