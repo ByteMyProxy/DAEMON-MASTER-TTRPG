@@ -55,6 +55,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         validateString(context, 'Context', 1000);
       }
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 45), name/context string-validated; validatePath() enforces directory containment in service
       const floors = await service.generateArchitecture(campaignId, difficulty, name, context);
       res.json({ floors });
     } catch (error) {
@@ -74,6 +75,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         validateString(architectureName, 'Architecture name', 100);
       }
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 70), architectureName is string-validated (line 75) and regex-validated in service; validatePath() enforces directory containment
       const state = await service.initiateDive(campaignId, architectureName);
       res.json({ state });
     } catch (error) {
@@ -90,6 +92,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { direction } = req.body;
       validateDirection(direction);
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 90), direction is enum-validated; validatePath() enforces directory containment in service
       const state = await service.moveFloor(campaignId, direction);
       res.json({ state });
     } catch (error) {
@@ -110,6 +113,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         validateString(programName, 'Program name', 100);
       }
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 107), action enum-validated, programName string-validated; validatePath() enforces directory containment
       const result = await service.resolveICEEncounter(campaignId, action, programName);
       res.json({ result });
     } catch (error) {
@@ -126,6 +130,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { programName } = req.body;
       validateString(programName, 'Program name', 100);
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 129), programName string-validated; validatePath() enforces directory containment in service
       const program = await service.activateProgram(campaignId, programName);
       res.json({ program });
     } catch (error) {
@@ -139,6 +144,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 145); validatePath() enforces directory containment in service
       const state = await service.endDive(campaignId);
       res.json({ state });
     } catch (error) {
@@ -152,6 +158,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 159); validatePath() enforces directory containment in service
       const state = await service.getNetrunStatus(campaignId);
       res.json({ state });
     } catch (error) {
@@ -165,6 +172,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
+      // deepcode ignore PT: campaignId is UUID-validated (line 173); validatePath() enforces directory containment in service
       const architectures = await service.listArchitectures(campaignId);
       res.json({ architectures });
     } catch (error) {
