@@ -1,12 +1,14 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Swords, Users, Map, BookOpen, Settings } from 'lucide-react';
+import { LayoutDashboard, Swords, Users, Cpu, Target, Map, TrendingUp, Settings } from 'lucide-react';
 
 const navItems = [
-  { to: '/', icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/campaigns', icon: Swords, label: 'Campaigns' },
-  { to: '/characters', icon: Users, label: 'Characters' },
-  { to: '/world', icon: Map, label: 'World' },
-  { to: '/rules', icon: BookOpen, label: 'Rules' },
+  { to: '/', icon: LayoutDashboard, label: 'Dashboard' },       // #18
+  { to: '/character', icon: Users, label: 'Character' },         // #19
+  { to: '/combat', icon: Swords, label: 'Combat' },              // #21
+  { to: '/netrunning', icon: Cpu, label: 'Netrunning' },         // #22
+  { to: '/missions', icon: Target, label: 'Missions' },          // #24
+  { to: '/world', icon: Map, label: 'World' },                   // #25
+  { to: '/reputation', icon: TrendingUp, label: 'Reputation' },  // #23
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
 

@@ -156,6 +156,17 @@ export class SessionManager {
     );
   }
 
+  async getActiveSession(campaignId: string): Promise<Session | null> {
+    const stmt = this.db.getDatabase().prepare(`
+      SELECT id, campaign_id, started_at, ended_at, summary FROM sessions
+      WHERE campaign_id = ? AND ended_at IS NULL
+      ORDER BY started_at DESC
+      LIMIT 1
+    `);
+    const row = stmt.get(campaignId) as Session | undefined;
+    return row ?? null;
+  }
+
   async listSnapshots(campaignId: string): Promise<Snapshot[]> {
     const stmt = this.db.getDatabase().prepare(`
       SELECT * FROM snapshots WHERE campaign_id = ? ORDER BY created_at DESC

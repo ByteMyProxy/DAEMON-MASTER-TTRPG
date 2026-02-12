@@ -17,6 +17,8 @@ export interface CampaignMetadata {
   name: string;
   session_count: number;
   last_played: string | null;
+  tone: CampaignTone;
+  character_name: string | null;
 }
 
 export interface CreateCampaignInput {
