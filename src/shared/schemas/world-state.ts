@@ -75,7 +75,7 @@ export const WorldStateSchema = {
         active: { type: 'boolean' as const },
         architecture_name: { type: 'string' as const, maxLength: 200 },
         current_floor: { type: 'number' as const, minimum: 0, maximum: 20 },
-        max_floor: { type: 'number' as const, minimum: 1, maximum: 20 },
+        max_floor: { type: 'number' as const, minimum: 0, maximum: 20 },
         floors: {
           type: 'array' as const,
           maxItems: 20,
@@ -152,6 +152,401 @@ export const WorldStateSchema = {
           type: 'array' as const,
           items: { type: 'string' as const, maxLength: 500 },
           maxItems: 100
+        }
+      },
+      additionalProperties: false
+    },
+    mission_state: {
+      type: 'object' as const,
+      required: ['active_missions', 'available_gigs', 'completed'] as const,
+      properties: {
+        active_missions: {
+          type: 'array' as const,
+          maxItems: 50,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'name', 'type', 'status', 'fixer', 'objectives', 'npcs', 'complications', 'rewards', 'revealed_info', 'created_at'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 100 },
+              name: { type: 'string' as const, maxLength: 200 },
+              type: { type: 'string' as const, enum: ['datasteal', 'extraction', 'sabotage'] },
+              status: { type: 'string' as const, enum: ['available', 'active', 'completed', 'failed'] },
+              fixer: { type: 'string' as const, maxLength: 200 },
+              objectives: {
+                type: 'array' as const,
+                maxItems: 20,
+                items: {
+                  type: 'object' as const,
+                  required: ['id', 'description', 'status', 'revealed'] as const,
+                  properties: {
+                    id: { type: 'string' as const, maxLength: 100 },
+                    description: { type: 'string' as const, maxLength: 500 },
+                    status: { type: 'string' as const, enum: ['pending', 'completed', 'failed'] },
+                    revealed: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
+              npcs: {
+                type: 'array' as const,
+                maxItems: 20,
+                items: {
+                  type: 'object' as const,
+                  required: ['name', 'role', 'known_info', 'hidden_info'] as const,
+                  properties: {
+                    name: { type: 'string' as const, maxLength: 200 },
+                    role: { type: 'string' as const, maxLength: 200 },
+                    known_info: {
+                      type: 'array' as const,
+                      items: { type: 'string' as const, maxLength: 500 },
+                      maxItems: 50
+                    },
+                    hidden_info: {
+                      type: 'array' as const,
+                      items: { type: 'string' as const, maxLength: 500 },
+                      maxItems: 50
+                    }
+                  },
+                  additionalProperties: false
+                }
+              },
+              complications: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['description', 'probability', 'triggered'] as const,
+                  properties: {
+                    description: { type: 'string' as const, maxLength: 500 },
+                    probability: { type: 'number' as const, minimum: 0, maximum: 1 },
+                    triggered: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
+              rewards: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['type', 'amount', 'description'] as const,
+                  properties: {
+                    type: { type: 'string' as const, maxLength: 100 },
+                    amount: { type: 'number' as const, minimum: 0 },
+                    description: { type: 'string' as const, maxLength: 500 }
+                  },
+                  additionalProperties: false
+                }
+              },
+              revealed_info: {
+                type: 'array' as const,
+                items: { type: 'string' as const, maxLength: 500 },
+                maxItems: 100
+              },
+              created_at: { type: 'string' as const, maxLength: 50 }
+            },
+            additionalProperties: false
+          }
+        },
+        available_gigs: {
+          type: 'array' as const,
+          maxItems: 50,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'name', 'type', 'status', 'fixer', 'objectives', 'npcs', 'complications', 'rewards', 'revealed_info', 'created_at'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 100 },
+              name: { type: 'string' as const, maxLength: 200 },
+              type: { type: 'string' as const, enum: ['datasteal', 'extraction', 'sabotage'] },
+              status: { type: 'string' as const, enum: ['available', 'active', 'completed', 'failed'] },
+              fixer: { type: 'string' as const, maxLength: 200 },
+              objectives: {
+                type: 'array' as const,
+                maxItems: 20,
+                items: {
+                  type: 'object' as const,
+                  required: ['id', 'description', 'status', 'revealed'] as const,
+                  properties: {
+                    id: { type: 'string' as const, maxLength: 100 },
+                    description: { type: 'string' as const, maxLength: 500 },
+                    status: { type: 'string' as const, enum: ['pending', 'completed', 'failed'] },
+                    revealed: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
+              npcs: {
+                type: 'array' as const,
+                maxItems: 20,
+                items: {
+                  type: 'object' as const,
+                  required: ['name', 'role', 'known_info', 'hidden_info'] as const,
+                  properties: {
+                    name: { type: 'string' as const, maxLength: 200 },
+                    role: { type: 'string' as const, maxLength: 200 },
+                    known_info: {
+                      type: 'array' as const,
+                      items: { type: 'string' as const, maxLength: 500 },
+                      maxItems: 50
+                    },
+                    hidden_info: {
+                      type: 'array' as const,
+                      items: { type: 'string' as const, maxLength: 500 },
+                      maxItems: 50
+                    }
+                  },
+                  additionalProperties: false
+                }
+              },
+              complications: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['description', 'probability', 'triggered'] as const,
+                  properties: {
+                    description: { type: 'string' as const, maxLength: 500 },
+                    probability: { type: 'number' as const, minimum: 0, maximum: 1 },
+                    triggered: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
+              rewards: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['type', 'amount', 'description'] as const,
+                  properties: {
+                    type: { type: 'string' as const, maxLength: 100 },
+                    amount: { type: 'number' as const, minimum: 0 },
+                    description: { type: 'string' as const, maxLength: 500 }
+                  },
+                  additionalProperties: false
+                }
+              },
+              revealed_info: {
+                type: 'array' as const,
+                items: { type: 'string' as const, maxLength: 500 },
+                maxItems: 100
+              },
+              created_at: { type: 'string' as const, maxLength: 50 }
+            },
+            additionalProperties: false
+          }
+        },
+        completed: {
+          type: 'array' as const,
+          maxItems: 200,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'name', 'type', 'status', 'fixer', 'objectives', 'npcs', 'complications', 'rewards', 'revealed_info', 'created_at'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 100 },
+              name: { type: 'string' as const, maxLength: 200 },
+              type: { type: 'string' as const, enum: ['datasteal', 'extraction', 'sabotage'] },
+              status: { type: 'string' as const, enum: ['available', 'active', 'completed', 'failed'] },
+              fixer: { type: 'string' as const, maxLength: 200 },
+              objectives: {
+                type: 'array' as const,
+                maxItems: 20,
+                items: {
+                  type: 'object' as const,
+                  required: ['id', 'description', 'status', 'revealed'] as const,
+                  properties: {
+                    id: { type: 'string' as const, maxLength: 100 },
+                    description: { type: 'string' as const, maxLength: 500 },
+                    status: { type: 'string' as const, enum: ['pending', 'completed', 'failed'] },
+                    revealed: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
+              npcs: {
+                type: 'array' as const,
+                maxItems: 20,
+                items: {
+                  type: 'object' as const,
+                  required: ['name', 'role', 'known_info', 'hidden_info'] as const,
+                  properties: {
+                    name: { type: 'string' as const, maxLength: 200 },
+                    role: { type: 'string' as const, maxLength: 200 },
+                    known_info: {
+                      type: 'array' as const,
+                      items: { type: 'string' as const, maxLength: 500 },
+                      maxItems: 50
+                    },
+                    hidden_info: {
+                      type: 'array' as const,
+                      items: { type: 'string' as const, maxLength: 500 },
+                      maxItems: 50
+                    }
+                  },
+                  additionalProperties: false
+                }
+              },
+              complications: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['description', 'probability', 'triggered'] as const,
+                  properties: {
+                    description: { type: 'string' as const, maxLength: 500 },
+                    probability: { type: 'number' as const, minimum: 0, maximum: 1 },
+                    triggered: { type: 'boolean' as const }
+                  },
+                  additionalProperties: false
+                }
+              },
+              rewards: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['type', 'amount', 'description'] as const,
+                  properties: {
+                    type: { type: 'string' as const, maxLength: 100 },
+                    amount: { type: 'number' as const, minimum: 0 },
+                    description: { type: 'string' as const, maxLength: 500 }
+                  },
+                  additionalProperties: false
+                }
+              },
+              revealed_info: {
+                type: 'array' as const,
+                items: { type: 'string' as const, maxLength: 500 },
+                maxItems: 100
+              },
+              created_at: { type: 'string' as const, maxLength: 50 }
+            },
+            additionalProperties: false
+          }
+        }
+      },
+      additionalProperties: false
+    },
+    consequence_state: {
+      type: 'object' as const,
+      required: ['active', 'triggered_history'] as const,
+      properties: {
+        active: {
+          type: 'array' as const,
+          maxItems: 100,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'name', 'description', 'trigger_type', 'effects', 'status', 'created_at'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 100 },
+              name: { type: 'string' as const, maxLength: 200 },
+              description: { type: 'string' as const, maxLength: 1000 },
+              trigger_type: { type: 'string' as const, enum: ['reactive', 'time_based'] },
+              reactive_conditions: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['field', 'operator', 'value'] as const,
+                  properties: {
+                    field: { type: 'string' as const, maxLength: 100 },
+                    operator: { type: 'string' as const, enum: ['gt', 'lt', 'eq', 'gte', 'lte', 'changed'] },
+                    value: { oneOf: [{ type: 'number' as const }, { type: 'string' as const, maxLength: 200 }] }
+                  },
+                  additionalProperties: false
+                }
+              },
+              time_trigger: {
+                type: 'object' as const,
+                required: ['type'] as const,
+                properties: {
+                  type: { type: 'string' as const, enum: ['sessions_delay', 'in_game_time'] },
+                  delay_sessions: { type: 'number' as const, minimum: 0, maximum: 1000 },
+                  trigger_time: { type: 'string' as const, maxLength: 50 }
+                },
+                additionalProperties: false
+              },
+              effects: {
+                type: 'array' as const,
+                items: { type: 'string' as const, maxLength: 500 },
+                maxItems: 20
+              },
+              status: { type: 'string' as const, enum: ['pending', 'triggered', 'resolved', 'expired'] },
+              created_at: { type: 'string' as const, maxLength: 50 },
+              triggered_at: { type: 'string' as const, maxLength: 50 },
+              resolved_at: { type: 'string' as const, maxLength: 50 }
+            },
+            additionalProperties: false
+          }
+        },
+        triggered_history: {
+          type: 'array' as const,
+          maxItems: 500,
+          items: {
+            type: 'object' as const,
+            required: ['id', 'name', 'description', 'trigger_type', 'effects', 'status', 'created_at'] as const,
+            properties: {
+              id: { type: 'string' as const, maxLength: 100 },
+              name: { type: 'string' as const, maxLength: 200 },
+              description: { type: 'string' as const, maxLength: 1000 },
+              trigger_type: { type: 'string' as const, enum: ['reactive', 'time_based'] },
+              reactive_conditions: {
+                type: 'array' as const,
+                maxItems: 10,
+                items: {
+                  type: 'object' as const,
+                  required: ['field', 'operator', 'value'] as const,
+                  properties: {
+                    field: { type: 'string' as const, maxLength: 100 },
+                    operator: { type: 'string' as const, enum: ['gt', 'lt', 'eq', 'gte', 'lte', 'changed'] },
+                    value: { oneOf: [{ type: 'number' as const }, { type: 'string' as const, maxLength: 200 }] }
+                  },
+                  additionalProperties: false
+                }
+              },
+              time_trigger: {
+                type: 'object' as const,
+                required: ['type'] as const,
+                properties: {
+                  type: { type: 'string' as const, enum: ['sessions_delay', 'in_game_time'] },
+                  delay_sessions: { type: 'number' as const, minimum: 0, maximum: 1000 },
+                  trigger_time: { type: 'string' as const, maxLength: 50 }
+                },
+                additionalProperties: false
+              },
+              effects: {
+                type: 'array' as const,
+                items: { type: 'string' as const, maxLength: 500 },
+                maxItems: 20
+              },
+              status: { type: 'string' as const, enum: ['pending', 'triggered', 'resolved', 'expired'] },
+              created_at: { type: 'string' as const, maxLength: 50 },
+              triggered_at: { type: 'string' as const, maxLength: 50 },
+              resolved_at: { type: 'string' as const, maxLength: 50 }
+            },
+            additionalProperties: false
+          }
+        }
+      },
+      additionalProperties: false
+    },
+    rendering_context: {
+      type: 'object' as const,
+      required: ['player_location', 'known_locations', 'detail_overrides'] as const,
+      properties: {
+        player_location: { type: 'string' as const, maxLength: 200 },
+        known_locations: {
+          type: 'array' as const,
+          items: { type: 'string' as const, maxLength: 200 },
+          maxItems: 500
+        },
+        detail_overrides: {
+          type: 'object' as const,
+          additionalProperties: {
+            type: 'string' as const,
+            enum: ['immediate', 'adjacent', 'distant', 'rumored']
+          },
+          maxProperties: 100
         }
       },
       additionalProperties: false
