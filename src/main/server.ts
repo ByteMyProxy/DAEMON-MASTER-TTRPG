@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import { DatabaseService } from './services/database/sqlite.js';
 import { CampaignManager } from './services/campaign/CampaignManager.js';
+import { CharacterManager } from './services/character/CharacterManager.js';
 import { SessionManager } from './services/campaign/SessionManager.js';
 import { ChromaDBService } from './services/rag/chromadb.js';
 import { PDFExtractor } from './services/pdf/PDFExtractor.js';
@@ -26,6 +27,7 @@ import renderingRoutes from './routes/rendering.js';
 import consequenceRoutes from './routes/consequences.js';
 import { createNetrunningRouter } from './routes/netrunning.js';
 import missionRoutes from './routes/missions.js';
+import characterRoutes from './routes/characters.js';
 
 dotenv.config();
 
@@ -46,6 +48,7 @@ export interface ServiceRequest extends Request {
     renderingService: CognitiveRenderingService;
     consequenceService: ConsequenceService;
     missionService: MissionService;
+    characterManager: CharacterManager;
   };
 }
 
@@ -143,6 +146,7 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 // Initialize services
 const db = new DatabaseService();
 const campaignManager = new CampaignManager(db);
+const characterManager = new CharacterManager(db);
 const sessionManager = new SessionManager(db, campaignManager);
 const combatService = new CombatService(db, campaignManager);
 const reputationService = new ReputationService(db, campaignManager);
@@ -170,7 +174,7 @@ const missionService = new MissionService(db, campaignManager, llmClient, ragSea
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager };
   next();
 });
 
@@ -193,6 +197,11 @@ app.get('/api/netrunning/*', readRateLimit);
 app.post('/api/missions/generate/*', llmRateLimit);
 app.post('/api/missions/*', writeRateLimit);
 app.get('/api/missions/*', readRateLimit);
+app.post('/api/characters', writeRateLimit);
+app.put('/api/characters/:id', writeRateLimit);
+app.delete('/api/characters/:id', writeRateLimit);
+app.get('/api/characters', readRateLimit);
+app.get('/api/characters/:id', readRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -203,6 +212,7 @@ app.use('/api/rendering', renderingRoutes);
 app.use('/api/consequences', consequenceRoutes);
 app.use('/api/netrunning', createNetrunningRouter(netrunningService));
 app.use('/api/missions', missionRoutes);
+app.use('/api/characters', characterRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -303,5 +313,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
 export default app;

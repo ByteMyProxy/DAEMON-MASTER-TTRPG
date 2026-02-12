@@ -78,3 +78,20 @@ export interface CharacterSummary {
   role: CyberpunkRole;
   handle?: string;
 }
+
+export interface LibraryCharacter {
+  id: string;
+  name: string;
+  role: CyberpunkRole;
+  created_at: string;
+  updated_at: string;
+  data: CyberpunkCharacter;
+}
+
+export interface CreateCharacterInput {
+  data: CyberpunkCharacter;
+}
+
+export interface UpdateCharacterInput {
+  data: CyberpunkCharacter;
+}

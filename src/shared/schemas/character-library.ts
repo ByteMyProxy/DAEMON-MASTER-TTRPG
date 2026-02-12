@@ -1,0 +1,151 @@
+import Ajv from 'ajv';
+
+// Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
+
+const cyberwareItemSchema = {
+  oneOf: [
+    { type: 'string' as const, maxLength: 200 },
+    {
+      type: 'object' as const,
+      required: ['name', 'type', 'humanity_cost', 'active'] as const,
+      properties: {
+        name: { type: 'string' as const, maxLength: 200 },
+        type: { type: 'string' as const, maxLength: 100 },
+        humanity_cost: { type: 'number' as const, minimum: 0, maximum: 100 },
+        active: { type: 'boolean' as const }
+      },
+      additionalProperties: false
+    }
+  ]
+};
+
+const weaponItemSchema = {
+  oneOf: [
+    { type: 'string' as const, maxLength: 200 },
+    {
+      type: 'object' as const,
+      required: ['name', 'type', 'damage', 'equipped'] as const,
+      properties: {
+        name: { type: 'string' as const, maxLength: 200 },
+        type: { type: 'string' as const, enum: ['melee', 'ranged', 'exotic'] },
+        damage: { type: 'string' as const, maxLength: 100 },
+        ammo: { type: 'number' as const, minimum: 0, maximum: 1000 },
+        equipped: { type: 'boolean' as const }
+      },
+      additionalProperties: false
+    }
+  ]
+};
+
+const skillItemSchema = {
+  type: 'object' as const,
+  required: ['name', 'level', 'stat'] as const,
+  properties: {
+    name: { type: 'string' as const, maxLength: 200 },
+    level: { type: 'number' as const, minimum: 0, maximum: 10 },
+    stat: { type: 'string' as const, maxLength: 50 },
+    ip_spent: { type: 'number' as const, minimum: 0, maximum: 10000 }
+  },
+  additionalProperties: false
+};
+
+const criticalInjuryItemSchema = {
+  type: 'object' as const,
+  required: ['name', 'effect', 'body_part', 'treated'] as const,
+  properties: {
+    name: { type: 'string' as const, maxLength: 200 },
+    effect: { type: 'string' as const, maxLength: 500 },
+    body_part: { type: 'string' as const, enum: ['head', 'body'] },
+    treated: { type: 'boolean' as const }
+  },
+  additionalProperties: false
+};
+
+const spValueSchema = {
+  type: 'object' as const,
+  required: ['current', 'max'] as const,
+  properties: {
+    current: { type: 'number' as const, minimum: 0, maximum: 100 },
+    max: { type: 'number' as const, minimum: 0, maximum: 100 }
+  },
+  additionalProperties: false
+};
+
+const armorSchema = {
+  oneOf: [
+    {
+      type: 'object' as const,
+      properties: {
+        head: { type: 'number' as const, minimum: 0, maximum: 50 },
+        body: { type: 'number' as const, minimum: 0, maximum: 50 }
+      },
+      additionalProperties: false
+    },
+    {
+      type: 'object' as const,
+      properties: {
+        head_sp: spValueSchema,
+        body_sp: spValueSchema
+      },
+      additionalProperties: false
+    }
+  ]
+};
+
+export const LibraryCharacterSchema = {
+  type: 'object' as const,
+  required: ['name', 'role'] as const,
+  properties: {
+    name: { type: 'string' as const, minLength: 1, maxLength: 100 },
+    role: {
+      type: 'string' as const,
+      enum: ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy']
+    },
+    handle: { type: 'string' as const, maxLength: 100 },
+    stats: {
+      type: 'object' as const,
+      propertyNames: {
+        enum: ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP']
+      },
+      additionalProperties: { type: 'number' as const, minimum: 0, maximum: 20 }
+    },
+    hp: {
+      type: 'object' as const,
+      properties: {
+        current: { type: 'number' as const, minimum: -10, maximum: 100 },
+        max: { type: 'number' as const, minimum: 0, maximum: 100 }
+      },
+      maxProperties: 2,
+      additionalProperties: false
+    },
+    skills: { type: 'array' as const, maxItems: 100, items: skillItemSchema },
+    cyberware: { type: 'array' as const, maxItems: 100, items: cyberwareItemSchema },
+    gear: { type: 'array' as const, maxItems: 100, items: { type: 'string' as const, maxLength: 200 } },
+    weapons: { type: 'array' as const, maxItems: 50, items: weaponItemSchema },
+    armor: armorSchema,
+    money: { type: 'number' as const, minimum: 0, maximum: 100000000 },
+    lifepath: { type: 'string' as const, maxLength: 5000 },
+    humanity: { type: 'number' as const, minimum: 0, maximum: 100 },
+    death_save: { type: 'number' as const, minimum: 0, maximum: 10 },
+    ip: { type: 'number' as const, minimum: 0, maximum: 10000 },
+    wounds: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
+    conditions: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
+    critical_injuries: { type: 'array' as const, maxItems: 50, items: criticalInjuryItemSchema }
+  },
+  additionalProperties: false,
+  maxProperties: 20
+};
+
+const ajv = new Ajv();
+export const validateCharacterData = ajv.compile(LibraryCharacterSchema);
+
+/**
+ * Format Ajv validation errors into a human-readable summary.
+ * Used by CharacterManager to produce clear error messages.
+ */
+export function formatValidationErrors(errors: typeof validateCharacterData.errors): string {
+  if (!errors || errors.length === 0) return 'Unknown validation error';
+  return errors
+    .map(e => `${e.instancePath || '/'} ${e.message}`)
+    .join('; ');
+}

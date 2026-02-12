@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(3);
+    expect(version.version).toBe(4);
     db.close();
   });
 
@@ -138,6 +138,33 @@ describe('DatabaseService - schema', () => {
     expect(indexNames).toContain('idx_entities_type');
     expect(indexNames).toContain('idx_entities_name');
     expect(indexNames).toContain('idx_entities_dedup');
+
+    db.close();
+  });
+
+  it('creates v4 characters table', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const tables = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+    ).all() as { name: string }[];
+
+    const tableNames = tables.map(t => t.name);
+    expect(tableNames).toContain('characters');
+
+    db.close();
+  });
+
+  it('creates v4 indexes', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const indexes = db.getDatabase().prepare(
+      "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL"
+    ).all() as { name: string }[];
+
+    const indexNames = indexes.map(i => i.name);
+    expect(indexNames).toContain('idx_characters_name');
+    expect(indexNames).toContain('idx_characters_role');
 
     db.close();
   });
@@ -423,7 +450,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(3);
+    expect(version.version).toBe(4);
     db2.close();
   });
 });

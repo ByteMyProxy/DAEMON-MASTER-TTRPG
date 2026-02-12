@@ -5,6 +5,9 @@ AI-driven Game Master for solo Cyberpunk Red players.
 ## Quick Start
 
 ```bash
+# IMPORTANT: This project requires Node 22 (nvm default is 20)
+source ~/.nvm/nvm.sh && nvm use 22
+
 # Development
 npm install
 npm run dev          # Vite + Node hot reload (localhost:3000)
@@ -17,6 +20,8 @@ docker-compose up -d --build
 npm test
 npm run typecheck    # TypeScript validation
 ```
+
+**Node version**: Native modules (`better-sqlite3`) are compiled for Node 22 (MODULE_VERSION 127). Always run `source ~/.nvm/nvm.sh && nvm use 22` before any npm commands. Wrong Node version causes "Module did not self-register" errors.
 
 ## Structure
 
@@ -152,3 +157,4 @@ At conversation start, BEFORE any work:
 - Don't hide/show/remove features based on assumptions about platform needs
 - If conversation context shows active work on a feature for a platform, that feature should remain available there
 - When unsure about scope, ask first rather than making "helpful" additions
+- **Planning interviews**: Use conversational plain-text questions, NOT the AskUserQuestion tool. The user prefers interview-style back-and-forth over clickable prompt UIs.
