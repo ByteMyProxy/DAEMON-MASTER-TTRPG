@@ -461,6 +461,37 @@ export class CombatService {
     return result!;
   }
 
+  async getCharacterData(campaignId: string): Promise<{
+    character: import('../../../shared/types/character.js').CyberpunkCharacter | null;
+    reputation: import('../../../shared/types/session.js').ReputationState;
+    corpo_heat: import('../../../shared/types/session.js').CorpoHeatState;
+  }> {
+    await this.validateCampaign(campaignId);
+    const wsPath = this.getWorldStatePath(campaignId);
+    const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
+    return {
+      character: state.character,
+      reputation: state.reputation,
+      corpo_heat: state.corpo_heat,
+    };
+  }
+
+  async getCharacterSummary(campaignId: string): Promise<{
+    name: string;
+    role: import('../../../shared/types/character.js').CyberpunkRole;
+    handle?: string;
+  } | null> {
+    await this.validateCampaign(campaignId);
+    const wsPath = this.getWorldStatePath(campaignId);
+    const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
+    if (!state.character) return null;
+    return {
+      name: state.character.name,
+      role: state.character.role,
+      handle: state.character.handle,
+    };
+  }
+
   async getStatus(campaignId: string): Promise<CombatStatus> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);

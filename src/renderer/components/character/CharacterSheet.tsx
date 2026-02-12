@@ -1,0 +1,55 @@
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { Badge } from '@/components/ui/badge';
+import { OverviewTab } from './tabs/OverviewTab';
+import { SkillsTab } from './tabs/SkillsTab';
+import { GearTab } from './tabs/GearTab';
+import { CyberwareTab } from './tabs/CyberwareTab';
+import { StatusTab } from './tabs/StatusTab';
+import type { CyberpunkCharacter } from '@shared/types/character';
+import type { ReputationState, CorpoHeatState } from '@shared/types/session';
+
+interface CharacterSheetProps {
+  character: CyberpunkCharacter;
+  reputation: ReputationState | null;
+  corpoHeat: CorpoHeatState | null;
+}
+
+export function CharacterSheet({ character, reputation, corpoHeat }: CharacterSheetProps) {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <h3 className="text-xl font-bold text-text">{character.name}</h3>
+        <Badge variant="default">{character.role}</Badge>
+        {character.handle && (
+          <span className="text-sm text-text-muted">"{character.handle}"</span>
+        )}
+      </div>
+
+      <Tabs defaultValue="overview">
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="skills">Skills</TabsTrigger>
+          <TabsTrigger value="gear">Gear</TabsTrigger>
+          <TabsTrigger value="cyberware">Cyberware</TabsTrigger>
+          <TabsTrigger value="status">Status</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview">
+          <OverviewTab character={character} reputation={reputation} corpoHeat={corpoHeat} />
+        </TabsContent>
+        <TabsContent value="skills">
+          <SkillsTab character={character} />
+        </TabsContent>
+        <TabsContent value="gear">
+          <GearTab character={character} />
+        </TabsContent>
+        <TabsContent value="cyberware">
+          <CyberwareTab character={character} />
+        </TabsContent>
+        <TabsContent value="status">
+          <StatusTab character={character} />
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
