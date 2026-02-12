@@ -1,3 +1,5 @@
+import type { CampaignTone } from './campaign.js';
+
 export type CyberpunkRole = 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy';
 
 export interface CharacterStats {
@@ -66,4 +68,13 @@ export interface CyberpunkCharacter {
   wounds?: string[];
   conditions?: string[];
   critical_injuries?: ActiveCriticalInjury[];
+}
+
+export interface CharacterSummary {
+  campaign_id: string;
+  campaign_name: string;
+  campaign_tone: CampaignTone;
+  name: string;
+  role: CyberpunkRole;
+  handle?: string;
 }
