@@ -13,11 +13,19 @@ import { EntityExtractor } from './services/rag/EntityExtractor.js';
 import { RAGSearchService } from './services/rag/RAGSearchService.js';
 import { CombatService } from './services/combat/CombatService.js';
 import { ReputationService } from './services/reputation/ReputationService.js';
+import { CognitiveRenderingService } from './services/rendering/CognitiveRenderingService.js';
+import { ConsequenceService } from './services/consequences/ConsequenceService.js';
+import { NetrunningService } from './services/netrunning/NetrunningService.js';
+import { MissionService } from './services/missions/MissionService.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
 import ragRoutes from './routes/rag.js';
 import gameRoutes from './routes/game.js';
+import renderingRoutes from './routes/rendering.js';
+import consequenceRoutes from './routes/consequences.js';
+import { createNetrunningRouter } from './routes/netrunning.js';
+import missionRoutes from './routes/missions.js';
 
 dotenv.config();
 
@@ -35,6 +43,9 @@ export interface ServiceRequest extends Request {
     ragSearch: RAGSearchService;
     combatService: CombatService;
     reputationService: ReputationService;
+    renderingService: CognitiveRenderingService;
+    consequenceService: ConsequenceService;
+    missionService: MissionService;
   };
 }
 
@@ -111,6 +122,15 @@ const readRateLimit = rateLimit({
   message: { error: 'Too many read requests, please slow down' }
 });
 
+// SEC-4: Stricter rate limit for LLM-backed endpoints (netrunning architecture generation)
+const llmRateLimit = rateLimit({
+  windowMs: 60000,
+  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '5', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many LLM requests, please slow down' }
+});
+
 app.use('/api', generalRateLimit);
 
 // L-4: Request logging with sanitized paths (strip control characters)
@@ -126,6 +146,8 @@ const campaignManager = new CampaignManager(db);
 const sessionManager = new SessionManager(db, campaignManager);
 const combatService = new CombatService(db, campaignManager);
 const reputationService = new ReputationService(db, campaignManager);
+const renderingService = new CognitiveRenderingService(db, campaignManager);
+const consequenceService = new ConsequenceService(db, campaignManager);
 
 const chromadb = new ChromaDBService(
   process.env.CHROMADB_URL || 'http://localhost:8000'
@@ -143,10 +165,12 @@ const vectorService = new VectorizationService(chromadb, db);
 const llmClient = new LLMClient();
 const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db);
+const netrunningService = new NetrunningService(db, campaignManager, llmClient);
+const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService };
   next();
 });
 
@@ -158,12 +182,26 @@ app.post('/api/sessions/*', writeRateLimit);
 app.delete('/api/rag/entities/:id', writeRateLimit);
 app.post('/api/game/*', writeRateLimit);
 app.get('/api/game/*', readRateLimit);
+app.post('/api/consequences/*', writeRateLimit);
+app.get('/api/consequences/*', readRateLimit);
+app.post('/api/rendering/*', writeRateLimit);
+app.get('/api/rendering/*', readRateLimit);
+app.post('/api/netrunning/generate/*', llmRateLimit);
+app.post('/api/netrunning/*', writeRateLimit);
+app.get('/api/netrunning/*', readRateLimit);
+app.post('/api/missions/generate/*', llmRateLimit);
+app.post('/api/missions/*', writeRateLimit);
+app.get('/api/missions/*', readRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/rag', ragRoutes);
 app.use('/api/game', gameRoutes);
+app.use('/api/rendering', renderingRoutes);
+app.use('/api/consequences', consequenceRoutes);
+app.use('/api/netrunning', createNetrunningRouter(netrunningService));
+app.use('/api/missions', missionRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -246,5 +284,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
 export default app;
