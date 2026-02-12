@@ -37,3 +37,22 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-neon-cyan);
 }
+
+/* Resize handle for chat panel */
+.resize-handle {
+  width: 4px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 150ms;
+  flex-shrink: 0;
+}
+
+.resize-handle:hover {
+  background: var(--color-neon-cyan);
+  opacity: 0.4;
+}
+
+.resize-handle:active {
+  background: var(--color-neon-cyan);
+  opacity: 0.6;
+}

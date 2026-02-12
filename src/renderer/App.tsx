@@ -1,13 +1,27 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { Shell } from './components/layout/Shell';
-import { HomePage } from './pages/HomePage';
+import { DashboardPage } from './pages/DashboardPage';
+import { CharacterPage } from './pages/CharacterPage';
+import { CombatPage } from './pages/CombatPage';
+import { NetrunningPage } from './pages/NetrunningPage';
+import { MissionsPage } from './pages/MissionsPage';
+import { WorldPage } from './pages/WorldPage';
+import { ReputationPage } from './pages/ReputationPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 export function App() {
   return (
     <BrowserRouter>
       <Shell>
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/character" element={<CharacterPage />} />
+          <Route path="/combat" element={<CombatPage />} />
+          <Route path="/netrunning" element={<NetrunningPage />} />
+          <Route path="/missions" element={<MissionsPage />} />
+          <Route path="/world" element={<WorldPage />} />
+          <Route path="/reputation" element={<ReputationPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </Shell>
     </BrowserRouter>
