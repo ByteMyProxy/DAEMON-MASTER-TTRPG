@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { ValidationError } from '../../shared/errors.js';
+import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { rollPool, checkAgainstDV } from '../../shared/dice/index.js';
@@ -225,6 +225,55 @@ router.get('/combat-status/:campaignId', async (req: Request, res: Response, nex
   } catch (error) {
     next(error);
   }
+});
+
+// 8b. GET /characters - All character summaries across campaigns
+// IMPORTANT: This parameterless route MUST be registered BEFORE /character/:campaignId
+// to prevent Express from matching "characters" as a :campaignId parameter.
+const MAX_CHARACTER_LIST = 50;
+router.get('/characters', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaigns = await svc.campaignManager.list();
+    const characters = [];
+    let iterations = 0;
+    for (const c of campaigns) {
+      if (++iterations > MAX_CHARACTER_LIST) break;
+      try {
+        const summary = await svc.combatService.getCharacterSummary(c.id);
+        if (summary) {
+          characters.push({
+            campaign_id: c.id,
+            campaign_name: c.name,
+            campaign_tone: c.tone,
+            ...summary,
+          });
+        }
+      } catch (err) {
+        if (err instanceof NotFoundError) continue;
+        console.error(`[characters] Failed to read campaign ${c.id}: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      }
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json(characters);
+  } catch (error) { next(error); }
+});
+
+// 8c. GET /character/:campaignId - Full character for one campaign
+router.get('/character/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign_id format');
+    }
+    const data = await svc.combatService.getCharacterData(req.params.campaignId);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      character: data.character,
+      reputation: data.reputation,
+      corpo_heat: data.corpo_heat,
+    });
+  } catch (error) { next(error); }
 });
 
 // 9. POST /reputation - Modify reputation

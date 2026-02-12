@@ -673,3 +673,151 @@ describe('Game API - input validation', () => {
     expect(res.status).toBe(400);
   });
 });
+
+// ================================================================
+// Character Endpoint Tests
+// ================================================================
+
+describe('Game API - character endpoints', () => {
+  let charCampaignId: string;
+  let emptyCharCampaignId: string;
+
+  beforeAll(async () => {
+    // Campaign with character
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Character Test', tone: 'gritty' });
+    charCampaignId = res.body.id;
+    await setupCharacter(charCampaignId);
+
+    // Campaign without character (no setupCharacter call)
+    const res2 = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Empty Character Test', tone: 'heroic' });
+    emptyCharCampaignId = res2.body.id;
+    // Ensure world-state dir exists with default state (no character)
+    const wsDir = path.join('./data', 'campaigns', emptyCharCampaignId);
+    await fs.mkdir(wsDir, { recursive: true });
+    await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify({
+      character: null,
+      npcs: [],
+      locations: [],
+      facts: [],
+      reputation: { base: 0, faction_modifiers: {} },
+      corpo_heat: { level: 0, decay: 0.1, sources: [] }
+    }, null, 2));
+  });
+
+  // Test 1: Full character + reputation + corpo_heat
+  it('GET /api/game/character/:campaignId - returns full character with reputation and corpo_heat', async () => {
+    const res = await request(app)
+      .get(`/api/game/character/${charCampaignId}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('character');
+    expect(res.body).toHaveProperty('reputation');
+    expect(res.body).toHaveProperty('corpo_heat');
+    expect(res.body.character).toHaveProperty('name', 'V');
+    expect(res.body.character).toHaveProperty('role', 'Solo');
+    expect(res.body.character).toHaveProperty('stats');
+    expect(res.body.character).toHaveProperty('hp');
+    expect(res.body.reputation).toHaveProperty('base');
+    expect(res.body.corpo_heat).toHaveProperty('level');
+  });
+
+  // Test 2: Null character with consistent response shape
+  it('GET /api/game/character/:campaignId - returns null character with reputation/corpo_heat for empty campaign', async () => {
+    const res = await request(app)
+      .get(`/api/game/character/${emptyCharCampaignId}`);
+    expect(res.status).toBe(200);
+    expect(res.body.character).toBeNull();
+    expect(res.body).toHaveProperty('reputation');
+    expect(res.body).toHaveProperty('corpo_heat');
+    expect(res.body.reputation).toHaveProperty('base');
+    expect(res.body.corpo_heat).toHaveProperty('level');
+  });
+
+  // Test 3: Invalid UUID
+  it('GET /api/game/character/:campaignId - returns 400 for invalid UUID', async () => {
+    const res = await request(app)
+      .get('/api/game/character/not-a-uuid');
+    expect(res.status).toBe(400);
+  });
+
+  // Test 4: Nonexistent campaign with valid UUID
+  it('GET /api/game/character/:campaignId - returns 404 for nonexistent campaign', async () => {
+    const res = await request(app)
+      .get('/api/game/character/00000000-0000-4000-8000-000000000000');
+    expect(res.status).toBe(404);
+  });
+
+  // Test 5: Character summaries across campaigns
+  it('GET /api/game/characters - returns array of character summaries', async () => {
+    const res = await request(app)
+      .get('/api/game/characters');
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    // At least one character should exist (from charCampaignId)
+    const match = res.body.find((c: { campaign_id: string }) => c.campaign_id === charCampaignId);
+    expect(match).toBeDefined();
+    expect(match).toHaveProperty('campaign_name', 'Character Test');
+    expect(match).toHaveProperty('campaign_tone', 'gritty');
+    expect(match).toHaveProperty('name', 'V');
+    expect(match).toHaveProperty('role', 'Solo');
+  });
+
+  // Test 6: Empty array when no characters
+  it('GET /api/game/characters - excludes campaigns with no character', async () => {
+    const res = await request(app)
+      .get('/api/game/characters');
+    expect(res.status).toBe(200);
+    const emptyMatch = res.body.find((c: { campaign_id: string }) => c.campaign_id === emptyCharCampaignId);
+    expect(emptyMatch).toBeUndefined();
+  });
+
+  // Test 7: Skips campaigns without characters gracefully
+  it('GET /api/game/characters - skips campaigns with no character gracefully', async () => {
+    // Create a third campaign without any world-state file at all
+    const res3 = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'No WS Test', tone: 'survival' });
+    const noWsCampaignId = res3.body.id;
+
+    const res = await request(app)
+      .get('/api/game/characters');
+    expect(res.status).toBe(200);
+    // Should not include the campaign without world-state
+    const match = res.body.find((c: { campaign_id: string }) => c.campaign_id === noWsCampaignId);
+    expect(match).toBeUndefined();
+  });
+
+  // Test 8: Corrupted world-state file
+  it('GET /api/game/character/:campaignId - handles corrupted world-state file', async () => {
+    const corruptCampaignRes = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Corrupt WS Test', tone: 'gritty' });
+    const corruptId = corruptCampaignRes.body.id;
+    const wsDir = path.join('./data', 'campaigns', corruptId);
+    await fs.mkdir(wsDir, { recursive: true });
+    await fs.writeFile(path.join(wsDir, 'world-state.json'), '{invalid json!!!');
+
+    const res = await request(app)
+      .get(`/api/game/character/${corruptId}`);
+    expect(res.status).toBe(500);
+  });
+
+  // Test 9: Cache-Control on characters list
+  it('GET /api/game/characters - has Cache-Control: no-store header', async () => {
+    const res = await request(app)
+      .get('/api/game/characters');
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  // Test 10: Cache-Control on character detail
+  it('GET /api/game/character/:campaignId - has Cache-Control: no-store header', async () => {
+    const res = await request(app)
+      .get(`/api/game/character/${charCampaignId}`);
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+});
