@@ -1,5 +1,8 @@
 import type { CyberpunkCharacter } from './character.js';
 import type { NetrunState } from './netrun.js';
+import type { MissionState } from './mission.js';
+import type { RenderingContext } from './rendering.js';
+import type { ConsequenceState } from './consequence.js';
 
 export interface Session {
   id: string;
@@ -78,7 +81,13 @@ export interface WorldState {
   reputation: ReputationState;
   corpo_heat: CorpoHeatState;
   netrun_state?: NetrunState;
+  mission_state?: MissionState;
+  consequence_state?: ConsequenceState;
+  rendering_context?: RenderingContext;
 }
 
 export type { CyberpunkCharacter } from './character.js';
 export type { NetrunState } from './netrun.js';
+export type { MissionState } from './mission.js';
+export type { RenderingContext } from './rendering.js';
+export type { ConsequenceState } from './consequence.js';
