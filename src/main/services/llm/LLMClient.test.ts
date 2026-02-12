@@ -247,7 +247,8 @@ describe('LLMClient - OpenRouter Provider', () => {
       throw new Error('not found');
     });
     delete process.env.CLAUDE_API_KEY;
-    process.env.OPENROUTER_API_KEY = 'or-test-key';
+    // deepcode ignore HardcodedNonCryptoSecret/test: mock-only value in isolated test context, not a real API key
+    process.env.OPENROUTER_API_KEY = 'test-mock-openrouter-key';
   });
 
   it('sends to correct base URL with model override and max_tokens 4096', async () => {
@@ -262,7 +263,7 @@ describe('LLMClient - OpenRouter Provider', () => {
     const result = await client.complete('system prompt', 'user prompt');
 
     expect(vi.mocked(OpenAI)).toHaveBeenCalledWith({
-      apiKey: 'or-test-key',
+      apiKey: process.env.OPENROUTER_API_KEY,
       baseURL: 'https://openrouter.ai/api/v1',
     });
 
@@ -321,7 +322,7 @@ describe('LLMClient - Auto-detection', () => {
       throw new Error('not found');
     });
     delete process.env.CLAUDE_API_KEY;
-    process.env.OPENROUTER_API_KEY = 'or-test';
+    process.env.OPENROUTER_API_KEY = 'test-mock-openrouter-key';
 
     const client = new LLMClient();
     expect(client.getProvider()).toBe('openrouter');

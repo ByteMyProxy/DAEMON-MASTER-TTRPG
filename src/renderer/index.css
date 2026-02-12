@@ -1,0 +1,39 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/forms";
+
+@theme {
+  /* Cyberpunk color palette */
+  --color-void: #0a0a0f;
+  --color-surface: #12121a;
+  --color-surface-bright: #1a1a2e;
+  --color-neon-cyan: #00f0ff;
+  --color-neon-magenta: #ff2a6d;
+  --color-neon-green: #39ff14;
+  --color-danger: #f03a47;
+  --color-warning: #ffb627;
+  --color-text-primary: #e0e0e0;
+  --color-text-muted: #6b7280;
+  --color-border: #2a2a3e;
+}
+
+/* Base styles */
+body {
+  background-color: var(--color-void);
+  color: var(--color-text-primary);
+  font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-surface);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-neon-cyan);
+}

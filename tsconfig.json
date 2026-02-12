@@ -15,6 +15,6 @@
     "rootDir": "./src",
     "types": ["node", "vitest/globals"]
   },
-  "include": ["src/**/*"],
+  "include": ["src/main/**/*", "src/shared/**/*"],
   "exclude": ["node_modules", "dist", "**/*.test.ts"]
 }
