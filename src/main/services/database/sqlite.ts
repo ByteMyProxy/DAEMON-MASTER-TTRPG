@@ -41,6 +41,10 @@ export class DatabaseService {
     if (currentVersion < 3) {
       this.migrateToV3();
     }
+
+    if (currentVersion < 4) {
+      this.migrateToV4();
+    }
   }
 
   private migrateToV1(): void {
@@ -140,6 +144,24 @@ export class DatabaseService {
       CREATE UNIQUE INDEX idx_entities_dedup ON entities(document_id, name, entity_type);
 
       INSERT INTO schema_version (version) VALUES (3);
+    `);
+  }
+
+  private migrateToV4(): void {
+    this.db.exec(`
+      CREATE TABLE characters (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+        role TEXT NOT NULL CHECK(role IN ('Solo','Netrunner','Tech','Medtech','Media','Exec','Lawman','Fixer','Nomad','Rockerboy')),
+        data TEXT NOT NULL CHECK(length(data) <= 65536),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX idx_characters_name ON characters(name);
+      CREATE INDEX idx_characters_role ON characters(role);
+
+      INSERT INTO schema_version (version) VALUES (4);
     `);
   }
 
