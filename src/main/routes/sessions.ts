@@ -111,4 +111,23 @@ router.get('/snapshots/:campaignId', async (req: Request, res: Response, next: N
   }
 });
 
+// GET /api/sessions/active/:campaignId - Get active (non-ended) session
+router.get('/active/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+
+    const session = await svc.sessionManager.getActiveSession(req.params.campaignId);
+
+    if (!session) {
+      return res.status(404).json({ error: 'No active session' });
+    }
+    res.json(session);
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

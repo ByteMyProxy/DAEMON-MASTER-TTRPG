@@ -1,0 +1,83 @@
+import { create } from 'zustand';
+import { apiClient, ApiError } from '@/lib/api';
+import type { Campaign, CampaignMetadata, CreateCampaignInput } from '@shared/types/campaign';
+
+interface CampaignState {
+  campaigns: CampaignMetadata[];
+  activeCampaign: Campaign | null;
+  loading: boolean;
+  error: string | null;
+  fetchCampaigns: () => Promise<void>;
+  fetchActiveCampaign: () => Promise<void>;
+  createCampaign: (input: CreateCampaignInput) => Promise<void>;
+  deleteCampaign: (id: string) => Promise<void>;
+  activateCampaign: (id: string) => Promise<void>;
+}
+
+export const useCampaignStore = create<CampaignState>((set, get) => ({
+  campaigns: [],
+  activeCampaign: null,
+  loading: false,
+  error: null,
+
+  fetchCampaigns: async () => {
+    set({ loading: true, error: null });
+    try {
+      const campaigns = await apiClient.get<CampaignMetadata[]>('/api/campaigns');
+      set({ campaigns, loading: false });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to fetch campaigns', loading: false });
+    }
+  },
+
+  fetchActiveCampaign: async () => {
+    try {
+      const campaign = await apiClient.get<Campaign>('/api/campaigns/active/current');
+      set({ activeCampaign: campaign });
+    } catch (err) {
+      // 404 means no active campaign — not an error
+      if (err instanceof ApiError && err.status === 404) {
+        set({ activeCampaign: null });
+        return;
+      }
+      set({ error: err instanceof Error ? err.message : 'Failed to fetch active campaign' });
+    }
+  },
+
+  createCampaign: async (input: CreateCampaignInput) => {
+    set({ error: null });
+    try {
+      await apiClient.post<Campaign>('/api/campaigns', input);
+      await get().fetchCampaigns();
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to create campaign' });
+      throw err;
+    }
+  },
+
+  deleteCampaign: async (id: string) => {
+    set({ error: null });
+    try {
+      await apiClient.delete(`/api/campaigns/${id}`);
+      const { activeCampaign } = get();
+      if (activeCampaign?.id === id) {
+        set({ activeCampaign: null });
+      }
+      await get().fetchCampaigns();
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to delete campaign' });
+      throw err;
+    }
+  },
+
+  activateCampaign: async (id: string) => {
+    set({ error: null });
+    try {
+      await apiClient.post(`/api/campaigns/${id}/activate`);
+      await get().fetchActiveCampaign();
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to activate campaign' });
+      throw err;
+    }
+  },
+}));

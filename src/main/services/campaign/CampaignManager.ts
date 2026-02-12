@@ -100,7 +100,7 @@ export class CampaignManager {
 
   async list(): Promise<CampaignMetadata[]> {
     const stmt = this.db.getDatabase().prepare(`
-      SELECT id, name, session_count, last_played
+      SELECT id, name, session_count, last_played, tone, character_name
       FROM campaigns
       ORDER BY last_played DESC, created_at DESC
     `);
