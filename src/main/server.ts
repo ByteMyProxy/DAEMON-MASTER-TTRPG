@@ -208,6 +208,24 @@ app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
 });
 
+// Serve frontend in production
+if (process.env.NODE_ENV === 'production') {
+  const frontendPath = new URL('../../dist/renderer', import.meta.url).pathname;
+  app.use(express.static(frontendPath, {
+    dotfiles: 'deny',
+    index: false,
+    maxAge: '1y',
+    immutable: true,
+  }));
+  // SPA catch-all: serve index.html for all non-API routes
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/') || req.path === '/health') {
+      return next();
+    }
+    res.sendFile('index.html', { root: frontendPath });
+  });
+}
+
 // TIER 1 Fix #3: Error Sanitization - Hybrid whitelist approach
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   // L-5: Only log stack traces in non-production environments
