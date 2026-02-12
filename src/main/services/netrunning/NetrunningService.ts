@@ -4,7 +4,7 @@ import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { updateJson, readJson, writeJsonAtomic } from '../../utils/json.js';
+import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -52,11 +52,15 @@ export class NetrunningService {
   }
 
   private getWorldStatePath(campaignId: string): string {
-    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    validatePath(wsPath, this.dataDir);
+    return wsPath;
   }
 
   private getArchitecturePath(campaignId: string, name: string): string {
-    return path.join(this.dataDir, 'campaigns', campaignId, 'net-architectures', `${name}.json`);
+    const archPath = path.join(this.dataDir, 'campaigns', campaignId, 'net-architectures', `${name}.json`);
+    validatePath(archPath, this.dataDir);
+    return archPath;
   }
 
   private async validateCampaign(campaignId: string): Promise<void> {
@@ -488,6 +492,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await this.validateCampaign(campaignId);
 
     const archDir = path.join(this.dataDir, 'campaigns', campaignId, 'net-architectures');
+    validatePath(archDir, this.dataDir);
 
     try {
       const files = await fs.readdir(archDir);
