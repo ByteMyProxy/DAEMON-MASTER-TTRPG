@@ -1,0 +1,129 @@
+import { useMemo } from 'react';
+import { Shield, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { BudgetTracker } from './BudgetTracker';
+import { CatalogCard } from './CatalogCard';
+import { ComplianceBadge } from './ComplianceBadge';
+import { computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
+import { getArmor } from '@shared/data/GameDataLoader';
+import type { StepProps } from './WizardShell';
+import type { Armor } from '@shared/types/gamedata';
+
+export function StepArmor({ state, dispatch, warnings }: StepProps) {
+  const armorCatalog = useMemo(() => getArmor(), []);
+  const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+
+  const headArmors = useMemo(
+    () => armorCatalog.filter((a) => a.covers.includes('head')),
+    [armorCatalog]
+  );
+  const bodyArmors = useMemo(
+    () => armorCatalog.filter((a) => a.covers.includes('body')),
+    [armorCatalog]
+  );
+
+  const selectedHead = state.armorSelections.head;
+  const selectedBody = state.armorSelections.body;
+
+  const selectedHeadItem = selectedHead
+    ? armorCatalog.find((a) => a.name === selectedHead)
+    : undefined;
+  const selectedBodyItem = selectedBody
+    ? armorCatalog.find((a) => a.name === selectedBody)
+    : undefined;
+
+  const handleSelect = (slot: 'head' | 'body', armor: Armor) => {
+    dispatch({
+      type: 'SELECT_ARMOR',
+      slot,
+      armorName: armor.name,
+      sp: armor.sp,
+    });
+  };
+
+  const handleDeselect = (slot: 'head' | 'body') => {
+    dispatch({ type: 'SELECT_ARMOR', slot, armorName: null, sp: 0 });
+  };
+
+  const renderSlot = (
+    slot: 'head' | 'body',
+    label: string,
+    items: Armor[],
+    selectedName: string | undefined,
+    selectedItem: Armor | undefined
+  ) => (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
+        <Shield className="w-4 h-4 text-text-muted" />
+        <h4 className="text-sm font-semibold">{label} Armor</h4>
+      </div>
+
+      {/* Current selection */}
+      {selectedItem ? (
+        <div className="flex items-center justify-between px-3 py-2 bg-neon-cyan/5 border border-neon-cyan rounded text-sm">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold">{selectedItem.name}</span>
+            <Badge variant="outline" className="text-xs">
+              SP {selectedItem.sp}
+            </Badge>
+            {selectedItem.penalty !== 0 && (
+              <Badge variant="outline" className="text-xs text-danger border-danger/50">
+                {selectedItem.penalty} REF/DEX
+              </Badge>
+            )}
+            <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
+              {selectedItem.cost}eb
+            </Badge>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleDeselect(slot)}
+            className="h-6 w-6 p-0 text-danger hover:text-danger"
+            title="Remove"
+          >
+            <X className="w-3 h-3" />
+          </Button>
+        </div>
+      ) : (
+        <p className="text-xs text-text-muted italic px-3">No {label.toLowerCase()} armor selected</p>
+      )}
+
+      {/* Catalog */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        {items.map((a) => {
+          const isSelected = a.name === selectedName;
+          return (
+            <CatalogCard
+              key={a.name}
+              name={a.name}
+              cost={a.cost}
+              selected={isSelected}
+              onAdd={isSelected ? undefined : () => handleSelect(slot, a)}
+              onRemove={isSelected ? () => handleDeselect(slot) : undefined}
+              notes={a.notes}
+            >
+              <p>
+                SP {a.sp}
+                {a.penalty !== 0 ? ` \u00b7 Penalty ${a.penalty}` : ''}
+                {' \u00b7 '}
+                {a.covers.join(', ')}
+              </p>
+            </CatalogCard>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
+      <ComplianceBadge warnings={warnings} field="equipmentBudget" />
+
+      {renderSlot('head', 'Head', headArmors, selectedHead, selectedHeadItem)}
+      {renderSlot('body', 'Body', bodyArmors, selectedBody, selectedBodyItem)}
+    </div>
+  );
+}
