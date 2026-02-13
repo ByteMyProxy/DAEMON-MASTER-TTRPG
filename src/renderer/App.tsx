@@ -8,6 +8,7 @@ import { MissionsPage } from './pages/MissionsPage';
 import { WorldPage } from './pages/WorldPage';
 import { ReputationPage } from './pages/ReputationPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { CharacterCreatePage } from './pages/CharacterCreatePage';
 
 export function App() {
   return (
@@ -15,6 +16,7 @@ export function App() {
       <Shell>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/character/create" element={<CharacterCreatePage />} />
           <Route path="/character" element={<CharacterPage />} />
           <Route path="/combat" element={<CombatPage />} />
           <Route path="/netrunning" element={<NetrunningPage />} />

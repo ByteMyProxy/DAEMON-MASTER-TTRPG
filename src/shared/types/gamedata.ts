@@ -21,13 +21,43 @@ export interface Armor {
   notes?: string;
 }
 
+export type CyberwareCategory =
+  | 'neuralware'
+  | 'cyberoptics'
+  | 'cyberaudio'
+  | 'internal'
+  | 'external'
+  | 'fashionware'
+  | 'borgware'
+  | 'cyberlimbs';
+
+export type InstallType = 'mall' | 'clinic' | 'hospital';
+
 export interface Cyberware {
   name: string;
-  type: 'neuralware' | 'cyberoptics' | 'cyberaudio' | 'internal' | 'external' | 'fashionware' | 'borgware';
-  humanity_loss: string;  // e.g., "2d6" or "2"
+  type: CyberwareCategory;
+  humanity_loss: string;        // e.g., "2d6" or "0"
   cost: number;
   description: string;
-  slots?: number;
+  install: InstallType;
+
+  // Hierarchy
+  foundational?: boolean;       // True for Neural Link, Cybereye, Cyberaudio Suite, Cyberarm, Cyberleg
+  slots_provided?: number;      // How many child option slots this provides
+  requires?: string;            // Parent foundation name (e.g., "Neural Link", "Cyberarm")
+  slot_cost?: number;           // Slots consumed in parent (default: 1; 0 for free items like Scratchers)
+
+  // Special rules
+  paired?: boolean;             // Must be installed in both L+R (doubled cost/HL)
+  meat_limb?: boolean;          // Can install in natural limb (no Cyberarm/Cyberleg required)
+  cross_slots?: string[];       // Also consumes a slot in another foundation (e.g., Subdermal Grip → Neural Link)
+  max_per_character?: number;   // Limit (e.g., 1 for Cyberaudio Suite, 2 for Cybereye)
+
+  // Sub-typing
+  limb_type?: 'arm' | 'leg' | 'both' | 'covering';   // For cyberlimbs options
+  chipware?: boolean;           // Goes into Chipware Socket (3rd-level nesting)
+  chipware_socket?: boolean;    // Special container that doesn't consume Neural Link slot
+
   notes?: string;
 }
 
@@ -48,4 +78,5 @@ export interface Skill {
   stat: string;         // Governing stat (e.g., 'REF', 'INT')
   category: 'awareness' | 'body' | 'control' | 'education' | 'fighting' | 'performance' | 'ranged_weapon' | 'social' | 'technique';
   description: string;
+  cost_multiplier?: number; // x2 skills cost double IP to improve (default: 1)
 }

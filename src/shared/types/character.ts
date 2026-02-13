@@ -28,6 +28,8 @@ export interface CharacterCyberware {
   type: string;
   humanity_cost: number;
   active: boolean;
+  location?: 'left' | 'right';   // For paired foundations (Cybereye, Cyberarm, Cyberleg)
+  installed_in?: string;          // Parent foundation + side (e.g., "Neural Link", "Cybereye:left", "Cyberarm:right")
 }
 
 export interface CharacterArmor {

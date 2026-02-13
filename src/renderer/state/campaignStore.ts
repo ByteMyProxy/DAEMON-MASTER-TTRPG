@@ -12,6 +12,7 @@ interface CampaignState {
   createCampaign: (input: CreateCampaignInput) => Promise<void>;
   deleteCampaign: (id: string) => Promise<void>;
   activateCampaign: (id: string) => Promise<void>;
+  deactivateCampaign: () => void;
 }
 
 export const useCampaignStore = create<CampaignState>((set, get) => ({
@@ -79,5 +80,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => ({
       set({ error: err instanceof Error ? err.message : 'Failed to activate campaign' });
       throw err;
     }
+  },
+
+  deactivateCampaign: () => {
+    set({ activeCampaign: null });
   },
 }));
