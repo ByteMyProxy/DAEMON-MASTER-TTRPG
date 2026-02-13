@@ -1,4 +1,4 @@
-import type { Weapon, Armor, Cyberware, CriticalInjury, CriticalInjuryTable, Skill } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill } from '../types/gamedata.js';
 
 import weaponsData from './cyberpunk-red/weapons.json';
 import armorData from './cyberpunk-red/armor.json';
@@ -34,6 +34,18 @@ export function getSkills(): Skill[] {
 
 export function getWeaponByName(name: string): Weapon | undefined {
   return weapons.find(w => w.name === name);
+}
+
+export function getCyberwareByName(name: string): Cyberware | undefined {
+  return cyberware.find(c => c.name === name);
+}
+
+export function getCyberwareByCategory(category: CyberwareCategory): Cyberware[] {
+  return cyberware.filter(c => c.type === category);
+}
+
+export function getCyberwareOptions(foundationName: string): Cyberware[] {
+  return cyberware.filter(c => c.requires === foundationName);
 }
 
 export function getCriticalInjury(location: 'body' | 'head', roll: number): CriticalInjury {
