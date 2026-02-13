@@ -1,4 +1,4 @@
-import pdfParse from 'pdf-parse';
+import { PDFParse } from 'pdf-parse';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
@@ -78,40 +78,36 @@ export class PDFExtractor {
     return (stmt.get(campaignId, hash) as PDFDocument) || null;
   }
 
-  // Extract text from PDF with page boundaries using pagerender callback
+  // Extract text from PDF with page boundaries
   async extractText(filePath: string): Promise<Array<{ page: number; text: string }>> {
     const fileBuffer = await fs.readFile(filePath);
     this.validateMagicBytes(fileBuffer);
 
-    const pages: Array<{ page: number; text: string }> = [];
-    let pageNum = 0;
+    const parser = new PDFParse({ data: fileBuffer });
+    try {
+      const textResult = await parser.getText();
 
-    const maxPages = this.config.maxPageCount;
-    await pdfParse(fileBuffer, {
-      pagerender: async (pageData) => {
-        pageNum++;
-        if (pageNum > maxPages) {
-          throw new PayloadTooLargeError(
-            `PDF exceeds ${maxPages} page limit`
-          );
-        }
-        const textContent = await pageData.getTextContent();
-        const text = textContent.items.map((item: { str: string }) => item.str).join(' ');
-        pages.push({ page: pageNum, text });
-        return text;
+      if (textResult.total > this.config.maxPageCount) {
+        throw new PayloadTooLargeError(
+          `PDF exceeds ${this.config.maxPageCount} page limit`
+        );
       }
-    });
 
-    // Enforce text size limit
-    const totalTextSize = pages.reduce((sum, p) => sum + p.text.length, 0);
-    const maxTextBytes = this.config.maxExtractedTextMB * 1024 * 1024;
-    if (totalTextSize > maxTextBytes) {
-      throw new PayloadTooLargeError(
-        `Extracted text exceeds ${this.config.maxExtractedTextMB}MB limit`
-      );
+      const pages = textResult.pages.map((p) => ({ page: p.num, text: p.text }));
+
+      // Enforce text size limit
+      const totalTextSize = pages.reduce((sum, p) => sum + p.text.length, 0);
+      const maxTextBytes = this.config.maxExtractedTextMB * 1024 * 1024;
+      if (totalTextSize > maxTextBytes) {
+        throw new PayloadTooLargeError(
+          `Extracted text exceeds ${this.config.maxExtractedTextMB}MB limit`
+        );
+      }
+
+      return pages;
+    } finally {
+      await parser.destroy();
     }
-
-    return pages;
   }
 
   // Split extracted text into overlapping chunks

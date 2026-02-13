@@ -1,0 +1,137 @@
+import { useMemo } from 'react';
+import { Button } from '@/components/ui/button';
+import { LockToggle } from './LockToggle';
+import { ComplianceBadge } from './ComplianceBadge';
+import { STAT_NAMES, isFieldLocked } from './wizardState';
+import { getDerivedValues, STAT_POINTS_TOTAL } from './compliance';
+import type { StepProps } from './WizardShell';
+import type { CharacterStats } from '@shared/types/character';
+
+export function StepStats({ state, dispatch, warnings }: StepProps) {
+  const stats = state.character.stats ?? {};
+
+  // Calculate points remaining
+  const pointsUsed = useMemo(() => {
+    return STAT_NAMES.reduce((sum, stat) => sum + (stats[stat] ?? 2), 0);
+  }, [stats]);
+
+  const pointsRemaining = STAT_POINTS_TOTAL - pointsUsed;
+
+  // Calculate derived values
+  const derivedValues = useMemo(() => {
+    return getDerivedValues(stats);
+  }, [stats]);
+
+  // Determine points counter color
+  const pointsColor =
+    pointsRemaining === 0
+      ? 'text-neon-green'
+      : pointsRemaining > 0
+        ? 'text-neon-cyan'
+        : 'text-danger';
+
+  const handleStatChange = (stat: keyof CharacterStats, delta: number) => {
+    const currentValue = stats[stat] ?? 2;
+    const newValue = currentValue + delta;
+
+    dispatch({
+      type: 'SET_STAT',
+      stat,
+      value: newValue,
+    });
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Points Counter */}
+      <div className="flex items-center justify-between">
+        <h3 className="text-xl font-bold text-text">
+          Points Remaining:{' '}
+          <span className={pointsColor}>
+            {pointsRemaining} / {STAT_POINTS_TOTAL}
+          </span>
+        </h3>
+        <ComplianceBadge warnings={warnings} field="stats" />
+      </div>
+
+      {/* Stat Allocation Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        {STAT_NAMES.map((stat) => {
+          const value = stats[stat] ?? 2;
+          const locked = isFieldLocked(state, stat);
+          const canDecrease = value > 2 && !locked;
+          const canIncrease = value < 8 && pointsRemaining > 0 && !locked;
+
+          return (
+            <div key={stat} className="flex items-center gap-2">
+              {/* Stat Label */}
+              <span className="w-16 text-text font-medium">{stat}</span>
+
+              {/* Minus Button */}
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={!canDecrease}
+                onClick={() => handleStatChange(stat, -1)}
+              >
+                −
+              </Button>
+
+              {/* Value Display */}
+              <div className="w-10 text-center text-neon-cyan font-bold text-lg">
+                {value}
+              </div>
+
+              {/* Plus Button */}
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={!canIncrease}
+                onClick={() => handleStatChange(stat, 1)}
+              >
+                +
+              </Button>
+
+              {/* Lock Toggle */}
+              <LockToggle
+                locked={locked}
+                onToggle={() =>
+                  dispatch({ type: 'TOGGLE_LOCK', field: stat })
+                }
+              />
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Derived Values Panel */}
+      <div className="rounded-lg border border-border bg-surface p-4">
+        <h4 className="text-lg font-bold text-text mb-4">Derived Values</h4>
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <span className="text-text-muted">HP:</span>{' '}
+            <span className="text-neon-cyan font-bold">{derivedValues.hp}</span>
+          </div>
+          <div>
+            <span className="text-text-muted">Seriously Wounded:</span>{' '}
+            <span className="text-neon-cyan font-bold">
+              {derivedValues.seriouslyWoundedThreshold}
+            </span>
+          </div>
+          <div>
+            <span className="text-text-muted">Death Save:</span>{' '}
+            <span className="text-neon-cyan font-bold">
+              {derivedValues.deathSave}
+            </span>
+          </div>
+          <div>
+            <span className="text-text-muted">Humanity:</span>{' '}
+            <span className="text-neon-cyan font-bold">
+              {derivedValues.humanity}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

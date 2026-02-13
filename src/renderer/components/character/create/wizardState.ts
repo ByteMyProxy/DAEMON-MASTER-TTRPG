@@ -1,0 +1,431 @@
+import type {
+  CyberpunkCharacter,
+  CharacterStats,
+  CharacterSkill,
+  CharacterWeapon,
+  CharacterCyberware,
+  CharacterArmor,
+} from '@shared/types/character';
+
+export interface FashionItem {
+  name: string;
+  cost: number;
+}
+
+export interface WizardState {
+  step: number;
+  character: Partial<CyberpunkCharacter>;
+  locks: Record<string, boolean>;
+  method: 'complete-package';
+  equipmentBudget: { spent: number; fashionSpent: number };
+  armorSelections: { head?: string; body?: string };
+  fashionItems: FashionItem[];
+}
+
+export type WizardAction =
+  | { type: 'SET_STEP'; step: number }
+  | { type: 'SET_FIELD'; field: keyof CyberpunkCharacter; value: unknown }
+  | { type: 'SET_STAT'; stat: keyof CharacterStats; value: number }
+  | { type: 'SET_SKILL'; index: number; level: number }
+  | { type: 'ADD_WEAPON'; weapon: CharacterWeapon }
+  | { type: 'REMOVE_WEAPON'; index: number }
+  | { type: 'SET_ARMOR'; armor: CyberpunkCharacter['armor'] }
+  | { type: 'SELECT_ARMOR'; slot: 'head' | 'body'; armorName: string | null; sp: number }
+  | { type: 'ADD_CYBERWARE'; cyberware: CharacterCyberware }
+  | { type: 'ADD_CYBERWARE_PAIRED'; item: CharacterCyberware; pairedItem: CharacterCyberware }
+  | { type: 'REMOVE_CYBERWARE'; index: number }
+  | { type: 'REMOVE_CYBERWARE_CASCADE'; foundationName: string; location?: 'left' | 'right' }
+  | { type: 'REMOVE_CYBERWARE_PAIRED'; name: string; foundationName: string }
+  | { type: 'ADD_GEAR'; item: string }
+  | { type: 'REMOVE_GEAR'; index: number }
+  | { type: 'ADD_FASHION'; item: FashionItem }
+  | { type: 'REMOVE_FASHION'; index: number }
+  | { type: 'TOGGLE_LOCK'; field: string }
+  | { type: 'SET_CHARACTER'; character: Partial<CyberpunkCharacter> }
+  | { type: 'SET_BUDGET'; spent: number; fashionSpent: number }
+  | { type: 'CLEAR_STEP'; step: number };
+
+export const BASIC_SKILLS: CharacterSkill[] = [
+  { name: 'Athletics', level: 2, stat: 'DEX' },
+  { name: 'Brawling', level: 2, stat: 'DEX' },
+  { name: 'Concentration', level: 2, stat: 'WILL' },
+  { name: 'Conversation', level: 2, stat: 'EMP' },
+  { name: 'Education', level: 2, stat: 'INT' },
+  { name: 'Evasion', level: 2, stat: 'DEX' },
+  { name: 'First Aid', level: 2, stat: 'TECH' },
+  { name: 'Human Perception', level: 2, stat: 'EMP' },
+  { name: 'Language (Streetslang)', level: 2, stat: 'INT' },
+  { name: 'Local Expert (Your Home)', level: 2, stat: 'INT' },
+  { name: 'Perception', level: 2, stat: 'WILL' },
+  { name: 'Persuasion', level: 2, stat: 'COOL' },
+  { name: 'Stealth', level: 2, stat: 'DEX' },
+];
+
+export const BASIC_SKILL_NAMES = new Set(BASIC_SKILLS.map((s) => s.name));
+
+/** Skills that cost x2 improvement points per level */
+export const X2_SKILLS = new Set([
+  'Martial Arts',
+  'Pilot Air Vehicle',
+  'Autofire',
+  'Heavy Weapons',
+  'Demolitions',
+  'Electronics/Security Tech',
+  'Paramedic',
+]);
+
+/** Returns the cost multiplier for a skill (1 for normal, 2 for x2 skills) */
+export function getSkillCostMultiplier(skillName: string): number {
+  return X2_SKILLS.has(skillName) ? 2 : 1;
+}
+
+/** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
+const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
+  'name', 'role', 'handle', 'stats', 'hp', 'humanity',
+  'death_save', 'skills', 'cyberware', 'gear', 'weapons',
+  'armor', 'money', 'lifepath',
+]);
+
+export const STAT_NAMES: (keyof CharacterStats)[] = [
+  'INT',
+  'REF',
+  'DEX',
+  'TECH',
+  'COOL',
+  'WILL',
+  'LUCK',
+  'MOVE',
+  'BODY',
+  'EMP',
+];
+
+export const STEP_COUNT = 7;
+
+export const initialWizardState: WizardState = {
+  step: 0,
+  character: {
+    stats: {
+      INT: 2,
+      REF: 2,
+      DEX: 2,
+      TECH: 2,
+      COOL: 2,
+      WILL: 2,
+      LUCK: 2,
+      MOVE: 2,
+      BODY: 2,
+      EMP: 2,
+    },
+    skills: [...BASIC_SKILLS],
+    weapons: [],
+    cyberware: [],
+    gear: [],
+    money: 2550,
+  },
+  locks: {},
+  method: 'complete-package',
+  equipmentBudget: { spent: 0, fashionSpent: 0 },
+  armorSelections: {},
+  fashionItems: [],
+};
+
+export function wizardReducer(
+  state: WizardState,
+  action: WizardAction
+): WizardState {
+  switch (action.type) {
+    case 'SET_STEP':
+      return {
+        ...state,
+        step: Math.max(0, Math.min(action.step, STEP_COUNT - 1)),
+      };
+
+    case 'SET_FIELD':
+      if (!ALLOWED_CHARACTER_FIELDS.has(action.field)) return state;
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          [action.field]: action.value,
+        },
+      };
+
+    case 'SET_STAT':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          stats: {
+            ...state.character.stats,
+            [action.stat]: action.value,
+          } as CharacterStats,
+        },
+      };
+
+    case 'SET_SKILL': {
+      const skills = [...(state.character.skills || [])];
+      if (skills[action.index]) {
+        skills[action.index] = { ...skills[action.index], level: action.level };
+      }
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          skills,
+        },
+      };
+    }
+
+    case 'ADD_WEAPON':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          weapons: [...(state.character.weapons || []), action.weapon],
+        },
+      };
+
+    case 'REMOVE_WEAPON': {
+      const weapons = [...(state.character.weapons || [])];
+      weapons.splice(action.index, 1);
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          weapons,
+        },
+      };
+    }
+
+    case 'SET_ARMOR':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          armor: action.armor,
+        },
+      };
+
+    case 'SELECT_ARMOR': {
+      const newSelections = { ...state.armorSelections };
+      if (action.armorName) {
+        newSelections[action.slot] = action.armorName;
+      } else {
+        delete newSelections[action.slot];
+      }
+
+      const currentArmor =
+        state.character.armor && 'head_sp' in state.character.armor
+          ? (state.character.armor as CharacterArmor)
+          : undefined;
+
+      let headSp = currentArmor?.head_sp ?? { current: 0, max: 0 };
+      let bodySp = currentArmor?.body_sp ?? { current: 0, max: 0 };
+
+      if (action.slot === 'head') {
+        headSp = action.armorName
+          ? { current: action.sp, max: action.sp }
+          : { current: 0, max: 0 };
+      } else {
+        bodySp = action.armorName
+          ? { current: action.sp, max: action.sp }
+          : { current: 0, max: 0 };
+      }
+
+      const hasArmor = newSelections.head || newSelections.body;
+
+      return {
+        ...state,
+        armorSelections: newSelections,
+        character: {
+          ...state.character,
+          armor: hasArmor ? { head_sp: headSp, body_sp: bodySp } : undefined,
+        },
+      };
+    }
+
+    case 'ADD_CYBERWARE':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          cyberware: [...(state.character.cyberware || []), action.cyberware],
+        },
+      };
+
+    case 'ADD_CYBERWARE_PAIRED':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          cyberware: [...(state.character.cyberware || []), action.item, action.pairedItem],
+        },
+      };
+
+    case 'REMOVE_CYBERWARE': {
+      const cyberware = [...(state.character.cyberware || [])];
+      cyberware.splice(action.index, 1);
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          cyberware,
+        },
+      };
+    }
+
+    case 'REMOVE_CYBERWARE_CASCADE': {
+      const { foundationName, location } = action;
+      const key = location ? `${foundationName}:${location}` : foundationName;
+      const filtered = (state.character.cyberware || []).filter((c) => {
+        if (typeof c === 'string') return true;
+        // Remove the foundation itself
+        if (c.name === foundationName && c.location === location) return false;
+        // Remove all children installed in this foundation
+        if (c.installed_in === key) return false;
+        // Remove chipware if removing Chipware Socket
+        if (foundationName === 'Chipware Socket' && c.installed_in === 'Chipware Socket') return false;
+        return true;
+      });
+      return {
+        ...state,
+        character: { ...state.character, cyberware: filtered },
+      };
+    }
+
+    case 'REMOVE_CYBERWARE_PAIRED': {
+      const leftKey = `${action.foundationName}:left`;
+      const rightKey = `${action.foundationName}:right`;
+      const filtered = (state.character.cyberware || []).filter((c) => {
+        if (typeof c === 'string') return true;
+        return !(c.name === action.name && (c.installed_in === leftKey || c.installed_in === rightKey));
+      });
+      return {
+        ...state,
+        character: { ...state.character, cyberware: filtered },
+      };
+    }
+
+    case 'ADD_GEAR':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          gear: [...(state.character.gear || []), action.item],
+        },
+      };
+
+    case 'REMOVE_GEAR': {
+      const gear = [...(state.character.gear || [])];
+      gear.splice(action.index, 1);
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          gear,
+        },
+      };
+    }
+
+    case 'ADD_FASHION':
+      return {
+        ...state,
+        fashionItems: [...state.fashionItems, action.item],
+      };
+
+    case 'REMOVE_FASHION': {
+      const fashionItems = [...state.fashionItems];
+      fashionItems.splice(action.index, 1);
+      return { ...state, fashionItems };
+    }
+
+    case 'TOGGLE_LOCK':
+      return {
+        ...state,
+        locks: {
+          ...state.locks,
+          [action.field]: !state.locks[action.field],
+        },
+      };
+
+    case 'SET_CHARACTER':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          ...action.character,
+        },
+      };
+
+    case 'SET_BUDGET':
+      return {
+        ...state,
+        equipmentBudget: {
+          spent: action.spent,
+          fashionSpent: action.fashionSpent,
+        },
+      };
+
+    case 'CLEAR_STEP': {
+      switch (action.step) {
+        case 0: {
+          // Basics: clear unlocked fields
+          const char = { ...state.character };
+          if (!state.locks.name) char.name = '';
+          if (!state.locks.handle) char.handle = '';
+          if (!state.locks.role) char.role = undefined;
+          if (!state.locks.lifepath) char.lifepath = '';
+          return { ...state, character: char };
+        }
+        case 1: {
+          // Stats: reset unlocked stats to minimum (2)
+          const clearedStats = { ...state.character.stats } as CharacterStats;
+          for (const statName of STAT_NAMES) {
+            if (!state.locks[statName]) {
+              clearedStats[statName] = 2;
+            }
+          }
+          return { ...state, character: { ...state.character, stats: clearedStats } };
+        }
+        case 2: {
+          // Skills: reset unlocked skills to baseline
+          const clearedSkills = (state.character.skills || []).map((s) => {
+            if (state.locks[s.name]) return s;
+            const baseline = BASIC_SKILL_NAMES.has(s.name) ? 2 : 0;
+            return { ...s, level: baseline };
+          });
+          return { ...state, character: { ...state.character, skills: clearedSkills } };
+        }
+        case 3:
+          // Gear & Weapons: clear all weapons, gear, fashion
+          return {
+            ...state,
+            character: { ...state.character, weapons: [], gear: [] },
+            fashionItems: [],
+          };
+        case 4:
+          // Armor: clear selections
+          return {
+            ...state,
+            armorSelections: {},
+            character: { ...state.character, armor: undefined },
+          };
+        case 5:
+          // Cyberware: clear all
+          return {
+            ...state,
+            character: { ...state.character, cyberware: [] },
+          };
+        default:
+          return state;
+      }
+    }
+
+    default:
+      return state;
+  }
+}
+
+export function isFieldLocked(state: WizardState, fieldPath: string): boolean {
+  return state.locks[fieldPath] === true;
+}
