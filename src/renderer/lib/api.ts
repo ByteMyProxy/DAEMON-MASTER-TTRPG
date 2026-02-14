@@ -1,7 +1,10 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  public data: Record<string, unknown>;
+
+  constructor(public status: number, message: string, data: Record<string, unknown> = {}) {
     super(message);
     this.name = 'ApiError';
+    this.data = data;
   }
 }
 
@@ -25,7 +28,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new ApiError(res.status, err.error || res.statusText);
+    // SECURITY CONTRACT: Only allowlisted fields are forwarded to ApiError.data.
+    // Backend error responses MUST NOT include internal details (stack traces,
+    // file paths, SQL queries). The server error handler (server.ts:241-300)
+    // enforces this via message whitelist and generic 500 fallback.
+    // When adding new fields here, verify the backend only sends safe data.
+    const { characterName } = err;
+    throw new ApiError(res.status, err.error || res.statusText, {
+      ...(characterName !== undefined && { characterName }),
+    });
   }
   if (res.status === 204) {
     return undefined as unknown as T;
