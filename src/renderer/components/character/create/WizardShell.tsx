@@ -2,7 +2,7 @@ import { useState, useReducer, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Shuffle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { wizardReducer, initialWizardState, STEP_COUNT } from './wizardState';
+import { wizardReducer, initialWizardState, buildWizardStateFromCharacter, STEP_COUNT } from './wizardState';
 import type { WizardState, WizardAction } from './wizardState';
 import { checkCompliance } from './compliance';
 import type { ComplianceWarning } from './compliance';
@@ -21,6 +21,8 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 interface WizardShellProps {
   onComplete: (character: Partial<CyberpunkCharacter>) => void;
   onCancel: () => void;
+  initialCharacter?: CyberpunkCharacter;
+  editMode?: boolean;
 }
 
 export interface StepProps {
@@ -39,8 +41,11 @@ function StepPlaceholder({ label }: { label: string }) {
   );
 }
 
-export function WizardShell({ onComplete, onCancel }: WizardShellProps) {
-  const [state, dispatch] = useReducer(wizardReducer, initialWizardState);
+export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }: WizardShellProps) {
+  const [state, dispatch] = useReducer(
+    wizardReducer,
+    initialCharacter ? buildWizardStateFromCharacter(initialCharacter) : initialWizardState
+  );
   const warnings = useMemo(() => checkCompliance(state), [state]);
   const [warningsOpen, setWarningsOpen] = useState(false);
 
@@ -203,7 +208,7 @@ export function WizardShell({ onComplete, onCancel }: WizardShellProps) {
               onClick={handleFinish}
               className="bg-neon-cyan text-void hover:bg-neon-cyan/80 font-bold"
             >
-              Create Character
+              {editMode ? 'Save Changes' : 'Create Character'}
             </Button>
           ) : (
             <Button variant="outline" onClick={handleNext}>

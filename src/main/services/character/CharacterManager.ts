@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validateCharacterData, formatValidationErrors } from '../../../shared/schemas/character-library.js';
-import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole } from '../../../shared/types/character.js';
+import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 
 export class CharacterManager {
   private db: DatabaseService;
@@ -19,34 +19,36 @@ export class CharacterManager {
       );
     }
 
+    const origin = input.origin || null;
     const now = new Date().toISOString();
     const character: LibraryCharacter = {
       id: uuidv4(),
       name: input.data.name,
       role: input.data.role,
+      origin: origin ?? undefined,
       created_at: now,
       updated_at: now,
       data: input.data,
     };
 
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO characters (id, name, role, data, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?)
+      INSERT INTO characters (id, name, role, data, origin, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
 
-    stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), character.created_at, character.updated_at);
+    stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
     return character;
   }
 
   async list(): Promise<LibraryCharacter[]> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT id, name, role, data, created_at, updated_at FROM characters ORDER BY updated_at DESC LIMIT 200'
+      'SELECT id, name, role, data, origin, created_at, updated_at FROM characters ORDER BY updated_at DESC LIMIT 200'
     );
-    const rows = stmt.all() as Array<{ id: string; name: string; role: CyberpunkRole; data: string; created_at: string; updated_at: string }>;
+    const rows = stmt.all() as Array<{ id: string; name: string; role: CyberpunkRole; data: string; origin: string | null; created_at: string; updated_at: string }>;
     const results: LibraryCharacter[] = [];
     for (const row of rows) {
       try {
-        results.push({ ...row, data: JSON.parse(row.data) as CyberpunkCharacter });
+        results.push({ ...row, data: JSON.parse(row.data) as CyberpunkCharacter, origin: (row.origin as CharacterOrigin) ?? undefined });
       } catch (err) {
         console.error(`Skipping character ${row.id}: corrupted JSON data`);
       }
@@ -56,12 +58,12 @@ export class CharacterManager {
 
   async get(id: string): Promise<LibraryCharacter | null> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT id, name, role, data, created_at, updated_at FROM characters WHERE id = ?'
+      'SELECT id, name, role, data, origin, created_at, updated_at FROM characters WHERE id = ?'
     );
-    const row = stmt.get(id) as { id: string; name: string; role: CyberpunkRole; data: string; created_at: string; updated_at: string } | undefined;
+    const row = stmt.get(id) as { id: string; name: string; role: CyberpunkRole; data: string; origin: string | null; created_at: string; updated_at: string } | undefined;
     if (!row) return null;
     try {
-      return { ...row, data: JSON.parse(row.data) as CyberpunkCharacter };
+      return { ...row, data: JSON.parse(row.data) as CyberpunkCharacter, origin: (row.origin as CharacterOrigin) ?? undefined };
     } catch (err) {
       console.error(`Character ${id} has corrupted JSON data`);
       return null;
@@ -85,12 +87,32 @@ export class CharacterManager {
     const result = stmt.run(input.data.name, input.data.role, JSON.stringify(input.data), now, id);
     if (result.changes === 0) throw new NotFoundError('Character');
 
-    return { id, name: input.data.name, role: input.data.role, created_at: existing.created_at, updated_at: now, data: input.data };
+    return { id, name: input.data.name, role: input.data.role, origin: existing.origin, created_at: existing.created_at, updated_at: now, data: input.data };
   }
 
   async delete(id: string): Promise<void> {
     const stmt = this.db.getDatabase().prepare('DELETE FROM characters WHERE id = ?');
     const result = stmt.run(id);
     if (result.changes === 0) throw new NotFoundError('Character');
+  }
+
+  /**
+   * Find a recently exported character by name (within windowSeconds).
+   * Used for idempotency: prevents duplicate library entries on retry.
+   */
+  findRecentExport(characterName: string, windowSeconds: number = 60): LibraryCharacter | null {
+    const cutoff = new Date(Date.now() - windowSeconds * 1000).toISOString();
+    const stmt = this.db.getDatabase().prepare(
+      `SELECT id, name, role, data, origin, created_at, updated_at FROM characters
+       WHERE name = ? AND origin = 'exported' AND created_at > ?
+       ORDER BY created_at DESC LIMIT 1`
+    );
+    const row = stmt.get(characterName, cutoff) as { id: string; name: string; role: CyberpunkRole; data: string; origin: string | null; created_at: string; updated_at: string } | undefined;
+    if (!row) return null;
+    try {
+      return { ...row, data: JSON.parse(row.data) as CyberpunkCharacter, origin: (row.origin as CharacterOrigin) ?? undefined };
+    } catch {
+      return null;
+    }
   }
 }

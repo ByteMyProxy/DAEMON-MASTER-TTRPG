@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
-import type { CyberpunkCharacter, CharacterSummary } from '@shared/types/character';
+import type { CyberpunkCharacter, CharacterSummary, LibraryCharacter } from '@shared/types/character';
 import type { ReputationState, CorpoHeatState } from '@shared/types/session';
+import { useCharacterLibraryStore } from './characterLibraryStore';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -14,6 +15,9 @@ interface CharacterState {
   error: string | null;
   fetchCharacters: () => Promise<void>;
   fetchCharacter: (campaignId: string) => Promise<void>;
+  assignCharacter: (characterId: string, campaignId: string) => Promise<void>;
+  unassignCharacter: (campaignId: string) => Promise<void>;
+  exportCharacter: (campaignId: string) => Promise<LibraryCharacter>;
   clear: () => void;
 }
 
@@ -55,6 +59,75 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to fetch character', loading: false });
+    }
+  },
+
+  assignCharacter: async (characterId: string, campaignId: string) => {
+    if (!UUID_REGEX.test(characterId) || !UUID_REGEX.test(campaignId)) {
+      set({ error: 'Invalid ID format', loading: false });
+      return;
+    }
+    set({ error: null, loading: true });
+    try {
+      await apiClient.post(`/api/characters/${encodeURIComponent(characterId)}/assign/${encodeURIComponent(campaignId)}`, {});
+
+      // Rehydrate character state after assignment
+      // This fetches the updated world-state.json to show assigned character
+      const data = await apiClient.get<{
+        character: CyberpunkCharacter | null;
+        reputation: ReputationState;
+        corpo_heat: CorpoHeatState;
+      }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
+
+      set({
+        activeCharacter: data.character,
+        reputation: data.reputation,
+        corpoHeat: data.corpo_heat,
+        loading: false,
+      });
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to assign character';
+      set({ error: errorMessage, loading: false });
+      // Propagate to component for toast notification
+      throw new Error(errorMessage);
+    }
+  },
+
+  unassignCharacter: async (campaignId: string) => {
+    set({ error: null, loading: true });
+    try {
+      await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/unassign-character`, {});
+      set({
+        activeCharacter: null,
+        reputation: null,
+        corpoHeat: null,
+        loading: false,
+      });
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to unassign character';
+      set({ error: errorMessage, loading: false });
+      throw new Error(errorMessage);
+    }
+  },
+
+  exportCharacter: async (campaignId: string) => {
+    set({ error: null });
+    try {
+      const newCharacter = await apiClient.post<LibraryCharacter>(
+        `/api/campaigns/${encodeURIComponent(campaignId)}/export-character`,
+        {}
+      );
+
+      // Refresh library after export to show new entry
+      const { fetchLibraryCharacters } = useCharacterLibraryStore.getState();
+      await fetchLibraryCharacters();
+
+      return newCharacter;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : 'Failed to export character';
+      set({ error: errorMessage });
+      // Propagate to component for toast notification
+      throw new Error(errorMessage);
     }
   },
 
