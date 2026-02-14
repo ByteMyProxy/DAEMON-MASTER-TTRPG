@@ -4,12 +4,11 @@
  * Tests the complete character-campaign assignment and export flows,
  * validating data integrity between SQLite and world-state.json.
  *
- * NOTE: This test suite directly uses service layer methods instead of
- * HTTP endpoints for assignment/export operations because the auth middleware
- * (src/main/middleware/auth.ts) has a defect where it accesses
- * `req.app.locals.logger/campaignManager` instead of `req.services.*`.
- * This is tracked separately and doesn't affect production since the app doesn't
- * currently have authentication enabled.
+ * NOTE: Some older tests in this file use service-layer methods directly
+ * for assignment/export operations. This is historical -- the auth middleware
+ * (src/main/middleware/auth.ts) uses (req as ServiceRequest).services correctly,
+ * and supertest imports the same app instance with services attached.
+ * Newer tests (e.g., Assignment Conflict 409) use supertest HTTP requests directly.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -128,6 +127,7 @@ describe('Character-Campaign Integration E2E', () => {
       expect(updatedCampaign!.character_name).toBe('Johnny Silverhand');
     });
 
+    // Service layer allows direct replacement (route handler enforces 409 conflict check)
     it('should replace existing character when assigning new one', async () => {
       const char1 = await createTestCharacter({ name: 'V' });
       const char2 = await createTestCharacter({ name: 'Johnny' });
@@ -448,8 +448,9 @@ describe('Character-Campaign Integration E2E', () => {
     });
 
     it('should list all characters', async () => {
-      await createTestCharacter({ name: 'Char1' });
-      await createTestCharacter({ name: 'Char2' });
+      // Create characters via HTTP (same DB as the app)
+      await request(app).post('/api/characters').send({ data: { ...createValidCharacter(), name: 'Char1' } });
+      await request(app).post('/api/characters').send({ data: { ...createValidCharacter(), name: 'Char2' } });
 
       const res = await request(app).get('/api/characters');
       expect(res.status).toBe(200);
@@ -484,6 +485,108 @@ describe('Character-Campaign Integration E2E', () => {
       // Delete
       const deleteRes = await request(app).delete(`/api/campaigns/${campaignId}`);
       expect(deleteRes.status).toBe(204);
+    });
+  });
+
+  describe('Assignment Conflict (409)', () => {
+    // These tests use HTTP endpoints exclusively (not the local service layer)
+    // because supertest's app instance uses its own DB/services.
+
+    it('should return 409 when campaign already has a character assigned', async () => {
+      // Create entities via HTTP so the app's services know about them
+      const char1Res = await request(app)
+        .post('/api/characters')
+        .send({ data: { ...createValidCharacter(), name: 'Existing Char' } });
+      expect(char1Res.status).toBe(201);
+
+      const char2Res = await request(app)
+        .post('/api/characters')
+        .send({ data: { ...createValidCharacter(), name: 'New Char' } });
+      expect(char2Res.status).toBe(201);
+
+      const campaignRes = await request(app)
+        .post('/api/campaigns')
+        .send({ name: 'Occupied Campaign', tone: 'gritty' });
+      expect(campaignRes.status).toBe(201);
+
+      // Assign first character via HTTP (should succeed -- empty campaign)
+      const assignRes = await request(app)
+        .post(`/api/characters/${char1Res.body.id}/assign/${campaignRes.body.id}`)
+        .send({});
+      expect(assignRes.status).toBe(200);
+
+      // Attempt second assignment via HTTP -- hits the 409 conflict check
+      const res = await request(app)
+        .post(`/api/characters/${char2Res.body.id}/assign/${campaignRes.body.id}`)
+        .send({});
+
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('Campaign already has a character assigned');
+      expect(res.body.characterName).toBe('Existing Char');
+    });
+
+    it('should allow assignment to campaign with no character', async () => {
+      const charRes = await request(app)
+        .post('/api/characters')
+        .send({ data: { ...createValidCharacter(), name: 'Fresh Char' } });
+      expect(charRes.status).toBe(201);
+
+      const campaignRes = await request(app)
+        .post('/api/campaigns')
+        .send({ name: 'Empty Campaign', tone: 'gritty' });
+      expect(campaignRes.status).toBe(201);
+
+      const res = await request(app)
+        .post(`/api/characters/${charRes.body.id}/assign/${campaignRes.body.id}`)
+        .send({});
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+
+      // Verify assignment succeeded via HTTP
+      const getRes = await request(app).get(`/api/campaigns/${campaignRes.body.id}`);
+      expect(getRes.body.character_name).toBe('Fresh Char');
+    });
+
+    it('should allow assignment after unassigning existing character', async () => {
+      const char1Res = await request(app)
+        .post('/api/characters')
+        .send({ data: { ...createValidCharacter(), name: 'First' } });
+      expect(char1Res.status).toBe(201);
+
+      const char2Res = await request(app)
+        .post('/api/characters')
+        .send({ data: { ...createValidCharacter(), name: 'Second' } });
+      expect(char2Res.status).toBe(201);
+
+      const campaignRes = await request(app)
+        .post('/api/campaigns')
+        .send({ name: 'Test Campaign', tone: 'gritty' });
+      expect(campaignRes.status).toBe(201);
+
+      // Assign first character
+      const assignRes = await request(app)
+        .post(`/api/characters/${char1Res.body.id}/assign/${campaignRes.body.id}`)
+        .send({});
+      expect(assignRes.status).toBe(200);
+
+      // Unassign via HTTP
+      const unassignRes = await request(app)
+        .post(`/api/campaigns/${campaignRes.body.id}/unassign-character`)
+        .send({});
+      expect(unassignRes.status).toBe(200);
+
+      // Assign second character via HTTP (should succeed, no conflict)
+      const res = await request(app)
+        .post(`/api/characters/${char2Res.body.id}/assign/${campaignRes.body.id}`)
+        .send({});
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+
+      // Verify via HTTP
+      const getRes = await request(app).get(`/api/campaigns/${campaignRes.body.id}`);
+      expect(getRes.body.character_name).toBe('Second');
     });
   });
 });

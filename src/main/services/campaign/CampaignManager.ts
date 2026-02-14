@@ -190,7 +190,6 @@ export class CampaignManager {
       await updateJson<WorldState>(
         wsPath,
         (state) => {
-          // Replace existing character (no confirmation in MVP - tracked in #41)
           state.character = character;
           return state;
         },
