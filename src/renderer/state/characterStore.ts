@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiClient } from '@/lib/api';
+import { apiClient, ApiError } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterSummary, LibraryCharacter } from '@shared/types/character';
 import type { ReputationState, CorpoHeatState } from '@shared/types/session';
 import { useCharacterLibraryStore } from './characterLibraryStore';
@@ -86,9 +86,14 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         loading: false,
       });
     } catch (err) {
+      set({ loading: false });
+      // Surface 409 conflict directly -- the caught err is already an ApiError
+      // with status, message, and data properties intact from apiClient
+      if (err instanceof ApiError && err.status === 409) {
+        throw err;
+      }
       const errorMessage = err instanceof Error ? err.message : 'Failed to assign character';
-      set({ error: errorMessage, loading: false });
-      // Propagate to component for toast notification
+      set({ error: errorMessage });
       throw new Error(errorMessage);
     }
   },

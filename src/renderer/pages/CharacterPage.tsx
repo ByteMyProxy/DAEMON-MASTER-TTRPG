@@ -10,6 +10,7 @@ import { CharacterEmptyState } from '@/components/character/CharacterEmptyState'
 import { CharacterSheet } from '@/components/character/CharacterSheet';
 import { AssignCharacterDialog } from '@/components/character/AssignCharacterDialog';
 import { DeleteCharacterDialog } from '@/components/character/DeleteCharacterDialog';
+import { UnassignCharacterDialog } from '@/components/character/UnassignCharacterDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 
@@ -23,6 +24,7 @@ export function CharacterPage() {
   const [exporting, setExporting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LibraryCharacter | null>(null);
   const [unassigning, setUnassigning] = useState(false);
+  const [unassignDialogOpen, setUnassignDialogOpen] = useState(false);
 
   useEffect(() => {
     fetchCharacters();
@@ -114,12 +116,11 @@ export function CharacterPage() {
         <>
           <div className="flex justify-end gap-2 mb-4">
             <Button
-              onClick={handleUnassign}
-              disabled={unassigning}
+              onClick={() => setUnassignDialogOpen(true)}
               variant="outline"
               className="border-danger/50 text-danger hover:bg-danger/10"
             >
-              {unassigning ? 'Unassigning...' : 'Unassign Character'}
+              Unassign Character
             </Button>
             <Button onClick={handleExport} disabled={exporting} variant="outline">
               {exporting ? 'Exporting...' : 'Export to Library'}
@@ -235,6 +236,13 @@ export function CharacterPage() {
         character={deleteTarget}
         open={!!deleteTarget}
         onOpenChange={(v) => { if (!v) setDeleteTarget(null); }}
+      />
+      <UnassignCharacterDialog
+        characterName={activeCharacter?.name ?? ''}
+        campaignName={activeCampaign?.name ?? ''}
+        open={unassignDialogOpen}
+        onOpenChange={setUnassignDialogOpen}
+        onConfirm={handleUnassign}
       />
     </div>
   );

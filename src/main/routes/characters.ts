@@ -104,6 +104,17 @@ router.post(
         return res.status(404).json({ error: 'Campaign not found' });
       }
 
+      // Conflict: campaign already has a character assigned
+      // NOTE: Theoretical TOCTOU race between this check and assignCharacter() below.
+      // Acceptable for single-user Electron app. If multi-user support is added,
+      // this must move to a transactional check inside CampaignManager.assignCharacter().
+      if (campaign.character_name) {
+        return res.status(409).json({
+          error: 'Campaign already has a character assigned',
+          characterName: campaign.character_name,
+        });
+      }
+
       // Assign to campaign (snapshot copy, atomic write)
       await svc.campaignManager.assignCharacter(campaignId, character.data);
 
