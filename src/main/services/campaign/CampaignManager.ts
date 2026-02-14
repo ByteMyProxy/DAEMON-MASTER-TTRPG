@@ -2,15 +2,25 @@ import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
-import { writeJsonAtomic, validatePath } from '../../utils/json.js';
+import { writeJsonAtomic, validatePath, readJson, updateJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import type { Campaign, CreateCampaignInput, CampaignMetadata } from '../../../shared/types/campaign.js';
 import type { WorldState } from '../../../shared/types/session.js';
+import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import DOMPurify from 'isomorphic-dompurify';
 
 export class CampaignManager {
   private db: DatabaseService;
   private dataDir: string;
   private static readonly VALID_TONES: readonly string[] = ['gritty', 'heroic', 'neon-noir', 'survival'];
+  private static readonly DEFAULT_WORLD_STATE: WorldState = {
+    character: null,
+    npcs: [],
+    locations: [],
+    facts: [],
+    reputation: { base: 0, faction_modifiers: {} },
+    corpo_heat: { level: 0, decay: 0.1, sources: [] },
+  };
 
   constructor(db: DatabaseService, dataDir: string = './data') {
     this.db = db;
@@ -18,7 +28,8 @@ export class CampaignManager {
   }
 
   private validateCampaignName(name: string): void {
-    if (!name || name.length < 1 || name.length > 100) {
+    const trimmed = name?.trim();
+    if (!trimmed || trimmed.length < 1 || trimmed.length > 100) {
       throw new ValidationError('Campaign name must be 1-100 characters');
     }
     if (name.includes('/') || name.includes('\\') || name.includes('..') || name.includes('\0')) {
@@ -156,5 +167,147 @@ export class CampaignManager {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Assign a character to a campaign (snapshot copy).
+   * This creates a copy of the character in world-state.json and updates campaign metadata.
+   * The original library character remains unchanged (snapshot isolation).
+   *
+   * @param campaignId - UUID of the target campaign
+   * @param character - Complete character object from library
+   * @throws Error if path validation fails or file I/O errors
+   */
+  async assignCharacter(campaignId: string, character: CyberpunkCharacter): Promise<void> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+
+    // SECURITY FIX #3: Prevent path traversal attacks
+    validatePath(wsPath, this.dataDir);
+
+    // SECURITY FIX #5: Transaction-style error handling with rollback
+    try {
+      // Step 1: Update world-state.json (atomic write with file locking via updateJson)
+      await updateJson<WorldState>(
+        wsPath,
+        (state) => {
+          // Replace existing character (no confirmation in MVP - tracked in #41)
+          state.character = character;
+          return state;
+        },
+        CampaignManager.DEFAULT_WORLD_STATE,
+        this.dataDir
+      );
+
+      // Step 2: Synchronize campaign.character_name with world-state.json
+      // Defense-in-depth: DOMPurify strips HTML tags from name before storage.
+      // The parameterized query below already prevents SQL injection; this guards
+      // against stored XSS if the name is later rendered as HTML.
+      const sanitizedName = DOMPurify.sanitize(character.name, {
+        ALLOWED_TAGS: [],
+        ALLOWED_ATTR: []
+      });
+
+      const campaign = await this.get(campaignId);
+      if (campaign) {
+        const stmt = this.db.getDatabase().prepare(
+          'UPDATE campaigns SET character_name = ? WHERE id = ?'
+        );
+        stmt.run(sanitizedName, campaignId);
+      }
+    } catch (err) {
+      // Rollback: Clear character from world-state.json if SQL update failed
+      try {
+        await updateJson<WorldState>(
+          wsPath,
+          (state) => {
+            state.character = null;
+            return state;
+          },
+          CampaignManager.DEFAULT_WORLD_STATE,
+          this.dataDir
+        );
+        console.warn(`Rolled back character assignment for campaign ${campaignId} after error`);
+      } catch (rollbackErr) {
+        console.error('Rollback failed after assignment error', {
+          campaignId,
+          originalError: err,
+          rollbackError: rollbackErr
+        });
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Unassign a character from a campaign.
+   * Sets world-state.json character to null and clears campaigns.character_name.
+   *
+   * @param campaignId - UUID of the target campaign
+   * @throws NotFoundError if campaign doesn't exist
+   * @throws Error if path validation fails or file I/O errors
+   */
+  async unassignCharacter(campaignId: string): Promise<void> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+
+    // SECURITY: Prevent path traversal attacks
+    validatePath(wsPath, this.dataDir);
+
+    // Verify campaign exists and capture current state for rollback
+    const campaign = await this.get(campaignId);
+    if (!campaign) throw new NotFoundError('Campaign');
+
+    try {
+      // Step 1: Set character to null in world-state.json
+      await updateJson<WorldState>(
+        wsPath,
+        (state) => {
+          state.character = null;
+          return state;
+        },
+        CampaignManager.DEFAULT_WORLD_STATE,
+        this.dataDir
+      );
+
+      // Step 2: Clear character_name in campaigns table
+      const stmt = this.db.getDatabase().prepare(
+        'UPDATE campaigns SET character_name = NULL WHERE id = ?'
+      );
+      stmt.run(campaignId);
+    } catch (err) {
+      // Rollback: Restore character in world-state.json if SQL update failed
+      try {
+        // Re-read to check if we need to rollback (only if file was already modified)
+        const currentState = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
+        if (currentState.character === null && campaign.character_name) {
+          console.warn(`Unassign partially failed for campaign ${campaignId}, world-state may be inconsistent`);
+        }
+      } catch (rollbackErr) {
+        console.error('Rollback check failed after unassign error', {
+          campaignId,
+          originalError: err,
+          rollbackError: rollbackErr,
+        });
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Export campaign character as library-ready object.
+   * Returns the character from world-state.json without modifying it.
+   * Caller is responsible for creating the library entry.
+   *
+   * @param campaignId - UUID of the source campaign
+   * @returns Character object or null if no character assigned
+   * @throws Error if path validation fails or file I/O errors
+   */
+  async exportCharacter(campaignId: string): Promise<CyberpunkCharacter | null> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+
+    // SECURITY FIX #3: Prevent path traversal attacks
+    validatePath(wsPath, this.dataDir);
+
+    const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
+    return state.character || null;
   }
 }

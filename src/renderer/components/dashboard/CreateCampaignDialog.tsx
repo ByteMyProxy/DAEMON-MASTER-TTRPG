@@ -3,7 +3,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useCampaignStore } from '@/state/campaignStore';
+import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
+import { useCharacterStore } from '@/state/characterStore';
 import type { CampaignTone } from '@shared/types/campaign';
 
 interface CreateCampaignDialogProps {
@@ -32,16 +35,22 @@ export function CreateCampaignDialog({ open, onOpenChange }: CreateCampaignDialo
   const [name, setName] = useState('');
   const [tone, setTone] = useState<CampaignTone | ''>('');
   const [characterName, setCharacterName] = useState('');
+  const [assignCharacter, setAssignCharacter] = useState(false);
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string>('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [charNameError, setCharNameError] = useState<string | null>(null);
   const [toneError, setToneError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const createCampaign = useCampaignStore((s) => s.createCampaign);
+  const libraryCharacters = useCharacterLibraryStore((s) => s.libraryCharacters);
+  const assignCharacterAction = useCharacterStore((s) => s.assignCharacter);
 
   function resetForm() {
     setName('');
     setTone('');
     setCharacterName('');
+    setAssignCharacter(false);
+    setSelectedCharacterId('');
     setNameError(null);
     setCharNameError(null);
     setToneError(null);
@@ -62,11 +71,16 @@ export function CreateCampaignDialog({ open, onOpenChange }: CreateCampaignDialo
 
     setSubmitting(true);
     try {
-      await createCampaign({
+      const newCampaign = await createCampaign({
         name: name.trim(),
         tone: tone as CampaignTone,
         ...(characterName.trim() ? { character_name: characterName.trim() } : {}),
       });
+
+      if (assignCharacter && selectedCharacterId) {
+        await assignCharacterAction(selectedCharacterId, newCampaign.id);
+      }
+
       resetForm();
       onOpenChange(false);
     } catch {
@@ -113,18 +127,51 @@ export function CreateCampaignDialog({ open, onOpenChange }: CreateCampaignDialo
             </Select>
             {toneError && <p className="text-xs text-danger mt-1">{toneError}</p>}
           </div>
-          <div>
-            <label htmlFor="character-name" className="text-sm font-medium text-text mb-1 block">
-              Character Name
-            </label>
-            <Input
-              id="character-name"
-              value={characterName}
-              onChange={(e) => { setCharacterName(e.target.value); setCharNameError(null); }}
-              placeholder="V"
-              maxLength={100}
-            />
-            {charNameError && <p className="text-xs text-danger mt-1">{charNameError}</p>}
+          <div className="space-y-3">
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                checked={assignCharacter}
+                onCheckedChange={(checked: boolean) => setAssignCharacter(checked)}
+                id="assign-character"
+              />
+              <label htmlFor="assign-character" className="text-sm font-medium text-text cursor-pointer">
+                Assign a character
+              </label>
+            </div>
+
+            {assignCharacter ? (
+              <div>
+                <label htmlFor="character-select" className="text-sm font-medium text-text mb-1 block">
+                  Character
+                </label>
+                <Select value={selectedCharacterId} onValueChange={setSelectedCharacterId}>
+                  <SelectTrigger id="character-select">
+                    <SelectValue placeholder="Select a character" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {libraryCharacters.map((char) => (
+                      <SelectItem key={char.id} value={char.id}>
+                        {char.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="character-name" className="text-sm font-medium text-text mb-1 block">
+                  Character Name
+                </label>
+                <Input
+                  id="character-name"
+                  value={characterName}
+                  onChange={(e) => { setCharacterName(e.target.value); setCharNameError(null); }}
+                  placeholder="V"
+                  maxLength={100}
+                />
+                {charNameError && <p className="text-xs text-danger mt-1">{charNameError}</p>}
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => { resetForm(); onOpenChange(false); }}>

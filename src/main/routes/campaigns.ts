@@ -1,5 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
+import { authorizeCampaignAccess } from '../middleware/auth.js';
+import { exportRateLimiter } from '../middleware/rateLimiter.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import type { CampaignTone } from '../../shared/types/campaign.js';
@@ -118,6 +120,105 @@ router.post('/:id/activate', async (req: Request, res: Response, next: NextFunct
     res.json({ success: true });
   } catch (error) {
     next(error);
+  }
+});
+
+// POST /api/campaigns/:campaignId/export-character
+// Exports campaign character to library as new entry (preserves original template)
+router.post(
+  '/:campaignId/export-character',
+  exportRateLimiter,
+  authorizeCampaignAccess,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const startTime = Date.now();
+    try {
+      const { campaignId } = req.params;
+      const svc = (req as ServiceRequest).services;
+
+      // SECURITY: Validate UUID before file operations
+      if (!isValidUUID(campaignId)) {
+        console.warn(`Export failed: Invalid campaign UUID format (${campaignId})`);
+        return res.status(400).json({ error: 'Invalid campaign ID format' });
+      }
+
+      // Verify campaign exists
+      const campaign = await svc.campaignManager.get(campaignId);
+      if (!campaign) {
+        console.warn(`Export failed: Campaign ${campaignId} not found`);
+        return res.status(404).json({ error: 'Campaign not found' });
+      }
+
+      // Read character from world-state.json
+      const character = await svc.campaignManager.exportCharacter(campaignId);
+      if (!character) {
+        console.warn(`Export failed: No character in campaign ${campaignId}`);
+        return res.status(404).json({ error: 'No character in campaign' });
+      }
+
+      // Size validation before export
+      const characterJson = JSON.stringify(character);
+      const charSize = Buffer.byteLength(characterJson, 'utf-8');
+
+      if (charSize > 65535) {
+        console.warn(`Export failed: Character too large (${charSize} bytes, campaign: ${campaignId})`);
+        return res.status(413).json({
+          error: 'Character too large to export (max 65KB)'
+        });
+      }
+
+      // Idempotency: check for recent duplicate export (same name within 60s)
+      const recentDup = svc.characterManager.findRecentExport(character.name, 60);
+      if (recentDup) {
+        return res.status(200).json(recentDup);
+      }
+
+      const libraryCharacter = await svc.characterManager.create({
+        data: character,
+        origin: 'exported',
+      });
+
+      const duration = Date.now() - startTime;
+
+      // Audit logging for security
+      console.info({
+        action: 'character_exported',
+        campaignId,
+        campaignName: campaign.name,
+        newCharacterId: libraryCharacter.id,
+        characterName: character.name,
+        timestamp: new Date().toISOString(),
+        duration,
+      });
+
+      res.status(201).json(libraryCharacter);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/campaigns/:campaignId/unassign-character
+router.post('/:campaignId/unassign-character', authorizeCampaignAccess, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { campaignId } = req.params;
+    const svc = (req as ServiceRequest).services;
+
+    // Validate UUID format (use shared isValidUUID for consistency)
+    if (!isValidUUID(campaignId)) {
+      return res.status(400).json({ error: 'Invalid campaign ID format' });
+    }
+
+    await svc.campaignManager.unassignCharacter(campaignId);
+
+    console.info({
+      action: 'character_unassigned',
+      campaignId,
+      timestamp: new Date().toISOString(),
+    });
+
+    res.status(200).json({ success: true });
+  } catch (err) {
+    next(err);
   }
 });
 

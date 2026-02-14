@@ -45,6 +45,10 @@ export class DatabaseService {
     if (currentVersion < 4) {
       this.migrateToV4();
     }
+
+    if (currentVersion < 5) {
+      this.migrateToV5();
+    }
   }
 
   private migrateToV1(): void {
@@ -162,6 +166,15 @@ export class DatabaseService {
       CREATE INDEX idx_characters_role ON characters(role);
 
       INSERT INTO schema_version (version) VALUES (4);
+    `);
+  }
+
+  private migrateToV5(): void {
+    this.db.exec(`
+      ALTER TABLE characters ADD COLUMN origin TEXT DEFAULT NULL
+        CHECK(origin IS NULL OR origin IN ('template', 'exported'));
+
+      INSERT INTO schema_version (version) VALUES (5);
     `);
   }
 
