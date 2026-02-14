@@ -15,6 +15,8 @@ const badgeVariants = cva(
         outline: 'text-text-muted',
         active: 'border-transparent bg-neon-green/20 text-neon-green',
         inactive: 'border-transparent bg-text-muted/20 text-text-muted',
+        template: 'border-transparent bg-neon-green/20 text-neon-green',
+        exported: 'border-transparent bg-neon-magenta/20 text-neon-magenta',
       },
     },
     defaultVariants: {

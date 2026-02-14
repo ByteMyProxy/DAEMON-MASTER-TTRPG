@@ -426,6 +426,37 @@ export function wizardReducer(
   }
 }
 
+/**
+ * Build wizard state from an existing character for edit mode.
+ * Maps stored character data back into the wizard's state shape.
+ */
+export function buildWizardStateFromCharacter(character: CyberpunkCharacter): WizardState {
+  return {
+    step: 0,
+    character: {
+      name: character.name,
+      role: character.role,
+      handle: character.handle,
+      lifepath: character.lifepath,
+      stats: character.stats,
+      skills: character.skills && character.skills.length > 0 ? character.skills : [...BASIC_SKILLS],
+      weapons: character.weapons || [],
+      cyberware: character.cyberware || [],
+      gear: character.gear || [],
+      armor: character.armor,
+      money: character.money,
+      hp: character.hp,
+      humanity: character.humanity,
+      death_save: character.death_save,
+    },
+    locks: {},
+    method: 'complete-package',
+    equipmentBudget: { spent: 0, fashionSpent: 0 },
+    armorSelections: {},
+    fashionItems: [],
+  };
+}
+
 export function isFieldLocked(state: WizardState, fieldPath: string): boolean {
   return state.locks[fieldPath] === true;
 }
