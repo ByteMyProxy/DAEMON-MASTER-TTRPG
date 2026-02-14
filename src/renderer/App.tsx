@@ -16,7 +16,7 @@ export function App() {
       <Shell>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
-          <Route path="/character/create" element={<CharacterCreatePage />} />
+          <Route path="/character/create/:id?" element={<CharacterCreatePage />} />
           <Route path="/character" element={<CharacterPage />} />
           <Route path="/combat" element={<CombatPage />} />
           <Route path="/netrunning" element={<NetrunningPage />} />
