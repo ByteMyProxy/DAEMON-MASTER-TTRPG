@@ -2,6 +2,8 @@ import type { CampaignTone } from './campaign.js';
 
 export type CyberpunkRole = 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy';
 
+export type CharacterOrigin = 'template' | 'exported';
+
 export interface CharacterStats {
   INT?: number;
   REF?: number;
@@ -85,6 +87,7 @@ export interface LibraryCharacter {
   id: string;
   name: string;
   role: CyberpunkRole;
+  origin?: CharacterOrigin;
   created_at: string;
   updated_at: string;
   data: CyberpunkCharacter;
@@ -92,6 +95,7 @@ export interface LibraryCharacter {
 
 export interface CreateCharacterInput {
   data: CyberpunkCharacter;
+  origin?: CharacterOrigin;
 }
 
 export interface UpdateCharacterInput {

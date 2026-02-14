@@ -9,7 +9,7 @@ interface CampaignState {
   error: string | null;
   fetchCampaigns: () => Promise<void>;
   fetchActiveCampaign: () => Promise<void>;
-  createCampaign: (input: CreateCampaignInput) => Promise<void>;
+  createCampaign: (input: CreateCampaignInput) => Promise<Campaign>;
   deleteCampaign: (id: string) => Promise<void>;
   activateCampaign: (id: string) => Promise<void>;
   deactivateCampaign: () => void;
@@ -48,8 +48,9 @@ export const useCampaignStore = create<CampaignState>((set, get) => ({
   createCampaign: async (input: CreateCampaignInput) => {
     set({ error: null });
     try {
-      await apiClient.post<Campaign>('/api/campaigns', input);
+      const campaign = await apiClient.post<Campaign>('/api/campaigns', input);
       await get().fetchCampaigns();
+      return campaign;
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to create campaign' });
       throw err;
@@ -59,7 +60,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => ({
   deleteCampaign: async (id: string) => {
     set({ error: null });
     try {
-      await apiClient.delete(`/api/campaigns/${id}`);
+      await apiClient.delete(`/api/campaigns/${encodeURIComponent(id)}`);
       const { activeCampaign } = get();
       if (activeCampaign?.id === id) {
         set({ activeCampaign: null });
@@ -74,7 +75,7 @@ export const useCampaignStore = create<CampaignState>((set, get) => ({
   activateCampaign: async (id: string) => {
     set({ error: null });
     try {
-      await apiClient.post(`/api/campaigns/${id}/activate`);
+      await apiClient.post(`/api/campaigns/${encodeURIComponent(id)}/activate`);
       await get().fetchActiveCampaign();
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to activate campaign' });

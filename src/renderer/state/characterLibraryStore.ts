@@ -8,6 +8,7 @@ interface CharacterLibraryState {
   error: string | null;
   fetchLibraryCharacters: () => Promise<void>;
   createCharacter: (data: CyberpunkCharacter) => Promise<LibraryCharacter>;
+  updateCharacter: (id: string, data: CyberpunkCharacter) => Promise<LibraryCharacter>;
   deleteCharacter: (id: string) => Promise<void>;
 }
 
@@ -39,6 +40,27 @@ export const useCharacterLibraryStore = create<CharacterLibraryState>((set, get)
     } catch (err) {
       console.error('createCharacter:', err);
       set({ error: 'Failed to save character. Please try again.', loading: false });
+      throw err;
+    }
+  },
+
+  updateCharacter: async (id: string, data: CyberpunkCharacter) => {
+    set({ loading: true, error: null });
+    try {
+      const updated = await apiClient.put<LibraryCharacter>(
+        `/api/characters/${encodeURIComponent(id)}`,
+        { data }
+      );
+      set((state) => ({
+        libraryCharacters: state.libraryCharacters.map((c) =>
+          c.id === id ? updated : c
+        ),
+        loading: false,
+      }));
+      return updated;
+    } catch (err) {
+      console.error('updateCharacter:', err);
+      set({ error: 'Failed to update character. Please try again.', loading: false });
       throw err;
     }
   },

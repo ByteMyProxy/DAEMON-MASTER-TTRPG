@@ -3,6 +3,8 @@ import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
+import { authorizeCharacterAccess, authorizeCampaignAccess } from '../middleware/auth.js';
+import { assignmentRateLimiter } from '../middleware/rateLimiter.js';
 
 const router = Router();
 
@@ -14,7 +16,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new ValidationError('Missing or invalid character data');
     }
-    const character = await svc.characterManager.create({ data: data as CyberpunkCharacter });
+    const character = await svc.characterManager.create({ data: data as CyberpunkCharacter, origin: 'template' });
     res.status(201).json(character);
   } catch (error) { next(error); }
 });
@@ -68,5 +70,64 @@ router.delete('/:id', async (req: Request, res: Response, next: NextFunction) =>
     res.status(204).send();
   } catch (error) { next(error); }
 });
+
+// POST /api/characters/:id/assign/:campaignId
+// Assigns a library character to a campaign (creates snapshot in world-state.json)
+router.post(
+  '/:id/assign/:campaignId',
+  assignmentRateLimiter,
+  authorizeCharacterAccess,
+  authorizeCampaignAccess,
+  async (req: Request, res: Response, next: NextFunction) => {
+    const startTime = Date.now();
+    try {
+      const { id, campaignId } = req.params;
+      const svc = (req as ServiceRequest).services;
+
+      // SECURITY: Validate UUIDs before any database operations
+      if (!isValidUUID(id) || !isValidUUID(campaignId)) {
+        console.warn(`Assignment failed: Invalid UUID format (char: ${id}, campaign: ${campaignId})`);
+        return res.status(400).json({ error: 'Invalid ID format' });
+      }
+
+      // Fetch character from library
+      const character = await svc.characterManager.get(id);
+      if (!character) {
+        console.warn(`Assignment failed: Character ${id} not found`);
+        return res.status(404).json({ error: 'Character not found' });
+      }
+
+      // Verify campaign exists before assignment
+      const campaign = await svc.campaignManager.get(campaignId);
+      if (!campaign) {
+        console.warn(`Assignment failed: Campaign ${campaignId} not found`);
+        return res.status(404).json({ error: 'Campaign not found' });
+      }
+
+      // Assign to campaign (snapshot copy, atomic write)
+      await svc.campaignManager.assignCharacter(campaignId, character.data);
+
+      const duration = Date.now() - startTime;
+
+      // Audit logging for security
+      console.info({
+        action: 'character_assigned',
+        characterId: id,
+        characterName: character.name,
+        campaignId,
+        campaignName: campaign.name,
+        timestamp: new Date().toISOString(),
+        duration,
+      });
+
+      res.status(200).json({ success: true });
+    } catch (err) {
+      const duration = Date.now() - startTime;
+      console.error(`Assignment failed after ${duration}ms:`, err);
+      // SECURITY: Generic error message to client (no path disclosure)
+      res.status(500).json({ error: 'Assignment failed' });
+    }
+  }
+);
 
 export default router;
