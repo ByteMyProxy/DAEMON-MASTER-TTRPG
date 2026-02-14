@@ -7,6 +7,7 @@ import { useAppStore } from '@/state/appStore';
 
 const STORAGE_KEY_WIDTH = 'daemon-master:chat-panel-width';
 const STORAGE_KEY_COLLAPSED = 'daemon-master:chat-panel-collapsed';
+const STORAGE_KEY_SIDEBAR = 'daemon-master:sidebar-collapsed';
 const MIN_WIDTH = 240;
 const MAX_WIDTH = 600;
 const DEFAULT_WIDTH = 320;
@@ -32,9 +33,20 @@ function parseSavedCollapsed(): boolean {
   }
 }
 
+function parseSavedSidebarCollapsed(): boolean {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_SIDEBAR);
+    if (saved === null) return true; // default: collapsed (icon-only)
+    return saved === 'true';
+  } catch {
+    return true;
+  }
+}
+
 export function Shell({ children }: { children: React.ReactNode }) {
   const [chatWidth, setChatWidth] = useState(parseSavedWidth);
-  const [collapsed, setCollapsed] = useState(parseSavedCollapsed);
+  const [chatCollapsed, setChatCollapsed] = useState(parseSavedCollapsed);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(parseSavedSidebarCollapsed);
   const [isResizing, setIsResizing] = useState(false);
   const checkHealth = useAppStore((s) => s.checkHealth);
 
@@ -47,7 +59,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const handleResize = () => {
       if (window.innerWidth < AUTO_COLLAPSE_BREAKPOINT) {
-        setCollapsed(true);
+        setChatCollapsed(true);
+        setSidebarCollapsed(true);
       }
     };
     window.addEventListener('resize', handleResize);
@@ -62,12 +75,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
     } catch {}
   }, [chatWidth]);
 
-  // Toggle collapse (user-initiated, persisted)
+  // Toggle chat panel collapse (user-initiated, persisted)
   const handleToggleCollapsed = useCallback(() => {
-    setCollapsed((prev) => {
+    setChatCollapsed((prev) => {
       const next = !prev;
       try {
         localStorage.setItem(STORAGE_KEY_COLLAPSED, String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  // Toggle sidebar collapse (user-initiated, persisted)
+  const handleToggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(STORAGE_KEY_SIDEBAR, String(next));
       } catch {}
       return next;
     });
@@ -102,7 +126,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen bg-void">
-      <Sidebar />
+      <Sidebar collapsed={sidebarCollapsed} onToggle={handleToggleSidebar} />
       <div className="flex flex-col flex-1 overflow-hidden">
         <Header />
         <main className="flex-1 overflow-auto p-6">
@@ -111,7 +135,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </ErrorBoundary>
         </main>
       </div>
-      {!collapsed && (
+      {!chatCollapsed && (
         <div
           className="resize-handle"
           onMouseDown={handleResizeStart}
@@ -119,7 +143,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       )}
       <ChatPanel
         width={chatWidth}
-        collapsed={collapsed}
+        collapsed={chatCollapsed}
         onToggle={handleToggleCollapsed}
       />
     </div>
