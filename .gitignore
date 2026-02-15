@@ -49,6 +49,9 @@ coverage/
 # Claude Code / HumanLayer workflow artifacts
 .omc/
 
+# MCP Configuration (developer-local)
+.mcp.json
+
 # Docker
 docker-compose.override.yml
 

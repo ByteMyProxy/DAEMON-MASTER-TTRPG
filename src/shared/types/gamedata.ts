@@ -6,9 +6,11 @@ export interface Weapon {
   magazine?: number;    // Ammo capacity (undefined for melee)
   cost: number;
   skill: string;        // Governing skill name
-  concealability: 'pocket' | 'jacket' | 'long_coat' | 'cannot';
-  availability: 'common' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  concealable: boolean;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   notes?: string;
+  description?: string;
+  flavorText?: string;
 }
 
 export interface Armor {
@@ -17,8 +19,10 @@ export interface Armor {
   penalty: number;      // REF/DEX penalty (0 for light armor)
   covers: ('head' | 'body')[];
   cost: number;
-  availability: 'common' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   notes?: string;
+  description?: string;
+  flavorText?: string;
 }
 
 export type CyberwareCategory =
@@ -80,3 +84,24 @@ export interface Skill {
   description: string;
   cost_multiplier?: number; // x2 skills cost double IP to improve (default: 1)
 }
+
+export interface Gear {
+  name: string;
+  category: string;
+  cost: number;
+  description?: string;
+}
+
+export interface Fashion {
+  name: string;
+  category: string;
+  cost: number;
+  description?: string;
+}
+
+export interface LifepathTable {
+  category: string;
+  entries: { roll: string; result: string; description?: string }[];
+}
+
+export type LifepathData = Record<string, LifepathTable>;

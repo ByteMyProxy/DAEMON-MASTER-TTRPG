@@ -1,6 +1,10 @@
-# DAEMON//MASTER
+# CLAUDE.md
 
-AI-driven Game Master for solo Cyberpunk Red players.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+DAEMON//MASTER is an AI-driven Game Master for solo Cyberpunk Red TTRPG players. Self-hosted, privacy-first, all data stored locally.
 
 ## Quick Start
 
@@ -10,27 +14,138 @@ source ~/.nvm/nvm.sh && nvm use 22
 
 # Development
 npm install
-npm run dev          # Vite + Node hot reload (localhost:3000)
+npm run dev          # Vite (port 3000) + Express (port 3001) with hot reload
+
+# Testing
+npm test                                       # Vitest (watch mode)
+npm test -- --run                              # Single run (no watch)
+npm test -- src/main/routes/campaigns.test.ts  # Single test file
+npm run typecheck                              # Both tsconfigs: backend + renderer
+
+# Build
+npm run build        # tsc + vite build
 
 # Docker deployment
 cp .env.example .env  # Configure API keys
 docker-compose up -d --build
-
-# Testing
-npm test
-npm run typecheck    # TypeScript validation
 ```
 
-**Node version**: Native modules (`better-sqlite3`) are compiled for Node 22 (MODULE_VERSION 127). Always run `source ~/.nvm/nvm.sh && nvm use 22` before any npm commands. Wrong Node version causes "Module did not self-register" errors.
+### Node Version Requirement
 
-## Structure
+Native modules (`better-sqlite3`) are compiled for Node 22 (MODULE_VERSION 127). Always run `source ~/.nvm/nvm.sh && nvm use 22` before any npm commands. Wrong Node version causes "Module did not self-register" errors.
 
-- `src/main/` - Node.js backend (Express, SQLite, LLM clients, RAG)
-- `src/renderer/` - React frontend (Vite, Tailwind, shadcn/ui, Zustand)
-- `src/shared/` - Shared types and constants
-- `data/` - SQLite database (Docker volume, gitignored)
-- `pdfs/` - Uploaded rulebooks (Docker volume, gitignored)
-- `vector-db/` - Embeddings storage (Docker volume, gitignored)
+### TypeScript Validation
+
+Two separate tsconfig files — both must pass:
+- `tsconfig.json` — backend: `src/main/` + `src/shared/`
+- `tsconfig.renderer.json` — frontend: `src/renderer/` + `src/shared/`
+
+### Vitest Configuration
+
+- `globals: true` — `describe`, `it`, `expect` available without imports
+- `environment: 'node'` — backend-focused tests
+- Rate limit env vars set to 10000 in test config to prevent rate limiting during tests
+- Test files co-located: `src/**/*.test.ts`
+
+## Architecture
+
+### Three-Layer Monorepo
+
+```
+src/main/       → Express backend (port 3001 in dev)
+src/renderer/   → React SPA (Vite, port 3000 in dev, proxies /api → 3001)
+src/shared/     → Types, schemas, data, dice — imported by both layers
+```
+
+### Path Aliases
+
+| Alias | Resolves To | Used In |
+|-------|-------------|---------|
+| `@/*` | `src/renderer/*` | Frontend only |
+| `@shared/*` | `src/shared/*` | Frontend only (via tsconfig paths + Vite alias) |
+
+Backend imports use relative paths with `.js` extensions (ESM).
+
+### Backend Service Architecture
+
+Services are instantiated in `src/main/server.ts` and injected into Express requests via middleware as `(req as ServiceRequest).services`. Route handlers access services through this typed interface.
+
+Key services:
+- `DatabaseService` — SQLite with auto-migration (schema_version table, currently v5). WAL mode, foreign keys enabled.
+- `LLMClient` — Dual-provider: Anthropic SDK (Claude) or OpenAI SDK (OpenRouter). Auto-detects from env vars.
+- `CampaignManager` / `SessionManager` — Campaign lifecycle, session CRUD
+- `CharacterManager` — Character library (standalone characters, assignable to campaigns)
+- `CombatService` — Initiative, damage, armor ablation, critical injuries
+- `PDFExtractor` / `VectorizationService` / `RAGSearchService` — PDF ingestion → ChromaDB → semantic search
+- `CognitiveRenderingService` — AI narrative rendering
+- `NetrunningService` / `MissionService` — LLM-backed generation with rate limiting
+
+### Frontend State Management
+
+Zustand stores in `src/renderer/state/`:
+- `appStore` — Sidebar collapse, UI preferences
+- `campaignStore` — Active campaign, campaign list
+- `sessionStore` — Active session state
+- `characterStore` — Campaign-bound character + reputation
+- `characterLibraryStore` — Standalone character CRUD
+
+API client at `src/renderer/lib/api.ts` — thin fetch wrapper with typed `ApiError`. Error data allowlisted to prevent backend info leaks.
+
+### Character Creation Wizard
+
+Multi-step wizard at `src/renderer/components/character/create/`:
+- `WizardShell.tsx` — Step orchestrator
+- `wizardState.ts` — `useReducer`-based state with `WizardAction` union type
+- Steps: Basics → Stats → Skills → Gear/Weapons → Armor → Cyberware → Review
+- `compliance.ts` / `randomize.ts` — Validation and auto-fill helpers
+- Budget system: 2550eb equipment + 800eb fashion, 62 stat points, 86 skill points
+
+### Game Data Layer
+
+Static JSON catalogs in `src/shared/data/cyberpunk-red/`:
+- `weapons.json`, `armor.json`, `skills.json`, `cyberware.json`, `critical-injuries.json`
+- Types in `src/shared/types/gamedata.ts`
+- Accessor functions in `src/shared/data/GameDataLoader.ts`
+
+### Game Data Extraction Pipeline
+
+To extract or enrich game data from sourcebook PDFs, use `/extract-gamedata <category>`:
+
+```
+/extract-gamedata weapons              # Extract from Core Rulebook (default)
+/extract-gamedata armor black-chrome   # Extract from Black Chrome
+```
+
+Pipeline: cache check → Docling/web extraction → reference doc → human validation → JSON output.
+
+- **Reference docs**: `.omc/reference/{category}-reference.md` (intermediate, human-validated)
+- **Template**: `.omc/reference/_template.md` (category field mappings for all 7 data types)
+- **PDF cache**: `.omc/cache/{sourcebook}.md` (persisted Docling markdown exports)
+- **JSON output**: `src/shared/data/cyberpunk-red/{category}.json`
+
+Note: The extraction command produces JSON files only. Integration into `GameDataLoader.ts` is handled by the consuming issue, not the extraction command.
+
+### Error Hierarchy
+
+`src/shared/errors.ts` — `AppError` base with subclasses: `ValidationError` (400), `NotFoundError` (404), `ConflictError` (409), `PayloadTooLargeError` (413), `ServiceUnavailableError` (503). Server error handler uses class-based whitelist + message whitelist to prevent info leaks.
+
+### Input Validation
+
+`src/shared/schemas/character-library.ts` — Ajv JSON schema validation for character data. Used by `CharacterManager` for create/update operations.
+
+### Security Hardening
+
+- CORS with explicit origin whitelist (from `ALLOWED_ORIGINS` env var)
+- CSP, HSTS, X-Content-Type-Options, X-Frame-Options headers
+- Tiered rate limiting: general (200/min), read (60/min), write (30/min), LLM (5/min)
+- 64kb body size limit, UUID validation on route params
+- Sanitized error responses (no stack traces in production)
+
+### GitHub Repository
+
+Remote: `git@github.com:BiteMyProxy/DAEMON-MASTER-TTRPG.git`
+
+**Note**: Local directory is `Daemon-Master` but GitHub repo name is `DAEMON-MASTER-TTRPG`. Use `DAEMON-MASTER-TTRPG` in all GitHub API calls.
 
 ## Workflow
 
@@ -47,19 +162,14 @@ Or use the orchestrator: `/from-issue <number>` (sequences all phases automatica
 - **Locations**: `.omc/01_research/`, `.omc/02_plans/`, `.omc/03_milestones/`
 - **Not plan mode** - full tool access, no user approval gates
 - Persistent artifacts in .omc/ folder structure
-- Research-driven approach with phase-by-phase execution
-- Commands are user-level and available in all projects
 
 #### Claude Code Plan Mode
 - **Triggered by**: `EnterPlanMode` tool
 - **Location**: `~/.claude/plans/`
 - Read-only with user approval gates
 - Use for: Simple features when user requests explicit planning
-- Temporary plan file, discarded after execution
 
 **Default**: Use HumanLayer workflow for this project.
-
-**Note**: HumanLayer commands (`/hl-research`, `/hl-plan`, `/hl-review`, `/hl-implement`, `/hl-ship`, `/from-issue`, `/to-issues`, `/gh-sync`) are installed globally at the user level (`~/.claude/commands/`) and are available in all projects without per-project setup.
 
 ### .omc Folder Structure
 
@@ -89,7 +199,7 @@ File naming: `YYYY-MM-DD_{description}.md` (e.g., `2026-02-08_character-creation
 | Security findings | `04_security-review/` | `04_security-review/resolved/` | After fix verified |
 | Ralplan reviews | *same as source* | *source*/resolved/ | After consensus reached |
 
-**Ralplan review placement**: Ralplan reviews stay in the same directory hierarchy as the source they reviewed. A ralplan on a security finding stays in `04_security-review/`, not `02_plans/`.
+**Ralplan review placement**: Ralplan reviews stay in the same directory hierarchy as the source they reviewed.
 
 Status tracked in `.omc/status.md`.
 
@@ -125,36 +235,24 @@ Tasks must be tracked in BOTH TodoWrite (UI visibility) AND persistent storage (
 At conversation start, BEFORE any work:
 1. Check for `.omc/state/tasks.json`
 2. If exists with incomplete tasks → rehydrate TodoWrite
-3. Announce: "📋 Resumed N tasks from previous session"
-4. If `workflow.type` exists, read corresponding state file for context
+3. If `workflow.type` exists, read corresponding state file for context
 
 ## Conventions
 
-### Tech Stack
-- **Frontend**: React 18+, TypeScript, Vite, Tailwind CSS, shadcn/ui
-- **Backend**: Node.js 18+, Express, TypeScript
-- **Database**: SQLite (better-sqlite3)
-- **LLM**: Anthropic SDK (Claude), OpenAI SDK (OpenRouter compatible)
-- **Vector DB**: Chroma or Qdrant
-- **Deployment**: Docker + Docker Compose (Unraid optimized)
-
-### Code Style
-- TypeScript strict mode enabled
-- ESLint + Prettier for formatting
-- Component-based architecture
+- TypeScript strict mode, ESM (`"type": "module"`)
 - Zustand for state management (not Redux)
-- API routes follow REST conventions
-
-### Game System
+- shadcn/ui components in `src/renderer/components/ui/`
+- Tailwind CSS v4 (via `@tailwindcss/vite` plugin)
+- API routes follow REST conventions under `/api/`
 - Cyberpunk Red ruleset (R. Talsorian Games)
-- RAG-enhanced rule lookup from PDF rulebooks
-- Solo play mechanics with AI-driven oracle system
-- Privacy-first: all data stored locally
+- **Planning interviews**: Use conversational plain-text questions, NOT the AskUserQuestion tool
 
 ## Working Style
 
 - Only make changes that are explicitly requested
 - Don't hide/show/remove features based on assumptions about platform needs
-- If conversation context shows active work on a feature for a platform, that feature should remain available there
 - When unsure about scope, ask first rather than making "helpful" additions
-- **Planning interviews**: Use conversational plain-text questions, NOT the AskUserQuestion tool. The user prefers interview-style back-and-forth over clickable prompt UIs.
+
+## Path Handling
+
+**Obsidian Vault directories**: This project lives in an Obsidian Vault with spaces in the path. When using `cd` commands with paths containing spaces, always quote the full path.
