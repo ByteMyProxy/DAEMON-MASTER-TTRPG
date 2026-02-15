@@ -57,6 +57,19 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   const handleAddGear = () => {
     const trimmed = gearInput.trim();
     if (!trimmed) return;
+
+    // Security: Input validation
+    if (trimmed.length > 100) {
+      console.warn('Gear input exceeds 100 characters');
+      return;
+    }
+
+    // Basic sanitization: reject inputs with control characters
+    if (/[\x00-\x1F\x7F]/.test(trimmed)) {
+      console.warn('Gear input contains invalid control characters');
+      return;
+    }
+
     dispatch({ type: 'ADD_GEAR', item: trimmed });
     setGearInput('');
   };
@@ -65,6 +78,19 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
     const trimmedName = fashionName.trim();
     const cost = parseInt(fashionCost, 10);
     if (!trimmedName || isNaN(cost) || cost < 0) return;
+
+    // Security: Input validation (consistent with gear validation)
+    if (trimmedName.length > 100) {
+      console.warn('Fashion name exceeds 100 characters');
+      return;
+    }
+
+    // Basic sanitization: reject inputs with control characters
+    if (/[\x00-\x1F\x7F]/.test(trimmedName)) {
+      console.warn('Fashion name contains invalid control characters');
+      return;
+    }
+
     dispatch({ type: 'ADD_FASHION', item: { name: trimmedName, cost } });
     setFashionName('');
     setFashionCost('');
@@ -118,7 +144,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       </p>
                       <p>
                         <Badge variant="outline" className="text-xs">
-                          {w.concealability.replace('_', ' ')}
+                          {w.concealable ? 'Yes' : 'No'}
                         </Badge>
                       </p>
                     </CatalogCard>

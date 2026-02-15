@@ -1,13 +1,13 @@
 [
-  { "name": "Leathers", "sp": 4, "penalty": 0, "covers": ["body"], "cost": 20, "availability": "common" },
-  { "name": "Kevlar", "sp": 7, "penalty": 0, "covers": ["body"], "cost": 50, "availability": "common" },
+  { "name": "Leathers", "sp": 4, "penalty": 0, "covers": ["body"], "cost": 20, "availability": "everyday" },
+  { "name": "Kevlar", "sp": 7, "penalty": 0, "covers": ["body"], "cost": 50, "availability": "costly" },
   { "name": "Light Armorjack", "sp": 11, "penalty": 0, "covers": ["body"], "cost": 100, "availability": "premium" },
   { "name": "Medium Armorjack", "sp": 12, "penalty": -2, "covers": ["body"], "cost": 100, "availability": "premium" },
   { "name": "Heavy Armorjack", "sp": 13, "penalty": -2, "covers": ["body"], "cost": 500, "availability": "expensive" },
   { "name": "Bodyweight Suit", "sp": 11, "penalty": 0, "covers": ["body"], "cost": 1000, "availability": "very_expensive", "notes": "Subtle, looks like normal clothing" },
   { "name": "Flak", "sp": 15, "penalty": -4, "covers": ["body"], "cost": 500, "availability": "expensive" },
   { "name": "Metalgear", "sp": 18, "penalty": -4, "covers": ["body"], "cost": 5000, "availability": "luxury", "notes": "Full body powered armor" },
-  { "name": "Light Helmet", "sp": 7, "penalty": 0, "covers": ["head"], "cost": 50, "availability": "common" },
+  { "name": "Light Helmet", "sp": 7, "penalty": 0, "covers": ["head"], "cost": 50, "availability": "costly" },
   { "name": "Heavy Helmet", "sp": 11, "penalty": 0, "covers": ["head"], "cost": 100, "availability": "premium" },
   { "name": "Bulletproof Shield", "sp": 10, "penalty": -2, "covers": ["body"], "cost": 100, "availability": "premium", "notes": "Can be used with another armor" }
 ]

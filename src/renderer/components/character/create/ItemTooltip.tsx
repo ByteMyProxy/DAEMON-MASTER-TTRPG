@@ -62,7 +62,7 @@ export function WeaponTooltip({
         <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 border-t border-border/50">
           <span className="text-neon-green font-medium">{item.cost}eb</span>
           <Badge variant="outline" className="text-[10px] h-4">
-            {item.concealability.replace('_', ' ')}
+            {item.concealable ? 'Yes' : 'No'}
           </Badge>
         </div>
         {item.notes && (
