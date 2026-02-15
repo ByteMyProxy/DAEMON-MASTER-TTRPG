@@ -6,8 +6,64 @@ import cyberwareData from './cyberpunk-red/cyberware.json';
 import criticalInjuriesData from './cyberpunk-red/critical-injuries.json';
 import skillsData from './cyberpunk-red/skills.json';
 
-const weapons = weaponsData as Weapon[];
-const armor = armorData as Armor[];
+// Runtime validation functions
+function validateWeapon(item: unknown): item is Weapon {
+  if (typeof item !== 'object' || item === null) return false;
+  const w = item as Record<string, unknown>;
+
+  return (
+    typeof w.name === 'string' && w.name.length > 0 && w.name.length <= 200 &&
+    (w.type === 'melee' || w.type === 'ranged' || w.type === 'exotic') &&
+    typeof w.damage === 'string' && w.damage.length > 0 && w.damage.length <= 50 &&
+    typeof w.rof === 'number' &&
+    (w.magazine === undefined || typeof w.magazine === 'number') &&
+    typeof w.cost === 'number' &&
+    typeof w.skill === 'string' && w.skill.length > 0 && w.skill.length <= 100 &&
+    typeof w.concealable === 'boolean' &&
+    ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(w.availability as string) &&
+    (w.notes === undefined || (typeof w.notes === 'string' && w.notes.length <= 500)) &&
+    (w.description === undefined || (typeof w.description === 'string' && w.description.length <= 1000)) &&
+    (w.flavorText === undefined || (typeof w.flavorText === 'string' && w.flavorText.length <= 1000))
+  );
+}
+
+function validateArmor(item: unknown): item is Armor {
+  if (typeof item !== 'object' || item === null) return false;
+  const a = item as Record<string, unknown>;
+
+  return (
+    typeof a.name === 'string' && a.name.length > 0 && a.name.length <= 200 &&
+    typeof a.sp === 'number' &&
+    typeof a.penalty === 'number' &&
+    Array.isArray(a.covers) &&
+    a.covers.every((c: unknown) => c === 'head' || c === 'body') &&
+    typeof a.cost === 'number' &&
+    ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(a.availability as string) &&
+    (a.description === undefined || (typeof a.description === 'string' && a.description.length <= 1000))
+  );
+}
+
+function validateGameData<T>(data: unknown[], validator: (item: unknown) => item is T, dataType: string): T[] {
+  if (!Array.isArray(data)) {
+    throw new Error(`Invalid ${dataType} data: expected an array`);
+  }
+
+  const validated: T[] = [];
+  for (let i = 0; i < data.length; i++) {
+    if (!validator(data[i])) {
+      // Security: Do not log raw data object (could contain sensitive info if data source changes)
+      console.error(`Invalid ${dataType} item at index ${i}: validation failed`);
+      throw new Error(`Invalid ${dataType} item at index ${i}: data does not match expected schema`);
+    }
+    validated.push(data[i] as T);
+  }
+
+  return validated;
+}
+
+// Validate data at load time
+const weapons = validateGameData(weaponsData, validateWeapon, 'weapon');
+const armor = validateGameData(armorData, validateArmor, 'armor');
 const cyberware = cyberwareData as Cyberware[];
 const criticalInjuries = criticalInjuriesData as unknown as CriticalInjuryTable;
 const skills = skillsData as Skill[];
