@@ -35,7 +35,7 @@ export class VectorizationService {
 
     // Update status to vectorizing
     this.db.getDatabase().prepare(
-      'UPDATE pdf_documents SET status = ? WHERE id = ?'
+      'UPDATE documents SET status = ? WHERE id = ?'
     ).run('vectorizing', documentId);
 
     const collectionName = this.getCollectionName(campaignId);
@@ -60,13 +60,13 @@ export class VectorizationService {
 
       // Update status to ready
       this.db.getDatabase().prepare(
-        'UPDATE pdf_documents SET status = ? WHERE id = ?'
+        'UPDATE documents SET status = ? WHERE id = ?'
       ).run('ready', documentId);
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : 'Vectorization failed';
       const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
       this.db.getDatabase().prepare(
-        'UPDATE pdf_documents SET status = ?, error_message = ? WHERE id = ?'
+        'UPDATE documents SET status = ?, error_message = ? WHERE id = ?'
       ).run('error', sanitizedMessage, documentId);
       throw error;
     }
@@ -144,7 +144,7 @@ export class VectorizationService {
         // Get all IDs and delete them
         const allChunks = this.db.getDatabase().prepare(
           `SELECT tc.id FROM text_chunks tc
-           JOIN pdf_documents pd ON tc.document_id = pd.id
+           JOIN documents pd ON tc.document_id = pd.id
            WHERE pd.campaign_id = ?`
         ).all(campaignId) as Array<{ id: string }>;
 

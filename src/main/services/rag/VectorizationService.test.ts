@@ -55,8 +55,8 @@ describe('VectorizationService - vectorize', () => {
     ).run('00000000-0000-4000-8000-000000000001', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at, status) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run('doc-1', '00000000-0000-4000-8000-000000000001', 'test.pdf', 'hash', now, 'chunking');
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', '00000000-0000-4000-8000-000000000001', 'test.pdf', 'hash', now, 'chunking', 'pdf');
 
     const chunks = [
       { id: 'c1', document_id: 'doc-1', chunk_index: 0, content: 'text 1', page_start: 1, page_end: 1, token_count: 2 },
@@ -74,7 +74,7 @@ describe('VectorizationService - vectorize', () => {
     expect(mockChromadb.isHealthy).toHaveBeenCalled();
 
     // Check status was updated to ready
-    const doc = db.getDatabase().prepare('SELECT status FROM pdf_documents WHERE id = ?').get('doc-1') as { status: string };
+    const doc = db.getDatabase().prepare('SELECT status FROM documents WHERE id = ?').get('doc-1') as { status: string };
     expect(doc.status).toBe('ready');
   });
 

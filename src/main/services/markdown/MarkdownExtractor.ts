@@ -1,0 +1,279 @@
+import crypto from 'crypto';
+import { v4 as uuidv4 } from 'uuid';
+import fs from 'fs/promises';
+import { DatabaseService } from '../database/sqlite.js';
+import { DocumentChunker, type Section } from '../../utils/chunking.js';
+import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
+import type { RAGDocument, TextChunk } from '../../../shared/types/rag.js';
+
+export interface MarkdownExtractorConfig {
+  maxFileSizeMB: number;
+  maxExtractedTextMB: number;
+  chunkSize: number;
+  chunkOverlap: number;
+}
+
+const DEFAULT_CONFIG: MarkdownExtractorConfig = {
+  maxFileSizeMB: 50,
+  maxExtractedTextMB: 10,
+  chunkSize: 2048,
+  chunkOverlap: 256
+};
+
+export class MarkdownExtractor {
+  private db: DatabaseService;
+  private config: MarkdownExtractorConfig;
+  private chunker: DocumentChunker;
+
+  constructor(db: DatabaseService, config: Partial<MarkdownExtractorConfig> = {}) {
+    this.db = db;
+    this.config = { ...DEFAULT_CONFIG, ...config };
+    this.chunker = new DocumentChunker({
+      chunkSize: this.config.chunkSize,
+      chunkOverlap: this.config.chunkOverlap
+    });
+  }
+
+  /**
+   * Parse markdown into sections based on H1/H2 headers.
+   *
+   * Example:
+   *   # Ranged Weapons          -> Section 1
+   *   Content here...
+   *   ## Heavy Pistols          -> Section 2
+   *   More content...
+   *
+   * Markdown without headers is treated as a single section (index 1).
+   * H3+ headers are not section boundaries (treated as content within parent section).
+   */
+  private parseSections(markdownText: string): Section[] {
+    const lines = markdownText.split('\n');
+    const sections: Section[] = [];
+    let currentLines: string[] = [];
+
+    for (const line of lines) {
+      // Detect H1 or H2 headers (# or ##, not ### or deeper)
+      const isHeader = /^#{1,2}\s+.+$/.test(line);
+
+      if (isHeader && currentLines.length > 0) {
+        // Save previous section
+        sections.push({
+          index: sections.length + 1,
+          text: currentLines.join('\n')
+        });
+        currentLines = [line];
+      } else {
+        currentLines.push(line);
+      }
+    }
+
+    // Save final section
+    if (currentLines.length > 0) {
+      sections.push({
+        index: sections.length + 1,
+        text: currentLines.join('\n')
+      });
+    }
+
+    return sections.length > 0 ? sections : [{ index: 1, text: markdownText }];
+  }
+
+  /**
+   * Validate filename for path traversal and length.
+   * Mirrors PDFExtractor.validateUpload() filename checks.
+   */
+  private validateFilename(filename: string): void {
+    if (!filename || filename.length > 255) {
+      throw new ValidationError('Invalid filename');
+    }
+    if (filename.includes('/') || filename.includes('\\') || filename.includes('..') || filename.includes('\0')) {
+      throw new ValidationError('Filename contains invalid characters');
+    }
+  }
+
+  /**
+   * Process uploaded markdown file: validate -> read -> parse -> chunk -> store.
+   *
+   * Follows same pattern as PDFExtractor.processUpload():
+   * - Returns { document, chunks } for consistency with PDF pipeline
+   * - Updates document status through lifecycle: uploaded -> chunking -> ready/error
+   * - Uses batch transaction for chunk storage
+   *
+   * @param campaignId - Campaign UUID
+   * @param filePath - Path to uploaded .md temp file
+   * @param originalFilename - Original filename from upload
+   * @param fileSizeBytes - File size from multer
+   * @returns { document, chunks } matching PDFExtractor.processUpload() return type
+   */
+  async processUpload(
+    campaignId: string,
+    filePath: string,
+    originalFilename: string,
+    fileSizeBytes: number
+  ): Promise<{ document: RAGDocument; chunks: TextChunk[] }> {
+    // 1. Validate filename (clean up temp file if validation fails)
+    try {
+      this.validateFilename(originalFilename);
+    } catch (err) {
+      await fs.unlink(filePath).catch(() => {});
+      throw err;
+    }
+
+    // 2. Validate file size
+    const maxBytes = this.config.maxFileSizeMB * 1024 * 1024;
+    if (fileSizeBytes > maxBytes) {
+      await fs.unlink(filePath).catch(() => {});
+      throw new PayloadTooLargeError(
+        `File exceeds ${this.config.maxFileSizeMB}MB limit`
+      );
+    }
+
+    // 3. Read file as buffer first to validate UTF-8
+    let fileBuffer: Buffer;
+    try {
+      fileBuffer = await fs.readFile(filePath);
+    } catch {
+      await fs.unlink(filePath).catch(() => {});
+      throw new ValidationError('Unable to read file');
+    }
+
+    // 4. Validate UTF-8 encoding using TextDecoder with fatal mode
+    // This throws if any byte sequence is invalid UTF-8 (no replacement characters)
+    let markdownText: string;
+    try {
+      const decoder = new TextDecoder('utf-8', { fatal: true });
+      markdownText = decoder.decode(fileBuffer);
+    } catch {
+      await fs.unlink(filePath).catch(() => {});
+      throw new ValidationError('File must be valid UTF-8 encoded text');
+    }
+
+    // 5. Normalize line endings (LF only) for consistent hashing
+    markdownText = markdownText.replace(/\r\n/g, '\n');
+
+    // 6. Validate extracted text size
+    const textSizeBytes = Buffer.byteLength(markdownText, 'utf-8');
+    const maxTextBytes = this.config.maxExtractedTextMB * 1024 * 1024;
+    if (textSizeBytes > maxTextBytes) {
+      await fs.unlink(filePath).catch(() => {});
+      throw new PayloadTooLargeError(
+        `Extracted text exceeds ${this.config.maxExtractedTextMB}MB limit`
+      );
+    }
+
+    // 7. Calculate file hash for deduplication
+    const fileHash = crypto.createHash('sha256').update(markdownText).digest('hex');
+
+    // 8. Check for duplicate
+    const existing = this.db.getDatabase().prepare(
+      'SELECT id FROM documents WHERE file_hash = ? AND campaign_id = ?'
+    ).get(fileHash, campaignId) as { id: string } | undefined;
+
+    if (existing) {
+      await fs.unlink(filePath).catch(() => {});
+      throw new ConflictError('Duplicate document: this file has already been uploaded for this campaign');
+    }
+
+    // 9. Create document record
+    const documentId = uuidv4();
+    const now = new Date().toISOString();
+
+    const document: RAGDocument = {
+      id: documentId,
+      campaign_id: campaignId,
+      filename: originalFilename,
+      file_hash: fileHash,
+      page_count: 0,
+      file_size_bytes: fileSizeBytes,
+      uploaded_at: now,
+      status: 'uploaded',
+      error_message: null,
+      source_type: 'markdown',
+    };
+
+    this.db.getDatabase().prepare(`
+      INSERT INTO documents (
+        id, campaign_id, filename, file_hash, page_count, file_size_bytes,
+        uploaded_at, status, error_message, source_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      document.id, document.campaign_id, document.filename, document.file_hash,
+      document.page_count, document.file_size_bytes, document.uploaded_at,
+      document.status, document.error_message, document.source_type
+    );
+
+    try {
+      // 10. Update status to chunking
+      this.updateStatus(documentId, 'chunking');
+
+      // 11. Parse sections from markdown headers
+      const sections = this.parseSections(markdownText);
+
+      // 12. Chunk text using shared utility
+      const rawChunks = this.chunker.chunkSections(sections);
+
+      // 13. Map to TextChunk format with UUIDs
+      const chunks: TextChunk[] = rawChunks.map((chunk, index) => ({
+        id: uuidv4(),
+        document_id: documentId,
+        chunk_index: index,
+        content: chunk.content,
+        page_start: chunk.section_start,
+        page_end: chunk.section_end,
+        token_count: chunk.token_count,
+      }));
+
+      // 14. Store chunks in database (batch transaction)
+      this.storeChunks(chunks);
+
+      // 15. Update document status to ready, set section count as page_count
+      this.db.getDatabase().prepare(
+        'UPDATE documents SET status = ?, page_count = ? WHERE id = ?'
+      ).run('ready', sections.length, documentId);
+
+      // 16. Cleanup temp file
+      await fs.unlink(filePath).catch(() => {});
+
+      return {
+        document: { ...document, page_count: sections.length, status: 'ready' },
+        chunks
+      };
+    } catch (error) {
+      const rawMessage = error instanceof Error ? error.message : 'Unknown error';
+      const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
+      this.updateStatus(documentId, 'error', sanitizedMessage);
+      await fs.unlink(filePath).catch(() => {});
+      throw error;
+    }
+  }
+
+  /**
+   * Update document status in database.
+   */
+  private updateStatus(documentId: string, status: string, errorMessage?: string): void {
+    this.db.getDatabase().prepare(
+      'UPDATE documents SET status = ?, error_message = ? WHERE id = ?'
+    ).run(status, errorMessage || null, documentId);
+  }
+
+  /**
+   * Store chunks in database (batch transaction for performance).
+   */
+  private storeChunks(chunks: TextChunk[]): void {
+    const stmt = this.db.getDatabase().prepare(`
+      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const insertMany = this.db.getDatabase().transaction((chunkList: TextChunk[]) => {
+      for (const chunk of chunkList) {
+        stmt.run(
+          chunk.id, chunk.document_id, chunk.chunk_index,
+          chunk.content, chunk.page_start, chunk.page_end, chunk.token_count
+        );
+      }
+    });
+
+    insertMany(chunks);
+  }
+}

@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(5);
+    expect(version.version).toBe(6);
     db.close();
   });
 
@@ -54,7 +54,7 @@ describe('DatabaseService - schema', () => {
     ).all() as { name: string }[];
 
     const tableNames = tables.map(t => t.name);
-    expect(tableNames).toContain('pdf_documents');
+    expect(tableNames).toContain('documents');
     expect(tableNames).toContain('text_chunks');
 
     db.close();
@@ -68,8 +68,8 @@ describe('DatabaseService - schema', () => {
     ).all() as { name: string }[];
 
     const indexNames = indexes.map(i => i.name);
-    expect(indexNames).toContain('idx_pdf_documents_campaign');
-    expect(indexNames).toContain('idx_pdf_documents_hash');
+    expect(indexNames).toContain('idx_documents_campaign');
+    expect(indexNames).toContain('idx_documents_hash');
     expect(indexNames).toContain('idx_text_chunks_document');
     expect(indexNames).toContain('idx_text_chunks_unique');
 
@@ -229,7 +229,7 @@ describe('DatabaseService - security', () => {
     db.close();
   });
 
-  it('cascades deletes from campaigns to pdf_documents', () => {
+  it('cascades deletes from campaigns to documents', () => {
     const db = new DatabaseService(TEST_DB);
     const now = new Date().toISOString();
 
@@ -238,20 +238,20 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     db.getDatabase().prepare('DELETE FROM campaigns WHERE id = ?').run('camp-1');
 
     const doc = db.getDatabase().prepare(
-      'SELECT * FROM pdf_documents WHERE id = ?'
+      'SELECT * FROM documents WHERE id = ?'
     ).get('doc-1');
 
     expect(doc).toBeUndefined();
     db.close();
   });
 
-  it('cascades deletes from pdf_documents to text_chunks', () => {
+  it('cascades deletes from documents to text_chunks', () => {
     const db = new DatabaseService(TEST_DB);
     const now = new Date().toISOString();
 
@@ -260,14 +260,14 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     db.getDatabase().prepare(
       'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
     ).run('chunk-1', 'doc-1', 0, 'test content', 1, 1);
 
-    db.getDatabase().prepare('DELETE FROM pdf_documents WHERE id = ?').run('doc-1');
+    db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run('doc-1');
 
     const chunk = db.getDatabase().prepare(
       'SELECT * FROM text_chunks WHERE id = ?'
@@ -286,8 +286,8 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     db.getDatabase().prepare(
       'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
@@ -311,8 +311,8 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     db.getDatabase().prepare(
       'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -335,7 +335,7 @@ describe('DatabaseService - security', () => {
     db.close();
   });
 
-  it('cascades deletes from pdf_documents to entities', () => {
+  it('cascades deletes from documents to entities', () => {
     const db = new DatabaseService(TEST_DB);
     const now = new Date().toISOString();
 
@@ -344,14 +344,14 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     db.getDatabase().prepare(
       'INSERT INTO entities (id, document_id, name, entity_type, description, properties, source_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     ).run('ent-1', 'doc-1', 'Arasaka', 'corporation', 'A megacorp', '{}', 'source text', now);
 
-    db.getDatabase().prepare('DELETE FROM pdf_documents WHERE id = ?').run('doc-1');
+    db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run('doc-1');
 
     const entity = db.getDatabase().prepare(
       'SELECT * FROM entities WHERE id = ?'
@@ -370,8 +370,8 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     db.getDatabase().prepare(
       'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?)'
@@ -402,8 +402,8 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     expect(() => {
       db.getDatabase().prepare(
@@ -423,8 +423,8 @@ describe('DatabaseService - security', () => {
     ).run('camp-1', 'Test', now, 'gritty', 0.1, 0);
 
     db.getDatabase().prepare(
-      'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at) VALUES (?, ?, ?, ?, ?)'
-    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now);
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, source_type) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', 'camp-1', 'test.pdf', 'abc123', now, 'pdf');
 
     const longText = 'x'.repeat(5001);
 
@@ -450,7 +450,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(5);
+    expect(version.version).toBe(6);
     db2.close();
   });
 });

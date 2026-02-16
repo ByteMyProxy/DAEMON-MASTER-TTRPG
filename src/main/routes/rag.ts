@@ -8,7 +8,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
-import type { EntityType } from '../../shared/types/rag.js';
+import type { EntityType, RAGDocument, TextChunk } from '../../shared/types/rag.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 
@@ -18,9 +18,11 @@ const storage = multer.diskStorage({
       .then(() => cb(null, uploadDir))
       .catch((err) => cb(err, uploadDir));
   },
-  filename: (_req, _file, cb) => {
+  filename: (_req, file, cb) => {
     const uuid = uuidv4();
-    cb(null, `${uuid}.pdf`);
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeExt = ['.pdf', '.md', '.markdown'].includes(ext) ? ext : '.pdf';
+    cb(null, `${uuid}${safeExt}`);
   }
 });
 
@@ -31,10 +33,18 @@ const upload = multer({
     files: 1
   },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype === 'application/pdf') {
+    const ext = path.extname(file.originalname).toLowerCase();
+
+    // PDF: require BOTH MIME and extension (defense in depth)
+    if (ext === '.pdf' && file.mimetype === 'application/pdf') {
       cb(null, true);
-    } else {
-      cb(new ValidationError('Only PDF files are accepted'));
+    }
+    // Markdown: extension only (MIME inconsistent across platforms)
+    else if (ext === '.md' || ext === '.markdown') {
+      cb(null, true);
+    }
+    else {
+      cb(new ValidationError('Only PDF and Markdown files are accepted'));
     }
   }
 });
@@ -68,7 +78,7 @@ const router = Router();
 // POST /api/rag/upload
 router.post('/upload',
   uploadRateLimit,
-  upload.single('pdf'),
+  upload.single('document'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const svc = (req as ServiceRequest).services;
@@ -81,15 +91,27 @@ router.post('/upload',
         throw new ValidationError('Invalid campaign_id format');
       }
       if (!req.file) {
-        throw new ValidationError('PDF file required');
+        throw new ValidationError('File required (PDF or Markdown)');
       }
 
-      const result = await svc.pdfExtractor.processUpload(
-        campaignId,
-        req.file.path,
-        req.file.originalname,
-        req.file.size
-      );
+      const ext = path.extname(req.file.originalname).toLowerCase();
+      let result: { document: RAGDocument; chunks: TextChunk[] };
+
+      if (ext === '.md' || ext === '.markdown') {
+        result = await svc.markdownExtractor.processUpload(
+          campaignId,
+          req.file.path,
+          req.file.originalname,
+          req.file.size
+        );
+      } else {
+        result = await svc.pdfExtractor.processUpload(
+          campaignId,
+          req.file.path,
+          req.file.originalname,
+          req.file.size
+        );
+      }
 
       res.status(201).json({
         document: result.document,
@@ -198,7 +220,16 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
     }
 
     await svc.vectorService.removeDocument(document.campaign_id, documentId);
-    await svc.pdfExtractor.deleteDocument(documentId);
+
+    // Type-aware deletion: PDFs have disk files, markdown documents don't
+    if (document.source_type === 'pdf') {
+      await svc.pdfExtractor.deleteDocument(documentId);
+    } else {
+      // Markdown documents: delete DB record only (no disk file to clean up)
+      svc.db.getDatabase().prepare(
+        'DELETE FROM documents WHERE id = ?'
+      ).run(documentId);
+    }
 
     res.status(204).send();
   } catch (error) {
@@ -228,7 +259,7 @@ router.post('/search',
       }
 
       const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
-        ? max_results
+        ? Math.min(Math.max(1, max_results), 20)
         : 5;
 
       const results = await svc.vectorService.search(
@@ -279,7 +310,7 @@ router.post('/search/unified',
       }
 
       const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
-        ? max_results
+        ? Math.min(Math.max(1, max_results), 20)
         : undefined;
 
       const results = await svc.ragSearch.search({
@@ -322,7 +353,7 @@ router.post('/context',
       }
 
       const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
-        ? max_results
+        ? Math.min(Math.max(1, max_results), 20)
         : undefined;
 
       const context = await svc.ragSearch.getGMContext({

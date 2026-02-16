@@ -45,8 +45,8 @@ function insertTestDocument(docId: string) {
   ).run(campaignId, 'Test Campaign', now, 'gritty', 0.1, 0);
 
   db.getDatabase().prepare(
-    'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at, status) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(docId, campaignId, 'test.pdf', 'hash123', now, 'ready');
+    'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(docId, campaignId, 'test.pdf', 'hash123', now, 'ready', 'pdf');
 }
 
 function insertTestChunks(docId: string, count: number) {
