@@ -26,8 +26,8 @@ function seedFullPipeline() {
 
   // PDF Document
   db.getDatabase().prepare(
-    'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at, status) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run('doc-1', CAMPAIGN_ID, 'cyberpunk-red-core.pdf', 'hash123', now, 'ready');
+    'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run('doc-1', CAMPAIGN_ID, 'cyberpunk-red-core.pdf', 'hash123', now, 'ready', 'pdf');
 
   // Text chunks
   const chunkStmt = db.getDatabase().prepare(

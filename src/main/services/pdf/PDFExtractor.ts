@@ -11,7 +11,8 @@ import {
   PayloadTooLargeError,
   NotFoundError
 } from '../../../shared/errors.js';
-import type { PDFDocument, TextChunk } from '../../../shared/types/rag.js';
+import type { RAGDocument, TextChunk } from '../../../shared/types/rag.js';
+import { DocumentChunker } from '../../utils/chunking.js';
 
 export interface PDFExtractorConfig {
   pdfDir: string;
@@ -34,10 +35,15 @@ const DEFAULT_CONFIG: PDFExtractorConfig = {
 export class PDFExtractor {
   private db: DatabaseService;
   private config: PDFExtractorConfig;
+  private chunker: DocumentChunker;
 
   constructor(db: DatabaseService, config?: Partial<PDFExtractorConfig>) {
     this.db = db;
     this.config = { ...DEFAULT_CONFIG, ...config };
+    this.chunker = new DocumentChunker({
+      chunkSize: this.config.chunkSize,
+      chunkOverlap: this.config.chunkOverlap
+    });
   }
 
   // Validate uploaded file: check size, sanitize filename, verify PDF magic bytes from disk
@@ -71,11 +77,11 @@ export class PDFExtractor {
   }
 
   // Check if PDF already uploaded for this campaign
-  async checkDuplicate(campaignId: string, hash: string): Promise<PDFDocument | null> {
+  async checkDuplicate(campaignId: string, hash: string): Promise<RAGDocument | null> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT * FROM pdf_documents WHERE campaign_id = ? AND file_hash = ?'
+      'SELECT * FROM documents WHERE campaign_id = ? AND file_hash = ?'
     );
-    return (stmt.get(campaignId, hash) as PDFDocument) || null;
+    return (stmt.get(campaignId, hash) as RAGDocument) || null;
   }
 
   // Extract text from PDF with page boundaries
@@ -112,62 +118,31 @@ export class PDFExtractor {
 
   // Split extracted text into overlapping chunks
   chunkText(documentId: string, pages: Array<{ page: number; text: string }>): TextChunk[] {
-    // Build full text with page boundary tracking
-    const fullText = pages.map(p => p.text).join('\n');
-    if (fullText.trim().length === 0) return [];
+    // Convert pages to sections format
+    const sections = pages.map(p => ({
+      index: p.page,
+      text: p.text
+    }));
 
-    // Build page offset map for tracking page numbers per character position
-    const pageOffsets: Array<{ start: number; end: number; page: number }> = [];
-    let offset = 0;
-    for (const p of pages) {
-      pageOffsets.push({ start: offset, end: offset + p.text.length, page: p.page });
-      offset += p.text.length + 1; // +1 for newline
-    }
+    // Use shared chunker
+    const rawChunks = this.chunker.chunkSections(sections);
 
-    const chunks: TextChunk[] = [];
-    let chunkStart = 0;
-    let chunkIndex = 0;
-
-    while (chunkStart < fullText.length) {
-      const chunkEnd = Math.min(chunkStart + this.config.chunkSize, fullText.length);
-      const content = fullText.slice(chunkStart, chunkEnd);
-
-      // Find page_start and page_end for this chunk
-      let pageStart = 1;
-      let pageEnd = 1;
-      for (const po of pageOffsets) {
-        if (chunkStart >= po.start && chunkStart < po.end) pageStart = po.page;
-        if (chunkEnd > po.start && chunkEnd <= po.end) pageEnd = po.page;
-        if (chunkEnd > po.start) pageEnd = po.page;
-      }
-
-      chunks.push({
-        id: uuidv4(),
-        document_id: documentId,
-        chunk_index: chunkIndex,
-        content,
-        page_start: pageStart,
-        page_end: pageEnd,
-        token_count: Math.ceil(content.length / 4), // rough estimate: 1 token ~ 4 chars
-      });
-
-      chunkIndex++;
-
-      // Advance with overlap
-      const advance = this.config.chunkSize - this.config.chunkOverlap;
-      chunkStart += advance;
-
-      // Avoid infinite loop on very small texts
-      if (advance <= 0) break;
-    }
-
-    return chunks;
+    // Map to TextChunk format with UUIDs and document_id
+    return rawChunks.map((chunk, index) => ({
+      id: uuidv4(),
+      document_id: documentId,
+      chunk_index: index,
+      content: chunk.content,
+      page_start: chunk.section_start,
+      page_end: chunk.section_end,
+      token_count: chunk.token_count,
+    }));
   }
 
   // Update document status in database
   private updateStatus(documentId: string, status: string, errorMessage?: string): void {
     const stmt = this.db.getDatabase().prepare(
-      'UPDATE pdf_documents SET status = ?, error_message = ? WHERE id = ?'
+      'UPDATE documents SET status = ?, error_message = ? WHERE id = ?'
     );
     stmt.run(status, errorMessage || null, documentId);
   }
@@ -178,7 +153,7 @@ export class PDFExtractor {
     tempFilePath: string,
     originalFilename: string,
     fileSizeBytes: number
-  ): Promise<PDFDocument> {
+  ): Promise<RAGDocument> {
     this.validateUpload(tempFilePath, originalFilename, fileSizeBytes);
 
     const hash = await this.computeHash(tempFilePath);
@@ -199,7 +174,7 @@ export class PDFExtractor {
     await fs.copyFile(tempFilePath, permanentPath);
     await fs.unlink(tempFilePath).catch(() => {});
 
-    const document: PDFDocument = {
+    const document: RAGDocument = {
       id: docId,
       campaign_id: campaignId,
       filename: originalFilename,
@@ -209,18 +184,19 @@ export class PDFExtractor {
       uploaded_at: now,
       status: 'uploaded',
       error_message: null,
+      source_type: 'pdf',
     };
 
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO pdf_documents (
+      INSERT INTO documents (
         id, campaign_id, filename, file_hash, page_count, file_size_bytes,
-        uploaded_at, status, error_message
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        uploaded_at, status, error_message, source_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       document.id, document.campaign_id, document.filename, document.file_hash,
       document.page_count, document.file_size_bytes, document.uploaded_at,
-      document.status, document.error_message
+      document.status, document.error_message, document.source_type
     );
 
     return document;
@@ -251,7 +227,7 @@ export class PDFExtractor {
     tempFilePath: string,
     originalFilename: string,
     fileSizeBytes: number
-  ): Promise<{ document: PDFDocument; chunks: TextChunk[] }> {
+  ): Promise<{ document: RAGDocument; chunks: TextChunk[] }> {
     const document = await this.storePDF(campaignId, tempFilePath, originalFilename, fileSizeBytes);
     const permanentPath = path.join(this.config.pdfDir, `${document.id}.pdf`);
 
@@ -262,7 +238,7 @@ export class PDFExtractor {
 
       // Update page count
       this.db.getDatabase().prepare(
-        'UPDATE pdf_documents SET page_count = ? WHERE id = ?'
+        'UPDATE documents SET page_count = ? WHERE id = ?'
       ).run(pages.length, document.id);
 
       // Chunk text
@@ -283,19 +259,19 @@ export class PDFExtractor {
   }
 
   // Get document by ID
-  async getDocument(documentId: string): Promise<PDFDocument | null> {
+  async getDocument(documentId: string): Promise<RAGDocument | null> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT * FROM pdf_documents WHERE id = ?'
+      'SELECT * FROM documents WHERE id = ?'
     );
-    return (stmt.get(documentId) as PDFDocument) || null;
+    return (stmt.get(documentId) as RAGDocument) || null;
   }
 
   // List documents for a campaign
-  async listDocuments(campaignId: string): Promise<PDFDocument[]> {
+  async listDocuments(campaignId: string): Promise<RAGDocument[]> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT * FROM pdf_documents WHERE campaign_id = ? ORDER BY uploaded_at DESC'
+      'SELECT * FROM documents WHERE campaign_id = ? ORDER BY uploaded_at DESC'
     );
-    return stmt.all(campaignId) as PDFDocument[];
+    return stmt.all(campaignId) as RAGDocument[];
   }
 
   // Get chunks for a document
@@ -315,7 +291,7 @@ export class PDFExtractor {
 
     // Delete database record (cascades to text_chunks)
     this.db.getDatabase().prepare(
-      'DELETE FROM pdf_documents WHERE id = ?'
+      'DELETE FROM documents WHERE id = ?'
     ).run(documentId);
 
     // Delete file from disk (always stored as .pdf)

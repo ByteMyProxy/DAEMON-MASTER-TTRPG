@@ -22,8 +22,8 @@ function insertTestData() {
   ).run(CAMPAIGN_ID, 'Test Campaign', now, 'gritty', 0.1, 0);
 
   db.getDatabase().prepare(
-    'INSERT INTO pdf_documents (id, campaign_id, filename, file_hash, uploaded_at, status) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run('doc-1', CAMPAIGN_ID, 'rulebook.pdf', 'hash123', now, 'ready');
+    'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run('doc-1', CAMPAIGN_ID, 'rulebook.pdf', 'hash123', now, 'ready', 'pdf');
 
   db.getDatabase().prepare(
     'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)'
