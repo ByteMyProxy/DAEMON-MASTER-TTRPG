@@ -111,7 +111,7 @@ export class RAGSearchService {
 
     let sql = `
       SELECT e.* FROM entities e
-      JOIN pdf_documents pd ON e.document_id = pd.id
+      JOIN documents pd ON e.document_id = pd.id
       WHERE pd.campaign_id = ?
       AND (e.name LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
     `;

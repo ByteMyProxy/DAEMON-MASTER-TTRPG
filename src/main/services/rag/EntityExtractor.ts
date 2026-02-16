@@ -18,7 +18,7 @@ export class EntityExtractor {
   async extractFromDocument(documentId: string, signal?: AbortSignal): Promise<Entity[]> {
     // 1. Validate document exists
     const doc = this.db.getDatabase().prepare(
-      'SELECT id FROM pdf_documents WHERE id = ?'
+      'SELECT id FROM documents WHERE id = ?'
     ).get(documentId) as { id: string } | undefined;
 
     if (!doc) {

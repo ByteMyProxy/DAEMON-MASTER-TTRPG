@@ -49,6 +49,10 @@ export class DatabaseService {
     if (currentVersion < 5) {
       this.migrateToV5();
     }
+
+    if (currentVersion < 6) {
+      this.migrateToV6();
+    }
   }
 
   private migrateToV1(): void {
@@ -93,7 +97,7 @@ export class DatabaseService {
 
   private migrateToV2(): void {
     this.db.exec(`
-      CREATE TABLE pdf_documents (
+      CREATE TABLE documents (
         id TEXT PRIMARY KEY,
         campaign_id TEXT NOT NULL,
         filename TEXT NOT NULL,
@@ -103,6 +107,7 @@ export class DatabaseService {
         uploaded_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'uploaded',
         error_message TEXT,
+        source_type TEXT NOT NULL DEFAULT 'pdf' CHECK(source_type IN ('pdf', 'markdown')),
         FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
       );
 
@@ -114,11 +119,11 @@ export class DatabaseService {
         page_start INTEGER NOT NULL,
         page_end INTEGER NOT NULL,
         token_count INTEGER NOT NULL DEFAULT 0,
-        FOREIGN KEY (document_id) REFERENCES pdf_documents(id) ON DELETE CASCADE
+        FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
       );
 
-      CREATE INDEX idx_pdf_documents_campaign ON pdf_documents(campaign_id);
-      CREATE INDEX idx_pdf_documents_hash ON pdf_documents(file_hash);
+      CREATE INDEX idx_documents_campaign ON documents(campaign_id);
+      CREATE INDEX idx_documents_hash ON documents(file_hash);
       CREATE INDEX idx_text_chunks_document ON text_chunks(document_id);
       CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
 
@@ -138,7 +143,7 @@ export class DatabaseService {
         properties TEXT NOT NULL DEFAULT '{}' CHECK(length(properties) <= 10240),
         source_text TEXT NOT NULL CHECK(length(source_text) <= 5000),
         created_at TEXT NOT NULL,
-        FOREIGN KEY (document_id) REFERENCES pdf_documents(id) ON DELETE CASCADE,
+        FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
         FOREIGN KEY (chunk_id) REFERENCES text_chunks(id) ON DELETE SET NULL
       );
 
@@ -176,6 +181,93 @@ export class DatabaseService {
 
       INSERT INTO schema_version (version) VALUES (5);
     `);
+  }
+
+  private migrateToV6(): void {
+    // Check if pdf_documents table exists (legacy DB that needs migration)
+    const tableExists = this.db.prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='pdf_documents'"
+    ).get();
+
+    if (tableExists) {
+      // Legacy DB: perform rename migration (atomic transaction for crash safety)
+      this.db.exec(`
+        BEGIN TRANSACTION;
+
+        -- Rename pdf_documents -> documents via CREATE + INSERT + DROP (SQLite lacks ALTER TABLE RENAME with constraints)
+        CREATE TABLE documents (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL,
+          filename TEXT NOT NULL,
+          file_hash TEXT NOT NULL,
+          page_count INTEGER NOT NULL DEFAULT 0,
+          file_size_bytes INTEGER NOT NULL DEFAULT 0,
+          uploaded_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'uploaded',
+          error_message TEXT,
+          source_type TEXT NOT NULL DEFAULT 'pdf' CHECK(source_type IN ('pdf', 'markdown')),
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+        );
+
+        -- Copy data from old table, setting source_type='pdf' for all existing records
+        INSERT INTO documents SELECT
+          id, campaign_id, filename, file_hash, page_count, file_size_bytes,
+          uploaded_at, status, error_message,
+          'pdf' as source_type
+        FROM pdf_documents;
+
+        -- Recreate text_chunks with FK pointing to documents(id) instead of pdf_documents(id)
+        CREATE TABLE text_chunks_new (
+          id TEXT PRIMARY KEY,
+          document_id TEXT NOT NULL,
+          chunk_index INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          page_start INTEGER NOT NULL,
+          page_end INTEGER NOT NULL,
+          token_count INTEGER NOT NULL DEFAULT 0,
+          FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+        INSERT INTO text_chunks_new SELECT * FROM text_chunks;
+        DROP TABLE text_chunks;
+        ALTER TABLE text_chunks_new RENAME TO text_chunks;
+
+        -- Recreate entities with FK pointing to documents(id) instead of pdf_documents(id)
+        CREATE TABLE entities_new (
+          id TEXT PRIMARY KEY,
+          document_id TEXT NOT NULL,
+          chunk_id TEXT,
+          name TEXT NOT NULL CHECK(length(name) <= 500),
+          entity_type TEXT NOT NULL CHECK(entity_type IN ('npc', 'location', 'corporation', 'gear')),
+          description TEXT NOT NULL CHECK(length(description) <= 5000),
+          properties TEXT NOT NULL DEFAULT '{}' CHECK(length(properties) <= 10240),
+          source_text TEXT NOT NULL CHECK(length(source_text) <= 5000),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
+          FOREIGN KEY (chunk_id) REFERENCES text_chunks(id) ON DELETE SET NULL
+        );
+        INSERT INTO entities_new SELECT * FROM entities;
+        DROP TABLE entities;
+        ALTER TABLE entities_new RENAME TO entities;
+
+        -- Drop old pdf_documents table
+        DROP TABLE pdf_documents;
+
+        -- Recreate all indexes on new tables
+        CREATE INDEX idx_documents_campaign ON documents(campaign_id);
+        CREATE INDEX idx_documents_hash ON documents(file_hash);
+        CREATE INDEX idx_text_chunks_document ON text_chunks(document_id);
+        CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
+        CREATE INDEX idx_entities_document ON entities(document_id);
+        CREATE INDEX idx_entities_type ON entities(entity_type);
+        CREATE INDEX idx_entities_name ON entities(name);
+        CREATE UNIQUE INDEX idx_entities_dedup ON entities(document_id, name, entity_type);
+
+        COMMIT;
+      `);
+    }
+    // else: Fresh DB created with documents table from v2 - no migration needed
+
+    this.db.exec(`INSERT INTO schema_version (version) VALUES (6);`);
   }
 
   getDatabase(): Database.Database {

@@ -8,6 +8,7 @@ import { CharacterManager } from './services/character/CharacterManager.js';
 import { SessionManager } from './services/campaign/SessionManager.js';
 import { ChromaDBService } from './services/rag/chromadb.js';
 import { PDFExtractor } from './services/pdf/PDFExtractor.js';
+import { MarkdownExtractor } from './services/markdown/MarkdownExtractor.js';
 import { VectorizationService } from './services/rag/VectorizationService.js';
 import { LLMClient } from './services/llm/LLMClient.js';
 import { EntityExtractor } from './services/rag/EntityExtractor.js';
@@ -39,6 +40,7 @@ export interface ServiceRequest extends Request {
     sessionManager: SessionManager;
     chromadb: ChromaDBService;
     pdfExtractor: PDFExtractor;
+    markdownExtractor: MarkdownExtractor;
     vectorService: VectorizationService;
     llmClient: LLMClient;
     entityExtractor: EntityExtractor;
@@ -164,6 +166,11 @@ const pdfExtractor = new PDFExtractor(db, {
   maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '10', 10)
 });
 
+const markdownExtractor = new MarkdownExtractor(db, {
+  maxFileSizeMB: parseInt(process.env.MAX_MARKDOWN_SIZE_MB || '50', 10),
+  maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '10', 10)
+});
+
 const vectorService = new VectorizationService(chromadb, db);
 
 const llmClient = new LLMClient();
@@ -174,7 +181,7 @@ const missionService = new MissionService(db, campaignManager, llmClient, ragSea
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager };
   next();
 });
 
@@ -273,8 +280,9 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'Invalid tone',
     'Invalid tone value',
     'campaign_id required',
-    'PDF file required',
-    'Only PDF files are accepted',
+    'File required (PDF or Markdown)',
+    'Only PDF and Markdown files are accepted',
+    'File must be valid UTF-8 encoded text',
     'query required',
     'query must be <= 1000 characters',
     'Invalid document ID format',
@@ -313,5 +321,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, vectorService, llmClient, entityExtractor, ragSearch };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch };
 export default app;
