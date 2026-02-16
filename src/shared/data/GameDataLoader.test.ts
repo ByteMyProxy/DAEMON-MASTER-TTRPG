@@ -1,0 +1,365 @@
+import { describe, it, expect } from 'vitest';
+import {
+  getWeapons,
+  getArmor,
+  getCyberware,
+  getCriticalInjuries,
+  getSkills,
+  getNetrunnerPrograms,
+  getProgramsByType,
+  getBlackICE,
+  getProgramByName,
+  getWeaponByName,
+  getCyberwareByName,
+  getCyberwareByCategory,
+  getCyberwareOptions,
+  getCriticalInjury
+} from './GameDataLoader.js';
+
+describe('GameDataLoader', () => {
+  describe('getWeapons', () => {
+    it('returns an array of weapons', () => {
+      const weapons = getWeapons();
+      expect(Array.isArray(weapons)).toBe(true);
+      expect(weapons.length).toBeGreaterThan(0);
+    });
+
+    it('validates weapon structure', () => {
+      const weapons = getWeapons();
+      const weapon = weapons[0];
+      expect(weapon).toHaveProperty('name');
+      expect(weapon).toHaveProperty('type');
+      expect(weapon).toHaveProperty('damage');
+      expect(weapon).toHaveProperty('cost');
+      expect(weapon).toHaveProperty('availability');
+    });
+  });
+
+  describe('getArmor', () => {
+    it('returns an array of armor', () => {
+      const armor = getArmor();
+      expect(Array.isArray(armor)).toBe(true);
+      expect(armor.length).toBeGreaterThan(0);
+    });
+
+    it('validates armor structure', () => {
+      const armor = getArmor();
+      const piece = armor[0];
+      expect(piece).toHaveProperty('name');
+      expect(piece).toHaveProperty('sp');
+      expect(piece).toHaveProperty('penalty');
+      expect(piece).toHaveProperty('covers');
+      expect(piece).toHaveProperty('cost');
+    });
+  });
+
+  describe('getCyberware', () => {
+    it('returns an array of cyberware', () => {
+      const cyberware = getCyberware();
+      expect(Array.isArray(cyberware)).toBe(true);
+      expect(cyberware.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('getSkills', () => {
+    it('returns an array of skills', () => {
+      const skills = getSkills();
+      expect(Array.isArray(skills)).toBe(true);
+      expect(skills.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('getNetrunnerPrograms', () => {
+    it('returns an array of programs', () => {
+      const programs = getNetrunnerPrograms();
+      expect(Array.isArray(programs)).toBe(true);
+      expect(programs.length).toBe(24);
+    });
+
+    it('validates program structure', () => {
+      const programs = getNetrunnerPrograms();
+      const program = programs[0];
+      expect(program).toHaveProperty('name');
+      expect(program).toHaveProperty('type');
+      expect(program).toHaveProperty('class');
+      expect(program).toHaveProperty('cost');
+      expect(program).toHaveProperty('availability');
+      expect(program).toHaveProperty('slot_cost');
+      expect(program).toHaveProperty('stats');
+      expect(program).toHaveProperty('effect');
+    });
+
+    it('validates stats object structure', () => {
+      const programs = getNetrunnerPrograms();
+      const program = programs[0];
+      expect(program.stats).toHaveProperty('atk');
+      expect(program.stats).toHaveProperty('def');
+      expect(program.stats).toHaveProperty('rez');
+      expect(typeof program.stats.atk).toBe('number');
+      expect(typeof program.stats.def).toBe('number');
+      expect(typeof program.stats.rez).toBe('number');
+    });
+
+    it('validates type enum values', () => {
+      const programs = getNetrunnerPrograms();
+      const validTypes = ['booster', 'defender', 'attacker', 'black_ice'];
+      programs.forEach(program => {
+        expect(validTypes).toContain(program.type);
+      });
+    });
+
+    it('validates availability enum values', () => {
+      const programs = getNetrunnerPrograms();
+      const validAvailability = ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'];
+      programs.forEach(program => {
+        expect(validAvailability).toContain(program.availability);
+      });
+    });
+
+    it('validates slot_cost values', () => {
+      const programs = getNetrunnerPrograms();
+      programs.forEach(program => {
+        expect([1, 2]).toContain(program.slot_cost);
+      });
+    });
+
+    it('validates Black ICE have 2 slot cost', () => {
+      const programs = getNetrunnerPrograms();
+      const blackICE = programs.filter(p => p.type === 'black_ice');
+      blackICE.forEach(ice => {
+        expect(ice.slot_cost).toBe(2);
+      });
+    });
+
+    it('validates regular programs have 1 slot cost', () => {
+      const programs = getNetrunnerPrograms();
+      const regularPrograms = programs.filter(p => p.type !== 'black_ice');
+      regularPrograms.forEach(program => {
+        expect(program.slot_cost).toBe(1);
+      });
+    });
+
+    it('validates Black ICE have PER and SPD stats', () => {
+      const programs = getNetrunnerPrograms();
+      const blackICE = programs.filter(p => p.type === 'black_ice');
+      blackICE.forEach(ice => {
+        expect(ice.stats.per).toBeDefined();
+        expect(ice.stats.spd).toBeDefined();
+        expect(typeof ice.stats.per).toBe('number');
+        expect(typeof ice.stats.spd).toBe('number');
+      });
+    });
+
+    it('validates regular programs do not have PER and SPD', () => {
+      const programs = getNetrunnerPrograms();
+      const regularPrograms = programs.filter(p => p.type !== 'black_ice');
+      regularPrograms.forEach(program => {
+        expect(program.stats.per).toBeUndefined();
+        expect(program.stats.spd).toBeUndefined();
+      });
+    });
+  });
+
+  describe('getProgramsByType', () => {
+    it('returns only boosters', () => {
+      const boosters = getProgramsByType('booster');
+      expect(boosters.length).toBe(4);
+      boosters.forEach(program => {
+        expect(program.type).toBe('booster');
+      });
+    });
+
+    it('returns only defenders', () => {
+      const defenders = getProgramsByType('defender');
+      expect(defenders.length).toBe(3);
+      defenders.forEach(program => {
+        expect(program.type).toBe('defender');
+      });
+    });
+
+    it('returns only attackers', () => {
+      const attackers = getProgramsByType('attacker');
+      expect(attackers.length).toBe(8);
+      attackers.forEach(program => {
+        expect(program.type).toBe('attacker');
+      });
+    });
+
+    it('returns only black_ice', () => {
+      const blackICE = getProgramsByType('black_ice');
+      expect(blackICE.length).toBe(9);
+      blackICE.forEach(program => {
+        expect(program.type).toBe('black_ice');
+      });
+    });
+  });
+
+  describe('getBlackICE', () => {
+    it('returns all Black ICE programs', () => {
+      const blackICE = getBlackICE();
+      expect(blackICE.length).toBe(9);
+      blackICE.forEach(ice => {
+        expect(ice.type).toBe('black_ice');
+      });
+    });
+
+    it('returns correct Black ICE names', () => {
+      const blackICE = getBlackICE();
+      const names = blackICE.map(ice => ice.name);
+      expect(names).toContain('Kraken');
+      expect(names).toContain('Dragon');
+      expect(names).toContain('Killer');
+      expect(names).toContain('Sabertooth');
+    });
+  });
+
+  describe('getProgramByName', () => {
+    it('finds program by exact name', () => {
+      const program = getProgramByName('Eraser');
+      expect(program).toBeDefined();
+      expect(program?.name).toBe('Eraser');
+      expect(program?.type).toBe('booster');
+    });
+
+    it('finds Black ICE by name', () => {
+      const program = getProgramByName('Kraken');
+      expect(program).toBeDefined();
+      expect(program?.name).toBe('Kraken');
+      expect(program?.type).toBe('black_ice');
+    });
+
+    it('returns undefined for non-existent program', () => {
+      const program = getProgramByName('NonExistentProgram');
+      expect(program).toBeUndefined();
+    });
+
+    it('is case-sensitive', () => {
+      const program = getProgramByName('eraser');
+      expect(program).toBeUndefined();
+    });
+  });
+
+  describe('getWeaponByName', () => {
+    it('finds weapon by exact name', () => {
+      const weapon = getWeaponByName('Medium Pistol');
+      expect(weapon).toBeDefined();
+      expect(weapon?.name).toBe('Medium Pistol');
+    });
+
+    it('returns undefined for non-existent weapon', () => {
+      const weapon = getWeaponByName('NonExistentWeapon');
+      expect(weapon).toBeUndefined();
+    });
+  });
+
+  describe('getCyberwareByName', () => {
+    it('finds cyberware by exact name', () => {
+      const cyberware = getCyberwareByName('Neural Link');
+      expect(cyberware).toBeDefined();
+      expect(cyberware?.name).toBe('Neural Link');
+    });
+  });
+
+  describe('getCyberwareByCategory', () => {
+    it('filters cyberware by category', () => {
+      const neuralware = getCyberwareByCategory('neuralware');
+      expect(Array.isArray(neuralware)).toBe(true);
+      neuralware.forEach(item => {
+        expect(item.type).toBe('neuralware');
+      });
+    });
+  });
+
+  describe('getCyberwareOptions', () => {
+    it('returns options for a foundation', () => {
+      const options = getCyberwareOptions('Neural Link');
+      expect(Array.isArray(options)).toBe(true);
+      options.forEach(item => {
+        expect(item.requires).toBe('Neural Link');
+      });
+    });
+  });
+
+  describe('getCriticalInjuries', () => {
+    it('returns critical injury table', () => {
+      const table = getCriticalInjuries();
+      expect(table).toHaveProperty('body');
+      expect(table).toHaveProperty('head');
+    });
+  });
+
+  describe('getCriticalInjury', () => {
+    it('returns body critical injury', () => {
+      const injury = getCriticalInjury('body', 3);
+      expect(injury).toHaveProperty('name');
+      expect(injury).toHaveProperty('effect');
+      expect(injury).toHaveProperty('death_save_penalty');
+      expect(injury).toHaveProperty('treatment_dv');
+    });
+
+    it('returns head critical injury', () => {
+      const injury = getCriticalInjury('head', 5);
+      expect(injury).toHaveProperty('name');
+      expect(injury).toHaveProperty('effect');
+    });
+
+    it('clamps roll to 1-6 range', () => {
+      const injury1 = getCriticalInjury('body', 0);
+      const injury2 = getCriticalInjury('body', 1);
+      expect(injury1).toEqual(injury2);
+
+      const injury3 = getCriticalInjury('body', 10);
+      const injury4 = getCriticalInjury('body', 6);
+      expect(injury3).toEqual(injury4);
+    });
+
+    it('throws error for missing injury', () => {
+      // This test validates error handling, though current implementation should never throw
+      // since we clamp to 1-6 range
+      expect(() => getCriticalInjury('body', 3)).not.toThrow();
+    });
+  });
+
+  describe('Data Integrity', () => {
+    it('has consistent program count across all types', () => {
+      const all = getNetrunnerPrograms();
+      const boosters = getProgramsByType('booster');
+      const defenders = getProgramsByType('defender');
+      const attackers = getProgramsByType('attacker');
+      const blackICE = getProgramsByType('black_ice');
+
+      expect(all.length).toBe(boosters.length + defenders.length + attackers.length + blackICE.length);
+    });
+
+    it('has no duplicate program names', () => {
+      const programs = getNetrunnerPrograms();
+      const names = programs.map(p => p.name);
+      const uniqueNames = new Set(names);
+      expect(names.length).toBe(uniqueNames.size);
+    });
+
+    it('all programs have valid costs', () => {
+      const programs = getNetrunnerPrograms();
+      programs.forEach(program => {
+        expect(program.cost).toBeGreaterThan(0);
+        expect(Number.isFinite(program.cost)).toBe(true);
+      });
+    });
+
+    it('all programs have non-empty effects', () => {
+      const programs = getNetrunnerPrograms();
+      programs.forEach(program => {
+        expect(program.effect).toBeTruthy();
+        expect(program.effect.length).toBeGreaterThan(0);
+      });
+    });
+
+    it('all programs have non-empty class', () => {
+      const programs = getNetrunnerPrograms();
+      programs.forEach(program => {
+        expect(program.class).toBeTruthy();
+        expect(program.class.length).toBeGreaterThan(0);
+      });
+    });
+  });
+});

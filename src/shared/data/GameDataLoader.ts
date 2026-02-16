@@ -1,10 +1,11 @@
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill, NetrunnerProgram } from '../types/gamedata.js';
 
 import weaponsData from './cyberpunk-red/weapons.json';
 import armorData from './cyberpunk-red/armor.json';
 import cyberwareData from './cyberpunk-red/cyberware.json';
 import criticalInjuriesData from './cyberpunk-red/critical-injuries.json';
 import skillsData from './cyberpunk-red/skills.json';
+import netrunnerData from './cyberpunk-red/netrunner.json';
 
 // Runtime validation functions
 function validateWeapon(item: unknown): item is Weapon {
@@ -43,6 +44,43 @@ function validateArmor(item: unknown): item is Armor {
   );
 }
 
+function validateNetrunnerProgram(item: unknown): item is NetrunnerProgram {
+  if (typeof item !== 'object' || item === null) return false;
+  const p = item as Record<string, unknown>;
+
+  // Validate base fields
+  if (
+    !(typeof p.name === 'string' && p.name.length > 0 && p.name.length <= 200) ||
+    !(p.type === 'booster' || p.type === 'defender' || p.type === 'attacker' || p.type === 'black_ice') ||
+    !(typeof p.class === 'string' && p.class.length > 0 && p.class.length <= 100) ||
+    typeof p.cost !== 'number' ||
+    !['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(p.availability as string) ||
+    typeof p.slot_cost !== 'number' ||
+    typeof p.effect !== 'string'
+  ) {
+    return false;
+  }
+
+  // Validate stats object
+  if (typeof p.stats !== 'object' || p.stats === null) return false;
+  const stats = p.stats as Record<string, unknown>;
+  if (
+    typeof stats.atk !== 'number' ||
+    typeof stats.def !== 'number' ||
+    typeof stats.rez !== 'number' ||
+    (stats.per !== undefined && typeof stats.per !== 'number') ||
+    (stats.spd !== undefined && typeof stats.spd !== 'number')
+  ) {
+    return false;
+  }
+
+  // Validate optional fields
+  if (p.icon !== undefined && typeof p.icon !== 'string') return false;
+  if (p.notes !== undefined && (typeof p.notes !== 'string' || p.notes.length > 1000)) return false;
+
+  return true;
+}
+
 function validateGameData<T>(data: unknown[], validator: (item: unknown) => item is T, dataType: string): T[] {
   if (!Array.isArray(data)) {
     throw new Error(`Invalid ${dataType} data: expected an array`);
@@ -67,6 +105,7 @@ const armor = validateGameData(armorData, validateArmor, 'armor');
 const cyberware = cyberwareData as Cyberware[];
 const criticalInjuries = criticalInjuriesData as unknown as CriticalInjuryTable;
 const skills = skillsData as Skill[];
+const netrunnerPrograms = validateGameData(netrunnerData, validateNetrunnerProgram, 'netrunner program');
 
 export function getWeapons(): Weapon[] {
   return weapons;
@@ -112,4 +151,20 @@ export function getCriticalInjury(location: 'body' | 'head', roll: number): Crit
     throw new Error(`No critical injury found for ${location} roll ${roll}`);
   }
   return injury;
+}
+
+export function getNetrunnerPrograms(): NetrunnerProgram[] {
+  return netrunnerPrograms;
+}
+
+export function getProgramsByType(type: 'booster' | 'defender' | 'attacker' | 'black_ice'): NetrunnerProgram[] {
+  return netrunnerPrograms.filter(p => p.type === type);
+}
+
+export function getBlackICE(): NetrunnerProgram[] {
+  return netrunnerPrograms.filter(p => p.type === 'black_ice');
+}
+
+export function getProgramByName(name: string): NetrunnerProgram | undefined {
+  return netrunnerPrograms.find(p => p.name === name);
 }

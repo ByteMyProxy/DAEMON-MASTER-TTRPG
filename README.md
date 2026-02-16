@@ -42,6 +42,33 @@ daemon-master/
 └── package.json
 ```
 
+## Game Data Extraction
+
+DAEMON//MASTER includes a repeatable pipeline for extracting game data (weapons, armor, cyberware, etc.) from Cyberpunk Red sourcebook PDFs into typed JSON files.
+
+**Quick Start:**
+```bash
+# Extract weapons from Core Rulebook
+/extract-gamedata weapons
+
+# Extract cyberware from Black Chrome supplement
+/extract-gamedata cyberware black-chrome
+```
+
+**Pipeline Overview:**
+1. PDF → Markdown cache (via Docling MCP)
+2. AI-driven extraction with validation
+3. Human review gate
+4. TypeScript-validated JSON output
+
+**Supported Categories:** `weapons`, `armor`, `cyberware`, `skills`, `gear`, `fashion`, `lifepath`
+
+**Documentation:**
+- [Command Reference](.claude/commands/extract-gamedata.md) - Full 5-step workflow
+- [Setup Guide](.claude/docs/extraction-setup.md) - Prerequisites and first-run walkthrough
+
+**Why This Matters:** Once the dev pipeline consistently produces clean extractions, the same prompts can power player-facing imports at runtime (e.g., "import my homebrew weapon").
+
 ## Getting Started
 
 ### Prerequisites

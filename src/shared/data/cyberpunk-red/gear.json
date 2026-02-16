@@ -1,0 +1,462 @@
+[
+  {
+    "name": "Agent",
+    "category": "Electronics",
+    "cost": 100,
+    "availability": "premium",
+    "description": "Self-adaptive-AI powered smartphone that learns how best to fit your needs simply by interacting with you. While not a true AI, it is more than capable of replacing any need for a secretary.",
+    "skill_bonus": {
+      "skills": [
+        "Library Search",
+        "Wardrobe & Style"
+      ],
+      "bonus": 2,
+      "notes": "Wardrobe & Style bonus only applies if wearing Agent-suggested clothes. Multiple Agents don't multiply these bonuses."
+    }
+  },
+  {
+    "name": "Audio Recorder",
+    "category": "Electronics",
+    "cost": 100,
+    "availability": "premium",
+    "description": "Device records up to 24 hours of audio before its output fills up a standard Memory Chip stored in the device."
+  },
+  {
+    "name": "Computer",
+    "category": "Electronics",
+    "cost": 50,
+    "availability": "costly",
+    "description": "Laptop or desktop computer, used mostly for comfortable word processing and surfing the Data Pool."
+  },
+  {
+    "name": "Disposable Cell Phone",
+    "category": "Electronics",
+    "cost": 50,
+    "availability": "costly",
+    "description": "There are still billions of the things around. A good choice for Fixers and other people who don't want to be tracked."
+  },
+  {
+    "name": "Radio Communicator",
+    "category": "Electronics",
+    "cost": 100,
+    "availability": "premium",
+    "description": "Earpiece allowing user to communicate via radio, 1-mile range."
+  },
+  {
+    "name": "Radio Scanner/Music Player",
+    "category": "Electronics",
+    "cost": 50,
+    "availability": "costly",
+    "description": "Music player can link to the Data Pool to listen to the hottest music, or play directly from a Memory Chip. User can also scan all radio bands within a mile that are currently being used and tune into them, though some channels might require a Descrambler to understand."
+  },
+  {
+    "name": "Scrambler/Descrambler",
+    "category": "Electronics",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Allows user to scramble outgoing communications so they cannot be understood without a descrambler, which is also included at no extra charge."
+  },
+  {
+    "name": "Video Camera",
+    "category": "Electronics",
+    "cost": 100,
+    "availability": "premium",
+    "description": "When held in a hand, user can record up to 12 hours of video and audio before its output fills up a standard Memory Chip stored in the device."
+  },
+  {
+    "name": "Memory Chips",
+    "category": "Electronics",
+    "cost": 10,
+    "availability": "cheap",
+    "description": "Thin wafers of doped plastic that store information in all forms. Some of these are larger than others."
+  },
+  {
+    "name": "Airhypo",
+    "category": "Medical",
+    "cost": 50,
+    "availability": "costly",
+    "description": "Easy to use drug distribution platform which uses a quick burst of compressed air to force a drug through the skin. Allows user to use an Action to administer a single dose of a desired drug to a willing target, or try to make a Melee Weapon Attack to administer a single dose to an unwilling target on a hit instead of dealing damage. Reloading the Airhypo with a dose of your desired drug isn't an Action."
+  },
+  {
+    "name": "Cryopump",
+    "category": "Medical",
+    "cost": 5000,
+    "availability": "luxury",
+    "description": "A Cryopump is a briefcase-sized tool containing a body bag hooked up to a powerful pump. Once willing/unconscious targets have been placed into the bag and hooked up to the pump as an Action, the pump forces a hyper-cooled chemical fluid into the bag, draining one of the Cryopump's charges per target put in stasis. While in stasis, targets are unconscious and no longer roll any Death Saves for up to a week, as long as they remain inside the bag and the bag has at least 1 HP. A Character in a cryopump bag is considered to be behind a piece of cover that has 15 HP.",
+    "special_requirements": "Medtech only",
+    "notes": "Standard Cryopump has 1 charge, holds 1 human-sized target. Refueling costs 50eb per charge."
+  },
+  {
+    "name": "Cryotank",
+    "category": "Medical",
+    "cost": 5000,
+    "availability": "luxury",
+    "description": "A Cryotank is a human-sized container which can hold a fully grown adult. Assuming the Medtech succeeds at a DV13 Medical Tech Check, the Cryotank keeps 1 person in stasis as long as desired. While in the Cryotank, they are considered to be unconscious, but they heal at double the normal rate as long as they remain inside the tank and the tank has at least 1 HP. A Character in a Cryotank is considered to be behind a piece of cover that has 30 HP.",
+    "special_requirements": "Medtech only"
+  },
+  {
+    "name": "Medscanner",
+    "category": "Medical",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "description": "Scanner with external probes and contacts that diagnoses injury and illness, assisting user in medical emergencies not requiring Surgery.",
+    "skill_bonus": {
+      "skills": [
+        "First Aid",
+        "Paramedic"
+      ],
+      "bonus": 2,
+      "notes": "This doesn't stack with itself."
+    }
+  },
+  {
+    "name": "Medtech Bag",
+    "category": "Medical",
+    "cost": 100,
+    "availability": "premium",
+    "description": "Medical toolkit that includes everything from dermal staplers to spray skin applicators to sterile scalpels. All you need to save lives using your skills and training."
+  },
+  {
+    "name": "Vial of Biotoxin",
+    "category": "Medical",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "An entire vial of biotoxin can be smeared on any Light Melee Weapon as an Action. For the next 30 minutes after application, instead of dealing the weapon's typical damage, anyone meat hit by the biotoxin-coated Light Melee Weapon must instead attempt to beat a DV15 Resist Torture/Drugs Check. Anyone who fails is dealt 3d6 damage directly to their HP. Their armor isn't ablated because it wasn't interacted with."
+  },
+  {
+    "name": "Vial of Poison",
+    "category": "Medical",
+    "cost": 100,
+    "availability": "premium",
+    "description": "An entire vial of poison can be smeared on any Light Melee Weapon as an Action. For the next 30 minutes after application, instead of dealing the weapon's typical damage, anyone meat hit by the poisoned Light Melee Weapon must instead attempt to beat a DV13 Resist Torture/Drugs Check. Anyone who fails is dealt 2d6 damage directly to their HP. Their armor isn't ablated because it wasn't interacted with."
+  },
+  {
+    "name": "Bug Detector",
+    "category": "Tools",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Device beeps when user is within 2m/yds of a tap, bug, or other listening device."
+  },
+  {
+    "name": "Chemical Analyzer",
+    "category": "Tools",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "description": "Can test substances as an Action to find their precise chemical composition, identifying most substances instantly from a wide database of samples."
+  },
+  {
+    "name": "Grapple Gun",
+    "category": "Tools",
+    "cost": 100,
+    "availability": "premium",
+    "description": "When wielded in a hand, user as an Action can fire a rocket propelled grapple that will attach securely to any \"thick\" cover up to 30m/yds away. Line can only support two times the user's body weight, and has 10 HP. The user negates the normal movement penalty for climbing when they climb this line, and can retract the line without an Action, including as they climb.",
+    "notes": "When used as a grapple, user can't hold anything in the hand used to wield the grapple gun. Ineffective as a weapon, and cannot be used to make the Grab Action."
+  },
+  {
+    "name": "Homing Tracer",
+    "category": "Tools",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Device can follow a linked tracer up to 1-mile away. Comes with a free button sized linked tracer.",
+    "notes": "Replacement linked tracers are 50eb."
+  },
+  {
+    "name": "Lock Picking Set",
+    "category": "Tools",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "A small pouch of tools for cracking mechanical locks."
+  },
+  {
+    "name": "Radar Detector",
+    "category": "Tools",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Device beeps if an active radar beam is present within 100m/yds."
+  },
+  {
+    "name": "Tech Bag",
+    "category": "Tools",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Small bag of tools for fixing electronics and machines. Includes a Techtool, electrical parts like tape and wire wraps, asst. screws and bolts, plug in modules for repairs, heat torch, 2 small prybars, and hammer."
+  },
+  {
+    "name": "Techscanner",
+    "category": "Tools",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "description": "Scanner diagnoses a wide variety of machinery and electronics, assisting the user in repairs, or other technical work.",
+    "skill_bonus": {
+      "skills": [
+        "Basic Tech",
+        "Cybertech",
+        "Land Vehicle Tech",
+        "Sea Vehicle Tech",
+        "Air Vehicle Tech",
+        "Electronics/Security Tech",
+        "Weaponstech"
+      ],
+      "bonus": 2,
+      "notes": "This doesn't stack with itself."
+    }
+  },
+  {
+    "name": "Techtool",
+    "category": "Tools",
+    "cost": 100,
+    "availability": "premium",
+    "description": "An all-in-one tool. The various parts, including a small utility blade, pliers, various screwdrivers, files, and clippers all fold up into a compact and easy to carry package."
+  },
+  {
+    "name": "Anti-Smog Breathing Mask",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Useful for filtering out toxins and smoke from the local environment. User is immune to the effects of toxic gasses, fumes, and all similar dangers that must be inhaled to affect the user."
+  },
+  {
+    "name": "Auto Level Dampening Ear Protectors",
+    "category": "Survival",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "description": "Compact ear protection. When worn, user is immune to deafness or other effects caused by dangerously loud noises, like those produced by a flashbang."
+  },
+  {
+    "name": "Binoculars",
+    "category": "Survival",
+    "cost": 50,
+    "availability": "costly",
+    "description": "You look through them. They double or triple the size of what you are seeing."
+  },
+  {
+    "name": "Carryall",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Heavy ripstop nylon bags of varying sizes, from messenger to nearly man-sized duffel bags."
+  },
+  {
+    "name": "Duct Tape",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Comes in many colors and optionally can glow in the dark. Glowing duct tape is often used to mark tunnels, dead drops, or caches. It glows in the dark even if there has been no light exposure."
+  },
+  {
+    "name": "Flashlight",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Rechargeable. 100m/yd beam, lasts up to 10 hours on a charge."
+  },
+  {
+    "name": "Food Stick",
+    "category": "Survival",
+    "cost": 10,
+    "availability": "cheap",
+    "description": "Grainy, dried food bar that comes in a variety of (awful) flavors. One meal."
+  },
+  {
+    "name": "Glow Paint",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Glow in the dark paint for marking locations and creating art. Comes in a spray can. Also good for tagging."
+  },
+  {
+    "name": "Glow Stick",
+    "category": "Survival",
+    "cost": 10,
+    "availability": "cheap",
+    "description": "Light tube to illuminate a 4m/yd area for up to 10 hours. One use only."
+  },
+  {
+    "name": "Handcuffs",
+    "category": "Survival",
+    "cost": 50,
+    "availability": "costly",
+    "description": "Book 'em, Danno. Can be broken easily if your BODY is higher than 10."
+  },
+  {
+    "name": "Inflatable Bed & Sleep-bag",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "It's a self-inflating air mattress than comes packed with a thin sleeping bag. The whole thing folds to a 6\"x6\" package for easy storage."
+  },
+  {
+    "name": "Kibble Pack",
+    "category": "Survival",
+    "cost": 10,
+    "availability": "cheap",
+    "description": "One foil package of dry, pet food-like cereal or wafers equivalent to a single meal. Usually identified by number rather than the fake appetizing label and description."
+  },
+  {
+    "name": "MRE",
+    "category": "Survival",
+    "cost": 10,
+    "availability": "cheap",
+    "description": "Self-heating plastic and foil meal bag. Add water, snap the tab on the top, and in 2 minutes you have something that resembles a single hot, nourishing meal."
+  },
+  {
+    "name": "Personal CarePak",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Toothpaste-loaded toothbrush, all body wet-wipes, depilatory paste, comb, etc."
+  },
+  {
+    "name": "Road Flare",
+    "category": "Survival",
+    "cost": 10,
+    "availability": "cheap",
+    "description": "Lights an area of 100m/yards for 1 hour. Different colors. One use."
+  },
+  {
+    "name": "Rope (60m/yds)",
+    "category": "Survival",
+    "cost": 20,
+    "availability": "everyday",
+    "description": "Nylon rope. Can come in colors if desired. Holds up to 800lbs (360kg)."
+  },
+  {
+    "name": "Tent & Camping Equipment",
+    "category": "Survival",
+    "cost": 50,
+    "availability": "costly",
+    "description": "Small one-person tube tent with plastic stakes, one self-heating, rechargeable pot to boil water (takes 5 min to recharge, lasts 2 hours) and a cheap metal spork that couldn't hurt a fly."
+  },
+  {
+    "name": "Braindance Viewer",
+    "category": "Netrunning",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "description": "Allows the user to experience braindance content. Braindances are digital recordings of an experience which you view through the eyes of the actor. The experience includes all the subject's senses, and you feel every emotion felt, for better or worse."
+  },
+  {
+    "name": "Cyberdeck (Poor Quality)",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "quality": "poor",
+    "description": "A cheap modular platform that Programs and Hardware are installed on for the purpose of Netrunning. This cyberdeck has 5 slots to install Programs and Hardware.",
+    "special_requirements": "Requires Interface Plugs and Neural Link for a Netrunner to operate."
+  },
+  {
+    "name": "Cyberdeck (Standard Quality)",
+    "category": "Netrunning",
+    "cost": 500,
+    "availability": "expensive",
+    "quality": "standard",
+    "description": "Modular platform that Programs and Hardware are installed on for the purpose of Netrunning. This cyberdeck has 7 slots to install Programs and Hardware.",
+    "special_requirements": "Requires Interface Plugs and Neural Link for a Netrunner to operate."
+  },
+  {
+    "name": "Cyberdeck (Excellent Quality)",
+    "category": "Netrunning",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "quality": "excellent",
+    "description": "A high-end modular platform that Programs and Hardware are installed on for the purpose of Netrunning. This cyberdeck has 9 slots to install Programs and Hardware.",
+    "special_requirements": "Requires Interface Plugs and Neural Link for a Netrunner to operate."
+  },
+  {
+    "name": "Linear Frame β (Beta)",
+    "category": "Netrunning",
+    "cost": 5000,
+    "availability": "luxury",
+    "description": "Powered exoskeleton, giving the user even more tremendous strength. User increases their BODY to 14 while plugged into the frame. This cannot increase the user's BODY to 15 or higher. This increase in BODY does not increase the user's HP or change their Death Save.",
+    "special_requirements": "Requires 2 installations of Interface Plugs to operate."
+  },
+  {
+    "name": "Linear Frame ∑ (Sigma)",
+    "category": "Netrunning",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "description": "Powered exoskeleton, giving the user tremendous strength. User increases their BODY to 12 while plugged into the frame. This cannot increase the user's BODY to 13 or higher. This increase in BODY does not increase the user's HP or change their Death Save.",
+    "special_requirements": "Requires 1 installation of Interface Plugs to operate."
+  },
+  {
+    "name": "Smart Glasses",
+    "category": "Netrunning",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Contains two option slots for Cybereye options. When worn, Smart Glasses give the user access to the benefits of these options. When cybereye options are installed into the glasses, they always count as if they were paired, and it costs the same as installing the option once in a cybereye. You can only wear a single pair at a time.",
+    "notes": "Enthusiasts often replace the frames of their Smart Glasses with nicer ones, as they aren't the prettiest out of the box."
+  },
+  {
+    "name": "Virtuality Goggles",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "Headset that projects cyberspace imagery over your view of the world around you. Highly advised for Netrunners.",
+    "notes": "Many people with Interface Plugs use Virtuality to better visualize control panels and displays for the machines they connect to."
+  },
+  {
+    "name": "Backup Drive",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "While installed on a Cyberdeck, a Backup Drive 'saves' Non-Black ICE Attacker, Defender, or Booster Programs that are destroyed by pulling them into the Backup Drive the instant before they meet their end. As a Meat Action, a Netrunner can re-install all Programs 'saved' by the Backup Drive onto their deck, if they have the Slots for them. If removed from a Cyberdeck, the Backup Drive erases its contents automatically. Restored Programs with once-per-Netrun restrictions are restored in the exact state they were saved in. Takes 2 Hardware Option Slots. Installing or uninstalling takes an hour.",
+    "notes": "Takes 2 slots in a Cyberdeck"
+  },
+  {
+    "name": "DNALock",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "A Cyberdeck with a DNA Lock can be locked and unlocked using a thumbprint, iris scan, blood sample, or any other biometric method desired. The method varies depending on the model of the DNA Lock. A locked Cyberdeck cannot be accessed without either its biometric key or a DV 17 Electronics/Security Tech Check. Takes 2 Hardware Option Slots. Installing or uninstalling takes an hour.",
+    "notes": "Takes 2 slots in a Cyberdeck"
+  },
+  {
+    "name": "Hardened Circuitry",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "A Cyberdeck with Hardened Circuitry cannot be rendered temporarily disabled, rendered inoperable, or destroyed by EMP effects, like Microwaver pulses, or Non-Black ICE Program Effects. Installing or uninstalling takes an hour."
+  },
+  {
+    "name": "Insulated Wiring",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "A Cyberdeck with Insulated Wiring cannot catch fire or cause the user's clothing to catch fire as the result of a Program effect. Installing or uninstalling takes an hour."
+  },
+  {
+    "name": "KRASH Barrier",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "A Cyberdeck with a KRASH Barrier is immune to any Program Effect that forces the Netrunner to Jack Out, safely or unsafely. Takes 2 Hardware Option Slots. Installing or uninstalling takes an hour.",
+    "notes": "Takes 2 slots in a Cyberdeck"
+  },
+  {
+    "name": "Range Upgrade",
+    "category": "Netrunning",
+    "cost": 100,
+    "availability": "premium",
+    "description": "A Cyberdeck with a Range Upgrade can connect to an access point from up to 8m away. Installing or uninstalling takes an hour."
+  },
+  {
+    "name": "Drum Synthesizer",
+    "category": "Entertainment",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Flat plastic pads of varying sizes, linked by cables to a central processor. Can simulate almost any kind of drum. Requires some type of amplification to be heard."
+  },
+  {
+    "name": "Electric Guitar or another Instrument",
+    "category": "Entertainment",
+    "cost": 500,
+    "availability": "expensive",
+    "description": "Use your imagination. But remember that you will need an amp to be heard with any electronic-based instrument."
+  },
+  {
+    "name": "Pocket Amplifier",
+    "category": "Entertainment",
+    "cost": 50,
+    "availability": "costly",
+    "description": "About the size of a large book, this rechargeable amplifier delivers sound up to 100m/yd for up to 6 hours. Can support two instruments."
+  }
+]
