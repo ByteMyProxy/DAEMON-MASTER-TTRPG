@@ -1,0 +1,94 @@
+/**
+ * Shared text chunking utility for document processing.
+ *
+ * Used by both PDFExtractor and MarkdownExtractor to split text into
+ * overlapping chunks suitable for vector embedding.
+ */
+
+export interface ChunkingConfig {
+  chunkSize: number;      // Target characters per chunk (default: 2048)
+  chunkOverlap: number;   // Overlap between chunks (default: 256)
+}
+
+export interface Section {
+  index: number;  // Section number (1-based for pages, section headers)
+  text: string;   // Section text content
+}
+
+export interface RawChunk {
+  content: string;
+  section_start: number;  // First section this chunk touches
+  section_end: number;    // Last section this chunk touches
+  token_count: number;    // Estimated tokens (length / 4)
+}
+
+export class DocumentChunker {
+  private config: ChunkingConfig;
+
+  constructor(config: Partial<ChunkingConfig> = {}) {
+    this.config = {
+      chunkSize: config.chunkSize ?? 2048,
+      chunkOverlap: config.chunkOverlap ?? 256
+    };
+  }
+
+  /**
+   * Chunk sectioned text into overlapping chunks.
+   *
+   * Algorithm matches PDFExtractor.chunkText() (lines 114-165):
+   * 1. Concatenate all section texts with newlines
+   * 2. Build section offset map (character position -> section number)
+   * 3. Sliding window: extract chunkSize chars, advance by (chunkSize - chunkOverlap)
+   * 4. Track section boundaries for each chunk using offset map
+   * 5. Estimate tokens as content.length / 4
+   *
+   * @param sections - Array of sections (e.g., PDF pages or markdown H1/H2 blocks)
+   * @returns Array of raw chunks with section tracking (no IDs — caller assigns)
+   */
+  public chunkSections(sections: Section[]): RawChunk[] {
+    // Build full text with section boundary tracking
+    const fullText = sections.map(s => s.text).join('\n');
+    if (fullText.trim().length === 0) return [];
+
+    // Build section offset map for tracking section numbers per character position
+    const sectionOffsets: Array<{ start: number; end: number; section: number }> = [];
+    let offset = 0;
+    for (const s of sections) {
+      sectionOffsets.push({ start: offset, end: offset + s.text.length, section: s.index });
+      offset += s.text.length + 1; // +1 for newline
+    }
+
+    const chunks: RawChunk[] = [];
+    let chunkStart = 0;
+
+    while (chunkStart < fullText.length) {
+      const chunkEnd = Math.min(chunkStart + this.config.chunkSize, fullText.length);
+      const content = fullText.slice(chunkStart, chunkEnd);
+
+      // Find section_start and section_end for this chunk
+      let sectionStart = sections[0]?.index ?? 1;
+      let sectionEnd = sections[0]?.index ?? 1;
+      for (const so of sectionOffsets) {
+        if (chunkStart >= so.start && chunkStart < so.end) sectionStart = so.section;
+        if (chunkEnd > so.start && chunkEnd <= so.end) sectionEnd = so.section;
+        if (chunkEnd > so.start) sectionEnd = so.section;
+      }
+
+      chunks.push({
+        content,
+        section_start: sectionStart,
+        section_end: sectionEnd,
+        token_count: Math.ceil(content.length / 4),
+      });
+
+      // Advance with overlap
+      const advance = this.config.chunkSize - this.config.chunkOverlap;
+      chunkStart += advance;
+
+      // Avoid infinite loop on very small texts
+      if (advance <= 0) break;
+    }
+
+    return chunks;
+  }
+}

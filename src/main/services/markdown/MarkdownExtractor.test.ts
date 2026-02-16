@@ -1,0 +1,233 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'fs';
+import fsp from 'fs/promises';
+import path from 'path';
+import { MarkdownExtractor } from './MarkdownExtractor.js';
+import { DatabaseService } from '../database/sqlite.js';
+
+const TEST_DB_DIR = './test-data-markdown';
+const TEST_DB = path.join(TEST_DB_DIR, 'test.sqlite');
+const TEST_TEMP_DIR = path.join(TEST_DB_DIR, 'temp');
+
+let db: DatabaseService;
+let extractor: MarkdownExtractor;
+
+beforeEach(async () => {
+  if (fs.existsSync(TEST_DB_DIR)) {
+    fs.rmSync(TEST_DB_DIR, { recursive: true });
+  }
+  fs.mkdirSync(TEST_TEMP_DIR, { recursive: true });
+
+  db = new DatabaseService(TEST_DB);
+
+  // Create a campaign for FK reference
+  db.getDatabase().prepare(
+    'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+  ).run('camp-1', 'Test Campaign', new Date().toISOString(), 'gritty', 0.1, 0);
+
+  extractor = new MarkdownExtractor(db, {
+    markdownDir: TEST_DB_DIR,
+    maxFileSizeMB: 1,
+    maxExtractedTextMB: 1,
+    chunkSize: 100,
+    chunkOverlap: 20,
+  });
+});
+
+afterEach(() => {
+  db.close();
+  if (fs.existsSync(TEST_DB_DIR)) {
+    fs.rmSync(TEST_DB_DIR, { recursive: true });
+  }
+});
+
+describe('MarkdownExtractor - section parsing', () => {
+  it('parses H1 and H2 headers into sections', async () => {
+    const md = '# Section 1\nContent here\n## Section 2\nMore content';
+    const tempFile = path.join(TEST_TEMP_DIR, 'test.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'test.md', Buffer.byteLength(md));
+
+    expect(result.document.page_count).toBe(2);  // Two sections detected
+    expect(result.document.source_type).toBe('markdown');
+    expect(result.document.status).toBe('ready');
+  });
+
+  it('treats headerless markdown as single section', async () => {
+    const md = 'Just plain text\nwith no headers';
+    const tempFile = path.join(TEST_TEMP_DIR, 'plain.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'plain.md', Buffer.byteLength(md));
+
+    expect(result.document.page_count).toBe(1);
+  });
+
+  it('ignores H3+ headers for section boundaries', async () => {
+    const md = '# Main\nContent\n### Sub-subsection\nMore content\n## Next Section\nFinal';
+    const tempFile = path.join(TEST_TEMP_DIR, 'h3.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'h3.md', Buffer.byteLength(md));
+
+    // Only # and ## create section boundaries
+    expect(result.document.page_count).toBe(2);
+  });
+});
+
+describe('MarkdownExtractor - chunking', () => {
+  it('creates chunks with section tracking', async () => {
+    const md = '# Section 1\n' + 'A'.repeat(200) + '\n## Section 2\n' + 'B'.repeat(200);
+    const tempFile = path.join(TEST_TEMP_DIR, 'chunked.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'chunked.md', Buffer.byteLength(md));
+
+    expect(result.chunks.length).toBeGreaterThan(1);
+    expect(result.chunks[0].page_start).toBe(1);
+    expect(result.chunks[0].document_id).toBe(result.document.id);
+
+    // Verify chunks stored in database
+    const dbChunks = db.getDatabase().prepare(
+      'SELECT * FROM text_chunks WHERE document_id = ? ORDER BY chunk_index'
+    ).all(result.document.id);
+    expect(dbChunks.length).toBe(result.chunks.length);
+  });
+});
+
+describe('MarkdownExtractor - validation', () => {
+  it('rejects files exceeding size limit', async () => {
+    const md = 'A'.repeat(2 * 1024 * 1024);  // 2MB (limit is 1MB)
+    const tempFile = path.join(TEST_TEMP_DIR, 'huge.md');
+    await fsp.writeFile(tempFile, md);
+
+    await expect(
+      extractor.processUpload('camp-1', tempFile, 'huge.md', Buffer.byteLength(md))
+    ).rejects.toThrow('exceeds');
+  });
+
+  it('rejects filenames with path separators', async () => {
+    const md = '# Test';
+    const tempFile = path.join(TEST_TEMP_DIR, 'test.md');
+    await fsp.writeFile(tempFile, md);
+
+    await expect(
+      extractor.processUpload('camp-1', tempFile, '../etc/passwd.md', Buffer.byteLength(md))
+    ).rejects.toThrow('invalid characters');
+  });
+
+  it('validates UTF-8 encoding (rejects non-UTF-8)', async () => {
+    const tempFile = path.join(TEST_TEMP_DIR, 'binary.md');
+    // Write invalid UTF-8 (binary data)
+    await fsp.writeFile(tempFile, Buffer.from([0xFF, 0xFE, 0xFD]));
+
+    await expect(
+      extractor.processUpload('camp-1', tempFile, 'binary.md', 3)
+    ).rejects.toThrow('UTF-8');
+  });
+
+  it('enforces extracted text size limit', async () => {
+    // Create markdown that is under file size limit but over text size limit
+    // File size check happens first with fileSizeBytes parameter
+    // We pass a small file size to bypass file check, but large text to fail text check
+    const md = 'A'.repeat(2 * 1024 * 1024);  // 2MB text (limit is 1MB)
+    const tempFile = path.join(TEST_TEMP_DIR, 'large-text.md');
+    await fsp.writeFile(tempFile, md);
+
+    // Pass small file size to bypass file size check, let text size check catch it
+    await expect(
+      extractor.processUpload('camp-1', tempFile, 'large-text.md', 100)  // Fake small size
+    ).rejects.toThrow('Extracted text exceeds');
+  });
+});
+
+describe('MarkdownExtractor - deduplication', () => {
+  it('detects duplicate markdown via hash', async () => {
+    const md = '# Test\nDuplicate content';
+    const tempFile1 = path.join(TEST_TEMP_DIR, 'first.md');
+    const tempFile2 = path.join(TEST_TEMP_DIR, 'second.md');
+    await fsp.writeFile(tempFile1, md);
+    await fsp.writeFile(tempFile2, md);
+
+    await extractor.processUpload('camp-1', tempFile1, 'first.md', Buffer.byteLength(md));
+
+    await expect(
+      extractor.processUpload('camp-1', tempFile2, 'second.md', Buffer.byteLength(md))
+    ).rejects.toThrow('Duplicate');
+  });
+
+  it('normalizes line endings before hashing (LF vs CRLF produce same hash)', async () => {
+    const mdLF = '# Test\nContent';
+    const mdCRLF = '# Test\r\nContent';
+
+    const tempFile1 = path.join(TEST_TEMP_DIR, 'lf.md');
+    const tempFile2 = path.join(TEST_TEMP_DIR, 'crlf.md');
+    await fsp.writeFile(tempFile1, mdLF);
+    await fsp.writeFile(tempFile2, mdCRLF);
+
+    await extractor.processUpload('camp-1', tempFile1, 'lf.md', Buffer.byteLength(mdLF));
+
+    await expect(
+      extractor.processUpload('camp-1', tempFile2, 'crlf.md', Buffer.byteLength(mdCRLF))
+    ).rejects.toThrow('Duplicate');
+  });
+});
+
+describe('MarkdownExtractor - database CRUD', () => {
+  it('stores document with source_type=markdown', async () => {
+    const md = '# Weapons\nHeavy Pistol does 3d6 damage';
+    const tempFile = path.join(TEST_TEMP_DIR, 'weapons.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'weapons.md', Buffer.byteLength(md));
+
+    const doc = db.getDatabase().prepare('SELECT * FROM documents WHERE id = ?').get(result.document.id) as Record<string, unknown>;
+    expect(doc.source_type).toBe('markdown');
+    expect(doc.status).toBe('ready');
+    expect(doc.filename).toBe('weapons.md');
+  });
+
+  it('cleans up temp file after processing', async () => {
+    const md = '# Test';
+    const tempFile = path.join(TEST_TEMP_DIR, 'cleanup.md');
+    await fsp.writeFile(tempFile, md);
+
+    await extractor.processUpload('camp-1', tempFile, 'cleanup.md', Buffer.byteLength(md));
+
+    expect(fs.existsSync(tempFile)).toBe(false);
+  });
+
+  it('updates document status through lifecycle', async () => {
+    const md = '# Test\nContent';
+    const tempFile = path.join(TEST_TEMP_DIR, 'status.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'status.md', Buffer.byteLength(md));
+
+    // Final status should be 'ready'
+    expect(result.document.status).toBe('ready');
+
+    // Verify in database
+    const doc = db.getDatabase().prepare('SELECT status FROM documents WHERE id = ?').get(result.document.id) as { status: string };
+    expect(doc.status).toBe('ready');
+  });
+
+  it('returns document and chunks matching PDFExtractor pattern', async () => {
+    const md = '# Section 1\nContent here\n## Section 2\nMore content';
+    const tempFile = path.join(TEST_TEMP_DIR, 'pattern.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('camp-1', tempFile, 'pattern.md', Buffer.byteLength(md));
+
+    // Verify return structure matches PDFExtractor
+    expect(result).toHaveProperty('document');
+    expect(result).toHaveProperty('chunks');
+    expect(Array.isArray(result.chunks)).toBe(true);
+    expect(result.document).toHaveProperty('id');
+    expect(result.document).toHaveProperty('campaign_id');
+    expect(result.document).toHaveProperty('filename');
+    expect(result.document).toHaveProperty('status');
+    expect(result.document).toHaveProperty('source_type');
+  });
+});

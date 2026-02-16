@@ -11,7 +11,7 @@ const db = new Database(dbPath);
 
 // SECURITY: Allowlist of known tables to prevent SQL injection via adversary-controlled table names
 const ALLOWED_TABLES = new Set([
-  'campaigns', 'sessions', 'snapshots', 'pdf_documents',
+  'campaigns', 'sessions', 'snapshots', 'documents',
   'text_chunks', 'entities', 'characters', 'schema_version',
 ]);
 

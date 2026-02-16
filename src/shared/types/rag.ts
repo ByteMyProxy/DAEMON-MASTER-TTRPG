@@ -1,4 +1,14 @@
-export interface PDFDocument {
+export type DocumentSourceType = 'pdf' | 'markdown';
+
+export type DocumentStatus =
+  | 'uploaded'
+  | 'extracting'
+  | 'chunking'
+  | 'vectorizing'
+  | 'ready'
+  | 'error';
+
+export interface RAGDocument {
   id: string;
   campaign_id: string;
   filename: string;
@@ -6,17 +16,14 @@ export interface PDFDocument {
   page_count: number;
   file_size_bytes: number;
   uploaded_at: string;
-  status: PDFStatus;
+  status: DocumentStatus;
   error_message: string | null;
+  source_type: DocumentSourceType;
 }
 
-export type PDFStatus =
-  | 'uploaded'
-  | 'extracting'
-  | 'chunking'
-  | 'vectorizing'
-  | 'ready'
-  | 'error';
+// Legacy aliases for backward compatibility during transition
+export type PDFDocument = RAGDocument;
+export type PDFStatus = DocumentStatus;
 
 export interface TextChunk {
   id: string;
