@@ -1,0 +1,722 @@
+[
+  {
+    "name": "Bag Lady Chic Bottoms",
+    "category": "Bottoms",
+    "style": "Bag Lady Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Bottoms",
+    "category": "Bottoms",
+    "style": "Gang Colors",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Bottoms",
+    "category": "Bottoms",
+    "style": "Generic Chic",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Bottoms",
+    "category": "Bottoms",
+    "style": "Bohemian",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Bottoms",
+    "category": "Bottoms",
+    "style": "Leisurewear",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Bottoms",
+    "category": "Bottoms",
+    "style": "Nomad Leathers",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Bottoms",
+    "category": "Bottoms",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Bottoms",
+    "category": "Bottoms",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Bottoms",
+    "category": "Bottoms",
+    "style": "Businesswear",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Bottoms",
+    "category": "Bottoms",
+    "style": "High Fashion",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Top",
+    "category": "Tops",
+    "style": "Bag Lady Chic",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Top",
+    "category": "Tops",
+    "style": "Gang Colors",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Top",
+    "category": "Tops",
+    "style": "Generic Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Top",
+    "category": "Tops",
+    "style": "Bohemian",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Top",
+    "category": "Tops",
+    "style": "Leisurewear",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Top",
+    "category": "Tops",
+    "style": "Nomad Leathers",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Top",
+    "category": "Tops",
+    "style": "Asia Pop",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Top",
+    "category": "Tops",
+    "style": "Urban Flash",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Top",
+    "category": "Tops",
+    "style": "Businesswear",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Top",
+    "category": "Tops",
+    "style": "High Fashion",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Jacket",
+    "category": "Jackets",
+    "style": "Bag Lady Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Jacket",
+    "category": "Jackets",
+    "style": "Gang Colors",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Jacket",
+    "category": "Jackets",
+    "style": "Generic Chic",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Jacket",
+    "category": "Jackets",
+    "style": "Bohemian",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Jacket",
+    "category": "Jackets",
+    "style": "Leisurewear",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Jacket",
+    "category": "Jackets",
+    "style": "Nomad Leathers",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Jacket",
+    "category": "Jackets",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Jacket",
+    "category": "Jackets",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Jacket",
+    "category": "Jackets",
+    "style": "Businesswear",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Jacket",
+    "category": "Jackets",
+    "style": "High Fashion",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Footwear",
+    "category": "Footwear",
+    "style": "Bag Lady Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Footwear",
+    "category": "Footwear",
+    "style": "Gang Colors",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Footwear",
+    "category": "Footwear",
+    "style": "Generic Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Footwear",
+    "category": "Footwear",
+    "style": "Bohemian",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Footwear",
+    "category": "Footwear",
+    "style": "Leisurewear",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Footwear",
+    "category": "Footwear",
+    "style": "Nomad Leathers",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Footwear",
+    "category": "Footwear",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Footwear",
+    "category": "Footwear",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Footwear",
+    "category": "Footwear",
+    "style": "Businesswear",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Footwear",
+    "category": "Footwear",
+    "style": "High Fashion",
+    "cost": 5000,
+    "availability": "luxury",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Jewelry",
+    "category": "Jewelry",
+    "style": "Bag Lady Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Jewelry",
+    "category": "Jewelry",
+    "style": "Gang Colors",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Jewelry",
+    "category": "Jewelry",
+    "style": "Generic Chic",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Jewelry",
+    "category": "Jewelry",
+    "style": "Bohemian",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Jewelry",
+    "category": "Jewelry",
+    "style": "Leisurewear",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Jewelry",
+    "category": "Jewelry",
+    "style": "Nomad Leathers",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Jewelry",
+    "category": "Jewelry",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Jewelry",
+    "category": "Jewelry",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Jewelry",
+    "category": "Jewelry",
+    "style": "Businesswear",
+    "cost": 5000,
+    "availability": "luxury",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Jewelry",
+    "category": "Jewelry",
+    "style": "High Fashion",
+    "cost": 50000,
+    "availability": "luxury",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Bag Lady Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Gang Colors",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Generic Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Bohemian",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Leisurewear",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Nomad Leathers",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "Businesswear",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Mirrorshades",
+    "category": "Mirrorshades",
+    "style": "High Fashion",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Glasses",
+    "category": "Glasses",
+    "style": "Bag Lady Chic",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Glasses",
+    "category": "Glasses",
+    "style": "Gang Colors",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Glasses",
+    "category": "Glasses",
+    "style": "Generic Chic",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Glasses",
+    "category": "Glasses",
+    "style": "Bohemian",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Glasses",
+    "category": "Glasses",
+    "style": "Leisurewear",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Glasses",
+    "category": "Glasses",
+    "style": "Nomad Leathers",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Glasses",
+    "category": "Glasses",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Glasses",
+    "category": "Glasses",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Glasses",
+    "category": "Glasses",
+    "style": "Businesswear",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Glasses",
+    "category": "Glasses",
+    "style": "High Fashion",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Bag Lady Chic",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Gang Colors",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Generic Chic",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Bohemian",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Leisurewear",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Nomad Leathers",
+    "cost": 20,
+    "availability": "everyday",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "Businesswear",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Contact Lenses",
+    "category": "Contact Lenses",
+    "style": "High Fashion",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  },
+  {
+    "name": "Bag Lady Chic Hat",
+    "category": "Hats",
+    "style": "Bag Lady Chic",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Homeless", "Ragged"]
+  },
+  {
+    "name": "Gang Colors Hat",
+    "category": "Hats",
+    "style": "Gang Colors",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Dangerous", "Violent", "Rebellious"]
+  },
+  {
+    "name": "Generic Chic Hat",
+    "category": "Hats",
+    "style": "Generic Chic",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Standard", "Colorful"]
+  },
+  {
+    "name": "Bohemian Hat",
+    "category": "Hats",
+    "style": "Bohemian",
+    "cost": 10,
+    "availability": "cheap",
+    "style_descriptors": ["Folksy", "Retro", "Free Spirited"]
+  },
+  {
+    "name": "Leisurewear Hat",
+    "category": "Hats",
+    "style": "Leisurewear",
+    "cost": 50,
+    "availability": "costly",
+    "style_descriptors": ["Comfort", "Agility", "Athleticism"]
+  },
+  {
+    "name": "Nomad Leathers Hat",
+    "category": "Hats",
+    "style": "Nomad Leathers",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Western", "Rugged", "Tribal"]
+  },
+  {
+    "name": "Asia Pop Hat",
+    "category": "Hats",
+    "style": "Asia Pop",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Bright", "Costume-like", "Youthful"]
+  },
+  {
+    "name": "Urban Flash Hat",
+    "category": "Hats",
+    "style": "Urban Flash",
+    "cost": 100,
+    "availability": "premium",
+    "style_descriptors": ["Flashy", "Technological", "Streetwear"]
+  },
+  {
+    "name": "Businesswear Hat",
+    "category": "Hats",
+    "style": "Businesswear",
+    "cost": 500,
+    "availability": "expensive",
+    "style_descriptors": ["Leadership", "Presence", "Authority"]
+  },
+  {
+    "name": "High Fashion Hat",
+    "category": "Hats",
+    "style": "High Fashion",
+    "cost": 5000,
+    "availability": "luxury",
+    "style_descriptors": ["Exclusive", "Designer", "Couture"]
+  }
+]

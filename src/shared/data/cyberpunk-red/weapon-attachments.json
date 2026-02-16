@@ -1,0 +1,86 @@
+[
+  {
+    "name": "Bayonet",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "eligible_weapons": ["shoulder_arms"],
+    "prevents_concealment": true,
+    "effect": "When wielded, this weapon can also be used as a Light Melee Weapon",
+    "description": "A blade attachment that allows the weapon to function as a Light Melee Weapon in close combat."
+  },
+  {
+    "name": "Drum Magazine",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 1,
+    "eligible_weapons": ["all_ranged_except_bows_crossbows"],
+    "prevents_concealment": true,
+    "effect": "Weapon holds maximum shots equal to Drum entry on Clip Chart",
+    "restrictions": "Only one clip attachment can be on a weapon at a time",
+    "description": "High-capacity magazine that significantly increases ammunition capacity. See Clip Chart for weapon-specific capacities."
+  },
+  {
+    "name": "Extended Magazine",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "eligible_weapons": ["all_ranged_except_bows_crossbows"],
+    "prevents_concealment": true,
+    "effect": "Weapon holds maximum shots equal to Extended entry on Clip Chart",
+    "restrictions": "Only one clip attachment can be on a weapon at a time",
+    "description": "Extended magazine that moderately increases ammunition capacity. See Clip Chart for weapon-specific capacities."
+  },
+  {
+    "name": "Grenade Launcher Underbarrel",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "eligible_weapons": ["shoulder_arms"],
+    "prevents_concealment": true,
+    "effect": "When wielded in two hands, weapon can also be used as a Grenade Launcher with 1 grenade in its magazine",
+    "description": "Underbarrel grenade launcher attachment. Provides secondary fire mode with 1-shot grenade capacity."
+  },
+  {
+    "name": "Infrared Nightvision Scope",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 1,
+    "eligible_weapons": ["all_ranged"],
+    "prevents_concealment": false,
+    "effect": "Reduces penalties for firing at targets obscured by darkness, smoke, fog, etc. to 0. Can distinguish hot meat from cold metal through the scope.",
+    "description": "Thermal imaging scope that eliminates penalties for obscured targets. Cannot see fine details (e.g., brand of Cyberarm, internal components)."
+  },
+  {
+    "name": "Shotgun Underbarrel",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "eligible_weapons": ["shoulder_arms"],
+    "prevents_concealment": true,
+    "effect": "When wielded in two hands, weapon can also be used as a Shotgun with 2 shots in its magazine",
+    "description": "Underbarrel shotgun attachment. Provides secondary fire mode with 2-shot capacity."
+  },
+  {
+    "name": "Smartgun Link",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "eligible_weapons": ["all_ranged"],
+    "prevents_concealment": false,
+    "effect": "+1 to Attack Check when making Ranged Attacks",
+    "special_requirements": "Requires Interface Plugs or Subdermal Grip + Neural Link cyberware. Must be connected (via Interface Plugs or Subdermal Grip) to operate. Installation/uninstallation takes 1 hour.",
+    "description": "Neural interface attachment that provides +1 to Attack Check. Interface Plugs can be connected when drawing weapon. Re-plugging is not an Action if weapon is in hand."
+  },
+  {
+    "name": "Sniping Scope",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "eligible_weapons": ["all_ranged"],
+    "prevents_concealment": false,
+    "effect": "Can see detail up to 800m/yds away. +1 to Attack Check when attacking targets 51m/yds or further away (single shot firing mode or Aimed Shot only)",
+    "does_not_stack_with": ["TeleOptics Cyberware"],
+    "description": "Precision scope for long-range targeting. Provides +1 to Attack Check at 51m+ range."
+  }
+]

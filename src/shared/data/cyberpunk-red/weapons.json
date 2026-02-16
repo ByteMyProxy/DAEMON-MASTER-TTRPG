@@ -8,7 +8,8 @@
     "skill": "Melee Weapon",
     "concealable": true,
     "availability": "costly",
-    "description": "Light melee weapons include knives, switchblades, and small improvised weapons.",
+    "quality": "average",
+    "description": "Hand-held striking or stabbing weapons. Light melee weapons can be concealed.",
     "flavorText": "Combat Knife, Tomahawk"
   },
   {
@@ -20,7 +21,8 @@
     "skill": "Melee Weapon",
     "concealable": false,
     "availability": "costly",
-    "description": "Medium melee weapons include bats, crowbars, and machetes.",
+    "quality": "average",
+    "description": "Hand-held striking weapons. Cannot be concealed under clothing.",
     "flavorText": "Baseball Bat, Crowbar, Machete"
   },
   {
@@ -32,7 +34,8 @@
     "skill": "Melee Weapon",
     "concealable": false,
     "availability": "premium",
-    "description": "Heavy melee weapons include swords, lead pipes, and spiked bats.",
+    "quality": "average",
+    "description": "Heavy striking weapons capable of significant damage. Cannot be concealed.",
     "flavorText": "Lead Pipe, Sword, Spiked Bat"
   },
   {
@@ -44,7 +47,8 @@
     "skill": "Melee Weapon",
     "concealable": false,
     "availability": "expensive",
-    "description": "Very heavy melee weapons include chainsaws, sledgehammers, and two-handed blades.",
+    "quality": "average",
+    "description": "Massive two-handed weapons capable of devastating damage. ROF 1.",
     "flavorText": "Chainsaw, Sledgehammer, Helicopter Blades, Naginata"
   },
   {
@@ -57,7 +61,8 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "costly",
-    "description": "Standard sidearm used by law enforcement and civilians.",
+    "quality": "average",
+    "description": "Standard sidearm used by law enforcement and civilians. Accepts Medium Pistol ammunition.",
     "flavorText": "Federated Arms X-9mm, Dai Lung Streetmaster"
   },
   {
@@ -70,7 +75,8 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "premium",
-    "description": "High-caliber pistol favored by solos and those who need stopping power.",
+    "quality": "average",
+    "description": "High-caliber pistol favored by solos and those who need stopping power. Accepts Heavy Pistol ammunition.",
     "flavorText": "Mustang Arms Mark III, Nova Cityhunter"
   },
   {
@@ -83,7 +89,8 @@
     "skill": "Handgun",
     "concealable": false,
     "availability": "premium",
-    "description": "Massive hand cannon that trades rate of fire for devastating damage.",
+    "quality": "average",
+    "description": "Massive hand cannon that trades rate of fire for devastating damage. Accepts Very Heavy Pistol ammunition. Cannot be concealed.",
     "flavorText": "Sternmeyer P-35, Militech Boomer Buster"
   },
   {
@@ -96,7 +103,8 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "premium",
-    "description": "Submachine gun capable of automatic fire. Can use Autofire skill for suppressive fire.",
+    "quality": "average",
+    "description": "Submachine gun capable of automatic fire. Uses Medium Pistol ammunition.",
     "flavorText": "Militech Mini-Gat, Arasaka Minami 10",
     "notes": "Autofire (3), Suppressive Fire"
   },
@@ -110,7 +118,8 @@
     "skill": "Handgun",
     "concealable": false,
     "availability": "premium",
-    "description": "Heavy submachine gun with increased magazine capacity and stopping power.",
+    "quality": "average",
+    "description": "Heavy submachine gun with increased magazine capacity and stopping power. Uses Heavy Pistol ammunition. Cannot be concealed.",
     "flavorText": "Sternmeyer SMG-21, Militech Viper",
     "notes": "Autofire (3), Suppressive Fire"
   },
@@ -124,9 +133,10 @@
     "skill": "Shoulder Arms",
     "concealable": false,
     "availability": "expensive",
-    "description": "Close-range devastating weapon firing slugs or shells.",
+    "quality": "average",
+    "description": "Close-range devastating weapon firing slugs or shells. Cannot be concealed.",
     "flavorText": "Arasaka Rapid Assault, Militech Bulldog",
-    "notes": "Shotgun Shell ammunition type"
+    "notes": "Uses Slug or Shotgun Shell ammunition"
   },
   {
     "name": "Assault Rifle",
@@ -138,7 +148,8 @@
     "skill": "Shoulder Arms",
     "concealable": false,
     "availability": "expensive",
-    "description": "Military-grade automatic rifle with high damage and fire rate.",
+    "quality": "average",
+    "description": "Military-grade automatic rifle with high damage and fire rate. Uses Rifle ammunition. Cannot be concealed.",
     "flavorText": "Militech Ronin, Militech Dragon",
     "notes": "Autofire (4), Suppressive Fire"
   },
@@ -152,7 +163,8 @@
     "skill": "Shoulder Arms",
     "concealable": false,
     "availability": "expensive",
-    "description": "Long-range precision rifle for eliminating targets at distance.",
+    "quality": "average",
+    "description": "Long-range precision rifle for eliminating targets at distance. Uses Rifle ammunition. Cannot be concealed.",
     "flavorText": "Nomad Long Rifle, Arasaka WSSA Sniper System"
   },
   {
@@ -164,9 +176,10 @@
     "skill": "Archery",
     "concealable": false,
     "availability": "premium",
-    "description": "Silent ranged weapons firing arrows or bolts. Useful for stealth operations.",
+    "quality": "average",
+    "description": "Silent ranged weapons firing arrows or bolts. Useful for stealth operations. Uses Arrow ammunition. Cannot be concealed.",
     "flavorText": "Eagletech Tomcat, Eagletech Scorpion",
-    "notes": "Fires arrows (no magazine, reload after each shot)"
+    "notes": "No magazine, reload after each shot"
   },
   {
     "name": "Grenade Launcher",
@@ -178,9 +191,10 @@
     "skill": "Heavy Weapons",
     "concealable": false,
     "availability": "expensive",
-    "description": "Launches explosive grenades at targets. Devastating area effect weapon.",
+    "quality": "average",
+    "description": "Launches explosive grenades at targets. Devastating area effect weapon. Uses Grenade ammunition. Cannot be concealed.",
     "flavorText": "Militech Mini-Grenade, Tsunami Arms Type-18",
-    "notes": "Explosive ammunition"
+    "notes": "Explosive"
   },
   {
     "name": "Rocket Launcher",
@@ -192,9 +206,10 @@
     "skill": "Heavy Weapons",
     "concealable": false,
     "availability": "expensive",
-    "description": "Anti-vehicle rocket launcher. The ultimate statement of excessive force.",
+    "quality": "average",
+    "description": "Anti-vehicle rocket launcher. The ultimate statement of excessive force. Uses Rocket ammunition. Cannot be concealed.",
     "flavorText": "Militech Urban, Militech Hotshot",
-    "notes": "Explosive ammunition"
+    "notes": "Explosive"
   },
   {
     "name": "Air Pistol",
@@ -206,8 +221,10 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "premium",
-    "description": "Exotic Medium Pistol firing paintballs. Acid-filled paintballs reduce armor SP by 1 per hit.",
-    "flavorText": "Great for trying to capture someone alive."
+    "quality": "average",
+    "description": "Exotic Medium Pistol firing paintballs. Paint deals 0 damage. Acid-filled paintballs reduce armor SP by 1 per hit but deal no damage. Cannot cause Critical Injuries.",
+    "flavorText": "Great for trying to capture someone alive.",
+    "notes": "Exotic weapon, incompatible with attachments/non-basic ammo"
   },
   {
     "name": "Battleglove",
@@ -218,8 +235,10 @@
     "skill": "Brawling",
     "concealable": false,
     "availability": "very_expensive",
-    "description": "Heavy gauntlet with 3 option slots for Cyberarm/Cyberlimb options. Putting on or removing takes an Action.",
-    "flavorText": "Contains three option slots for Cyberarm or Cyberlimb options."
+    "quality": "average",
+    "description": "Heavy gauntlet containing three option slots for Cyberarm/Cyberlimb options. Putting on or removing requires an Action. Options in worn arm become inaccessible while Battleglove is worn.",
+    "flavorText": "Contains three option slots for Cyberarm or Cyberlimb options.",
+    "notes": "Exotic weapon"
   },
   {
     "name": "Constitution Arms Hurricane",
@@ -231,8 +250,10 @@
     "skill": "Shoulder Arms",
     "concealable": false,
     "availability": "luxury",
-    "description": "Exotic Shotgun with ROF 2. Cannot make Aimed Shots. Requires BODY 11+ unless mounted. Reloading requires 2 Actions.",
-    "flavorText": "An Exotic 2 ROF Shotgun with a 16-shot drum magazine."
+    "quality": "average",
+    "description": "Exotic 2 ROF Shotgun with 16-shot drum magazine. Cannot make Aimed Shots. Reloading requires 2 Actions (over 2 turns). Requires BODY 11+ unless mounted.",
+    "flavorText": "An Exotic 2 ROF Shotgun with a 16-shot drum magazine.",
+    "notes": "BODY 11+ requirement, exotic weapon"
   },
   {
     "name": "Dartgun",
@@ -244,8 +265,10 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "premium",
-    "description": "Exotic Very Heavy Pistol that fires Non-Basic Arrow Ammunition only. Has a clip of 8 arrows.",
-    "flavorText": "Unlike other weapons that fire Arrows, a Dartgun must be reloaded like a typical Very Heavy Pistol."
+    "quality": "average",
+    "description": "Exotic Very Heavy Pistol that can only load Non-Basic Arrow Ammunition. Unlike other arrow weapons, has a clip of 8 arrows and reloads like a typical Very Heavy Pistol.",
+    "flavorText": "Unlike other weapons that fire Arrows, a Dartgun must be reloaded like a typical Very Heavy Pistol.",
+    "notes": "Exotic weapon, arrow ammo only"
   },
   {
     "name": "Flamethrower",
@@ -257,8 +280,10 @@
     "skill": "Heavy Weapons",
     "concealable": false,
     "availability": "expensive",
-    "description": "Exotic Shotgun fired with Heavy Weapons skill. Fires incendiary shells only. Ignited targets take 4 HP damage/turn until extinguished. Cannot make Aimed Shots.",
-    "flavorText": "Mechanically a Shotgun that only fires incendiary shotgun shells."
+    "quality": "average",
+    "description": "Exotic Shotgun fired with Heavy Weapons skill. Fires incendiary shells only. Ignited targets take 4 HP damage per turn until extinguished. Cannot cause Critical Injuries or make Aimed Shots.",
+    "flavorText": "Mechanically a Shotgun that only fires incendiary shotgun shells.",
+    "notes": "Heavy Weapons skill, exotic weapon"
   },
   {
     "name": "Kendachi Mono-Three",
@@ -269,9 +294,10 @@
     "skill": "Melee Weapon",
     "concealable": false,
     "availability": "luxury",
-    "description": "Excellent Quality Two-Handed Exotic Very Heavy Melee Weapon. Vibroblade ignores armor <SP11 with correct biometric key. Crystal blade can be laser-lit in any color.",
+    "quality": "excellent",
+    "description": "Excellent Quality Two-Handed Exotic Very Heavy Melee Weapon. With correct biometric key, ignores armor <SP11. Vibroblade with crystal blade (can be laser-lit in any color, red most popular).",
     "flavorText": "A high-tech katana with a nearly transparent crystal blade.",
-    "notes": "Ignores armor <SP11 when biometric key active"
+    "notes": "Excellent Quality, ignores armor <SP11 when biometric key active, exotic weapon"
   },
   {
     "name": "Malorian Arms 3516",
@@ -283,9 +309,10 @@
     "skill": "Handgun",
     "concealable": false,
     "availability": "super_luxury",
-    "description": "Excellent Quality Exotic Very Heavy Pistol. Permanent Smartgun Link attachment (must be connected to fire). Extremely rare and sought after.",
+    "quality": "excellent",
+    "description": "Excellent Quality Exotic Very Heavy Pistol. Permanent Smartgun Link attachment (must be connected via Interface Plugs or Subdermal Grip to fire). Extremely rare and sought after.",
     "flavorText": "Even more expensive today than in the past, when one can even be found for sale.",
-    "notes": "Requires Smartgun Link connection (Interface Plugs or Subdermal Grip)"
+    "notes": "Excellent Quality, requires Smartgun Link connection, exotic weapon"
   },
   {
     "name": "Microwaver",
@@ -297,9 +324,10 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "expensive",
-    "description": "Exotic Very Heavy Pistol. On hit, target must beat DV15 Cybertech Check or 2 pieces of cyberware/electronics become inoperable for 1 minute. Runs on battery packs (8 shots, 1 hour recharge).",
+    "quality": "average",
+    "description": "Exotic Very Heavy Pistol. On hit, target must beat DV15 Cybertech Check or 2 pieces of cyberware/electronics become inoperable for 1 minute. Runs on battery packs (8 shots, 1 hour recharge). Extra batteries 50eb (Costly).",
     "flavorText": "Extra battery packs are 50eb (Costly).",
-    "notes": "EMP effect, battery-powered"
+    "notes": "EMP effect, battery-powered, exotic weapon"
   },
   {
     "name": "Militech Cowboy U-56",
@@ -311,8 +339,10 @@
     "skill": "Heavy Weapons",
     "concealable": false,
     "availability": "luxury",
-    "description": "Exotic Grenade Launcher with ROF 2. Fires all grenade ammunition types. Requires BODY 11+ unless mounted. Reloading requires 2 Actions.",
-    "flavorText": "An Exotic 2 ROF Grenade Launcher with a 4-grenade magazine."
+    "quality": "average",
+    "description": "Exotic 2 ROF Grenade Launcher. Fires all grenade ammunition types (despite being exotic). Reloading requires 2 Actions (over 2 turns). Requires BODY 11+ unless mounted.",
+    "flavorText": "An Exotic 2 ROF Grenade Launcher with a 4-grenade magazine.",
+    "notes": "BODY 11+ requirement, exotic weapon but accepts all grenade ammo"
   },
   {
     "name": "Rhinemetall EMG-86 Railgun",
@@ -324,9 +354,10 @@
     "skill": "Heavy Weapons",
     "concealable": false,
     "availability": "luxury",
-    "description": "Exotic Assault Rifle fired with Heavy Weapons skill. Ignores armor <SP11. Cannot use Autofire or Aimed Shots. Requires BODY 11+ unless mounted. Reloading requires 2 Actions.",
+    "quality": "average",
+    "description": "Exotic Assault Rifle fired with Heavy Weapons skill. Ignores armor <SP11. Cannot use Autofire or Aimed Shots. Reloading requires 2 Actions (over 2 turns). Requires BODY 11+ unless mounted.",
     "flavorText": "An Exotic Assault Rifle that ignores armor below SP11.",
-    "notes": "Ignores armor <SP11"
+    "notes": "Heavy Weapons skill, ignores armor <SP11, BODY 11+ requirement, exotic weapon"
   },
   {
     "name": "Shrieker",
@@ -338,9 +369,10 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "expensive",
-    "description": "Exotic Very Heavy Pistol. On hit, target must beat DV15 Resist Torture/Drugs Check or suffer Damaged Ear critical. User also takes Damaged Ear without ear protection. Runs on battery packs (8 shots, 1 hour recharge).",
+    "quality": "average",
+    "description": "Exotic Very Heavy Pistol. User suffers Damaged Ear without ear protection. On hit, target must beat DV15 Resist Torture/Drugs Check or suffer Damaged Ear critical. Runs on battery packs (8 shots, 1 hour recharge). Extra batteries 50eb (Costly).",
     "flavorText": "Extra battery packs are 50eb (Costly).",
-    "notes": "Sonic weapon, battery-powered"
+    "notes": "Sonic weapon, battery-powered, exotic weapon"
   },
   {
     "name": "Stun Baton",
@@ -351,8 +383,10 @@
     "skill": "Melee Weapon",
     "concealable": true,
     "availability": "premium",
+    "quality": "average",
     "description": "Exotic One-Handed Medium Melee Weapon. Reduces target to 1 HP (unconscious) instead of killing. Cannot cause Critical Injuries. Does not ablate armor.",
-    "flavorText": "If damage would reduce target to under 1 HP, they are instead Unconscious at 1 HP."
+    "flavorText": "If damage would reduce target to under 1 HP, they are instead Unconscious at 1 HP.",
+    "notes": "Non-lethal, exotic weapon"
   },
   {
     "name": "Stun Gun",
@@ -364,9 +398,10 @@
     "skill": "Handgun",
     "concealable": true,
     "availability": "premium",
-    "description": "Exotic Heavy Pistol. Reduces target to 1 HP (unconscious) instead of killing. Cannot cause Critical Injuries. Does not ablate armor. Runs on battery packs (8 shots, 1 hour recharge).",
+    "quality": "average",
+    "description": "Exotic Heavy Pistol. Reduces target to 1 HP (unconscious) instead of killing. Cannot cause Critical Injuries. Does not ablate armor. Runs on battery packs (8 shots, 1 hour recharge). Extra batteries 50eb (Costly).",
     "flavorText": "Extra battery packs are 50eb (Costly).",
-    "notes": "Battery-powered"
+    "notes": "Non-lethal, battery-powered, exotic weapon"
   },
   {
     "name": "Tsunami Arms Helix",
@@ -378,9 +413,10 @@
     "skill": "Autofire",
     "concealable": false,
     "availability": "luxury",
-    "description": "Exotic Assault Rifle fired entirely with Autofire skill. Can only fire using Autofire (no single shot or Aimed Shots). Consumes 20 bullets per attack. Damage multiplied by margin of success (max 5×). Requires BODY 11+ unless mounted. Reloading requires 2 Actions.",
+    "quality": "average",
+    "description": "Exotic Assault Rifle fired entirely with Autofire skill. Can ONLY fire using Autofire. Consumes 20 bullets per attack. Damage is 2d6 multiplied by margin of success (max 5×). Reloading requires 2 Actions (over 2 turns). Requires BODY 11+ unless mounted.",
     "flavorText": "When fired, roll 2d6 and multiply by margin you beat the DV (up to 5×).",
-    "notes": "Autofire only, 20 bullets/attack, damage × margin (max 5×)"
+    "notes": "Autofire only, 20 bullets/attack, damage × margin (max 5×), BODY 11+ requirement, exotic weapon"
   },
   {
     "name": "Martial Arts",
@@ -391,7 +427,8 @@
     "skill": "Brawling",
     "concealable": true,
     "availability": "costly",
-    "description": "Unarmed combat using the Brawling skill. Damage is based on BODY stat.",
+    "quality": "average",
+    "description": "Unarmed combat using the Brawling skill. Damage varies by BODY stat.",
     "flavorText": "Your body is a weapon.",
     "notes": "Special: Uses Brawling skill, damage based on BODY stat"
   },
@@ -404,6 +441,7 @@
     "skill": "Brawling",
     "concealable": true,
     "availability": "expensive",
+    "quality": "average",
     "description": "Cybernetic arm used as a melee weapon. Requires Cyberarm cyberware installation.",
     "flavorText": "A chromed fist is still a fist.",
     "notes": "Special: Requires Cyberarm cyberware installation"

@@ -8,9 +8,46 @@ export interface Weapon {
   skill: string;        // Governing skill name
   concealable: boolean;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  quality?: 'poor' | 'average' | 'excellent'; // Weapon quality tier (default: 'average')
   notes?: string;
   description?: string;
   flavorText?: string;
+}
+
+export interface WeaponAttachment {
+  name: string;
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  slot_cost: number;                          // 1-2 attachment slots required
+  eligible_weapons: string[];                 // e.g., ['shoulder_arms'], ['all_ranged'], ['all_ranged_except_bows_crossbows']
+  prevents_concealment: boolean;              // true if attachment prevents weapon from being concealed
+  effect: string;
+  special_requirements?: string;              // e.g., "Requires Interface Plugs + Neural Link"
+  restrictions?: string;                      // e.g., "Only one clip attachment per weapon"
+  does_not_stack_with?: string[];            // e.g., ["TeleOptics Cyberware"]
+  description?: string;
+}
+
+export interface Ammunition {
+  name: string;
+  cost: number;
+  cost_unit: 'per_10_units' | 'per_unit';    // Basic/special types vs grenades/rockets
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  compatible_ammo_types: ('bullet' | 'slug' | 'shell' | 'arrow' | 'grenade' | 'rocket')[];
+  effect: string;
+  special_effect?: {
+    damage_type?: 'direct_hp' | 'standard';
+    resistance_check?: {
+      skill: string;                          // e.g., "Resist Torture/Drugs", "Cybertech"
+      dv: number;
+    };
+    critical_injury?: string;
+    duration?: string;
+    area_of_effect?: string;
+  };
+  requirements?: string;                      // e.g., "Targeting Scope Cyberware"
+  restrictions?: string;                      // e.g., "Only affects meat targets", "Does not stack"
+  description?: string;
 }
 
 export interface Armor {
@@ -87,15 +124,46 @@ export interface Skill {
 
 export interface Gear {
   name: string;
-  category: string;
+  category: string;           // Electronics, Medical, Tools, Survival, Netrunning, Entertainment
   cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   description?: string;
+  special_requirements?: string;  // e.g., "Requires Interface Plugs", "Medtech only"
+  skill_bonus?: {                 // e.g., Agent: +2 Library Search
+    skills: string[];
+    bonus: number;
+    notes?: string;               // e.g., "Does not stack with itself"
+  };
+  quality?: 'poor' | 'standard' | 'excellent';  // For Cyberdecks
+  notes?: string;
+}
+
+export interface NetrunnerProgram {
+  name: string;
+  type: 'booster' | 'defender' | 'attacker' | 'black_ice';
+  class: string;             // Full class (e.g., "Anti-Personnel Black ICE", "Booster")
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  slot_cost: number;         // 1 for regular programs, 2 for Black ICE
+  stats: {
+    atk: number;             // Attack bonus
+    def: number;             // Defense bonus
+    rez: number;             // Hit points (REZ)
+    per?: number;            // Perception (Black ICE only)
+    spd?: number;            // Speed (Black ICE only)
+  };
+  effect: string;            // Effect description
+  icon?: string;             // Icon description
+  notes?: string;            // Special notes (restrictions, once per Netrun, etc.)
 }
 
 export interface Fashion {
-  name: string;
-  category: string;
+  name: string;              // "Bag Lady Chic Hat"
+  category: string;          // Slot: "Hats" (primary filter - like cyberware body location)
+  style: string;             // Style: "Bag Lady Chic" (secondary filter)
   cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  style_descriptors?: string[];  // e.g., ["Homeless", "Ragged"]
   description?: string;
 }
 
