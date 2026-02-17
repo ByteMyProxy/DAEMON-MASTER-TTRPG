@@ -8,9 +8,13 @@ export type DocumentStatus =
   | 'ready'
   | 'error';
 
+export type DocumentScope = 'campaign' | 'global';
+
 export interface RAGDocument {
   id: string;
-  campaign_id: string;
+  scope: DocumentScope;
+  campaign_id: string | null;   // null for global docs
+  source_name: string | null;   // e.g. 'core-rulebook'; null for campaign docs
   filename: string;
   file_hash: string;
   page_count: number;
@@ -107,7 +111,7 @@ export interface ExtractionResult {
 
 export interface SearchQuery {
   query: string;
-  campaign_id: string;
+  campaign_id?: string;         // optional: omit for global-only search
   max_results?: number;
   entity_types?: EntityType[];
   document_filter?: string;

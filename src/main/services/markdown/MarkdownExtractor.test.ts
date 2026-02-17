@@ -47,7 +47,7 @@ describe('MarkdownExtractor - section parsing', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'test.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'test.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'test.md', Buffer.byteLength(md));
 
     expect(result.document.page_count).toBe(2);  // Two sections detected
     expect(result.document.source_type).toBe('markdown');
@@ -59,7 +59,7 @@ describe('MarkdownExtractor - section parsing', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'plain.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'plain.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'plain.md', Buffer.byteLength(md));
 
     expect(result.document.page_count).toBe(1);
   });
@@ -69,7 +69,7 @@ describe('MarkdownExtractor - section parsing', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'h3.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'h3.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'h3.md', Buffer.byteLength(md));
 
     // Only # and ## create section boundaries
     expect(result.document.page_count).toBe(2);
@@ -82,7 +82,7 @@ describe('MarkdownExtractor - chunking', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'chunked.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'chunked.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'chunked.md', Buffer.byteLength(md));
 
     expect(result.chunks.length).toBeGreaterThan(1);
     expect(result.chunks[0].page_start).toBe(1);
@@ -103,7 +103,7 @@ describe('MarkdownExtractor - validation', () => {
     await fsp.writeFile(tempFile, md);
 
     await expect(
-      extractor.processUpload('camp-1', tempFile, 'huge.md', Buffer.byteLength(md))
+      extractor.processUpload('campaign', 'camp-1', null, tempFile, 'huge.md', Buffer.byteLength(md))
     ).rejects.toThrow('exceeds');
   });
 
@@ -113,7 +113,7 @@ describe('MarkdownExtractor - validation', () => {
     await fsp.writeFile(tempFile, md);
 
     await expect(
-      extractor.processUpload('camp-1', tempFile, '../etc/passwd.md', Buffer.byteLength(md))
+      extractor.processUpload('campaign', 'camp-1', null, tempFile, '../etc/passwd.md', Buffer.byteLength(md))
     ).rejects.toThrow('invalid characters');
   });
 
@@ -123,7 +123,7 @@ describe('MarkdownExtractor - validation', () => {
     await fsp.writeFile(tempFile, Buffer.from([0xFF, 0xFE, 0xFD]));
 
     await expect(
-      extractor.processUpload('camp-1', tempFile, 'binary.md', 3)
+      extractor.processUpload('campaign', 'camp-1', null, tempFile, 'binary.md', 3)
     ).rejects.toThrow('UTF-8');
   });
 
@@ -137,7 +137,7 @@ describe('MarkdownExtractor - validation', () => {
 
     // Pass small file size to bypass file size check, let text size check catch it
     await expect(
-      extractor.processUpload('camp-1', tempFile, 'large-text.md', 100)  // Fake small size
+      extractor.processUpload('campaign', 'camp-1', null, tempFile, 'large-text.md', 100)  // Fake small size
     ).rejects.toThrow('Extracted text exceeds');
   });
 });
@@ -150,10 +150,10 @@ describe('MarkdownExtractor - deduplication', () => {
     await fsp.writeFile(tempFile1, md);
     await fsp.writeFile(tempFile2, md);
 
-    await extractor.processUpload('camp-1', tempFile1, 'first.md', Buffer.byteLength(md));
+    await extractor.processUpload('campaign', 'camp-1', null, tempFile1, 'first.md', Buffer.byteLength(md));
 
     await expect(
-      extractor.processUpload('camp-1', tempFile2, 'second.md', Buffer.byteLength(md))
+      extractor.processUpload('campaign', 'camp-1', null, tempFile2, 'second.md', Buffer.byteLength(md))
     ).rejects.toThrow('Duplicate');
   });
 
@@ -166,10 +166,10 @@ describe('MarkdownExtractor - deduplication', () => {
     await fsp.writeFile(tempFile1, mdLF);
     await fsp.writeFile(tempFile2, mdCRLF);
 
-    await extractor.processUpload('camp-1', tempFile1, 'lf.md', Buffer.byteLength(mdLF));
+    await extractor.processUpload('campaign', 'camp-1', null, tempFile1, 'lf.md', Buffer.byteLength(mdLF));
 
     await expect(
-      extractor.processUpload('camp-1', tempFile2, 'crlf.md', Buffer.byteLength(mdCRLF))
+      extractor.processUpload('campaign', 'camp-1', null, tempFile2, 'crlf.md', Buffer.byteLength(mdCRLF))
     ).rejects.toThrow('Duplicate');
   });
 });
@@ -180,7 +180,7 @@ describe('MarkdownExtractor - database CRUD', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'weapons.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'weapons.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'weapons.md', Buffer.byteLength(md));
 
     const doc = db.getDatabase().prepare('SELECT * FROM documents WHERE id = ?').get(result.document.id) as Record<string, unknown>;
     expect(doc.source_type).toBe('markdown');
@@ -193,7 +193,7 @@ describe('MarkdownExtractor - database CRUD', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'cleanup.md');
     await fsp.writeFile(tempFile, md);
 
-    await extractor.processUpload('camp-1', tempFile, 'cleanup.md', Buffer.byteLength(md));
+    await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'cleanup.md', Buffer.byteLength(md));
 
     expect(fs.existsSync(tempFile)).toBe(false);
   });
@@ -203,7 +203,7 @@ describe('MarkdownExtractor - database CRUD', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'status.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'status.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'status.md', Buffer.byteLength(md));
 
     // Final status should be 'ready'
     expect(result.document.status).toBe('ready');
@@ -218,7 +218,7 @@ describe('MarkdownExtractor - database CRUD', () => {
     const tempFile = path.join(TEST_TEMP_DIR, 'pattern.md');
     await fsp.writeFile(tempFile, md);
 
-    const result = await extractor.processUpload('camp-1', tempFile, 'pattern.md', Buffer.byteLength(md));
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'pattern.md', Buffer.byteLength(md));
 
     // Verify return structure matches PDFExtractor
     expect(result).toHaveProperty('document');

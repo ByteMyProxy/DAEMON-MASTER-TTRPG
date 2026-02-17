@@ -1,11 +1,12 @@
 import { ValidationError } from '../../../shared/errors.js';
 import { VALID_ENTITY_TYPES } from '../../../shared/types/rag.js';
-import type { VectorizationService } from './VectorizationService.js';
+import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import type {
   SearchQuery,
   UnifiedSearchResult,
   EntitySearchResult,
+  ChunkResult,
   Entity,
   EntityType,
 } from '../../../shared/types/rag.js';
@@ -53,19 +54,24 @@ export class RAGSearchService {
     if (query.query.length > 1000) {
       throw new ValidationError('query must be <= 1000 characters');
     }
-    if (!query.campaign_id || typeof query.campaign_id !== 'string') {
-      throw new ValidationError('campaign_id required');
-    }
 
-    // Validate campaign_id format
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(query.campaign_id)) {
-      throw new ValidationError('Invalid campaign_id format');
+    // campaign_id is optional — validate format only if provided
+    if (query.campaign_id !== undefined && query.campaign_id !== null) {
+      if (typeof query.campaign_id !== 'string') {
+        throw new ValidationError('campaign_id must be a string');
+      }
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(query.campaign_id)) {
+        throw new ValidationError('Invalid campaign_id format');
+      }
     }
 
     // Validate entity_types if provided
     if (query.entity_types) {
       if (!Array.isArray(query.entity_types)) {
         throw new ValidationError('entity_types must be an array');
+      }
+      if (query.entity_types.length > 4) {
+        throw new ValidationError('entity_types cannot have more than 4 values');
       }
       for (const et of query.entity_types) {
         if (!VALID_ENTITY_TYPES.has(et)) {
@@ -81,16 +87,46 @@ export class RAGSearchService {
 
     const maxResults = Math.min(Math.max(1, query.max_results ?? 5), 20);
 
-    // Fire vector and entity queries in parallel
-    const [chunks, entityRows] = await Promise.all([
-      this.vectorService.search(
-        query.campaign_id,
-        query.query,
-        maxResults,
-        query.document_filter
+    // Discover active global collections from DB — capped to prevent fan-out amplification.
+    // Each source triggers a separate ChromaDB query; unbounded growth is a DoS risk.
+    const MAX_GLOBAL_SOURCES = 10;
+    const globalSources = this.db.getDatabase().prepare(
+      `SELECT DISTINCT source_name FROM documents WHERE scope = 'global' AND status = 'ready' LIMIT ?`
+    ).all(MAX_GLOBAL_SOURCES) as Array<{ source_name: string }>;
+
+    // Build vector search promises: one per global source + campaign (if provided)
+    const targets: CollectionTarget[] = globalSources.map(({ source_name }) => ({
+      scope: 'global' as const,
+      sourceName: source_name,
+    }));
+    if (query.campaign_id) {
+      targets.push({ scope: 'campaign', campaignId: query.campaign_id });
+    }
+
+    // Fire all vector searches + entity query in parallel
+    const [chunkArrays, entityRows] = await Promise.all([
+      Promise.all(
+        targets.map(target =>
+          this.vectorService.search(target, query.query, maxResults, query.document_filter)
+            .catch((): ChunkResult[] => [])
+        )
       ),
       this.searchEntities(query),
     ]);
+
+    // Merge chunks: deduplicate by chunk_id, sort by score desc, cap at maxResults
+    const seenIds = new Set<string>();
+    const allChunks: ChunkResult[] = [];
+    for (const arr of chunkArrays) {
+      for (const chunk of arr) {
+        if (!seenIds.has(chunk.chunk_id)) {
+          seenIds.add(chunk.chunk_id);
+          allChunks.push(chunk);
+        }
+      }
+    }
+    allChunks.sort((a, b) => b.score - a.score);
+    const chunks = allChunks.slice(0, maxResults);
 
     // Score and format entity results
     const entities = this.scoreEntities(entityRows, query.query);
@@ -109,22 +145,40 @@ export class RAGSearchService {
     const escapedQuery = escapeLikePattern(query.query);
     const likePattern = `%${escapedQuery}%`;
 
-    let sql = `
-      SELECT e.* FROM entities e
-      JOIN documents pd ON e.document_id = pd.id
-      WHERE pd.campaign_id = ?
-      AND (e.name LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
-    `;
+    const entityTypeFilter = (query.entity_types && query.entity_types.length > 0)
+      ? `AND e.entity_type IN (${query.entity_types.map(() => '?').join(', ')})`
+      : '';
 
-    const params: unknown[] = [query.campaign_id, likePattern, likePattern];
+    let sql: string;
+    const params: unknown[] = [];
 
-    if (query.entity_types && query.entity_types.length > 0) {
-      const placeholders = query.entity_types.map(() => '?').join(', ');
-      sql += ` AND e.entity_type IN (${placeholders})`;
-      params.push(...query.entity_types);
+    if (query.campaign_id) {
+      // Campaign scope: include campaign docs + all global docs
+      sql = `
+        SELECT e.* FROM entities e
+        JOIN documents d ON e.document_id = d.id
+        WHERE (d.campaign_id = ? OR d.scope = 'global')
+        AND (e.name LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
+        ${entityTypeFilter}
+        ORDER BY e.name LIMIT ?
+      `;
+      params.push(query.campaign_id, likePattern, likePattern);
+    } else {
+      // Global-only: no campaign filter
+      sql = `
+        SELECT e.* FROM entities e
+        JOIN documents d ON e.document_id = d.id
+        WHERE d.scope = 'global'
+        AND (e.name LIKE ? ESCAPE '\\' OR e.description LIKE ? ESCAPE '\\')
+        ${entityTypeFilter}
+        ORDER BY e.name LIMIT ?
+      `;
+      params.push(likePattern, likePattern);
     }
 
-    sql += ' ORDER BY e.name LIMIT ?';
+    if (query.entity_types && query.entity_types.length > 0) {
+      params.push(...query.entity_types);
+    }
     params.push(20);
 
     return this.db.getDatabase().prepare(sql).all(...params) as Array<Record<string, unknown>>;

@@ -13,7 +13,7 @@ export class DatabaseService {
 
     this.db = new Database(dbPath);
     this.db.pragma('foreign_keys = ON');
-    this.db.pragma('journal_mode = WAL');  // TIER 1 Fix #7e
+    this.db.pragma('journal_mode = WAL');
     this.migrate();
   }
 
@@ -33,30 +33,11 @@ export class DatabaseService {
     if (currentVersion < 1) {
       this.migrateToV1();
     }
-
-    if (currentVersion < 2) {
-      this.migrateToV2();
-    }
-
-    if (currentVersion < 3) {
-      this.migrateToV3();
-    }
-
-    if (currentVersion < 4) {
-      this.migrateToV4();
-    }
-
-    if (currentVersion < 5) {
-      this.migrateToV5();
-    }
-
-    if (currentVersion < 6) {
-      this.migrateToV6();
-    }
   }
 
   private migrateToV1(): void {
     this.db.exec(`
+      -- Campaigns and sessions
       CREATE TABLE campaigns (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -91,15 +72,32 @@ export class DatabaseService {
       CREATE INDEX idx_sessions_campaign ON sessions(campaign_id);
       CREATE INDEX idx_snapshots_campaign ON snapshots(campaign_id);
 
-      INSERT INTO schema_version (version) VALUES (1);
-    `);
-  }
+      -- Characters
+      CREATE TABLE characters (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+        role TEXT NOT NULL CHECK(role IN ('Solo','Netrunner','Tech','Medtech','Media','Exec','Lawman','Fixer','Nomad','Rockerboy')),
+        data TEXT NOT NULL CHECK(length(data) <= 65536),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        origin TEXT DEFAULT NULL
+          CHECK(origin IS NULL OR origin IN ('template', 'exported'))
+      );
 
-  private migrateToV2(): void {
-    this.db.exec(`
+      CREATE INDEX idx_characters_name ON characters(name);
+      CREATE INDEX idx_characters_role ON characters(role);
+
+      -- RAG: documents (scope-aware from day one)
+      -- Invariant enforced by CHECK:
+      --   campaign docs: scope='campaign', campaign_id NOT NULL, source_name IS NULL
+      --   global docs:   scope='global',   campaign_id IS NULL,  source_name NOT NULL
       CREATE TABLE documents (
         id TEXT PRIMARY KEY,
-        campaign_id TEXT NOT NULL,
+        scope TEXT NOT NULL DEFAULT 'campaign'
+          CHECK(scope IN ('campaign', 'global')),
+        campaign_id TEXT,
+        source_name TEXT
+          CHECK(source_name IS NULL OR (length(source_name) BETWEEN 1 AND 45)),
         filename TEXT NOT NULL,
         file_hash TEXT NOT NULL,
         page_count INTEGER NOT NULL DEFAULT 0,
@@ -107,7 +105,13 @@ export class DatabaseService {
         uploaded_at TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'uploaded',
         error_message TEXT,
-        source_type TEXT NOT NULL DEFAULT 'pdf' CHECK(source_type IN ('pdf', 'markdown')),
+        source_type TEXT NOT NULL DEFAULT 'pdf'
+          CHECK(source_type IN ('pdf', 'markdown')),
+        CHECK(
+          (scope = 'campaign' AND campaign_id IS NOT NULL AND source_name IS NULL)
+          OR
+          (scope = 'global' AND campaign_id IS NULL AND source_name IS NOT NULL)
+        ),
         FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
       );
 
@@ -122,152 +126,43 @@ export class DatabaseService {
         FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
       );
 
-      CREATE INDEX idx_documents_campaign ON documents(campaign_id);
-      CREATE INDEX idx_documents_hash ON documents(file_hash);
-      CREATE INDEX idx_text_chunks_document ON text_chunks(document_id);
-      CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
-
-      INSERT INTO schema_version (version) VALUES (2);
-    `);
-  }
-
-  private migrateToV3(): void {
-    this.db.exec(`
       CREATE TABLE entities (
         id TEXT PRIMARY KEY,
         document_id TEXT NOT NULL,
         chunk_id TEXT,
         name TEXT NOT NULL CHECK(length(name) <= 500),
-        entity_type TEXT NOT NULL CHECK(entity_type IN ('npc', 'location', 'corporation', 'gear')),
+        entity_type TEXT NOT NULL
+          CHECK(entity_type IN ('npc', 'location', 'corporation', 'gear')),
         description TEXT NOT NULL CHECK(length(description) <= 5000),
-        properties TEXT NOT NULL DEFAULT '{}' CHECK(length(properties) <= 10240),
+        properties TEXT NOT NULL DEFAULT '{}'
+          CHECK(length(properties) <= 10240),
         source_text TEXT NOT NULL CHECK(length(source_text) <= 5000),
         created_at TEXT NOT NULL,
         FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
         FOREIGN KEY (chunk_id) REFERENCES text_chunks(id) ON DELETE SET NULL
       );
 
+      -- Documents indexes
+      CREATE INDEX idx_documents_campaign ON documents(campaign_id);
+      CREATE INDEX idx_documents_scope ON documents(scope);
+      CREATE INDEX idx_documents_source_name ON documents(source_name);
+      CREATE INDEX idx_documents_hash ON documents(file_hash);
+      -- Global dedup: prevent uploading same file twice for same source.
+      -- NULLs are always distinct in SQLite unique indexes, so campaign docs are unaffected.
+      CREATE UNIQUE INDEX idx_documents_global_dedup ON documents(source_name, file_hash);
+
+      -- Text chunks indexes
+      CREATE INDEX idx_text_chunks_document ON text_chunks(document_id);
+      CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
+
+      -- Entities indexes
       CREATE INDEX idx_entities_document ON entities(document_id);
       CREATE INDEX idx_entities_type ON entities(entity_type);
       CREATE INDEX idx_entities_name ON entities(name);
       CREATE UNIQUE INDEX idx_entities_dedup ON entities(document_id, name, entity_type);
 
-      INSERT INTO schema_version (version) VALUES (3);
+      INSERT INTO schema_version (version) VALUES (1);
     `);
-  }
-
-  private migrateToV4(): void {
-    this.db.exec(`
-      CREATE TABLE characters (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
-        role TEXT NOT NULL CHECK(role IN ('Solo','Netrunner','Tech','Medtech','Media','Exec','Lawman','Fixer','Nomad','Rockerboy')),
-        data TEXT NOT NULL CHECK(length(data) <= 65536),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE INDEX idx_characters_name ON characters(name);
-      CREATE INDEX idx_characters_role ON characters(role);
-
-      INSERT INTO schema_version (version) VALUES (4);
-    `);
-  }
-
-  private migrateToV5(): void {
-    this.db.exec(`
-      ALTER TABLE characters ADD COLUMN origin TEXT DEFAULT NULL
-        CHECK(origin IS NULL OR origin IN ('template', 'exported'));
-
-      INSERT INTO schema_version (version) VALUES (5);
-    `);
-  }
-
-  private migrateToV6(): void {
-    // Check if pdf_documents table exists (legacy DB that needs migration)
-    const tableExists = this.db.prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='pdf_documents'"
-    ).get();
-
-    if (tableExists) {
-      // Legacy DB: perform rename migration (atomic transaction for crash safety)
-      this.db.exec(`
-        BEGIN TRANSACTION;
-
-        -- Rename pdf_documents -> documents via CREATE + INSERT + DROP (SQLite lacks ALTER TABLE RENAME with constraints)
-        CREATE TABLE documents (
-          id TEXT PRIMARY KEY,
-          campaign_id TEXT NOT NULL,
-          filename TEXT NOT NULL,
-          file_hash TEXT NOT NULL,
-          page_count INTEGER NOT NULL DEFAULT 0,
-          file_size_bytes INTEGER NOT NULL DEFAULT 0,
-          uploaded_at TEXT NOT NULL,
-          status TEXT NOT NULL DEFAULT 'uploaded',
-          error_message TEXT,
-          source_type TEXT NOT NULL DEFAULT 'pdf' CHECK(source_type IN ('pdf', 'markdown')),
-          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
-        );
-
-        -- Copy data from old table, setting source_type='pdf' for all existing records
-        INSERT INTO documents SELECT
-          id, campaign_id, filename, file_hash, page_count, file_size_bytes,
-          uploaded_at, status, error_message,
-          'pdf' as source_type
-        FROM pdf_documents;
-
-        -- Recreate text_chunks with FK pointing to documents(id) instead of pdf_documents(id)
-        CREATE TABLE text_chunks_new (
-          id TEXT PRIMARY KEY,
-          document_id TEXT NOT NULL,
-          chunk_index INTEGER NOT NULL,
-          content TEXT NOT NULL,
-          page_start INTEGER NOT NULL,
-          page_end INTEGER NOT NULL,
-          token_count INTEGER NOT NULL DEFAULT 0,
-          FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
-        );
-        INSERT INTO text_chunks_new SELECT * FROM text_chunks;
-        DROP TABLE text_chunks;
-        ALTER TABLE text_chunks_new RENAME TO text_chunks;
-
-        -- Recreate entities with FK pointing to documents(id) instead of pdf_documents(id)
-        CREATE TABLE entities_new (
-          id TEXT PRIMARY KEY,
-          document_id TEXT NOT NULL,
-          chunk_id TEXT,
-          name TEXT NOT NULL CHECK(length(name) <= 500),
-          entity_type TEXT NOT NULL CHECK(entity_type IN ('npc', 'location', 'corporation', 'gear')),
-          description TEXT NOT NULL CHECK(length(description) <= 5000),
-          properties TEXT NOT NULL DEFAULT '{}' CHECK(length(properties) <= 10240),
-          source_text TEXT NOT NULL CHECK(length(source_text) <= 5000),
-          created_at TEXT NOT NULL,
-          FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
-          FOREIGN KEY (chunk_id) REFERENCES text_chunks(id) ON DELETE SET NULL
-        );
-        INSERT INTO entities_new SELECT * FROM entities;
-        DROP TABLE entities;
-        ALTER TABLE entities_new RENAME TO entities;
-
-        -- Drop old pdf_documents table
-        DROP TABLE pdf_documents;
-
-        -- Recreate all indexes on new tables
-        CREATE INDEX idx_documents_campaign ON documents(campaign_id);
-        CREATE INDEX idx_documents_hash ON documents(file_hash);
-        CREATE INDEX idx_text_chunks_document ON text_chunks(document_id);
-        CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index);
-        CREATE INDEX idx_entities_document ON entities(document_id);
-        CREATE INDEX idx_entities_type ON entities(entity_type);
-        CREATE INDEX idx_entities_name ON entities(name);
-        CREATE UNIQUE INDEX idx_entities_dedup ON entities(document_id, name, entity_type);
-
-        COMMIT;
-      `);
-    }
-    // else: Fresh DB created with documents table from v2 - no migration needed
-
-    this.db.exec(`INSERT INTO schema_version (version) VALUES (6);`);
   }
 
   getDatabase(): Database.Database {

@@ -296,7 +296,15 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'entity_type must be one of: npc, location, corporation, gear',
     'Search query required',
     'entity_types must be an array',
-    'Invalid document_filter format'
+    'Invalid document_filter format',
+    'scope must be "campaign" or "global"',
+    'source_name required for global documents',
+    'source_name must be lowercase alphanumeric with hyphens, max 45 chars',
+    'source_name cannot be a reserved word',
+    'Document missing source_name for global scope',
+    'Document missing campaign_id for campaign scope',
+    'entity_types cannot have more than 4 values',
+    'campaign_id must be a string',
   ]);
 
   if (SAFE_MESSAGES.has(err.message)) {
@@ -311,6 +319,8 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 //      If cookie-based auth is added later, implement CSRF tokens.
 // I-2: No authentication layer - by design for local single-player deployment.
 //      MUST NOT be exposed to untrusted networks without adding auth.
+//      NOTE: Global documents (scope='global') affect ALL campaigns simultaneously.
+//      If network exposure is added, global document mutations should require elevated auth.
 // NEW-5: Rate limiters use in-memory store - correct for single-process deployment.
 //        Switch to external store (Redis) if multi-process scaling is needed.
 
