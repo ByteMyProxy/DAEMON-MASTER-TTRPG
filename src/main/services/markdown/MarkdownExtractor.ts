@@ -4,7 +4,7 @@ import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
 import { DocumentChunker, type Section } from '../../utils/chunking.js';
 import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
-import type { RAGDocument, TextChunk } from '../../../shared/types/rag.js';
+import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
 
 export interface MarkdownExtractorConfig {
   maxFileSizeMB: number;
@@ -106,7 +106,9 @@ export class MarkdownExtractor {
    * @returns { document, chunks } matching PDFExtractor.processUpload() return type
    */
   async processUpload(
-    campaignId: string,
+    scope: DocumentScope,
+    campaignId: string | null,
+    sourceName: string | null,
     filePath: string,
     originalFilename: string,
     fileSizeBytes: number
@@ -165,13 +167,25 @@ export class MarkdownExtractor {
     const fileHash = crypto.createHash('sha256').update(markdownText).digest('hex');
 
     // 8. Check for duplicate
-    const existing = this.db.getDatabase().prepare(
-      'SELECT id FROM documents WHERE file_hash = ? AND campaign_id = ?'
-    ).get(fileHash, campaignId) as { id: string } | undefined;
+    let existing: { id: string } | undefined;
+    if (scope === 'global') {
+      if (!sourceName) {
+        await fs.unlink(filePath).catch(() => {});
+        throw new ValidationError('source_name required for global documents');
+      }
+      existing = this.db.getDatabase().prepare(
+        "SELECT id FROM documents WHERE scope = 'global' AND source_name = ? AND file_hash = ?"
+      ).get(sourceName, fileHash) as { id: string } | undefined;
+    } else {
+      existing = this.db.getDatabase().prepare(
+        'SELECT id FROM documents WHERE campaign_id = ? AND file_hash = ?'
+      ).get(campaignId, fileHash) as { id: string } | undefined;
+    }
 
     if (existing) {
       await fs.unlink(filePath).catch(() => {});
-      throw new ConflictError('Duplicate document: this file has already been uploaded for this campaign');
+      const ctx = scope === 'global' ? 'this global source' : 'this campaign';
+      throw new ConflictError(`Duplicate document: this file has already been uploaded for ${ctx}`);
     }
 
     // 9. Create document record
@@ -180,7 +194,9 @@ export class MarkdownExtractor {
 
     const document: RAGDocument = {
       id: documentId,
+      scope,
       campaign_id: campaignId,
+      source_name: sourceName,
       filename: originalFilename,
       file_hash: fileHash,
       page_count: 0,
@@ -193,11 +209,12 @@ export class MarkdownExtractor {
 
     this.db.getDatabase().prepare(`
       INSERT INTO documents (
-        id, campaign_id, filename, file_hash, page_count, file_size_bytes,
+        id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes,
         uploaded_at, status, error_message, source_type
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      document.id, document.campaign_id, document.filename, document.file_hash,
+      document.id, document.scope, document.campaign_id, document.source_name,
+      document.filename, document.file_hash,
       document.page_count, document.file_size_bytes, document.uploaded_at,
       document.status, document.error_message, document.source_type
     );

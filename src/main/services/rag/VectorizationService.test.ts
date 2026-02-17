@@ -64,7 +64,7 @@ describe('VectorizationService - vectorize', () => {
     ];
 
     await vectorService.vectorizeDocument(
-      '00000000-0000-4000-8000-000000000001',
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' },
       'doc-1',
       chunks,
       'test.pdf'
@@ -82,7 +82,7 @@ describe('VectorizationService - vectorize', () => {
     (mockChromadb.isHealthy as ReturnType<typeof vi.fn>).mockResolvedValue(false);
 
     await expect(
-      vectorService.vectorizeDocument('00000000-0000-4000-8000-000000000001', 'doc-1', [], 'test.pdf')
+      vectorService.vectorizeDocument({ scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', [], 'test.pdf')
     ).rejects.toThrow('not available');
   });
 });
@@ -90,7 +90,7 @@ describe('VectorizationService - vectorize', () => {
 describe('VectorizationService - search', () => {
   it('returns ranked results with similarity scores', async () => {
     const results = await vectorService.search(
-      '00000000-0000-4000-8000-000000000001',
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' },
       'test query'
     );
 
@@ -103,13 +103,13 @@ describe('VectorizationService - search', () => {
 
   it('rejects empty query', async () => {
     await expect(
-      vectorService.search('00000000-0000-4000-8000-000000000001', '  ')
+      vectorService.search({ scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, '  ')
     ).rejects.toThrow('empty');
   });
 
   it('rejects invalid campaign UUID', async () => {
     await expect(
-      vectorService.search('not-a-uuid', 'test query')
+      vectorService.search({ scope: 'campaign', campaignId: 'not-a-uuid' }, 'test query')
     ).rejects.toThrow('Invalid campaign ID');
   });
 
@@ -117,7 +117,7 @@ describe('VectorizationService - search', () => {
     (mockChromadb.query as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('connection refused'));
 
     const results = await vectorService.search(
-      '00000000-0000-4000-8000-000000000001',
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' },
       'test query'
     );
 
