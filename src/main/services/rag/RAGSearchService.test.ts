@@ -114,9 +114,9 @@ describe('RAGSearchService - search', () => {
       .rejects.toThrow('query must be <= 1000 characters');
   });
 
-  it('rejects missing campaign_id', async () => {
-    await expect(service.search({ query: 'test', campaign_id: '' }))
-      .rejects.toThrow('campaign_id required');
+  it('rejects invalid campaign_id format', async () => {
+    await expect(service.search({ query: 'test', campaign_id: 'not-a-uuid' }))
+      .rejects.toThrow('Invalid campaign_id format');
   });
 
   it('rejects invalid entity_types', async () => {

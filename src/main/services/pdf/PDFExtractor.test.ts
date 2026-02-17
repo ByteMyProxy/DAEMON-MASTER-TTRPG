@@ -123,10 +123,10 @@ describe('PDFExtractor - hash and dedup', () => {
     await fsp.writeFile(tempPath1, MINIMAL_PDF);
     await fsp.writeFile(tempPath2, MINIMAL_PDF);
 
-    await extractor.storePDF('camp-1', tempPath1, 'test.pdf', MINIMAL_PDF.length);
+    await extractor.storePDF('campaign', 'camp-1', null, tempPath1, 'test.pdf', MINIMAL_PDF.length);
 
     await expect(
-      extractor.storePDF('camp-1', tempPath2, 'test.pdf', MINIMAL_PDF.length)
+      extractor.storePDF('campaign', 'camp-1', null, tempPath2, 'test.pdf', MINIMAL_PDF.length)
     ).rejects.toThrow('Duplicate PDF');
   });
 });
@@ -173,7 +173,7 @@ describe('PDFExtractor - database CRUD', () => {
     const tempPath = path.join(TEST_TEMP_DIR, 'test.pdf');
     await fsp.writeFile(tempPath, MINIMAL_PDF);
 
-    const doc = await extractor.storePDF('camp-1', tempPath, 'test.pdf', MINIMAL_PDF.length);
+    const doc = await extractor.storePDF('campaign', 'camp-1', null, tempPath, 'test.pdf', MINIMAL_PDF.length);
 
     expect(doc.id).toBeTruthy();
     expect(doc.campaign_id).toBe('camp-1');
@@ -189,7 +189,7 @@ describe('PDFExtractor - database CRUD', () => {
     const tempPath = path.join(TEST_TEMP_DIR, 'test.pdf');
     await fsp.writeFile(tempPath, MINIMAL_PDF);
 
-    await extractor.storePDF('camp-1', tempPath, 'test.pdf', MINIMAL_PDF.length);
+    await extractor.storePDF('campaign', 'camp-1', null, tempPath, 'test.pdf', MINIMAL_PDF.length);
 
     const docs = await extractor.listDocuments('camp-1');
     expect(docs.length).toBe(1);
@@ -200,7 +200,7 @@ describe('PDFExtractor - database CRUD', () => {
     const tempPath = path.join(TEST_TEMP_DIR, 'test.pdf');
     await fsp.writeFile(tempPath, MINIMAL_PDF);
 
-    const doc = await extractor.storePDF('camp-1', tempPath, 'test.pdf', MINIMAL_PDF.length);
+    const doc = await extractor.storePDF('campaign', 'camp-1', null, tempPath, 'test.pdf', MINIMAL_PDF.length);
 
     const permanentPath = path.join(TEST_PDF_DIR, `${doc.id}.pdf`);
     const exists = fs.existsSync(permanentPath);
@@ -211,7 +211,7 @@ describe('PDFExtractor - database CRUD', () => {
     const tempPath = path.join(TEST_TEMP_DIR, 'test.pdf');
     await fsp.writeFile(tempPath, MINIMAL_PDF);
 
-    const doc = await extractor.storePDF('camp-1', tempPath, 'test.pdf', MINIMAL_PDF.length);
+    const doc = await extractor.storePDF('campaign', 'camp-1', null, tempPath, 'test.pdf', MINIMAL_PDF.length);
 
     // Manually insert a chunk
     db.getDatabase().prepare(
