@@ -255,4 +255,17 @@ At conversation start, BEFORE any work:
 
 ## Path Handling
 
-**Obsidian Vault directories**: This project lives in an Obsidian Vault with spaces in the path. When using `cd` commands with paths containing spaces, always quote the full path.
+**Obsidian Vault directories**: This project lives in an Obsidian Vault with spaces and dots in the path (`10-19 Hobbies/12 Online/12.07 Hacking/...`). The full path is long and error-prone to type manually.
+
+**Rules (in priority order):**
+
+1. **File reads: always use the `Read` tool** — never `bash cat/head/tail`. The `Read` tool accepts the absolute path directly without shell escaping.
+
+2. **File existence checks with fallback: use `Read` and handle the error** — avoid `bash cat ... || echo "NO_STATE_FILE"` patterns. If you must use bash, `cd` into the project root first (quoted), then use relative paths:
+   ```bash
+   cd "/home/bytemyproxy/Documents/Obsidian-Vault/10-19 Hobbies/12 Online/12.07 Hacking/Repos/Personal/Daemon-Master" && cat .omc/state/file.json
+   ```
+
+3. **Never type the full project path by hand in bash** — it contains spaces in multiple segments and is easy to mistype. Use the working directory from the env context, or `cd` first and work with relative paths.
+
+4. **When using `cd`: always quote the full path.**
