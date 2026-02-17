@@ -11,7 +11,7 @@ import {
   PayloadTooLargeError,
   NotFoundError
 } from '../../../shared/errors.js';
-import type { RAGDocument, TextChunk } from '../../../shared/types/rag.js';
+import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
 import { DocumentChunker } from '../../utils/chunking.js';
 
 export interface PDFExtractorConfig {
@@ -76,8 +76,17 @@ export class PDFExtractor {
     return crypto.createHash('sha256').update(fileBuffer).digest('hex');
   }
 
-  // Check if PDF already uploaded for this campaign
-  async checkDuplicate(campaignId: string, hash: string): Promise<RAGDocument | null> {
+  // Check if document already uploaded (campaign or global scope)
+  async checkDuplicate(scope: DocumentScope, campaignId: string | null, sourceName: string | null, hash: string): Promise<RAGDocument | null> {
+    if (scope === 'global') {
+      if (!sourceName) {
+        throw new ValidationError('source_name required for global documents');
+      }
+      const stmt = this.db.getDatabase().prepare(
+        "SELECT * FROM documents WHERE scope = 'global' AND source_name = ? AND file_hash = ?"
+      );
+      return (stmt.get(sourceName, hash) as RAGDocument) || null;
+    }
     const stmt = this.db.getDatabase().prepare(
       'SELECT * FROM documents WHERE campaign_id = ? AND file_hash = ?'
     );
@@ -149,7 +158,9 @@ export class PDFExtractor {
 
   // Store PDF file (move from temp to permanent) and create database record
   async storePDF(
-    campaignId: string,
+    scope: DocumentScope,
+    campaignId: string | null,
+    sourceName: string | null,
     tempFilePath: string,
     originalFilename: string,
     fileSizeBytes: number
@@ -157,11 +168,12 @@ export class PDFExtractor {
     this.validateUpload(tempFilePath, originalFilename, fileSizeBytes);
 
     const hash = await this.computeHash(tempFilePath);
-    const existing = await this.checkDuplicate(campaignId, hash);
+    const existing = await this.checkDuplicate(scope, campaignId, sourceName, hash);
     if (existing) {
       // Clean up temp file
       await fs.unlink(tempFilePath).catch(() => {});
-      throw new ConflictError('Duplicate PDF: this file has already been uploaded for this campaign');
+      const ctx = scope === 'global' ? 'this global source' : 'this campaign';
+      throw new ConflictError(`Duplicate PDF: this file has already been uploaded for ${ctx}`);
     }
 
     const docId = uuidv4();
@@ -176,7 +188,9 @@ export class PDFExtractor {
 
     const document: RAGDocument = {
       id: docId,
+      scope,
       campaign_id: campaignId,
+      source_name: sourceName,
       filename: originalFilename,
       file_hash: hash,
       page_count: 0,
@@ -189,12 +203,13 @@ export class PDFExtractor {
 
     const stmt = this.db.getDatabase().prepare(`
       INSERT INTO documents (
-        id, campaign_id, filename, file_hash, page_count, file_size_bytes,
+        id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes,
         uploaded_at, status, error_message, source_type
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
-      document.id, document.campaign_id, document.filename, document.file_hash,
+      document.id, document.scope, document.campaign_id, document.source_name,
+      document.filename, document.file_hash,
       document.page_count, document.file_size_bytes, document.uploaded_at,
       document.status, document.error_message, document.source_type
     );
@@ -223,12 +238,14 @@ export class PDFExtractor {
 
   // Full pipeline: store -> extract -> chunk -> store chunks
   async processUpload(
-    campaignId: string,
+    scope: DocumentScope,
+    campaignId: string | null,
+    sourceName: string | null,
     tempFilePath: string,
     originalFilename: string,
     fileSizeBytes: number
   ): Promise<{ document: RAGDocument; chunks: TextChunk[] }> {
-    const document = await this.storePDF(campaignId, tempFilePath, originalFilename, fileSizeBytes);
+    const document = await this.storePDF(scope, campaignId, sourceName, tempFilePath, originalFilename, fileSizeBytes);
     const permanentPath = path.join(this.config.pdfDir, `${document.id}.pdf`);
 
     try {

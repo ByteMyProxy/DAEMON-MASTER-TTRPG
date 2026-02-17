@@ -8,7 +8,9 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
-import type { EntityType, RAGDocument, TextChunk } from '../../shared/types/rag.js';
+import type { EntityType, RAGDocument, TextChunk, DocumentScope } from '../../shared/types/rag.js';
+import type { CollectionTarget } from '../services/rag/VectorizationService.js';
+import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_SOURCE_NAMES as RESERVED_SOURCE_NAMES_ROUTE } from '../services/rag/VectorizationService.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 
@@ -82,14 +84,39 @@ router.post('/upload',
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const svc = (req as ServiceRequest).services;
-      const campaignId = req.body.campaign_id;
+      const rawScope = req.body.scope ?? 'campaign';
 
-      if (!campaignId || typeof campaignId !== 'string') {
-        throw new ValidationError('campaign_id required');
+      if (rawScope !== 'campaign' && rawScope !== 'global') {
+        throw new ValidationError('scope must be "campaign" or "global"');
       }
-      if (!isValidUUID(campaignId)) {
-        throw new ValidationError('Invalid campaign_id format');
+      const scope = rawScope as DocumentScope;
+
+      let campaignId: string | null = null;
+      let sourceName: string | null = null;
+
+      if (scope === 'global') {
+        const sn = req.body.source_name;
+        if (!sn || typeof sn !== 'string') {
+          throw new ValidationError('source_name required for global documents');
+        }
+        if (!SOURCE_NAME_ROUTE_REGEX.test(sn)) {
+          throw new ValidationError('source_name must be lowercase alphanumeric with hyphens, max 45 chars');
+        }
+        if (RESERVED_SOURCE_NAMES_ROUTE.has(sn)) {
+          throw new ValidationError('source_name cannot be a reserved word');
+        }
+        sourceName = sn;
+      } else {
+        const cid = req.body.campaign_id;
+        if (!cid || typeof cid !== 'string') {
+          throw new ValidationError('campaign_id required');
+        }
+        if (!isValidUUID(cid)) {
+          throw new ValidationError('Invalid campaign_id format');
+        }
+        campaignId = cid;
       }
+
       if (!req.file) {
         throw new ValidationError('File required (PDF or Markdown)');
       }
@@ -99,14 +126,18 @@ router.post('/upload',
 
       if (ext === '.md' || ext === '.markdown') {
         result = await svc.markdownExtractor.processUpload(
+          scope,
           campaignId,
+          sourceName,
           req.file.path,
           req.file.originalname,
           req.file.size
         );
       } else {
         result = await svc.pdfExtractor.processUpload(
+          scope,
           campaignId,
+          sourceName,
           req.file.path,
           req.file.originalname,
           req.file.size
@@ -144,10 +175,23 @@ router.post('/documents/:id/vectorize',
         throw new NotFoundError('Document');
       }
 
+      let collectionTarget: CollectionTarget;
+      if (document.scope === 'global') {
+        if (!document.source_name) {
+          throw new ValidationError('Document missing source_name for global scope');
+        }
+        collectionTarget = { scope: 'global', sourceName: document.source_name };
+      } else {
+        if (!document.campaign_id) {
+          throw new ValidationError('Document missing campaign_id for campaign scope');
+        }
+        collectionTarget = { scope: 'campaign', campaignId: document.campaign_id };
+      }
+
       const chunks = await svc.pdfExtractor.getChunks(documentId);
 
       await svc.vectorService.vectorizeDocument(
-        document.campaign_id,
+        collectionTarget,
         documentId,
         chunks,
         document.filename
@@ -163,12 +207,21 @@ router.post('/documents/:id/vectorize',
   }
 );
 
-// GET /api/rag/documents?campaign_id=xxx
+// GET /api/rag/documents?campaign_id=xxx  OR  ?scope=global
 router.get('/documents', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const campaignId = req.query.campaign_id as string;
+    const scopeParam = req.query.scope as string | undefined;
 
+    if (scopeParam === 'global') {
+      const documents = svc.db.getDatabase().prepare(
+        "SELECT * FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
+      ).all() as RAGDocument[];
+      res.json({ documents });
+      return;
+    }
+
+    const campaignId = req.query.campaign_id as string;
     if (!campaignId) {
       throw new ValidationError('campaign_id required');
     }
@@ -219,7 +272,20 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
       throw new NotFoundError('Document');
     }
 
-    await svc.vectorService.removeDocument(document.campaign_id, documentId);
+    let deleteTarget: CollectionTarget;
+    if (document.scope === 'global') {
+      if (!document.source_name) {
+        throw new ValidationError('Document missing source_name for global scope');
+      }
+      deleteTarget = { scope: 'global', sourceName: document.source_name };
+    } else {
+      if (!document.campaign_id) {
+        throw new ValidationError('Document missing campaign_id for campaign scope');
+      }
+      deleteTarget = { scope: 'campaign', campaignId: document.campaign_id };
+    }
+
+    await svc.vectorService.removeDocument(deleteTarget, documentId);
 
     // Type-aware deletion: PDFs have disk files, markdown documents don't
     if (document.source_type === 'pdf') {
@@ -238,6 +304,8 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
 });
 
 // POST /api/rag/search
+// campaign_id is optional here: omit to search global docs only.
+// Note: /entities/search still requires campaign_id (different behavior by design).
 router.post('/search',
   searchRateLimit,
   async (req: Request, res: Response, next: NextFunction) => {
@@ -251,24 +319,23 @@ router.post('/search',
       if (query.length > 1000) {
         throw new ValidationError('query must be <= 1000 characters');
       }
-      if (!campaign_id || typeof campaign_id !== 'string') {
-        throw new ValidationError('campaign_id required');
-      }
-      if (!isValidUUID(campaign_id)) {
-        throw new ValidationError('Invalid campaign_id format');
+      if (campaign_id !== undefined && campaign_id !== null) {
+        if (typeof campaign_id !== 'string' || !isValidUUID(campaign_id)) {
+          throw new ValidationError('Invalid campaign_id format');
+        }
       }
 
       const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
         ? Math.min(Math.max(1, max_results), 20)
-        : 5;
+        : undefined;
 
-      const results = await svc.vectorService.search(
-        campaign_id,
+      const results = await svc.ragSearch.search({
         query,
-        safeMaxResults
-      );
+        campaign_id: campaign_id ?? undefined,
+        max_results: safeMaxResults,
+      });
 
-      res.json({ chunks: results });
+      res.json({ chunks: results.chunks });
     } catch (error) {
       next(error);
     }
@@ -289,11 +356,10 @@ router.post('/search/unified',
       if (query.length > 1000) {
         throw new ValidationError('query must be <= 1000 characters');
       }
-      if (!campaign_id || typeof campaign_id !== 'string') {
-        throw new ValidationError('campaign_id required');
-      }
-      if (!isValidUUID(campaign_id)) {
-        throw new ValidationError('Invalid campaign_id format');
+      if (campaign_id !== undefined && campaign_id !== null) {
+        if (typeof campaign_id !== 'string' || !isValidUUID(campaign_id)) {
+          throw new ValidationError('Invalid campaign_id format');
+        }
       }
       if (document_filter && !isValidUUID(document_filter)) {
         throw new ValidationError('Invalid document ID format');
@@ -315,7 +381,7 @@ router.post('/search/unified',
 
       const results = await svc.ragSearch.search({
         query,
-        campaign_id,
+        campaign_id: campaign_id ?? undefined,
         max_results: safeMaxResults,
         entity_types,
         document_filter,
@@ -342,11 +408,10 @@ router.post('/context',
       if (query.length > 1000) {
         throw new ValidationError('query must be <= 1000 characters');
       }
-      if (!campaign_id || typeof campaign_id !== 'string') {
-        throw new ValidationError('campaign_id required');
-      }
-      if (!isValidUUID(campaign_id)) {
-        throw new ValidationError('Invalid campaign_id format');
+      if (campaign_id !== undefined && campaign_id !== null) {
+        if (typeof campaign_id !== 'string' || !isValidUUID(campaign_id)) {
+          throw new ValidationError('Invalid campaign_id format');
+        }
       }
       if (document_filter && !isValidUUID(document_filter)) {
         throw new ValidationError('Invalid document ID format');
@@ -358,7 +423,7 @@ router.post('/context',
 
       const context = await svc.ragSearch.getGMContext({
         query,
-        campaign_id,
+        campaign_id: campaign_id ?? undefined,
         max_results: safeMaxResults,
         document_filter,
       });
