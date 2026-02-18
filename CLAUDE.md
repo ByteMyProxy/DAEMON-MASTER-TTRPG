@@ -77,6 +77,12 @@ Key services:
 - `CharacterManager` — Character library (standalone characters, assignable to campaigns)
 - `CombatService` — Initiative, damage, armor ablation, critical injuries
 - `PDFExtractor` / `VectorizationService` / `RAGSearchService` — PDF ingestion → ChromaDB → semantic search
+
+> **ChromaDB version pinning**: npm client major version must match server major version.
+> npm v1.x ↔ server v0.x (`/api/v1`). npm v2.x ↔ server v1.x (`/api/v2`).
+> When the server major version increments, bump the npm client major version together.
+> Current: npm `^2.4.6` ↔ server `1.0.0`.
+
 - `CognitiveRenderingService` — AI narrative rendering
 - `NetrunningService` / `MissionService` — LLM-backed generation with rate limiting
 

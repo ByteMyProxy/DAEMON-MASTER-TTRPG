@@ -11,9 +11,11 @@ services:
       - CHROMADB_URL=http://chromadb:8000
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
+      - HF_HOME=/app/.cache/huggingface
     volumes:
       - data:/app/data
       - pdfs:/app/pdfs
+      - hf-cache:/app/.cache/huggingface
     tmpfs:
       - /app/temp-uploads:size=100M
     depends_on:
@@ -41,7 +43,7 @@ services:
       - internal
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8000/api/v1/heartbeat"]
+      test: ["CMD", "wget", "-qO-", "http://localhost:8000/api/v2/heartbeat"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -54,3 +56,4 @@ volumes:
   data:
   pdfs:
   chroma-data:
+  hf-cache:

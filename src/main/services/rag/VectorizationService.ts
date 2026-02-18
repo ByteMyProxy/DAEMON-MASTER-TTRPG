@@ -126,9 +126,10 @@ export class VectorizationService {
     return result.ids[0].map((id, index) => ({
       chunk_id: id,
       content: result.documents[0][index] || '',
-      score: result.distances[0][index] !== undefined
-        ? 1 - result.distances[0][index]  // Convert distance to similarity
-        : 0,
+      score: (() => {
+        const distance = result.distances?.[0]?.[index];
+        return distance !== undefined ? 1 - distance : 0;
+      })(),  // Convert distance to similarity
       metadata: {
         document_id: result.metadatas[0][index]?.document_id || '',
         chunk_index: parseInt(result.metadatas[0][index]?.chunk_index || '0', 10),
