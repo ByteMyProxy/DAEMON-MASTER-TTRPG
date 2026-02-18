@@ -33,6 +33,9 @@ export class DatabaseService {
     if (currentVersion < 1) {
       this.migrateToV1();
     }
+    if (currentVersion < 2) {
+      this.migrateToV2();
+    }
   }
 
   private migrateToV1(): void {
@@ -163,6 +166,45 @@ export class DatabaseService {
 
       INSERT INTO schema_version (version) VALUES (1);
     `);
+  }
+
+  private migrateToV2(): void {
+    // PRAGMA foreign_keys cannot be changed inside a transaction (SQLite limitation).
+    // Disable before the transaction so we can DROP text_chunks (referenced by entities).
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    const migrate = this.db.transaction(() => {
+      // ALTER TABLE cannot add CHECK constraints in SQLite, so we use the
+      // recommended rename-recreate-drop pattern to get DB-level length enforcement.
+      this.db.exec(`
+        CREATE TABLE text_chunks_new (
+          id TEXT PRIMARY KEY,
+          document_id TEXT NOT NULL,
+          chunk_index INTEGER NOT NULL,
+          content TEXT NOT NULL,
+          page_start INTEGER NOT NULL,
+          page_end INTEGER NOT NULL,
+          token_count INTEGER NOT NULL DEFAULT 0,
+          section_title TEXT CHECK(length(section_title) <= 500),
+          section_path TEXT CHECK(length(section_path) <= 1000),
+          FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+        )
+      `);
+      this.db.exec(`
+        INSERT INTO text_chunks_new
+          SELECT id, document_id, chunk_index, content, page_start, page_end, token_count, NULL, NULL
+          FROM text_chunks
+      `);
+      this.db.exec('DROP TABLE text_chunks');
+      this.db.exec('ALTER TABLE text_chunks_new RENAME TO text_chunks');
+      this.db.exec('CREATE INDEX idx_text_chunks_document ON text_chunks(document_id)');
+      this.db.exec('CREATE UNIQUE INDEX idx_text_chunks_unique ON text_chunks(document_id, chunk_index)');
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(2);
+    });
+    try {
+      migrate();
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON');
+    }
   }
 
   getDatabase(): Database.Database {
