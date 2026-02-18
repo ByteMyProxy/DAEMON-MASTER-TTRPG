@@ -23,6 +23,7 @@ beforeEach(() => {
   mockChromadb = {
     isHealthy: vi.fn().mockResolvedValue(true),
     addDocuments: vi.fn().mockResolvedValue(undefined),
+    generateEmbeddings: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
     query: vi.fn().mockResolvedValue({
       ids: [['chunk-1', 'chunk-2']],
       documents: [['text 1', 'text 2']],
@@ -84,6 +85,43 @@ describe('VectorizationService - vectorize', () => {
     await expect(
       vectorService.vectorizeDocument({ scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', [], 'test.pdf')
     ).rejects.toThrow('not available');
+  });
+
+  it('builds enriched text and passes pre-computed embeddings to addDocuments', async () => {
+    const mockChunks = [
+      {
+        id: 'chunk-1',
+        document_id: 'doc-1',
+        chunk_index: 0,
+        content: 'Initiative rules content',
+        page_start: 1,
+        page_end: 1,
+        token_count: 6,
+        section_title: 'Initiative',
+        section_path: 'Combat Rules > Initiative',
+      },
+    ];
+
+    await vectorService.vectorizeDocument(
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' },
+      'doc-1',
+      mockChunks,
+      'combat.pdf'
+    );
+
+    // generateEmbeddings was called with enriched text (not raw content)
+    expect(mockChromadb.generateEmbeddings).toHaveBeenCalledWith([
+      'Source: combat.pdf | Section: Combat Rules > Initiative\n\nInitiative rules content',
+    ]);
+
+    // addDocuments was called with 5 args including embeddings
+    expect(mockChromadb.addDocuments).toHaveBeenCalledWith(
+      expect.any(String),
+      ['Initiative rules content'],
+      expect.any(Array),
+      ['chunk-1'],
+      [[0.1, 0.2, 0.3]]
+    );
   });
 });
 

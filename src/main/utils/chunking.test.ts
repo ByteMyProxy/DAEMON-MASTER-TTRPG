@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { DocumentChunker } from './chunking.js';
 
 describe('DocumentChunker', () => {
-  it('chunks text with default config (2048 chars, 256 overlap)', () => {
+  it('chunks text with default config (1024 chars, 150 overlap)', () => {
     const chunker = new DocumentChunker();
     const sections = [
       { index: 1, text: 'A'.repeat(1000) },
@@ -12,7 +12,7 @@ describe('DocumentChunker', () => {
     const chunks = chunker.chunkSections(sections);
 
     expect(chunks.length).toBeGreaterThan(0);
-    expect(chunks[0].content.length).toBeLessThanOrEqual(2048);
+    expect(chunks[0].content.length).toBeLessThanOrEqual(1024);
     expect(chunks[0].section_start).toBe(1);
   });
 
