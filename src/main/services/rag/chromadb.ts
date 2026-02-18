@@ -1,4 +1,4 @@
-import { ChromaClient, Collection } from 'chromadb';
+import { ChromaClient, Collection, TransformersEmbeddingFunction } from 'chromadb';
 import { ValidationError } from '../../../shared/errors.js';
 
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
@@ -13,6 +13,7 @@ export interface ChromaQueryResult {
 export class ChromaDBService {
   private client: ChromaClient;
   private collections: Map<string, Collection> = new Map();
+  private embeddingFunction: TransformersEmbeddingFunction;
 
   constructor(serverUrl: string = 'http://localhost:8000') {
     try {
@@ -20,6 +21,12 @@ export class ChromaDBService {
     } catch {
       throw new ValidationError('ChromaDB server URL must be a valid URL');
     }
+
+    // Revision pinned for supply-chain integrity (hash verified via HuggingFace API)
+    this.embeddingFunction = new TransformersEmbeddingFunction({
+      model: 'mixedbread-ai/mxbai-embed-large-v1',
+      revision: 'b33106f585b9ce46904ad7443a3b52b7a63e231c',
+    });
 
     this.client = new ChromaClient({
       path: serverUrl,
@@ -51,7 +58,8 @@ export class ChromaDBService {
 
     const collection = await this.client.getOrCreateCollection({
       name,
-      metadata: { 'hnsw:space': 'cosine' }
+      metadata: { 'hnsw:space': 'cosine' },
+      embeddingFunction: this.embeddingFunction,
     });
 
     this.collections.set(name, collection);
@@ -62,14 +70,21 @@ export class ChromaDBService {
     collectionName: string,
     documents: string[],
     metadatas: Record<string, string>[],
-    ids: string[]
+    ids: string[],
+    embeddings?: number[][]
   ): Promise<void> {
     const collection = await this.getOrCreateCollection(collectionName);
-    await collection.add({
-      documents,
-      metadatas,
-      ids
-    });
+    if (embeddings) {
+      // Pre-computed embeddings: pass both documents (stored clean) and embeddings (indexed)
+      await collection.add({ ids, embeddings, documents, metadatas });
+    } else {
+      // Let collection's embeddingFunction generate embeddings from documents
+      await collection.add({ ids, documents, metadatas });
+    }
+  }
+
+  async generateEmbeddings(texts: string[]): Promise<number[][]> {
+    return this.embeddingFunction.generate(texts);
   }
 
   async query(

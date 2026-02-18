@@ -6,13 +6,15 @@
  */
 
 export interface ChunkingConfig {
-  chunkSize: number;      // Target characters per chunk (default: 2048)
-  chunkOverlap: number;   // Overlap between chunks (default: 256)
+  chunkSize: number;      // Target characters per chunk (default: 1024)
+  chunkOverlap: number;   // Overlap between chunks (default: 150)
 }
 
 export interface Section {
-  index: number;  // Section number (1-based for pages, section headers)
-  text: string;   // Section text content
+  index: number;   // Section number (1-based for pages, section headers)
+  text: string;    // Section text content
+  title?: string;  // H1/H2 header text; undefined for PDF pages
+  path?: string;   // Full breadcrumb ("H1 > H2"); undefined for PDFs
 }
 
 export interface RawChunk {
@@ -27,8 +29,8 @@ export class DocumentChunker {
 
   constructor(config: Partial<ChunkingConfig> = {}) {
     this.config = {
-      chunkSize: config.chunkSize ?? 2048,
-      chunkOverlap: config.chunkOverlap ?? 256
+      chunkSize: config.chunkSize ?? 1024,
+      chunkOverlap: config.chunkOverlap ?? 150
     };
   }
 
