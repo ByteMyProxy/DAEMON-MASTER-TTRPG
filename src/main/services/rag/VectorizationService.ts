@@ -76,7 +76,18 @@ export class VectorizationService {
         }));
         const ids = batch.map(c => c.id);
 
-        await this.chromadb.addDocuments(collectionName, documents, metadatas, ids);
+        // Build enriched text for embedding generation (not stored in ChromaDB).
+        // Explicit caps here make vectorizeDocument() self-defending regardless of caller.
+        const safeFilename = filename.slice(0, 255);
+        const enrichedTexts = batch.map(c => {
+          const sectionInfo = (c.section_path || c.section_title || '').slice(0, 1000);
+          const prefix = sectionInfo ? `Source: ${safeFilename} | Section: ${sectionInfo}\n\n` : '';
+          return `${prefix}${c.content}`;
+        });
+
+        // Pre-compute embeddings from enriched text; store original documents clean
+        const embeddings = await this.chromadb.generateEmbeddings(enrichedTexts);
+        await this.chromadb.addDocuments(collectionName, documents, metadatas, ids, embeddings);
       }
 
       // Update status to ready

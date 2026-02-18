@@ -42,7 +42,21 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(1);
+    expect(version.version).toBe(2);
+    db.close();
+  });
+
+  it('adds section_title and section_path columns in v2 migration', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const columns = db.getDatabase().prepare(
+      'PRAGMA table_info(text_chunks)'
+    ).all() as Array<{ name: string }>;
+
+    const columnNames = columns.map(c => c.name);
+    expect(columnNames).toContain('section_title');
+    expect(columnNames).toContain('section_path');
+
     db.close();
   });
 
@@ -450,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(1);
+    expect(version.version).toBe(2);
     db2.close();
   });
 });

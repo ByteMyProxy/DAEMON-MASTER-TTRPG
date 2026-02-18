@@ -16,8 +16,8 @@ export interface MarkdownExtractorConfig {
 const DEFAULT_CONFIG: MarkdownExtractorConfig = {
   maxFileSizeMB: 50,
   maxExtractedTextMB: 10,
-  chunkSize: 2048,
-  chunkOverlap: 256
+  chunkSize: 1024,
+  chunkOverlap: 150
 };
 
 export class MarkdownExtractor {
@@ -50,20 +50,40 @@ export class MarkdownExtractor {
     const lines = markdownText.split('\n');
     const sections: Section[] = [];
     let currentLines: string[] = [];
+    let currentH1 = '';
+    let currentH2 = '';
+    let currentTitle = '';
+    let currentPath = '';
 
     for (const line of lines) {
-      // Detect H1 or H2 headers (# or ##, not ### or deeper)
-      const isHeader = /^#{1,2}\s+.+$/.test(line);
+      const h1Match = line.match(/^#\s+(.+)$/);
+      const h2Match = line.match(/^##\s+(.+)$/);
+      const isHeader = h1Match || h2Match;
 
       if (isHeader && currentLines.length > 0) {
-        // Save previous section
+        // Save previous section with its title/path
         sections.push({
           index: sections.length + 1,
-          text: currentLines.join('\n')
+          text: currentLines.join('\n'),
+          title: currentTitle || undefined,
+          path: currentPath || undefined,
         });
         currentLines = [line];
       } else {
         currentLines.push(line);
+      }
+
+      // Update tracking state AFTER saving previous section
+      // Caps: section_title <= 500 chars, section_path <= 1000 chars (bound user-controlled input)
+      if (h1Match) {
+        currentH1 = h1Match[1].trim().slice(0, 500);
+        currentH2 = '';
+        currentTitle = currentH1;
+        currentPath = currentH1;
+      } else if (h2Match) {
+        currentH2 = h2Match[1].trim().slice(0, 500);
+        currentTitle = currentH2;
+        currentPath = (currentH1 ? `${currentH1} > ${currentH2}` : currentH2).slice(0, 1000);
       }
     }
 
@@ -71,7 +91,9 @@ export class MarkdownExtractor {
     if (currentLines.length > 0) {
       sections.push({
         index: sections.length + 1,
-        text: currentLines.join('\n')
+        text: currentLines.join('\n'),
+        title: currentTitle || undefined,
+        path: currentPath || undefined,
       });
     }
 
@@ -238,6 +260,8 @@ export class MarkdownExtractor {
         page_start: chunk.section_start,
         page_end: chunk.section_end,
         token_count: chunk.token_count,
+        section_title: sections[chunk.section_start - 1]?.title,
+        section_path: sections[chunk.section_start - 1]?.path,
       }));
 
       // 14. Store chunks in database (batch transaction)
@@ -278,15 +302,16 @@ export class MarkdownExtractor {
    */
   private storeChunks(chunks: TextChunk[]): void {
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, section_title, section_path)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertMany = this.db.getDatabase().transaction((chunkList: TextChunk[]) => {
       for (const chunk of chunkList) {
         stmt.run(
           chunk.id, chunk.document_id, chunk.chunk_index,
-          chunk.content, chunk.page_start, chunk.page_end, chunk.token_count
+          chunk.content, chunk.page_start, chunk.page_end, chunk.token_count,
+          chunk.section_title ?? null, chunk.section_path ?? null
         );
       }
     });

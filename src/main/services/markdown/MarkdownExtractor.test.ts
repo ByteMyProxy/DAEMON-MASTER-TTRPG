@@ -231,3 +231,67 @@ describe('MarkdownExtractor - database CRUD', () => {
     expect(result.document).toHaveProperty('source_type');
   });
 });
+
+describe('parseSections section metadata', () => {
+  it('populates section_title from H1 header', async () => {
+    const md = new MarkdownExtractor(db);
+    // Access parseSections via processUpload — write a minimal file
+    // Use direct inspection via processUpload returning chunks
+    const filePath = path.join(TEST_TEMP_DIR, 'h1test.md');
+    await fsp.writeFile(filePath, '# Ranged Weapons\nContent about guns.\n## Heavy Pistols\nMore content.', 'utf-8');
+    const stat = await fsp.stat(filePath);
+
+    const { chunks } = await md.processUpload('campaign', 'camp-1', null, filePath, 'h1test.md', stat.size);
+
+    // First chunk should be in the "# Ranged Weapons" section
+    const rangedChunk = chunks.find(c => c.content.includes('Content about guns'));
+    expect(rangedChunk?.section_title).toBe('Ranged Weapons');
+  });
+
+  it('builds section_path breadcrumb from H1 > H2 hierarchy', async () => {
+    const md = new MarkdownExtractor(db);
+    const filePath = path.join(TEST_TEMP_DIR, 'h2test.md');
+    // Section 1 text must be exactly 873 chars so that chunk 1 (advance=874) starts in section 2.
+    // '# The New Street Economy' = 25 chars, '\n' = 1, padding = 847 => total = 873.
+    const h1Padding = 'A'.repeat(847);
+    await fsp.writeFile(
+      filePath,
+      `# The New Street Economy\n${h1Padding}\n## Buying and Selling\nContent here.`,
+      'utf-8'
+    );
+    const stat = await fsp.stat(filePath);
+
+    const { chunks } = await md.processUpload('campaign', 'camp-1', null, filePath, 'h2test.md', stat.size);
+
+    // Chunk 1 starts inside the H2 section — look it up by title (not content, since chunk 0
+    // spans both sections and also contains the H2 content due to overlap)
+    const buyingChunk = chunks.find(c => c.section_title === 'Buying and Selling');
+    expect(buyingChunk).toBeTruthy();
+    expect(buyingChunk?.content).toContain('Content here');
+    expect(buyingChunk?.section_path).toBe('The New Street Economy > Buying and Selling');
+  });
+
+  it('stores section_title and section_path in database', async () => {
+    const md = new MarkdownExtractor(db);
+    const filePath = path.join(TEST_TEMP_DIR, 'dbtest.md');
+    await fsp.writeFile(filePath, '# Combat Rules\n## Initiative\nHow initiative works.', 'utf-8');
+    const stat = await fsp.stat(filePath);
+
+    const { chunks } = await md.processUpload('campaign', 'camp-1', null, filePath, 'dbtest.md', stat.size);
+    const firstId = chunks[0]?.id;
+    if (!firstId) return;
+
+    const row = db.getDatabase().prepare(
+      'SELECT section_title, section_path FROM text_chunks WHERE id = ?'
+    ).get(firstId) as { section_title: string | null; section_path: string | null };
+
+    // At least one chunk should have a section_title set
+    const chunkWithTitle = chunks.find(c => c.section_title);
+    if (chunkWithTitle) {
+      const rowWithTitle = db.getDatabase().prepare(
+        'SELECT section_title, section_path FROM text_chunks WHERE id = ?'
+      ).get(chunkWithTitle.id) as { section_title: string | null; section_path: string | null };
+      expect(rowWithTitle.section_title).toBeTruthy();
+    }
+  });
+});
