@@ -185,10 +185,10 @@ describe('RAGSearchService - search', () => {
     expect((mockVectorService.search as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe(20);
   });
 
-  it('defaults max_results to 5', async () => {
+  it('defaults max_results to 8', async () => {
     await service.search({ query: 'test', campaign_id: CAMPAIGN_ID });
 
-    expect((mockVectorService.search as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe(5);
+    expect((mockVectorService.search as ReturnType<typeof vi.fn>).mock.calls[0][2]).toBe(8);
   });
 
   it('passes document_filter to vectorService', async () => {

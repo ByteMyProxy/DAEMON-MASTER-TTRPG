@@ -7,7 +7,7 @@ export interface ChromaQueryResult {
   ids: string[][];
   documents: (string | null)[][];
   metadatas: (Record<string, string> | null)[][];
-  distances: number[][];
+  distances: number[][] | null;
 }
 
 export class ChromaDBService {
@@ -22,7 +22,14 @@ export class ChromaDBService {
     }
 
     this.client = new ChromaClient({
-      path: serverUrl
+      path: serverUrl,
+      ...(process.env.CHROMADB_TOKEN && {
+        auth: {
+          provider: 'token' as const,
+          credentials: process.env.CHROMADB_TOKEN,
+          tokenHeaderType: 'AUTHORIZATION' as const,
+        }
+      })
     });
   }
 
@@ -104,8 +111,9 @@ export class ChromaDBService {
   }
 
   async reset(): Promise<void> {
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error('reset() is not allowed in production');
+    const allowedEnvs = ['test', 'development'];
+    if (!allowedEnvs.includes(process.env.NODE_ENV || '')) {
+      throw new Error('reset() is only allowed in test/development environments');
     }
     await this.client.reset();
     this.collections.clear();

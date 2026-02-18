@@ -21,6 +21,7 @@ pnpm-lock.yaml
 dist/
 build/
 *.pyc
+*.tgz
 .next/
 out/
 

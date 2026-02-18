@@ -85,7 +85,7 @@ export class RAGSearchService {
       throw new ValidationError('Invalid document_filter format');
     }
 
-    const maxResults = Math.min(Math.max(1, query.max_results ?? 5), 20);
+    const maxResults = Math.min(Math.max(1, query.max_results ?? 8), 20);
 
     // Discover active global collections from DB — capped to prevent fan-out amplification.
     // Each source triggers a separate ChromaDB query; unbounded growth is a DoS risk.
