@@ -37,6 +37,8 @@ export interface TextChunk {
   page_start: number;
   page_end: number;
   token_count: number;
+  section_title?: string;   // H1/H2 header; "Page N" for PDFs
+  section_path?: string;    // "H1 > H2" full breadcrumb; undefined for PDFs
 }
 
 export interface ChunkMetadata {

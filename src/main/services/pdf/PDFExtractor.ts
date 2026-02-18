@@ -19,8 +19,8 @@ export interface PDFExtractorConfig {
   maxFileSizeMB: number;
   maxPageCount: number;
   maxExtractedTextMB: number;
-  chunkSize: number;       // chars (~512 tokens = ~2048 chars)
-  chunkOverlap: number;    // chars (~64 tokens = ~256 chars)
+  chunkSize: number;       // chars (~256 tokens = ~1024 chars)
+  chunkOverlap: number;    // chars (~38 tokens = ~150 chars)
 }
 
 const DEFAULT_CONFIG: PDFExtractorConfig = {
@@ -28,8 +28,8 @@ const DEFAULT_CONFIG: PDFExtractorConfig = {
   maxFileSizeMB: 50,
   maxPageCount: 1000,
   maxExtractedTextMB: 10,
-  chunkSize: 2048,
-  chunkOverlap: 256,
+  chunkSize: 1024,
+  chunkOverlap: 150,
 };
 
 export class PDFExtractor {
@@ -145,6 +145,8 @@ export class PDFExtractor {
       page_start: chunk.section_start,
       page_end: chunk.section_end,
       token_count: chunk.token_count,
+      section_title: `Page ${chunk.section_start}`,
+      section_path: undefined,
     }));
   }
 
@@ -220,15 +222,16 @@ export class PDFExtractor {
   // Store chunks in database (batch insert)
   storeChunks(documentId: string, chunks: TextChunk[]): void {
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, section_title, section_path)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertMany = this.db.getDatabase().transaction((chunkList: TextChunk[]) => {
       for (const chunk of chunkList) {
         stmt.run(
           chunk.id, chunk.document_id, chunk.chunk_index,
-          chunk.content, chunk.page_start, chunk.page_end, chunk.token_count
+          chunk.content, chunk.page_start, chunk.page_end, chunk.token_count,
+          chunk.section_title ?? null, chunk.section_path ?? null
         );
       }
     });
