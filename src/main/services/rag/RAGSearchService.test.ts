@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { RAGSearchService, escapeLikePattern, escapeXml } from './RAGSearchService.js';
+import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMerge, RRF_K } from './RAGSearchService.js';
 import { VectorizationService } from './VectorizationService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import fs from 'fs';
@@ -295,7 +295,7 @@ describe('RAGSearchService - getGMContext', () => {
 
     expect(context).toContain('<world_context query="netrunning">');
     expect(context).toContain('<relevant_rules>');
-    expect(context).toContain('<chunk source="rulebook.pdf" pages="12-13" relevance="0.85">');
+    expect(context).toContain('<chunk source="rulebook.pdf" pages="12-13" relevance="0.03">');
     expect(context).toContain('Netrunning rules text');
     expect(context).toContain('</relevant_rules>');
     expect(context).toContain('</world_context>');
@@ -370,5 +370,99 @@ describe('RAGSearchService - getGMContext', () => {
 
     expect(context).toContain('pages="5"');
     expect(context).not.toContain('pages="5-5"');
+  });
+});
+
+describe('sanitizeFtsQuery', () => {
+  it('returns empty string for blank input', () => {
+    expect(sanitizeFtsQuery('')).toBe('');
+    expect(sanitizeFtsQuery('   ')).toBe('');
+  });
+
+  it('returns empty string when all tokens are single characters', () => {
+    expect(sanitizeFtsQuery('a b c')).toBe('');
+  });
+
+  it('phrase-quotes each multi-char token', () => {
+    expect(sanitizeFtsQuery('netrunning hacking')).toBe('"netrunning" "hacking"');
+  });
+
+  it('strips FTS5 special characters before tokenizing', () => {
+    // Operators AND, OR, NOT become separate quoted tokens (no operator semantics)
+    expect(sanitizeFtsQuery('netrunner AND hacker')).toBe('"netrunner" "AND" "hacker"');
+  });
+
+  it('strips quote, star, colon, parens, braces, brackets, caret, bang, plus, minus, dot', () => {
+    const result = sanitizeFtsQuery('sell*item:now (ok) {x} [y] ^z !a +b -c.d');
+    // All special chars become spaces; tokens < 2 chars are dropped
+    expect(result).not.toContain('*');
+    expect(result).not.toContain(':');
+    expect(result).not.toContain('(');
+    expect(result).not.toContain('^');
+    expect(result).not.toContain('!');
+    expect(result).not.toContain('+');
+    expect(result).not.toContain('-');
+    expect(result).not.toContain('.');
+  });
+
+  it('caps token count at 20', () => {
+    const manyWords = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
+    const result = sanitizeFtsQuery(manyWords);
+    const tokenCount = result.split(' ').length;
+    expect(tokenCount).toBe(20);
+  });
+});
+
+describe('rrfMerge / BM25 integration', () => {
+  it('RRF_K is 60', () => {
+    expect(RRF_K).toBe(60);
+  });
+
+  it('returns empty array when both inputs are empty', () => {
+    expect(rrfMerge([], [], 8)).toEqual([]);
+  });
+
+  it('returns vector-only results when bm25 is empty', () => {
+    const vector: ChunkResult[] = [
+      { chunk_id: 'c1', content: 'text', score: 0.9, metadata: { document_id: 'd1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'f.pdf' } },
+    ];
+    const result = rrfMerge(vector, [], 8);
+    expect(result).toHaveLength(1);
+    expect(result[0].chunk_id).toBe('c1');
+    expect(result[0].score).toBeCloseTo(1 / (60 + 1), 6);
+  });
+
+  it('boosts chunk that appears in both vector and BM25 results', () => {
+    const vector: ChunkResult[] = [
+      { chunk_id: 'c1', content: 'shared', score: 0.9, metadata: { document_id: 'd1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'f.pdf' } },
+      { chunk_id: 'c2', content: 'vector only', score: 0.5, metadata: { document_id: 'd1', chunk_index: 1, page_start: 2, page_end: 2, filename: 'f.pdf' } },
+    ];
+    const bm25 = [
+      { chunk_id: 'c1', content: 'shared', document_id: 'd1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'f.pdf' },
+    ];
+    const result = rrfMerge(vector, bm25, 8);
+
+    const shared = result.find(r => r.chunk_id === 'c1')!;
+    const vectorOnly = result.find(r => r.chunk_id === 'c2')!;
+
+    // Shared chunk gets vector RRF + BM25 RRF contribution
+    expect(shared.score).toBeGreaterThan(vectorOnly.score);
+    expect(shared.score).toBeCloseTo(2 / (60 + 1), 6);
+  });
+
+  it('respects maxResults limit', () => {
+    const vector: ChunkResult[] = Array.from({ length: 10 }, (_, i) => ({
+      chunk_id: `c${i}`, content: 'x', score: 1 - i * 0.05,
+      metadata: { document_id: 'd1', chunk_index: i, page_start: i, page_end: i, filename: 'f.pdf' },
+    }));
+    expect(rrfMerge(vector, [], 5)).toHaveLength(5);
+  });
+
+  it('bm25Search degrades gracefully when FTS5 unavailable', async () => {
+    // Query that would trigger bm25Search -- if FTS5 table missing it returns []
+    // The service returns a valid result (not throw) even when BM25 degrades
+    const result = await service.search({ query: 'netrunning', campaign_id: CAMPAIGN_ID });
+    expect(result).toHaveProperty('chunks');
+    expect(result).toHaveProperty('entities');
   });
 });
