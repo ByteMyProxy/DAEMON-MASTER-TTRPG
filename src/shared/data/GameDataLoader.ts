@@ -1,11 +1,11 @@
 import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill, NetrunnerProgram } from '../types/gamedata.js';
 
-import weaponsData from './cyberpunk-red/weapons.json';
-import armorData from './cyberpunk-red/armor.json';
-import cyberwareData from './cyberpunk-red/cyberware.json';
-import criticalInjuriesData from './cyberpunk-red/critical-injuries.json';
-import skillsData from './cyberpunk-red/skills.json';
-import netrunnerData from './cyberpunk-red/netrunner.json';
+import weaponsData from './cyberpunk-red/weapons.json' with { type: 'json' };
+import armorData from './cyberpunk-red/armor.json' with { type: 'json' };
+import cyberwareData from './cyberpunk-red/cyberware.json' with { type: 'json' };
+import criticalInjuriesData from './cyberpunk-red/critical-injuries.json' with { type: 'json' };
+import skillsData from './cyberpunk-red/skills.json' with { type: 'json' };
+import netrunnerData from './cyberpunk-red/netrunner.json' with { type: 'json' };
 
 // Runtime validation functions
 function validateWeapon(item: unknown): item is Weapon {
