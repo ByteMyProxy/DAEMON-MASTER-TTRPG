@@ -37,6 +37,81 @@ export function escapeXml(input: string): string {
     .replace(/'/g, '&apos;');
 }
 
+/**
+ * Sanitizes a free-text query for safe use in FTS5 MATCH expressions.
+ * Removes FTS5 special characters, phrase-quotes each token, skips
+ * single-char tokens (FTS5 minimum term length), and caps token count.
+ * Returns empty string if no usable tokens remain -- caller skips FTS5.
+ *
+ * Phrase-quoting each token (e.g. "sell" "item") neutralizes FTS5 operators
+ * like AND, OR, NOT, NEAR -- they are treated as literal phrase searches
+ * when quoted, so no explicit operator stripping is needed.
+ */
+export function sanitizeFtsQuery(query: string): string {
+  const tokens = query
+    .replace(/['"*:(){}[\]^!+\-.]/g, ' ')
+    .split(/\s+/)
+    .filter(t => t.length >= 2)
+    .slice(0, 20);
+  if (tokens.length === 0) return '';
+  return tokens.map(t => `"${t}"`).join(' ');
+}
+
+interface BM25Result {
+  chunk_id: string;
+  content: string;
+  document_id: string;
+  chunk_index: number;
+  page_start: number;
+  page_end: number;
+  filename: string;
+}
+
+export const RRF_K = 60;
+
+export function rrfMerge(
+  vectorResults: ChunkResult[],
+  bm25Results: BM25Result[],
+  maxResults: number
+): ChunkResult[] {
+  const scores = new Map<string, { score: number; chunk: ChunkResult }>();
+
+  vectorResults.forEach((chunk, i) => {
+    scores.set(chunk.chunk_id, {
+      score: 1 / (RRF_K + i + 1),
+      chunk,
+    });
+  });
+
+  bm25Results.forEach((result, i) => {
+    const rrf = 1 / (RRF_K + i + 1);
+    if (scores.has(result.chunk_id)) {
+      scores.get(result.chunk_id)!.score += rrf;
+    } else {
+      scores.set(result.chunk_id, {
+        score: rrf,
+        chunk: {
+          chunk_id: result.chunk_id,
+          content: result.content,
+          score: rrf,
+          metadata: {
+            document_id: result.document_id,
+            chunk_index: result.chunk_index,
+            page_start: result.page_start,
+            page_end: result.page_end,
+            filename: result.filename,
+          },
+        },
+      });
+    }
+  });
+
+  return [...scores.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxResults)
+    .map(({ score, chunk }) => ({ ...chunk, score }));
+}
+
 export class RAGSearchService {
   private vectorService: VectorizationService;
   private db: DatabaseService;
@@ -114,19 +189,26 @@ export class RAGSearchService {
       this.searchEntities(query),
     ]);
 
-    // Merge chunks: deduplicate by chunk_id, sort by score desc, cap at maxResults
+    // Flatten and deduplicate vector results
     const seenIds = new Set<string>();
-    const allChunks: ChunkResult[] = [];
+    const vectorChunks: ChunkResult[] = [];
     for (const arr of chunkArrays) {
       for (const chunk of arr) {
         if (!seenIds.has(chunk.chunk_id)) {
           seenIds.add(chunk.chunk_id);
-          allChunks.push(chunk);
+          vectorChunks.push(chunk);
         }
       }
     }
-    allChunks.sort((a, b) => b.score - a.score);
-    const chunks = allChunks.slice(0, maxResults);
+
+    // Sort by cosine similarity score so RRF ranks reflect actual relevance
+    vectorChunks.sort((a, b) => b.score - a.score);
+
+    // BM25 keyword search via FTS5 (degrades gracefully if FTS5 unavailable)
+    const bm25Results = this.bm25Search(query, maxResults);
+
+    // Reciprocal Rank Fusion merge
+    const chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
 
     // Score and format entity results
     const entities = this.scoreEntities(entityRows, query.query);
@@ -233,11 +315,61 @@ export class RAGSearchService {
     });
   }
 
+  private bm25Search(
+    query: SearchQuery,
+    maxResults: number
+  ): BM25Result[] {
+    const ftsQuery = sanitizeFtsQuery(query.query);
+    if (!ftsQuery) return [];
+
+    const params: unknown[] = [ftsQuery];
+    // SECURITY: scopeFilter MUST only contain hardcoded SQL fragments.
+    // All user-derived values MUST be in the params array as ? placeholders.
+    let scopeFilter: string;
+
+    if (query.campaign_id) {
+      // Campaign scope: global docs + this campaign's docs
+      scopeFilter = `AND (d.scope = 'global' OR d.campaign_id = ?)`;
+      params.push(query.campaign_id);
+    } else {
+      // Global-only
+      scopeFilter = `AND d.scope = 'global'`;
+    }
+
+    if (query.document_filter) {
+      scopeFilter += ` AND tc.document_id = ?`;
+      params.push(query.document_filter);
+    }
+
+    params.push(maxResults);
+
+    try {
+      return this.db.getDatabase().prepare(`
+        SELECT cf.chunk_id, cf.content, cf.document_id,
+               tc.chunk_index, tc.page_start, tc.page_end, d.filename
+        FROM chunks_fts cf
+        JOIN text_chunks tc ON cf.chunk_id = tc.id
+        JOIN documents d ON tc.document_id = d.id
+        WHERE chunks_fts MATCH ?
+          AND d.status = 'ready'
+          ${scopeFilter}
+        ORDER BY cf.rank
+        LIMIT ?
+      `).all(...params) as BM25Result[];
+    } catch (err) {
+      // FTS5 MATCH can throw on malformed queries -- degrade gracefully, but log for monitoring
+      console.warn('[RAGSearchService] bm25Search: FTS5 MATCH error (sanitization may need review):', (err as Error).message);
+      return [];
+    }
+  }
+
   async getGMContext(query: SearchQuery, maxLength: number = 4000): Promise<string> {
     const results = await this.search(query);
     const escapedQuery = escapeXml(query.query);
 
     if (results.total_results === 0) {
+      // escapeXml() sanitizes &, <, >, ", ' -- output is LLM XML context, not browser HTML
+      // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
       return `<world_context query="${escapedQuery}"></world_context>`;
     }
 
@@ -281,8 +413,8 @@ export class RAGSearchService {
     // Sort by relevance (highest first) for prioritized inclusion
     items.sort((a, b) => b.relevance - a.relevance);
 
-    // Build output with truncation budget
-    const header = `<world_context query="${escapedQuery}">`;
+    // Build output with truncation budget -- escapedQuery is XML-safe (escapeXml called above)
+    const header = `<world_context query="${escapedQuery}">`; // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format
     const footer = '\n</world_context>';
     const rulesHeader = '\n  <relevant_rules>';
     const rulesFooter = '\n  </relevant_rules>';
