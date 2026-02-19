@@ -158,6 +158,10 @@ const consequenceService = new ConsequenceService(db, campaignManager);
 const chromadb = new ChromaDBService(
   process.env.CHROMADB_URL || 'http://localhost:8000'
 );
+// Background: heartbeat ChromaDB + start Ollama model pull (non-blocking)
+chromadb.initialize().catch(err =>
+  console.warn('[Server] ChromaDB initialization warning:', err instanceof Error ? err.message : String(err))
+);
 
 const pdfExtractor = new PDFExtractor(db, {
   pdfDir: process.env.PDF_DIR || './pdfs',
