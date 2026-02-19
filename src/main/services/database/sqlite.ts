@@ -36,6 +36,9 @@ export class DatabaseService {
     if (currentVersion < 2) {
       this.migrateToV2();
     }
+    if (currentVersion < 3) {
+      this.migrateToV3();
+    }
   }
 
   private migrateToV1(): void {
@@ -205,6 +208,42 @@ export class DatabaseService {
     } finally {
       this.db.exec('PRAGMA foreign_keys = ON');
     }
+  }
+
+  private migrateToV3(): void {
+    // No FK constraints affected; no rename-recreate needed.
+    // Regular FTS5 table (not external content) for simplicity.
+    // INSERT/DELETE triggers keep it in sync with text_chunks automatically,
+    // including cascade deletes (SQLite fires triggers for cascaded rows).
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+          content,
+          chunk_id UNINDEXED,
+          document_id UNINDEXED,
+          tokenize='porter unicode61'
+        )
+      `);
+      this.db.exec(`
+        CREATE TRIGGER IF NOT EXISTS text_chunks_ai
+        AFTER INSERT ON text_chunks BEGIN
+          INSERT INTO chunks_fts(content, chunk_id, document_id)
+          VALUES (new.content, new.id, new.document_id);
+        END
+      `);
+      this.db.exec(`
+        CREATE TRIGGER IF NOT EXISTS text_chunks_ad
+        AFTER DELETE ON text_chunks BEGIN
+          DELETE FROM chunks_fts WHERE chunk_id = old.id;
+        END
+      `);
+      // Backfill existing chunks (upgrade path for existing databases)
+      this.db.exec(`
+        INSERT INTO chunks_fts(content, chunk_id, document_id)
+        SELECT content, id, document_id FROM text_chunks
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(3);
+    })();
   }
 
   getDatabase(): Database.Database {

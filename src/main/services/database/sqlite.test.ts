@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(2);
+    expect(version.version).toBe(3);
     db.close();
   });
 
@@ -464,7 +464,69 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(2);
+    expect(version.version).toBe(3);
     db2.close();
+  });
+
+  it('creates chunks_fts FTS5 virtual table in v3 migration', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const row = db.getDatabase().prepare(
+      `SELECT name FROM sqlite_master WHERE type='table' AND name='chunks_fts'`
+    ).get() as { name: string } | undefined;
+
+    expect(row?.name).toBe('chunks_fts');
+    db.close();
+  });
+
+  it('INSERT trigger populates chunks_fts when text_chunks row is added', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name)
+       VALUES ('doc-fts-1', 'test.pdf', 'h1', ?, 'ready', 'pdf', 'global', 'test-source')`
+    ).run(now);
+
+    db.getDatabase().prepare(
+      `INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count)
+       VALUES ('tc-fts-1', 'doc-fts-1', 0, 'netrunner hacking', 1, 1, 10)`
+    ).run();
+
+    const ftsRow = db.getDatabase().prepare(
+      `SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH '"netrunner"'`
+    ).get() as { chunk_id: string } | undefined;
+
+    expect(ftsRow?.chunk_id).toBe('tc-fts-1');
+    db.close();
+  });
+
+  it('DELETE trigger removes chunks_fts row when text_chunks row is deleted', () => {
+    const db = new DatabaseService(TEST_DB);
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name)
+       VALUES ('doc-fts-2', 'test.pdf', 'h2', ?, 'ready', 'pdf', 'global', 'test-source')`
+    ).run(now);
+
+    db.getDatabase().prepare(
+      `INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count)
+       VALUES ('tc-fts-2', 'doc-fts-2', 0, 'cyberpunk rules', 1, 1, 10)`
+    ).run();
+
+    // Verify it was added
+    const before = db.getDatabase().prepare(
+      `SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH '"cyberpunk"'`
+    ).get();
+    expect(before).toBeTruthy();
+
+    db.getDatabase().prepare(`DELETE FROM text_chunks WHERE id = 'tc-fts-2'`).run();
+
+    const after = db.getDatabase().prepare(
+      `SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH '"cyberpunk"'`
+    ).get();
+    expect(after).toBeUndefined();
+    db.close();
   });
 });
