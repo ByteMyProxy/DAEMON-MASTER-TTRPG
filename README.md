@@ -74,7 +74,10 @@ DAEMON//MASTER includes a repeatable pipeline for extracting game data (weapons,
 ### Prerequisites
 
 - Docker and Docker Compose
-- Node.js 18+ (for local development)
+- Node.js 22+ (for local development)
+- [Ollama](https://ollama.com/download) (for local development)
+  - Run once after install: `ollama pull mxbai-embed-large`
+  - In Docker: pulled automatically on first startup
 - Claude API key or OpenRouter API key
 
 ### Development

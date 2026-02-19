@@ -1,4 +1,4 @@
-import { ChromaClient, Collection, TransformersEmbeddingFunction } from 'chromadb';
+import { ChromaClient, Collection, OllamaEmbeddingFunction } from 'chromadb';
 import { ValidationError } from '../../../shared/errors.js';
 
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
@@ -13,7 +13,10 @@ export interface ChromaQueryResult {
 export class ChromaDBService {
   private client: ChromaClient;
   private collections: Map<string, Collection> = new Map();
-  private embeddingFunction: TransformersEmbeddingFunction;
+  private embeddingFunction: OllamaEmbeddingFunction;
+  private ollamaUrl: string;
+  private pullTimeoutMs: number;
+  private modelPullPromise: Promise<void> | null = null;
 
   constructor(serverUrl: string = 'http://localhost:8000') {
     try {
@@ -22,10 +25,20 @@ export class ChromaDBService {
       throw new ValidationError('ChromaDB server URL must be a valid URL');
     }
 
-    // Revision pinned for supply-chain integrity (hash verified via HuggingFace API)
-    this.embeddingFunction = new TransformersEmbeddingFunction({
-      model: 'mixedbread-ai/mxbai-embed-large-v1',
-      revision: 'b33106f585b9ce46904ad7443a3b52b7a63e231c',
+    this.ollamaUrl = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+    try {
+      const parsed = new URL(this.ollamaUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('unsupported protocol');
+    } catch {
+      throw new ValidationError('OLLAMA_BASE_URL must be a valid HTTP(S) URL');
+    }
+
+    const rawTimeout = parseInt(process.env.OLLAMA_PULL_TIMEOUT_MS || '', 10);
+    this.pullTimeoutMs = (rawTimeout && rawTimeout >= 30_000) ? rawTimeout : 900_000;
+
+    this.embeddingFunction = new OllamaEmbeddingFunction({
+      url: this.ollamaUrl,
+      model: 'mxbai-embed-large',
     });
 
     this.client = new ChromaClient({
@@ -42,6 +55,11 @@ export class ChromaDBService {
 
   async initialize(): Promise<void> {
     await this.client.heartbeat();
+    // Fire model pull in background — does not block server startup or health check
+    this.ensureOllamaModel().catch(err =>
+      console.warn('[ChromaDB] Background Ollama model pull failed:',
+        err instanceof Error ? err.message : String(err))
+    );
   }
 
   private validateCollectionName(name: string): void {
@@ -83,7 +101,59 @@ export class ChromaDBService {
     }
   }
 
+  private async ensureOllamaModel(): Promise<void> {
+    if (this.modelPullPromise) return this.modelPullPromise;
+    this.modelPullPromise = this._pullIfNeeded().catch(err => {
+      this.modelPullPromise = null; // allow retry on next call
+      throw err;
+    });
+    return this.modelPullPromise;
+  }
+
+  private async _pullIfNeeded(): Promise<void> {
+    // Check if model is already available
+    let modelExists = false;
+    try {
+      const tagsRes = await fetch(`${this.ollamaUrl}/api/tags`);
+      if (tagsRes.ok) {
+        const text = await tagsRes.text();
+        if (text.length > 1_048_576) throw new Error('Ollama /api/tags response too large');
+        const body = JSON.parse(text) as { models?: unknown[] };
+        const models = Array.isArray(body?.models) ? body.models : [];
+        modelExists = (models as { name?: string }[]).some(
+          m => typeof m.name === 'string' && m.name.split(':')[0] === 'mxbai-embed-large'
+        );
+      }
+    } catch {
+      // Ollama may not be reachable yet (cold start) — proceed to pull attempt
+    }
+
+    if (modelExists) {
+      console.log('[ChromaDB] Ollama model mxbai-embed-large already available');
+      return;
+    }
+
+    console.log('[ChromaDB] Pulling Ollama model mxbai-embed-large...');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.pullTimeoutMs);
+    try {
+      const res = await fetch(`${this.ollamaUrl}/api/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'mxbai-embed-large', stream: false }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) throw new Error(`Ollama pull failed with HTTP ${res.status}`);
+      console.log('[ChromaDB] Ollama model mxbai-embed-large ready');
+    } catch (err) {
+      clearTimeout(timeout);
+      throw err;
+    }
+  }
+
   async generateEmbeddings(texts: string[]): Promise<number[][]> {
+    await this.ensureOllamaModel();
     return this.embeddingFunction.generate(texts);
   }
 
