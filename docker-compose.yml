@@ -11,16 +11,17 @@ services:
       - CHROMADB_URL=http://chromadb:8000
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
-      - HF_HOME=/app/.cache/huggingface
+      - OLLAMA_BASE_URL=http://ollama:11434
     volumes:
       - data:/app/data
       - pdfs:/app/pdfs
-      - hf-cache:/app/.cache/huggingface
     tmpfs:
       - /app/temp-uploads:size=100M
     depends_on:
       chromadb:
         condition: service_healthy
+      ollama:
+        condition: service_started  # Not service_healthy: model pull can take minutes; ensureOllamaModel() handles readiness
     networks:
       - internal
     restart: unless-stopped
@@ -42,11 +43,47 @@ services:
     networks:
       - internal
     restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8000/api/v2/heartbeat"]
       interval: 15s
       timeout: 5s
       retries: 5
+
+  ollama:
+    image: ollama/ollama:0.6.2  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
+    # ACCEPTED RISK: Ollama upstream image runs as root (required for GPU access; writes to /root/.ollama).
+    # Non-root variant unavailable. Compensating controls: read_only, no-new-privileges, internal-only
+    # bridge network (no host port binding), pinned image. Revisit when upstream adds non-root support.
+    volumes:
+      - ${OLLAMA_DATA_PATH:-ollama-data}:/root/.ollama
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    networks:
+      - internal
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
 
 networks:
   internal:
@@ -56,4 +93,5 @@ volumes:
   data:
   pdfs:
   chroma-data:
-  hf-cache:
+  ollama-data:
+  # hf-cache removed — embedding model now managed by Ollama service
