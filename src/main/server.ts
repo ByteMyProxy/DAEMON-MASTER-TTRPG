@@ -19,6 +19,8 @@ import { CognitiveRenderingService } from './services/rendering/CognitiveRenderi
 import { ConsequenceService } from './services/consequences/ConsequenceService.js';
 import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
+import { GameDataService } from './services/GameDataService.js';
+import { runBootstrap } from './services/SourcebookBootstrap.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -29,6 +31,8 @@ import consequenceRoutes from './routes/consequences.js';
 import { createNetrunningRouter } from './routes/netrunning.js';
 import missionRoutes from './routes/missions.js';
 import characterRoutes from './routes/characters.js';
+import sourcebookRoutes from './routes/sourcebooks.js';
+import adminRoutes from './routes/admin.js';
 
 dotenv.config();
 
@@ -51,6 +55,7 @@ export interface ServiceRequest extends Request {
     consequenceService: ConsequenceService;
     missionService: MissionService;
     characterManager: CharacterManager;
+    gameDataService: GameDataService;
   };
 }
 
@@ -182,10 +187,12 @@ const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
+const gameDataService = new GameDataService();
+gameDataService.init();
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService };
   next();
 });
 
@@ -213,6 +220,9 @@ app.put('/api/characters/:id', writeRateLimit);
 app.delete('/api/characters/:id', writeRateLimit);
 app.get('/api/characters', readRateLimit);
 app.get('/api/characters/:id', readRateLimit);
+app.get('/api/sourcebooks', readRateLimit);
+app.get('/api/sourcebooks/*', readRateLimit);
+app.post('/api/admin/*', writeRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -224,6 +234,8 @@ app.use('/api/consequences', consequenceRoutes);
 app.use('/api/netrunning', createNetrunningRouter(netrunningService));
 app.use('/api/missions', missionRoutes);
 app.use('/api/characters', characterRoutes);
+app.use('/api/sourcebooks', sourcebookRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -309,6 +321,10 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'Document missing campaign_id for campaign scope',
     'entity_types cannot have more than 4 values',
     'campaign_id must be a string',
+    'source_name required',
+    'file required',
+    'Invalid sourcebook ID format',
+    'category must be one of: weapons, armor, cyberware, gear, fashion',
   ]);
 
   if (SAFE_MESSAGES.has(err.message)) {
@@ -332,8 +348,12 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 if (process.env.NODE_ENV !== 'test') {
   app.listen(PORT, () => {
     console.log(`DAEMON//MASTER server running on http://localhost:${PORT}`);
+    // Bootstrap core rulebook into ChromaDB (idempotent, non-blocking)
+    runBootstrap({ db, markdownExtractor, vectorService, chromadb }).catch(err =>
+      console.error('[Server] Bootstrap error:', err)
+    );
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService };
 export default app;

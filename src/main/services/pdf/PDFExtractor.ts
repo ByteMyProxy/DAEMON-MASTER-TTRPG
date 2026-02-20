@@ -199,6 +199,7 @@ export class PDFExtractor {
       file_size_bytes: fileSizeBytes,
       uploaded_at: now,
       status: 'uploaded',
+      game_data_status: 'pending',
       error_message: null,
       source_type: 'pdf',
     };
