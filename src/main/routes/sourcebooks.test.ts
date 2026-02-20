@@ -19,7 +19,7 @@ function createMockServices(overrides = {}) {
         prepare: vi.fn().mockReturnValue({
           all: vi.fn().mockReturnValue([]),
           get: vi.fn().mockReturnValue(null),
-          run: vi.fn()
+          run: vi.fn().mockReturnValue({ changes: 1 })
         })
       })
     },
@@ -38,6 +38,10 @@ function createMockServices(overrides = {}) {
       getCyberware: vi.fn().mockReturnValue([]),
       getGear: vi.fn().mockReturnValue([]),
       getFashion: vi.fn().mockReturnValue([]),
+      reloadGameData: vi.fn(),
+    },
+    gameDataExtractor: {
+      extract: vi.fn().mockResolvedValue(undefined),
     },
     ...overrides
   };
@@ -299,7 +303,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
               processing_started_at: null,
               stage_timings_json: null,
             }),
-            run: vi.fn()
+            run: vi.fn().mockReturnValue({ changes: 1 })
           })
         })
       }
@@ -309,5 +313,166 @@ describe('GET /api/sourcebooks/:id/status', () => {
     expect(res.status).toBe(200);
     expect(res.body.elapsed_seconds).toBeNull();
     expect(res.body.stage_timings).toBeNull();
+  });
+
+  it('returns extraction_metadata: null when expansion JSON file is missing', async () => {
+    // When game_data_status is extraction_complete but the JSON file doesn't exist on disk
+    // (e.g. in test environment), the route gracefully returns null (ENOENT caught silently)
+    const services = createMockServices({
+      db: {
+        getDatabase: vi.fn().mockReturnValue({
+          prepare: vi.fn().mockReturnValue({
+            all: vi.fn().mockReturnValue([]),
+            get: vi.fn().mockReturnValue({
+              id: '12345678-1234-4234-8234-123456789012',
+              source_name: 'test-book',
+              status: 'ready',
+              game_data_status: 'extraction_complete',
+              error_message: null,
+              processing_started_at: null,
+              stage_timings_json: null,
+            }),
+            run: vi.fn().mockReturnValue({ changes: 1 })
+          })
+        })
+      }
+    });
+    const app = buildApp(services);
+    const res = await request(app).get('/api/sourcebooks/12345678-1234-4234-8234-123456789012/status');
+    expect(res.status).toBe(200);
+    expect(res.body.game_data_status).toBe('extraction_complete');
+    // extraction_metadata field must be present in response (contract)
+    expect(res.body).toHaveProperty('extraction_metadata');
+    // File doesn't exist in test environment → graceful null
+    expect(res.body.extraction_metadata).toBeNull();
+  });
+});
+
+// ── POST /api/sourcebooks/:id/re-extract ─────────────────────────────────────
+
+const REEXTRACT_UUID = '12345678-1234-4234-8234-123456789012';
+
+describe('POST /api/sourcebooks/:id/re-extract', () => {
+  it('returns 400 for invalid UUID', async () => {
+    const app = buildApp();
+    const res = await request(app)
+      .post('/api/sourcebooks/not-a-uuid/re-extract')
+      .send({});
+
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 when categories contains an invalid category name', async () => {
+    // categories validation fires before DB fetch (no DB mock needed)
+    const app = buildApp();
+    const res = await request(app)
+      .post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`)
+      .send({ categories: ['weapons', 'invalid-category'] });
+
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 when categories is not an array', async () => {
+    const app = buildApp();
+    const res = await request(app)
+      .post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`)
+      .send({ categories: 'weapons' }); // string instead of array
+
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 404 when sourcebook is not found', async () => {
+    // Default createMockServices has get() returning null → 404
+    const app = buildApp();
+    const res = await request(app)
+      .post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`)
+      .send({});
+
+    expect(res.status).toBe(404);
+  });
+
+  it('returns 409 when re-extraction is already in progress', async () => {
+    // Atomic guard: run() returns { changes: 0 } → document already extracting
+    const services = createMockServices({
+      db: {
+        getDatabase: vi.fn().mockReturnValue({
+          prepare: vi.fn().mockReturnValue({
+            all: vi.fn().mockReturnValue([]),
+            get: vi.fn().mockReturnValue({
+              id: REEXTRACT_UUID,
+              source_name: 'test-book',
+              game_data_status: 'extracting',
+            }),
+            run: vi.fn().mockReturnValue({ changes: 0 })
+          })
+        })
+      },
+    });
+    const app = buildApp(services);
+    const res = await request(app)
+      .post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`)
+      .send({});
+
+    expect(res.status).toBe(409);
+  });
+
+  it('returns 202 and fires extraction for a valid request', async () => {
+    const extractMock = vi.fn().mockResolvedValue(undefined);
+    const services = createMockServices({
+      db: {
+        getDatabase: vi.fn().mockReturnValue({
+          prepare: vi.fn().mockReturnValue({
+            all: vi.fn().mockReturnValue([]),
+            get: vi.fn().mockReturnValue({
+              id: REEXTRACT_UUID,
+              source_name: 'test-book',
+              game_data_status: 'extraction_complete',
+            }),
+            run: vi.fn().mockReturnValue({ changes: 1 })
+          })
+        })
+      },
+      gameDataExtractor: { extract: extractMock },
+    });
+    const app = buildApp(services);
+    const res = await request(app)
+      .post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`)
+      .send({});
+
+    expect(res.status).toBe(202);
+    expect(res.body).toMatchObject({ sourcebook_id: REEXTRACT_UUID });
+  });
+
+  it('returns 202 and passes targeted categories to extract()', async () => {
+    const extractMock = vi.fn().mockResolvedValue(undefined);
+    const services = createMockServices({
+      db: {
+        getDatabase: vi.fn().mockReturnValue({
+          prepare: vi.fn().mockReturnValue({
+            all: vi.fn().mockReturnValue([]),
+            get: vi.fn().mockReturnValue({
+              id: REEXTRACT_UUID,
+              source_name: 'test-book',
+              game_data_status: 'extraction_complete',
+            }),
+            run: vi.fn().mockReturnValue({ changes: 1 })
+          })
+        })
+      },
+      gameDataExtractor: { extract: extractMock },
+    });
+    const app = buildApp(services);
+    const res = await request(app)
+      .post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`)
+      .send({ categories: ['weapons', 'cyberware'] });
+
+    expect(res.status).toBe(202);
+    // extract() is fire-and-forget; resolve the pending promise then check args
+    await Promise.resolve();
+    expect(extractMock).toHaveBeenCalledWith(
+      REEXTRACT_UUID,
+      expect.stringContaining('test-book.md'),
+      ['weapons', 'cyberware']
+    );
   });
 });
