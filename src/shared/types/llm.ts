@@ -61,4 +61,5 @@ export interface LLMClientConfig {
   cliTimeout?: number;
   maxRetries?: number;
   maxPromptBytes?: number;
+  rateLimitMaxRequests?: number;  // default: 5; GameDataExtractor uses 10
 }

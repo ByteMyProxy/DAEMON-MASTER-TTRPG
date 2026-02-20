@@ -35,12 +35,14 @@ export class LLMClient {
   private cliTimeout: number;
   private maxRetries: number;
   private maxPromptBytes: number;
+  private rateLimitMaxRequests: number;
   private requestTimestamps: number[] = [];
 
   constructor(config?: LLMClientConfig) {
     this.cliTimeout = config?.cliTimeout ?? DEFAULT_CLI_TIMEOUT;
     this.maxRetries = config?.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.maxPromptBytes = config?.maxPromptBytes ?? DEFAULT_MAX_PROMPT_BYTES;
+    this.rateLimitMaxRequests = config?.rateLimitMaxRequests ?? RATE_LIMIT_MAX_REQUESTS;
 
     if (config?.defaultProvider) {
       this.provider = config.defaultProvider;
@@ -82,8 +84,8 @@ export class LLMClient {
       (ts) => now - ts < RATE_LIMIT_WINDOW_MS
     );
 
-    if (this.requestTimestamps.length >= RATE_LIMIT_MAX_REQUESTS) {
-      throw new Error('Rate limit exceeded: maximum 5 requests per minute');
+    if (this.requestTimestamps.length >= this.rateLimitMaxRequests) {
+      throw new Error(`Rate limit exceeded: maximum ${this.rateLimitMaxRequests} requests per minute`);
     }
 
     this.requestTimestamps.push(now);

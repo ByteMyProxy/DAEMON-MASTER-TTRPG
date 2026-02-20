@@ -20,6 +20,7 @@ import { ConsequenceService } from './services/consequences/ConsequenceService.j
 import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
+import { GameDataExtractor } from './services/GameDataExtractor.js';
 import { runBootstrap } from './services/SourcebookBootstrap.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
@@ -56,6 +57,7 @@ export interface ServiceRequest extends Request {
     missionService: MissionService;
     characterManager: CharacterManager;
     gameDataService: GameDataService;
+    gameDataExtractor: GameDataExtractor;
   };
 }
 
@@ -189,10 +191,12 @@ const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const gameDataService = new GameDataService();
 gameDataService.init();
+const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: 200 * 1024 });
+const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient);
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor };
   next();
 });
 
@@ -222,6 +226,7 @@ app.get('/api/characters', readRateLimit);
 app.get('/api/characters/:id', readRateLimit);
 app.get('/api/sourcebooks', readRateLimit);
 app.get('/api/sourcebooks/*', readRateLimit);
+app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
 app.post('/api/admin/*', writeRateLimit);
 
 // Routes
@@ -325,6 +330,8 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'file required',
     'Invalid sourcebook ID format',
     'category must be one of: weapons, armor, cyberware, gear, fashion',
+    'Re-extraction already in progress',
+    'categories must be an array of valid category names',
   ]);
 
   if (SAFE_MESSAGES.has(err.message)) {
