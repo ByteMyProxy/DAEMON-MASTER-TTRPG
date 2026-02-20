@@ -12,9 +12,13 @@ services:
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
       - OLLAMA_BASE_URL=http://ollama:11434
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - UV_CACHE_DIR=/app/.uv-cache
+      - ADMIN_TOKEN=${ADMIN_TOKEN}
     volumes:
       - data:/app/data
       - pdfs:/app/pdfs
+      - uv-cache:/app/.uv-cache
     tmpfs:
       - /app/temp-uploads:size=100M
     depends_on:
@@ -94,4 +98,5 @@ volumes:
   pdfs:
   chroma-data:
   ollama-data:
+  uv-cache:
   # hf-cache removed — embedding model now managed by Ollama service

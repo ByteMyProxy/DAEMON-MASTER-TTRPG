@@ -8,6 +8,9 @@ export type DocumentStatus =
   | 'ready'
   | 'error';
 
+/** Tracks the GameData pipeline independently of the RAG pipeline status. */
+export type GameDataStatus = 'pending' | 'staged' | 'error';
+
 export type DocumentScope = 'campaign' | 'global';
 
 export interface RAGDocument {
@@ -21,8 +24,22 @@ export interface RAGDocument {
   file_size_bytes: number;
   uploaded_at: string;
   status: DocumentStatus;
+  game_data_status: GameDataStatus;
   error_message: string | null;
   source_type: DocumentSourceType;
+  /** ISO timestamp when processSourcebook began; null for docs that predate v5 or aren't global sourcebooks. */
+  processing_started_at?: string | null;
+  /** JSON-encoded SourcebookStageTimings written on pipeline completion; null while in-progress. */
+  stage_timings_json?: string | null;
+}
+
+/** Per-stage wall-clock timings for the sourcebook import pipeline. */
+export interface SourcebookStageTimings {
+  pdf_conversion_ms: number;   // PDF → markdown (0 for markdown uploads)
+  chunking_ms: number;          // MarkdownExtractor → text_chunks
+  vectorization_ms: number;     // ChromaDB embedding + upsert
+  game_data_ms: number;         // staging + game-data pipeline
+  total_ms: number;             // wall clock from pipeline start to completion
 }
 
 // Legacy aliases for backward compatibility during transition

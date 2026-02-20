@@ -1,0 +1,411 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { timingSafeEqual } from 'crypto';
+import multer from 'multer';
+import rateLimit from 'express-rate-limit';
+import path from 'path';
+import { v4 as uuidv4 } from 'uuid';
+import fs from 'fs/promises';
+import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import type { ServiceRequest } from '../server.js';
+import { createPdfConverter } from '../services/pdf/index.js';
+
+// Inline UUID regex to avoid circular import with server.ts
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
+import { SOURCE_NAME_REGEX, RESERVED_SOURCE_NAMES } from '../services/rag/VectorizationService.js';
+import type { RAGDocument, GameDataStatus, SourcebookStageTimings } from '../../shared/types/rag.js';
+
+const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
+const EXPANSIONS_DIR = './data/expansions';
+const STAGING_DIR = `${EXPANSIONS_DIR}/staging`;
+const STAGING_DIR_RESOLVED = path.resolve(STAGING_DIR);
+
+/** Sanitize a value for use in log messages — strips control characters to prevent log injection */
+function sanitizeLog(value: string): string {
+  return value.replace(/[\r\n\x00-\x1f\x7f]/g, '_');
+}
+
+const storage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    fs.mkdir(uploadDir, { recursive: true })
+      .then(() => cb(null, uploadDir))
+      .catch((err) => cb(err, uploadDir));
+  },
+  filename: (_req, file, cb) => {
+    const uuid = uuidv4();
+    const ext = path.extname(file.originalname).toLowerCase();
+    const safeExt = ['.pdf', '.md', '.markdown'].includes(ext) ? ext : '.pdf';
+    cb(null, `${uuid}${safeExt}`);
+  }
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (ext === '.pdf' && file.mimetype === 'application/pdf') {
+      cb(null, true);
+    } else if ((ext === '.md' || ext === '.markdown') &&
+               ['text/plain', 'text/markdown', 'text/x-markdown'].includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new ValidationError('Only PDF and Markdown files are accepted'));
+    }
+  }
+});
+
+// SEC: I-2 — Import is unauthenticated by design for local single-player deployments.
+// When ADMIN_TOKEN is set (e.g. for network-exposed deployments), the token is required
+// for the import endpoint as well to prevent unauthorized file ingestion.
+const IMPORT_TOKEN = process.env.ADMIN_TOKEN;
+function importAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
+  if (!IMPORT_TOKEN) {
+    // No token configured — allow (local single-player mode)
+    next();
+    return;
+  }
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authorization header required (Bearer token)' });
+    return;
+  }
+  const token = authHeader.slice(7);
+  // SEC: Constant-time comparison to prevent timing oracle attacks (A07 mitigation)
+  const tokenBuf = Buffer.from(token);
+  const expectedBuf = Buffer.from(IMPORT_TOKEN);
+  const tokensMatch = tokenBuf.length === expectedBuf.length &&
+    timingSafeEqual(tokenBuf, expectedBuf);
+  if (!tokensMatch) {
+    res.status(401).json({ error: 'Invalid token' });
+    return;
+  }
+  next();
+}
+
+const importRateLimit = rateLimit({
+  windowMs: 60000,
+  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '5', 10),
+  message: { error: 'Sourcebook import rate limit exceeded. Try again later.' }
+});
+
+const router = Router();
+
+router.post('/import',
+  importAuthMiddleware,
+  importRateLimit,
+  upload.single('file'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    let tempFilePath: string | undefined = req.file?.path;
+    try {
+      const svc = (req as ServiceRequest).services;
+
+      const source_name = req.body.source_name;
+      if (!source_name || typeof source_name !== 'string') {
+        throw new ValidationError('source_name required');
+      }
+      if (!SOURCE_NAME_REGEX.test(source_name)) {
+        throw new ValidationError('source_name must be lowercase alphanumeric with hyphens, max 45 chars');
+      }
+      if (RESERVED_SOURCE_NAMES.has(source_name)) {
+        throw new ValidationError('source_name cannot be a reserved word');
+      }
+
+      if (!req.file) {
+        throw new ValidationError('file required');
+      }
+
+      const sourcebookId = uuidv4();
+
+      // Respond immediately with 202
+      res.status(202).json({
+        sourcebook_id: sourcebookId,
+        source_name,
+        rag: { status: 'processing' },
+        game_data: { status: 'processing' }
+      });
+
+      // Fire-and-forget background processing
+      // SEC: Outer catch updates document status to 'error' so status polling
+      // reflects failure (prevents documents stuck in intermediate states)
+      processSourcebook({
+        svc,
+        sourcebookId,
+        sourceName: source_name,
+        filePath: req.file.path,
+        filename: req.file.originalname,
+        fileSize: req.file.size,
+        fileExt: path.extname(req.file.originalname).toLowerCase()
+      }).catch(err => {
+        console.error(`[Sourcebooks] Background processing error for ${sanitizeLog(source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
+        // Update any document in intermediate state to 'error' for this source_name
+        try {
+          const errorMsg = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+          svc.db.getDatabase().prepare(
+            "UPDATE documents SET status = 'error', error_message = ? WHERE source_name = ? AND scope = 'global' AND status NOT IN ('ready', 'error')"
+          ).run(errorMsg, source_name);
+        } catch (dbErr) {
+          console.error(`[Sourcebooks] Failed to update error status for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
+        }
+      });
+
+      // Clear tempFilePath so the catch block doesn't clean up prematurely
+      // (background task owns the file now)
+      tempFilePath = undefined;
+
+    } catch (error) {
+      if (tempFilePath) {
+        fs.unlink(tempFilePath).catch(() => {});
+      }
+      next(error);
+    }
+  }
+);
+
+async function processSourcebook(params: {
+  svc: ServiceRequest['services'];
+  sourcebookId: string;
+  sourceName: string;
+  filePath: string;
+  filename: string;
+  fileSize: number;
+  fileExt: string;
+}): Promise<void> {
+  const { svc, sourcebookId, sourceName, filePath, filename, fileExt } = params;
+
+  const pipelineStart = Date.now();
+  let pdfMs = 0;
+  let markdownContent: string;
+  let workingFilePath = filePath;
+  let processUploadCompleted = false;
+  let stagingPath = '';
+
+  // Step 1: Convert PDF to markdown (or read markdown directly).
+  // ClaudeDoclingConverter is the primary converter (higher quality).
+  // If it fails for any runtime reason (e.g. nested Claude Code session,
+  // missing API key, Docling MCP unavailable), fall back to PdfParseConverter
+  // so the import still completes — with a logged warning that the result may
+  // be lower fidelity. The fallback is explicit; silent degradation is avoided.
+  if (fileExt === '.pdf') {
+    const pdfStart = Date.now();
+    const primaryConverter = await createPdfConverter();
+    try {
+      markdownContent = await primaryConverter.convert(filePath);
+    } catch (primaryErr) {
+      const primaryName = primaryConverter.constructor.name;
+      console.warn(`[Sourcebooks] ${primaryName} failed for ${sanitizeLog(sourceName)}, falling back to PdfParseConverter. Fidelity may be lower. Error: ${primaryErr instanceof Error ? primaryErr.message.slice(0, 200) : String(primaryErr)}`);
+      const { PdfParseConverter } = await import('../services/pdf/PdfParseConverter.js');
+      markdownContent = await new PdfParseConverter().convert(filePath);
+    }
+    pdfMs = Date.now() - pdfStart;
+
+    // Write converted markdown to temp file for MarkdownExtractor
+    const mdTempPath = filePath.replace(/\.pdf$/i, '.md');
+    await fs.writeFile(mdTempPath, markdownContent, 'utf-8');
+    await fs.unlink(filePath).catch(() => {});  // clean up original PDF temp
+
+    workingFilePath = mdTempPath;
+  } else {
+    markdownContent = await fs.readFile(filePath, 'utf-8');
+  }
+
+  try {
+    // Step 2: RAG pipeline — MarkdownExtractor → VectorizationService
+    const chunkStart = Date.now();
+    const stat = await fs.stat(workingFilePath);
+    const result = await svc.markdownExtractor.processUpload(
+      'global',
+      null,
+      sourceName,
+      workingFilePath,
+      filename.replace(/\.pdf$/i, '.md'),
+      stat.size,
+      sourcebookId
+    );
+    const chunkMs = Date.now() - chunkStart;
+    // MarkdownExtractor.processUpload deletes workingFilePath on both success and error paths
+    processUploadCompleted = true;
+
+    // Persist pipeline start time now that the document record exists
+    svc.db.getDatabase().prepare(
+      'UPDATE documents SET processing_started_at = ? WHERE id = ?'
+    ).run(new Date(pipelineStart).toISOString(), result.document.id);
+
+    const vecStart = Date.now();
+    await svc.vectorService.vectorizeDocument(
+      { scope: 'global', sourceName },
+      result.document.id,
+      result.chunks,
+      filename
+    );
+    const vecMs = Date.now() - vecStart;
+
+    console.log(`[Sourcebooks] RAG pipeline complete for ${sanitizeLog(sourceName)}: ${result.chunks.length} chunks`);
+
+    // Step 3: GameData pipeline — independent of RAG; partial success is valid.
+    // RAG and GameData are tracked via separate status fields (status + game_data_status).
+    // A GameData failure here does NOT rethrow — the document stays at status='ready'
+    // with game_data_status='error', and the caller can see which pipeline failed.
+    let gameDataMs = 0;
+    const gameDataStart = Date.now();
+    try {
+      await fs.mkdir(STAGING_DIR, { recursive: true });
+      // SEC: sourceName validated by SOURCE_NAME_REGEX ([a-z0-9-]{1,45}). path.basename() +
+      // path confinement check add defense-in-depth against traversal (A03 mitigation).
+      const safeBaseName = path.basename(sourceName) + '.md';
+      stagingPath = path.join(STAGING_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
+      if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
+        throw new Error(`[Sourcebooks] Staging path escapes staging directory`);
+      }
+      await fs.writeFile(stagingPath, markdownContent, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
+
+      // CONTRACT (Issue #74): game_data_status lifecycle:
+      //   pending → staged (set here, signals GameDataExtractor that extraction is needed)
+      //   staged → <extracted/complete> (set by #74 after extraction completes)
+      svc.db.getDatabase().prepare(
+        "UPDATE documents SET game_data_status = 'staged' WHERE id = ?"
+      ).run(result.document.id);
+
+      console.log(`[Sourcebooks] GameData staging complete for ${sanitizeLog(sourceName)} at ${stagingPath}`);
+
+      // Step 4: Trigger automatic game data extraction (Issue #74)
+      // STUB: Will be wired to GameDataExtractor.extract() in Issue #74.
+      // When #74 is implemented, replace this stub with:
+      //   await svc.gameDataExtractor.extract(sourcebookId, stagingPath);
+      //   svc.gameDataService.reloadGameData();
+      console.log(`[Sourcebooks] GameData extraction stub called for ${sanitizeLog(sourceName)} (sourcebookId=${sourcebookId}, stagingPath=${stagingPath}) — wire to GameDataExtractor in #74`);
+
+    } catch (gameDataErr) {
+      const gameDataErrMsg = (gameDataErr instanceof Error ? gameDataErr.message : String(gameDataErr)).slice(0, 200);
+      // GameData failure after RAG success — update game_data_status independently.
+      // RAG data is still in ChromaDB; partial success is valid per issue #56 design.
+      try {
+        svc.db.getDatabase().prepare(
+          "UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?"
+        ).run(gameDataErrMsg, result.document.id);
+      } catch (dbErr) {
+        console.error(`[Sourcebooks] Failed to update game_data_status=error for ${sanitizeLog(sourceName)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
+      }
+      // SEC: Warn operators that staging file may contain sensitive content (A05 data retention)
+      if (stagingPath) {
+        console.warn(`[Sourcebooks] Staging file retained after GameData error: ${stagingPath}. May contain sensitive content. Will be overwritten on next import of ${sanitizeLog(sourceName)}.`);
+      }
+      console.error(`[Sourcebooks] GameData pipeline failed for ${sanitizeLog(sourceName)} (RAG succeeded):`, gameDataErr); // nosemgrep: console-log-express, unsafe-formatstring
+      // Do NOT rethrow — RAG pipeline succeeded; document is usable for search
+    }
+    gameDataMs = Date.now() - gameDataStart;
+
+    // Persist per-stage timings — available immediately via the status endpoint
+    const totalMs = Date.now() - pipelineStart;
+    svc.db.getDatabase().prepare(
+      'UPDATE documents SET stage_timings_json = ? WHERE id = ?'
+    ).run(JSON.stringify({
+      pdf_conversion_ms: pdfMs,
+      chunking_ms: chunkMs,
+      vectorization_ms: vecMs,
+      game_data_ms: gameDataMs,
+      total_ms: totalMs,
+    }), result.document.id);
+    console.log(`[Sourcebooks] Pipeline timings for ${sanitizeLog(sourceName)}: pdf=${pdfMs}ms chunk=${chunkMs}ms vec=${vecMs}ms gameData=${gameDataMs}ms total=${totalMs}ms`);
+
+  } catch (err) {
+    // RAG pipeline failure (GameData errors are caught above and do not propagate here).
+    // Only clean up workingFilePath if processUpload hasn't consumed it yet.
+    // MarkdownExtractor.processUpload deletes its input file on both success and error paths.
+    if (!processUploadCompleted) {
+      await fs.unlink(workingFilePath).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+// GET /api/sourcebooks/catalog?category=weapons|armor|cyberware|gear|fashion
+// MUST be registered before /:id/status to avoid matching "catalog" as :id
+router.get('/catalog', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const category = req.query.category as string;
+
+    const VALID_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
+    type ValidCategory = typeof VALID_CATEGORIES[number];
+
+    if (!category || !VALID_CATEGORIES.includes(category as ValidCategory)) {
+      throw new ValidationError(`category must be one of: ${VALID_CATEGORIES.join(', ')}`);
+    }
+
+    const getters: Record<ValidCategory, () => unknown[]> = {
+      weapons:   () => svc.gameDataService.getWeapons(),
+      armor:     () => svc.gameDataService.getArmor(),
+      cyberware: () => svc.gameDataService.getCyberware(),
+      gear:      () => svc.gameDataService.getGear(),
+      fashion:   () => svc.gameDataService.getFashion(),
+    };
+
+    const data = getters[category as ValidCategory]();
+    res.json({ category, count: data.length, items: data });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/sourcebooks
+router.get('/', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    // SEC: Enumerate specific columns to avoid exposing internal fields (file_hash, campaign_id, etc.)
+    const documents = svc.db.getDatabase().prepare(
+      "SELECT id, source_name, status, game_data_status, error_message, uploaded_at FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
+    ).all() as Pick<RAGDocument, 'id' | 'source_name' | 'status' | 'game_data_status' | 'error_message' | 'uploaded_at'>[];
+    res.json({ sourcebooks: documents });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/sourcebooks/:id/status
+router.get('/:id/status', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { id } = req.params;
+
+    if (!isValidUUID(id)) {
+      throw new ValidationError('Invalid sourcebook ID format');
+    }
+
+    const doc = svc.db.getDatabase().prepare(
+      "SELECT id, source_name, status, game_data_status, error_message, uploaded_at, processing_started_at, stage_timings_json FROM documents WHERE id = ? AND scope = 'global'"
+    ).get(id) as RAGDocument | undefined;
+
+    if (!doc) {
+      throw new NotFoundError('Sourcebook');
+    }
+
+    // Parse stage timings if available
+    let stageTimings: SourcebookStageTimings | null = null;
+    if (doc.stage_timings_json) {
+      try { stageTimings = JSON.parse(doc.stage_timings_json); } catch { /* ignore invalid JSON */ }
+    }
+
+    // elapsed_seconds: from stored total when complete; live-computed while in-progress
+    let elapsed_seconds: number | null = null;
+    if (doc.processing_started_at) {
+      elapsed_seconds = stageTimings?.total_ms !== undefined
+        ? Math.round(stageTimings.total_ms / 1000)
+        : Math.round((Date.now() - new Date(doc.processing_started_at).getTime()) / 1000);
+    }
+
+    res.json({
+      id: doc.id,
+      source_name: doc.source_name,
+      status: doc.status,
+      game_data_status: doc.game_data_status,
+      error_message: doc.error_message,
+      elapsed_seconds,
+      stage_timings: stageTimings,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;

@@ -10,12 +10,17 @@ export interface ChromaQueryResult {
   distances: number[][] | null;
 }
 
+// The embedding model used for all RAG vector operations.
+// mxbai-embed-large has a 512 BERT-token context window (architectural hard limit).
+const OLLAMA_EMBED_MODEL = 'mxbai-embed-large';
+
 export class ChromaDBService {
   private client: ChromaClient;
   private collections: Map<string, Collection> = new Map();
   private embeddingFunction: OllamaEmbeddingFunction;
   private ollamaUrl: string;
   private pullTimeoutMs: number;
+  private embeddingTimeoutMs: number;
   private modelPullPromise: Promise<void> | null = null;
 
   constructor(serverUrl: string = 'http://localhost:8000') {
@@ -33,12 +38,15 @@ export class ChromaDBService {
       throw new ValidationError('OLLAMA_BASE_URL must be a valid HTTP(S) URL');
     }
 
-    const rawTimeout = parseInt(process.env.OLLAMA_PULL_TIMEOUT_MS || '', 10);
-    this.pullTimeoutMs = (rawTimeout && rawTimeout >= 30_000) ? rawTimeout : 900_000;
+    const rawPullTimeout = parseInt(process.env.OLLAMA_PULL_TIMEOUT_MS || '', 10);
+    this.pullTimeoutMs = (rawPullTimeout && rawPullTimeout >= 30_000) ? rawPullTimeout : 900_000;
+
+    const rawEmbedTimeout = parseInt(process.env.OLLAMA_EMBED_TIMEOUT_MS || '', 10);
+    this.embeddingTimeoutMs = (rawEmbedTimeout && rawEmbedTimeout >= 1_000) ? rawEmbedTimeout : 120_000;
 
     this.embeddingFunction = new OllamaEmbeddingFunction({
       url: this.ollamaUrl,
-      model: 'mxbai-embed-large',
+      model: OLLAMA_EMBED_MODEL,
     });
 
     this.client = new ChromaClient({
@@ -121,7 +129,7 @@ export class ChromaDBService {
         const body = JSON.parse(text) as { models?: unknown[] };
         const models = Array.isArray(body?.models) ? body.models : [];
         modelExists = (models as { name?: string }[]).some(
-          m => typeof m.name === 'string' && m.name.split(':')[0] === 'mxbai-embed-large'
+          m => typeof m.name === 'string' && m.name.split(':')[0] === OLLAMA_EMBED_MODEL
         );
       }
     } catch {
@@ -140,7 +148,7 @@ export class ChromaDBService {
       const res = await fetch(`${this.ollamaUrl}/api/pull`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'mxbai-embed-large', stream: false }),
+        body: JSON.stringify({ name: OLLAMA_EMBED_MODEL, stream: false }),
         signal: controller.signal,
       });
       clearTimeout(timeout);
@@ -154,7 +162,42 @@ export class ChromaDBService {
 
   async generateEmbeddings(texts: string[]): Promise<number[][]> {
     await this.ensureOllamaModel();
-    return this.embeddingFunction.generate(texts);
+
+    // Call Ollama's /api/embed directly with truncate:true.
+    // The OllamaEmbeddingFunction from the chromadb package does not pass this option,
+    // causing hard failures when any input exceeds the model's 512 BERT-token context.
+    // With truncate:true, Ollama truncates at actual token boundaries (no char-count
+    // heuristics needed in application code). The embedding reflects the first 512 tokens
+    // of each input — sufficient for semantic similarity on short-to-medium chunks.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.embeddingTimeoutMs);
+    try {
+      const res = await fetch(`${this.ollamaUrl}/api/embed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: OLLAMA_EMBED_MODEL,
+          input: texts,
+          truncate: true,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Ollama /api/embed HTTP ${res.status}: ${errText.slice(0, 200)}`);
+      }
+
+      const body = await res.json() as { embeddings?: number[][] };
+      if (!Array.isArray(body.embeddings) || body.embeddings.length !== texts.length) {
+        throw new Error('Ollama /api/embed returned unexpected response shape');
+      }
+      return body.embeddings;
+    } catch (err) {
+      clearTimeout(timeout);
+      throw err;
+    }
   }
 
   async query(
@@ -165,8 +208,14 @@ export class ChromaDBService {
   ): Promise<ChromaQueryResult> {
     const clampedResults = Math.min(Math.max(1, nResults), 20);
     const collection = await this.getOrCreateCollection(collectionName);
+
+    // Pre-compute the query embedding via our truncation-safe path (truncate:true)
+    // rather than passing queryTexts and relying on the collection's embeddingFunction,
+    // which does not use truncate:true and would fail on long query strings.
+    const queryEmbeddings = await this.generateEmbeddings([queryText]);
+
     const result = await collection.query({
-      queryTexts: [queryText],
+      queryEmbeddings,
       nResults: clampedResults,
       ...(where ? { where } : {})
     });
