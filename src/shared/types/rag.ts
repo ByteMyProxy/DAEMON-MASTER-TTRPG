@@ -9,7 +9,26 @@ export type DocumentStatus =
   | 'error';
 
 /** Tracks the GameData pipeline independently of the RAG pipeline status. */
-export type GameDataStatus = 'pending' | 'staged' | 'error';
+export type GameDataStatus = 'pending' | 'staged' | 'extracting' | 'extraction_complete' | 'error';
+
+export type ExtractionCategoryStatus = 'success' | 'failed' | 'suspicious';
+
+export interface ExtractionCategoryMetadata {
+  status: ExtractionCategoryStatus;
+  count: number;
+  dropped_count?: number;   // items that failed Ajv schema validation
+  error?: string;           // present on 'failed'
+  suspicious_reason?: string; // present on 'suspicious' (e.g. "0 items for likely-covered category")
+}
+
+export interface ExtractionMetadata {
+  weapons: ExtractionCategoryMetadata;
+  cyberware: ExtractionCategoryMetadata;
+  gear: ExtractionCategoryMetadata;
+  armor: ExtractionCategoryMetadata;
+  fashion: ExtractionCategoryMetadata;
+  extracted_at: string;    // ISO timestamp
+}
 
 export type DocumentScope = 'campaign' | 'global';
 

@@ -5,7 +5,7 @@ import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
-import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import { ValidationError, NotFoundError, ConflictError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { createPdfConverter } from '../services/pdf/index.js';
 
@@ -13,12 +13,14 @@ import { createPdfConverter } from '../services/pdf/index.js';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 import { SOURCE_NAME_REGEX, RESERVED_SOURCE_NAMES } from '../services/rag/VectorizationService.js';
-import type { RAGDocument, GameDataStatus, SourcebookStageTimings } from '../../shared/types/rag.js';
+import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
+import type { ValidCategory } from '../services/GameDataExtractor.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 const EXPANSIONS_DIR = './data/expansions';
 const STAGING_DIR = `${EXPANSIONS_DIR}/staging`;
 const STAGING_DIR_RESOLVED = path.resolve(STAGING_DIR);
+const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
 
 /** Sanitize a value for use in log messages — strips control characters to prevent log injection */
 function sanitizeLog(value: string): string {
@@ -258,6 +260,7 @@ async function processSourcebook(params: {
         throw new Error(`[Sourcebooks] Staging path escapes staging directory`);
       }
       await fs.writeFile(stagingPath, markdownContent, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
+      // NOTE: staging file is intentionally retained — POST /:id/re-extract reads this path for subsequent re-extractions.
 
       // CONTRACT (Issue #74): game_data_status lifecycle:
       //   pending → staged (set here, signals GameDataExtractor that extraction is needed)
@@ -268,12 +271,9 @@ async function processSourcebook(params: {
 
       console.log(`[Sourcebooks] GameData staging complete for ${sanitizeLog(sourceName)} at ${stagingPath}`);
 
-      // Step 4: Trigger automatic game data extraction (Issue #74)
-      // STUB: Will be wired to GameDataExtractor.extract() in Issue #74.
-      // When #74 is implemented, replace this stub with:
-      //   await svc.gameDataExtractor.extract(sourcebookId, stagingPath);
-      //   svc.gameDataService.reloadGameData();
-      console.log(`[Sourcebooks] GameData extraction stub called for ${sanitizeLog(sourceName)} (sourcebookId=${sourcebookId}, stagingPath=${stagingPath}) — wire to GameDataExtractor in #74`);
+      // Step 4: Trigger automatic game data extraction
+      await svc.gameDataExtractor.extract(result.document.id, stagingPath);
+      svc.gameDataService.reloadGameData();
 
     } catch (gameDataErr) {
       const gameDataErrMsg = (gameDataErr instanceof Error ? gameDataErr.message : String(gameDataErr)).slice(0, 200);
@@ -394,6 +394,27 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
         : Math.round((Date.now() - new Date(doc.processing_started_at).getTime()) / 1000);
     }
 
+    // Read extraction_metadata from expansion JSON (available after extraction_complete)
+    let extractionMetadata: ExtractionMetadata | null = null;
+    if (doc.game_data_status === 'extraction_complete' && doc.source_name) {
+      try {
+        const safeBaseName = path.basename(doc.source_name) + '.json';
+        const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName);
+        // SEC: defense-in-depth confinement check (source_name validated at import, but belt-and-suspenders).
+        if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) {
+          throw new Error('Expansion path escapes directory');
+        }
+        // SEC: guard against unexpectedly large expansion files before reading into memory.
+        const MAX_EXPANSION_READ_BYTES = 5 * 1024 * 1024; // 5 MB
+        const stat = await fs.stat(expansionPath);
+        if (stat.size <= MAX_EXPANSION_READ_BYTES) {
+          const raw = await fs.readFile(expansionPath, 'utf-8');
+          const parsed = JSON.parse(raw) as { extraction_metadata?: ExtractionMetadata };
+          extractionMetadata = parsed.extraction_metadata ?? null;
+        }
+      } catch { /* file may not exist yet */ }
+    }
+
     res.json({
       id: doc.id,
       source_name: doc.source_name,
@@ -402,10 +423,77 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
       error_message: doc.error_message,
       elapsed_seconds,
       stage_timings: stageTimings,
+      extraction_metadata: extractionMetadata,
     });
   } catch (error) {
     next(error);
   }
 });
+
+// POST /api/sourcebooks/:id/re-extract
+// Triggers re-extraction of game data from the staged markdown file.
+// Requires importAuthMiddleware to prevent unauthorized LLM calls.
+// Rate-limited by llmRateLimit in server.ts.
+router.post('/:id/re-extract',
+  importAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const { id } = req.params;
+
+      if (!isValidUUID(id)) {
+        throw new ValidationError('Invalid sourcebook ID format');
+      }
+
+      // Validate optional categories array
+      const { categories } = req.body as { categories?: unknown };
+      let targetCategories: ValidCategory[] | undefined;
+      if (categories !== undefined) {
+        const VALID_CATEGORY_SET = new Set<string>(['weapons', 'cyberware', 'gear', 'armor', 'fashion']);
+        if (!Array.isArray(categories) || categories.some((c: unknown) => !VALID_CATEGORY_SET.has(c as string))) {
+          throw new ValidationError('categories must be an array of valid category names');
+        }
+        targetCategories = categories as ValidCategory[];
+      }
+
+      // Fetch document to get source_name for staging path
+      const doc = svc.db.getDatabase().prepare(
+        "SELECT id, source_name, game_data_status FROM documents WHERE id = ? AND scope = 'global'"
+      ).get(id) as Pick<RAGDocument, 'id' | 'source_name' | 'game_data_status'> | undefined;
+
+      if (!doc) {
+        throw new NotFoundError('Sourcebook');
+      }
+
+      // Atomic concurrency guard: only proceed if not already extracting
+      const result = svc.db.getDatabase().prepare(
+        "UPDATE documents SET game_data_status = 'extracting' WHERE id = ? AND scope = 'global' AND game_data_status != 'extracting'"
+      ).run(id);
+
+      if (result.changes === 0) {
+        throw new ConflictError('Re-extraction already in progress');
+      }
+
+      // Derive staging path from source_name (must exist from prior import)
+      const safeBaseName = path.basename(doc.source_name!) + '.md';
+      const stagingPath = path.join(STAGING_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
+      // SEC: defense-in-depth confinement check (source_name validated by SOURCE_NAME_REGEX at import, but belt-and-suspenders).
+      if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
+        throw new ValidationError('Invalid sourcebook path');
+      }
+
+      res.status(202).json({ message: 'Re-extraction started', sourcebook_id: id });
+
+      // Fire-and-forget: extract() manages game_data_status internally via try/finally
+      svc.gameDataExtractor.extract(id, stagingPath, targetCategories)
+        .then(() => { svc.gameDataService.reloadGameData(); })
+        .catch(err => {
+          console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(doc.source_name ?? id)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
+        });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 export default router;
