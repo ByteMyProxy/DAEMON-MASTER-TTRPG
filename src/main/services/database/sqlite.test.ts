@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(3);
+    expect(version.version).toBe(5);
     db.close();
   });
 
@@ -464,8 +464,22 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(3);
+    expect(version.version).toBe(5);
     db2.close();
+  });
+
+  it('adds processing_started_at and stage_timings_json columns in v5 migration', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const columns = db.getDatabase().prepare(
+      'PRAGMA table_info(documents)'
+    ).all() as Array<{ name: string }>;
+
+    const columnNames = columns.map(c => c.name);
+    expect(columnNames).toContain('processing_started_at');
+    expect(columnNames).toContain('stage_timings_json');
+
+    db.close();
   });
 
   it('creates chunks_fts FTS5 virtual table in v3 migration', () => {

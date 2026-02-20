@@ -133,7 +133,8 @@ export class MarkdownExtractor {
     sourceName: string | null,
     filePath: string,
     originalFilename: string,
-    fileSizeBytes: number
+    fileSizeBytes: number,
+    preassignedDocumentId?: string
   ): Promise<{ document: RAGDocument; chunks: TextChunk[] }> {
     // 1. Validate filename (clean up temp file if validation fails)
     try {
@@ -211,7 +212,7 @@ export class MarkdownExtractor {
     }
 
     // 9. Create document record
-    const documentId = uuidv4();
+    const documentId = preassignedDocumentId ?? uuidv4();
     const now = new Date().toISOString();
 
     const document: RAGDocument = {
@@ -225,6 +226,7 @@ export class MarkdownExtractor {
       file_size_bytes: fileSizeBytes,
       uploaded_at: now,
       status: 'uploaded',
+      game_data_status: 'pending',
       error_message: null,
       source_type: 'markdown',
     };

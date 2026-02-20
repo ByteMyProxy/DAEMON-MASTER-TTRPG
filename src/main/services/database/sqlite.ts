@@ -39,6 +39,12 @@ export class DatabaseService {
     if (currentVersion < 3) {
       this.migrateToV3();
     }
+    if (currentVersion < 4) {
+      this.migrateToV4();
+    }
+    if (currentVersion < 5) {
+      this.migrateToV5();
+    }
   }
 
   private migrateToV1(): void {
@@ -243,6 +249,32 @@ export class DatabaseService {
         SELECT content, id, document_id FROM text_chunks
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(3);
+    })();
+  }
+
+  private migrateToV4(): void {
+    // Simple ALTER TABLE — no FK constraints affected, no rename-recreate needed.
+    // DEFAULT 'pending' backfills existing rows (campaign docs effectively ignore this column).
+    this.db.transaction(() => {
+      this.db.exec(`
+        ALTER TABLE documents ADD COLUMN game_data_status TEXT NOT NULL DEFAULT 'pending'
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(4);
+    })();
+  }
+
+  private migrateToV5(): void {
+    // Adds two nullable columns to documents for pipeline timing instrumentation.
+    // processing_started_at: ISO timestamp recorded when processSourcebook begins,
+    //   used to compute elapsed_seconds for in-progress imports.
+    // stage_timings_json: JSON blob written on pipeline completion with per-stage
+    //   breakdown (pdf_conversion_ms, chunking_ms, vectorization_ms, game_data_ms, total_ms).
+    // Both are nullable — existing rows and non-sourcebook documents (campaign docs)
+    // will have NULL values, which the status endpoint handles gracefully.
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE documents ADD COLUMN processing_started_at TEXT`);
+      this.db.exec(`ALTER TABLE documents ADD COLUMN stage_timings_json TEXT`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(5);
     })();
   }
 

@@ -62,6 +62,7 @@ pdfs/
 temp-uploads/
 vector-db/
 chroma-data/
+chroma/
 
 # SQLite databases
 *.db

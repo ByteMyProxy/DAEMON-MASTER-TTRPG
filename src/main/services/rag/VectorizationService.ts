@@ -78,11 +78,35 @@ export class VectorizationService {
 
         // Build enriched text for embedding generation (not stored in ChromaDB).
         // Explicit caps here make vectorizeDocument() self-defending regardless of caller.
+        //
+        // Both the section title prefix and the content are ASCII-normalized before embedding.
+        // Unicode symbols extracted from PDFs (navigation arrows ▶◀, bullet points •, CJK
+        // characters from OCR artifacts, etc.) tokenize extremely densely in BERT — a single
+        // codepoint can expand to many subword tokens, pushing otherwise reasonable-length
+        // inputs over mxbai-embed-large's hard 512-token context window.
+        //
+        // The original content is always stored clean in ChromaDB (the `documents` field);
+        // normalization is applied only to the embedding input. Semantic meaning is preserved
+        // because BERT derives it from words and phrases, not presentation symbols.
+        //
+        // HTML entities are decoded to their ASCII equivalents first so meaningful characters
+        // like '&' survive the non-ASCII strip. A final truncate:true in generateEmbeddings
+        // acts as a safety net for any edge case that slips through.
         const safeFilename = filename.slice(0, 255);
+
+        // Shared normalizer: decode HTML entities → strip non-ASCII → collapse whitespace.
+        const normalizeForEmbed = (text: string): string =>
+          text
+            .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+            .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&[a-z]+;/gi, ' ')
+            .replace(/[^\x00-\x7F]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
         const enrichedTexts = batch.map(c => {
-          const sectionInfo = (c.section_path || c.section_title || '').slice(0, 1000);
+          const sectionInfo = normalizeForEmbed(c.section_path || c.section_title || '').slice(0, 200);
           const prefix = sectionInfo ? `Source: ${safeFilename} | Section: ${sectionInfo}\n\n` : '';
-          return `${prefix}${c.content}`;
+          return `${prefix}${normalizeForEmbed(c.content)}`;
         });
 
         // Pre-compute embeddings from enriched text; store original documents clean
