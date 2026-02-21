@@ -12,6 +12,7 @@ export interface Weapon {
   notes?: string;
   description?: string;
   flavorText?: string;
+  source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
 export interface WeaponAttachment {
@@ -60,6 +61,7 @@ export interface Armor {
   notes?: string;
   description?: string;
   flavorText?: string;
+  source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
 export type CyberwareCategory =
@@ -100,6 +102,7 @@ export interface Cyberware {
   chipware_socket?: boolean;    // Special container that doesn't consume Neural Link slot
 
   notes?: string;
+  source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
 export interface CriticalInjury {
@@ -136,6 +139,7 @@ export interface Gear {
   };
   quality?: 'poor' | 'standard' | 'excellent';  // For Cyberdecks
   notes?: string;
+  source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
 export interface NetrunnerProgram {
@@ -165,6 +169,7 @@ export interface Fashion {
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   style_descriptors?: string[];  // e.g., ["Homeless", "Ragged"]
   description?: string;
+  source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
 export interface LifepathTable {

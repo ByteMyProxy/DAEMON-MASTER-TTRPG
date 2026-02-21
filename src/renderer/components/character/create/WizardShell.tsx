@@ -15,6 +15,7 @@ import { StepGearWeapons } from './StepGearWeapons';
 import { StepArmor } from './StepArmor';
 import { StepCyberware } from './StepCyberware';
 import { StepReview } from './StepReview';
+import { SourcebookFilter } from './SourcebookFilter';
 import { buildCharacter } from './buildCharacter';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -187,6 +188,9 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
 
       {/* Step content */}
       <div className="min-h-[300px]">
+        {[3, 4, 5].includes(state.step) && (
+          <SourcebookFilter state={state} dispatch={dispatch} />
+        )}
         {renderStep()}
       </div>
 

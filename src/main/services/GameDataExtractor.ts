@@ -292,10 +292,26 @@ export class GameDataExtractor {
       }
       const categories = targetCategories ?? VALID_CATEGORIES;
 
+      // Initialise category progress counters so the frontend can show N/total in real time.
+      const total = categories.length;
+      let done = 0;
+      database
+        .prepare('UPDATE documents SET extraction_categories_done = 0, extraction_categories_total = ? WHERE id = ?')
+        .run(total, sourcebookId);
+
       // Run per-category extraction in parallel — partial failures are first-class.
       // allSettled ensures one failing category doesn't abort the others.
+      // Each category increments the done counter immediately on completion (success or fail)
+      // so the progress counter reflects real work finished, not just successes.
       const settledResults = await Promise.allSettled(
-        categories.map((cat) => this.extractCategory(cat, markdown, sourceName)),
+        categories.map(async (cat) => {
+          const result = await this.extractCategory(cat, markdown, sourceName);
+          done++;
+          database
+            .prepare('UPDATE documents SET extraction_categories_done = ? WHERE id = ?')
+            .run(done, sourcebookId);
+          return result;
+        }),
       );
 
       // Accumulate results — failed categories get error metadata, not a throw.

@@ -17,13 +17,22 @@ if (BASE_URL && !/^https?:\/\//.test(BASE_URL)) {
   );
 }
 
-const resolvedBaseUrl = BASE_URL && /^https?:\/\//.test(BASE_URL) ? BASE_URL : '';
+export const resolvedBaseUrl = BASE_URL && /^https?:\/\//.test(BASE_URL) ? BASE_URL : '';
+
+// SEC: When ADMIN_TOKEN is configured server-side (network-exposed deployments),
+// the frontend must send a matching Bearer token. Set VITE_ADMIN_TOKEN in the
+// environment to enable this. In local single-player deployments (no ADMIN_TOKEN),
+// this is unused.
+const ADMIN_TOKEN = import.meta.env.VITE_ADMIN_TOKEN || '';
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (ADMIN_TOKEN) headers['Authorization'] = `Bearer ${ADMIN_TOKEN}`;
   const res = await fetch(`${resolvedBaseUrl}${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
   if (!res.ok) {
@@ -48,5 +57,6 @@ export const apiClient = {
   get: <T>(path: string) => request<T>('GET', path),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
+  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   delete: (path: string) => request<void>('DELETE', path),
 };
