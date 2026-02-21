@@ -1,0 +1,131 @@
+[
+  {
+    "slug": "cyberpunk-red",
+    "display_name": "Cyberpunk RED Core Rulebook",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "armor", "cyberware", "gear", "fashion"],
+    "is_baseline": true
+  },
+  {
+    "slug": "black-chrome",
+    "display_name": "Black Chrome",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "armor", "cyberware", "gear", "fashion"],
+    "is_baseline": false
+  },
+  {
+    "slug": "interface-red-vol-1",
+    "display_name": "Interface RED vol 1",
+    "publisher": "R. Talsorian Games",
+    "categories": ["cyberware"],
+    "is_baseline": false
+  },
+  {
+    "slug": "interface-red-vol-2",
+    "display_name": "Interface RED vol 2",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "cyberware"],
+    "is_baseline": false
+  },
+  {
+    "slug": "interface-red-vol-3",
+    "display_name": "Interface RED vol 3",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "cyberware", "gear"],
+    "is_baseline": false
+  },
+  {
+    "slug": "interface-red-vol-4",
+    "display_name": "Interface RED vol 4",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "cyberware", "gear"],
+    "is_baseline": false
+  },
+  {
+    "slug": "interface-red-vol-5",
+    "display_name": "Interface RED vol 5",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons"],
+    "is_baseline": false
+  },
+  {
+    "slug": "cyberchairs",
+    "display_name": "Cyberchairs",
+    "publisher": "R. Talsorian Games",
+    "categories": ["cyberware"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-1"
+  },
+  {
+    "slug": "12-days-of-gunmas",
+    "display_name": "12 Days of Gunmas",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-2"
+  },
+  {
+    "slug": "12-days-of-cybermas",
+    "display_name": "12 Days of Cybermas",
+    "publisher": "R. Talsorian Games",
+    "categories": ["cyberware"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-2"
+  },
+  {
+    "slug": "woodchippers-garage",
+    "display_name": "Woodchipper's Garage",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-3"
+  },
+  {
+    "slug": "midnight-with-the-upload",
+    "display_name": "Midnight With the Upload",
+    "publisher": "R. Talsorian Games",
+    "categories": ["gear"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-3"
+  },
+  {
+    "slug": "must-have-cyberware-deals",
+    "display_name": "Must Have Cyberware Deals",
+    "publisher": "R. Talsorian Games",
+    "categories": ["cyberware"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-3"
+  },
+  {
+    "slug": "hornets-pharmacy",
+    "display_name": "Hornet's Pharmacy",
+    "publisher": "R. Talsorian Games",
+    "categories": ["gear"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-4"
+  },
+  {
+    "slug": "black-chrome-plus",
+    "display_name": "Black Chrome+",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "cyberware", "gear", "fashion"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-4"
+  },
+  {
+    "slug": "12-days-of-gearmas",
+    "display_name": "12 Days of Gearmas",
+    "publisher": "R. Talsorian Games",
+    "categories": ["gear"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-4"
+  },
+  {
+    "slug": "toggles-temple",
+    "display_name": "Toggle's Temple",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons"],
+    "is_baseline": false,
+    "consolidated_in": "interface-red-vol-5"
+  }
+]

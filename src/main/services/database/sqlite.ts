@@ -45,6 +45,12 @@ export class DatabaseService {
     if (currentVersion < 5) {
       this.migrateToV5();
     }
+    if (currentVersion < 6) {
+      this.migrateToV6();
+    }
+    if (currentVersion < 7) {
+      this.migrateToV7();
+    }
   }
 
   private migrateToV1(): void {
@@ -275,6 +281,29 @@ export class DatabaseService {
       this.db.exec(`ALTER TABLE documents ADD COLUMN processing_started_at TEXT`);
       this.db.exec(`ALTER TABLE documents ADD COLUMN stage_timings_json TEXT`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(5);
+    })();
+  }
+
+  private migrateToV6(): void {
+    // enabled: controls whether expansion file is served in catalog.
+    // File is physically renamed (.json.disabled) on disable, but DB tracks
+    // canonical state for API responses. DEFAULT 1 = enabled.
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE documents ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(6);
+    })();
+  }
+
+  private migrateToV7(): void {
+    // Per-category progress for the GameDataExtractor pipeline.
+    // extraction_categories_total: set to VALID_CATEGORIES.length (currently 5) at extraction start.
+    // extraction_categories_done: incremented as each parallel category completes.
+    // Both nullable — NULL means extraction not yet started or not applicable (campaign docs).
+    // Reset to NULL on re-extraction via POST /:id/re-extract.
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE documents ADD COLUMN extraction_categories_done INTEGER`);
+      this.db.exec(`ALTER TABLE documents ADD COLUMN extraction_categories_total INTEGER`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(7);
     })();
   }
 
