@@ -1,4 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express';
+import path from 'path';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
@@ -78,7 +79,7 @@ app.set('trust proxy', 1);
 const corsOptions: cors.CorsOptions = {
   origin: process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000'],
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
   allowedHeaders: ['Content-Type', 'Authorization']
 };
 app.use(cors(corsOptions));
@@ -194,6 +195,27 @@ gameDataService.init();
 const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: 200 * 1024 });
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient);
 
+// Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior
+// server restart or hot-reload that killed processSourcebook mid-execution. The staging file
+// is intentionally retained (see sourcebooks.ts), so we can safely resume from disk.
+(async () => {
+  try {
+    const stagingDir = path.resolve('./data/expansions/staging');
+    const staged = db.getDatabase()
+      .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='staged'")
+      .all() as Array<{ id: string; source_name: string }>;
+    for (const doc of staged) {
+      const stagingPath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
+      console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
+      gameDataExtractor.extract(doc.id, stagingPath).catch((err: unknown) =>
+        console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))
+      );
+    }
+  } catch (err: unknown) {
+    console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));
+  }
+})();
+
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
   (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor };
@@ -227,6 +249,8 @@ app.get('/api/characters/:id', readRateLimit);
 app.get('/api/sourcebooks', readRateLimit);
 app.get('/api/sourcebooks/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
+app.delete('/api/sourcebooks/:id', writeRateLimit);
+app.patch('/api/sourcebooks/*', writeRateLimit);
 app.post('/api/admin/*', writeRateLimit);
 
 // Routes

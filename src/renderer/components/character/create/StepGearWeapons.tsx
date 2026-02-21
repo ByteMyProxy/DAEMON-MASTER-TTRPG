@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Plus, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -8,7 +8,7 @@ import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, FASHION_BUDGET } from './compliance';
 import { WeaponTooltip } from './ItemTooltip';
-import { getWeapons } from '@shared/data/GameDataLoader';
+import { apiClient } from '@/lib/api';
 import type { StepProps } from './WizardShell';
 import type { CharacterWeapon } from '@shared/types/character';
 import type { Weapon } from '@shared/types/gamedata';
@@ -25,7 +25,18 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   const [fashionName, setFashionName] = useState('');
   const [fashionCost, setFashionCost] = useState('');
 
-  const weapons = useMemo(() => getWeapons(), []);
+  const [weaponsCatalog, setWeaponsCatalog] = useState<Weapon[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    apiClient.get<{ items: Weapon[] }>('/api/sourcebooks/catalog?category=weapons')
+      .then((data) => { if (!cancelled) setWeaponsCatalog(data.items); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const weapons = useMemo(() => {
+    if (state.sourcebookFilter === 'all') return weaponsCatalog;
+    return weaponsCatalog.filter((w) => w.source === state.sourcebookFilter);
+  }, [weaponsCatalog, state.sourcebookFilter]);
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
 
   const selectedWeapons = (state.character.weapons || []).filter(
@@ -161,7 +172,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
         <div className="space-y-1">
           <h4 className="text-sm font-semibold text-text-muted">Selected Weapons</h4>
           {selectedWeapons.map((w, i) => {
-            const cat = weapons.find((cw) => cw.name === w.name);
+            const cat = weaponsCatalog.find((cw) => cw.name === w.name);
             return (
               <div
                 key={`${w.name}-${i}`}

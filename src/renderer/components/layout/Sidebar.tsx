@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutDashboard, Swords, Users, Cpu, Target, Map, TrendingUp, Settings, PanelLeftOpen, PanelLeftClose } from 'lucide-react';
+import { LayoutDashboard, Swords, Users, Cpu, Target, Map, TrendingUp, Bot, Settings, PanelLeftOpen, PanelLeftClose } from 'lucide-react';
 
 const navItems = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard' },       // #18
@@ -9,6 +9,7 @@ const navItems = [
   { to: '/missions', icon: Target, label: 'Missions' },          // #24
   { to: '/world', icon: Map, label: 'World' },                   // #25
   { to: '/reputation', icon: TrendingUp, label: 'Reputation' },  // #23
+  { to: '/agent', icon: Bot, label: 'Agent' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
 

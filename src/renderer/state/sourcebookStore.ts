@@ -1,0 +1,236 @@
+import { create } from 'zustand';
+import { apiClient, resolvedBaseUrl } from '@/lib/api';
+import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
+
+export interface UploadedSourcebook {
+  id: string;
+  source_name: string | null;
+  status: DocumentStatus;
+  game_data_status: GameDataStatus;
+  enabled: boolean;
+  error_message: string | null;
+  uploaded_at: string;
+  extraction_categories_done: number | null;
+  extraction_categories_total: number | null;
+}
+
+interface SourcebookState {
+  sourcebooks: UploadedSourcebook[];
+  pollingIds: Set<string>;
+  pollingStartTimes: Map<string, number>;
+  loading: boolean;
+  error: string | null;
+  fetchSourcebooks: () => Promise<void>;
+  uploadSourcebook: (file: File, sourceName: string) => Promise<string>;
+  deleteSourcebook: (id: string) => Promise<void>;
+  toggleEnabled: (id: string, enabled: boolean) => Promise<void>;
+  startPolling: (id: string) => void;
+  stopPolling: (id: string) => void;
+  stopAllPolling: () => void;
+}
+
+// Module-level map so interval IDs are not stored in serializable Zustand state
+const pollingIntervals = new Map<string, ReturnType<typeof setInterval>>();
+
+const POLL_INTERVAL_MS = 3000;
+const POLL_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+
+function isTerminal(sourcebook: UploadedSourcebook): boolean {
+  const ragDone = sourcebook.status === 'ready' || sourcebook.status === 'error';
+  const gameDone =
+    sourcebook.game_data_status === 'extraction_complete' ||
+    sourcebook.game_data_status === 'error';
+  return ragDone && gameDone;
+}
+
+export const useSourcebookStore = create<SourcebookState>((set, get) => ({
+  sourcebooks: [],
+  pollingIds: new Set(),
+  pollingStartTimes: new Map(),
+  loading: false,
+  error: null,
+
+  fetchSourcebooks: async () => {
+    set({ loading: true, error: null });
+    try {
+      const data = await apiClient.get<{ sourcebooks: Array<{
+        id: string;
+        source_name: string | null;
+        status: DocumentStatus;
+        game_data_status: GameDataStatus;
+        enabled: number;
+        error_message: string | null;
+        uploaded_at: string;
+        extraction_categories_done: number | null;
+        extraction_categories_total: number | null;
+      }> }>('/api/sourcebooks');
+      // Normalize enabled: SQLite returns 0/1 (number); normalize to boolean for consistency
+      const sourcebooks: UploadedSourcebook[] = (data.sourcebooks ?? []).map(doc => ({
+        ...doc,
+        enabled: !!doc.enabled,
+      }));
+      set({ sourcebooks, loading: false });
+    } catch (err) {
+      console.error('[sourcebookStore] fetchSourcebooks:', err);
+      set({ error: 'Failed to load sourcebooks. Please try again.', loading: false });
+    }
+  },
+
+  uploadSourcebook: async (file: File, sourceName: string) => {
+    set({ loading: true, error: null });
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('source_name', sourceName);
+
+      // Must use raw fetch with FormData -- apiClient sets Content-Type: application/json
+      // which breaks multipart uploads. Browser auto-sets the multipart boundary.
+      // resolvedBaseUrl handles Docker deployments where VITE_API_URL is set.
+      const res = await fetch(`${resolvedBaseUrl}/api/sourcebooks/import`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: res.statusText }));
+        throw new Error(err.error || res.statusText);
+      }
+
+      const data = await res.json() as { id: string };
+      await get().fetchSourcebooks();
+      set({ loading: false });
+      return data.id;
+    } catch (err) {
+      console.error('[sourcebookStore] uploadSourcebook:', err);
+      set({ error: 'Failed to upload sourcebook. Please try again.', loading: false });
+      throw err;
+    }
+  },
+
+  deleteSourcebook: async (id: string) => {
+    get().stopPolling(id);
+    set({ loading: true, error: null });
+    try {
+      await apiClient.delete(`/api/sourcebooks/${encodeURIComponent(id)}`);
+      set(state => ({
+        sourcebooks: state.sourcebooks.filter(s => s.id !== id),
+        loading: false,
+      }));
+    } catch (err) {
+      console.error('[sourcebookStore] deleteSourcebook:', err);
+      set({ error: 'Failed to delete sourcebook. Please try again.', loading: false });
+      throw err;
+    }
+  },
+
+  toggleEnabled: async (id: string, enabled: boolean) => {
+    set({ error: null });
+    try {
+      await apiClient.patch<{ id: string; enabled: boolean }>(
+        `/api/sourcebooks/${encodeURIComponent(id)}/enabled`,
+        { enabled }
+      );
+      set(state => ({
+        sourcebooks: state.sourcebooks.map(s =>
+          s.id === id ? { ...s, enabled } : s
+        ),
+      }));
+    } catch (err) {
+      console.error('[sourcebookStore] toggleEnabled:', err);
+      set({ error: 'Failed to update sourcebook. Please try again.' });
+      throw err;
+    }
+  },
+
+  startPolling: (id: string) => {
+    // Don't start a second interval if already polling
+    if (pollingIntervals.has(id)) return;
+
+    set(state => ({
+      pollingIds: new Set([...state.pollingIds, id]),
+      pollingStartTimes: new Map([...state.pollingStartTimes, [id, Date.now()]]),
+    }));
+
+    const interval = setInterval(async () => {
+      const { pollingStartTimes, sourcebooks } = get();
+      const startTime = pollingStartTimes.get(id);
+
+      // Timeout check: 15 minutes
+      if (startTime && Date.now() - startTime > POLL_TIMEOUT_MS) {
+        get().stopPolling(id);
+        set(state => ({
+          sourcebooks: state.sourcebooks.map(s =>
+            s.id === id
+              ? { ...s, status: 'error', error_message: 'Import timed out. Please retry.' }
+              : s
+          ),
+        }));
+        return;
+      }
+
+      try {
+        const data = await apiClient.get<{ sourcebooks: Array<{
+          id: string;
+          source_name: string | null;
+          status: DocumentStatus;
+          game_data_status: GameDataStatus;
+          enabled: number;
+          error_message: string | null;
+          uploaded_at: string;
+          extraction_categories_done: number | null;
+          extraction_categories_total: number | null;
+        }> }>('/api/sourcebooks');
+
+        const updated = data.sourcebooks.find(s => s.id === id);
+        if (!updated) {
+          get().stopPolling(id);
+          return;
+        }
+
+        const normalizedUpdated: UploadedSourcebook = { ...updated, enabled: !!updated.enabled };
+
+        set(state => ({
+          sourcebooks: state.sourcebooks.map(s =>
+            s.id === id ? normalizedUpdated : s
+          ),
+        }));
+
+        // Stop polling when both pipelines reach terminal state
+        if (isTerminal(normalizedUpdated)) {
+          get().stopPolling(id);
+        }
+      } catch (err) {
+        console.error(`[sourcebookStore] poll tick for ${id}:`, err); // nosemgrep: unsafe-formatstring
+        // Don't stop polling on transient errors; let timeout handle it
+      }
+
+      // Suppress unused variable warning from closing over sourcebooks
+      void sourcebooks;
+    }, POLL_INTERVAL_MS);
+
+    pollingIntervals.set(id, interval);
+  },
+
+  stopPolling: (id: string) => {
+    const interval = pollingIntervals.get(id);
+    if (interval !== undefined) {
+      clearInterval(interval);
+      pollingIntervals.delete(id);
+    }
+    set(state => {
+      const newPollingIds = new Set(state.pollingIds);
+      newPollingIds.delete(id);
+      const newStartTimes = new Map(state.pollingStartTimes);
+      newStartTimes.delete(id);
+      return { pollingIds: newPollingIds, pollingStartTimes: newStartTimes };
+    });
+  },
+
+  stopAllPolling: () => {
+    const { pollingIds } = get();
+    for (const id of pollingIds) {
+      get().stopPolling(id);
+    }
+  },
+}));

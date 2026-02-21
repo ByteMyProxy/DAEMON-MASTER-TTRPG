@@ -45,11 +45,16 @@ export interface RAGDocument {
   status: DocumentStatus;
   game_data_status: GameDataStatus;
   error_message: string | null;
+  enabled?: number;  // 1 = enabled (default), 0 = disabled; only used for global sourcebook docs
   source_type: DocumentSourceType;
   /** ISO timestamp when processSourcebook began; null for docs that predate v5 or aren't global sourcebooks. */
   processing_started_at?: string | null;
   /** JSON-encoded SourcebookStageTimings written on pipeline completion; null while in-progress. */
   stage_timings_json?: string | null;
+  /** Number of catalog categories extracted so far. Set to 0 at extraction start, incremented per category. */
+  extraction_categories_done?: number | null;
+  /** Total catalog categories to extract (currently 5: weapons, cyberware, gear, armor, fashion). */
+  extraction_categories_total?: number | null;
 }
 
 /** Per-stage wall-clock timings for the sourcebook import pipeline. */

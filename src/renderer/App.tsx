@@ -9,6 +9,8 @@ import { WorldPage } from './pages/WorldPage';
 import { ReputationPage } from './pages/ReputationPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { CharacterCreatePage } from './pages/CharacterCreatePage';
+import { SourcebooksPage } from './pages/SourcebooksPage';
+import { AgentPage } from './pages/AgentPage';
 
 export function App() {
   return (
@@ -23,6 +25,8 @@ export function App() {
           <Route path="/missions" element={<MissionsPage />} />
           <Route path="/world" element={<WorldPage />} />
           <Route path="/reputation" element={<ReputationPage />} />
+          <Route path="/sourcebooks" element={<SourcebooksPage />} />
+          <Route path="/agent" element={<AgentPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </Shell>

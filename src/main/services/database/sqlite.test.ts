@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(5);
+    expect(version.version).toBe(7);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(5);
+    expect(version.version).toBe(7);
     db2.close();
   });
 
@@ -478,6 +478,20 @@ describe('DatabaseService - migrations', () => {
     const columnNames = columns.map(c => c.name);
     expect(columnNames).toContain('processing_started_at');
     expect(columnNames).toContain('stage_timings_json');
+
+    db.close();
+  });
+
+  it('adds enabled column with default 1 in v6 migration', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const columns = db.getDatabase().prepare(
+      'PRAGMA table_info(documents)'
+    ).all() as Array<{ name: string; dflt_value: string | null }>;
+
+    const enabledCol = columns.find(c => c.name === 'enabled');
+    expect(enabledCol).toBeDefined();
+    expect(enabledCol?.dflt_value).toBe('1');
 
     db.close();
   });

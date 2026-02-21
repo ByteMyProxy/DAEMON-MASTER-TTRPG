@@ -354,8 +354,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const svc = (req as ServiceRequest).services;
     // SEC: Enumerate specific columns to avoid exposing internal fields (file_hash, campaign_id, etc.)
     const documents = svc.db.getDatabase().prepare(
-      "SELECT id, source_name, status, game_data_status, error_message, uploaded_at FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
-    ).all() as Pick<RAGDocument, 'id' | 'source_name' | 'status' | 'game_data_status' | 'error_message' | 'uploaded_at'>[];
+      "SELECT id, source_name, status, game_data_status, enabled, error_message, uploaded_at, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
+    ).all() as Pick<RAGDocument, 'id' | 'source_name' | 'status' | 'game_data_status' | 'enabled' | 'error_message' | 'uploaded_at' | 'extraction_categories_done' | 'extraction_categories_total'>[];
     res.json({ sourcebooks: documents });
   } catch (error) {
     next(error);
@@ -399,16 +399,16 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
     if (doc.game_data_status === 'extraction_complete' && doc.source_name) {
       try {
         const safeBaseName = path.basename(doc.source_name) + '.json';
-        const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName);
+        const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
         // SEC: defense-in-depth confinement check (source_name validated at import, but belt-and-suspenders).
         if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) {
           throw new Error('Expansion path escapes directory');
         }
         // SEC: guard against unexpectedly large expansion files before reading into memory.
         const MAX_EXPANSION_READ_BYTES = 5 * 1024 * 1024; // 5 MB
-        const stat = await fs.stat(expansionPath);
+        const stat = await fs.stat(expansionPath); // nosemgrep: express-fs-filename, fs-express
         if (stat.size <= MAX_EXPANSION_READ_BYTES) {
-          const raw = await fs.readFile(expansionPath, 'utf-8');
+          const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
           const parsed = JSON.parse(raw) as { extraction_metadata?: ExtractionMetadata };
           extractionMetadata = parsed.extraction_metadata ?? null;
         }
@@ -495,5 +495,95 @@ router.post('/:id/re-extract',
     }
   }
 );
+
+// DELETE /api/sourcebooks/:id
+router.delete('/:id',
+  importAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
+    const svc = (req as ServiceRequest).services;
+    const doc = svc.db.getDatabase()
+      .prepare("SELECT id, source_name FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string } | undefined;
+    if (!doc) throw new NotFoundError('Sourcebook');
+    const sourceName = path.basename(doc.source_name ?? '');
+    if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
+
+    // Clean up ChromaDB vectors to prevent orphaned data polluting RAG search.
+    // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
+    // Wrap in try/catch -- ChromaDB errors should not block the delete operation.
+    try {
+      await svc.chromadb.deleteCollection(`global_${sourceName}_chunks`);
+    } catch (chromaErr) {
+      console.warn(`[Sourcebooks] ChromaDB collection cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
+        chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
+    }
+
+    // Remove expansion files (both enabled and disabled variants)
+    // SEC: belt-and-suspenders confinement check (mirrors pattern at sourcebooks.ts:259, :404)
+    for (const ext of ['.json', '.json.disabled']) {
+      const p = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + ext); // nosemgrep: path-join-resolve-traversal
+      if (!path.resolve(p).startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
+        throw new ValidationError('Path escapes allowed directory');
+      }
+      try { await fs.unlink(p); } catch { /* file may not exist */ }
+    }
+    const stagingPath = path.join(STAGING_DIR_RESOLVED, path.basename(sourceName) + '.md'); // nosemgrep: path-join-resolve-traversal
+    if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
+      throw new ValidationError('Path escapes allowed directory');
+    }
+    try { await fs.unlink(stagingPath); } catch { /* file may not exist */ }
+
+    svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+    svc.gameDataService.reloadGameData();
+    res.status(204).send();
+  } catch (err) { next(err); }
+});
+
+// PATCH /api/sourcebooks/:id/enabled
+router.patch('/:id/enabled',
+  importAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
+    const svc = (req as ServiceRequest).services;
+    const { enabled } = req.body as { enabled: boolean };
+    if (typeof enabled !== 'boolean') throw new ValidationError('enabled must be boolean');
+    const doc = svc.db.getDatabase()
+      .prepare("SELECT id, source_name, enabled FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string; enabled: number } | undefined;
+    if (!doc) throw new NotFoundError('Sourcebook');
+    const sourceName = path.basename(doc.source_name ?? '');
+    if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
+    const activePath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
+    const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
+
+    // SEC: belt-and-suspenders confinement check (mirrors pattern at sourcebooks.ts:404)
+    if (!path.resolve(activePath).startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
+      throw new ValidationError('Path escapes allowed directory');
+    }
+    if (!path.resolve(disabledPath).startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
+      throw new ValidationError('Path escapes allowed directory');
+    }
+
+    // TOCTOU-safe rename: attempt directly, catch ENOENT and ignore.
+    // This eliminates the existsSync-then-rename race window.
+    if (enabled) {
+      try { await fs.rename(disabledPath, activePath); }
+      catch (e: unknown) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    } else {
+      try { await fs.rename(activePath, disabledPath); }
+      catch (e: unknown) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    }
+
+    svc.db.getDatabase()
+      .prepare('UPDATE documents SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, doc.id);
+    svc.gameDataService.reloadGameData();
+    res.json({ id: doc.id, enabled });
+  } catch (err) { next(err); }
+});
 
 export default router;
