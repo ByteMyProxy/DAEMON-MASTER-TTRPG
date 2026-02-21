@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Shield, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -6,26 +6,39 @@ import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
-import { getArmor } from '@shared/data/GameDataLoader';
+import { apiClient } from '@/lib/api';
 import type { StepProps } from './WizardShell';
 import type { Armor } from '@shared/types/gamedata';
 
 export function StepArmor({ state, dispatch, warnings }: StepProps) {
-  const armorCatalog = useMemo(() => getArmor(), []);
+  const [armorCatalog, setArmorCatalog] = useState<Armor[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    apiClient.get<{ items: Armor[] }>('/api/sourcebooks/catalog?category=armor')
+      .then((data) => { if (!cancelled) setArmorCatalog(data.items); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const filteredArmor = useMemo(() => {
+    if (state.sourcebookFilter === 'all') return armorCatalog;
+    return armorCatalog.filter((a) => a.source === state.sourcebookFilter);
+  }, [armorCatalog, state.sourcebookFilter]);
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
 
   const headArmors = useMemo(
-    () => armorCatalog.filter((a) => a.covers.includes('head')),
-    [armorCatalog]
+    () => filteredArmor.filter((a) => a.covers.includes('head')),
+    [filteredArmor]
   );
   const bodyArmors = useMemo(
-    () => armorCatalog.filter((a) => a.covers.includes('body')),
-    [armorCatalog]
+    () => filteredArmor.filter((a) => a.covers.includes('body')),
+    [filteredArmor]
   );
 
   const selectedHead = state.armorSelections.head;
   const selectedBody = state.armorSelections.body;
 
+  // Use full catalog for tooltip/detail lookups so selected items remain visible
+  // even when a sourcebook filter is active
   const selectedHeadItem = selectedHead
     ? armorCatalog.find((a) => a.name === selectedHead)
     : undefined;

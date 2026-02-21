@@ -230,6 +230,12 @@ export class ChromaDBService {
     await collection.delete({ ids });
   }
 
+  async deleteCollection(collectionName: string): Promise<void> {
+    this.validateCollectionName(collectionName);
+    await this.client.deleteCollection({ name: collectionName });
+    this.collections.delete(collectionName);
+  }
+
   async countDocuments(collectionName: string): Promise<number> {
     const collection = await this.getOrCreateCollection(collectionName);
     return await collection.count();

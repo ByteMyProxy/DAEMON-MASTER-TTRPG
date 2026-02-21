@@ -62,11 +62,12 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      // prepare() called exactly twice: entry 'extracting' + finally finalStatus
-      expect(db._prepareMock).toHaveBeenCalledTimes(2);
+      // First prepare/run sets game_data_status = 'extracting' at entry
       expect(db._prepareMock.mock.calls[0][0]).toContain("'extracting'");
-      // finally block writes the result status as first argument
-      expect(db._runMock.mock.calls[1][0]).toBe('extraction_complete');
+      // Finally block sets the terminal status — check the LAST run call because
+      // category-progress tracking now adds additional run() calls between entry and finally.
+      const runCalls = db._runMock.mock.calls as unknown[][];
+      expect(runCalls[runCalls.length - 1][0]).toBe('extraction_complete');
     });
 
     it('sets error in finally block when fs.readFile throws', async () => {
@@ -220,8 +221,10 @@ describe('GameDataExtractor', () => {
 
       // JSON written despite chunk-level failure
       expect(vi.mocked(fs.writeFile)).toHaveBeenCalledOnce();
-      // Status is extraction_complete (not error) — partial failure is first-class
-      expect(db._runMock.mock.calls[1][0]).toBe('extraction_complete');
+      // Status is extraction_complete (not error) — partial failure is first-class.
+      // Check the LAST run call because category-progress tracking adds intermediate run() calls.
+      const runCalls = db._runMock.mock.calls as unknown[][];
+      expect(runCalls[runCalls.length - 1][0]).toBe('extraction_complete');
 
       const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
       // Failed category (weapons) has 0 items

@@ -91,7 +91,19 @@ export class GameDataService {
               console.warn(`[GameDataService] Skipped ${skipped} invalid items in ${key} from ${path.basename(filePath)}`);
             }
 
-            (base[key] as unknown[]).push(...validItems);
+            const sourceName = path.basename(filePath, '.json');
+            const taggedItems = validItems.map(item => {
+              const record = item as Record<string, unknown>;
+              // Filter __proto__/constructor/prototype keys before spreading to prevent prototype pollution
+              const safe: Record<string, unknown> = {};
+              for (const k of Object.keys(record)) {
+                if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+                  safe[k] = record[k];
+                }
+              }
+              return { ...safe, source: sourceName };
+            });
+            (base[key] as unknown[]).push(...taggedItems);
           }
         }
       } catch (err) {

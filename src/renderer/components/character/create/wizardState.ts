@@ -20,6 +20,7 @@ export interface WizardState {
   equipmentBudget: { spent: number; fashionSpent: number };
   armorSelections: { head?: string; body?: string };
   fashionItems: FashionItem[];
+  sourcebookFilter: 'all' | string;
 }
 
 export type WizardAction =
@@ -43,6 +44,7 @@ export type WizardAction =
   | { type: 'TOGGLE_LOCK'; field: string }
   | { type: 'SET_CHARACTER'; character: Partial<CyberpunkCharacter> }
   | { type: 'SET_BUDGET'; spent: number; fashionSpent: number }
+  | { type: 'SET_SOURCEBOOK_FILTER'; filter: 'all' | string }
   | { type: 'CLEAR_STEP'; step: number };
 
 export const BASIC_SKILLS: CharacterSkill[] = [
@@ -127,6 +129,7 @@ export const initialWizardState: WizardState = {
   equipmentBudget: { spent: 0, fashionSpent: 0 },
   armorSelections: {},
   fashionItems: [],
+  sourcebookFilter: 'all',
 };
 
 export function wizardReducer(
@@ -366,6 +369,9 @@ export function wizardReducer(
         },
       };
 
+    case 'SET_SOURCEBOOK_FILTER':
+      return { ...state, sourcebookFilter: action.filter };
+
     case 'CLEAR_STEP': {
       switch (action.step) {
         case 0: {
@@ -454,6 +460,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
     equipmentBudget: { spent: 0, fashionSpent: 0 },
     armorSelections: {},
     fashionItems: [],
+    sourcebookFilter: 'all',
   };
 }
 

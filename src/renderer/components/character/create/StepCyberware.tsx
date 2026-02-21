@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { X, Brain, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -12,7 +12,7 @@ import {
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
 import { CyberwareTooltip } from './ItemTooltip';
-import { getCyberware } from '@shared/data/GameDataLoader';
+import { apiClient } from '@/lib/api';
 import type { StepProps } from './WizardShell';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware, CyberwareCategory } from '@shared/types/gamedata';
@@ -833,7 +833,18 @@ function CategoryPanel({
 export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   const [selectedCategory, setSelectedCategory] = useState<CyberwareCategory | null>(null);
 
-  const cyberwareCatalog = useMemo(() => getCyberware(), []);
+  const [cyberwareCatalog, setCyberwareCatalog] = useState<Cyberware[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    apiClient.get<{ items: Cyberware[] }>('/api/sourcebooks/catalog?category=cyberware')
+      .then((data) => { if (!cancelled) setCyberwareCatalog(data.items); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const filteredCyberware = useMemo(() => {
+    if (state.sourcebookFilter === 'all') return cyberwareCatalog;
+    return cyberwareCatalog.filter((c) => c.source === state.sourcebookFilter);
+  }, [cyberwareCatalog, state.sourcebookFilter]);
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
 
   const allCyberware = state.character.cyberware || [];
@@ -1028,7 +1039,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
 
           <CategoryPanel
             category={selectedCategoryData}
-            catalog={cyberwareCatalog}
+            catalog={filteredCyberware}
             installed={installedByCategory[selectedCategoryData.type]}
             allCyberware={allCyberware}
             onAdd={handleAdd}
