@@ -121,8 +121,8 @@ describe('LLMClient - CLI Provider', () => {
         '--print',
         '--model', 'sonnet',
         '--max-turns', '1',
-        '--max-tokens', '4096',
         '--system-prompt', 'system prompt',
+        '--',  // injection sentinel
         'user prompt',
       ]),
       expect.objectContaining({
