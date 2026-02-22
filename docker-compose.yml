@@ -12,15 +12,23 @@ services:
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
       - OLLAMA_BASE_URL=http://ollama:11434
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - CLAUDE_API_KEY=${CLAUDE_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
+      - OLLAMA_PULL_TIMEOUT_MS=${OLLAMA_PULL_TIMEOUT_MS:-900000}
+      - OLLAMA_EMBED_TIMEOUT_MS=${OLLAMA_EMBED_TIMEOUT_MS:-120000}
       - UV_CACHE_DIR=/app/.uv-cache
       - ADMIN_TOKEN=${ADMIN_TOKEN}
     volumes:
       - data:/app/data
       - pdfs:/app/pdfs
       - uv-cache:/app/.uv-cache
-    tmpfs:
-      - /app/temp-uploads:size=100M
+      - claude-config:/home/appuser/.claude  # Persists claude CLI OAuth session across restarts; run `docker exec -it daemon-master-daemon-master-1 claude login` once after first deploy
+      - type: tmpfs
+        target: /app/temp-uploads
+        tmpfs:
+          size: 104857600  # 100M — long-form required so mode can be set
+          mode: 0777       # appuser needs write access; tmpfs replaces chown'd dir at runtime
     depends_on:
       chromadb:
         condition: service_healthy
@@ -35,10 +43,14 @@ services:
       timeout: 10s
       retries: 3
 
+  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   chromadb:
     image: chromadb/chroma:1.4.1
+    # ACCEPTED RISK: ChromaDB 1.4.x Rust frontend writes a config file outside the data volume
+    # at startup, incompatible with read_only: true. Compensating controls: no-new-privileges,
+    # internal-only bridge network (no host port binding), token auth enforced.
     volumes:
-      - chroma-data:/chroma/chroma
+      - chroma-data:/data
     environment:
       - IS_PERSISTENT=TRUE
       - ANONYMIZED_TELEMETRY=FALSE
@@ -47,22 +59,26 @@ services:
     networks:
       - internal
     restart: unless-stopped
-    read_only: true
     security_opt:
       - no-new-privileges:true
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8000/api/v2/heartbeat"]
+      # ChromaDB 1.4.x Rust image has no wget/curl/python — use bash /dev/tcp for health check
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8000 && printf 'GET /api/v2/heartbeat HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200 OK'"]
       interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 30s
 
+  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   ollama:
     image: ollama/ollama:0.6.2  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
     # ACCEPTED RISK: Ollama upstream image runs as root (required for GPU access; writes to /root/.ollama).
-    # Non-root variant unavailable. Compensating controls: read_only, no-new-privileges, internal-only
-    # bridge network (no host port binding), pinned image. Revisit when upstream adds non-root support.
+    # Non-root variant unavailable. read_only removed: NVIDIA container runtime (libnvidia-container)
+    # writes device hooks to paths outside /root/.ollama and /tmp since Ollama 0.5.x.
+    # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding),
+    # pinned image. Revisit when upstream adds non-root support.
     volumes:
       - ${OLLAMA_DATA_PATH:-ollama-data}:/root/.ollama
     environment:
@@ -70,7 +86,6 @@ services:
     networks:
       - internal
     restart: unless-stopped
-    read_only: true
     security_opt:
       - no-new-privileges:true
     tmpfs:
@@ -99,4 +114,5 @@ volumes:
   chroma-data:
   ollama-data:
   uv-cache:
+  claude-config:  # Claude CLI OAuth session — seeded from image on first use; run `claude login` once
   # hf-cache removed — embedding model now managed by Ollama service

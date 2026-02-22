@@ -152,14 +152,21 @@ export class LLMClient {
   }
 
   private completeCLI(systemPrompt: string, userPrompt: string): Promise<LLMResponse> {
+    // SEC: Guard against empty systemPrompt — an empty string would cause '--system-prompt' to
+    // consume the next argument ('--') as its value, shifting all remaining args and breaking
+    // the '--' injection barrier. (A03 Injection)
+    if (!systemPrompt.trim()) {
+      return Promise.reject(new Error('System prompt must not be empty'));
+    }
+
     return new Promise<LLMResponse>((resolve, reject) => {
       const args = [
         '--output-format', 'stream-json',
         '--print',
         '--model', 'sonnet',
         '--max-turns', '1',
-        '--max-tokens', String(MAX_TOKENS),
         '--system-prompt', systemPrompt,
+        '--',  // SEC: Prevents systemPrompt/userPrompt from being parsed as flags
         userPrompt,
       ];
 
