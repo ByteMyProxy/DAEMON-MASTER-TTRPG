@@ -91,13 +91,47 @@ npm run dev          # Vite + Node hot reload
 ### Deploy to Unraid/Docker
 
 ```bash
-# Copy .env.example to .env and configure API keys
-cp .env.example .env
+# Generate .env with required secrets (idempotent — safe to re-run)
+./scripts/setup.sh
 
 # Build and run
 docker-compose up -d --build
 
 # Access at http://your-server:3000
+```
+
+## Troubleshooting
+
+### Containers fail to start after crash or force-stop
+
+If Ollama exited uncleanly (OOM kill, SIGKILL, power loss), the NVIDIA runtime may
+hold a stale lock on the GPU device:
+
+```bash
+# Check for zombie processes holding the GPU
+nvidia-smi
+
+# Scoped cleanup (removes only this project's containers and networks)
+docker-compose down --remove-orphans
+
+# Restart
+docker-compose up -d --build
+```
+
+If `docker-compose down` doesn't resolve it:
+```bash
+# Reload the NVIDIA kernel module (requires sudo)
+sudo rmmod nvidia_drm nvidia_modeset nvidia && sudo modprobe nvidia
+docker-compose up -d --build
+```
+
+### ChromaDB stuck in "starting" health check
+
+ChromaDB requires ~30s to initialize on cold starts. If it remains unhealthy after 2 minutes:
+```bash
+docker logs chromadb   # Check for auth errors (empty CHROMADB_TOKEN)
+./scripts/setup.sh     # Regenerates missing tokens
+docker-compose down && docker-compose up -d --build
 ```
 
 ## Roadmap
