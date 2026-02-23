@@ -1,10 +1,11 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { timingSafeEqual } from 'crypto';
+import { timingSafeEqual, createHash } from 'crypto';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
+import { createReadStream } from 'fs';
 import { ValidationError, NotFoundError, ConflictError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { createPdfConverter } from '../services/pdf/index.js';
@@ -21,6 +22,8 @@ const EXPANSIONS_DIR = './data/expansions';
 const STAGING_DIR = `${EXPANSIONS_DIR}/staging`;
 const STAGING_DIR_RESOLVED = path.resolve(STAGING_DIR);
 const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
+const CACHE_DIR = './data/sourcebook-md';
+const CACHE_DIR_RESOLVED = path.resolve(CACHE_DIR);
 
 /** Sanitize a value for use in log messages — strips control characters to prevent log injection */
 function sanitizeLog(value: string): string {
@@ -117,6 +120,32 @@ router.post('/import',
         throw new ValidationError('file required');
       }
 
+      // ---- Early return: sourcebook already fully imported with same PDF ----
+      // Hash the PDF and check BEFORE sending the 202 response.
+      // If a document record exists with matching (source_name, pdf_source_hash),
+      // the sourcebook is already imported. Return 200 synchronously.
+      // This avoids both: (a) the ConflictError processUpload() would throw on
+      // duplicate (source_name, file_hash), and (b) ERR_HTTP_HEADERS_SENT from
+      // trying to send a second response after the 202.
+      const fileExt = path.extname(req.file.originalname).toLowerCase();
+      if (fileExt === '.pdf') {
+        const pdfHash = await hashFile(req.file.path);
+        const alreadyImported = svc.db.getDatabase().prepare(
+          "SELECT id FROM documents WHERE source_name = ? AND scope = 'global' AND pdf_source_hash = ? LIMIT 1"
+        ).get(source_name, pdfHash) as { id: string } | undefined;
+        if (alreadyImported) {
+          console.log(`[Sourcebooks] Already imported ${sanitizeLog(source_name)} with same PDF hash — skipping`); // nosemgrep: console-log-express
+          await fs.unlink(req.file.path).catch(() => {});
+          tempFilePath = undefined;
+          res.status(200).json({
+            message: 'Sourcebook already imported with identical PDF',
+            id: alreadyImported.id,
+            cached: true,
+          });
+          return;
+        }
+      }
+
       const sourcebookId = uuidv4();
 
       // Respond immediately with 202
@@ -137,8 +166,19 @@ router.post('/import',
         filePath: req.file.path,
         filename: req.file.originalname,
         fileSize: req.file.size,
-        fileExt: path.extname(req.file.originalname).toLowerCase()
+        fileExt
       }).catch(err => {
+        // SECURITY MEDIUM: Concurrent duplicate upload is benign. The error may be
+        // either ConflictError (from processUpload) or SqliteError with code
+        // SQLITE_CONSTRAINT_UNIQUE (from idx_documents_global_dedup when two
+        // concurrent processSourcebook() calls both pass the SELECT at
+        // MarkdownExtractor.ts:199-201 before either INSERT completes at
+        // MarkdownExtractor.ts:234-244). Handle both gracefully.
+        if (err instanceof ConflictError ||
+            (err instanceof Error && 'code' in err && err.code === 'SQLITE_CONSTRAINT_UNIQUE')) {
+          console.log(`[Sourcebooks] Duplicate upload detected for ${sanitizeLog(source_name)} — ignoring`); // nosemgrep: console-log-express
+          return;
+        }
         console.error(`[Sourcebooks] Background processing error for ${sanitizeLog(source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
         // Update any document in intermediate state to 'error' for this source_name
         try {
@@ -164,6 +204,17 @@ router.post('/import',
   }
 );
 
+/** Stream-hash a file with SHA-256. Returns hex digest. */
+async function hashFile(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(filePath);
+    stream.on('error', reject);
+    stream.on('data', (chunk: string | Buffer) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
 async function processSourcebook(params: {
   svc: ServiceRequest['services'];
   sourcebookId: string;
@@ -177,16 +228,58 @@ async function processSourcebook(params: {
 
   const pipelineStart = Date.now();
   let pdfMs = 0;
-  let markdownContent: string;
+  let markdownContent = '';
   let workingFilePath = filePath;
   let processUploadCompleted = false;
   let stagingPath = '';
+  const pipelineState: { cachePath?: string; pdfHash?: string } = {};
 
   // Step 1: Convert PDF to markdown (or read markdown directly).
   if (fileExt === '.pdf') {
     const pdfStart = Date.now();
-    const converter = await createPdfConverter();
-    markdownContent = await converter.convert(filePath);
+
+    // Hash PDF for cache invalidation (also used for DB metadata below)
+    const pdfHash = await hashFile(filePath);
+
+    // ---- Cache-hit check: filesystem only ----
+    // After document deletion, the DB row is gone but the cache file may remain.
+    // No DB query needed — just check if the cache file exists on disk.
+    const cachePath = path.join(CACHE_DIR_RESOLVED, path.basename(sourceName) + '.md');  // nosemgrep: path-join-resolve-traversal -- confinement check immediately below
+    if (!path.resolve(cachePath).startsWith(CACHE_DIR_RESOLVED + path.sep)) {  // nosemgrep: path-join-resolve-traversal -- resolve() IS the traversal check; false positive
+      throw new ValidationError('Invalid sourcebook path');
+    }
+
+    const MAX_CACHE_READ_BYTES = 500 * 1024 * 1024; // 500MB — matches MAX_EXTRACTED_TEXT_MB and DoclingHttpConverter MAX_MARKDOWN_BYTES (SEC: A05 defence-in-depth)
+    let cacheHit = false;
+    try {
+      // SEC: Read directly and catch ENOENT — eliminates TOCTOU window that a separate fs.access() would create
+      const cached = await fs.readFile(cachePath, 'utf-8');
+      if (cached.length > MAX_CACHE_READ_BYTES) {
+        console.warn(`[Sourcebooks] Cache file for ${sanitizeLog(sourceName)} exceeds size limit — re-converting`); // nosemgrep: console-log-express
+      } else {
+        markdownContent = cached;
+        cacheHit = true;
+        console.log(`[Sourcebooks] Cache hit for ${sanitizeLog(sourceName)} — skipping Docling`); // nosemgrep: console-log-express
+      }
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      // Cache file missing on disk — fall through to convert
+    }
+
+    if (!cacheHit) {
+      const converter = await createPdfConverter();
+      markdownContent = await converter.convert(filePath);
+
+      // Persist markdown cache — atomic write via temp file
+      await fs.mkdir(CACHE_DIR_RESOLVED, { recursive: true });
+      const tmpPath = cachePath + '.tmp';
+      await fs.writeFile(tmpPath, markdownContent, 'utf-8');
+      await fs.rename(tmpPath, cachePath);
+    }
+
+    // Store cache path + pdf hash for DB update after document record is created
+    Object.assign(pipelineState, { cachePath, pdfHash });
+
     pdfMs = Date.now() - pdfStart;
 
     // Write converted markdown to temp file for MarkdownExtractor
@@ -220,6 +313,15 @@ async function processSourcebook(params: {
     svc.db.getDatabase().prepare(
       'UPDATE documents SET processing_started_at = ? WHERE id = ?'
     ).run(new Date(pipelineStart).toISOString(), result.document.id);
+
+    // Persist cache metadata to DB after document record is created.
+    // SEC: Store relative path (relative to CACHE_DIR_RESOLVED) to avoid exposing internal filesystem paths in the DB.
+    if (pipelineState.cachePath && pipelineState.pdfHash) {
+      const relativeCachePath = path.relative(CACHE_DIR_RESOLVED, pipelineState.cachePath);
+      svc.db.getDatabase().prepare(
+        'UPDATE documents SET md_cache_path = ?, pdf_source_hash = ? WHERE id = ?'
+      ).run(relativeCachePath, pipelineState.pdfHash, result.document.id);
+    }
 
     const vecStart = Date.now();
     await svc.vectorService.vectorizeDocument(
@@ -334,6 +436,67 @@ router.get('/catalog', async (req: Request, res: Response, next: NextFunction) =
   } catch (error) {
     next(error);
   }
+});
+
+// GET /api/sourcebooks/cache
+// Returns all sourcebooks that have a cached markdown file, with file metadata.
+// MUST be registered before /:id/status to avoid matching "cache" as :id
+router.get('/cache', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const rows = svc.db.getDatabase().prepare(
+      "SELECT id, source_name, md_cache_path FROM documents WHERE scope = 'global' AND md_cache_path IS NOT NULL ORDER BY source_name ASC"
+    ).all() as { id: string; source_name: string; md_cache_path: string }[];
+
+    const entries = await Promise.all(rows.map(async (row) => {
+      try {
+        const cp = path.resolve(CACHE_DIR_RESOLVED, row.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check on next line
+        if (!cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) return null;  // skip invalid paths
+        const stat = await fs.stat(cp);
+        return {
+          id: row.id,
+          source_name: row.source_name,
+          cache_size_bytes: stat.size,
+          cached_at: stat.mtime.toISOString(),
+        };
+      } catch {
+        return null;  // file missing on disk — skip
+      }
+    }));
+
+    res.json({ cache: entries.filter(Boolean) });
+  } catch (err) { next(err); }
+});
+
+// DELETE /api/sourcebooks/:id/cache
+// Deletes the cached markdown file and clears the DB columns for one sourcebook.
+router.delete('/:id/cache',
+  importAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
+    const svc = (req as ServiceRequest).services;
+    const doc = svc.db.getDatabase()
+      .prepare("SELECT id, md_cache_path FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; md_cache_path: string | null } | undefined;
+    if (!doc) throw new NotFoundError('Sourcebook');
+    if (!doc.md_cache_path) {
+      res.status(204).send();
+      return;
+    }
+    const cp = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
+    if (!cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
+      throw new ValidationError('Invalid sourcebook path');
+    }
+    try { await fs.unlink(cp); } catch { /* file may already be gone */ }
+    // Only clear md_cache_path. Preserve pdf_source_hash so the
+    // already-imported check in POST /import still detects the same PDF on re-upload.
+    svc.db.getDatabase().prepare(
+      'UPDATE documents SET md_cache_path = NULL WHERE id = ?'
+    ).run(doc.id);
+    res.status(204).send();
+  } catch (err) { next(err); }
 });
 
 // GET /api/sourcebooks
@@ -493,8 +656,8 @@ router.delete('/:id',
     if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
     const svc = (req as ServiceRequest).services;
     const doc = svc.db.getDatabase()
-      .prepare("SELECT id, source_name FROM documents WHERE id = ? AND scope = 'global'")
-      .get(id) as { id: string; source_name: string } | undefined;
+      .prepare("SELECT id, source_name, md_cache_path FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string; md_cache_path: string | null } | undefined;
     if (!doc) throw new NotFoundError('Sourcebook');
     const sourceName = path.basename(doc.source_name ?? '');
     if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
@@ -523,6 +686,14 @@ router.delete('/:id',
       throw new ValidationError('Path escapes allowed directory');
     }
     try { await fs.unlink(stagingPath); } catch { /* file may not exist */ }
+
+    // Clean up markdown cache file
+    if (doc.md_cache_path) {
+      const cp = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
+      if (cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
+        try { await fs.unlink(cp); } catch { /* file may not exist */ }
+      }
+    }
 
     svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
     svc.gameDataService.reloadGameData();
