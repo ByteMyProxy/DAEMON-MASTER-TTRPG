@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiClient, resolvedBaseUrl } from '@/lib/api';
+import { apiClient, resolvedBaseUrl, getAuthHeaders } from '@/lib/api';
 import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
 
 export interface UploadedSourcebook {
@@ -86,9 +86,11 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
       // Must use raw fetch with FormData -- apiClient sets Content-Type: application/json
       // which breaks multipart uploads. Browser auto-sets the multipart boundary.
       // resolvedBaseUrl handles Docker deployments where VITE_API_URL is set.
+      // getAuthHeaders() forwards the Bearer token when VITE_ADMIN_TOKEN is configured.
       const res = await fetch(`${resolvedBaseUrl}/api/sourcebooks/import`, {
         method: 'POST',
         credentials: 'same-origin',
+        headers: getAuthHeaders(),
         body: formData,
       });
 
@@ -99,6 +101,15 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
 
       const data = await res.json() as { id: string };
       await get().fetchSourcebooks();
+      // If the item is already in error state by the time the first fetch resolves
+      // (e.g. duplicate conflict detected synchronously), surface the error banner
+      // immediately rather than waiting for the first poll tick (3 s delay).
+      const uploaded = get().sourcebooks.find(s => s.id === data.id);
+      if (uploaded && (uploaded.status === 'error' || uploaded.game_data_status === 'error')) {
+        const detail = uploaded.error_message ?? 'Processing failed';
+        set({ error: `Import failed for "${uploaded.source_name ?? 'Unknown'}": ${detail}`, loading: false });
+        return data.id;
+      }
       set({ loading: false });
       return data.id;
     } catch (err) {
@@ -159,12 +170,15 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
       // Timeout check: 15 minutes
       if (startTime && Date.now() - startTime > POLL_TIMEOUT_MS) {
         get().stopPolling(id);
+        const timedOut = get().sourcebooks.find(s => s.id === id);
+        const name = timedOut?.source_name ?? 'Unknown';
         set(state => ({
           sourcebooks: state.sourcebooks.map(s =>
             s.id === id
               ? { ...s, status: 'error', error_message: 'Import timed out. Please retry.' }
               : s
           ),
+          error: `Import timed out for "${name}". Please retry.`,
         }));
         return;
       }
@@ -184,21 +198,34 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
 
         const updated = data.sourcebooks.find(s => s.id === id);
         if (!updated) {
-          get().stopPolling(id);
+          // DB record not yet created (background processSourcebook still running).
+          // Keep polling — timeout handles cleanup if it never appears.
           return;
         }
 
         const normalizedUpdated: UploadedSourcebook = { ...updated, enabled: !!updated.enabled };
 
-        set(state => ({
-          sourcebooks: state.sourcebooks.map(s =>
-            s.id === id ? normalizedUpdated : s
-          ),
-        }));
+        set(state => {
+          const exists = state.sourcebooks.some(s => s.id === id);
+          if (exists) {
+            return { sourcebooks: state.sourcebooks.map(s => s.id === id ? normalizedUpdated : s) };
+          }
+          // Book appeared in DB after the initial fetchSourcebooks() returned — add it now.
+          return { sourcebooks: [...state.sourcebooks, normalizedUpdated] };
+        });
 
         // Stop polling when both pipelines reach terminal state
         if (isTerminal(normalizedUpdated)) {
           get().stopPolling(id);
+          // Surface background processing errors as a visible banner so the user
+          // is notified even when no registry card slot is visible for this sourcebook.
+          const ragFailed = normalizedUpdated.status === 'error';
+          const gameFailed = normalizedUpdated.game_data_status === 'error';
+          if (ragFailed || gameFailed) {
+            const name = normalizedUpdated.source_name ?? 'Unknown';
+            const detail = normalizedUpdated.error_message ?? 'Processing failed';
+            set({ error: `Import failed for "${name}": ${detail}` });
+          }
         }
       } catch (err) {
         console.error(`[sourcebookStore] poll tick for ${id}:`, err); // nosemgrep: unsafe-formatstring

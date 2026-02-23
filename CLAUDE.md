@@ -72,7 +72,7 @@ Services are instantiated in `src/main/server.ts` and injected into Express requ
 
 Key services:
 - `DatabaseService` — SQLite with auto-migration (schema_version table, currently v5). WAL mode, foreign keys enabled.
-- `LLMClient` — Dual-provider: Anthropic SDK (Claude) or OpenAI SDK (OpenRouter). Auto-detects from env vars.
+- `LLMClient` — Primary: Claude CLI (subprocess, Docker production path). Fallbacks: Anthropic SDK, OpenAI SDK (OpenRouter). Auto-detects from env vars; CLI takes precedence when available.
 - `CampaignManager` / `SessionManager` — Campaign lifecycle, session CRUD
 - `CharacterManager` — Character library (standalone characters, assignable to campaigns)
 - `CombatService` — Initiative, damage, armor ablation, critical injuries
@@ -114,6 +114,9 @@ Static JSON catalogs in `src/shared/data/cyberpunk-red/`:
 - Accessor functions in `src/shared/data/GameDataLoader.ts`
 
 ### Game Data Extraction Pipeline
+
+> **Dev/troubleshooting only** — this pipeline runs locally and requires Claude CLI + uvx.
+> It is not part of the production Docker workflow (PDF conversion uses the Docling sidecar).
 
 To extract or enrich game data from sourcebook PDFs, use `/extract-gamedata <category>`:
 

@@ -43,7 +43,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 60 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 210 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (ext === '.pdf' && file.mimetype === 'application/pdf') {
@@ -121,7 +121,7 @@ router.post('/import',
 
       // Respond immediately with 202
       res.status(202).json({
-        sourcebook_id: sourcebookId,
+        id: sourcebookId,
         source_name,
         rag: { status: 'processing' },
         game_data: { status: 'processing' }
@@ -183,22 +183,10 @@ async function processSourcebook(params: {
   let stagingPath = '';
 
   // Step 1: Convert PDF to markdown (or read markdown directly).
-  // ClaudeDoclingConverter is the primary converter (higher quality).
-  // If it fails for any runtime reason (e.g. nested Claude Code session,
-  // missing API key, Docling MCP unavailable), fall back to PdfParseConverter
-  // so the import still completes — with a logged warning that the result may
-  // be lower fidelity. The fallback is explicit; silent degradation is avoided.
   if (fileExt === '.pdf') {
     const pdfStart = Date.now();
-    const primaryConverter = await createPdfConverter();
-    try {
-      markdownContent = await primaryConverter.convert(filePath);
-    } catch (primaryErr) {
-      const primaryName = primaryConverter.constructor.name;
-      console.warn(`[Sourcebooks] ${primaryName} failed for ${sanitizeLog(sourceName)}, falling back to PdfParseConverter. Fidelity may be lower. Error: ${primaryErr instanceof Error ? primaryErr.message.slice(0, 200) : String(primaryErr)}`);
-      const { PdfParseConverter } = await import('../services/pdf/PdfParseConverter.js');
-      markdownContent = await new PdfParseConverter().convert(filePath);
-    }
+    const converter = await createPdfConverter();
+    markdownContent = await converter.convert(filePath);
     pdfMs = Date.now() - pdfStart;
 
     // Write converted markdown to temp file for MarkdownExtractor
@@ -482,7 +470,7 @@ router.post('/:id/re-extract',
         throw new ValidationError('Invalid sourcebook path');
       }
 
-      res.status(202).json({ message: 'Re-extraction started', sourcebook_id: id });
+      res.status(202).json({ message: 'Re-extraction started', id: id });
 
       // Fire-and-forget: extract() manages game_data_status internally via try/finally
       svc.gameDataExtractor.extract(id, stagingPath, targetCategories)

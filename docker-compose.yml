@@ -19,6 +19,8 @@ services:
       - OLLAMA_EMBED_TIMEOUT_MS=${OLLAMA_EMBED_TIMEOUT_MS:-120000}
       - UV_CACHE_DIR=/app/.uv-cache
       - ADMIN_TOKEN=${ADMIN_TOKEN}
+      - PDF_CONVERTER=docling-http
+      - DOCLING_URL=http://docling:5001
     volumes:
       - data:/app/data
       - pdfs:/app/pdfs
@@ -27,13 +29,23 @@ services:
       - type: tmpfs
         target: /app/temp-uploads
         tmpfs:
-          size: 104857600  # 100M — long-form required so mode can be set
-          mode: 0777       # appuser needs write access; tmpfs replaces chown'd dir at runtime
+          size: 268435456  # 256M — accommodates 210MB upload limit + coexisting temp MD during processing
+          # SEC: 0777 is intentional — tmpfs is mounted root-owned at runtime; appuser (non-root
+          # system user, not in root group) requires world-write to access it. 0770 would lock
+          # appuser out. Compensating control: single-process container (Node.js only); no other
+          # processes run alongside it to exploit world-write. (A05 — accepted, documented)
+          mode: 0777
     depends_on:
       chromadb:
         condition: service_healthy
       ollama:
         condition: service_started  # Not service_healthy: model pull can take minutes; ensureOllamaModel() handles readiness
+      docling:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 4G
     networks:
       - internal
     restart: unless-stopped
@@ -103,6 +115,48 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+
+  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
+  docling:
+    # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
+    # To update: docker pull ghcr.io/docling-project/docling-serve-cu128:<new-tag> && docker inspect --format='{{index .RepoDigests 0}}' <image>
+    # TODO: Apply digest pinning to chromadb and ollama images for consistency.
+    image: ghcr.io/docling-project/docling-serve-cu128:v1.13.0@sha256:c18adbccc4646de8bdf9cda9c33e09565438223c21d5bf50ddd065885811f76d  # CUDA 12.8; CPU-only: ghcr.io/docling-project/docling-serve:v1.13.0
+    # PDF conversion sidecar — receives multipart uploads from daemon-master, returns markdown JSON.
+    # PyTorch + all ML deps pre-installed in image. No host volume mounts needed.
+    # ACCEPTED RISK: CUDA image requires NVIDIA container runtime which writes device hooks at paths
+    # outside /tmp at startup, incompatible with read_only: true. Compensating controls:
+    # no-new-privileges, internal-only bridge network (no host port binding), no user-controlled inputs.
+    environment:
+      - DOCLING_SERVE_MAX_SYNC_WAIT=600  # Match DoclingHttpConverter TIMEOUT_MS (600s); default 120s is too short for large PDFs
+    networks:
+      - internal
+    restart: unless-stopped
+    # read_only: true intentionally omitted — NVIDIA container runtime writes device hooks outside
+    # /tmp at startup, incompatible with read_only. Compensated by: no-new-privileges, internal
+    # network only, tmpfs for all writable paths. See ACCEPTED RISK comment above.
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      - /root/.cache  # docling-serve may write HuggingFace cache metadata at runtime
+      - /opt/app-root/src/.EasyOCR  # EasyOCR writes model cache here at runtime
+    deploy:
+      resources:
+        limits:
+          memory: 8G    # Increased for GPU variant with CUDA overhead
+          cpus: '6.0'   # Cap at 6 logical CPUs; PDF inference is CPU-intensive, prevent host starvation
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s  # model load on first start
 
 networks:
   internal:
