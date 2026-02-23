@@ -46,17 +46,29 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
     ? armorCatalog.find((a) => a.name === selectedBody)
     : undefined;
 
-  const handleSelect = (slot: 'head' | 'body', armor: Armor) => {
-    dispatch({
-      type: 'SELECT_ARMOR',
-      slot,
-      armorName: armor.name,
-      sp: armor.sp,
-    });
+  const isFullBodyArmor = (armor: Armor) =>
+    armor.covers.includes('head') && armor.covers.includes('body');
+
+  const handleSelect = (_slot: 'head' | 'body', armor: Armor) => {
+    if (isFullBodyArmor(armor)) {
+      // Fill both slots simultaneously — dedup in compliance prevents double cost
+      dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: armor.name, sp: armor.sp });
+      dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: armor.name, sp: armor.sp });
+    } else {
+      dispatch({ type: 'SELECT_ARMOR', slot: _slot, armorName: armor.name, sp: armor.sp });
+    }
   };
 
   const handleDeselect = (slot: 'head' | 'body') => {
-    dispatch({ type: 'SELECT_ARMOR', slot, armorName: null, sp: 0 });
+    const currentName = slot === 'head' ? selectedHead : selectedBody;
+    const armorItem = currentName ? armorCatalog.find((a) => a.name === currentName) : undefined;
+    if (armorItem && isFullBodyArmor(armorItem)) {
+      // Clear both slots together for full-body armor
+      dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: null, sp: 0 });
+      dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: null, sp: 0 });
+    } else {
+      dispatch({ type: 'SELECT_ARMOR', slot, armorName: null, sp: 0 });
+    }
   };
 
   const renderSlot = (
