@@ -15,11 +15,19 @@ async function isClaudeAvailable(): Promise<boolean> {
 
 export async function createPdfConverter(): Promise<PdfConverter> {
   const envOverride = process.env.PDF_CONVERTER;
+  const doclingUrl = process.env.DOCLING_URL;
 
   if (envOverride === 'pdf-parse') {
     const { PdfParseConverter } = await import('./PdfParseConverter.js');
     console.log('[PdfConverter] Using PdfParseConverter (env override)');
     return new PdfParseConverter();
+  }
+
+  // Auto-select sidecar when DOCLING_URL is set, unless explicitly overridden to claude-docling
+  if (envOverride === 'docling-http' || (doclingUrl && envOverride !== 'claude-docling')) {
+    const { DoclingHttpConverter } = await import('./DoclingHttpConverter.js');
+    console.log(`[PdfConverter] Using DoclingHttpConverter (${doclingUrl || 'http://docling:5001'})`);
+    return new DoclingHttpConverter();
   }
 
   if (envOverride === 'claude-docling' || await isClaudeAvailable()) {
@@ -29,7 +37,7 @@ export async function createPdfConverter(): Promise<PdfConverter> {
   }
 
   const { PdfParseConverter } = await import('./PdfParseConverter.js');
-  console.log('[PdfConverter] claude not found in PATH, falling back to PdfParseConverter');
+  console.log('[PdfConverter] No sidecar or claude available, falling back to PdfParseConverter');
   return new PdfParseConverter();
 }
 

@@ -17,7 +17,7 @@ An intelligent, self-hosted companion for running single-player Cyberpunk Red ca
 ## Tech Stack
 
 **Frontend**: React + Vite, Tailwind CSS + shadcn/ui, Zustand
-**Backend**: Node.js + Express, SQLite, Anthropic SDK, OpenRouter
+**Backend**: Node.js + Express, SQLite, Claude CLI (primary LLM), Anthropic SDK / OpenRouter (fallbacks)
 **Vector DB**: Chroma or Qdrant
 **Deployment**: Docker + Docker Compose (Unraid optimized)
 
@@ -27,7 +27,7 @@ An intelligent, self-hosted companion for running single-player Cyberpunk Red ca
 daemon-master/
 ├── src/
 │   ├── main/              # Node.js backend
-│   │   ├── llm/           # API clients (Claude, OpenRouter)
+│   │   ├── llm/           # LLM client (Claude CLI primary; SDK/OpenRouter fallbacks)
 │   │   ├── rag/           # Vector DB, embeddings
 │   │   ├── pdf/           # PDF ingestion
 │   │   ├── db/            # SQLite operations
@@ -78,7 +78,8 @@ DAEMON//MASTER includes a repeatable pipeline for extracting game data (weapons,
 - [Ollama](https://ollama.com/download) (for local development)
   - Run once after install: `ollama pull mxbai-embed-large`
   - In Docker: pulled automatically on first startup
-- Claude API key or OpenRouter API key
+- Claude CLI authenticated (`claude login`) — primary LLM provider in Docker
+- Claude API key or OpenRouter API key — fallbacks for non-Docker environments
 
 ### Development
 
