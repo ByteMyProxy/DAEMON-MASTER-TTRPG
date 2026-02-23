@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Trash2, Pencil } from 'lucide-react';
+import { ArrowLeft, Plus, Trash2, Pencil } from 'lucide-react';
 import type { LibraryCharacter } from '@shared/types/character';
+import type { CampaignMetadata } from '@shared/types/campaign';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useCampaignStore } from '@/state/campaignStore';
-import { CharacterCard } from '@/components/character/CharacterCard';
+import { CampaignCard } from '@/components/dashboard/CampaignCard';
+import { CreateCampaignDialog } from '@/components/dashboard/CreateCampaignDialog';
+import { DeleteConfirmDialog } from '@/components/dashboard/DeleteConfirmDialog';
 import { CharacterEmptyState } from '@/components/character/CharacterEmptyState';
 import { CharacterSheet } from '@/components/character/CharacterSheet';
 import { AssignCharacterDialog } from '@/components/character/AssignCharacterDialog';
@@ -16,10 +19,15 @@ import { Badge } from '@/components/ui/badge';
 
 export function CharacterPage() {
   const navigate = useNavigate();
-  const { characters, activeCharacter, reputation, corpoHeat, loading, error, fetchCharacters, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
+  const { activeCharacter, reputation, corpoHeat, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
-  const { activeCampaign, activateCampaign, deactivateCampaign } = useCampaignStore();
+  const { campaigns, activeCampaign, fetchCampaigns, activateCampaign } = useCampaignStore();
+
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [selectedLibraryChar, setSelectedLibraryChar] = useState<LibraryCharacter | null>(null);
+  const [assignTargetId, setAssignTargetId] = useState<string | null>(null);
+  const [campaignDeleteTarget, setCampaignDeleteTarget] = useState<CampaignMetadata | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LibraryCharacter | null>(null);
@@ -27,30 +35,31 @@ export function CharacterPage() {
   const [unassignDialogOpen, setUnassignDialogOpen] = useState(false);
 
   useEffect(() => {
-    fetchCharacters();
+    fetchCampaigns();
     fetchLibraryCharacters();
-  }, [fetchCharacters, fetchLibraryCharacters]);
+  }, [fetchCampaigns, fetchLibraryCharacters]);
 
   useEffect(() => {
-    if (activeCampaign) {
-      fetchCharacter(activeCampaign.id);
+    if (selectedCampaignId) {
+      fetchCharacter(selectedCampaignId);
     } else {
       clear();
     }
-  }, [activeCampaign, fetchCharacter, clear]);
+  }, [selectedCampaignId, fetchCharacter, clear]);
 
   const displayError = error || libraryError;
   const isLoading = loading || libraryLoading;
-  const hasNoCharacters = characters.length === 0 && libraryCharacters.length === 0;
-  const showingDetail = activeCampaign || selectedLibraryChar;
-  const showingLibrary = !activeCampaign && !selectedLibraryChar;
+  const selectedCampaign = campaigns.find(c => c.id === selectedCampaignId) ?? null;
+  const hasNoCharacters = campaigns.length === 0 && libraryCharacters.length === 0;
+  const showingCampaignDetail = !!selectedCampaignId;
+  const showingLibraryDetail = !selectedCampaignId && !!selectedLibraryChar;
+  const showingLibrary = !selectedCampaignId && !selectedLibraryChar;
 
   async function handleExport() {
-    if (!activeCampaign) return;
+    if (!selectedCampaignId) return;
     setExporting(true);
     try {
-      await exportCharacter(activeCampaign.id);
-      // Success feedback shown via store
+      await exportCharacter(selectedCampaignId);
     } catch {
       // Error shown via store
     } finally {
@@ -59,10 +68,10 @@ export function CharacterPage() {
   }
 
   async function handleUnassign() {
-    if (!activeCampaign) return;
+    if (!selectedCampaignId) return;
     setUnassigning(true);
     try {
-      await unassignCharacter(activeCampaign.id);
+      await unassignCharacter(selectedCampaignId);
       await useCampaignStore.getState().fetchCampaigns();
     } catch {
       // Error shown via store
@@ -75,14 +84,22 @@ export function CharacterPage() {
     <div className="p-6 space-y-6 h-full overflow-y-auto">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          {showingDetail && (
+          {showingCampaignDetail && (
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => {
-                deactivateCampaign();
-                setSelectedLibraryChar(null);
-              }}
+              onClick={() => setSelectedCampaignId(null)}
+              className="text-text-muted hover:text-neon-cyan"
+            >
+              <ArrowLeft className="w-4 h-4 mr-1" />
+              Campaigns
+            </Button>
+          )}
+          {showingLibraryDetail && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setSelectedLibraryChar(null)}
               className="text-text-muted hover:text-neon-cyan"
             >
               <ArrowLeft className="w-4 h-4 mr-1" />
@@ -90,13 +107,23 @@ export function CharacterPage() {
             </Button>
           )}
           <h2 className="text-2xl font-bold text-text">
-            {showingDetail ? 'Character Sheet' : 'Character Library'}
+            {(showingCampaignDetail || showingLibraryDetail) ? 'Character Sheet' : 'Dossier'}
           </h2>
         </div>
         {showingLibrary && (
-          <Button onClick={() => navigate('/character/create')}>
-            Create Character
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setCreateOpen(true)}
+              className="border-neon-cyan/50 text-neon-cyan hover:bg-neon-cyan/10"
+            >
+              <Plus className="w-4 h-4 mr-1" />
+              New Campaign
+            </Button>
+            <Button onClick={() => navigate('/character/create')}>
+              Create Character
+            </Button>
+          </div>
         )}
       </div>
 
@@ -108,11 +135,12 @@ export function CharacterPage() {
 
       {isLoading && !activeCharacter && hasNoCharacters && (
         <div className="flex items-center justify-center py-20">
-          <p className="text-text-muted">Loading characters...</p>
+          <p className="text-text-muted">Loading...</p>
         </div>
       )}
 
-      {activeCampaign && activeCharacter && (
+      {/* Campaign character detail view */}
+      {showingCampaignDetail && activeCharacter && (
         <>
           <div className="flex justify-end gap-2 mb-4">
             <Button
@@ -134,44 +162,45 @@ export function CharacterPage() {
         </>
       )}
 
-      {activeCampaign && !activeCharacter && !loading && (
+      {showingCampaignDetail && !activeCharacter && !loading && (
         <CharacterEmptyState variant="no-campaign-character" />
       )}
 
-      {selectedLibraryChar && !activeCampaign && (
+      {/* Library character detail view */}
+      {showingLibraryDetail && (
         <CharacterSheet
-          character={selectedLibraryChar.data}
+          character={selectedLibraryChar!.data}
           reputation={null}
           corpoHeat={null}
         />
       )}
 
-      {showingLibrary && characters.length > 0 && (
+      {/* Campaigns section */}
+      {showingLibrary && campaigns.length > 0 && (
         <>
-          <h3 className="text-lg font-bold text-text">Campaign Characters</h3>
+          <h3 className="text-lg font-bold text-text">Campaigns</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {characters.map((character) => (
-                <CharacterCard
-                  key={character.campaign_id}
-                  character={character}
-                  isActive={false}
-                  onActivate={activateCampaign}
-                />
-              ))}
-            </div>
-          </>
+            {campaigns.map((campaign) => (
+              <CampaignCard
+                key={campaign.id}
+                campaign={campaign}
+                isActive={activeCampaign?.id === campaign.id}
+                onActivate={activateCampaign}
+                onDelete={(id) => { const t = campaigns.find(c => c.id === id); if (t) setCampaignDeleteTarget(t); }}
+                onViewCharacter={(id) => setSelectedCampaignId(id)}
+                onAssign={(id) => { setAssignTargetId(id); setAssignDialogOpen(true); }}
+              />
+            ))}
+          </div>
+        </>
       )}
 
+      {/* Character Library section */}
       {showingLibrary && libraryCharacters.length > 0 && (
         <>
-          {characters.length > 0 && (
+          {campaigns.length > 0 && (
             <h3 className="text-lg font-bold text-text mt-4">Character Library</h3>
           )}
-          <div className="flex justify-end mb-4">
-            <Button onClick={() => setAssignDialogOpen(true)} disabled={!activeCampaign}>
-              Assign to Campaign
-            </Button>
-          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {libraryCharacters.map((character) => (
               <div
@@ -227,11 +256,27 @@ export function CharacterPage() {
         <CharacterEmptyState variant="no-characters" />
       )}
 
-      <AssignCharacterDialog
-        open={assignDialogOpen}
-        onOpenChange={setAssignDialogOpen}
-        campaignId={activeCampaign?.id || ''}
+      {/* Dialogs */}
+      <CreateCampaignDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <DeleteConfirmDialog
+        campaign={campaignDeleteTarget}
+        open={!!campaignDeleteTarget}
+        onOpenChange={(v) => {
+          if (!v) {
+            if (campaignDeleteTarget?.id === selectedCampaignId) {
+              setSelectedCampaignId(null);
+            }
+            setCampaignDeleteTarget(null);
+          }
+        }}
       />
+      {assignTargetId && (
+        <AssignCharacterDialog
+          open={assignDialogOpen}
+          onOpenChange={setAssignDialogOpen}
+          campaignId={assignTargetId}
+        />
+      )}
       <DeleteCharacterDialog
         character={deleteTarget}
         open={!!deleteTarget}
@@ -239,7 +284,7 @@ export function CharacterPage() {
       />
       <UnassignCharacterDialog
         characterName={activeCharacter?.name ?? ''}
-        campaignName={activeCampaign?.name ?? ''}
+        campaignName={selectedCampaign?.name ?? ''}
         open={unassignDialogOpen}
         onOpenChange={setUnassignDialogOpen}
         onConfirm={handleUnassign}
