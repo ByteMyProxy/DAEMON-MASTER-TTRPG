@@ -8,7 +8,9 @@ interface CampaignCardProps {
   campaign: CampaignMetadata;
   isActive: boolean;
   onActivate: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete?: (id: string) => void;
+  onViewCharacter?: (id: string) => void;
+  onAssign?: (id: string) => void;
 }
 
 function formatLastPlayed(date: string | null): string {
@@ -30,7 +32,7 @@ const toneVariantMap: Record<CampaignTone, 'gritty' | 'heroic' | 'neon-noir' | '
   survival: 'survival',
 };
 
-export function CampaignCard({ campaign, isActive, onActivate, onDelete }: CampaignCardProps) {
+export function CampaignCard({ campaign, isActive, onActivate, onDelete, onViewCharacter, onAssign }: CampaignCardProps) {
   return (
     <Card className={isActive ? 'border-l-2 border-l-neon-cyan shadow-[0_0_10px_rgba(0,240,255,0.15)]' : ''}>
       <CardHeader className="pb-2">
@@ -63,14 +65,36 @@ export function CampaignCard({ campaign, isActive, onActivate, onDelete }: Campa
         {isActive && (
           <Badge variant="active">Active</Badge>
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => onDelete(campaign.id)}
-          className="ml-auto text-text-muted hover:text-danger hover:bg-danger/10"
-        >
-          <Trash2 className="w-3 h-3" />
-        </Button>
+        {campaign.character_name && onViewCharacter && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onViewCharacter(campaign.id)}
+            className="border-border text-text-muted hover:text-neon-cyan hover:border-neon-cyan/50"
+          >
+            View Character
+          </Button>
+        )}
+        {!campaign.character_name && onAssign && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onAssign(campaign.id)}
+            className="border-border text-text-muted hover:text-neon-cyan hover:border-neon-cyan/50"
+          >
+            Assign Character
+          </Button>
+        )}
+        {onDelete && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onDelete(campaign.id)}
+            className="ml-auto text-text-muted hover:text-danger hover:bg-danger/10"
+          >
+            <Trash2 className="w-3 h-3" />
+          </Button>
+        )}
       </CardFooter>
     </Card>
   );
