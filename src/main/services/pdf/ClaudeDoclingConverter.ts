@@ -6,7 +6,7 @@ import type { PdfConverter } from './PdfConverter.js';
 const execFileAsync = promisify(execFile);
 
 const TIMEOUT_MS = 600_000;  // 10 min — Docling model load + PDF inference can take ~5 min on first run
-const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;  // 10MB — sufficient for any sourcebook markdown
+const MAX_OUTPUT_BYTES = 512 * 1024 * 1024;  // 512MB — large sourcebooks (Chrome+) can produce >10MB markdown
 const MCP_CONFIG = process.env.MCP_CONFIG_PATH || '/app/.mcp.json';
 const ALLOWED_BASE_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
 
