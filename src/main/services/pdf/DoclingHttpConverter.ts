@@ -32,20 +32,7 @@ export class DoclingHttpConverter implements PdfConverter {
     // SEC: Validate path is within expected temp directory before sending to sidecar
     validateFilePath(filePath);
 
-    const fileBuffer = await fs.readFile(filePath);
     const filename = path.basename(filePath);
-
-    // KNOWN LIMITATION: entire PDF is buffered in memory before upload (peak ~2-3x file size
-    // during FormData construction). Acceptable for single-player use (rate-limited to 5/min,
-    // one concurrent conversion). Streaming via form-data npm package is a future improvement
-    // if larger files or concurrent imports become a requirement.
-    const makeForm = () => {
-      const form = new FormData();
-      form.append('files', new Blob([fileBuffer], { type: 'application/pdf' }), filename);
-      form.append('to_formats', 'md');
-      form.append('from_formats', 'pdf');
-      return form;
-    };
 
     const MAX_ATTEMPTS = 2;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -54,9 +41,14 @@ export class DoclingHttpConverter implements PdfConverter {
 
       let response: Response;
       try {
+        const pdfBuffer = await fs.readFile(filePath);
+        const formData = new FormData();
+        formData.append('files', new Blob([pdfBuffer], { type: 'application/pdf' }), filename);
+        formData.append('to_formats', 'md');
+        formData.append('from_formats', 'pdf');
         response = await fetch(`${this.baseUrl}/v1/convert/file`, {
           method: 'POST',
-          body: makeForm(),
+          body: formData,
           signal: controller.signal,
         });
       } finally {
@@ -76,7 +68,7 @@ export class DoclingHttpConverter implements PdfConverter {
 
       // SEC: Guard against oversized sidecar responses before parsing (A05 — defence-in-depth)
       const contentLength = parseInt(response.headers.get('content-length') || '0', 10);
-      const MAX_RESPONSE_BYTES = 100 * 1024 * 1024; // 100MB — sanity ceiling; sidecar is internal
+      const MAX_RESPONSE_BYTES = 600 * 1024 * 1024; // 600MB — JSON envelope ceiling; accommodates 500MB markdown + overhead
       if (contentLength > MAX_RESPONSE_BYTES) {
         throw new Error(
           `DoclingHttpConverter: sidecar response too large (${contentLength} bytes)`
@@ -94,7 +86,8 @@ export class DoclingHttpConverter implements PdfConverter {
         throw new Error('DoclingHttpConverter: empty md_content in sidecar response');
       }
       // SEC: Sanity ceiling on markdown length — defence-in-depth against rogue/malfunctioning sidecar (A08)
-      const MAX_MARKDOWN_BYTES = 50 * 1024 * 1024; // 50MB — well above any expected sourcebook output
+      // Aligned with MAX_EXTRACTED_TEXT_MB (500MB default) — large sourcebooks can produce substantial markdown
+      const MAX_MARKDOWN_BYTES = 500 * 1024 * 1024; // 500MB — matches MAX_EXTRACTED_TEXT_MB server config
       if (md.length > MAX_MARKDOWN_BYTES) {
         throw new Error(
           `DoclingHttpConverter: md_content exceeds maximum expected length (${md.length} bytes)`

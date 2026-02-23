@@ -51,6 +51,9 @@ export class DatabaseService {
     if (currentVersion < 7) {
       this.migrateToV7();
     }
+    if (currentVersion < 8) {
+      this.migrateToV8();
+    }
   }
 
   private migrateToV1(): void {
@@ -304,6 +307,19 @@ export class DatabaseService {
       this.db.exec(`ALTER TABLE documents ADD COLUMN extraction_categories_done INTEGER`);
       this.db.exec(`ALTER TABLE documents ADD COLUMN extraction_categories_total INTEGER`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(7);
+    })();
+  }
+
+  private migrateToV8(): void {
+    // md_cache_path: filesystem path to persisted Docling markdown output.
+    // NULL until first successful PDF conversion with caching enabled.
+    // pdf_source_hash: SHA-256 hex of the source PDF file.
+    // Used for cache invalidation: hash mismatch on re-import evicts cache and re-runs Docling.
+    // Both nullable — only relevant for PDF-origin global sourcebooks.
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE documents ADD COLUMN md_cache_path TEXT`);
+      this.db.exec(`ALTER TABLE documents ADD COLUMN pdf_source_hash TEXT`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(8);
     })();
   }
 

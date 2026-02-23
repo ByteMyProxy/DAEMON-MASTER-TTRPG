@@ -1,4 +1,5 @@
-import { AlertTriangle, BookOpen, Trash2 } from 'lucide-react';
+import { AlertTriangle, BookOpen, Database, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -75,7 +76,15 @@ export function SourcebookLibrary() {
         })}
           </div>
         </div>
-        <ImportProgressPanel sourcebooks={sourcebooks} />
+        <div className="shrink-0 flex flex-col gap-2">
+          <Link to="/sourcebook-cache">
+            <Button variant="outline" size="sm" className="w-full text-xs gap-1.5">
+              <Database className="w-3.5 h-3.5" />
+              Manage Cache
+            </Button>
+          </Link>
+          <ImportProgressPanel sourcebooks={sourcebooks} />
+        </div>
       </div>
     </div>
   );

@@ -140,7 +140,11 @@ services:
     tmpfs:
       - /tmp
       - /root/.cache  # docling-serve may write HuggingFace cache metadata at runtime
-      - /opt/app-root/src/.EasyOCR  # EasyOCR writes model cache here at runtime
+    volumes:
+      - type: tmpfs
+        target: /opt/app-root/src/.EasyOCR
+        tmpfs:
+          mode: 0777  # EasyOCR writes model cache here at runtime; non-root worker process needs write access
     deploy:
       resources:
         limits:

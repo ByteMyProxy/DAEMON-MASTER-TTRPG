@@ -208,7 +208,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient);
       const stagingPath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
       gameDataExtractor.extract(doc.id, stagingPath).catch((err: unknown) =>
-        console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))
+        console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
       );
     }
   } catch (err: unknown) {
@@ -247,9 +247,11 @@ app.delete('/api/characters/:id', writeRateLimit);
 app.get('/api/characters', readRateLimit);
 app.get('/api/characters/:id', readRateLimit);
 app.get('/api/sourcebooks', readRateLimit);
+app.get('/api/sourcebooks/cache', readRateLimit);
 app.get('/api/sourcebooks/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
 app.delete('/api/sourcebooks/:id', writeRateLimit);
+app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
 app.patch('/api/sourcebooks/*', writeRateLimit);
 app.post('/api/admin/*', writeRateLimit);
 
