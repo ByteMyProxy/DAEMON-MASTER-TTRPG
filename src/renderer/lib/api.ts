@@ -23,7 +23,17 @@ export const resolvedBaseUrl = BASE_URL && /^https?:\/\//.test(BASE_URL) ? BASE_
 // the frontend must send a matching Bearer token. Set VITE_ADMIN_TOKEN in the
 // environment to enable this. In local single-player deployments (no ADMIN_TOKEN),
 // this is unused.
+// SEC WARNING: VITE_ADMIN_TOKEN is baked into the compiled JS bundle at build time (Vite static
+// replacement). Anyone who can load the SPA can extract this token from browser DevTools.
+// This is acceptable for localhost single-player deployments. DO NOT use if the app is exposed
+// to a network where untrusted parties can reach the frontend. See .env.example for details.
 const ADMIN_TOKEN = import.meta.env.VITE_ADMIN_TOKEN || '';
+
+/** Returns auth headers for requests that bypass apiClient (e.g. multipart FormData uploads). */
+export function getAuthHeaders(): Record<string, string> {
+  if (!ADMIN_TOKEN) return {};
+  return { Authorization: `Bearer ${ADMIN_TOKEN}` };
+}
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};

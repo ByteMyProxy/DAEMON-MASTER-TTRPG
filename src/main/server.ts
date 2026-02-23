@@ -173,14 +173,14 @@ chromadb.initialize().catch(err =>
 
 const pdfExtractor = new PDFExtractor(db, {
   pdfDir: process.env.PDF_DIR || './pdfs',
-  maxFileSizeMB: parseInt(process.env.MAX_PDF_SIZE_MB || '50', 10),
+  maxFileSizeMB: parseInt(process.env.MAX_PDF_SIZE_MB || '200', 10),
   maxPageCount: parseInt(process.env.MAX_PAGE_COUNT || '1000', 10),
-  maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '10', 10)
+  maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '500', 10)
 });
 
 const markdownExtractor = new MarkdownExtractor(db, {
-  maxFileSizeMB: parseInt(process.env.MAX_MARKDOWN_SIZE_MB || '50', 10),
-  maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '10', 10)
+  maxFileSizeMB: parseInt(process.env.MAX_MARKDOWN_SIZE_MB || '200', 10),
+  maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '500', 10)
 });
 
 const vectorService = new VectorizationService(chromadb, db);
@@ -300,7 +300,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
   // Multer error handling
   if (err && 'code' in err && (err as { code: string }).code === 'LIMIT_FILE_SIZE') {
-    return res.status(413).json({ error: 'File too large. Maximum 50MB.' });
+    return res.status(413).json({ error: 'File too large. Exceeds the maximum allowed size for this endpoint.' });
   }
 
   // Class-based whitelist

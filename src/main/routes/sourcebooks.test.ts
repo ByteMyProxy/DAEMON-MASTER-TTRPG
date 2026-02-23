@@ -67,7 +67,7 @@ function buildApp(services = createMockServices()) {
 }
 
 describe('POST /api/sourcebooks/import', () => {
-  it('returns 202 with sourcebook_id and processing status', async () => {
+  it('returns 202 with id and processing status', async () => {
     const app = buildApp();
     const res = await request(app)
       .post('/api/sourcebooks/import')
@@ -80,7 +80,7 @@ describe('POST /api/sourcebooks/import', () => {
       rag: { status: 'processing' },
       game_data: { status: 'processing' }
     });
-    expect(typeof res.body.sourcebook_id).toBe('string');
+    expect(typeof res.body.id).toBe('string');
   });
 
   it('returns 400 when source_name missing', async () => {
@@ -440,7 +440,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
       .send({});
 
     expect(res.status).toBe(202);
-    expect(res.body).toMatchObject({ sourcebook_id: REEXTRACT_UUID });
+    expect(res.body).toMatchObject({ id: REEXTRACT_UUID });
   });
 
   it('returns 202 and passes targeted categories to extract()', async () => {

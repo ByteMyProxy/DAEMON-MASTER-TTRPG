@@ -14,8 +14,8 @@ export interface MarkdownExtractorConfig {
 }
 
 const DEFAULT_CONFIG: MarkdownExtractorConfig = {
-  maxFileSizeMB: 50,
-  maxExtractedTextMB: 10,
+  maxFileSizeMB: 200,
+  maxExtractedTextMB: 500,
   chunkSize: 1024,
   chunkOverlap: 150
 };
