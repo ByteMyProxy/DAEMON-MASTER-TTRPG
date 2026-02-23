@@ -38,13 +38,21 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
   }
 
   // Armor (using armorSelections for name lookup)
-  if (state.armorSelections?.head) {
-    const cat = armorCatalog.find((a) => a.name === state.armorSelections.head);
+  // Full-body armor (same item in both slots) counts once — charge only one cost.
+  const headName = state.armorSelections?.head;
+  const bodyName = state.armorSelections?.body;
+  if (headName && headName === bodyName) {
+    const cat = armorCatalog.find((a) => a.name === headName);
     if (cat) spent += cat.cost;
-  }
-  if (state.armorSelections?.body) {
-    const cat = armorCatalog.find((a) => a.name === state.armorSelections.body);
-    if (cat) spent += cat.cost;
+  } else {
+    if (headName) {
+      const cat = armorCatalog.find((a) => a.name === headName);
+      if (cat) spent += cat.cost;
+    }
+    if (bodyName) {
+      const cat = armorCatalog.find((a) => a.name === bodyName);
+      if (cat) spent += cat.cost;
+    }
   }
 
   // Cyberware (fashionware → fashion budget, rest → equipment budget)
