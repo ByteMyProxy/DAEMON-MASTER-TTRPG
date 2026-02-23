@@ -83,12 +83,12 @@ export class PDFExtractor {
         throw new ValidationError('source_name required for global documents');
       }
       const stmt = this.db.getDatabase().prepare(
-        "SELECT * FROM documents WHERE scope = 'global' AND source_name = ? AND file_hash = ?"
+        "SELECT id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, game_data_status, error_message, enabled, source_type, processing_started_at, stage_timings_json, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' AND source_name = ? AND file_hash = ?"
       );
       return (stmt.get(sourceName, hash) as RAGDocument) || null;
     }
     const stmt = this.db.getDatabase().prepare(
-      'SELECT * FROM documents WHERE campaign_id = ? AND file_hash = ?'
+      'SELECT id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, game_data_status, error_message, enabled, source_type, processing_started_at, stage_timings_json, extraction_categories_done, extraction_categories_total FROM documents WHERE campaign_id = ? AND file_hash = ?'
     );
     return (stmt.get(campaignId, hash) as RAGDocument) || null;
   }
@@ -250,7 +250,7 @@ export class PDFExtractor {
     fileSizeBytes: number
   ): Promise<{ document: RAGDocument; chunks: TextChunk[] }> {
     const document = await this.storePDF(scope, campaignId, sourceName, tempFilePath, originalFilename, fileSizeBytes);
-    const permanentPath = path.join(this.config.pdfDir, `${document.id}.pdf`);
+    const permanentPath = path.join(this.config.pdfDir, `${document.id}.pdf`);  // nosemgrep: path-join-resolve-traversal -- document.id is a server-generated UUID, not user-controlled
 
     try {
       // Extract text
@@ -282,7 +282,7 @@ export class PDFExtractor {
   // Get document by ID
   async getDocument(documentId: string): Promise<RAGDocument | null> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT * FROM documents WHERE id = ?'
+      'SELECT id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, game_data_status, error_message, enabled, source_type, processing_started_at, stage_timings_json, extraction_categories_done, extraction_categories_total FROM documents WHERE id = ?'
     );
     return (stmt.get(documentId) as RAGDocument) || null;
   }
@@ -290,7 +290,7 @@ export class PDFExtractor {
   // List documents for a campaign
   async listDocuments(campaignId: string): Promise<RAGDocument[]> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT * FROM documents WHERE campaign_id = ? ORDER BY uploaded_at DESC'
+      'SELECT id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, game_data_status, error_message, enabled, source_type, processing_started_at, stage_timings_json, extraction_categories_done, extraction_categories_total FROM documents WHERE campaign_id = ? ORDER BY uploaded_at DESC'
     );
     return stmt.all(campaignId) as RAGDocument[];
   }
@@ -316,7 +316,7 @@ export class PDFExtractor {
     ).run(documentId);
 
     // Delete file from disk (always stored as .pdf)
-    const filePath = path.join(this.config.pdfDir, `${documentId}.pdf`);
+    const filePath = path.join(this.config.pdfDir, `${documentId}.pdf`);  // nosemgrep: path-join-resolve-traversal -- documentId validated as UUID by uuidValidationMiddleware before reaching this point
     await fs.unlink(filePath).catch(() => {});
   }
 }
