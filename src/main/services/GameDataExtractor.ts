@@ -29,6 +29,184 @@ function sanitizeLog(value: string): string {
   return value.replace(/[\r\n\x00-\x1f\x7f]/g, '_');
 }
 
+// Width of Cost: context window for suspicious-category retry narrowing.
+const SUSPICIOUS_RETRY_CONTEXT_LINES = 25;
+
+// Items below this threshold are included but counted in low_confidence_count.
+// Validated against core-rulebook.md cache (Feb 2026):
+//   - Melee/Ranged: avg 0.94–0.95, nothing flagged (clean format)
+//   - Exotic weapons: avg 0.59, 11/14 flagged — complex multi-column table causes
+//     lower LLM confidence even when extraction is correct. This is expected noise.
+// Do NOT lower below 0.7: the 0.5–0.7 range also covers genuinely malformed data
+// that the LLM partially guessed. Lowering creates blind spots for real errors.
+const CONFIDENCE_THRESHOLD = 0.7;
+
+// Debris signatures are sourcebook-specific. Add new entries when a new sourcebook
+// is audited via /audit-sourcebook.
+//   core-rulebook: '687345', '37527年5号'
+const PRIMARY_ANCHORS: readonly string[] = ['687345', '37527年5号'];
+
+// Pass 5 helpers — defined at module scope so they are available to normalizeDoclingMarkdown
+const SEPARATOR_RE = /^\|(?:\s*[-:]+\s*\|)+$/;
+const ANGD_RE = /^\|(?:\s*AnGeD\s*\|)+$/;
+const LABEL_PREFIXES = [
+  'Alt. Fire Modes &Special Features :',
+  'Alt. Fire Modes & Special Features :',
+  'Icon :',
+];
+
+function stripLabelPrefix(value: string): string {
+  for (const prefix of LABEL_PREFIXES) {
+    if (value.startsWith(prefix)) {
+      return value.slice(prefix.length).trim();
+    }
+  }
+  return value;
+}
+
+function isRepeatedCellRow(line: string): { repeated: boolean; value: string } {
+  if (!line.startsWith('|') || !line.endsWith('|')) return { repeated: false, value: '' };
+  const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+  if (cells.length < 4) return { repeated: false, value: '' };
+  const first = cells[0];
+  if (first === undefined || !cells.every((c) => c === first)) return { repeated: false, value: '' };
+  return { repeated: true, value: first };
+}
+
+function isDataRow(line: string): boolean {
+  return (
+    line.startsWith('|') &&
+    line.endsWith('|') &&
+    !SEPARATOR_RE.test(line) &&
+    !isRepeatedCellRow(line).repeated &&
+    !ANGD_RE.test(line)
+  );
+}
+
+function findLastDataRowIndex(lines: string[]): number {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (isDataRow(lines[i])) return i;
+  }
+  return -1;
+}
+
+/**
+ * Multi-pass normalization of Docling PDF-to-markdown output.
+ * Removes known OCR/PDF-conversion artifacts before LLM extraction.
+ *
+ * Pass order (ordering is significant):
+ *   1. Remove <!-- image --> placeholders
+ *   2. Remove page boundary debris blocks (fixed-signature detection)
+ *   3. Remove standalone T2AT, ag, CJK character debris
+ *   4. Global string replacements: &amp;→&, \uF6DC→1, name spacing fixes
+ *   5. Table reconstruction: merge alt-fire/icon repeated-cell rows into
+ *      preceding data row as 9th column; drop AnGeD rows and empty/None repeats
+ *
+ * SEC: No backreferences inside quantified regex groups (ReDoS mitigation).
+ * Adversarial input from user-uploaded PDFs cannot cause catastrophic backtracking.
+ */
+export function normalizeDoclingMarkdown(markdown: string): string {
+  // ── Pass 1: remove image placeholders ─────────────────────────────────────
+  // Replace with empty string to preserve surrounding blank lines (line count stays constant).
+  let lines = markdown.split('\n').map((line) => (line === '<!-- image -->' ? '' : line));
+
+  // ── Pass 2: remove page boundary debris blocks ────────────────────────────
+  // Fixed-signature detection — NOT a probabilistic heuristic.
+  // Entry: line is exactly a known primary anchor (trimmed match).
+  // Exit: table row, heading, or prose sentence (>=20 chars, not digit-starting).
+  // The exit line itself is kept; only anchor + interior debris are dropped.
+  {
+    const cleaned: string[] = [];
+    let inDebris = false;
+    for (const line of lines) {
+      if (!inDebris) {
+        if (PRIMARY_ANCHORS.some((anchor) => line.trim() === anchor)) {
+          inDebris = true;
+          continue; // drop anchor line
+        }
+        cleaned.push(line);
+      } else {
+        if (
+          line.startsWith('|') ||
+          line.startsWith('#') ||
+          (line.length >= 20 && !/^\d/.test(line))
+        ) {
+          inDebris = false;
+          cleaned.push(line); // keep exit line
+        }
+        // else: still in debris, drop line
+      }
+    }
+    lines = cleaned;
+  }
+
+  // ── Pass 3: remove standalone debris lines ────────────────────────────────
+  // T1.8: T2AT, ag page header sequences
+  // T1.9: standalone CJK characters (1–4 chars), 电## artifact
+  // SEC: CJK_RE is anchored with bounded quantifier {1,4} — no ReDoS risk.
+  const CJK_RE = /^[\u4E00-\u9FFF\u3000-\u303F]{1,4}$/;
+  lines = lines.filter(
+    (line) => line !== 'T2AT' && line !== 'ag' && line !== '电##' && !CJK_RE.test(line),
+  );
+
+  // ── Pass 4: global string replacements ────────────────────────────────────
+  let text = lines.join('\n');
+
+  // T1.5: HTML entity ampersand (~80 occurrences in prose and table cells)
+  // SEC: &amp; → & is safe; output feeds LLM plain text and Ajv-validated JSON — no HTML render path.
+  text = text.replace(/&amp;/g, '&');
+
+  // T1.3: custom font glyph encoding '1' (2 occurrences in SMG "Hands Required" column)
+  text = text.replace(/\uF6DC/g, '1');
+
+  // T1.4: name spacing — targeted replacements for known malformed strings.
+  // SEC: All regexes are anchored or literal; no backreferences inside quantified groups.
+  text = text
+    .replace(/HeavySMG/g, 'Heavy SMG')
+    .replace(/Bows& Crossbows/g, 'Bows & Crossbows')
+    .replace(/Inflatable Bed& Sleep-bag/g, 'Inflatable Bed & Sleep-bag')
+    .replace(/Tent& Camping Equipment/g, 'Tent & Camping Equipment')
+    .replace(/Radio Scanner\/ Music Player/g, 'Radio Scanner / Music Player')
+    .replace(/Scrambler\/ Descrambler/g, 'Scrambler / Descrambler')
+    .replace(/(\d+eb)\(/g, '$1 (');
+
+  lines = text.split('\n');
+
+  // ── Pass 5: table reconstruction ──────────────────────────────────────────
+  // Merges alt-fire / icon repeated-cell rows into the preceding data row as
+  // the 9th column. Each ranged weapon occupies exactly 2 rows in the Docling
+  // output (data row + alt-fire row); this pass collapses them into one record.
+  //
+  // Orphaned alt-fire rows (no preceding data row — e.g. chunk boundary split)
+  // are silently dropped rather than appended to the wrong weapon.
+  const result: string[] = [];
+
+  for (const line of lines) {
+    // AnGeD rows: drop entirely (T1.2 — OCR page header artifact)
+    if (ANGD_RE.test(line)) continue;
+
+    const { repeated, value } = isRepeatedCellRow(line);
+    if (repeated) {
+      if (!value || value === 'None') {
+        // Empty or None repeated rows: drop (carry no data worth preserving)
+        continue;
+      }
+      // Meaningful repeated-cell row: strip label prefix and merge into previous data row
+      const stripped = stripLabelPrefix(value);
+      const lastDataIdx = findLastDataRowIndex(result);
+      if (lastDataIdx >= 0) {
+        result[lastDataIdx] = result[lastDataIdx].replace(/\s*\|$/, '') + ` | ${stripped} |`;
+      }
+      // If no preceding data row found (orphaned row), drop silently
+      continue;
+    }
+
+    result.push(line);
+  }
+
+  return result.join('\n');
+}
+
 // ── Availability enum shared across all gamedata types ───────────────────────
 const AVAILABILITY_ENUM = [
   'cheap', 'everyday', 'costly', 'premium', 'expensive',
@@ -332,6 +510,42 @@ export class GameDataExtractor {
         }
       });
 
+      // Auto-retry suspicious categories with Cost:-narrowed markdown (one pass, no recursion).
+      const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
+        .filter(([, r]) => r.metadata.status === 'suspicious')
+        .map(([cat]) => cat);
+
+      if (suspiciousCategories.length > 0) {
+        const retryLines = markdown.split('\n');
+        const costIndices = retryLines
+          .map((line, i) => (line.includes('Cost:') ? i : -1))
+          .filter((i) => i !== -1);
+
+        if (costIndices.length > 0) {
+          const included = new Set<number>();
+          for (const idx of costIndices) {
+            for (
+              let i = Math.max(0, idx - SUSPICIOUS_RETRY_CONTEXT_LINES);
+              i <= Math.min(retryLines.length - 1, idx + SUSPICIOUS_RETRY_CONTEXT_LINES);
+              i++
+            ) {
+              included.add(i);
+            }
+          }
+          const narrowed = [...included].sort((a, b) => a - b).map((i) => retryLines[i]).join('\n');
+
+          for (const cat of suspiciousCategories) {
+            const retry = await this.extractCategory(cat, narrowed, sourceName);
+            if (retry.metadata.count > 0) {
+              retry.metadata.auto_retried = true; // flag retry even on success
+              catResults[cat] = retry;            // retry succeeded — replace result
+            } else {
+              catResults[cat]!.metadata.auto_retried = true; // retry failed — flag it
+            }
+          }
+        }
+      }
+
       // If targetCategories provided, merge new results into the existing expansion JSON.
       // IMPORTANT: Output uses flat top-level keys — GameDataService.loadAll() checks
       // `if (key in parsed)` at the top level. A nested "categories" wrapper silently
@@ -452,7 +666,8 @@ export class GameDataExtractor {
     sourceName: string,
   ): Promise<CategoryResult> {
     const systemPrompt = this.buildSystemPrompt(category);
-    const chunks = this.chunkDocument(markdown, MAX_CHUNK_BYTES);
+    const normalized = normalizeDoclingMarkdown(markdown);
+    const chunks = this.chunkDocument(normalized, MAX_CHUNK_BYTES);
 
     // Collect raw items from all chunks.
     const allRaw: unknown[] = [];
@@ -487,6 +702,12 @@ export class GameDataExtractor {
       }
     }
 
+    // Count items the LLM flagged as low-confidence before stripping the field.
+    const lowConfidenceCount = deduplicated.filter(
+      (item) => typeof (item as { confidence?: number }).confidence === 'number'
+        && (item as { confidence: number }).confidence < CONFIDENCE_THRESHOLD,
+    ).length;
+
     // Strip confidence fields before Ajv validation so schemas match interfaces exactly.
     const stripped = this.stripConfidence(deduplicated);
 
@@ -494,7 +715,7 @@ export class GameDataExtractor {
     const { valid, dropped } = this.validateItems(category, stripped);
 
     // Suspicious detection: LLM returned 0 items but document contains priced items.
-    const hasCostLines = markdown.includes('Cost:');
+    const hasCostLines = normalized.includes('Cost:');
     let status: ExtractionCategoryStatus = 'success';
     let suspicious_reason: string | undefined;
 
@@ -510,6 +731,7 @@ export class GameDataExtractor {
       status,
       count: valid.length,
       ...(dropped > 0 ? { dropped_count: dropped } : {}),
+      ...(lowConfidenceCount > 0 ? { low_confidence_count: lowConfidenceCount } : {}),
       ...(suspicious_reason ? { suspicious_reason } : {}),
     };
 
@@ -573,7 +795,12 @@ Rules:
 - cost must be a number (extract the numeric value, e.g., 100 from "100eb" or "100 Eurodollars")
 - availability must be one of the enum values; map text like "Cheap" → "cheap", "Everyday" → "everyday", "Very Expensive" → "very_expensive"
 - Include a "confidence" field (0.0–1.0) on each item indicating your extraction confidence
-- Return [] if no ${category} items are found in this text`;
+- Return [] if no ${category} items are found in this text${category === 'weapons' ? `
+- Ranged weapon table rows have up to 9 columns after normalization:
+  Name | Skill | Damage | Magazine | ROF | Hands | Concealable | Cost | Alt-Fire Modes
+  The 9th column (alt-fire modes) is present only for weapons with special fire modes
+  (e.g. "Autofire (3) •Suppressive Fire"). Map this to the notes field.
+- Melee and exotic weapons appear in separate tables — they do NOT have the 9th column.` : ''}`;
   }
 
   /**

@@ -16,9 +16,11 @@ export type ExtractionCategoryStatus = 'success' | 'failed' | 'suspicious';
 export interface ExtractionCategoryMetadata {
   status: ExtractionCategoryStatus;
   count: number;
-  dropped_count?: number;   // items that failed Ajv schema validation
-  error?: string;           // present on 'failed'
-  suspicious_reason?: string; // present on 'suspicious' (e.g. "0 items for likely-covered category")
+  dropped_count?: number;        // items that failed Ajv schema validation
+  low_confidence_count?: number; // items with confidence < CONFIDENCE_THRESHOLD (0.7 initial)
+  error?: string;                // present on 'failed'
+  suspicious_reason?: string;    // present on 'suspicious' (e.g. "0 items for likely-covered category")
+  auto_retried?: boolean;        // true when category was retried after suspicious detection
 }
 
 export interface ExtractionMetadata {
