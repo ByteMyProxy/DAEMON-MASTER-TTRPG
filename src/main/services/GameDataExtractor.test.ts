@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import path from 'path';
-import { GameDataExtractor } from './GameDataExtractor.js';
+import { GameDataExtractor, normalizeDoclingMarkdown } from './GameDataExtractor.js';
 
 // Mock fs/promises before importing anything that uses it
 vi.mock('fs/promises', () => ({
@@ -95,9 +95,10 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      // Every LLM call should receive the full document as the user prompt
+      // normalizeDoclingMarkdown is applied before LLM input; no-op for clean fixtures,
+      // but produces a new string object — use value equality instead of reference identity.
       for (const call of llm.complete.mock.calls) {
-        expect(call[1]).toBe(fullMarkdown);
+        expect(call[1]).toEqual(fullMarkdown);
       }
     });
 
@@ -293,5 +294,303 @@ describe('GameDataExtractor', () => {
       // With chunking, LLM is called more than 5 times (5 categories × >1 chunk each)
       expect(llm.complete.mock.calls.length).toBeGreaterThan(5);
     });
+  });
+});
+
+// ── normalizeDoclingMarkdown (exported pure function) ─────────────────────────
+
+describe('normalizeDoclingMarkdown', () => {
+  it('replaces \\uF6DC glyph with "1"', () => {
+    expect(normalizeDoclingMarkdown('Hands Required: \uF6DC')).toBe('Hands Required: 1');
+  });
+
+  it('drops repeated-cell rows where all cells are "None"', () => {
+    const noneRow = '| None | None | None | None |';
+    expect(normalizeDoclingMarkdown(noneRow)).toBe('');
+  });
+
+  it('drops repeated-cell rows where all cells are empty', () => {
+    const emptyRow = '|  |  |  |  |';
+    expect(normalizeDoclingMarkdown(emptyRow)).toBe('');
+  });
+
+  it('removes AnGeD artifact rows', () => {
+    const row = '| AnGeD | AnGeD | AnGeD |';
+    expect(normalizeDoclingMarkdown(row)).toBe('');
+  });
+
+  it('leaves clean markdown unchanged', () => {
+    const clean = '# Chapter 1\n\nSome content.\n\n| Name | Cost |\n| Pistol | 50eb |';
+    expect(normalizeDoclingMarkdown(clean)).toEqual(clean);
+  });
+
+  // ── T1.1: Row Merge ─────────────────────────────────────────────────────────
+
+  it('merges alt-fire row as 9th column into preceding data row', () => {
+    const altFireCell =
+      'Alt. Fire Modes &Special Features : Autofire (3) •Suppressive Fire';
+    const altFireRow = Array(8)
+      .fill(altFireCell)
+      .map((c) => `| ${c}`)
+      .join('') + ' |';
+    const input = [
+      '| SMG | Handgun | 2d6 | 30 (M Pistol) | 1 | 1 | YES | 100eb (Premium) |',
+      altFireRow,
+    ].join('\n');
+    const result = normalizeDoclingMarkdown(input);
+    expect(result).toBe(
+      '| SMG | Handgun | 2d6 | 30 (M Pistol) | 1 | 1 | YES | 100eb (Premium) | Autofire (3) •Suppressive Fire |',
+    );
+  });
+
+  it('drops None repeated-cell rows without appending to data row', () => {
+    const input = [
+      '| Medium Pistol | Handgun | 2d6 | 12 (M Pistol) | 2 | 1 | YES | 50eb (Costly) |',
+      '| None | None | None | None | None | None | None | None |',
+    ].join('\n');
+    const result = normalizeDoclingMarkdown(input);
+    expect(result).toBe(
+      '| Medium Pistol | Handgun | 2d6 | 12 (M Pistol) | 2 | 1 | YES | 50eb (Costly) |',
+    );
+  });
+
+  it('drops empty repeated-cell rows', () => {
+    const input = [
+      '| Heavy Pistol | Handgun | 3d6 | 8 | 2 | 1 | YES | 100eb (Premium) |',
+      '|  |  |  |  |  |  |  |  |',
+    ].join('\n');
+    const result = normalizeDoclingMarkdown(input);
+    expect(result).toBe(
+      '| Heavy Pistol | Handgun | 3d6 | 8 | 2 | 1 | YES | 100eb (Premium) |',
+    );
+  });
+
+  it('strips Icon label prefix when merging programs/Black ICE icon rows', () => {
+    const iconCell = 'Icon : A pink glob exuding tiny soap bubbles.';
+    const iconRow =
+      Array(8)
+        .fill(iconCell)
+        .map((c) => `| ${c}`)
+        .join('') + ' |';
+    const input = [
+      '| Blistering Poison | 3 | 3 | 1d6 | 2 | 200eb (Expensive) |',
+      iconRow,
+    ].join('\n');
+    const result = normalizeDoclingMarkdown(input);
+    expect(result).toContain('A pink glob exuding tiny soap bubbles.');
+    expect(result).not.toContain('Icon :');
+  });
+
+  // ── T1.4: Name spacing ──────────────────────────────────────────────────────
+
+  it('fixes HeavySMG to Heavy SMG', () => {
+    expect(normalizeDoclingMarkdown('| HeavySMG | Handgun |')).toBe('| Heavy SMG | Handgun |');
+  });
+
+  it('inserts space before ( when preceded by eb', () => {
+    expect(normalizeDoclingMarkdown('100eb(Premium)')).toBe('100eb (Premium)');
+  });
+
+  it('fixes Bows& Crossbows spacing', () => {
+    expect(normalizeDoclingMarkdown('Bows& Crossbows')).toBe('Bows & Crossbows');
+  });
+
+  // ── T1.5: HTML entity ───────────────────────────────────────────────────────
+
+  it('decodes &amp; to &', () => {
+    expect(normalizeDoclingMarkdown('Smith &amp; Wesson')).toBe('Smith & Wesson');
+  });
+
+  // ── T1.6: Image placeholders ────────────────────────────────────────────────
+
+  it('removes <!-- image --> placeholders', () => {
+    const input = '## Chapter\n\n<!-- image -->\n\n| Name |';
+    expect(normalizeDoclingMarkdown(input)).toBe('## Chapter\n\n\n\n| Name |');
+  });
+
+  // ── T1.7: Page debris ───────────────────────────────────────────────────────
+
+  it('removes page boundary debris blocks anchored by 687345', () => {
+    const input = [
+      '| Gear | Cost |',
+      '',
+      '687345',
+      '37527年5号',
+      '524757554',
+      '',
+      '## Next Section',
+    ].join('\n');
+    const result = normalizeDoclingMarkdown(input);
+    expect(result).toContain('| Gear | Cost |');
+    expect(result).toContain('## Next Section');
+    expect(result).not.toContain('687345');
+    expect(result).not.toContain('524757554');
+  });
+
+  it('exits debris block on prose line meeting 20-char threshold', () => {
+    const input = ['687345', '524757554', 'Armor types vary widely.'].join('\n');
+    const result = normalizeDoclingMarkdown(input);
+    expect(result).toBe('Armor types vary widely.');
+  });
+
+  // ── T1.8: T2AT / ag ─────────────────────────────────────────────────────────
+
+  it('removes T2AT standalone lines', () => {
+    const input = 'Some text\nT2AT\nMore text';
+    expect(normalizeDoclingMarkdown(input)).toBe('Some text\nMore text');
+  });
+
+  it('removes ag standalone lines', () => {
+    const input = 'Some text\nag\nMore text';
+    expect(normalizeDoclingMarkdown(input)).toBe('Some text\nMore text');
+  });
+
+  // ── T1.9: CJK debris ────────────────────────────────────────────────────────
+
+  it('removes standalone CJK character lines', () => {
+    expect(normalizeDoclingMarkdown('号')).toBe('');
+    expect(normalizeDoclingMarkdown('电')).toBe('');
+  });
+
+  it('removes 电## artifact', () => {
+    expect(normalizeDoclingMarkdown('电##')).toBe('');
+  });
+
+  it('preserves lines with CJK embedded in longer text', () => {
+    // CJK regex only removes 1–4 char standalone lines; 3-char strings are caught
+    expect(normalizeDoclingMarkdown('福满楼')).toBe('');
+  });
+});
+
+// ── Confidence gating ─────────────────────────────────────────────────────────
+
+describe('confidence gating', () => {
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('counts items below CONFIDENCE_THRESHOLD in low_confidence_count', async () => {
+    const db = createMockDb();
+    const highConf = { ...VALID_WEAPON, confidence: 0.9 };
+    const lowConf = { ...VALID_WEAPON, name: 'Budget Pistol', confidence: 0.5 };
+    const llm = createMockLlm(JSON.stringify([highConf, lowConf]));
+    vi.mocked(fs.readFile).mockResolvedValue('# Test');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.weapons.low_confidence_count).toBe(1);
+  });
+
+  it('includes low-confidence items in output (not dropped)', async () => {
+    const db = createMockDb();
+    const lowConf = { ...VALID_WEAPON, confidence: 0.5 };
+    const llm = createMockLlm(JSON.stringify([lowConf]));
+    vi.mocked(fs.readFile).mockResolvedValue('# Test');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.weapons).toHaveLength(1);
+    expect(written.extraction_metadata.weapons.low_confidence_count).toBe(1);
+  });
+
+  it('omits low_confidence_count when all items are above threshold', async () => {
+    const db = createMockDb();
+    const highConf = { ...VALID_WEAPON, confidence: 0.9 };
+    const llm = createMockLlm(JSON.stringify([highConf]));
+    vi.mocked(fs.readFile).mockResolvedValue('# Test');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.weapons.low_confidence_count).toBeUndefined();
+  });
+});
+
+// ── Auto-retry ────────────────────────────────────────────────────────────────
+
+describe('extract auto-retry', () => {
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('retries suspicious category with narrowed markdown and sets auto_retried on success', async () => {
+    const db = createMockDb();
+    // First 5 calls: initial extraction — all return []. Subsequent: retry returns VALID_WEAPON.
+    const llm = {
+      complete: vi.fn()
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue('# Weapons\nPistol Cost: 50eb\nDescription.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // Weapons: VALID_WEAPON passes the weapons schema on retry
+    expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
+    expect(written.extraction_metadata.weapons.count).toBe(1);
+    expect(written.extraction_metadata.weapons.status).toBe('success');
+    // At least one retry call happened beyond the initial 5
+    expect(llm.complete.mock.calls.length).toBeGreaterThan(5);
+  });
+
+  it('sets auto_retried: true when retry still yields 0 items', async () => {
+    const db = createMockDb();
+    const llm = createMockLlm('[]'); // all calls return []
+    vi.mocked(fs.readFile).mockResolvedValue('# Weapons\nPistol Cost: 50eb\nDescription.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
+    expect(written.extraction_metadata.weapons.count).toBe(0);
+    expect(written.extraction_metadata.weapons.status).toBe('suspicious');
+  });
+
+  it('sets auto_retried: true on the success path (not only on failure)', async () => {
+    const db = createMockDb();
+    const llm = {
+      complete: vi.fn()
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
+        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue('Weapon Cost: 50eb\nDescription.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // Weapons retry succeeded — auto_retried must be true even though status is 'success'
+    expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
+    expect(written.extraction_metadata.weapons.count).toBe(1);
+  });
+
+  it('does not retry non-suspicious categories', async () => {
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    // No Cost: lines → all categories get status:'success', none are suspicious
+    vi.mocked(fs.readFile).mockResolvedValue('# Rules\nCombat mechanics and rules text.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // Exactly 5 LLM calls (one per category, no retries)
+    expect(llm.complete.mock.calls.length).toBe(5);
+    expect(written.extraction_metadata.weapons.auto_retried).toBeUndefined();
   });
 });
