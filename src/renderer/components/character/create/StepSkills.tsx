@@ -287,14 +287,13 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   };
 
   const handleSkillChange = (skillName: string, delta: number) => {
-    const index = mergedSkills.findIndex((s) => s.name === skillName);
-    if (index === -1) return;
+    const skill = mergedSkills.find((s) => s.name === skillName);
+    if (!skill) return;
 
-    const skill = mergedSkills[index];
     const minLevel = BASIC_SKILL_NAMES.has(skillName) ? 2 : 0;
     const newLevel = Math.max(minLevel, Math.min(MAX_SKILL_LEVEL, skill.level + delta));
 
-    dispatch({ type: 'SET_SKILL', index, level: newLevel });
+    dispatch({ type: 'SET_SKILL', name: skillName, level: newLevel, stat: skill.stat });
   };
 
   const isBasicSkill = (name: string) => BASIC_SKILL_NAMES.has(name);
