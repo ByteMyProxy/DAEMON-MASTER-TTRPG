@@ -2,6 +2,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import type { PdfConverter } from './PdfConverter.js';
+import type { ConversionResult } from './ConversionResult.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +38,7 @@ function validateFilePath(filePath: string): void {
 }
 
 export class ClaudeDoclingConverter implements PdfConverter {
-  async convert(filePath: string): Promise<string> {
+  async convert(filePath: string): Promise<ConversionResult> {
     // SEC: Validate path is within expected temp directory before embedding in prompt
     validateFilePath(filePath);
 
@@ -68,6 +69,6 @@ export class ClaudeDoclingConverter implements PdfConverter {
       throw new Error('ClaudeDoclingConverter: empty output from claude CLI');
     }
 
-    return result;
+    return { markdown: result, imagePageAnalysis: [] };
   }
 }
