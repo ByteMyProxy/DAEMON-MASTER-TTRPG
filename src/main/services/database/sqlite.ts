@@ -54,6 +54,9 @@ export class DatabaseService {
     if (currentVersion < 8) {
       this.migrateToV8();
     }
+    if (currentVersion < 9) {
+      this.migrateToV9();
+    }
   }
 
   private migrateToV1(): void {
@@ -320,6 +323,37 @@ export class DatabaseService {
       this.db.exec(`ALTER TABLE documents ADD COLUMN md_cache_path TEXT`);
       this.db.exec(`ALTER TABLE documents ADD COLUMN pdf_source_hash TEXT`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(8);
+    })();
+  }
+
+  private migrateToV9(): void {
+    // document_image_pages: stores image detection metadata per page per document.
+    // Produced by DoclingHttpConverter when do_picture_classification is used.
+    // Consumed by future issue #50 (map page ingestion).
+    // A3: UNIQUE INDEX on (document_id, page_no) follows pattern of idx_text_chunks_unique
+    // to prevent duplicate rows on sourcebook re-import.
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE document_image_pages (
+          id TEXT PRIMARY KEY,
+          document_id TEXT NOT NULL,
+          page_no INTEGER NOT NULL,
+          picture_area_ratio REAL NOT NULL CHECK(picture_area_ratio BETWEEN 0.0 AND 1.0),
+          is_image_dominant INTEGER NOT NULL CHECK(is_image_dominant IN (0, 1)),
+          classifier_label TEXT,
+          bbox_l REAL,
+          bbox_t REAL,
+          bbox_r REAL,
+          bbox_b REAL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+        );
+        CREATE UNIQUE INDEX idx_document_image_pages_unique
+          ON document_image_pages(document_id, page_no);
+        CREATE INDEX idx_document_image_pages_dominant
+          ON document_image_pages(document_id, is_image_dominant);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(9);
     })();
   }
 
