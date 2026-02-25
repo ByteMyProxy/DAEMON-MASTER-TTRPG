@@ -27,7 +27,9 @@ npm run build        # tsc + vite build
 
 # Docker deployment
 cp .env.example .env  # Configure API keys
-docker-compose up -d --build
+# IMPORTANT: npm run build must precede docker compose build — the Dockerfile copies
+# the local dist/ folder. Skipping the build step bakes stale UI into the image.
+npm run build && docker compose up -d --build
 ```
 
 ### Node Version Requirement

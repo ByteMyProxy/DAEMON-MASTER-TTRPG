@@ -27,7 +27,7 @@ export type WizardAction =
   | { type: 'SET_STEP'; step: number }
   | { type: 'SET_FIELD'; field: keyof CyberpunkCharacter; value: unknown }
   | { type: 'SET_STAT'; stat: keyof CharacterStats; value: number }
-  | { type: 'SET_SKILL'; index: number; level: number }
+  | { type: 'SET_SKILL'; name: string; level: number; stat: CharacterSkill['stat'] }
   | { type: 'ADD_WEAPON'; weapon: CharacterWeapon }
   | { type: 'REMOVE_WEAPON'; index: number }
   | { type: 'SET_ARMOR'; armor: CyberpunkCharacter['armor'] }
@@ -58,7 +58,7 @@ export const BASIC_SKILLS: CharacterSkill[] = [
   { name: 'Human Perception', level: 2, stat: 'EMP' },
   { name: 'Language (Streetslang)', level: 2, stat: 'INT' },
   { name: 'Local Expert (Your Home)', level: 2, stat: 'INT' },
-  { name: 'Perception', level: 2, stat: 'WILL' },
+  { name: 'Perception', level: 2, stat: 'INT' },
   { name: 'Persuasion', level: 2, stat: 'COOL' },
   { name: 'Stealth', level: 2, stat: 'DEX' },
 ];
@@ -167,8 +167,12 @@ export function wizardReducer(
 
     case 'SET_SKILL': {
       const skills = [...(state.character.skills || [])];
-      if (skills[action.index]) {
-        skills[action.index] = { ...skills[action.index], level: action.level };
+      const idx = skills.findIndex((s) => s.name === action.name);
+      if (idx !== -1) {
+        skills[idx] = { ...skills[idx], level: action.level };
+      } else {
+        // Skill not yet in list (e.g. catalog skill never added during creation) — add it
+        skills.push({ name: action.name, level: action.level, stat: action.stat });
       }
       return {
         ...state,
