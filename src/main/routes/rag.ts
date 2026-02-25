@@ -8,7 +8,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
-import type { EntityType, RAGDocument, TextChunk, DocumentScope } from '../../shared/types/rag.js';
+import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/rag.js';
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_SOURCE_NAMES as RESERVED_SOURCE_NAMES_ROUTE } from '../services/rag/VectorizationService.js';
 
@@ -23,7 +23,7 @@ const storage = multer.diskStorage({
   filename: (_req, file, cb) => {
     const uuid = uuidv4();
     const ext = path.extname(file.originalname).toLowerCase();
-    const safeExt = ['.pdf', '.md', '.markdown'].includes(ext) ? ext : '.pdf';
+    const safeExt = ['.md', '.markdown'].includes(ext) ? ext : '.md';
     cb(null, `${uuid}${safeExt}`);
   }
 });
@@ -31,22 +31,22 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: {
-    fileSize: 50 * 1024 * 1024,
+    // 200 MB ceiling for large sourcebook markdown caches.
+    // NOTE: MarkdownExtractor loads the full file into memory before chunking;
+    // peak RSS for a max-size upload is ~600-800 MB. Rate limiting (5/min)
+    // prevents concurrent upload amplification on this self-hosted instance.
+    fileSize: 200 * 1024 * 1024,
     files: 1
   },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
 
-    // PDF: require BOTH MIME and extension (defense in depth)
-    if (ext === '.pdf' && file.mimetype === 'application/pdf') {
-      cb(null, true);
-    }
     // Markdown: extension only (MIME inconsistent across platforms)
-    else if (ext === '.md' || ext === '.markdown') {
+    if (ext === '.md' || ext === '.markdown') {
       cb(null, true);
     }
     else {
-      cb(new ValidationError('Only PDF and Markdown files are accepted'));
+      cb(new ValidationError('Only Markdown files are accepted'));
     }
   }
 });
@@ -118,31 +118,17 @@ router.post('/upload',
       }
 
       if (!req.file) {
-        throw new ValidationError('File required (PDF or Markdown)');
+        throw new ValidationError('File required (Markdown)');
       }
 
-      const ext = path.extname(req.file.originalname).toLowerCase();
-      let result: { document: RAGDocument; chunks: TextChunk[] };
-
-      if (ext === '.md' || ext === '.markdown') {
-        result = await svc.markdownExtractor.processUpload(
-          scope,
-          campaignId,
-          sourceName,
-          req.file.path,
-          req.file.originalname,
-          req.file.size
-        );
-      } else {
-        result = await svc.pdfExtractor.processUpload(
-          scope,
-          campaignId,
-          sourceName,
-          req.file.path,
-          req.file.originalname,
-          req.file.size
-        );
-      }
+      const result = await svc.markdownExtractor.processUpload(
+        scope,
+        campaignId,
+        sourceName,
+        req.file.path,
+        req.file.originalname,
+        req.file.size
+      );
 
       res.status(201).json({
         document: result.document,
