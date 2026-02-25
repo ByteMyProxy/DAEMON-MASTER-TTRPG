@@ -173,7 +173,7 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
           </div>
         )}
 
-        {/* Enable/Disable + Delete actions for fully-imported non-baseline entries */}
+        {/* Enable/Disable action for fully-imported non-baseline entries */}
         {showActions && (
           <div className="mt-3 pt-3 border-t border-border flex gap-2">
             <Button
@@ -183,15 +183,6 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
               onClick={() => toggleEnabled(uploaded.id, !uploaded.enabled)}
             >
               {uploaded.enabled ? 'Disable' : 'Enable'}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-xs h-7 text-danger border-danger/50 hover:bg-danger/10"
-              onClick={handleDelete}
-            >
-              <Trash2 className="w-3 h-3 mr-1" />
-              Delete
             </Button>
           </div>
         )}

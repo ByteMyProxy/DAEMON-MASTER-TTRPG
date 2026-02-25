@@ -5,7 +5,10 @@ import express from 'express';
 // Mock pdf converter factory before importing the route
 vi.mock('../services/pdf/index.js', () => ({
   createPdfConverter: vi.fn().mockResolvedValue({
-    convert: vi.fn().mockResolvedValue('# Mocked Markdown\n\nContent here.')
+    convert: vi.fn().mockResolvedValue({
+      markdown: '# Mocked Markdown\n\nContent here.',
+      imagePageAnalysis: []
+    })
   })
 }));
 
