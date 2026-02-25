@@ -232,7 +232,11 @@ async function processSourcebook(params: {
   let workingFilePath = filePath;
   let processUploadCompleted = false;
   let stagingPath = '';
-  const pipelineState: { cachePath?: string; pdfHash?: string } = {};
+  const pipelineState: {
+    cachePath?: string;
+    pdfHash?: string;
+    imagePageAnalysis?: import('../services/pdf/ConversionResult.js').ImagePageMetadata[];
+  } = {};
 
   // Step 1: Convert PDF to markdown (or read markdown directly).
   if (fileExt === '.pdf') {
@@ -268,7 +272,9 @@ async function processSourcebook(params: {
 
     if (!cacheHit) {
       const converter = await createPdfConverter();
-      markdownContent = await converter.convert(filePath);
+      const conversionResult = await converter.convert(filePath);
+      markdownContent = conversionResult.markdown;
+      pipelineState.imagePageAnalysis = conversionResult.imagePageAnalysis;
 
       // Persist markdown cache — atomic write via temp file
       await fs.mkdir(CACHE_DIR_RESOLVED, { recursive: true });
@@ -321,6 +327,46 @@ async function processSourcebook(params: {
       svc.db.getDatabase().prepare(
         'UPDATE documents SET md_cache_path = ?, pdf_source_hash = ? WHERE id = ?'
       ).run(relativeCachePath, pipelineState.pdfHash, result.document.id);
+    }
+
+    // Persist image page metadata for #50 (map ingestion).
+    // Only populated when DoclingHttpConverter was used (cache-miss path only).
+    // On cache-hit, imagePageAnalysis stays undefined — metadata was persisted on original import.
+    if (pipelineState.imagePageAnalysis?.length) {
+      const insertImagePage = svc.db.getDatabase().prepare(`
+        INSERT OR REPLACE INTO document_image_pages
+          (id, document_id, page_no, picture_area_ratio, is_image_dominant,
+           classifier_label, bbox_l, bbox_t, bbox_r, bbox_b, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      const insertMany = svc.db.getDatabase().transaction(
+        (pages: typeof pipelineState.imagePageAnalysis) => {
+          for (const p of pages!) {
+            // A5: Guard bbox values against non-finite before DB storage (defence-in-depth)
+            const bboxL = p.bbox?.l != null && Number.isFinite(p.bbox.l) ? p.bbox.l : null;
+            const bboxT = p.bbox?.t != null && Number.isFinite(p.bbox.t) ? p.bbox.t : null;
+            const bboxR = p.bbox?.r != null && Number.isFinite(p.bbox.r) ? p.bbox.r : null;
+            const bboxB = p.bbox?.b != null && Number.isFinite(p.bbox.b) ? p.bbox.b : null;
+            insertImagePage.run(
+              uuidv4(),
+              result.document.id,
+              p.pageNo,
+              p.pictureAreaRatio,
+              p.isImageDominant ? 1 : 0,
+              p.classifierLabel ?? null,
+              bboxL,
+              bboxT,
+              bboxR,
+              bboxB,
+              new Date().toISOString()
+            );
+          }
+        }
+      );
+      insertMany(pipelineState.imagePageAnalysis);
+      console.log(
+        `[Sourcebooks] Persisted ${pipelineState.imagePageAnalysis.length} image page records for ${sanitizeLog(sourceName)}`
+      ); // nosemgrep: console-log-express
     }
 
     const vecStart = Date.now();
