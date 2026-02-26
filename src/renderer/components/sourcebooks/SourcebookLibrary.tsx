@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, Database, Trash2 } from 'lucide-react';
+import { AlertTriangle, BarChart2, BookOpen, Database, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,10 @@ const registry = registryData as SourcebookRegistryEntry[];
 
 function isImportInProgress(s: UploadedSourcebook): boolean {
   if (s.status === 'error' || s.game_data_status === 'error') return false;
-  if (s.status === 'ready' && s.game_data_status === 'extraction_complete') return false;
+  if (s.status === 'ready' && (
+    s.game_data_status === 'extraction_complete' ||
+    s.game_data_status === 'extraction_failed'
+  )) return false;
   return true;
 }
 
@@ -83,6 +86,12 @@ export function SourcebookLibrary() {
               Manage Cache
             </Button>
           </Link>
+          <Link to="/sourcebook-catalog">
+            <Button variant="outline" size="sm" className="w-full text-xs gap-1.5">
+              <BarChart2 className="w-3.5 h-3.5" />
+              Catalog Health
+            </Button>
+          </Link>
           <ImportProgressPanel sourcebooks={sourcebooks} />
         </div>
       </div>
@@ -101,6 +110,7 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
   const { toggleEnabled, deleteSourcebook } = useSourcebookStore();
 
   const isReady = uploaded?.status === 'ready' && uploaded?.game_data_status === 'extraction_complete';
+  const isExtractionFailed = uploaded?.status === 'ready' && uploaded?.game_data_status === 'extraction_failed';
   const showActions = uploaded && !entry.is_baseline && isReady;
   const showDelete = !!uploaded && !entry.is_baseline;
 
@@ -138,11 +148,14 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
         <p className="text-xs text-text-muted">{entry.publisher}</p>
       </CardHeader>
       <CardContent>
-        <div className="flex flex-wrap gap-1 mb-3">
-          {entry.categories.map(cat => (
-            <Badge key={cat} variant="outline" className="text-xs capitalize">{cat}</Badge>
-          ))}
-        </div>
+        {/* Hide registry category chips once extraction data is available — the table shows actual counts */}
+        {!(isReady || isExtractionFailed) && (
+          <div className="flex flex-wrap gap-1 mb-3">
+            {entry.categories.map(cat => (
+              <Badge key={cat} variant="outline" className="text-xs capitalize">{cat}</Badge>
+            ))}
+          </div>
+        )}
 
         {/* Not yet imported */}
         {!uploaded && !entry.is_baseline && (
@@ -158,8 +171,8 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
           <ImportProgressCard sourcebook={uploaded} />
         )}
 
-        {/* Extraction complete */}
-        {uploaded && isReady && (
+        {/* Extraction complete or failed */}
+        {uploaded && (isReady || isExtractionFailed) && (
           <ExtractionReviewCard sourcebook={uploaded} />
         )}
 
@@ -187,8 +200,8 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
           </div>
         )}
 
-        {/* Delete for errored or stuck imports (showActions already covers ready state) */}
-        {showDelete && !showActions && !isImportInProgress(uploaded) && (
+        {/* Delete for errored or stuck imports (showActions covers ready state; ExtractionReviewCard covers extraction_failed) */}
+        {showDelete && !showActions && !isImportInProgress(uploaded) && !isExtractionFailed && (
           <div className="mt-3 pt-3 border-t border-border">
             <Button
               variant="outline"

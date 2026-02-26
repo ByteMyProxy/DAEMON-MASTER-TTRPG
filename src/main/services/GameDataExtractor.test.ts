@@ -57,7 +57,8 @@ describe('GameDataExtractor', () => {
   describe('DB status lifecycle', () => {
     it('sets extracting at entry and extraction_complete at successful exit', async () => {
       const db = createMockDb();
-      const llm = createMockLlm('[]');
+      // Return a valid weapon so at least one category has count > 0 → extraction_complete
+      const llm = createMockLlm(JSON.stringify([VALID_WEAPON]));
       vi.mocked(fs.readFile).mockResolvedValue('# Test doc');
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
@@ -206,12 +207,19 @@ describe('GameDataExtractor', () => {
   describe('partial failure', () => {
     it('writes extraction_complete and JSON even when chunk-level LLM calls fail for one category', async () => {
       const db = createMockDb();
-      // First category call (weapons) throws; rest return empty arrays
+      // First category call (weapons) throws; second (cyberware) returns a valid item;
+      // remaining categories (gear, armor, fashion) return empty arrays.
+      // At least one category has count > 0 → extraction_complete (not extraction_failed).
+      const VALID_CYBERWARE = JSON.stringify([{
+        name: 'Neural Link', type: 'neuralware', humanity_loss: '2d6',
+        cost: 500, description: 'Basic neural interface', install: 'clinic',
+      }]);
       let callCount = 0;
       const llm = {
         complete: vi.fn().mockImplementation(async () => {
           callCount++;
           if (callCount === 1) throw new Error('LLM timeout');
+          if (callCount === 2) return { text: VALID_CYBERWARE, provider: 'anthropic' };
           return { text: '[]', provider: 'anthropic' };
         }),
         parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
@@ -230,6 +238,8 @@ describe('GameDataExtractor', () => {
       const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
       // Failed category (weapons) has 0 items
       expect(written.weapons).toHaveLength(0);
+      // Cyberware succeeded with 1 item
+      expect(written.cyberware).toHaveLength(1);
     });
   });
 
@@ -507,6 +517,77 @@ describe('confidence gating', () => {
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
     expect(written.extraction_metadata.weapons.low_confidence_count).toBeUndefined();
+  });
+});
+
+// ── All-LLM-fail / partial-success / expectedCategories ─────────────────────
+
+describe('extraction_failed and expectedCategories', () => {
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('sets extraction_failed when all LLM calls throw', async () => {
+    const db = createMockDb();
+    const llm = {
+      complete: vi.fn().mockRejectedValue(new Error('LLM CLI timeout')),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent here.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const runCalls = db._runMock.mock.calls as unknown[][];
+    // The finally block sets the terminal status as the last run call
+    expect(runCalls[runCalls.length - 1][0]).toBe('extraction_failed');
+  });
+
+  it('sets extraction_complete when at least one category returns items (partial success)', async () => {
+    const db = createMockDb();
+    // weapons returns one valid weapon; all other categories return empty
+    let callCount = 0;
+    const llm = {
+      complete: vi.fn().mockImplementation(async () => {
+        callCount++;
+        // First call is weapons — return a valid weapon
+        if (callCount === 1) return { text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' };
+        return { text: '[]', provider: 'anthropic' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent here.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const runCalls = db._runMock.mock.calls as unknown[][];
+    expect(runCalls[runCalls.length - 1][0]).toBe('extraction_complete');
+  });
+
+  it('accepts expectedCategories parameter without throwing (stub wired in Step 3C)', async () => {
+    // NOTE: The expectedCategories parameter is a stub; see the "stub; wired in Step 3C" comment
+    // in GameDataExtractor.ts. The in-memory expansion.extraction_metadata is updated with
+    // expected_categories AFTER writeFile is called, so the disk file does NOT currently contain
+    // expected_categories. This test verifies the parameter is accepted and the extract() call
+    // succeeds without errors — the disk-write assertion is intentionally omitted until Step 3C wires
+    // the second writeFile call.
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent here.');
+
+    const expectedCategories = new Set(['weapons', 'armor']);
+    await expect(
+      new GameDataExtractor(db as any, llm as any).extract(
+        VALID_UUID,
+        STAGING_PATH,
+        undefined,
+        expectedCategories,
+      )
+    ).resolves.toBeUndefined();
+
+    // writeFile still called exactly once (no crash from the parameter)
+    expect(vi.mocked(fs.writeFile)).toHaveBeenCalledOnce();
   });
 });
 
