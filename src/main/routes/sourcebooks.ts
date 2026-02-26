@@ -623,7 +623,7 @@ router.get('/extraction-summary', async (req: Request, res: Response, next: Next
         if (isExtracted && doc.source_name) {
           try {
             const safeBaseName = path.basename(doc.source_name) + '.json';
-            const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal
+            const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
             if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) return null;
             const stat = await fs.stat(expansionPath); // nosemgrep: express-fs-filename
             if (stat.size <= MAX_EXPANSION_READ_BYTES) {
@@ -769,7 +769,7 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
     }
 
     const safeBaseName = path.basename(doc.source_name) + '.json';
-    const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal
+    const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal, javascript.express.security.audit.express-path-join-resolve-traversal.express-path-join-resolve-traversal
     if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) {
       throw new ValidationError('Invalid source name');
     }
