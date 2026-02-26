@@ -44,6 +44,7 @@ const mockSpawn = vi.mocked(spawn);
 const mockExecSync = vi.mocked(execSync);
 
 interface MockProcess {
+  stdin: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
   stdout: EventEmitter;
   stderr: EventEmitter;
   on: ReturnType<typeof vi.fn>;
@@ -52,6 +53,7 @@ interface MockProcess {
 
 function createMockProcess(): MockProcess {
   const proc: MockProcess = {
+    stdin: { write: vi.fn(), end: vi.fn() },
     stdout: new EventEmitter(),
     stderr: new EventEmitter(),
     on: vi.fn(),
@@ -118,18 +120,21 @@ describe('LLMClient - CLI Provider', () => {
       'claude',
       expect.arrayContaining([
         '--output-format', 'stream-json',
+        '--verbose',
         '--print',
         '--model', 'sonnet',
         '--max-turns', '1',
         '--system-prompt', 'system prompt',
-        '--',  // injection sentinel
-        'user prompt',
       ]),
       expect.objectContaining({
         shell: false,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     );
+
+    // User prompt goes via stdin, not positional args
+    expect(proc.stdin.write).toHaveBeenCalledWith('user prompt', 'utf8');
+    expect(proc.stdin.end).toHaveBeenCalled();
 
     expect(result.text).toBe('Hello from CLI');
     expect(result.provider).toBe('cli');
@@ -190,7 +195,8 @@ describe('LLMClient - CLI Provider', () => {
     const spawnArgs = mockSpawn.mock.calls[0][1] as string[];
     const systemIdx = spawnArgs.indexOf('--system-prompt');
     expect(spawnArgs[systemIdx + 1]).toBe('system');
-    expect(spawnArgs[spawnArgs.length - 1]).toBe('user');
+    // User prompt goes via stdin after null-byte stripping, not as a positional arg
+    expect(proc.stdin.write).toHaveBeenCalledWith('user', 'utf8');
   });
 });
 

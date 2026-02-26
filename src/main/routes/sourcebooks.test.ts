@@ -12,8 +12,30 @@ vi.mock('../services/pdf/index.js', () => ({
   })
 }));
 
+// Mock fs/promises so tests for expansion-file-reading routes can control what's on disk.
+// Default behaviour: stat and readFile throw ENOENT (file not found), which mirrors the
+// test environment where no expansion JSON files exist on disk. This preserves existing
+// tests that rely on "file not found → null" behaviour in the status route.
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>();
+  const enoent = () => { const e = Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' }); throw e; };
+  return {
+    ...actual,
+    default: {
+      ...actual,
+      stat: vi.fn().mockImplementation(enoent),
+      readFile: vi.fn().mockImplementation(enoent),
+      mkdir: vi.fn().mockResolvedValue(undefined),
+      writeFile: vi.fn().mockResolvedValue(undefined),
+      unlink: vi.fn().mockResolvedValue(undefined),
+      rm: vi.fn().mockResolvedValue(undefined),
+    },
+  };
+});
+
 // Import after mocks
 import sourcebookRoutes from './sourcebooks.js';
+import fs from 'fs/promises';
 
 function createMockServices(overrides = {}) {
   return {
@@ -45,6 +67,9 @@ function createMockServices(overrides = {}) {
     },
     gameDataExtractor: {
       extract: vi.fn().mockResolvedValue(undefined),
+    },
+    ragSearch: {
+      detectExpectedCategories: vi.fn().mockResolvedValue(new Set()),
     },
     ...overrides
   };
@@ -537,7 +562,93 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
     expect(extractMock).toHaveBeenCalledWith(
       REEXTRACT_UUID,
       expect.stringContaining('test-book.md'),
-      ['weapons', 'cyberware']
+      ['weapons', 'cyberware'],
+      expect.anything() // expectedCategories: Set from ragSearch.detectExpectedCategories
     );
+  });
+});
+
+// ── Corrupted extraction_metadata guard ──────────────────────────────────────
+
+const VALID_UUID_FOR_ITEMS = '12345678-1234-4234-8234-123456789012';
+
+// Well-formed expansion JSON with deliberately malformed extraction_metadata
+// (missing required 'extracted_at' field → fails validateExtractionMetadata).
+const MALFORMED_METADATA_EXPANSION = JSON.stringify({
+  sourcebook: 'test-book',
+  version: '1.0',
+  extraction_metadata: {
+    // Missing required fields: extracted_at, and most category objects
+    weapons: { count: 1, status: 'success' },
+    // cyberware/gear/armor/fashion and extracted_at intentionally omitted
+  },
+  weapons: [{ name: 'Test Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, skill: 'Handguns', concealable: true, availability: 'everyday' }],
+  cyberware: [],
+  gear: [],
+  armor: [],
+  fashion: [],
+});
+
+function buildServicesForItems(gameDataStatus: string) {
+  return createMockServices({
+    db: {
+      getDatabase: vi.fn().mockReturnValue({
+        prepare: vi.fn().mockReturnValue({
+          all: vi.fn().mockReturnValue([
+            { id: VALID_UUID_FOR_ITEMS, source_name: 'test-book', game_data_status: gameDataStatus }
+          ]),
+          get: vi.fn().mockReturnValue({
+            id: VALID_UUID_FOR_ITEMS,
+            source_name: 'test-book',
+            game_data_status: gameDataStatus,
+          }),
+          run: vi.fn().mockReturnValue({ changes: 1 }),
+        })
+      })
+    }
+  });
+}
+
+describe('GET /api/sourcebooks/extraction-summary — corrupted metadata guard', () => {
+  beforeEach(() => {
+    // Make stat succeed (file "exists") and readFile return malformed metadata JSON
+    vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any);
+    vi.mocked(fs.readFile).mockResolvedValue(MALFORMED_METADATA_EXPANSION as any);
+  });
+
+  it('returns null for extraction_metadata when expansion JSON contains malformed metadata', async () => {
+    const services = buildServicesForItems('extraction_complete');
+    const app = buildApp(services);
+
+    const res = await request(app).get('/api/sourcebooks/extraction-summary');
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.summaries)).toBe(true);
+    // The sourcebook should appear but with null extraction_metadata (failed validation)
+    const summary = res.body.summaries.find((s: any) => s.id === VALID_UUID_FOR_ITEMS);
+    expect(summary).toBeDefined();
+    expect(summary.extraction_metadata).toBeNull();
+  });
+});
+
+describe('GET /api/sourcebooks/:id/items — corrupted metadata guard', () => {
+  beforeEach(() => {
+    vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any);
+    vi.mocked(fs.readFile).mockResolvedValue(MALFORMED_METADATA_EXPANSION as any);
+  });
+
+  it('returns empty arrays for all categories when expansion JSON contains malformed extraction_metadata', async () => {
+    const services = buildServicesForItems('extraction_complete');
+    const app = buildApp(services);
+
+    const res = await request(app).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/items`);
+
+    expect(res.status).toBe(200);
+    // All category arrays must be empty (corrupted metadata guard triggered)
+    expect(res.body.weapons).toEqual([]);
+    expect(res.body.armor).toEqual([]);
+    expect(res.body.cyberware).toEqual([]);
+    expect(res.body.gear).toEqual([]);
+    expect(res.body.fashion).toEqual([]);
   });
 });

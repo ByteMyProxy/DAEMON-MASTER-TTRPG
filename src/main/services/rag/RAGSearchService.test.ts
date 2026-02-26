@@ -413,6 +413,37 @@ describe('sanitizeFtsQuery', () => {
   });
 });
 
+describe('RAGSearchService - detectExpectedCategories', () => {
+  it('includes a category when top vector score is at or above the threshold', async () => {
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { chunk_id: 'c1', content: 'weapon text', score: 0.7, metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'test.pdf' } },
+    ]);
+
+    const result = await service.detectExpectedCategories('doc-1', 'test-book');
+
+    expect(result.has('weapons')).toBe(true);
+  });
+
+  it('excludes a category when top vector score is below the threshold', async () => {
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { chunk_id: 'c1', content: 'unrelated text', score: 0.2, metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'test.pdf' } },
+    ]);
+
+    const result = await service.detectExpectedCategories('doc-1', 'test-book');
+
+    // All categories should be absent since all scores are below 0.45
+    expect(result.size).toBe(0);
+  });
+
+  it('returns empty set when vectorService.search throws for all categories', async () => {
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('ChromaDB unavailable'));
+
+    const result = await service.detectExpectedCategories('doc-1', 'test-book');
+
+    expect(result.size).toBe(0);
+  });
+});
+
 describe('rrfMerge / BM25 integration', () => {
   it('RRF_K is 60', () => {
     expect(RRF_K).toBe(60);
