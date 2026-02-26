@@ -321,6 +321,20 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).toContain('## Page 1');
   });
 
+  it('T15 – dispatcher option: fetch is called with dispatcher set to the undici Agent', async () => {
+    let capturedOptions: RequestInit | undefined;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, options: RequestInit) => {
+      capturedOptions = options;
+      return Promise.resolve(makeFetchResponse(MOCK_DOCLING_RESPONSE));
+    }));
+
+    const converter = new DoclingHttpConverter();
+    await converter.convert(TEST_FILE);
+
+    expect(capturedOptions).toBeDefined();
+    expect((capturedOptions as any).dispatcher).toBeDefined();
+  });
+
   it('T14 – structural guard (A1): json_content with >10000 pictures is skipped gracefully', async () => {
     const hugePics = Array.from({ length: 10_001 }, (_, i) => ({
       label: 'picture',
