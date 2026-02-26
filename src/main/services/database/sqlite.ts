@@ -57,6 +57,9 @@ export class DatabaseService {
     if (currentVersion < 9) {
       this.migrateToV9();
     }
+    if (currentVersion < 10) {
+      this.migrateToV10();
+    }
   }
 
   private migrateToV1(): void {
@@ -355,6 +358,70 @@ export class DatabaseService {
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(9);
     })();
+  }
+
+  private migrateToV10(): void {
+    // file_hash NOT NULL → nullable. Allows placeholder INSERT before Docling conversion,
+    // so status polling returns 'error' (not 404) when Docling fails on large PDFs.
+    // SQLite NULL uniqueness: two rows with (same source_name, NULL file_hash) do NOT
+    // conflict on idx_documents_global_dedup — no index change needed.
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    const migrate = this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE documents_new (
+          id TEXT PRIMARY KEY,
+          scope TEXT NOT NULL DEFAULT 'campaign'
+            CHECK(scope IN ('campaign', 'global')),
+          campaign_id TEXT,
+          source_name TEXT
+            CHECK(source_name IS NULL OR (length(source_name) BETWEEN 1 AND 45)),
+          filename TEXT NOT NULL,
+          file_hash TEXT,
+          page_count INTEGER NOT NULL DEFAULT 0,
+          file_size_bytes INTEGER NOT NULL DEFAULT 0,
+          uploaded_at TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'uploaded',
+          error_message TEXT,
+          source_type TEXT NOT NULL DEFAULT 'pdf'
+            CHECK(source_type IN ('pdf', 'markdown')),
+          game_data_status TEXT NOT NULL DEFAULT 'pending',
+          processing_started_at TEXT,
+          stage_timings_json TEXT,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          extraction_categories_done INTEGER,
+          extraction_categories_total INTEGER,
+          md_cache_path TEXT,
+          pdf_source_hash TEXT,
+          CHECK(
+            (scope = 'campaign' AND campaign_id IS NOT NULL AND source_name IS NULL)
+            OR
+            (scope = 'global' AND campaign_id IS NULL AND source_name IS NOT NULL)
+          ),
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+        )
+      `);
+      this.db.exec(`INSERT INTO documents_new SELECT * FROM documents`);
+      this.db.exec(`DROP TABLE documents`);
+      this.db.exec(`ALTER TABLE documents_new RENAME TO documents`);
+      // SEC: Hardcoded index definitions instead of re-executing SQL read from sqlite_master.
+      // Reading arbitrary sql strings from sqlite_master and exec()ing them avoids injection
+      // only by convention, not by structure — any tampered index definition would execute.
+      // Hardcoding eliminates that attack surface entirely. (A03 — defence-in-depth)
+      this.db.exec('CREATE INDEX idx_documents_campaign ON documents(campaign_id)');
+      this.db.exec('CREATE INDEX idx_documents_scope ON documents(scope)');
+      this.db.exec('CREATE INDEX idx_documents_source_name ON documents(source_name)');
+      this.db.exec('CREATE INDEX idx_documents_hash ON documents(file_hash)');
+      // idx_documents_global_dedup: no WHERE clause — matches original V1 definition.
+      // SQLite treats NULL as distinct in unique indexes, so two placeholder rows
+      // with (source_name, file_hash=NULL) do NOT conflict. Correct by design.
+      this.db.exec('CREATE UNIQUE INDEX idx_documents_global_dedup ON documents(source_name, file_hash)');
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(10);
+    });
+    try {
+      migrate();
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON');
+    }
   }
 
   getDatabase(): Database.Database {

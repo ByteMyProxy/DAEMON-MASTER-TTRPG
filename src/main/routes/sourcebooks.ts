@@ -184,8 +184,8 @@ router.post('/import',
         try {
           const errorMsg = (err instanceof Error ? err.message : String(err)).slice(0, 200);
           svc.db.getDatabase().prepare(
-            "UPDATE documents SET status = 'error', error_message = ? WHERE source_name = ? AND scope = 'global' AND status NOT IN ('ready', 'error')"
-          ).run(errorMsg, source_name);
+            "UPDATE documents SET status = 'error', error_message = ? WHERE id = ? AND scope = 'global' AND status NOT IN ('ready', 'error')"
+          ).run(errorMsg, sourcebookId);
         } catch (dbErr) {
           console.error(`[Sourcebooks] Failed to update error status for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
         }
@@ -224,7 +224,7 @@ async function processSourcebook(params: {
   fileSize: number;
   fileExt: string;
 }): Promise<void> {
-  const { svc, sourcebookId, sourceName, filePath, filename, fileExt } = params;
+  const { svc, sourcebookId, sourceName, filePath, filename, fileSize, fileExt } = params;
 
   const pipelineStart = Date.now();
   let pdfMs = 0;
@@ -271,6 +271,13 @@ async function processSourcebook(params: {
     }
 
     if (!cacheHit) {
+      // Insert placeholder record so status endpoint returns 'error' (not 404) if
+      // Docling fails. file_hash is NULL until MarkdownExtractor completes (Phase 4).
+      svc.db.getDatabase().prepare(
+        `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
+         VALUES (?, 'global', ?, ?, ?, ?, 'processing')`
+      ).run(sourcebookId, sourceName, filename.replace(/\.pdf$/i, '.md'), fileSize, new Date().toISOString());
+
       const converter = await createPdfConverter();
       const conversionResult = await converter.convert(filePath);
       markdownContent = conversionResult.markdown;

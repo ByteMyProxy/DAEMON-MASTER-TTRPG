@@ -128,10 +128,16 @@ services:
     # outside /tmp at startup, incompatible with read_only: true. Compensating controls:
     # no-new-privileges, internal-only bridge network (no host port binding), no user-controlled inputs.
     environment:
-      - DOCLING_SERVE_MAX_SYNC_WAIT=600  # Match DoclingHttpConverter TIMEOUT_MS (600s); default 120s is too short for large PDFs
+      - DOCLING_SERVE_MAX_SYNC_WAIT=1800  # 30 min; default 120s too short for large PDFs; matches DoclingHttpConverter TIMEOUT_MS
+      - DOCLING_SERVE_ENG_LOC_NUM_WORKERS=1  # Single worker — RTX 3060 has 12GB VRAM; 2 workers × ~8GB models = OOM crash
+      - DOCLING_SERVE_ENG_LOC_SHARE_MODELS=true  # Share model weights across requests within the single worker
+      - OMP_NUM_THREADS=4   # Limit OpenMP threads; unconstrained OMP on multi-core hosts causes thread explosion during PDF layout inference
+      - MKL_NUM_THREADS=4   # Limit Intel MKL threads (same reason as OMP_NUM_THREADS)
+      - OPENBLAS_NUM_THREADS=4  # Limit OpenBLAS threads; docling ML kernels may use BLAS for matrix ops
     networks:
       - internal
     restart: unless-stopped
+    shm_size: '2gb'  # GPU models use shared memory for inter-process buffers; Docker default (64MB) causes CUDA silent failures on large batches
     # read_only: true intentionally omitted — NVIDIA container runtime writes device hooks outside
     # /tmp at startup, incompatible with read_only. Compensated by: no-new-privileges, internal
     # network only, tmpfs for all writable paths. See ACCEPTED RISK comment above.
@@ -144,11 +150,11 @@ services:
       - type: tmpfs
         target: /opt/app-root/src/.EasyOCR
         tmpfs:
-          mode: 0777  # EasyOCR writes model cache here at runtime; non-root worker process needs write access
+          mode: 0777  # EasyOCR model cache dir — kept even with do_ocr=false; docling-serve still initialises the EasyOCR path at startup
     deploy:
       resources:
         limits:
-          memory: 8G    # Increased for GPU variant with CUDA overhead
+          memory: 16G   # Observed peak: ~9GB RSS for 460-page illustrated PDF with do_ocr=false. See #102 for chunking work that will reduce this further.
           cpus: '6.0'   # Cap at 6 logical CPUs; PDF inference is CPU-intensive, prevent host starvation
         reservations:
           devices:
