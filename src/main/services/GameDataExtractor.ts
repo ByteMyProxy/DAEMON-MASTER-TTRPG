@@ -549,6 +549,32 @@ export class GameDataExtractor {
         }
       }
 
+      // Cross-category deduplication: remove items from 'gear' that were already
+      // captured by a more specific category (weapons, armor, cyberware, fashion).
+      // Supplements often have broad gear tables that include weapons/armor — both
+      // extractors pick them up. The specific extractor wins; gear keeps the rest.
+      if (catResults.gear && catResults.gear.items.length > 0) {
+        const claimedNames = new Set<string>();
+        for (const cat of ['weapons', 'armor', 'cyberware', 'fashion'] as ValidCategory[]) {
+          for (const item of catResults[cat]?.items ?? []) {
+            const name = (item as { name?: string }).name;
+            if (name) claimedNames.add(name.toLowerCase());
+          }
+        }
+        if (claimedNames.size > 0) {
+          const before = catResults.gear.items.length;
+          catResults.gear.items = catResults.gear.items.filter(item => {
+            const name = (item as { name?: string }).name;
+            return !name || !claimedNames.has(name.toLowerCase());
+          });
+          const removed = before - catResults.gear.items.length;
+          if (removed > 0) {
+            catResults.gear.metadata = { ...catResults.gear.metadata, count: catResults.gear.items.length };
+            console.log(`[GameDataExtractor] Cross-category dedup: removed ${removed} item(s) from gear for ${sanitizeLog(sourceName)}`);
+          }
+        }
+      }
+
       // If targetCategories provided, merge new results into the existing expansion JSON.
       // IMPORTANT: Output uses flat top-level keys — GameDataService.loadAll() checks
       // `if (key in parsed)` at the top level. A nested "categories" wrapper silently
