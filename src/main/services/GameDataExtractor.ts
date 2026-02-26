@@ -220,7 +220,7 @@ const AVAILABILITY_ENUM = [
 
 const WEAPON_SCHEMA = {
   type: 'object',
-  required: ['name', 'type', 'damage', 'rof', 'cost', 'skill', 'concealable', 'availability'],
+  required: ['name', 'type', 'damage', 'rof', 'cost', 'availability'],
   properties: {
     name: { type: 'string', maxLength: 200 },
     type: { type: 'string', enum: ['melee', 'ranged', 'exotic'] },
@@ -228,6 +228,8 @@ const WEAPON_SCHEMA = {
     rof: { type: 'number', minimum: 0 },
     magazine: { type: 'number', minimum: 0 },
     cost: { type: 'number', minimum: 0 },
+    // skill and concealable are optional: exotic/improvised/modified weapons in
+    // supplements often omit these fields (e.g. Molotov Cocktail, WW1 conversions).
     skill: { type: 'string', maxLength: 100 },
     concealable: { type: 'boolean' },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
@@ -358,12 +360,12 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   weapons: `interface Weapon {
   name: string;
   type: 'melee' | 'ranged' | 'exotic';
-  damage: string;        // e.g., "3d6"
-  rof: number;           // Rate of fire
-  magazine?: number;     // Ammo capacity (omit for melee)
+  damage: string;        // e.g., "3d6" — use "special" for improvised/variable damage
+  rof: number;           // Rate of fire (use 1 for improvised/thrown weapons if not stated)
+  magazine?: number;     // Ammo capacity (omit for melee/improvised)
   cost: number;          // Numeric Eurodollars (e.g., 100 from "100eb")
-  skill: string;         // Governing skill name
-  concealable: boolean;
+  skill?: string;        // Governing skill — omit if not explicitly stated
+  concealable?: boolean; // Omit if not stated (improvised/large exotic weapons rarely list this)
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   quality?: 'poor' | 'average' | 'excellent';
   notes?: string;
@@ -860,7 +862,12 @@ Rules:
   Name | Skill | Damage | Magazine | ROF | Hands | Concealable | Cost | Alt-Fire Modes
   The 9th column (alt-fire modes) is present only for weapons with special fire modes
   (e.g. "Autofire (3) •Suppressive Fire"). Map this to the notes field.
-- Melee and exotic weapons appear in separate tables — they do NOT have the 9th column.` : ''}`;
+- Melee and exotic weapons appear in separate tables — they do NOT have the 9th column.
+- Include ALL weapon types: standard, exotic, improvised, modified, and unique named weapons.
+  Improvised weapons (e.g. Molotov Cocktail) and modified firearms (e.g. rifle-to-pistol conversions)
+  count as weapons even if they lack a full stat block. Use type: "exotic" for anything
+  that does not fit "melee" or "ranged". For improvised weapons with no listed ROF, use rof: 1.
+  Omit skill and concealable if not explicitly stated in the text.` : ''}`;
   }
 
   /**
