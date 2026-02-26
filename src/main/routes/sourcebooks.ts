@@ -6,9 +6,10 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import { createReadStream } from 'fs';
-import { ValidationError, NotFoundError, ConflictError } from '../../shared/errors.js';
+import { ValidationError, NotFoundError, ConflictError, PayloadTooLargeError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { createPdfConverter } from '../services/pdf/index.js';
+import Ajv from 'ajv';
 
 // Inline UUID regex to avoid circular import with server.ts
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -24,6 +25,34 @@ const STAGING_DIR_RESOLVED = path.resolve(STAGING_DIR);
 const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
 const CACHE_DIR = './data/sourcebook-md';
 const CACHE_DIR_RESOLVED = path.resolve(CACHE_DIR);
+/** SEC: guard against unexpectedly large expansion files before reading into memory. */
+const MAX_EXPANSION_READ_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const EXTRACTION_METADATA_NOT_AVAILABLE = 'extraction_metadata not available';
+
+const ajv = new Ajv({ allErrors: false });
+const EXTRACTION_CATEGORY_SCHEMA = {
+  type: 'object' as const,
+  properties: {
+    count:    { type: 'number' },
+    status:   { type: 'string' },
+  },
+  required: ['count', 'status'],
+};
+const validateExtractionMetadata = ajv.compile({
+  type: 'object',
+  properties: {
+    weapons:   EXTRACTION_CATEGORY_SCHEMA,
+    cyberware: EXTRACTION_CATEGORY_SCHEMA,
+    gear:      EXTRACTION_CATEGORY_SCHEMA,
+    armor:     EXTRACTION_CATEGORY_SCHEMA,
+    fashion:   EXTRACTION_CATEGORY_SCHEMA,
+    extracted_at:         { type: 'string' },
+    expected_categories:  { type: 'array', items: { type: 'string' } },
+  },
+  required: ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'extracted_at'],
+  additionalProperties: false,
+});
 
 /** Sanitize a value for use in log messages — strips control characters to prevent log injection */
 function sanitizeLog(value: string): string {
@@ -291,7 +320,8 @@ async function processSourcebook(params: {
     }
 
     // Store cache path + pdf hash for DB update after document record is created
-    Object.assign(pipelineState, { cachePath, pdfHash });
+    pipelineState.cachePath = cachePath;
+    pipelineState.pdfHash = pdfHash;
 
     pdfMs = Date.now() - pdfStart;
 
@@ -414,8 +444,26 @@ async function processSourcebook(params: {
 
       console.log(`[Sourcebooks] GameData staging complete for ${sanitizeLog(sourceName)} at ${stagingPath}`);
 
+      // Step 3b: RAG category detection — non-fatal enrichment for extractor
+      let expectedCategories: Set<string> | undefined;
+      try {
+        expectedCategories = await svc.ragSearch.detectExpectedCategories(
+          result.document.id,
+          sourceName,
+        );
+        console.log(
+          `[Sourcebooks] RAG category detection for ${sanitizeLog(sourceName)}: ` +
+          `[${[...expectedCategories].join(', ')}]`
+        );
+      } catch (err) {
+        console.warn(
+          `[Sourcebooks] RAG category detection failed (non-fatal):`,
+          err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)
+        );
+      }
+
       // Step 4: Trigger automatic game data extraction
-      await svc.gameDataExtractor.extract(result.document.id, stagingPath);
+      await svc.gameDataExtractor.extract(result.document.id, stagingPath, undefined, expectedCategories);
       svc.gameDataService.reloadGameData();
 
     } catch (gameDataErr) {
@@ -552,6 +600,50 @@ router.delete('/:id/cache',
   } catch (err) { next(err); }
 });
 
+// GET /api/sourcebooks/extraction-summary
+// Returns extraction metadata for all global sourcebooks.
+// MUST be registered before GET / to avoid being shadowed by /:id routes.
+router.get('/extraction-summary', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const docs = svc.db.getDatabase().prepare(
+      "SELECT id, source_name, game_data_status FROM documents " +
+      "WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 50"
+    ).all() as { id: string; source_name: string; game_data_status: string }[];
+
+    // Cap concurrency to 10 to prevent I/O fan-out
+    const summaries: unknown[] = [];
+    for (let i = 0; i < docs.length; i += 10) {
+      const batch = docs.slice(i, i + 10);
+      const batchResults = await Promise.all(batch.map(async (doc) => {
+        let extractionMetadata = null;
+        const isExtracted =
+          doc.game_data_status === 'extraction_complete' ||
+          doc.game_data_status === 'extraction_failed';
+        if (isExtracted && doc.source_name) {
+          try {
+            const safeBaseName = path.basename(doc.source_name) + '.json';
+            const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal
+            if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) return null;
+            const stat = await fs.stat(expansionPath); // nosemgrep: express-fs-filename
+            if (stat.size <= MAX_EXPANSION_READ_BYTES) {
+              const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename
+              const parsed = JSON.parse(raw) as { extraction_metadata?: unknown };
+              if (parsed.extraction_metadata && validateExtractionMetadata(parsed.extraction_metadata)) {
+                extractionMetadata = parsed.extraction_metadata as ExtractionMetadata;
+              }
+            }
+          } catch { /* file may not exist */ }
+        }
+        return { id: doc.id, source_name: doc.source_name, game_data_status: doc.game_data_status, extraction_metadata: extractionMetadata };
+      }));
+      summaries.push(...batchResults.filter(Boolean));
+    }
+
+    res.json({ summaries });
+  } catch (err) { next(err); }
+});
+
 // GET /api/sourcebooks
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -600,7 +692,11 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
 
     // Read extraction_metadata from expansion JSON (available after extraction_complete)
     let extractionMetadata: ExtractionMetadata | null = null;
-    if (doc.game_data_status === 'extraction_complete' && doc.source_name) {
+    if (
+      (doc.game_data_status === 'extraction_complete' ||
+       doc.game_data_status === 'extraction_failed') &&
+      doc.source_name
+    ) {
       try {
         const safeBaseName = path.basename(doc.source_name) + '.json';
         const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
@@ -608,13 +704,14 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
         if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) {
           throw new Error('Expansion path escapes directory');
         }
-        // SEC: guard against unexpectedly large expansion files before reading into memory.
-        const MAX_EXPANSION_READ_BYTES = 5 * 1024 * 1024; // 5 MB
         const stat = await fs.stat(expansionPath); // nosemgrep: express-fs-filename, fs-express
         if (stat.size <= MAX_EXPANSION_READ_BYTES) {
           const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
-          const parsed = JSON.parse(raw) as { extraction_metadata?: ExtractionMetadata };
-          extractionMetadata = parsed.extraction_metadata ?? null;
+          const parsed = JSON.parse(raw) as { extraction_metadata?: unknown };
+          const meta = parsed.extraction_metadata ?? null;
+          extractionMetadata = (meta && validateExtractionMetadata(meta))
+            ? meta as ExtractionMetadata
+            : null;
         }
       } catch { /* file may not exist yet */ }
     }
@@ -632,6 +729,70 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
   } catch (error) {
     next(error);
   }
+});
+
+// GET /api/sourcebooks/:id/items
+// Returns extracted game data items for a sourcebook, optionally filtered by category.
+router.get('/:id/items', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
+    const svc = (req as ServiceRequest).services;
+
+    // IMPORTANT: Category order must match the existing SAFE_MESSAGES entry in server.ts
+    // (line 358): 'category must be one of: weapons, armor, cyberware, gear, fashion'
+    const VALID_CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
+    type ValidItemCat = typeof VALID_CATS[number];
+    const filterCat = req.query.category as string | undefined;
+    if (filterCat && !VALID_CATS.includes(filterCat as ValidItemCat)) {
+      throw new ValidationError(`category must be one of: ${VALID_CATS.join(', ')}`);
+    }
+
+    const doc = svc.db.getDatabase()
+      .prepare("SELECT source_name, game_data_status FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { source_name: string; game_data_status: string } | undefined;
+    if (!doc) throw new NotFoundError('Sourcebook');
+
+    type ExpansionItems = {
+      weapons: unknown[];
+      cyberware: unknown[];
+      gear: unknown[];
+      armor: unknown[];
+      fashion: unknown[];
+      extraction_metadata?: unknown;
+    };
+
+    const empty = Object.fromEntries(VALID_CATS.map(c => [c, []]));
+    if (doc.game_data_status !== 'extraction_complete' || !doc.source_name) {
+      res.json(empty);
+      return;
+    }
+
+    const safeBaseName = path.basename(doc.source_name) + '.json';
+    const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal
+    if (!expansionPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) {
+      throw new ValidationError('Invalid source name');
+    }
+    const stat = await fs.stat(expansionPath); // nosemgrep: express-fs-filename
+    if (stat.size > MAX_EXPANSION_READ_BYTES) throw new PayloadTooLargeError();
+
+    const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename
+    const parsed = JSON.parse(raw) as ExpansionItems;
+
+    // Validate extraction_metadata shape if present (corrupted files return empty)
+    if (parsed.extraction_metadata && !validateExtractionMetadata(parsed.extraction_metadata)) {
+      res.json(empty);
+      return;
+    }
+
+    const result: Partial<Record<ValidItemCat, unknown[]>> = {};
+    for (const cat of VALID_CATS) {
+      if (!filterCat || filterCat === cat) {
+        result[cat] = Array.isArray(parsed[cat]) ? parsed[cat] : [];
+      }
+    }
+    res.json(result);
+  } catch (err) { next(err); }
 });
 
 // POST /api/sourcebooks/:id/re-extract
@@ -688,8 +849,20 @@ router.post('/:id/re-extract',
 
       res.status(202).json({ message: 'Re-extraction started', id: id });
 
+      // Non-fatal RAG category detection before re-extraction
+      let expectedCategories: Set<string> | undefined;
+      try {
+        expectedCategories = await svc.ragSearch.detectExpectedCategories(id, doc.source_name!);
+        console.log(
+          `[Sourcebooks] RAG category detection for re-extract ${sanitizeLog(doc.source_name ?? id)}: ` +
+          `[${[...expectedCategories].join(', ')}]`
+        );
+      } catch (err) {
+        console.warn(`[Sourcebooks] RAG category detection failed (non-fatal):`, err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200));
+      }
+
       // Fire-and-forget: extract() manages game_data_status internally via try/finally
-      svc.gameDataExtractor.extract(id, stagingPath, targetCategories)
+      svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories)
         .then(() => { svc.gameDataService.reloadGameData(); })
         .catch(err => {
           console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(doc.source_name ?? id)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring

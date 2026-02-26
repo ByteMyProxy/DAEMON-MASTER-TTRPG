@@ -192,7 +192,27 @@ const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const gameDataService = new GameDataService();
 gameDataService.init();
-const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: 200 * 1024 });
+const DEFAULT_EXTRACTION_TIMEOUT_MS = 300_000; // 5 min
+const MIN_EXTRACTION_TIMEOUT_MS = 10_000;      // 10 sec floor
+const MAX_EXTRACTION_TIMEOUT_MS = 1_800_000;   // 30 min ceiling
+
+function parseExtractionTimeout(): number {
+  const raw = process.env.CLI_GAME_DATA_TIMEOUT_MS;
+  if (raw == null) return DEFAULT_EXTRACTION_TIMEOUT_MS;
+  const parsed = parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < MIN_EXTRACTION_TIMEOUT_MS || parsed > MAX_EXTRACTION_TIMEOUT_MS) {
+    console.warn(
+      `[server] CLI_GAME_DATA_TIMEOUT_MS="${raw}" is invalid (must be ${MIN_EXTRACTION_TIMEOUT_MS}–${MAX_EXTRACTION_TIMEOUT_MS}). ` +
+      `Falling back to ${DEFAULT_EXTRACTION_TIMEOUT_MS} ms.`
+    );
+    return DEFAULT_EXTRACTION_TIMEOUT_MS;
+  }
+  return parsed;
+}
+
+const GAME_DATA_CLI_TIMEOUT_MS = parseExtractionTimeout();
+
+const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS });
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient);
 
 // Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior

@@ -281,5 +281,5 @@ At conversation start, BEFORE any work:
 
 4. **When using `cd`: always quote the full path.**
 
-## GH Issues Guideline
+## GH Issues Scope Guideline
 The user makes github issues just so they don't forget what work needs to be done. When or where we work on a feature or bugs matters less from a scope creep perspective. If we identify work that is low-medium effort, and we understand the RCA and fix the user would rather resolve it now instead of yak shaving yet another issue.
