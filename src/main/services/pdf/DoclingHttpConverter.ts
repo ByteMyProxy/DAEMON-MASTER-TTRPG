@@ -1,10 +1,16 @@
 import path from 'path';
 import fs from 'fs/promises';
+import { Agent } from 'undici';
 import type { PdfConverter } from './PdfConverter.js';
 import type { ConversionResult, ImagePageMetadata } from './ConversionResult.js';
 
 const ALLOWED_BASE_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
-const TIMEOUT_MS = 600_000;  // 10 min — match ClaudeDoclingConverter budget
+const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1800; large PDFs (179MB+) need >10 min
+// Align undici's independent headersTimeout/bodyTimeout with AbortController budget.
+// Node's built-in fetch uses undici internally; default headersTimeout is 300s.
+// connections: 2 — 1 active + 1 queued; matches DOCLING_SERVE_ENG_LOC_NUM_WORKERS=1
+// to prevent connection pool amplification past the sidecar's actual concurrency. (A05)
+const httpAgent = new Agent({ headersTimeout: TIMEOUT_MS, bodyTimeout: TIMEOUT_MS, connections: 2 });
 
 const IMAGE_DOMINANT_THRESHOLD = 0.5;
 // NOTE (Verification Point #4 — RESOLVED): Live sidecar testing confirms Docling does NOT produce
@@ -226,14 +232,30 @@ export class DoclingHttpConverter implements PdfConverter {
         const formData = new FormData();
         formData.append('files', new Blob([pdfBuffer], { type: 'application/pdf' }), filename);
         formData.append('to_formats', 'md');
-        formData.append('to_formats', 'json');
-        formData.append('do_picture_classification', 'true');
+        // JSON format omitted intentionally: the full Docling JSON response for illustrated
+        // sourcebooks (460 pages) exceeds V8's hard string limit (~512MB) and is not usable.
+        // imagePageAnalysis returns [] when json_content is absent — acceptable because
+        // filterImageDominantPages() is a no-op in production (Docling does not emit
+        // '## Page N' markers; see NOTE at PAGE_MARKER_REGEX declaration).
+        // TODO: Re-enable per-chunk when PDF chunking is implemented (each chunk's JSON
+        // response will be proportionally smaller and within V8 limits).
         formData.append('from_formats', 'pdf');
+        // Publisher PDFs are digital-native — OCR is unnecessary and triggers a confirmed
+        // EasyOCR upstream memory leak (github.com/docling-project/docling/issues/1343).
+        // Disabling OCR is the single largest memory reduction for illustrated sourcebooks.
+        formData.append('do_ocr', 'false');
+        // Explicit off: do_picture_description causes confirmed indefinite hangs on
+        // image-heavy pages (github.com/docling-project/docling/issues/1797).
+        // Default is false; set explicitly for clarity and forward-compat.
+        formData.append('do_picture_description', 'false');
+        // do_picture_classification omitted when JSON format not requested — classification
+        // data is embedded in json_content only, unused without that format.
         response = await fetch(`${this.baseUrl}/v1/convert/file`, {
           method: 'POST',
           body: formData,
           signal: controller.signal,
-        });
+          dispatcher: httpAgent,
+        } as RequestInit);
       } finally {
         clearTimeout(timer);
       }
@@ -253,7 +275,12 @@ export class DoclingHttpConverter implements PdfConverter {
       // SEC: Guard against oversized sidecar responses before parsing (A05 — defence-in-depth)
       // Use arrayBuffer() to read the actual bytes — content-length header is optional and unreliable
       // (absent → parseInt returns 0 → header check always passes → unbounded response.json() call).
-      const MAX_RESPONSE_BYTES = 600 * 1024 * 1024; // 600MB — JSON envelope ceiling; accommodates 500MB markdown + overhead
+      // Markdown-only responses (JSON format removed): 460-page illustrated sourcebook
+      // produces ~30-50MB markdown. 200MB ceiling gives 4× headroom vs. observed peak
+      // and stays safely within the 4G daemon-master container limit (no heap multiplier
+      // from decode+parse on a string this size). If JSON format is re-enabled per-chunk
+      // (#102), raise this proportionally to the chunk page count. (A05 — defence-in-depth)
+      const MAX_RESPONSE_BYTES = 200 * 1024 * 1024; // 200MB — markdown-only ceiling
       const rawBuffer = await response.arrayBuffer();
       if (rawBuffer.byteLength > MAX_RESPONSE_BYTES) {
         throw new Error(

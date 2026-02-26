@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
@@ -229,6 +230,39 @@ describe('MarkdownExtractor - database CRUD', () => {
     expect(result.document).toHaveProperty('filename');
     expect(result.document).toHaveProperty('status');
     expect(result.document).toHaveProperty('source_type');
+  });
+
+  it('placeholder UPSERT path: updates existing record when file_hash IS NULL', async () => {
+    const placeholderId = uuidv4();
+    const now = new Date().toISOString();
+
+    // Insert a placeholder row with file_hash = NULL and status = 'processing'
+    // (mirrors what the sourcebooks route does before background processing begins)
+    db.getDatabase().prepare(`
+      INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash,
+        page_count, file_size_bytes, uploaded_at, status, error_message, source_type)
+      VALUES (?, 'campaign', 'camp-1', NULL, 'placeholder.md', NULL, 0, 0, ?, 'processing', NULL, 'markdown')
+    `).run(placeholderId, now);
+
+    const md = '# Weapons\nHeavy Pistol does 3d6 damage';
+    const tempFile = path.join(TEST_TEMP_DIR, 'upsert.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload(
+      'campaign', 'camp-1', null, tempFile, 'upsert.md', Buffer.byteLength(md), placeholderId
+    );
+
+    // Result ID must match the pre-existing placeholder (not a newly generated one)
+    expect(result.document.id).toBe(placeholderId);
+
+    // file_hash must be populated after the call
+    const row = db.getDatabase().prepare('SELECT file_hash, status FROM documents WHERE id = ?').get(placeholderId) as { file_hash: string | null; status: string };
+    expect(row.file_hash).not.toBeNull();
+    expect(row.status).toBe('ready');
+
+    // No duplicate row should exist — exactly one document with this id
+    const count = (db.getDatabase().prepare('SELECT COUNT(*) as c FROM documents WHERE id = ?').get(placeholderId) as { c: number }).c;
+    expect(count).toBe(1);
   });
 });
 

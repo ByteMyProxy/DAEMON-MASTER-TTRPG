@@ -231,17 +231,35 @@ export class MarkdownExtractor {
       source_type: 'markdown',
     };
 
-    this.db.getDatabase().prepare(`
-      INSERT INTO documents (
-        id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes,
-        uploaded_at, status, error_message, source_type
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      document.id, document.scope, document.campaign_id, document.source_name,
-      document.filename, document.file_hash,
-      document.page_count, document.file_size_bytes, document.uploaded_at,
-      document.status, document.error_message, document.source_type
-    );
+    // Detect pre-existing placeholder (inserted by sourcebooks route before Docling call).
+    // A placeholder has file_hash IS NULL; updating it avoids PK conflict and preserves
+    // the id already returned to the client in the 202 response.
+    const hasPlaceholder = preassignedDocumentId
+      ? (this.db.getDatabase().prepare(
+          'SELECT id FROM documents WHERE id = ? AND file_hash IS NULL'
+        ).get(preassignedDocumentId) as { id: string } | undefined)
+      : undefined;
+
+    if (hasPlaceholder) {
+      this.db.getDatabase().prepare(`
+        UPDATE documents
+        SET filename = ?, file_hash = ?, file_size_bytes = ?,
+            uploaded_at = ?, status = 'uploaded', source_type = ?
+        WHERE id = ?
+      `).run(document.filename, document.file_hash, document.file_size_bytes,
+             document.uploaded_at, document.source_type, document.id);
+    } else {
+      this.db.getDatabase().prepare(`
+        INSERT INTO documents (
+          id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes,
+          uploaded_at, status, error_message, source_type
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        document.id, document.scope, document.campaign_id, document.source_name,
+        document.filename, document.file_hash, document.page_count, document.file_size_bytes,
+        document.uploaded_at, document.status, document.error_message, document.source_type
+      );
+    }
 
     try {
       // 10. Update status to chunking
