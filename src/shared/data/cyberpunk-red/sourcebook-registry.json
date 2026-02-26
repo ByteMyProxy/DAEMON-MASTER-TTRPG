@@ -4,7 +4,7 @@
     "display_name": "Cyberpunk RED Core Rulebook",
     "publisher": "R. Talsorian Games",
     "categories": ["weapons", "armor", "cyberware", "gear", "fashion"],
-    "is_baseline": true
+    "is_baseline": false
   },
   {
     "slug": "black-chrome",

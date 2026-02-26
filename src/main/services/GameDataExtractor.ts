@@ -444,9 +444,10 @@ export class GameDataExtractor {
     sourcebookId: string,
     stagingPath: string,
     targetCategories?: ValidCategory[],
+    expectedCategories?: Set<string>,   // stub; wired in Step 3C
   ): Promise<void> {
     const database = this.db.getDatabase();
-    let finalStatus: 'extraction_complete' | 'error' = 'error';
+    let finalStatus: 'extraction_complete' | 'extraction_failed' | 'error' = 'error';
 
     // Mark as extracting at entry. The re-extract route also sets this atomically
     // before calling extract(), but the main pipeline relies on this write.
@@ -604,7 +605,30 @@ export class GameDataExtractor {
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
       await fs.writeFile(outputPath, JSON.stringify(expansion, null, 2), 'utf-8');
 
-      finalStatus = 'extraction_complete';
+      const allEmpty = categories.every(
+        cat => (catResults[cat]?.metadata.count ?? 0) === 0
+      );
+      finalStatus = allEmpty ? 'extraction_failed' : 'extraction_complete';
+
+      if (allEmpty) {
+        const expectedButEmpty = [...(expectedCategories ?? [])].filter(
+          cat => (catResults[cat as ValidCategory]?.metadata.count ?? 0) === 0
+        );
+        console.warn(
+          `[GameDataExtractor] All categories returned 0 items for ${sanitizeLog(sourceName)}. ` +
+          (expectedButEmpty.length > 0
+            ? `RAG expected [${expectedButEmpty.join(', ')}] but got nothing. `
+            : '') +
+          `Setting extraction_failed. Check CLI timeout or sourcebook content.`
+        );
+      }
+
+      if (expectedCategories?.size) {
+        expansion.extraction_metadata = {
+          ...expansion.extraction_metadata,
+          expected_categories: [...expectedCategories],
+        };
+      }
     } finally {
       // Guaranteed to run on ALL exit paths — success, throw, or unhandled rejection.
       database
@@ -614,36 +638,72 @@ export class GameDataExtractor {
   }
 
   /**
-   * Split a markdown document by `## Page N` markers into chunks that each fit
-   * within maxBytes. If the full document already fits, returns a single-element array.
+   * Split a markdown document into chunks that each fit within maxBytes.
+   *
+   * Strategy (in order):
+   * 1. `## Page N` markers — produced by Docling when PDF is pre-chunked (issue #102).
+   *    These are the most semantically clean split points.
+   * 2. Any `## ` heading — fallback for Docling output that lacks page markers
+   *    (current production state before #102 ships).
+   * 3. Paragraph boundaries — last resort when a single heading section still
+   *    exceeds maxBytes (e.g. a very long table under one heading).
+   *
+   * If the full document already fits, returns a single-element array (no splitting).
    */
   private chunkDocument(markdown: string, maxBytes: number): string[] {
     if (Buffer.byteLength(markdown, 'utf8') <= maxBytes) {
       return [markdown];
     }
 
-    // Split on ## Page N markers, preserving the header in each chunk.
-    const pages = markdown.split(/(?=^## Page \d+)/m);
+    // Choose split pattern: prefer ## Page N (Docling with pre-chunking), fall back to any ## heading.
+    const hasPageMarkers = /^## Page \d+/m.test(markdown);
+    if (!hasPageMarkers) {
+      console.warn(
+        '[GameDataExtractor] No ## Page N markers found in staging markdown — ' +
+        'falling back to heading-based chunking. Import PDF in page-chunked mode (issue #102) for best results.',
+      );
+    }
+    const splitPattern = hasPageMarkers ? /(?=^## Page \d+)/m : /(?=^## )/m;
+
+    const sections = markdown.split(splitPattern);
     const chunks: string[] = [];
     let currentChunk = '';
 
-    for (const page of pages) {
-      const combined = currentChunk + page;
+    for (const section of sections) {
+      const combined = currentChunk + section;
       if (Buffer.byteLength(combined, 'utf8') <= maxBytes) {
         currentChunk = combined;
       } else {
         if (currentChunk) {
           chunks.push(currentChunk);
         }
-        // Edge case: single page exceeds limit (extremely unlikely given ~500-800 byte pages).
-        if (Buffer.byteLength(page, 'utf8') > maxBytes) {
-          console.warn(
-            `[GameDataExtractor] Single page exceeds maxBytes (${Buffer.byteLength(page, 'utf8')} > ${maxBytes}), sending as oversized chunk`,
-          );
-          chunks.push(page);
-          currentChunk = '';
+        if (Buffer.byteLength(section, 'utf8') <= maxBytes) {
+          currentChunk = section;
         } else {
-          currentChunk = page;
+          // Section exceeds limit — split at paragraph boundaries.
+          const paragraphs = section.split(/\n{2,}/);
+          let paraChunk = '';
+          for (const para of paragraphs) {
+            const combinedPara = paraChunk ? paraChunk + '\n\n' + para : para;
+            if (Buffer.byteLength(combinedPara, 'utf8') <= maxBytes) {
+              paraChunk = combinedPara;
+            } else {
+              if (paraChunk) chunks.push(paraChunk);
+              if (Buffer.byteLength(para, 'utf8') > maxBytes) {
+                // Individual paragraph still too large — hard-truncate at byte boundary.
+                console.warn(
+                  `[GameDataExtractor] Single paragraph exceeds maxBytes ` +
+                  `(${Buffer.byteLength(para, 'utf8')} > ${maxBytes}), truncating`,
+                );
+                const buf = Buffer.from(para, 'utf8');
+                chunks.push(buf.subarray(0, maxBytes).toString('utf8'));
+              } else {
+                paraChunk = para;
+              }
+            }
+          }
+          if (paraChunk) chunks.push(paraChunk);
+          currentChunk = '';
         }
       }
     }

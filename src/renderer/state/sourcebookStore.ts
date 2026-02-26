@@ -39,6 +39,7 @@ function isTerminal(sourcebook: UploadedSourcebook): boolean {
   const ragDone = sourcebook.status === 'ready' || sourcebook.status === 'error';
   const gameDone =
     sourcebook.game_data_status === 'extraction_complete' ||
+    sourcebook.game_data_status === 'extraction_failed' ||
     sourcebook.game_data_status === 'error';
   return ragDone && gameDone;
 }
@@ -220,10 +221,14 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
           // Surface background processing errors as a visible banner so the user
           // is notified even when no registry card slot is visible for this sourcebook.
           const ragFailed = normalizedUpdated.status === 'error';
-          const gameFailed = normalizedUpdated.game_data_status === 'error';
+          const gameFailed =
+            normalizedUpdated.game_data_status === 'error' ||
+            normalizedUpdated.game_data_status === 'extraction_failed';
           if (ragFailed || gameFailed) {
             const name = normalizedUpdated.source_name ?? 'Unknown';
-            const detail = normalizedUpdated.error_message ?? 'Processing failed';
+            const detail = normalizedUpdated.game_data_status === 'extraction_failed'
+              ? 'Catalog extraction returned 0 items — check timeout or sourcebook content'
+              : (normalizedUpdated.error_message ?? 'Processing failed');
             set({ error: `Import failed for "${name}": ${detail}` });
           }
         }

@@ -162,19 +162,25 @@ export class LLMClient {
     return new Promise<LLMResponse>((resolve, reject) => {
       const args = [
         '--output-format', 'stream-json',
+        '--verbose',
         '--print',
         '--model', 'sonnet',
         '--max-turns', '1',
         '--system-prompt', systemPrompt,
-        '--',  // SEC: Prevents systemPrompt/userPrompt from being parsed as flags
-        userPrompt,
       ];
 
       const proc = spawn('claude', args, {
         shell: false,
+        // SEC: stdin pipe so we can write the user prompt there — avoids E2BIG when
+        // prompt content is large (e.g. 200KB sourcebook chunks exceed ARG_MAX).
+        // Writing then ending stdin gives the CLI an immediate EOF, preventing hangs.
         stdio: ['pipe', 'pipe', 'pipe'],
         timeout: this.cliTimeout,
       });
+
+      // Write the user prompt via stdin and close to signal EOF.
+      proc.stdin.write(userPrompt, 'utf8');
+      proc.stdin.end();
 
       let stdout = '';
       let stderr = '';

@@ -9,7 +9,13 @@ export type DocumentStatus =
   | 'error';
 
 /** Tracks the GameData pipeline independently of the RAG pipeline status. */
-export type GameDataStatus = 'pending' | 'staged' | 'extracting' | 'extraction_complete' | 'error';
+export type GameDataStatus =
+  | 'pending'
+  | 'staged'
+  | 'extracting'
+  | 'extraction_complete'
+  | 'extraction_failed'   // all categories returned count=0
+  | 'error';
 
 export type ExtractionCategoryStatus = 'success' | 'failed' | 'suspicious';
 
@@ -29,7 +35,8 @@ export interface ExtractionMetadata {
   gear: ExtractionCategoryMetadata;
   armor: ExtractionCategoryMetadata;
   fashion: ExtractionCategoryMetadata;
-  extracted_at: string;    // ISO timestamp
+  extracted_at: string;          // ISO timestamp
+  expected_categories?: string[];  // categories detected by RAG probe
 }
 
 export type DocumentScope = 'campaign' | 'global';

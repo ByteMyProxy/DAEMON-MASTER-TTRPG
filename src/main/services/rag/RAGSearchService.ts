@@ -363,6 +363,52 @@ export class RAGSearchService {
     }
   }
 
+  /**
+   * Detect which game data categories are likely present in a sourcebook
+   * by probing its ChromaDB collection with category-specific semantic queries.
+   *
+   * Called after vectorization, before game data extraction. Non-fatal:
+   * errors return an empty set and extraction proceeds without this signal.
+   *
+   * @param documentId - UUID used as document_filter in vector search
+   * @param sourceName - Sourcebook slug (e.g. 'black-chrome-plus'), used to
+   *                     target the correct collection
+   * @param threshold  - Min cosine similarity score to consider a category
+   *                     present (default 0.45; tune after initial testing)
+   */
+  async detectExpectedCategories(
+    documentId: string,
+    sourceName: string,
+    threshold = 0.45,
+  ): Promise<Set<string>> {
+    const CATEGORY_PROBES: Record<string, string> = {
+      weapons:   'weapon damage eurodollars cost ranged melee firearm',
+      armor:     'armor stopping power penalty covers head body protection',
+      cyberware: 'cyberware humanity loss installation clinic hospital',
+      gear:      'gear equipment electronics tools drugs cost eurodollars',
+      fashion:   'fashion clothing style outfit hats tops bottoms eurodollars',
+    };
+
+    const target: CollectionTarget = { scope: 'global', sourceName };
+    const expected = new Set<string>();
+
+    await Promise.allSettled(
+      Object.entries(CATEGORY_PROBES).map(async ([category, probe]) => {
+        try {
+          const chunks = await this.vectorService.search(target, probe, 3, documentId);
+          const topScore = chunks[0]?.score ?? 0;
+          if (topScore >= threshold) {
+            expected.add(category);
+          }
+        } catch {
+          // Non-fatal — category detection failure does not block extraction
+        }
+      })
+    );
+
+    return expected;
+  }
+
   async getGMContext(query: SearchQuery, maxLength: number = 4000): Promise<string> {
     const results = await this.search(query);
     const escapedQuery = escapeXml(query.query);

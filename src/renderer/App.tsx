@@ -12,6 +12,7 @@ import { CharacterCreatePage } from './pages/CharacterCreatePage';
 import { SourcebooksPage } from './pages/SourcebooksPage';
 import { AgentPage } from './pages/AgentPage';
 import { SourcebookCachePage } from './pages/SourcebookCachePage';
+import { SourcebookCatalogPage } from './pages/SourcebookCatalogPage';
 
 export function App() {
   return (
@@ -30,6 +31,7 @@ export function App() {
           <Route path="/agent" element={<AgentPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/sourcebook-cache" element={<SourcebookCachePage />} />
+          <Route path="/sourcebook-catalog" element={<SourcebookCatalogPage />} />
         </Routes>
       </Shell>
     </BrowserRouter>

@@ -1,17 +1,133 @@
-import { useState } from 'react';
-import { AlertTriangle, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useSourcebookStore, type UploadedSourcebook } from '@/state/sourcebookStore';
+import { apiClient } from '@/lib/api';
+import type { ExtractionMetadata, ExtractionCategoryMetadata } from '@shared/types/rag';
 
 interface ExtractionReviewCardProps {
   sourcebook: UploadedSourcebook;
+}
+
+interface StatusResponse {
+  extraction_metadata: ExtractionMetadata | null;
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  weapons: 'Weapons',
+  cyberware: 'Cyberware',
+  gear: 'Gear',
+  armor: 'Armor',
+  fashion: 'Fashion',
+};
+
+const ORDERED_CATEGORIES = ['weapons', 'cyberware', 'gear', 'armor', 'fashion'] as const;
+
+function CategoryNotesCell({ meta }: { meta: ExtractionCategoryMetadata }) {
+  const parts: string[] = [];
+  if (meta.low_confidence_count) parts.push(`${meta.low_confidence_count} low-conf`);
+  if (meta.dropped_count) parts.push(`${meta.dropped_count} dropped`);
+  if (meta.suspicious_reason) parts.push(meta.suspicious_reason);
+  if (meta.auto_retried) parts.push('auto-retried');
+  return <span className="text-text-muted">{parts.join(' · ') || '—'}</span>;
+}
+
+function ExtractionTable({
+  metadata,
+  expectedCategories,
+}: {
+  metadata: ExtractionMetadata | null;
+  expectedCategories?: string[];
+}) {
+  return (
+    <table className="w-full text-xs border-collapse mt-2">
+      <thead>
+        <tr className="border-b border-border">
+          <th className="text-left py-1 pr-2 font-medium text-text-muted">Category</th>
+          <th className="text-right py-1 pr-2 font-medium text-text-muted">Count</th>
+          <th className="text-left py-1 pr-2 font-medium text-text-muted">Status</th>
+          <th className="text-left py-1 font-medium text-text-muted">Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {ORDERED_CATEGORIES.map(cat => {
+          const meta = metadata?.[cat];
+          const count = meta?.count ?? 0;
+          const isExpected = expectedCategories?.includes(cat) ?? false;
+          const zeroButExpected = count === 0 && isExpected;
+
+          return (
+            <tr key={cat} className="border-b border-border/50 last:border-0">
+              <td className="py-1 pr-2 text-text-secondary capitalize">{CATEGORY_LABELS[cat]}</td>
+              <td className="py-1 pr-2 text-right">
+                {count > 0 ? (
+                  <span className="text-neon-green font-mono">{count}</span>
+                ) : zeroButExpected ? (
+                  <span
+                    className="text-amber-400 font-mono"
+                    title="RAG detected content in this category, but nothing was extracted"
+                  >
+                    ⚠ 0
+                  </span>
+                ) : (
+                  <span className="text-danger font-mono">0</span>
+                )}
+              </td>
+              <td className="py-1 pr-2">
+                {meta && count > 0 ? (
+                  <span
+                    className={
+                      meta.status === 'success'
+                        ? 'text-neon-green'
+                        : meta.status === 'suspicious'
+                          ? 'text-amber-400'
+                          : 'text-danger'
+                    }
+                  >
+                    {meta.status}
+                  </span>
+                ) : (
+                  <span className="text-text-muted">—</span>
+                )}
+              </td>
+              <td className="py-1">
+                {meta ? <CategoryNotesCell meta={meta} /> : <span className="text-text-muted">—</span>}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
 }
 
 export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) {
   const { deleteSourcebook } = useSourcebookStore();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [metadata, setMetadata] = useState<ExtractionMetadata | null>(null);
+  const [metaLoading, setMetaLoading] = useState(true);
+  const [reExtracting, setReExtracting] = useState(false);
+
+  const isFailed = sourcebook.game_data_status === 'extraction_failed';
+
+  useEffect(() => {
+    let cancelled = false;
+    setMetaLoading(true);
+    apiClient
+      .get<StatusResponse>(`/api/sourcebooks/${encodeURIComponent(sourcebook.id)}/status`)
+      .then(res => {
+        if (!cancelled) setMetadata(res.extraction_metadata ?? null);
+      })
+      .catch(err => {
+        console.error('[ExtractionReviewCard] status fetch:', err);
+      })
+      .finally(() => {
+        if (!cancelled) setMetaLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [sourcebook.id]);
 
   async function handleDelete() {
     if (!confirmDelete) {
@@ -29,12 +145,45 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
     }
   }
 
+  async function handleReExtract() {
+    setReExtracting(true);
+    try {
+      await apiClient.post(`/api/sourcebooks/${encodeURIComponent(sourcebook.id)}/re-extract`);
+      window.location.reload();
+    } catch (err) {
+      console.error('[ExtractionReviewCard] re-extract:', err);
+      setReExtracting(false);
+    }
+  }
+
   return (
     <div className="space-y-3">
+      {/* Header badge row */}
       <div className="flex items-center gap-2">
-        <Badge variant="heroic" className="text-xs">Extraction Complete</Badge>
-        <span className="text-xs text-text-muted">Pipeline auto-committed catalog data</span>
+        {isFailed ? (
+          <>
+            <Badge variant="gritty" className="text-xs gap-1">
+              <AlertTriangle className="w-3 h-3" />
+              Extraction Failed — 0 items extracted
+            </Badge>
+          </>
+        ) : (
+          <>
+            <Badge variant="heroic" className="text-xs">Extraction Complete</Badge>
+            <span className="text-xs text-text-muted">Pipeline auto-committed catalog data</span>
+          </>
+        )}
       </div>
+
+      {/* Per-category table */}
+      {metaLoading ? (
+        <p className="text-xs text-text-muted">Loading extraction details…</p>
+      ) : (
+        <ExtractionTable
+          metadata={metadata}
+          expectedCategories={metadata?.expected_categories}
+        />
+      )}
 
       {sourcebook.error_message && (
         <div className="flex items-start gap-1.5 rounded-md border border-warning/50 bg-warning/10 p-2">
@@ -43,7 +192,21 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
         </div>
       )}
 
-      <div className="flex items-center gap-2">
+      {/* Action row */}
+      <div className="flex items-center gap-2 flex-wrap">
+        {isFailed && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={reExtracting}
+            onClick={handleReExtract}
+            className="text-xs h-7 gap-1"
+          >
+            <RefreshCw className={`w-3 h-3 ${reExtracting ? 'animate-spin' : ''}`} />
+            {reExtracting ? 'Re-extracting…' : 'Re-extract'}
+          </Button>
+        )}
+
         {confirmDelete ? (
           <>
             <span className="text-xs text-danger">Confirm delete?</span>
