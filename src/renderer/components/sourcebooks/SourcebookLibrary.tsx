@@ -115,7 +115,11 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
   const showDelete = !!uploaded && !entry.is_baseline;
 
   function handleDelete() {
-    if (window.confirm(`Remove "${entry.display_name}"? This will delete the import data and game catalog entries.`)) {
+    const inProgress = uploaded && isImportInProgress(uploaded);
+    const msg = inProgress
+      ? `Remove "${entry.display_name}"? The import is currently in progress — deleting now will remove all import data. Any in-progress jobs will be abandoned and wind down naturally.`
+      : `Remove "${entry.display_name}"? This will delete the import data and game catalog entries.`;
+    if (window.confirm(msg)) {
       deleteSourcebook(uploaded!.id);
     }
   }
@@ -201,7 +205,7 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
         )}
 
         {/* Delete for errored or stuck imports (showActions covers ready state; ExtractionReviewCard covers extraction_failed) */}
-        {showDelete && !showActions && !isImportInProgress(uploaded) && !isExtractionFailed && (
+        {showDelete && !showActions && !isExtractionFailed && (
           <div className="mt-3 pt-3 border-t border-border">
             <Button
               variant="outline"
