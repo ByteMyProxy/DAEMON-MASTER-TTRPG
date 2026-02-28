@@ -35,6 +35,8 @@ export interface ExtractionMetadata {
   gear: ExtractionCategoryMetadata;
   armor: ExtractionCategoryMetadata;
   fashion: ExtractionCategoryMetadata;
+  programs?: ExtractionCategoryMetadata;   // optional: absent in pre-v111 expansion files
+  vehicles?: ExtractionCategoryMetadata;   // optional: absent in pre-v111 expansion files
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
 }
@@ -62,7 +64,7 @@ export interface RAGDocument {
   stage_timings_json?: string | null;
   /** Number of catalog categories extracted so far. Set to 0 at extraction start, incremented per category. */
   extraction_categories_done?: number | null;
-  /** Total catalog categories to extract (currently 5: weapons, cyberware, gear, armor, fashion). */
+  /** Total catalog categories to extract (currently 7: weapons, cyberware, gear, armor, fashion, programs, vehicles). */
   extraction_categories_total?: number | null;
 }
 

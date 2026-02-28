@@ -390,7 +390,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'source_name required',
     'file required',
     'Invalid sourcebook ID format',
-    'category must be one of: weapons, armor, cyberware, gear, fashion',
+    'category must be one of: weapons, armor, cyberware, gear, fashion, programs, vehicles',
     'Re-extraction already in progress',
     'categories must be an array of valid category names',
   ]);

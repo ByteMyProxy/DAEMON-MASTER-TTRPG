@@ -7,6 +7,8 @@ interface GameDataCache {
   cyberware: unknown[];
   gear: unknown[];
   fashion: unknown[];
+  programs: unknown[];
+  vehicles: unknown[];
 }
 
 const BASE_DATA_DIR = path.resolve('./src/shared/data/cyberpunk-red');
@@ -17,7 +19,7 @@ const MAX_EXPANSION_FILE_BYTES = 5 * 1024 * 1024;  // 5MB per expansion file
 // SEC: Explicit allowlist of valid category keys — prevents prototype pollution
 // and injection of unexpected keys from expansion files (A08 mitigation)
 const VALID_CATEGORIES = new Set<keyof GameDataCache>([
-  'weapons', 'armor', 'cyberware', 'gear', 'fashion'
+  'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'
 ]);
 
 const BASE_CATALOGS: Record<keyof GameDataCache, string> = {
@@ -26,6 +28,8 @@ const BASE_CATALOGS: Record<keyof GameDataCache, string> = {
   cyberware: path.join(BASE_DATA_DIR, 'cyberware.json'),
   gear:      path.join(BASE_DATA_DIR, 'gear.json'),
   fashion:   path.join(BASE_DATA_DIR, 'fashion.json'),
+  programs:  path.join(BASE_DATA_DIR, 'programs.json'),
+  vehicles:  path.join(BASE_DATA_DIR, 'vehicles.json'),
 };
 
 export class GameDataService {
@@ -46,6 +50,8 @@ export class GameDataService {
       cyberware: this.readJson(BASE_CATALOGS.cyberware),
       gear:      this.readJson(BASE_CATALOGS.gear),
       fashion:   this.readJson(BASE_CATALOGS.fashion),
+      programs:  this.readJson(BASE_CATALOGS.programs),
+      vehicles:  this.readJson(BASE_CATALOGS.vehicles),
     };
 
     // Scan expansions dir for *.json (exclude staging subdirectory)
@@ -112,7 +118,7 @@ export class GameDataService {
     }
 
     this.cache = base;
-    console.log(`[GameDataService] Loaded: weapons=${base.weapons.length}, armor=${base.armor.length}, cyberware=${base.cyberware.length}, gear=${base.gear.length}, fashion=${base.fashion.length}`);
+    console.log(`[GameDataService] Loaded: weapons=${base.weapons.length}, armor=${base.armor.length}, cyberware=${base.cyberware.length}, gear=${base.gear.length}, fashion=${base.fashion.length}, programs=${base.programs.length}, vehicles=${base.vehicles.length}`);
   }
 
   private readJson(filePath: string): unknown[] {
@@ -138,6 +144,8 @@ export class GameDataService {
   getCyberware(): unknown[] { return this.getAll().cyberware; }
   getGear():      unknown[] { return this.getAll().gear; }
   getFashion():   unknown[] { return this.getAll().fashion; }
+  getPrograms():  unknown[] { return this.getAll().programs; }
+  getVehicles():  unknown[] { return this.getAll().vehicles; }
 
   getCounts(): Record<keyof GameDataCache, number> {
     const all = this.getAll();
@@ -147,6 +155,8 @@ export class GameDataService {
       cyberware: all.cyberware.length,
       gear:      all.gear.length,
       fashion:   all.fashion.length,
+      programs:  all.programs.length,
+      vehicles:  all.vehicles.length,
     };
   }
 }

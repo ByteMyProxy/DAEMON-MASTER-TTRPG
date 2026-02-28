@@ -9,9 +9,9 @@ import type {
   ExtractionMetadata,
 } from '../../shared/types/rag.js';
 
-export type ValidCategory = 'weapons' | 'cyberware' | 'gear' | 'armor' | 'fashion';
+export type ValidCategory = 'weapons' | 'cyberware' | 'gear' | 'armor' | 'fashion' | 'programs' | 'vehicles';
 
-const VALID_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armor', 'fashion'];
+const VALID_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'];
 
 // Each staging file is ~33KB; 200KB provides chunking headroom for larger sourcebooks.
 // Matches extractionLlmClient.maxPromptBytes configured in server.ts.
@@ -31,6 +31,10 @@ function sanitizeLog(value: string): string {
 
 // Width of Cost: context window for suspicious-category retry narrowing.
 const SUSPICIOUS_RETRY_CONTEXT_LINES = 25;
+
+// Programs and vehicles are genuinely rare in most sourcebooks — skip auto-retry
+// to avoid extra LLM calls when 0 items is a correct result.
+const NON_SUSPICIOUS_CATEGORIES = new Set<ValidCategory>(['programs', 'vehicles']);
 
 // Items below this threshold are included but counted in low_confidence_count.
 // Validated against core-rulebook.md cache (Feb 2026):
@@ -247,7 +251,7 @@ const ARMOR_SCHEMA = {
   properties: {
     name: { type: 'string', maxLength: 200 },
     sp: { type: 'number', minimum: 0 },
-    penalty: { type: 'number', minimum: 0 },
+    penalty: { type: 'number', minimum: -10, maximum: 0 },
     covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
@@ -328,6 +332,37 @@ const FASHION_SCHEMA = {
   additionalProperties: false,
 };
 
+const PROGRAMS_SCHEMA = {
+  type: 'object',
+  required: ['name', 'cost', 'availability'],
+  properties: {
+    name: { type: 'string', maxLength: 200 },
+    type: { type: 'string', enum: ['booster', 'defender', 'attacker', 'black_ice', 'utility'], maxLength: 100 },
+    cost: { type: 'number', minimum: 0 },
+    availability: { type: 'string', enum: AVAILABILITY_ENUM },
+    slot_cost: { type: 'number', minimum: 0 },
+    effect: { type: 'string', maxLength: 2000 },
+    description: { type: 'string', maxLength: 2000 },
+    notes: { type: 'string', maxLength: 1000 },
+  },
+  additionalProperties: false,
+};
+
+const VEHICLES_SCHEMA = {
+  type: 'object',
+  required: ['name', 'cost', 'availability'],
+  properties: {
+    name: { type: 'string', maxLength: 200 },
+    category: { type: 'string', maxLength: 100 },  // e.g., 'Ground Vehicle', 'AV', 'Motorcycle'
+    cost: { type: 'number', minimum: 0 },
+    availability: { type: 'string', enum: AVAILABILITY_ENUM },
+    seats: { type: 'number', minimum: 0 },
+    description: { type: 'string', maxLength: 2000 },
+    notes: { type: 'string', maxLength: 1000 },
+  },
+  additionalProperties: false,
+};
+
 // ── Type interfaces ──────────────────────────────────────────────────────────
 interface ExpansionJson {
   sourcebook: string;
@@ -338,6 +373,8 @@ interface ExpansionJson {
   gear: unknown[];
   armor: unknown[];
   fashion: unknown[];
+  programs: unknown[];
+  vehicles: unknown[];
 }
 
 interface CategoryResult {
@@ -353,6 +390,8 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   cyberware: ajv.compile(CYBERWARE_SCHEMA),
   gear: ajv.compile(GEAR_SCHEMA),
   fashion: ajv.compile(FASHION_SCHEMA),
+  programs: ajv.compile(PROGRAMS_SCHEMA),
+  vehicles: ajv.compile(VEHICLES_SCHEMA),
 };
 
 // ── System prompt templates per category ─────────────────────────────────────
@@ -374,7 +413,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   armor: `interface Armor {
   name: string;
   sp: number;            // Stopping Power
-  penalty: number;       // REF/DEX penalty (0 for light armor)
+  penalty: number;       // EV penalty as a negative integer (e.g., -2); use 0 if none
   covers: ('head' | 'body')[];
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
@@ -420,6 +459,25 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   style_descriptors?: string[];
   description?: string;
+}`,
+  programs: `interface Program {
+  name: string;
+  type?: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'utility';
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  slot_cost?: number;    // MU cost to run
+  effect?: string;       // What the program does in netrunning
+  description?: string;
+  notes?: string;
+}`,
+  vehicles: `interface Vehicle {
+  name: string;
+  category?: string;     // e.g., "Ground Vehicle", "AV", "Motorcycle", "Boat"
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  seats?: number;
+  description?: string;
+  notes?: string;
 }`,
 };
 
@@ -515,7 +573,7 @@ export class GameDataExtractor {
 
       // Auto-retry suspicious categories with Cost:-narrowed markdown (one pass, no recursion).
       const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
-        .filter(([, r]) => r.metadata.status === 'suspicious')
+        .filter(([cat, r]) => r.metadata.status === 'suspicious' && !NON_SUSPICIOUS_CATEGORIES.has(cat))
         .map(([cat]) => cat);
 
       if (suspiciousCategories.length > 0) {
@@ -550,12 +608,12 @@ export class GameDataExtractor {
       }
 
       // Cross-category deduplication: remove items from 'gear' that were already
-      // captured by a more specific category (weapons, armor, cyberware, fashion).
-      // Supplements often have broad gear tables that include weapons/armor — both
-      // extractors pick them up. The specific extractor wins; gear keeps the rest.
+      // captured by a more specific category. Supplements often have broad gear
+      // tables that include weapons/armor/programs — both extractors pick them up.
+      // The specific extractor wins; gear keeps the rest.
       if (catResults.gear && catResults.gear.items.length > 0) {
         const claimedNames = new Set<string>();
-        for (const cat of ['weapons', 'armor', 'cyberware', 'fashion'] as ValidCategory[]) {
+        for (const cat of ['weapons', 'armor', 'cyberware', 'fashion', 'programs', 'vehicles'] as ValidCategory[]) {
           for (const item of catResults[cat]?.items ?? []) {
             const name = (item as { name?: string }).name;
             if (name) claimedNames.add(name.toLowerCase());
@@ -575,6 +633,99 @@ export class GameDataExtractor {
         }
       }
 
+      // Category-label routing: move gear items to their correct bucket based on
+      // the LLM's own 'category' field. This handles items that appear in gear
+      // tables of supplements but belong to a dedicated category (e.g. Cyberware,
+      // Armor, Program, Vehicle). Name-dedup above is a secondary filter; routing
+      // is the primary mechanism for correctly categorized LLM output.
+      if (catResults.gear && catResults.gear.items.length > 0) {
+        const GEAR_ROUTING_MAP: Readonly<Record<string, ValidCategory>> = {
+          // Cyberware — top-level and all CPR subtype labels
+          'cyberware':   'cyberware',
+          'cyber ware':  'cyberware',
+          'cybernetics': 'cyberware',
+          'implant':     'cyberware',
+          'implants':    'cyberware',
+          'neuralware':  'cyberware',
+          'chipware':    'cyberware',
+          'cyberoptics': 'cyberware',
+          'cybereye':    'cyberware',
+          'cyberaudio':  'cyberware',
+          'cyberarm':    'cyberware',
+          'cyberleg':    'cyberware',
+          'cyberlimbs':  'cyberware',
+          'borgware':    'cyberware',
+          'fashionware': 'cyberware',
+          // Armor
+          'armor':       'armor',
+          'body armor':  'armor',
+          'armour':      'armor',
+          // Weapons
+          'weapon':      'weapons',
+          'weapons':     'weapons',
+          // Fashion
+          'fashion':     'fashion',
+          'clothing':    'fashion',
+          'apparel':     'fashion',
+          // Programs (actual software types only — 'netrunning' is hardware gear)
+          'program':     'programs',
+          'programs':    'programs',
+          'software':    'programs',
+          'ice':         'programs',
+          'black ice':   'programs',
+          // Vehicles
+          'vehicle':     'vehicles',
+          'vehicles':    'vehicles',
+          'ground vehicle': 'vehicles',
+          'av':          'vehicles',
+          'motorcycle':  'vehicles',
+          'boat':        'vehicles',
+          'aircraft':    'vehicles',
+          'nomad vehicle': 'vehicles',
+        };
+
+        const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+        const remainingGear: unknown[] = [];
+        for (const item of catResults.gear.items) {
+          const raw = (item as { category?: string }).category ?? '';
+          const key = raw.trim().toLowerCase();
+          const fallbackKey = key.split(/\s*[-\/]\s*/)[0].trim();
+          // Guard against prototype-pollution keys in LLM-controlled category strings.
+          if (PROTO_KEYS.has(key) || PROTO_KEYS.has(fallbackKey)) {
+            remainingGear.push(item);
+            continue;
+          }
+          // Exact match first; fallback: first segment before a separator
+          // (e.g. "Cyberware - Cyberaudio" → "cyberware").
+          const target = GEAR_ROUTING_MAP[key] ?? GEAR_ROUTING_MAP[fallbackKey];
+          if (target && target !== 'gear') {
+            // Ensure target bucket exists in catResults
+            if (!catResults[target]) {
+              catResults[target] = { metadata: { status: 'success', count: 0 }, items: [] };
+            }
+            catResults[target]!.items.push(item);
+          } else {
+            remainingGear.push(item);
+          }
+        }
+
+        const routedCount = catResults.gear.items.length - remainingGear.length;
+        if (routedCount > 0) {
+          catResults.gear.items = remainingGear;
+          catResults.gear.metadata = { ...catResults.gear.metadata, count: remainingGear.length };
+          // Update routed-to buckets' metadata counts
+          for (const cat of ['cyberware', 'armor', 'weapons', 'fashion', 'programs', 'vehicles'] as ValidCategory[]) {
+            if (catResults[cat]) {
+              catResults[cat]!.metadata = {
+                ...catResults[cat]!.metadata,
+                count: catResults[cat]!.items.length,
+              };
+            }
+          }
+          console.log(`[GameDataExtractor] Category-label routing: moved ${routedCount} item(s) from gear for ${sanitizeLog(sourceName)}`);
+        }
+      }
+
       // If targetCategories provided, merge new results into the existing expansion JSON.
       // IMPORTANT: Output uses flat top-level keys — GameDataService.loadAll() checks
       // `if (key in parsed)` at the top level. A nested "categories" wrapper silently
@@ -588,6 +739,8 @@ export class GameDataExtractor {
         gear: [],
         armor: [],
         fashion: [],
+        programs: [],
+        vehicles: [],
       };
 
       if (targetCategories) {
@@ -627,6 +780,8 @@ export class GameDataExtractor {
         gear: catResults.gear?.metadata ?? prevMeta.gear ?? { status: 'failed', count: 0 },
         armor: catResults.armor?.metadata ?? prevMeta.armor ?? { status: 'failed', count: 0 },
         fashion: catResults.fashion?.metadata ?? prevMeta.fashion ?? { status: 'failed', count: 0 },
+        programs: catResults.programs?.metadata ?? prevMeta.programs ?? { status: 'failed', count: 0 },
+        vehicles: catResults.vehicles?.metadata ?? prevMeta.vehicles ?? { status: 'failed', count: 0 },
         extracted_at: new Date().toISOString(),
       };
 
@@ -870,7 +1025,19 @@ export class GameDataExtractor {
 Extract only ${category} items from the following text.
 
 CRITICAL RULE: Each item must have a "Cost:" line (e.g., "Cost: 100eb (Everyday)") to qualify as an item.
-Ignore rules text, section headers, mechanics blocks, flavor text, and any content that does not describe a purchasable item.
+Ignore rules text, section headers, mechanics blocks, flavor text, and any content that does not describe a purchasable item.${category === 'fashion' ? `
+
+FASHION EXCEPTION: Fashion items appear in a style × clothing-slot price matrix, NOT as individual rows with "Cost:" labels. The CRITICAL RULE above does NOT apply to fashion — use the table cell prices directly.
+- Each row header is a style name (e.g. "Bag Lady Chic", "Gang Colors", "Urban Flash").
+- Each column header is a clothing slot (Bottoms, Top, Jacket, Footwear, Jewelry, Mirrorshades, Glasses, Contact Lenses, Hats).
+- For EVERY non-empty row × column cell, extract one item:
+    name         = "{Style} {Slot}"  e.g. "Bag Lady Chic Jacket"
+    style        = row style name    e.g. "Bag Lady Chic"
+    category     = column header     e.g. "Jacket"
+    cost         = numeric value from the cell  e.g. 20  (from "20eb (Everyday)")
+    availability = tier from the cell parenthetical  e.g. "everyday"  (from "(Everyday)")
+- Skip cells that are empty or contain only dashes.
+- Extract ALL styles and ALL non-empty slots — do not stop after the first style.` : ''}
 
 Return a JSON array of objects matching this TypeScript interface:
 \`\`\`typescript
