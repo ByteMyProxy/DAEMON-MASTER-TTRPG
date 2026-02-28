@@ -119,6 +119,8 @@ describe('GameDataExtractor', () => {
       expect(written).toHaveProperty('cyberware');
       expect(written).toHaveProperty('gear');
       expect(written).toHaveProperty('fashion');
+      expect(written).toHaveProperty('programs');
+      expect(written).toHaveProperty('vehicles');
       expect(written).toHaveProperty('extraction_metadata');
       // No nested "categories" wrapper that would silently produce zero items
       expect(written).not.toHaveProperty('categories');
@@ -472,6 +474,184 @@ describe('normalizeDoclingMarkdown', () => {
   });
 });
 
+// ── Category-label routing ────────────────────────────────────────────────────
+
+describe('category-label routing', () => {
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  /** Minimal valid gear item for routing tests. */
+  function gearItem(category: string, name = 'Test Item') {
+    return { name, category, cost: 100, availability: 'everyday' };
+  }
+
+  /**
+   * LLM mock that returns gearItems on the 3rd call (gear category in VALID_CATEGORIES order),
+   * and [] for all other categories.
+   * Order: weapons(1), cyberware(2), gear(3), armor(4), fashion(5), programs(6), vehicles(7)
+   */
+  function createGearLlm(gearItems: unknown[]) {
+    let callCount = 0;
+    return {
+      complete: vi.fn().mockImplementation(async () => {
+        callCount++;
+        return callCount === 3
+          ? { text: JSON.stringify(gearItems), provider: 'anthropic' }
+          : { text: '[]', provider: 'anthropic' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+  }
+
+  it('moves gear item with category "Cyberware" to cyberware array', async () => {
+    const db = createMockDb();
+    const item = gearItem('Cyberware', 'Neural Sleeve');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(0);
+    expect(written.cyberware).toHaveLength(1);
+    expect(written.cyberware[0].name).toBe('Neural Sleeve');
+  });
+
+  it('moves gear item with category "Armor" to armor array', async () => {
+    const db = createMockDb();
+    const item = gearItem('Armor', 'Light Jacket');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(0);
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].name).toBe('Light Jacket');
+  });
+
+  it('moves gear item with category "Programs" to programs array', async () => {
+    const db = createMockDb();
+    // "Netrunning" is netrunner hardware (stays in gear); "Programs"/"Software" routes to programs.
+    const item = gearItem('Programs', 'Speakeasy');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(0);
+    expect(written.programs).toHaveLength(1);
+    expect(written.programs[0].name).toBe('Speakeasy');
+  });
+
+  it('keeps gear item with category "Netrunning" in gear (hardware, not programs)', async () => {
+    const db = createMockDb();
+    const item = gearItem('Netrunning', 'Standard Cyberdeck');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('Standard Cyberdeck');
+    expect(written.programs).toHaveLength(0);
+  });
+
+  it('moves gear item with category "Vehicle" to vehicles array', async () => {
+    const db = createMockDb();
+    const item = gearItem('Vehicle', 'Nomad Truck');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(0);
+    expect(written.vehicles).toHaveLength(1);
+    expect(written.vehicles[0].name).toBe('Nomad Truck');
+  });
+
+  it('routing is case-insensitive (CYBERWARE routes to cyberware)', async () => {
+    const db = createMockDb();
+    const item = gearItem('CYBERWARE', 'Neural Interface');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(0);
+    expect(written.cyberware).toHaveLength(1);
+  });
+
+  it('item with unrecognized category stays in gear', async () => {
+    const db = createMockDb();
+    const item = gearItem('Electronics', 'Scrambler');
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('Scrambler');
+    expect(written.cyberware).toHaveLength(0);
+    expect(written.armor).toHaveLength(0);
+    expect(written.programs).toHaveLength(0);
+    expect(written.vehicles).toHaveLength(0);
+  });
+
+  it('updates gear and target metadata.count after routing', async () => {
+    const db = createMockDb();
+    const cyberItem = gearItem('Cyberware', 'Neural Link');
+    const gearStayItem = gearItem('Electronics', 'Scanner');
+    const llm = createGearLlm([cyberItem, gearStayItem]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // 1 item routed out → gear.count=1, cyberware.count=1
+    expect(written.extraction_metadata.gear.count).toBe(1);
+    expect(written.extraction_metadata.cyberware.count).toBe(1);
+    expect(written.gear).toHaveLength(1);
+    expect(written.cyberware).toHaveLength(1);
+  });
+});
+
+// ── NON_SUSPICIOUS_CATEGORIES ────────────────────────────────────────────────
+
+describe('NON_SUSPICIOUS_CATEGORIES', () => {
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('programs and vehicles are excluded from suspicious auto-retry even when Cost: lines present', async () => {
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    // Document has Cost: lines — triggers suspicious for weapons/cyberware/gear/armor/fashion
+    vi.mocked(fs.readFile).mockResolvedValue('# Content\nItem Cost: 50eb\nDescription.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // programs: suspicious detection skipped — auto_retried NOT set
+    expect(written.extraction_metadata.programs?.auto_retried).toBeUndefined();
+    // vehicles: suspicious detection skipped — auto_retried NOT set
+    expect(written.extraction_metadata.vehicles?.auto_retried).toBeUndefined();
+    // weapons: suspicious → retried — auto_retried IS set
+    expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
+  });
+});
+
 // ── Confidence gating ─────────────────────────────────────────────────────────
 
 describe('confidence gating', () => {
@@ -602,15 +782,18 @@ describe('extract auto-retry', () => {
 
   it('retries suspicious category with narrowed markdown and sets auto_retried on success', async () => {
     const db = createMockDb();
-    // First 5 calls: initial extraction — all return []. Subsequent: retry returns VALID_WEAPON.
+    // First 7 calls: initial extraction — all return []. Subsequent: retry returns VALID_WEAPON.
+    // programs/vehicles are NON_SUSPICIOUS so they won't be retried; only weapons–fashion get retry.
     const llm = {
       complete: vi.fn()
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // weapons
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // cyberware
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // gear
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // armor
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // fashion
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // programs (NON_SUSPICIOUS, no retry)
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // vehicles (NON_SUSPICIOUS, no retry)
+        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),  // retries
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
     vi.mocked(fs.readFile).mockResolvedValue('# Weapons\nPistol Cost: 50eb\nDescription.');
@@ -622,8 +805,8 @@ describe('extract auto-retry', () => {
     expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
     expect(written.extraction_metadata.weapons.count).toBe(1);
     expect(written.extraction_metadata.weapons.status).toBe('success');
-    // At least one retry call happened beyond the initial 5
-    expect(llm.complete.mock.calls.length).toBeGreaterThan(5);
+    // At least one retry call happened beyond the initial 7
+    expect(llm.complete.mock.calls.length).toBeGreaterThan(7);
   });
 
   it('sets auto_retried: true when retry still yields 0 items', async () => {
@@ -643,12 +826,14 @@ describe('extract auto-retry', () => {
     const db = createMockDb();
     const llm = {
       complete: vi.fn()
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })
-        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // weapons
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // cyberware
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // gear
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // armor
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // fashion
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // programs (NON_SUSPICIOUS, no retry)
+        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // vehicles (NON_SUSPICIOUS, no retry)
+        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),  // retries
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
     vi.mocked(fs.readFile).mockResolvedValue('Weapon Cost: 50eb\nDescription.');
@@ -670,8 +855,8 @@ describe('extract auto-retry', () => {
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
-    // Exactly 5 LLM calls (one per category, no retries)
-    expect(llm.complete.mock.calls.length).toBe(5);
+    // Exactly 7 LLM calls (one per category: weapons, cyberware, gear, armor, fashion, programs, vehicles — no retries)
+    expect(llm.complete.mock.calls.length).toBe(7);
     expect(written.extraction_metadata.weapons.auto_retried).toBeUndefined();
   });
 });
