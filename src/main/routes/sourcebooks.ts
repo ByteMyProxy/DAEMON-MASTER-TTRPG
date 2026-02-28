@@ -47,6 +47,8 @@ const validateExtractionMetadata = ajv.compile({
     gear:      EXTRACTION_CATEGORY_SCHEMA,
     armor:     EXTRACTION_CATEGORY_SCHEMA,
     fashion:   EXTRACTION_CATEGORY_SCHEMA,
+    programs:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
+    vehicles:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
     extracted_at:         { type: 'string' },
     expected_categories:  { type: 'array', items: { type: 'string' } },
   },
@@ -517,7 +519,7 @@ router.get('/catalog', async (req: Request, res: Response, next: NextFunction) =
     const svc = (req as ServiceRequest).services;
     const category = req.query.category as string;
 
-    const VALID_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
+    const VALID_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
     type ValidCategory = typeof VALID_CATEGORIES[number];
 
     if (!category || !VALID_CATEGORIES.includes(category as ValidCategory)) {
@@ -530,6 +532,8 @@ router.get('/catalog', async (req: Request, res: Response, next: NextFunction) =
       cyberware: () => svc.gameDataService.getCyberware(),
       gear:      () => svc.gameDataService.getGear(),
       fashion:   () => svc.gameDataService.getFashion(),
+      programs:  () => svc.gameDataService.getPrograms(),
+      vehicles:  () => svc.gameDataService.getVehicles(),
     };
 
     const data = getters[category as ValidCategory]();
@@ -739,9 +743,7 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
     if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
     const svc = (req as ServiceRequest).services;
 
-    // IMPORTANT: Category order must match the existing SAFE_MESSAGES entry in server.ts
-    // (line 358): 'category must be one of: weapons, armor, cyberware, gear, fashion'
-    const VALID_CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
+    const VALID_CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
     type ValidItemCat = typeof VALID_CATS[number];
     const filterCat = req.query.category as string | undefined;
     if (filterCat && !VALID_CATS.includes(filterCat as ValidItemCat)) {
@@ -759,6 +761,8 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
       gear: unknown[];
       armor: unknown[];
       fashion: unknown[];
+      programs: unknown[];
+      vehicles: unknown[];
       extraction_metadata?: unknown;
     };
 
@@ -814,7 +818,7 @@ router.post('/:id/re-extract',
       const { categories } = req.body as { categories?: unknown };
       let targetCategories: ValidCategory[] | undefined;
       if (categories !== undefined) {
-        const VALID_CATEGORY_SET = new Set<string>(['weapons', 'cyberware', 'gear', 'armor', 'fashion']);
+        const VALID_CATEGORY_SET = new Set<string>(['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles']);
         if (!Array.isArray(categories) || categories.some((c: unknown) => !VALID_CATEGORY_SET.has(c as string))) {
           throw new ValidationError('categories must be an array of valid category names');
         }
