@@ -20,9 +20,11 @@ const CATEGORY_LABELS: Record<string, string> = {
   gear: 'Gear',
   armor: 'Armor',
   fashion: 'Fashion',
+  programs: 'Programs',
+  vehicles: 'Vehicles',
 };
 
-const ORDERED_CATEGORIES = ['weapons', 'cyberware', 'gear', 'armor', 'fashion'] as const;
+const ORDERED_CATEGORIES = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'] as const;
 
 function CategoryNotesCell({ meta }: { meta: ExtractionCategoryMetadata }) {
   const parts: string[] = [];
@@ -111,6 +113,7 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
   const [reExtracting, setReExtracting] = useState(false);
 
   const isFailed = sourcebook.game_data_status === 'extraction_failed';
+  const canReExtract = isFailed || sourcebook.game_data_status === 'extraction_complete';
 
   useEffect(() => {
     let cancelled = false;
@@ -194,7 +197,7 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
 
       {/* Action row */}
       <div className="flex items-center gap-2 flex-wrap">
-        {isFailed && (
+        {canReExtract && (
           <Button
             variant="outline"
             size="sm"

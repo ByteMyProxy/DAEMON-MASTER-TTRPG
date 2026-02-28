@@ -28,6 +28,8 @@ type ExtractionMetadata = {
   cyberware: CategoryStatus;
   gear: CategoryStatus;
   fashion: CategoryStatus;
+  programs?: CategoryStatus;
+  vehicles?: CategoryStatus;
   extracted_at?: string;
   expected_categories?: string[];
 };
@@ -45,9 +47,9 @@ type ExtractionSummaryResponse = {
 
 type ItemsResponse = Record<string, unknown[]>;
 
-type Category = 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion';
+type Category = 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion' | 'programs' | 'vehicles';
 
-const CATEGORIES: Category[] = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'];
+const CATEGORIES: Category[] = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'];
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -305,7 +307,9 @@ function ItemTable({ cat, items }: { cat: Category; items: unknown[] }) {
   if (cat === 'armor') return <ArmorTable items={items} />;
   if (cat === 'cyberware') return <CyberwareTable items={items} />;
   if (cat === 'gear') return <GearTable items={items} />;
-  return <FashionTable items={items} />;
+  if (cat === 'fashion') return <FashionTable items={items} />;
+  // programs, vehicles: generic name/category/cost/availability table
+  return <GearTable items={items} />;
 }
 
 // ---------------------------------------------------------------------------
