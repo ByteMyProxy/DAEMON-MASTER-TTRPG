@@ -214,7 +214,7 @@ function parseExtractionTimeout(): number {
 const GAME_DATA_CLI_TIMEOUT_MS = parseExtractionTimeout();
 
 const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS });
-const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient);
+const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService);
 
 // Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior
 // server restart or hot-reload that killed processSourcebook mid-execution. The staging file
