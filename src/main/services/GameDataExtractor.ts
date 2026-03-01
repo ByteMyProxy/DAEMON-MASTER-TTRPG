@@ -241,6 +241,7 @@ const WEAPON_SCHEMA = {
   required: ['name', 'type', 'damage', 'rof', 'cost', 'availability'],
   properties: {
     name: { type: 'string', maxLength: 200 },
+    category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     type: { type: 'string', enum: ['melee', 'ranged', 'exotic'] },
     damage: { type: 'string', maxLength: 50 },
     rof: { type: 'number', minimum: 0 },
@@ -264,6 +265,7 @@ const ARMOR_SCHEMA = {
   required: ['name', 'sp', 'penalty', 'covers', 'cost', 'availability'],
   properties: {
     name: { type: 'string', maxLength: 200 },
+    category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     sp: { type: 'number', minimum: 0 },
     penalty: { type: 'number', minimum: -10, maximum: 0 },
     covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
@@ -281,6 +283,7 @@ const CYBERWARE_SCHEMA = {
   required: ['name', 'type', 'humanity_loss', 'cost', 'description', 'install'],
   properties: {
     name: { type: 'string', maxLength: 200 },
+    category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     type: {
       type: 'string',
       enum: ['neuralware', 'cyberoptics', 'cyberaudio', 'internal', 'external', 'fashionware', 'borgware', 'cyberlimbs'],
@@ -300,6 +303,7 @@ const CYBERWARE_SCHEMA = {
     limb_type: { type: 'string', enum: ['arm', 'leg', 'both', 'covering'] },
     chipware: { type: 'boolean' },
     chipware_socket: { type: 'boolean' },
+    availability: { type: 'string', enum: AVAILABILITY_ENUM },
     notes: { type: 'string', maxLength: 1000 },
   },
   additionalProperties: false,
@@ -374,6 +378,7 @@ const PROGRAMS_SCHEMA = {
   required: ['name', 'cost', 'availability'],
   properties: {
     name: { type: 'string', maxLength: 200 },
+    category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     type: { type: 'string', enum: ['booster', 'defender', 'attacker', 'black_ice', 'utility'], maxLength: 100 },
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
@@ -813,7 +818,19 @@ export class GameDataExtractor {
             if (!catResults[target]) {
               catResults[target] = { metadata: { status: 'success', count: 0 }, items: [] };
             }
-            catResults[target]!.items.push(item);
+            // SEC: Re-validate against destination schema before accepting the routed item.
+            // Resolves security findings #1 and #3 from issue-94 review. Category field
+            // is now declared as optional on all destination schemas so it does not cause
+            // false rejections. Items failing destination validation are silently dropped.
+            const destValidate = VALIDATORS[target];
+            if (destValidate(item)) {
+              catResults[target]!.items.push(item);
+            } else {
+              const itemName = typeof (item as Record<string, unknown>).name === 'string'
+                ? (item as Record<string, unknown>).name as string
+                : 'unknown';
+              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
+            }
           } else {
             remainingGear.push(item);
           }
