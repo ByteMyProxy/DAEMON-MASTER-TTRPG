@@ -3,6 +3,8 @@ import path from 'path';
 import Ajv from 'ajv';
 import type { DatabaseService } from './database/sqlite.js';
 import type { LLMClient } from './llm/LLMClient.js';
+import type { VectorizationService } from './rag/VectorizationService.js';
+import { getWeapons, getArmor, getCyberware, getGear, getFashion, getNetrunnerPrograms } from '../../shared/data/GameDataLoader.js';
 import type {
   ExtractionCategoryMetadata,
   ExtractionCategoryStatus,
@@ -32,9 +34,21 @@ function sanitizeLog(value: string): string {
 // Width of Cost: context window for suspicious-category retry narrowing.
 const SUSPICIOUS_RETRY_CONTEXT_LINES = 25;
 
-// Programs and vehicles are genuinely rare in most sourcebooks — skip auto-retry
-// to avoid extra LLM calls when 0 items is a correct result.
-const NON_SUSPICIOUS_CATEGORIES = new Set<ValidCategory>(['programs', 'vehicles']);
+// CPR domain-knowledge query strings used to seed RAG search per category.
+// These are intentionally independent of catalog contents so they work for
+// categories with empty base catalogs (programs.json, vehicles.json).
+const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
+  weapons:   'weapon firearm pistol rifle melee damage ROF concealable',
+  armor:     'armor SP stopping power penalty coverage bodyweight suit',
+  cyberware: 'cyberware implant neural interface chrome installation humanity',
+  gear:      'gear equipment electronics agent medscanner tool survival',
+  fashion:   'fashion clothing style jacket boots hat legwear',
+  programs:  'program software ICE black ice booster defender attacker netrunning cyberspace',
+  vehicles:  'vehicle car motorcycle AV aerodyne truck van nomad transport',
+};
+
+// Max RAG chunks prepended to the narrowed context per retry call.
+const RAG_RETRY_MAX_CHUNKS = 5;
 
 // Items below this threshold are included but counted in low_confidence_count.
 // Validated against core-rulebook.md cache (Feb 2026):
@@ -313,6 +327,29 @@ const GEAR_SCHEMA = {
     },
     quality: { type: 'string', enum: ['poor', 'standard', 'excellent'] },
     notes: { type: 'string', maxLength: 1000 },
+    // Cross-category optional fields — retained when gear items are routed to other buckets.
+    // Armor
+    sp:      { type: 'number', minimum: 0 },
+    penalty: { type: 'number', minimum: -10, maximum: 0 },
+    covers:  { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
+    // Weapons
+    damage:      { type: 'string', maxLength: 50 },
+    rof:         { type: 'number', minimum: 0 },
+    magazine:    { type: 'number', minimum: 0 },
+    skill:       { type: 'string', maxLength: 100 },
+    concealable: { type: 'boolean' },
+    type:        { type: 'string', maxLength: 100 },  // weapon/cyberware/program sub-type as applicable
+    // Cyberware
+    humanity_loss: { type: 'string', maxLength: 50 },
+    install:       { type: 'string', enum: ['mall', 'clinic', 'hospital'] },
+    // Fashion
+    style:             { type: 'string', maxLength: 100 },
+    style_descriptors: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 20 },
+    // Programs
+    slot_cost: { type: 'number', minimum: 0 },
+    effect:    { type: 'string', maxLength: 2000 },
+    // Vehicles
+    seats: { type: 'number', minimum: 0 },
   },
   additionalProperties: false,
 };
@@ -442,7 +479,9 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
 }`,
   gear: `interface Gear {
   name: string;
-  category: string;      // e.g., Electronics, Medical, Tools, Netrunning
+  // Primary gear categories: Electronics, Medical, Tools, Netrunning, Survival, Entertainment
+  // Routing categories (use when item clearly belongs there): Armor, Weapons, Cyberware, Fashion, Programs, Vehicle
+  category: string;
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   description?: string;
@@ -450,6 +489,28 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   skill_bonus?: { skills: string[]; bonus: number; notes?: string };
   quality?: 'poor' | 'standard' | 'excellent';
   notes?: string;
+  // Armor fields — populate if this item is protective armor:
+  sp?: number;           // Stopping Power
+  penalty?: number;      // EV penalty as a negative integer (e.g., -2); use 0 if none
+  covers?: ('head' | 'body')[];
+  // Weapon fields — populate if this item is a weapon:
+  damage?: string;       // e.g., "3d6"
+  rof?: number;          // Rate of fire
+  magazine?: number;     // Ammo capacity
+  skill?: string;        // Governing skill
+  concealable?: boolean;
+  type?: string;         // 'melee' | 'ranged' | 'exotic' for weapons; cyberware/program sub-type otherwise
+  // Cyberware fields — populate if this item is cyberware:
+  humanity_loss?: string; // e.g., "2d6"
+  install?: 'mall' | 'clinic' | 'hospital';
+  // Fashion fields — populate if this item is clothing or fashion:
+  style?: string;         // Style name, e.g., "Bag Lady Chic"
+  style_descriptors?: string[];
+  // Program fields — populate if this item is a netrunner program:
+  slot_cost?: number;    // MU cost to run
+  effect?: string;       // What the program does
+  // Vehicle fields — populate if this item is a vehicle:
+  seats?: number;
 }`,
   fashion: `interface Fashion {
   name: string;
@@ -481,12 +542,55 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
 }`,
 };
 
+/**
+ * Secondary category classifier: infer the target category from field presence alone.
+ * Used as a fallback in the gear routing block when an item has no recognisable category
+ * label but carries fields exclusive to another category (e.g., sp+covers → armor).
+ *
+ * Signal priority (most-exclusive to least):
+ *   humanity_loss        → cyberware (unique across all categories)
+ *   sp + covers          → armor
+ *   damage + rof         → weapons
+ *   style                → fashion  (gear never uses this field)
+ *   slot_cost + effect   → programs
+ *   seats                → vehicles
+ *
+ * Note: cyberware with melee damage (e.g., grafted blades) still carries humanity_loss,
+ * which takes precedence over damage+rof to avoid false weapon classification.
+ */
+function inferCategoryFromFields(item: Record<string, unknown>): ValidCategory | null {
+  if (typeof item.humanity_loss === 'string')                                return 'cyberware';
+  if (typeof item.sp === 'number' && Array.isArray(item.covers))            return 'armor';
+  if (typeof item.damage === 'string' && typeof item.rof === 'number')      return 'weapons';
+  if (typeof item.style === 'string')                                        return 'fashion';
+  if (typeof item.slot_cost === 'number' && typeof item.effect === 'string') return 'programs';
+  if (typeof item.seats === 'number' && (item.seats as number) > 0)          return 'vehicles';
+  return null;
+}
+
+/** Returns known item names from the base catalog for a given category.
+ *  Used to seed the RAG query with concrete names so semantic search is more precise.
+ *  Returns [] for categories with empty base catalogs (vehicles) — domain query alone is used.
+ */
+function getCatalogNamesForCategory(category: ValidCategory): string[] {
+  switch (category) {
+    case 'weapons':   return getWeapons().map(w => w.name);
+    case 'armor':     return getArmor().map(a => a.name);
+    case 'cyberware': return getCyberware().map(c => c.name);
+    case 'gear':      return getGear().map(g => g.name);
+    case 'fashion':   return getFashion().map(f => f.name);
+    case 'programs':  return getNetrunnerPrograms().map(p => p.name); // "programs" category uses netrunner accessor
+    case 'vehicles':  return []; // no base vehicle catalog; domain query alone anchors search
+  }
+}
+
 // ── GameDataExtractor ────────────────────────────────────────────────────────
 
 export class GameDataExtractor {
   constructor(
     private db: DatabaseService,
     private llmClient: LLMClient,
+    private vectorService?: VectorizationService,
   ) {}
 
   /**
@@ -573,7 +677,7 @@ export class GameDataExtractor {
 
       // Auto-retry suspicious categories with Cost:-narrowed markdown (one pass, no recursion).
       const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
-        .filter(([cat, r]) => r.metadata.status === 'suspicious' && !NON_SUSPICIOUS_CATEGORIES.has(cat))
+        .filter(([, r]) => r.metadata.status === 'suspicious')
         .map(([cat]) => cat);
 
       if (suspiciousCategories.length > 0) {
@@ -596,7 +700,8 @@ export class GameDataExtractor {
           const narrowed = [...included].sort((a, b) => a - b).map((i) => retryLines[i]).join('\n');
 
           for (const cat of suspiciousCategories) {
-            const retry = await this.extractCategory(cat, narrowed, sourceName);
+            const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
+            const retry = await this.extractCategory(cat, context, sourceName);
             if (retry.metadata.count > 0) {
               retry.metadata.auto_retried = true; // flag retry even on success
               catResults[cat] = retry;            // retry succeeded — replace result
@@ -697,7 +802,12 @@ export class GameDataExtractor {
           }
           // Exact match first; fallback: first segment before a separator
           // (e.g. "Cyberware - Cyberaudio" → "cyberware").
-          const target = GEAR_ROUTING_MAP[key] ?? GEAR_ROUTING_MAP[fallbackKey];
+          // If no label match, field-presence inference acts as a second layer.
+          const labelTarget = GEAR_ROUTING_MAP[key] ?? GEAR_ROUTING_MAP[fallbackKey];
+          const fieldTarget = inferCategoryFromFields(item as Record<string, unknown>);
+          // labelTarget wins when defined (including explicit 'gear' as a stay-in-gear signal).
+          // fieldTarget only fires when labelTarget is absent (no recognisable category label).
+          const target = (labelTarget !== undefined ? labelTarget : fieldTarget) ?? null;
           if (target && target !== 'gear') {
             // Ensure target bucket exists in catResults
             if (!catResults[target]) {
@@ -896,6 +1006,61 @@ export class GameDataExtractor {
     }
 
     return chunks.length > 0 ? chunks : [markdown];
+  }
+
+  /**
+   * Augments the narrowed retry context with relevant RAG chunks from ChromaDB.
+   *
+   * Prepends up to RAG_RETRY_MAX_CHUNKS additional sourcebook excerpts, deduplicating
+   * chunks whose leading 100 chars already appear in the narrowed context. Chunks are
+   * fenced with delimiters to isolate LLM-injected content from Cost:-narrowed data
+   * (S1 mitigation). Gracefully falls back to the unmodified narrowed context if
+   * VectorizationService is unavailable or the search fails (S2: logs warning).
+   *
+   * @param category    - Category being retried (used for domain-knowledge query seeding)
+   * @param narrowed    - Cost:-anchored narrowed markdown from the retry pre-filter
+   * @param sourcebookId - Document UUID used as the ChromaDB document filter
+   * @param sourceName  - Collection name (basename of staging file without .md extension)
+   */
+  private async buildRagAugmentedContext(
+    category: ValidCategory,
+    narrowed: string,
+    sourcebookId: string,
+    sourceName: string,
+  ): Promise<string> {
+    if (!this.vectorService) return narrowed;
+    try {
+      const catalogNames = getCatalogNamesForCategory(category);
+      const query = catalogNames.length > 0
+        ? `${CATEGORY_RAG_QUERIES[category]} ${catalogNames.join(' ')}`
+        : CATEGORY_RAG_QUERIES[category];
+      const chunks = await this.vectorService.search(
+        { scope: 'global', sourceName: sourceName.toLowerCase() },
+        query,
+        RAG_RETRY_MAX_CHUNKS,
+        sourcebookId,
+      );
+      if (chunks.length === 0) return narrowed;
+      const newChunks = chunks.filter(c => !narrowed.includes(c.content.trim().substring(0, 100)));
+      if (newChunks.length === 0) return narrowed;
+      // SEC: strip fence delimiters from chunk content to prevent prompt-injection breakout
+      // if a crafted PDF embeds the delimiter strings in its text.
+      const fenced = newChunks
+        .map(c => {
+          const sanitized = c.content
+            .replace(/---RAG-CONTEXT-START---/g, '')
+            .replace(/---RAG-CONTEXT-END---/g, '');
+          return `---RAG-CONTEXT-START---\n${sanitized}\n---RAG-CONTEXT-END---`;
+        })
+        .join('\n\n');
+      return fenced + '\n\n' + narrowed;
+    } catch (err) {
+      console.warn(
+        `[GameDataExtractor] RAG augmentation failed for ${sanitizeLog(category)} in ${sanitizeLog(sourceName)}: ` +
+        `${err instanceof Error ? sanitizeLog(err.message) : 'unknown'}`,
+      );
+      return narrowed;
+    }
   }
 
   /**
