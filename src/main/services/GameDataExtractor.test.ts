@@ -521,7 +521,8 @@ describe('category-label routing', () => {
 
   it('moves gear item with category "Cyberware" to cyberware array', async () => {
     const db = createMockDb();
-    const item = gearItem('Cyberware', 'Neural Sleeve');
+    // Full cyberware fields required — destination re-validation enforces CYBERWARE_SCHEMA
+    const item = { name: 'Neural Sleeve', category: 'Cyberware', type: 'neuralware', humanity_loss: '2d6', install: 'clinic', cost: 100, availability: 'everyday', description: 'Neural signal sleeve.' };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -535,7 +536,8 @@ describe('category-label routing', () => {
 
   it('moves gear item with category "Armor" to armor array', async () => {
     const db = createMockDb();
-    const item = gearItem('Armor', 'Light Jacket');
+    // Full armor fields required — destination re-validation enforces ARMOR_SCHEMA
+    const item = { name: 'Light Jacket', category: 'Armor', sp: 4, penalty: 0, covers: ['body'] as string[], cost: 100, availability: 'everyday' };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -592,7 +594,7 @@ describe('category-label routing', () => {
 
   it('routing is case-insensitive (CYBERWARE routes to cyberware)', async () => {
     const db = createMockDb();
-    const item = gearItem('CYBERWARE', 'Neural Interface');
+    const item = { name: 'Neural Interface', category: 'CYBERWARE', type: 'neuralware', humanity_loss: '1d6', install: 'mall', cost: 100, availability: 'everyday', description: 'Neural interface device.' };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -622,7 +624,7 @@ describe('category-label routing', () => {
 
   it('updates gear and target metadata.count after routing', async () => {
     const db = createMockDb();
-    const cyberItem = gearItem('Cyberware', 'Neural Link');
+    const cyberItem = { name: 'Neural Link', category: 'Cyberware', type: 'neuralware', humanity_loss: '1d6', install: 'mall', cost: 100, availability: 'everyday', description: 'Neural link implant.' };
     const gearStayItem = gearItem('Electronics', 'Scanner');
     const llm = createGearLlm([cyberItem, gearStayItem]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
@@ -692,7 +694,8 @@ describe('category-label routing', () => {
 
   it('routes to weapons via field inference when label is unrecognised (damage + rof present)', async () => {
     const db = createMockDb();
-    const item = { name: 'Mystery Weapon', category: 'Equipment', cost: 300, availability: 'costly', damage: '3d6', rof: 1 };
+    // type is required by WEAPON_SCHEMA — must be present for destination re-validation to pass
+    const item = { name: 'Mystery Weapon', category: 'Equipment', cost: 300, availability: 'costly', damage: '3d6', rof: 1, type: 'melee' };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -706,7 +709,8 @@ describe('category-label routing', () => {
 
   it('routes to cyberware via field inference when label is unrecognised (humanity_loss present)', async () => {
     const db = createMockDb();
-    const item = { name: 'Grafted Claws', category: 'Gear', cost: 500, availability: 'everyday', humanity_loss: '2d6' };
+    // type/install/description required by CYBERWARE_SCHEMA for destination re-validation to pass
+    const item = { name: 'Grafted Claws', category: 'Gear', cost: 500, availability: 'everyday', humanity_loss: '2d6', type: 'internal', install: 'clinic', description: 'Grafted combat claws.' };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -719,32 +723,47 @@ describe('category-label routing', () => {
 
   it('humanity_loss wins over damage+rof in field inference (cyberware with melee damage)', async () => {
     const db = createMockDb();
-    // Wolvers-style: has both humanity_loss and damage+rof — cyberware wins
-    const item = { name: 'Wolvers', category: 'Gear', cost: 500, availability: 'everyday', humanity_loss: '2d6', damage: '2d6', rof: 2 };
+    // Wolvers-style: has both humanity_loss (cyberware signal) and damage+rof (weapon signals).
+    // Routing prioritises humanity_loss → item is attempted for cyberware destination.
+    // Destination re-validation drops it: damage/rof are not declared in CYBERWARE_SCHEMA.
+    // The console log proves cyberware routing was chosen, not weapon routing.
+    const item = { name: 'Wolvers', category: 'Gear', cost: 500, availability: 'everyday', humanity_loss: '2d6', damage: '2d6', rof: 2, type: 'internal', install: 'clinic', description: 'Retractable claw implants.' };
+    const consoleSpy = vi.spyOn(console, 'log');
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
-    expect(written.cyberware).toHaveLength(1);
+    // Routing chose cyberware (humanity_loss priority) — dropped by destination re-validation
+    expect(written.cyberware).toHaveLength(0);
     expect(written.weapons).toHaveLength(0);
     expect(written.gear).toHaveLength(0);
+    // Verify cyberware routing was attempted (not weapon routing)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Wolvers' dropped: failed cyberware schema"));
+    consoleSpy.mockRestore();
   });
 
   it('label routing wins over field inference when both disagree', async () => {
     const db = createMockDb();
-    // Label says 'Cyberware', fields say armor (sp + covers) — label wins
-    const item = { name: 'Subdermal Plating', category: 'Cyberware', cost: 1000, availability: 'premium', sp: 3, covers: ['body'] };
+    // Label says 'Cyberware', fields say armor (sp + covers) — label wins routing.
+    // Destination re-validation drops it: sp/covers are not declared in CYBERWARE_SCHEMA.
+    // The console log proves cyberware routing was chosen (not armor routing).
+    const item = { name: 'Subdermal Plating', category: 'Cyberware', cost: 1000, availability: 'premium', sp: 3, covers: ['body'], type: 'internal', humanity_loss: '2d6', install: 'clinic', description: 'Subdermal armor plating.' };
+    const consoleSpy = vi.spyOn(console, 'log');
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
-    expect(written.cyberware).toHaveLength(1);
+    // Routing chose cyberware (label priority) — dropped by destination re-validation
+    expect(written.cyberware).toHaveLength(0);
     expect(written.armor).toHaveLength(0);
     expect(written.gear).toHaveLength(0);
+    // Verify cyberware routing was attempted (not armor routing)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Subdermal Plating' dropped: failed cyberware schema"));
+    consoleSpy.mockRestore();
   });
 
   it('pure gear item with no category-specific fields stays in gear', async () => {
@@ -774,6 +793,76 @@ describe('category-label routing', () => {
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
     expect(written.vehicles).toHaveLength(0);
     expect(written.gear).toHaveLength(1);
+  });
+
+  it('valid armor item routed from gear passes destination re-validation and lands in armor', async () => {
+    const db = createMockDb();
+    // All required armor fields present + category carried from gear LLM — must pass ARMOR_SCHEMA
+    const item = {
+      name: 'Esporma Environment Suit',
+      category: 'Armor',
+      sp: 11,
+      penalty: 0,
+      covers: ['body'],
+      cost: 500,
+      availability: 'premium',
+    };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].sp).toBe(11);
+    expect(written.gear).toHaveLength(0);
+  });
+
+  it('gear item routed to armor missing required penalty field is dropped by destination re-validation', async () => {
+    const db = createMockDb();
+    // penalty is optional in GEAR_SCHEMA but required in ARMOR_SCHEMA.
+    // This item passes GEAR_SCHEMA validation but must fail ARMOR_SCHEMA and be dropped.
+    const item = {
+      name: 'Incomplete Vest',
+      category: 'Armor',
+      sp: 8,
+      covers: ['body'],
+      // omitting 'penalty' — optional in GEAR_SCHEMA, required in ARMOR_SCHEMA
+      cost: 100,
+      availability: 'everyday',
+    };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // Item must be dropped — not in armor (failed re-validation) and not in gear (was routed out)
+    expect(written.armor).toHaveLength(0);
+    expect(written.gear).toHaveLength(0);
+  });
+
+  it('gear item routed to cyberware missing required fields is dropped by destination re-validation', async () => {
+    const db = createMockDb();
+    // CYBERWARE_SCHEMA requires: name, type, humanity_loss, cost, description, install.
+    // type/install/description are optional in GEAR_SCHEMA but required in CYBERWARE_SCHEMA.
+    // This item passes GEAR_SCHEMA but must fail CYBERWARE_SCHEMA and be dropped.
+    const item = {
+      name: 'Sketchy Implant',
+      category: 'Cyberware',
+      humanity_loss: '2d6',
+      // omitting 'type', 'install', 'description' — optional in GEAR_SCHEMA, required in CYBERWARE_SCHEMA
+      cost: 500,
+      availability: 'premium',
+    };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.cyberware).toHaveLength(0);
+    expect(written.gear).toHaveLength(0);
   });
 });
 
