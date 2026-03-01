@@ -1,4 +1,4 @@
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill, NetrunnerProgram } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill, NetrunnerProgram, Gear, Fashion } from '../types/gamedata.js';
 
 import weaponsData from './cyberpunk-red/weapons.json' with { type: 'json' };
 import armorData from './cyberpunk-red/armor.json' with { type: 'json' };
@@ -6,6 +6,8 @@ import cyberwareData from './cyberpunk-red/cyberware.json' with { type: 'json' }
 import criticalInjuriesData from './cyberpunk-red/critical-injuries.json' with { type: 'json' };
 import skillsData from './cyberpunk-red/skills.json' with { type: 'json' };
 import netrunnerData from './cyberpunk-red/netrunner.json' with { type: 'json' };
+import gearData from './cyberpunk-red/gear.json' with { type: 'json' };
+import fashionData from './cyberpunk-red/fashion.json' with { type: 'json' };
 
 // Runtime validation functions
 function validateWeapon(item: unknown): item is Weapon {
@@ -42,6 +44,61 @@ function validateArmor(item: unknown): item is Armor {
     ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(a.availability as string) &&
     (a.description === undefined || (typeof a.description === 'string' && a.description.length <= 1000))
   );
+}
+
+function validateGear(item: unknown): item is Gear {
+  if (typeof item !== 'object' || item === null) return false;
+  const g = item as Record<string, unknown>;
+
+  const AVAILABILITIES = ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'];
+
+  if (
+    !(typeof g.name === 'string' && g.name.length > 0 && g.name.length <= 200) ||
+    !(typeof g.category === 'string' && g.category.length > 0 && g.category.length <= 100) ||
+    typeof g.cost !== 'number' ||
+    !AVAILABILITIES.includes(g.availability as string)
+  ) {
+    return false;
+  }
+
+  if (g.description !== undefined && (typeof g.description !== 'string' || g.description.length > 2000)) return false;
+  if (g.special_requirements !== undefined && typeof g.special_requirements !== 'string') return false;
+  if (g.notes !== undefined && (typeof g.notes !== 'string' || g.notes.length > 500)) return false;
+  if (g.source !== undefined && typeof g.source !== 'string') return false;
+  if (g.quality !== undefined && !['poor', 'standard', 'excellent'].includes(g.quality as string)) return false;
+
+  if (g.skill_bonus !== undefined) {
+    if (typeof g.skill_bonus !== 'object' || g.skill_bonus === null) return false;
+    const sb = g.skill_bonus as Record<string, unknown>;
+    if (!Array.isArray(sb.skills) || !sb.skills.every((s: unknown) => typeof s === 'string')) return false;
+    if (typeof sb.bonus !== 'number') return false;
+    if (sb.notes !== undefined && typeof sb.notes !== 'string') return false;
+  }
+
+  return true;
+}
+
+function validateFashion(item: unknown): item is Fashion {
+  if (typeof item !== 'object' || item === null) return false;
+  const f = item as Record<string, unknown>;
+
+  const AVAILABILITIES = ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'];
+
+  if (
+    !(typeof f.name === 'string' && f.name.length > 0 && f.name.length <= 200) ||
+    !(typeof f.category === 'string' && f.category.length > 0 && f.category.length <= 100) ||
+    !(typeof f.style === 'string' && f.style.length > 0 && f.style.length <= 100) ||
+    typeof f.cost !== 'number' ||
+    !AVAILABILITIES.includes(f.availability as string)
+  ) {
+    return false;
+  }
+
+  if (f.style_descriptors !== undefined && (!Array.isArray(f.style_descriptors) || !f.style_descriptors.every((s: unknown) => typeof s === 'string'))) return false;
+  if (f.description !== undefined && (typeof f.description !== 'string' || f.description.length > 2000)) return false;
+  if (f.source !== undefined && typeof f.source !== 'string') return false;
+
+  return true;
 }
 
 function validateNetrunnerProgram(item: unknown): item is NetrunnerProgram {
@@ -106,6 +163,8 @@ const cyberware = cyberwareData as Cyberware[];
 const criticalInjuries = criticalInjuriesData as unknown as CriticalInjuryTable;
 const skills = skillsData as Skill[];
 const netrunnerPrograms = validateGameData(netrunnerData, validateNetrunnerProgram, 'netrunner program');
+const gear = validateGameData(gearData, validateGear, 'gear');
+const fashion = validateGameData(fashionData, validateFashion, 'fashion');
 
 export function getWeapons(): Weapon[] {
   return weapons;
@@ -155,6 +214,14 @@ export function getCriticalInjury(location: 'body' | 'head', roll: number): Crit
 
 export function getNetrunnerPrograms(): NetrunnerProgram[] {
   return netrunnerPrograms;
+}
+
+export function getGear(): Gear[] {
+  return gear;
+}
+
+export function getFashion(): Fashion[] {
+  return fashion;
 }
 
 export function getProgramsByType(type: 'booster' | 'defender' | 'attacker' | 'black_ice'): NetrunnerProgram[] {
