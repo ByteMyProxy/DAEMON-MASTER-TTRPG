@@ -20,6 +20,7 @@ interface SourcebookState {
   pollingStartTimes: Map<string, number>;
   loading: boolean;
   error: string | null;
+  catalogVersion: number;
   fetchSourcebooks: () => Promise<void>;
   uploadSourcebook: (file: File, sourceName: string) => Promise<string>;
   deleteSourcebook: (id: string) => Promise<void>;
@@ -50,6 +51,7 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
   pollingStartTimes: new Map(),
   loading: false,
   error: null,
+  catalogVersion: 0,
 
   fetchSourcebooks: async () => {
     set({ loading: true, error: null });
@@ -147,6 +149,7 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
         sourcebooks: state.sourcebooks.map(s =>
           s.id === id ? { ...s, enabled } : s
         ),
+        catalogVersion: (state.catalogVersion + 1) % Number.MAX_SAFE_INTEGER,
       }));
     } catch (err) {
       console.error('[sourcebookStore] toggleEnabled:', err);

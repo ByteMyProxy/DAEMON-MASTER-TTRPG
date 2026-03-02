@@ -242,9 +242,11 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
         throw existErr;  // re-throw unexpected errors (EACCES, etc.)
       }
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
-      gameDataExtractor.extract(doc.id, stagingPath).catch((err: unknown) =>
-        console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
-      );
+      gameDataExtractor.extract(doc.id, stagingPath)
+        .then(() => { gameDataService.reloadGameData(); })
+        .catch((err: unknown) =>
+          console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
+        );
     }
   } catch (err: unknown) {
     console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));

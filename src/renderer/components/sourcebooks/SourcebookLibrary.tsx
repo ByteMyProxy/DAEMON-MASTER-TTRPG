@@ -147,6 +147,12 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
                 </Badge>
               </span>
             )}
+            {uploaded && isReady && uploaded.enabled && (
+              <Badge className="text-xs bg-neon-green/20 text-neon-green border-neon-green/50">Active</Badge>
+            )}
+            {uploaded && isReady && !uploaded.enabled && (
+              <Badge variant="inactive" className="text-xs">Disabled</Badge>
+            )}
           </div>
         </div>
         <p className="text-xs text-text-muted">{entry.publisher}</p>
