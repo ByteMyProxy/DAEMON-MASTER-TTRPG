@@ -13,6 +13,7 @@ import {
 import { parseDiceExpression } from './diceUtils';
 import { CyberwareTooltip } from './ItemTooltip';
 import { apiClient } from '@/lib/api';
+import { useSourcebookStore } from '@/state/sourcebookStore';
 import type { StepProps } from './WizardShell';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware, CyberwareCategory } from '@shared/types/gamedata';
@@ -831,6 +832,7 @@ function CategoryPanel({
 /* ─── MAIN STEP COMPONENT ─── */
 
 export function StepCyberware({ state, dispatch, warnings }: StepProps) {
+  const catalogVersion = useSourcebookStore(s => s.catalogVersion);
   const [selectedCategory, setSelectedCategory] = useState<CyberwareCategory | null>(null);
 
   const [cyberwareCatalog, setCyberwareCatalog] = useState<Cyberware[]>([]);
@@ -838,9 +840,9 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
     let cancelled = false;
     apiClient.get<{ items: Cyberware[] }>('/api/sourcebooks/catalog?category=cyberware')
       .then((data) => { if (!cancelled) setCyberwareCatalog(data.items); })
-      .catch(() => {});
+      .catch((err) => { console.warn('[StepCyberware] catalog fetch failed:', err); });
     return () => { cancelled = true; };
-  }, []);
+  }, [catalogVersion]);
   const filteredCyberware = useMemo(() => {
     if (state.sourcebookFilter === 'all') return cyberwareCatalog;
     return cyberwareCatalog.filter((c) => c.source === state.sourcebookFilter);

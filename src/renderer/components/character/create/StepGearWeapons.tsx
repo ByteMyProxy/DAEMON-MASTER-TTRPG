@@ -9,6 +9,7 @@ import { ComplianceBadge } from './ComplianceBadge';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, FASHION_BUDGET } from './compliance';
 import { WeaponTooltip } from './ItemTooltip';
 import { apiClient } from '@/lib/api';
+import { useSourcebookStore } from '@/state/sourcebookStore';
 import type { StepProps } from './WizardShell';
 import type { CharacterWeapon } from '@shared/types/character';
 import type { Weapon } from '@shared/types/gamedata';
@@ -20,6 +21,7 @@ const WEAPON_TYPE_LABELS: Record<string, string> = {
 };
 
 export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
+  const catalogVersion = useSourcebookStore(s => s.catalogVersion);
   const [catalogOpen, setCatalogOpen] = useState(true);
   const [gearInput, setGearInput] = useState('');
   const [fashionName, setFashionName] = useState('');
@@ -30,9 +32,9 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
     let cancelled = false;
     apiClient.get<{ items: Weapon[] }>('/api/sourcebooks/catalog?category=weapons')
       .then((data) => { if (!cancelled) setWeaponsCatalog(data.items); })
-      .catch(() => {});
+      .catch((err) => { console.warn('[StepGearWeapons] catalog fetch failed:', err); });
     return () => { cancelled = true; };
-  }, []);
+  }, [catalogVersion]);
   const weapons = useMemo(() => {
     if (state.sourcebookFilter === 'all') return weaponsCatalog;
     return weaponsCatalog.filter((w) => w.source === state.sourcebookFilter);
