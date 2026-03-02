@@ -7,18 +7,20 @@ import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
 import { apiClient } from '@/lib/api';
+import { useSourcebookStore } from '@/state/sourcebookStore';
 import type { StepProps } from './WizardShell';
 import type { Armor } from '@shared/types/gamedata';
 
 export function StepArmor({ state, dispatch, warnings }: StepProps) {
+  const catalogVersion = useSourcebookStore(s => s.catalogVersion);
   const [armorCatalog, setArmorCatalog] = useState<Armor[]>([]);
   useEffect(() => {
     let cancelled = false;
     apiClient.get<{ items: Armor[] }>('/api/sourcebooks/catalog?category=armor')
       .then((data) => { if (!cancelled) setArmorCatalog(data.items); })
-      .catch(() => {});
+      .catch((err) => { console.warn('[StepArmor] catalog fetch failed:', err); });
     return () => { cancelled = true; };
-  }, []);
+  }, [catalogVersion]);
   const filteredArmor = useMemo(() => {
     if (state.sourcebookFilter === 'all') return armorCatalog;
     return armorCatalog.filter((a) => a.source === state.sourcebookFilter);
@@ -26,11 +28,11 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
 
   const headArmors = useMemo(
-    () => filteredArmor.filter((a) => a.covers.includes('head')),
+    () => filteredArmor.filter((a) => a.covers?.includes('head')),
     [filteredArmor]
   );
   const bodyArmors = useMemo(
-    () => filteredArmor.filter((a) => a.covers.includes('body')),
+    () => filteredArmor.filter((a) => a.covers?.includes('body')),
     [filteredArmor]
   );
 
@@ -47,7 +49,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
     : undefined;
 
   const isFullBodyArmor = (armor: Armor) =>
-    armor.covers.includes('head') && armor.covers.includes('body');
+    armor.covers?.includes('head') && armor.covers?.includes('body');
 
   const handleSelect = (_slot: 'head' | 'body', armor: Armor) => {
     if (isFullBodyArmor(armor)) {
@@ -133,7 +135,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
                 SP {a.sp}
                 {a.penalty !== 0 ? ` \u00b7 Penalty ${a.penalty}` : ''}
                 {' \u00b7 '}
-                {a.covers.join(', ')}
+                {(a.covers ?? []).join(', ')}
               </p>
             </CatalogCard>
           );

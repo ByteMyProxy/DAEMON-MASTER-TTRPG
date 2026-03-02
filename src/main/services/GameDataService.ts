@@ -22,6 +22,54 @@ const VALID_CATEGORIES = new Set<keyof GameDataCache>([
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'
 ]);
 
+// SEC: Per-category validators for expansion items. Check crash-critical required fields.
+// More lenient than GameDataLoader validators (which throw) since LLM extraction may have gaps.
+// Allowlists for enum fields prevent injection of unexpected values (A08).
+const EXPANSION_VALIDATORS: Partial<Record<keyof GameDataCache, (item: Record<string, unknown>) => boolean>> = {
+  weapons: (item) =>
+    (item.type === 'melee' || item.type === 'ranged' || item.type === 'exotic') &&
+    typeof item.damage === 'string' && item.damage.length > 0 &&
+    typeof item.rof === 'number' &&
+    typeof item.cost === 'number',
+
+  armor: (item) =>
+    // SEC: covers is crash-critical — StepArmor.tsx calls covers.includes() without null guard.
+    // Allowlist: 'head' and 'body' are the only cover zones in CPR core rules.
+    // Update if future sourcebooks introduce new zones.
+    Array.isArray(item.covers) && (item.covers as unknown[]).length > 0 &&
+    (item.covers as unknown[]).every((c: unknown) => c === 'head' || c === 'body') &&
+    typeof item.sp === 'number' &&
+    typeof item.penalty === 'number' &&
+    typeof item.cost === 'number',
+
+  cyberware: (item) =>
+    typeof item.type === 'string' && item.type.length > 0 &&
+    typeof item.humanity_loss === 'string' &&
+    typeof item.install === 'string' &&
+    typeof item.cost === 'number',
+
+  gear: (item) =>
+    typeof item.category === 'string' && item.category.length > 0 &&
+    typeof item.cost === 'number',
+
+  fashion: (item) =>
+    typeof item.category === 'string' && item.category.length > 0 &&
+    typeof item.style === 'string' && item.style.length > 0 &&
+    typeof item.cost === 'number',
+
+  programs: (item) =>
+    (item.type === 'booster' || item.type === 'defender' || item.type === 'attacker' || item.type === 'black_ice') &&
+    typeof item.slot_cost === 'number' &&
+    typeof item.cost === 'number' &&
+    typeof item.stats === 'object' && item.stats !== null &&
+    typeof (item.stats as Record<string, unknown>).atk === 'number' &&
+    typeof (item.stats as Record<string, unknown>).def === 'number' &&
+    typeof (item.stats as Record<string, unknown>).rez === 'number',
+
+  vehicles: (item) =>
+    typeof item.cost === 'number',
+};
+
 const BASE_CATALOGS: Record<keyof GameDataCache, string> = {
   weapons:   path.join(BASE_DATA_DIR, 'weapons.json'),
   armor:     path.join(BASE_DATA_DIR, 'armor.json'),
@@ -109,7 +157,17 @@ export class GameDataService {
               }
               return { ...safe, source: sourceName };
             });
-            (base[key] as unknown[]).push(...taggedItems);
+            const categoryValidator = EXPANSION_VALIDATORS[key];
+            if (categoryValidator) {
+              const catValid = taggedItems.filter(item => categoryValidator(item as Record<string, unknown>));
+              const catSkipped = taggedItems.length - catValid.length;
+              if (catSkipped > 0) {
+                console.warn(`[GameDataService] Skipped ${catSkipped} invalid ${key} items from ${sourceName} (failed category validation)`);
+              }
+              (base[key] as unknown[]).push(...catValid);
+            } else {
+              (base[key] as unknown[]).push(...taggedItems);
+            }
           }
         }
       } catch (err) {

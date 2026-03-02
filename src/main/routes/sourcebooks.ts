@@ -537,7 +537,19 @@ router.get('/catalog', async (req: Request, res: Response, next: NextFunction) =
     };
 
     const data = getters[category as ValidCategory]();
-    res.json({ category, count: data.length, items: data });
+
+    // Belt-and-suspenders: filter to enabled expansion sources only.
+    // Core items (no source field) always pass through.
+    const enabledRows = svc.db.getDatabase().prepare(
+      "SELECT source_name FROM documents WHERE scope = 'global' AND enabled = 1 AND source_name IS NOT NULL LIMIT 200"
+    ).all() as { source_name: string }[];
+    const enabledSources = new Set(enabledRows.map(r => r.source_name));
+    const filtered = data.filter((item) => {
+      const src = (item as Record<string, unknown>).source;
+      return src === undefined || enabledSources.has(src as string);
+    });
+
+    res.json({ category, count: filtered.length, items: filtered });
   } catch (error) {
     next(error);
   }
@@ -792,7 +804,19 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
     const result: Partial<Record<ValidItemCat, unknown[]>> = {};
     for (const cat of VALID_CATS) {
       if (!filterCat || filterCat === cat) {
-        result[cat] = Array.isArray(parsed[cat]) ? parsed[cat] : [];
+        const rawItems = Array.isArray(parsed[cat]) ? parsed[cat] : [];
+        // SEC: Strip prototype-polluting keys from each item before returning to client.
+        // Mirrors the guard in GameDataService.loadAll() — prevents A08 data integrity failures.
+        result[cat] = rawItems.map((item) => {
+          if (typeof item !== 'object' || item === null) return item;
+          const safe: Record<string, unknown> = {};
+          for (const k of Object.keys(item as Record<string, unknown>)) {
+            if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+              safe[k] = (item as Record<string, unknown>)[k];
+            }
+          }
+          return safe;
+        });
       }
     }
     res.json(result);

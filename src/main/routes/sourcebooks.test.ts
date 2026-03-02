@@ -63,6 +63,8 @@ function createMockServices(overrides = {}) {
       getCyberware: vi.fn().mockReturnValue([]),
       getGear: vi.fn().mockReturnValue([]),
       getFashion: vi.fn().mockReturnValue([]),
+      getPrograms: vi.fn().mockReturnValue([]),
+      getVehicles: vi.fn().mockReturnValue([]),
       reloadGameData: vi.fn(),
     },
     gameDataExtractor: {
@@ -240,6 +242,22 @@ describe('GET /api/sourcebooks/catalog', () => {
     const app = buildApp();
     const res = await request(app).get('/api/sourcebooks/catalog');
     expect(res.status).toBe(400);
+  });
+
+  it('returns programs when category=programs', async () => {
+    const app = buildApp();
+    const res = await request(app).get('/api/sourcebooks/catalog?category=programs');
+    expect(res.status).toBe(200);
+    expect(res.body.category).toBe('programs');
+    expect(Array.isArray(res.body.items)).toBe(true);
+  });
+
+  it('returns vehicles when category=vehicles', async () => {
+    const app = buildApp();
+    const res = await request(app).get('/api/sourcebooks/catalog?category=vehicles');
+    expect(res.status).toBe(200);
+    expect(res.body.category).toBe('vehicles');
+    expect(Array.isArray(res.body.items)).toBe(true);
   });
 });
 
