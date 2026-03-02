@@ -36,7 +36,7 @@ describe('GameDataService', () => {
     fs.mkdirSync(expansionsDir, { recursive: true });
     fixturePath = path.join(expansionsDir, '_test-fixture.json');
     fs.writeFileSync(fixturePath, JSON.stringify({
-      weapons: [{ name: 'TestGun', type: 'Pistol' }]
+      weapons: [{ name: 'TestGun', type: 'ranged', damage: '2d6', rof: 1, cost: 500 }]
     }));
 
     const { GameDataService } = await import('./GameDataService.js');
@@ -70,5 +70,41 @@ describe('GameDataService', () => {
     const { GameDataService } = await import('./GameDataService.js');
     const svc = new GameDataService();
     expect(() => svc.getAll()).toThrow('GameDataService not initialized');
+  });
+
+  it('rejects armor expansion items with missing covers field', async () => {
+    fs.mkdirSync(expansionsDir, { recursive: true });
+    fixturePath = path.join(expansionsDir, '_test-armor-fixture.json');
+    fs.writeFileSync(fixturePath, JSON.stringify({
+      armor: [
+        { name: 'ValidArmor', covers: ['head'], sp: 11, penalty: 0, cost: 100, availability: 'costly' },
+        { name: 'BadArmor' },  // missing covers — crash-critical
+      ]
+    }));
+
+    const { GameDataService } = await import('./GameDataService.js');
+    const svc = new GameDataService();
+    svc.init();
+    const armor = svc.getArmor();
+    expect(armor.some((a: any) => a.name === 'ValidArmor')).toBe(true);
+    expect(armor.some((a: any) => a.name === 'BadArmor')).toBe(false);
+  });
+
+  it('rejects weapon expansion items with invalid type', async () => {
+    fs.mkdirSync(expansionsDir, { recursive: true });
+    fixturePath = path.join(expansionsDir, '_test-weapon-fixture.json');
+    fs.writeFileSync(fixturePath, JSON.stringify({
+      weapons: [
+        { name: 'ValidGun', type: 'ranged', damage: '2d6', rof: 1, cost: 500 },
+        { name: 'BadWeapon', type: 'unknown_type', damage: '1d6', rof: 1, cost: 100 },  // invalid type
+      ]
+    }));
+
+    const { GameDataService } = await import('./GameDataService.js');
+    const svc = new GameDataService();
+    svc.init();
+    const weapons = svc.getWeapons();
+    expect(weapons.some((w: any) => w.name === 'ValidGun')).toBe(true);
+    expect(weapons.some((w: any) => w.name === 'BadWeapon')).toBe(false);
   });
 });
