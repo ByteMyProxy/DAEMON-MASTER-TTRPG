@@ -1,9 +1,13 @@
+import { useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
+import { useInventoryStore } from '@/state/inventoryStore';
 
 interface GearTabProps {
   character: CyberpunkCharacter;
+  characterId?: string;
 }
 
 function isWeaponObject(item: string | CharacterWeapon): item is CharacterWeapon {
@@ -27,13 +31,64 @@ function normalizeArmor(armor: CyberpunkCharacter['armor']): {
   };
 }
 
-export function GearTab({ character }: GearTabProps) {
+export function GearTab({ character, characterId }: GearTabProps) {
   const weapons = character.weapons;
   const armor = normalizeArmor(character.armor);
   const gear = character.gear;
+  const { balance, items: inventoryItems, fetchInventory, sellItem } = useInventoryStore();
+
+  useEffect(() => {
+    if (characterId) {
+      fetchInventory(characterId);
+    }
+  }, [characterId, fetchInventory]);
+
+  async function handleSell(inventoryId: string) {
+    if (!characterId) return;
+    await sellItem(characterId, inventoryId);
+  }
 
   return (
     <div className="space-y-6 pt-4">
+      {/* EB Balance badge (only when inventory is available) */}
+      {characterId && balance !== null && (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-text-muted">Eurobucks</span>
+          <Badge variant="default" className="font-mono text-neon-cyan bg-neon-cyan/10 border-neon-cyan/30">
+            {balance}eb
+          </Badge>
+        </div>
+      )}
+
+      {/* Normalized Inventory (from DB) */}
+      {characterId && inventoryItems.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">Inventory</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-1">
+              {inventoryItems.map((item) => (
+                <div key={item.id} className="flex items-center justify-between text-sm py-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-text">{item.item_name}</span>
+                    <Badge variant="default" className="text-xs">{item.item_category}</Badge>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs text-neon-cyan hover:text-neon-cyan/80"
+                    onClick={() => handleSell(item.id)}
+                  >
+                    Sell ({item.purchase_price ?? 0}eb)
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Weapons Table */}
       <Card>
         <CardHeader className="pb-2">

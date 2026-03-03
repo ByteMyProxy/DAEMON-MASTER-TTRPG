@@ -115,18 +115,19 @@ router.post(
         });
       }
 
-      // Assign to campaign (snapshot copy, atomic write)
-      await svc.campaignManager.assignCharacter(campaignId, character.data);
+      // Assign to campaign (snapshot copy, atomic write); preserve library FK for Market tab
+      await svc.campaignManager.assignCharacter(campaignId, character.data, id);
 
       const duration = Date.now() - startTime;
 
-      // Audit logging for security
-      console.info({
+      // Audit logging — strip control characters to prevent log injection (CWE-117)
+      const sanitizeLog = (s: string) => String(s).replace(/[\r\n\t\x00-\x1f]/g, ' ').slice(0, 200);
+      console.info({ // nosemgrep: console-log-express -- user fields sanitized via sanitizeLog() above
         action: 'character_assigned',
         characterId: id,
-        characterName: character.name,
+        characterName: sanitizeLog(character.name),
         campaignId,
-        campaignName: campaign.name,
+        campaignName: sanitizeLog(campaign.name),
         timestamp: new Date().toISOString(),
         duration,
       });
@@ -134,7 +135,7 @@ router.post(
       res.status(200).json({ success: true });
     } catch (err) {
       const duration = Date.now() - startTime;
-      console.error(`Assignment failed after ${duration}ms:`, err);
+      console.error(`Assignment failed after ${duration}ms:`, err); // nosemgrep: unsafe-formatstring -- duration is server-side (Date.now() delta), not user input
       // SECURITY: Generic error message to client (no path disclosure)
       res.status(500).json({ error: 'Assignment failed' });
     }

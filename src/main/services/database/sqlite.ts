@@ -60,6 +60,12 @@ export class DatabaseService {
     if (currentVersion < 10) {
       this.migrateToV10();
     }
+    if (currentVersion < 11) {
+      this.migrateToV11();
+    }
+    if (currentVersion < 12) {
+      this.migrateToV12();
+    }
   }
 
   private migrateToV1(): void {
@@ -422,6 +428,67 @@ export class DatabaseService {
     } finally {
       this.db.exec('PRAGMA foreign_keys = ON');
     }
+  }
+
+  private migrateToV11(): void {
+    // Four new tables for normalized inventory, money, transaction ledger, and wishlist.
+    // V11 only creates new tables — no ALTER TABLE or DROP — so the simpler transaction
+    // pattern from V3-V9 applies (no need to disable foreign_keys).
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS character_money (
+          character_id TEXT PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+          balance INTEGER NOT NULL DEFAULT 0 CHECK(balance >= 0),
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS character_inventory (
+          id TEXT PRIMARY KEY,
+          character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+          item_key TEXT NOT NULL,
+          item_name TEXT NOT NULL,
+          item_category TEXT NOT NULL,
+          item_data TEXT NOT NULL,
+          quantity INTEGER NOT NULL DEFAULT 1 CHECK(quantity >= 1),
+          purchase_price INTEGER,
+          acquired_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS character_transactions (
+          id TEXT PRIMARY KEY,
+          character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+          type TEXT NOT NULL CHECK(type IN ('purchase','sell','adjustment','seed')),
+          amount INTEGER NOT NULL,
+          balance_after INTEGER NOT NULL,
+          description TEXT NOT NULL,
+          item_ids TEXT,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS character_wishlist (
+          id TEXT PRIMARY KEY,
+          character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+          item_key TEXT NOT NULL,
+          item_name TEXT NOT NULL,
+          item_data TEXT NOT NULL,
+          added_at TEXT NOT NULL,
+          UNIQUE(character_id, item_key)
+        );
+
+        CREATE INDEX idx_inventory_character ON character_inventory(character_id);
+        CREATE INDEX idx_transactions_character ON character_transactions(character_id);
+        CREATE INDEX idx_wishlist_character ON character_wishlist(character_id);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(11);
+    })();
+  }
+
+  private migrateToV12(): void {
+    // Add equipped column to character_inventory (0 = unequipped, 1 = equipped).
+    // ALTER TABLE cannot be wrapped in the same transaction as the schema_version insert
+    // on some SQLite builds, so we use two separate transactions here.
+    this.db.exec(`ALTER TABLE character_inventory ADD COLUMN equipped INTEGER NOT NULL DEFAULT 0`);
+    this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(12);
   }
 
   getDatabase(): Database.Database {

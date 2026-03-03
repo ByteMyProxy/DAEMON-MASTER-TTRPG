@@ -1,0 +1,87 @@
+import Ajv from 'ajv';
+
+// SEC: UUID pattern for validating itemKey UUIDs in request bodies
+const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
+
+// SEC: itemKey pattern — category:name, e.g. "weapons:knife"
+// Allows chars actually present in catalog item names: ()/.&'β∑ plus standard alphanum/space/hyphen/underscore
+// Primary security control is catalog lookup (server rejects unknown keys); this is defense-in-depth.
+const ITEM_KEY_PATTERN = "^[a-z]+:[a-z0-9 ()/&'._\u03b2\u2211-]+$";
+
+export const CheckoutItemSchema = {
+  type: 'object' as const,
+  required: ['itemKey', 'quantity'] as const,
+  properties: {
+    itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN },
+    quantity: { type: 'integer' as const, minimum: 1, maximum: 10 },
+  },
+  additionalProperties: false,
+};
+
+export const CheckoutSchema = {
+  type: 'object' as const,
+  required: ['items', 'source'] as const,
+  properties: {
+    items: {
+      type: 'array' as const,
+      minItems: 1,
+      maxItems: 50,
+      items: CheckoutItemSchema,
+    },
+    source: { type: 'string' as const, enum: ['street', 'night_market'] as const },
+  },
+  additionalProperties: false,
+};
+
+export const WishlistSchema = {
+  type: 'object' as const,
+  required: ['itemKey'] as const,
+  properties: {
+    itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN },
+  },
+  additionalProperties: false,
+};
+
+export const BalancePatchSchema = {
+  type: 'object' as const,
+  required: ['amount', 'description'] as const,
+  properties: {
+    amount: { type: 'integer' as const, minimum: -100000, maximum: 100000 },
+    description: { type: 'string' as const, minLength: 1, maxLength: 200 },
+    // SEC: source enum provides audit trail for balance adjustments (distinguishes GM grants from corrections)
+    source: { type: 'string' as const, enum: ['gm_grant', 'mission_reward', 'correction', 'other'] as const },
+  },
+  additionalProperties: false,
+};
+
+export const SellSchema = {
+  type: 'object' as const,
+  required: ['inventoryId'] as const,
+  properties: {
+    inventoryId: { type: 'string' as const, pattern: UUID_PATTERN },
+  },
+  additionalProperties: false,
+};
+
+export const EquipSchema = {
+  type: 'object' as const,
+  required: ['equipped'] as const,
+  properties: {
+    equipped: { type: 'boolean' as const },
+  },
+  additionalProperties: false,
+};
+
+const ajv = new Ajv();
+export const validateCheckout = ajv.compile(CheckoutSchema);
+export const validateWishlist = ajv.compile(WishlistSchema);
+export const validateBalancePatch = ajv.compile(BalancePatchSchema);
+export const validateSell = ajv.compile(SellSchema);
+export const validateEquip = ajv.compile(EquipSchema);
+
+export function formatInventoryValidationErrors(errors: typeof validateCheckout.errors): string {
+  if (!errors || errors.length === 0) return 'Unknown validation error';
+  return errors
+    .map(e => `${e.instancePath || '/'} ${e.message}`)
+    .join('; ');
+}

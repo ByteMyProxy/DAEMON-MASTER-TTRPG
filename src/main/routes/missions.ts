@@ -17,7 +17,7 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       throw new ValidationError('Invalid campaign_id format');
     }
 
-    const body = req.body as { type?: MissionType; context?: string };
+    const body = req.body as { type?: MissionType; context?: string; characterId?: string };
 
     // Validate type
     if (!body.type || !['datasteal', 'extraction', 'sabotage'].includes(body.type)) {
@@ -34,10 +34,34 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       }
     }
 
+    // Validate characterId (optional) — used to seed wishlist context into AI GM
+    if (body.characterId !== undefined && !isValidUUID(body.characterId)) {
+      throw new ValidationError('characterId must be a valid UUID');
+    }
+
+    let effectiveContext = body.context ?? '';
+
+    // Wishlist seeding: append character's wishlist items to mission context
+    // This signals the AI GM to include relevant gear as mission rewards or objectives
+    if (body.characterId) {
+      try {
+        const wishlist = svc.inventoryService.getWishlist(body.characterId);
+        if (wishlist.length > 0) {
+          const itemNames = wishlist.map((w) => w.item_name).join(', ');
+          const wishlistSignal = `Character wishlist (desired items): ${itemNames}`;
+          effectiveContext = effectiveContext
+            ? `${effectiveContext}\n${wishlistSignal}`
+            : wishlistSignal;
+        }
+      } catch {
+        // Non-fatal: wishlist lookup failure should not block mission generation
+      }
+    }
+
     const mission = await svc.missionService.generateMission(
       req.params.campaignId,
       body.type,
-      body.context
+      effectiveContext || undefined
     );
 
     res.json(mission);

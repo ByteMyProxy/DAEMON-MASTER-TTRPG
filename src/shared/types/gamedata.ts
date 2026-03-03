@@ -144,12 +144,12 @@ export interface Gear {
 
 export interface NetrunnerProgram {
   name: string;
-  type: 'booster' | 'defender' | 'attacker' | 'black_ice';
-  class: string;             // Full class (e.g., "Anti-Personnel Black ICE", "Booster")
+  type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware';
+  class: string;             // Full class (e.g., "Anti-Personnel Black ICE", "Booster", "Cyberdeck")
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  slot_cost: number;         // 1 for regular programs, 2 for Black ICE
-  stats: {
+  slot_cost: number;         // 0 for cyberdecks, 1 for regular programs, 2 for Black ICE/some hardware
+  stats?: {                  // Optional — cyberdecks and hardware don't have ATK/DEF/REZ
     atk: number;             // Attack bonus
     def: number;             // Defense bonus
     rez: number;             // Hit points (REZ)
@@ -157,8 +157,10 @@ export interface NetrunnerProgram {
     spd?: number;            // Speed (Black ICE only)
   };
   effect: string;            // Effect description
+  slots?: number;            // Total option slots provided (cyberdecks only)
   icon?: string;             // Icon description
   notes?: string;            // Special notes (restrictions, once per Netrun, etc.)
+  source?: string;           // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
 export interface Fashion {

@@ -9,6 +9,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 interface CharacterState {
   characters: CharacterSummary[];
   activeCharacter: CyberpunkCharacter | null;
+  libraryCharacterId: string | null;
   reputation: ReputationState | null;
   corpoHeat: CorpoHeatState | null;
   loading: boolean;
@@ -24,6 +25,7 @@ interface CharacterState {
 export const useCharacterStore = create<CharacterState>((set) => ({
   characters: [],
   activeCharacter: null,
+  libraryCharacterId: null,
   reputation: null,
   corpoHeat: null,
   loading: false,
@@ -50,9 +52,11 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         character: CyberpunkCharacter | null;
         reputation: ReputationState;
         corpo_heat: CorpoHeatState;
+        library_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
       set({
         activeCharacter: data.character,
+        libraryCharacterId: data.library_character_id ?? null,
         reputation: data.reputation,
         corpoHeat: data.corpo_heat,
         loading: false,
@@ -77,10 +81,12 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         character: CyberpunkCharacter | null;
         reputation: ReputationState;
         corpo_heat: CorpoHeatState;
+        library_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
 
       set({
         activeCharacter: data.character,
+        libraryCharacterId: data.library_character_id ?? null,
         reputation: data.reputation,
         corpoHeat: data.corpo_heat,
         loading: false,
@@ -138,6 +144,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
 
   clear: () => set({
     activeCharacter: null,
+    libraryCharacterId: null,
     reputation: null,
     corpoHeat: null,
     error: null,
