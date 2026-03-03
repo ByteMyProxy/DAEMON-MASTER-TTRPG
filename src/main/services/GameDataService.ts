@@ -217,4 +217,24 @@ export class GameDataService {
       vehicles:  all.vehicles.length,
     };
   }
+
+  /**
+   * Look up an item by composite key (e.g. "weapons:knife").
+   * Searches the merged catalog (base + expansions) so expansion items are found.
+   * Returns the full item object and the catalog category key.
+   * Used by InventoryService to derive server-side prices (never trust client prices).
+   */
+  getItemByKey(itemKey: string): { item: Record<string, unknown>; catalogCategory: string } | undefined {
+    const colonIdx = itemKey.indexOf(':');
+    if (colonIdx === -1) return undefined;
+    const catalogCategory = itemKey.slice(0, colonIdx);
+    const name = itemKey.slice(colonIdx + 1);
+    // SEC: Validate against VALID_CATEGORIES allowlist to prevent prototype pollution (A08)
+    if (!VALID_CATEGORIES.has(catalogCategory as keyof GameDataCache)) return undefined;
+    const all = this.getAll();
+    const catalog = all[catalogCategory as keyof GameDataCache] as Array<Record<string, unknown>>;
+    const item = catalog.find(i => typeof i.name === 'string' && i.name.toLowerCase() === name.toLowerCase());
+    if (!item) return undefined;
+    return { item, catalogCategory };
+  }
 }

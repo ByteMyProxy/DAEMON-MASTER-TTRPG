@@ -3,11 +3,12 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validateCharacterData, formatValidationErrors } from '../../../shared/schemas/character-library.js';
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
+import type { InventoryService } from '../inventory/InventoryService.js';
 
 export class CharacterManager {
   private db: DatabaseService;
 
-  constructor(db: DatabaseService) {
+  constructor(db: DatabaseService, private readonly inventoryService: InventoryService) {
     this.db = db;
   }
 
@@ -37,6 +38,8 @@ export class CharacterManager {
     `);
 
     stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
+    // Seed normalized inventory and EB from creation data (Phase 5)
+    this.inventoryService.seedFromCreation(character.id, character.data);
     return character;
   }
 

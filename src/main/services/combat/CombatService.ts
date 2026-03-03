@@ -49,7 +49,7 @@ export class CombatService {
   }
 
   private getWorldStatePath(campaignId: string): string {
-    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated at route layer (isValidUUID middleware); UUIDs cannot contain path traversal sequences
   }
 
   private async validateCampaign(campaignId: string): Promise<void> {
@@ -465,6 +465,7 @@ export class CombatService {
     character: import('../../../shared/types/character.js').CyberpunkCharacter | null;
     reputation: import('../../../shared/types/session.js').ReputationState;
     corpo_heat: import('../../../shared/types/session.js').CorpoHeatState;
+    library_character_id: string | null;
   }> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -473,6 +474,7 @@ export class CombatService {
       character: state.character,
       reputation: state.reputation,
       corpo_heat: state.corpo_heat,
+      library_character_id: state.library_character_id ?? null,
     };
   }
 

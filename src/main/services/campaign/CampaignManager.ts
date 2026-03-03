@@ -127,7 +127,7 @@ export class CampaignManager {
 
   async delete(id: string): Promise<void> {
     // H-2: Validate path before any mutation to prevent traversal
-    const campaignDir = path.join(this.dataDir, 'campaigns', id);
+    const campaignDir = path.join(this.dataDir, 'campaigns', id); // nosemgrep: path-join-resolve-traversal -- id is a UUID validated upstream; validatePath() call on next line enforces path confinement
     validatePath(campaignDir, this.dataDir);
 
     const stmt = this.db.getDatabase().prepare(
@@ -176,10 +176,11 @@ export class CampaignManager {
    *
    * @param campaignId - UUID of the target campaign
    * @param character - Complete character object from library
+   * @param libraryCharacterId - UUID of the originating library character (enables Market tab)
    * @throws Error if path validation fails or file I/O errors
    */
-  async assignCharacter(campaignId: string, character: CyberpunkCharacter): Promise<void> {
-    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+  async assignCharacter(campaignId: string, character: CyberpunkCharacter, libraryCharacterId?: string): Promise<void> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
 
     // SECURITY FIX #3: Prevent path traversal attacks
     validatePath(wsPath, this.dataDir);
@@ -191,6 +192,7 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = character;
+          if (libraryCharacterId) state.library_character_id = libraryCharacterId;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -246,7 +248,7 @@ export class CampaignManager {
    * @throws Error if path validation fails or file I/O errors
    */
   async unassignCharacter(campaignId: string): Promise<void> {
-    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
 
     // SECURITY: Prevent path traversal attacks
     validatePath(wsPath, this.dataDir);
@@ -261,6 +263,7 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = null;
+          delete state.library_character_id;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -301,7 +304,7 @@ export class CampaignManager {
    * @throws Error if path validation fails or file I/O errors
    */
   async exportCharacter(campaignId: string): Promise<CyberpunkCharacter | null> {
-    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
 
     // SECURITY FIX #3: Prevent path traversal attacks
     validatePath(wsPath, this.dataDir);
