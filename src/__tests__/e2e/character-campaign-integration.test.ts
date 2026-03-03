@@ -17,6 +17,8 @@ import { app } from '../../main/server.js';
 import { DatabaseService } from '../../main/services/database/sqlite.js';
 import { CampaignManager } from '../../main/services/campaign/CampaignManager.js';
 import { CharacterManager } from '../../main/services/character/CharacterManager.js';
+import { GameDataService } from '../../main/services/GameDataService.js';
+import { InventoryService } from '../../main/services/inventory/InventoryService.js';
 import fs from 'fs';
 import path from 'path';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
@@ -33,6 +35,8 @@ const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
 let db: DatabaseService;
 let campaignManager: CampaignManager;
 let characterManager: CharacterManager;
+let gameDataService: GameDataService;
+let inventoryService: InventoryService;
 
 // Helper: Create valid test character data
 const createValidCharacter = (): CyberpunkCharacter => ({
@@ -91,8 +95,11 @@ beforeEach(() => {
   fs.mkdirSync(TEST_DIR, { recursive: true });
 
   db = new DatabaseService(TEST_DB);
+  gameDataService = new GameDataService();
+  gameDataService.init();
+  inventoryService = new InventoryService(db, gameDataService);
   campaignManager = new CampaignManager(db, TEST_DIR);
-  characterManager = new CharacterManager(db);
+  characterManager = new CharacterManager(db, inventoryService);
 });
 
 afterEach(() => {

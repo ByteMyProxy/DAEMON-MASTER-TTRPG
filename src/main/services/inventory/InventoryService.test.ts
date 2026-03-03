@@ -1,0 +1,292 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import { DatabaseService } from '../database/sqlite.js';
+import { GameDataService } from '../GameDataService.js';
+import { InventoryService } from './InventoryService.js';
+import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { v4 as uuidv4 } from 'uuid';
+
+const TEST_DIR = './test-data-inventory-svc';
+const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
+
+let db: DatabaseService;
+let gameDataService: GameDataService;
+let inventoryService: InventoryService;
+
+// A real item key from the base catalog (Light Melee Weapon, cost 50eb).
+// GameDataService.getItemByKey() does a case-insensitive name lookup,
+// so lowercase keys work correctly.
+const KNOWN_ITEM_KEY = 'weapons:light melee weapon';
+
+// Minimal character fixture
+const makeChar = (overrides: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
+  name: 'Test',
+  role: 'Solo',
+  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
+  hp: { current: 25, max: 25 },
+  skills: [], cyberware: [], gear: [], weapons: [],
+  ...overrides,
+});
+
+beforeEach(() => {
+  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
+  fs.mkdirSync(TEST_DIR, { recursive: true });
+
+  db = new DatabaseService(TEST_DB);
+  gameDataService = new GameDataService();
+  gameDataService.init();
+  inventoryService = new InventoryService(db, gameDataService);
+});
+
+afterEach(() => {
+  db.close();
+  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
+});
+
+// ── Helper: register a fake character row (bypasses CharacterManager) ─────────
+
+function insertCharacter(id: string): void {
+  const now = new Date().toISOString();
+  db.getDatabase().prepare(
+    `INSERT INTO characters (id, name, role, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(id, 'Test', 'Solo', JSON.stringify(makeChar()), now, now);
+}
+
+describe('InventoryService', () => {
+  describe('getBalance', () => {
+    it('returns 0 for character with no money row', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      expect(inventoryService.getBalance(id)).toBe(0);
+    });
+  });
+
+  describe('adjustBalance', () => {
+    it('creates a money row and returns new balance on first adjustment', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      const result = inventoryService.adjustBalance(id, 1000, 'Grant');
+      expect(result).toBe(1000);
+      expect(inventoryService.getBalance(id)).toBe(1000);
+    });
+
+    it('increments an existing balance', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 500, 'Init');
+      const result = inventoryService.adjustBalance(id, 200, 'Top-up');
+      expect(result).toBe(700);
+    });
+
+    it('decrements balance within limit', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 500, 'Init');
+      const result = inventoryService.adjustBalance(id, -200, 'Spend');
+      expect(result).toBe(300);
+    });
+
+    it('throws ValidationError when balance would go negative', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 100, 'Init');
+      expect(() => inventoryService.adjustBalance(id, -500, 'Overspend')).toThrow('Insufficient funds');
+    });
+
+    it('records a transaction', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 300, 'Test transaction');
+      const txns = inventoryService.getTransactions(id);
+      expect(txns).toHaveLength(1);
+      expect(txns[0].amount).toBe(300);
+      expect(txns[0].description).toBe('Test transaction');
+      expect(txns[0].balance_after).toBe(300);
+    });
+  });
+
+  describe('checkout', () => {
+    it('deducts server-derived price and inserts inventory row', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 2000, 'Seed');
+
+      const { items, newBalance } = inventoryService.checkout(
+        id, [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], 'street'
+      );
+
+      expect(items).toHaveLength(1);
+      expect(items[0].item_name).toBe('Light Melee Weapon');
+      expect(items[0].purchase_price).toBe(50);
+      expect(newBalance).toBe(1950);
+      expect(inventoryService.getBalance(id)).toBe(1950);
+    });
+
+    it('throws ValidationError when balance is insufficient', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 10, 'Seed');
+
+      expect(() =>
+        inventoryService.checkout(id, [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], 'street')
+      ).toThrow('Insufficient funds');
+
+      // Balance unchanged on failure
+      expect(inventoryService.getBalance(id)).toBe(10);
+    });
+
+    it('throws ValidationError for unknown item key', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 5000, 'Seed');
+
+      expect(() =>
+        inventoryService.checkout(id, [{ itemKey: 'weapons:nonexistent_item_xyz', quantity: 1 }], 'street')
+      ).toThrow('Item not found');
+    });
+
+    it('checkout is atomic — no partial writes on failure', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 200, 'Seed');
+
+      // First item (50eb) OK; fake second item causes lookup failure
+      expect(() =>
+        inventoryService.checkout(id, [
+          { itemKey: KNOWN_ITEM_KEY, quantity: 1 },
+          { itemKey: 'weapons:nonexistent_xyz', quantity: 1 },
+        ], 'street')
+      ).toThrow('Item not found');
+
+      // Balance and inventory both unchanged
+      expect(inventoryService.getBalance(id)).toBe(200);
+      expect(inventoryService.getInventory(id)).toHaveLength(0);
+    });
+  });
+
+  describe('sellItem', () => {
+    it('returns full purchase price per CP:R RAW', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 2000, 'Seed');
+      const { items } = inventoryService.checkout(
+        id, [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], 'street'
+      );
+
+      const { sellPrice, newBalance } = inventoryService.sellItem(id, items[0].id);
+
+      expect(sellPrice).toBe(50);          // full price, not half
+      expect(newBalance).toBe(2000 - 50 + 50); // net zero (bought then sold same item)
+    });
+
+    it('removes item from inventory after sale', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 2000, 'Seed');
+      const { items } = inventoryService.checkout(
+        id, [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], 'street'
+      );
+
+      inventoryService.sellItem(id, items[0].id);
+      expect(inventoryService.getInventory(id)).toHaveLength(0);
+    });
+
+    it('throws NotFoundError for item belonging to another character', () => {
+      const id1 = uuidv4();
+      const id2 = uuidv4();
+      insertCharacter(id1);
+      insertCharacter(id2);
+      inventoryService.adjustBalance(id1, 2000, 'Seed');
+      const { items } = inventoryService.checkout(
+        id1, [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], 'street'
+      );
+
+      // id2 trying to sell id1's item
+      expect(() => inventoryService.sellItem(id2, items[0].id)).toThrow();
+    });
+  });
+
+  describe('wishlist', () => {
+    it('adds and retrieves wishlist items', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      const item = inventoryService.addWishlistItem(id, KNOWN_ITEM_KEY);
+      expect(item.item_name).toBe('Light Melee Weapon');
+      expect(item.item_key).toBe(KNOWN_ITEM_KEY);
+      expect(inventoryService.getWishlist(id)).toHaveLength(1);
+    });
+
+    it('duplicate add is idempotent (INSERT OR IGNORE)', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.addWishlistItem(id, KNOWN_ITEM_KEY);
+      inventoryService.addWishlistItem(id, KNOWN_ITEM_KEY);
+      expect(inventoryService.getWishlist(id)).toHaveLength(1);
+    });
+
+    it('removes a wishlist item', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      const item = inventoryService.addWishlistItem(id, KNOWN_ITEM_KEY);
+      inventoryService.removeWishlistItem(id, item.id);
+      expect(inventoryService.getWishlist(id)).toHaveLength(0);
+    });
+
+    it('throws NotFoundError when removing non-existent wishlist item', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      expect(() => inventoryService.removeWishlistItem(id, uuidv4())).toThrow();
+    });
+
+    it('throws NotFoundError for unknown catalog item', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      expect(() => inventoryService.addWishlistItem(id, 'weapons:does_not_exist')).toThrow();
+    });
+  });
+
+  describe('seedFromCreation', () => {
+    it('sets balance to data.money when provided', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.seedFromCreation(id, makeChar({ money: 1200 }));
+      expect(inventoryService.getBalance(id)).toBe(1200);
+    });
+
+    it('defaults to EQUIPMENT_BUDGET (2550) when data.money is absent', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.seedFromCreation(id, makeChar());
+      expect(inventoryService.getBalance(id)).toBe(2550);
+    });
+
+    it('is idempotent — second call is a no-op', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.seedFromCreation(id, makeChar({ money: 1000 }));
+      inventoryService.seedFromCreation(id, makeChar({ money: 9999 }));
+      // Balance should still be from the first call
+      expect(inventoryService.getBalance(id)).toBe(1000);
+    });
+
+    it('seeds structured weapons into inventory', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      const char = makeChar({
+        weapons: [{ name: 'Light Melee Weapon', type: 'melee', damage: '1d6', equipped: true }],
+      });
+      inventoryService.seedFromCreation(id, char);
+      const inv = inventoryService.getInventory(id);
+      expect(inv.some(i => i.item_name === 'Light Melee Weapon')).toBe(true);
+    });
+
+    it('records a seed transaction', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.seedFromCreation(id, makeChar());
+      const txns = inventoryService.getTransactions(id);
+      expect(txns.some(t => t.type === 'seed')).toBe(true);
+    });
+  });
+});

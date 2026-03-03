@@ -87,7 +87,8 @@ const armorSchema = {
       type: 'object' as const,
       properties: {
         head_sp: spValueSchema,
-        body_sp: spValueSchema
+        body_sp: spValueSchema,
+        name: { type: 'string' as const, maxLength: 100 }
       },
       additionalProperties: false
     }

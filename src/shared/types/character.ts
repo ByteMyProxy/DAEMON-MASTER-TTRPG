@@ -37,6 +37,7 @@ export interface CharacterCyberware {
 export interface CharacterArmor {
   head_sp: { current: number; max: number };
   body_sp: { current: number; max: number };
+  name?: string;  // Display name of the selected armor type (e.g., "Bodyweight Suit")
 }
 
 export interface CharacterSkill {

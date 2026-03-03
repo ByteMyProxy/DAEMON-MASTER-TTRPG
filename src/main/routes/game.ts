@@ -272,6 +272,7 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       character: data.character,
       reputation: data.reputation,
       corpo_heat: data.corpo_heat,
+      library_character_id: data.library_character_id,
     });
   } catch (error) { next(error); }
 });
