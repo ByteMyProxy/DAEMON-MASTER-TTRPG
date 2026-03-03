@@ -1,1 +1,334 @@
-[]
+[
+  {
+    "name": "Eraser",
+    "type": "booster",
+    "class": "Booster",
+    "cost": 20,
+    "availability": "everyday",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "+2 to all Cloak Checks.",
+    "icon": "A pink glob exuding tiny soap bubbles."
+  },
+  {
+    "name": "See Ya",
+    "type": "booster",
+    "class": "Booster",
+    "cost": 20,
+    "availability": "everyday",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "+2 to all Pathfinder Checks.",
+    "icon": "Shimmering silver magnifying glass spinning slowly in place."
+  },
+  {
+    "name": "Speedy Gonzalvez",
+    "type": "booster",
+    "class": "Booster",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "+2 Speed.",
+    "icon": "A trail of dust appearing behind the Netrunner as they move."
+  },
+  {
+    "name": "Worm",
+    "type": "booster",
+    "class": "Booster",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "+2 to all Backdoor Checks.",
+    "icon": "A golden mechanical worm with neon green eyes."
+  },
+  {
+    "name": "Armor",
+    "type": "defender",
+    "class": "Defender",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "Lowers the amount of brain damage done to the Netrunner by 4. Only once per Netrun.",
+    "notes": "Once per Netrun.",
+    "icon": "Transparent golden armor worn by the Netrunner."
+  },
+  {
+    "name": "Flak",
+    "type": "defender",
+    "class": "Defender",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "Reduces the ATK of all Non-Black ICE Attackers targeting you to 0 for the turn. Only once per Netrun.",
+    "notes": "Once per Netrun.",
+    "icon": "A cloud of blinding, glowing, multi-colored lights swirling around the Netrunner."
+  },
+  {
+    "name": "Shield",
+    "type": "defender",
+    "class": "Defender",
+    "cost": 20,
+    "availability": "everyday",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 7 },
+    "effect": "Stops the first instance of Non-Black ICE brain damage done to the Netrunner, then Derezzes itself.",
+    "icon": "Flickering silver energy barrier surrounding the Netrunner."
+  },
+  {
+    "name": "Banhammer",
+    "type": "attacker",
+    "class": "Anti-Program Attacker",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": { "atk": 1, "def": 0, "rez": 0 },
+    "effect": "Does 3d6 damage to a Non-Black ICE Program, or 2d6 to a Black ICE.",
+    "icon": "Giant glowing white sledgehammer."
+  },
+  {
+    "name": "Sword",
+    "type": "attacker",
+    "class": "Anti-Program Attacker",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": { "atk": 1, "def": 0, "rez": 0 },
+    "effect": "Does 3d6 damage to a Black ICE, or 2d6 to a Non-Black ICE Program.",
+    "icon": "Glowing energy katana."
+  },
+  {
+    "name": "DeckKRASH",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 0 },
+    "effect": "Enemy Netrunner is forcibly and unsafely Jacked Out, taking 3d6 damage directly to their brain."
+  },
+  {
+    "name": "Hellbolt",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 2, "def": 0, "rez": 0 },
+    "effect": "Does 2d6 damage directly to the enemy Netrunner's brain. The enemy Netrunner's Cyberdeck catches fire.",
+    "icon": "Bolt of crimson fire."
+  },
+  {
+    "name": "Nervescrub",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 0 },
+    "effect": "The enemy Netrunner's INT, REF, and DEX are each lowered by 1d6 for the next hour (minimum 1). Psychosomatic — effects disappear when the Netrunner is aware they were hit.",
+    "icon": "Chrome ball that sparks with electricity."
+  },
+  {
+    "name": "Poison Flatline",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 0, "def": 0, "rez": 0 },
+    "effect": "Does 2d6 damage directly to the enemy Netrunner's brain."
+  },
+  {
+    "name": "Superglue",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 2, "def": 0, "rez": 0 },
+    "effect": "Enemy Netrunner cannot progress deeper into the Architecture or Jack Out safely for 1d6 Rounds. Only useable once per Netrun.",
+    "notes": "Once per Netrun.",
+    "icon": "Mass of sticky red goop."
+  },
+  {
+    "name": "Vrizzbolt",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": { "atk": 1, "def": 0, "rez": 0 },
+    "effect": "Does 1d6 damage directly to the enemy Netrunner's brain."
+  },
+  {
+    "name": "Zombify",
+    "type": "attacker",
+    "class": "Anti-Personnel Attacker",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "stats": { "atk": 1, "def": 0, "rez": 0 },
+    "effect": "Enemy Netrunner must immediately perform 1 NET Action as directed by you."
+  },
+  {
+    "name": "Hellhound",
+    "type": "black_ice",
+    "class": "Anti-Program Black ICE",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "stats": { "atk": 6, "def": 2, "rez": 20, "per": 4, "spd": 8 },
+    "effect": "Does 4d6 damage to a Program. If this would Derezz the Program, it is instead Destroyed."
+  },
+  {
+    "name": "Sabertooth",
+    "type": "black_ice",
+    "class": "Anti-Program Black ICE",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "stats": { "atk": 4, "def": 2, "rez": 10, "per": 4, "spd": 2 },
+    "effect": "Does 2d6 damage to a Program. If this would Derezz the Program, it is instead Destroyed."
+  },
+  {
+    "name": "Imp",
+    "type": "black_ice",
+    "class": "Anti-Program Black ICE",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "slot_cost": 2,
+    "stats": { "atk": 6, "def": 2, "rez": 25, "per": 6, "spd": 4 },
+    "effect": "Does 6d6 damage to a Program. If this would Derezz the Program, it is instead Destroyed."
+  },
+  {
+    "name": "Liche",
+    "type": "black_ice",
+    "class": "Anti-Personnel Black ICE",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "stats": { "atk": 6, "def": 2, "rez": 25, "per": 8, "spd": 2 },
+    "effect": "The enemy Netrunner's INT, REF, and DEX are each lowered by 1d6 for the next hour (minimum 1)."
+  },
+  {
+    "name": "Raven",
+    "type": "black_ice",
+    "class": "Anti-Personnel Black ICE",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 2,
+    "stats": { "atk": 4, "def": 2, "rez": 15, "per": 6, "spd": 4 },
+    "effect": "Does 1d6 damage directly to the enemy Netrunner's brain.",
+    "icon": "Raven adorned in plate armor wielding a glowing white lance."
+  },
+  {
+    "name": "Skunk",
+    "type": "black_ice",
+    "class": "Anti-Personnel Black ICE",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 2,
+    "stats": { "atk": 4, "def": 2, "rez": 10, "per": 2, "spd": 6 },
+    "effect": "Until this Black ICE is Derezzed, enemy Netrunner makes all Slide Checks at -2. Multiple Skunks stack.",
+    "icon": "Cartoon skunk walking on hind legs."
+  },
+  {
+    "name": "Wisp",
+    "type": "black_ice",
+    "class": "Anti-Personnel Black ICE",
+    "cost": 50,
+    "availability": "costly",
+    "slot_cost": 2,
+    "stats": { "atk": 4, "def": 2, "rez": 15, "per": 4, "spd": 4 },
+    "effect": "Does 1d6 damage directly to the enemy Netrunner's brain, and lowers the enemy Netrunner's total NET Actions next Turn by 1 (minimum 2).",
+    "icon": "Orb of light with a single minuscule eye crackling with energy."
+  },
+  {
+    "name": "Cyberdeck (Poor Quality)",
+    "type": "cyberdeck",
+    "class": "Cyberdeck",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 0,
+    "slots": 5,
+    "effect": "Poor quality Cyberdeck. Provides 5 option slots for loading programs and hardware."
+  },
+  {
+    "name": "Cyberdeck (Standard Quality)",
+    "type": "cyberdeck",
+    "class": "Cyberdeck",
+    "cost": 500,
+    "availability": "expensive",
+    "slot_cost": 0,
+    "slots": 7,
+    "effect": "Standard quality Cyberdeck. Provides 7 option slots for loading programs and hardware."
+  },
+  {
+    "name": "Cyberdeck (Excellent Quality)",
+    "type": "cyberdeck",
+    "class": "Cyberdeck",
+    "cost": 1000,
+    "availability": "very_expensive",
+    "slot_cost": 0,
+    "slots": 10,
+    "effect": "Excellent quality Cyberdeck. Provides 10 option slots for loading programs and hardware."
+  },
+  {
+    "name": "Backup Drive",
+    "type": "hardware",
+    "class": "Cyberdeck Hardware",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 2,
+    "effect": "Automatically saves any non-Black ICE Programs that would be Destroyed, preventing their destruction. Destroyed programs can be reinstalled as a Meat Action. Auto-erases if removed from your Cyberdeck. Cannot refresh once-per-Netrun Programs."
+  },
+  {
+    "name": "DNALock",
+    "type": "hardware",
+    "class": "Cyberdeck Hardware",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 2,
+    "effect": "Biometrically locks your Cyberdeck to you. Interfacing with it without your biometric key requires a DV17 Electronics/Security Tech check."
+  },
+  {
+    "name": "Hardened Circuitry",
+    "type": "hardware",
+    "class": "Cyberdeck Hardware",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "effect": "Your Cyberdeck is immune to EMP effects, including those caused by Non-Black ICE Program effects."
+  },
+  {
+    "name": "Insulated Wiring",
+    "type": "hardware",
+    "class": "Cyberdeck Hardware",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "effect": "Your Cyberdeck cannot catch fire, and cannot cause your clothing to catch fire from Program effects."
+  },
+  {
+    "name": "KRASH Barrier",
+    "type": "hardware",
+    "class": "Cyberdeck Hardware",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 2,
+    "effect": "Your Cyberdeck is immune to Program Effects that would force you to Jack Out, whether safely or unsafely."
+  },
+  {
+    "name": "Range Upgrade",
+    "type": "hardware",
+    "class": "Cyberdeck Hardware",
+    "cost": 100,
+    "availability": "premium",
+    "slot_cost": 1,
+    "effect": "You can connect to Access Points from up to 8m/yds away instead of the standard 2m/yds."
+  }
+]

@@ -1,0 +1,145 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { ValidationError } from '../../shared/errors.js';
+import type { ServiceRequest } from '../server.js';
+import { isValidUUID } from '../server.js';
+import {
+  validateCheckout,
+  validateWishlist,
+  validateBalancePatch,
+  validateSell,
+  validateEquip,
+  formatInventoryValidationErrors,
+} from '../../shared/schemas/inventory.js';
+
+const router = Router();
+
+// ── Balance ──────────────────────────────────────────────────────────────────
+
+// GET /api/inventory/:characterId/balance
+router.get('/:characterId/balance', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    const svc = (req as ServiceRequest).services;
+    const balance = svc.inventoryService.getBalance(req.params.characterId);
+    res.json({ balance });
+  } catch (error) { next(error); }
+});
+
+// PATCH /api/inventory/:characterId/balance
+router.patch('/:characterId/balance', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateBalancePatch(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateBalancePatch.errors));
+    }
+    const { amount, description, source } = req.body as { amount: number; description: string; source?: string };
+    const auditDescription = source ? `[${source}] ${description}` : description;
+    const svc = (req as ServiceRequest).services;
+    const newBalance = svc.inventoryService.adjustBalance(req.params.characterId, amount, auditDescription);
+    res.json({ balance: newBalance });
+  } catch (error) { next(error); }
+});
+
+// ── Inventory ─────────────────────────────────────────────────────────────────
+
+// GET /api/inventory/:characterId/items
+router.get('/:characterId/items', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    const svc = (req as ServiceRequest).services;
+    const items = svc.inventoryService.getInventory(req.params.characterId);
+    res.json({ items });
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/checkout
+router.post('/:characterId/checkout', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateCheckout(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCheckout.errors));
+    }
+    const { items, source } = req.body as { items: Array<{ itemKey: string; quantity: number }>; source: 'street' | 'night_market' };
+    const svc = (req as ServiceRequest).services;
+    const result = svc.inventoryService.checkout(req.params.characterId, items, source);
+    res.status(201).json(result);
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/sell
+router.post('/:characterId/sell', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateSell(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateSell.errors));
+    }
+    const { inventoryId } = req.body as { inventoryId: string };
+    const svc = (req as ServiceRequest).services;
+    const result = svc.inventoryService.sellItem(req.params.characterId, inventoryId);
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
+// PATCH /api/inventory/:characterId/items/:inventoryId — equip/unequip
+router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateEquip(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateEquip.errors));
+    }
+    const { equipped } = req.body as { equipped: boolean };
+    const svc = (req as ServiceRequest).services;
+    const item = svc.inventoryService.setEquipped(req.params.characterId, req.params.inventoryId, equipped);
+    res.json(item);
+  } catch (error) { next(error); }
+});
+
+// GET /api/inventory/:characterId/transactions
+router.get('/:characterId/transactions', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    const svc = (req as ServiceRequest).services;
+    const transactions = svc.inventoryService.getTransactions(req.params.characterId);
+    res.json({ transactions });
+  } catch (error) { next(error); }
+});
+
+// ── Wishlist ──────────────────────────────────────────────────────────────────
+
+// GET /api/inventory/:characterId/wishlist
+router.get('/:characterId/wishlist', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    const svc = (req as ServiceRequest).services;
+    const wishlist = svc.inventoryService.getWishlist(req.params.characterId);
+    res.json({ wishlist });
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/wishlist
+router.post('/:characterId/wishlist', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateWishlist(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateWishlist.errors));
+    }
+    const { itemKey } = req.body as { itemKey: string };
+    const svc = (req as ServiceRequest).services;
+    const item = svc.inventoryService.addWishlistItem(req.params.characterId, itemKey);
+    res.status(201).json(item);
+  } catch (error) { next(error); }
+});
+
+// DELETE /api/inventory/:characterId/wishlist/:id
+router.delete('/:characterId/wishlist/:id', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid wishlist item ID format');
+    const svc = (req as ServiceRequest).services;
+    svc.inventoryService.removeWishlistItem(req.params.characterId, req.params.id);
+    res.status(204).send();
+  } catch (error) { next(error); }
+});
+
+export default router;

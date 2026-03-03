@@ -19,7 +19,7 @@ import { Badge } from '@/components/ui/badge';
 
 export function CharacterPage() {
   const navigate = useNavigate();
-  const { activeCharacter, reputation, corpoHeat, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
+  const { activeCharacter, libraryCharacterId, reputation, corpoHeat, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
   const { campaigns, activeCampaign, fetchCampaigns, activateCampaign } = useCampaignStore();
 
@@ -158,6 +158,7 @@ export function CharacterPage() {
             character={activeCharacter}
             reputation={reputation}
             corpoHeat={corpoHeat}
+            characterId={libraryCharacterId ?? undefined}
           />
         </>
       )}
@@ -172,6 +173,7 @@ export function CharacterPage() {
           character={selectedLibraryChar!.data}
           reputation={null}
           corpoHeat={null}
+          characterId={selectedLibraryChar!.id}
         />
       )}
 

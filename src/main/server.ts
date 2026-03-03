@@ -23,6 +23,7 @@ import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
 import { GameDataExtractor } from './services/GameDataExtractor.js';
+import { InventoryService } from './services/inventory/InventoryService.js';
 import { runBootstrap } from './services/SourcebookBootstrap.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
@@ -36,6 +37,8 @@ import missionRoutes from './routes/missions.js';
 import characterRoutes from './routes/characters.js';
 import sourcebookRoutes from './routes/sourcebooks.js';
 import adminRoutes from './routes/admin.js';
+import inventoryRoutes from './routes/inventory.js';
+import catalogRoutes from './routes/catalog.js';
 
 dotenv.config();
 
@@ -60,6 +63,7 @@ export interface ServiceRequest extends Request {
     characterManager: CharacterManager;
     gameDataService: GameDataService;
     gameDataExtractor: GameDataExtractor;
+    inventoryService: InventoryService;
   };
 }
 
@@ -156,8 +160,11 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 
 // Initialize services
 const db = new DatabaseService();
+const gameDataService = new GameDataService();
+gameDataService.init();
+const inventoryService = new InventoryService(db, gameDataService);
 const campaignManager = new CampaignManager(db);
-const characterManager = new CharacterManager(db);
+const characterManager = new CharacterManager(db, inventoryService);
 const sessionManager = new SessionManager(db, campaignManager);
 const combatService = new CombatService(db, campaignManager);
 const reputationService = new ReputationService(db, campaignManager);
@@ -191,8 +198,6 @@ const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
-const gameDataService = new GameDataService();
-gameDataService.init();
 const DEFAULT_EXTRACTION_TIMEOUT_MS = 300_000; // 5 min
 const MIN_EXTRACTION_TIMEOUT_MS = 10_000;      // 10 sec floor
 const MAX_EXTRACTION_TIMEOUT_MS = 1_800_000;   // 30 min ceiling
@@ -255,7 +260,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService };
   next();
 });
 
@@ -291,6 +296,16 @@ app.delete('/api/sourcebooks/:id', writeRateLimit);
 app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
 app.patch('/api/sourcebooks/*', writeRateLimit);
 app.post('/api/admin/*', writeRateLimit);
+app.get('/api/catalog', readRateLimit);
+app.get('/api/inventory/:characterId/balance', readRateLimit);
+app.get('/api/inventory/:characterId/items', readRateLimit);
+app.get('/api/inventory/:characterId/transactions', readRateLimit);
+app.get('/api/inventory/:characterId/wishlist', readRateLimit);
+app.post('/api/inventory/:characterId/checkout', writeRateLimit);
+app.post('/api/inventory/:characterId/sell', writeRateLimit);
+app.post('/api/inventory/:characterId/wishlist', writeRateLimit);
+app.delete('/api/inventory/:characterId/wishlist/:id', writeRateLimit);
+app.patch('/api/inventory/:characterId/balance', writeRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -304,6 +319,8 @@ app.use('/api/missions', missionRoutes);
 app.use('/api/characters', characterRoutes);
 app.use('/api/sourcebooks', sourcebookRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/inventory', inventoryRoutes);
+app.use('/api/catalog', catalogRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -425,5 +442,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService };
 export default app;

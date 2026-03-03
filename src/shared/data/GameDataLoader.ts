@@ -108,7 +108,7 @@ function validateNetrunnerProgram(item: unknown): item is NetrunnerProgram {
   // Validate base fields
   if (
     !(typeof p.name === 'string' && p.name.length > 0 && p.name.length <= 200) ||
-    !(p.type === 'booster' || p.type === 'defender' || p.type === 'attacker' || p.type === 'black_ice') ||
+    !(p.type === 'booster' || p.type === 'defender' || p.type === 'attacker' || p.type === 'black_ice' || p.type === 'cyberdeck' || p.type === 'hardware') ||
     !(typeof p.class === 'string' && p.class.length > 0 && p.class.length <= 100) ||
     typeof p.cost !== 'number' ||
     !['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(p.availability as string) ||
@@ -118,22 +118,26 @@ function validateNetrunnerProgram(item: unknown): item is NetrunnerProgram {
     return false;
   }
 
-  // Validate stats object
-  if (typeof p.stats !== 'object' || p.stats === null) return false;
-  const stats = p.stats as Record<string, unknown>;
-  if (
-    typeof stats.atk !== 'number' ||
-    typeof stats.def !== 'number' ||
-    typeof stats.rez !== 'number' ||
-    (stats.per !== undefined && typeof stats.per !== 'number') ||
-    (stats.spd !== undefined && typeof stats.spd !== 'number')
-  ) {
-    return false;
+  // Validate stats object (optional — cyberdecks and hardware omit it)
+  if (p.stats !== undefined) {
+    if (typeof p.stats !== 'object' || p.stats === null) return false;
+    const stats = p.stats as Record<string, unknown>;
+    if (
+      typeof stats.atk !== 'number' ||
+      typeof stats.def !== 'number' ||
+      typeof stats.rez !== 'number' ||
+      (stats.per !== undefined && typeof stats.per !== 'number') ||
+      (stats.spd !== undefined && typeof stats.spd !== 'number')
+    ) {
+      return false;
+    }
   }
 
   // Validate optional fields
+  if (p.slots !== undefined && typeof p.slots !== 'number') return false;
   if (p.icon !== undefined && typeof p.icon !== 'string') return false;
   if (p.notes !== undefined && (typeof p.notes !== 'string' || p.notes.length > 1000)) return false;
+  if (p.source !== undefined && typeof p.source !== 'string') return false;
 
   return true;
 }
@@ -224,7 +228,7 @@ export function getFashion(): Fashion[] {
   return fashion;
 }
 
-export function getProgramsByType(type: 'booster' | 'defender' | 'attacker' | 'black_ice'): NetrunnerProgram[] {
+export function getProgramsByType(type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware'): NetrunnerProgram[] {
   return netrunnerPrograms.filter(p => p.type === type);
 }
 

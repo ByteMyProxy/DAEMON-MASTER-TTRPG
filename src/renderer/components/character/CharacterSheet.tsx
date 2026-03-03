@@ -5,6 +5,7 @@ import { SkillsTab } from './tabs/SkillsTab';
 import { GearTab } from './tabs/GearTab';
 import { CyberwareTab } from './tabs/CyberwareTab';
 import { StatusTab } from './tabs/StatusTab';
+import { MarketPage } from '@/components/market/MarketPage';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ReputationState, CorpoHeatState } from '@shared/types/session';
 
@@ -12,9 +13,10 @@ interface CharacterSheetProps {
   character: CyberpunkCharacter;
   reputation: ReputationState | null;
   corpoHeat: CorpoHeatState | null;
+  characterId?: string;
 }
 
-export function CharacterSheet({ character, reputation, corpoHeat }: CharacterSheetProps) {
+export function CharacterSheet({ character, reputation, corpoHeat, characterId }: CharacterSheetProps) {
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -32,6 +34,7 @@ export function CharacterSheet({ character, reputation, corpoHeat }: CharacterSh
           <TabsTrigger value="gear">Gear</TabsTrigger>
           <TabsTrigger value="cyberware">Cyberware</TabsTrigger>
           <TabsTrigger value="status">Status</TabsTrigger>
+          {characterId && <TabsTrigger value="market">Market</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview">
@@ -41,7 +44,7 @@ export function CharacterSheet({ character, reputation, corpoHeat }: CharacterSh
           <SkillsTab character={character} />
         </TabsContent>
         <TabsContent value="gear">
-          <GearTab character={character} />
+          <GearTab character={character} characterId={characterId} />
         </TabsContent>
         <TabsContent value="cyberware">
           <CyberwareTab character={character} />
@@ -49,6 +52,11 @@ export function CharacterSheet({ character, reputation, corpoHeat }: CharacterSh
         <TabsContent value="status">
           <StatusTab character={character} />
         </TabsContent>
+        {characterId && (
+          <TabsContent value="market">
+            <MarketPage characterId={characterId} />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

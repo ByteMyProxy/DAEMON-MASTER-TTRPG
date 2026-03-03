@@ -240,13 +240,15 @@ export function wizardReducer(
       }
 
       const hasArmor = newSelections.head || newSelections.body;
+      // Prefer body slot name (most characters select body armor); fall back to head
+      const armorName = newSelections.body || newSelections.head;
 
       return {
         ...state,
         armorSelections: newSelections,
         character: {
           ...state.character,
-          armor: hasArmor ? { head_sp: headSp, body_sp: bodySp } : undefined,
+          armor: hasArmor ? { head_sp: headSp, body_sp: bodySp, name: armorName } : undefined,
         },
       };
     }
