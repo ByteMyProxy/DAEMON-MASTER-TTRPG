@@ -23,6 +23,17 @@ export interface WishlistItem {
   added_at: string;
 }
 
+export interface Transaction {
+  id: string;
+  character_id: string;
+  type: 'purchase' | 'sell' | 'adjustment' | 'seed';
+  amount: number;
+  balance_after: number;
+  description: string;
+  item_ids: string | null;
+  created_at: string;
+}
+
 interface CheckoutLineItem {
   itemKey: string;
   quantity: number;
@@ -41,12 +52,16 @@ interface InventoryState {
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   refreshBalance: (characterId: string) => Promise<void>;
+  transactions: Transaction[];
+  fetchTransactions: (characterId: string) => Promise<void>;
+  adjustBalance: (characterId: string, amount: number, description: string, source?: string) => Promise<void>;
 }
 
 export const useInventoryStore = create<InventoryState>((set) => ({
   balance: null,
   items: [],
   wishlist: [],
+  transactions: [],
   loading: false,
   error: null,
 
@@ -78,6 +93,30 @@ export const useInventoryStore = create<InventoryState>((set) => ({
       set({ balance: res.balance });
     } catch (err) {
       console.error('[inventoryStore] refreshBalance:', err);
+    }
+  },
+
+  fetchTransactions: async (characterId: string) => {
+    try {
+      const res = await apiClient.get<{ transactions: Transaction[] }>(
+        `/api/inventory/${encodeURIComponent(characterId)}/transactions`
+      );
+      set({ transactions: res.transactions });
+    } catch (err) {
+      console.error('[inventoryStore] fetchTransactions:', err);
+    }
+  },
+
+  adjustBalance: async (characterId: string, amount: number, description: string, source?: string) => {
+    try {
+      const res = await apiClient.patch<{ balance: number }>(
+        `/api/inventory/${encodeURIComponent(characterId)}/balance`,
+        { amount, description, ...(source ? { source } : {}) }
+      );
+      set({ balance: res.balance });
+    } catch (err) {
+      console.error('[inventoryStore] adjustBalance:', err);
+      throw err;
     }
   },
 
