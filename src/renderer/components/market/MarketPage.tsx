@@ -5,6 +5,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useInventoryStore } from '@/state/inventoryStore';
+import type { Transaction } from '@/state/inventoryStore';
 import { CatalogBrowser } from './CatalogBrowser';
 import { CartPanel } from './CartPanel';
 
@@ -13,7 +14,7 @@ interface MarketPageProps {
 }
 
 export function MarketPage({ characterId }: MarketPageProps) {
-  const { balance, wishlist, items, fetchInventory, removeFromWishlist, sellItem, setEquipped } = useInventoryStore();
+  const { balance, wishlist, items, transactions, fetchInventory, fetchTransactions, removeFromWishlist, sellItem, setEquipped } = useInventoryStore();
 
   useEffect(() => {
     fetchInventory(characterId);
@@ -58,6 +59,7 @@ export function MarketPage({ characterId }: MarketPageProps) {
               <TabsTrigger value="wishlist">
                 Wishlist {wishlist.length > 0 && `(${wishlist.length})`}
               </TabsTrigger>
+              <TabsTrigger value="ledger">Ledger</TabsTrigger>
             </TabsList>
 
             <TabsContent value="shop" className="mt-3">
@@ -70,6 +72,10 @@ export function MarketPage({ characterId }: MarketPageProps) {
 
             <TabsContent value="wishlist" className="mt-3">
               <WishlistPanel wishlist={wishlist} onRemove={handleRemoveWishlist} />
+            </TabsContent>
+
+            <TabsContent value="ledger" className="mt-3">
+              <LedgerPanel characterId={characterId} transactions={transactions} fetchTransactions={fetchTransactions} />
             </TabsContent>
           </Tabs>
         </div>
@@ -202,6 +208,59 @@ function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
               >
                 <Trash2 className="w-3 h-3" />
               </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+// ── Ledger sub-panel ───────────────────────────────────────────────────────
+
+const TYPE_LABELS: Record<string, string> = {
+  purchase: 'Purchase',
+  sell: 'Sale',
+  adjustment: 'Adjustment',
+  seed: 'Starting Funds',
+};
+
+interface LedgerPanelProps {
+  characterId: string;
+  transactions: Transaction[];
+  fetchTransactions: (characterId: string) => Promise<void>;
+}
+
+function LedgerPanel({ characterId, transactions, fetchTransactions }: LedgerPanelProps) {
+  useEffect(() => {
+    fetchTransactions(characterId);
+  }, [characterId, fetchTransactions]);
+
+  if (transactions.length === 0) {
+    return <p className="text-sm text-text-muted py-4">No transactions yet</p>;
+  }
+
+  return (
+    <div className="space-y-2">
+      {transactions.map((tx) => (
+        <Card key={tx.id} className="border-border bg-surface">
+          <CardContent className="p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex-1 min-w-0 space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <Badge variant="default" className="text-xs shrink-0">
+                    {TYPE_LABELS[tx.type] ?? tx.type}
+                  </Badge>
+                  {/* SEC: description is rendered as text node (JSX auto-escaping). Do NOT use dangerouslySetInnerHTML. */}
+                  <p className="text-sm text-text truncate">{tx.description}</p>
+                </div>
+                <p className="text-xs text-text-muted">
+                  {new Date(tx.created_at).toLocaleString()} · Balance after: {tx.balance_after.toLocaleString()}eb
+                </p>
+              </div>
+              <span className={`text-sm font-mono font-semibold shrink-0 ${tx.amount >= 0 ? 'text-neon-green' : 'text-danger'}`}>
+                {tx.amount >= 0 ? '+' : ''}{tx.amount.toLocaleString()}eb
+              </span>
             </div>
           </CardContent>
         </Card>

@@ -1,13 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
+import { AdjustEBDialog } from '@/components/market/AdjustEBDialog';
 import { apiClient } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
 
@@ -26,9 +28,14 @@ function getArmorSP(armor: CyberpunkCharacter['armor']) {
   };
 }
 
-function CharacterSnapshot({ character }: { character: CyberpunkCharacter }) {
+function CharacterSnapshot({ character, characterId }: { character: CyberpunkCharacter; characterId?: string }) {
+  const { balance, refreshBalance } = useInventoryStore();
   const armor = getArmorSP(character.armor);
   const activeInjuries = character.critical_injuries?.filter(ci => !ci.treated) ?? [];
+
+  useEffect(() => {
+    if (characterId) refreshBalance(characterId);
+  }, [characterId, refreshBalance]);
 
   const stats: { label: string; value: string }[] = [];
   if (character.hp) {
@@ -49,7 +56,9 @@ function CharacterSnapshot({ character }: { character: CyberpunkCharacter }) {
   if (character.humanity !== undefined) {
     stats.push({ label: 'Humanity', value: String(character.humanity) });
   }
-  if (character.money !== undefined) {
+  if (characterId && balance !== null) {
+    stats.push({ label: 'Eddies', value: `€${balance.toLocaleString()}` });
+  } else if (character.money !== undefined) {
     stats.push({ label: 'Eddies', value: `€${character.money.toLocaleString()}` });
   }
 
@@ -93,9 +102,12 @@ function CharacterSnapshot({ character }: { character: CyberpunkCharacter }) {
 }
 
 export function DashboardPage() {
+  const navigate = useNavigate();
   const { campaigns, activeCampaign, loading, error, fetchCampaigns, fetchActiveCampaign, activateCampaign } = useCampaignStore();
   const { currentSession } = useSessionStore();
   const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
+  const [libraryCharacterId, setLibraryCharacterId] = useState<string | null>(null);
+  const [adjustOpen, setAdjustOpen] = useState(false);
 
   useEffect(() => {
     fetchCampaigns();
@@ -104,11 +116,20 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (activeCampaign?.id) {
-      apiClient.get<{ character: CyberpunkCharacter | null }>(`/api/game/character/${encodeURIComponent(activeCampaign.id)}`)
-        .then(data => setSnapshotCharacter(data.character))
-        .catch(() => setSnapshotCharacter(null));
+      apiClient.get<{ character: CyberpunkCharacter | null; library_character_id: string | null }>(
+        `/api/game/character/${encodeURIComponent(activeCampaign.id)}`
+      )
+        .then(data => {
+          setSnapshotCharacter(data.character);
+          setLibraryCharacterId(data.library_character_id);
+        })
+        .catch(() => {
+          setSnapshotCharacter(null);
+          setLibraryCharacterId(null);
+        });
     } else {
       setSnapshotCharacter(null);
+      setLibraryCharacterId(null);
     }
   }, [activeCampaign?.id]);
 
@@ -132,7 +153,28 @@ export function DashboardPage() {
       {activeCampaign && (
         <div className="space-y-4">
           <ActiveCampaignHero />
-          {snapshotCharacter && <CharacterSnapshot character={snapshotCharacter} />}
+          {snapshotCharacter && (
+            <CharacterSnapshot character={snapshotCharacter} characterId={libraryCharacterId ?? undefined} />
+          )}
+          {libraryCharacterId && (
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" onClick={() => setAdjustOpen(true)}>
+                Adjust EB
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigate('/character', { state: { defaultTab: 'market', campaignId: activeCampaign.id } })}
+              >
+                Night Market
+              </Button>
+              <AdjustEBDialog
+                characterId={libraryCharacterId}
+                open={adjustOpen}
+                onOpenChange={setAdjustOpen}
+              />
+            </div>
+          )}
           {currentSession && <SnapshotManager />}
         </div>
       )}

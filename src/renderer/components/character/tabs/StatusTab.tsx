@@ -1,15 +1,26 @@
+import { useState, useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { useInventoryStore } from '@/state/inventoryStore';
+import { AdjustEBDialog } from '@/components/market/AdjustEBDialog';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 interface StatusTabProps {
   character: CyberpunkCharacter;
+  characterId?: string;
 }
 
-export function StatusTab({ character }: StatusTabProps) {
+export function StatusTab({ character, characterId }: StatusTabProps) {
+  const { balance, refreshBalance } = useInventoryStore();
+  const [adjustOpen, setAdjustOpen] = useState(false);
   const injuries = character.critical_injuries;
   const wounds = character.wounds;
   const conditions = character.conditions;
+
+  useEffect(() => {
+    if (characterId) refreshBalance(characterId);
+  }, [characterId, refreshBalance]);
 
   return (
     <div className="space-y-6 pt-4">
@@ -88,14 +99,26 @@ export function StatusTab({ character }: StatusTabProps) {
           </CardContent>
         </Card>
 
-        {character.money !== undefined && (
+        {(characterId || character.money !== undefined) && (
           <Card>
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Eurodollars</CardTitle>
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-sm">Eurodollars</CardTitle>
+                {characterId && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 text-xs text-text-muted"
+                    onClick={() => setAdjustOpen(true)}
+                  >
+                    Adjust
+                  </Button>
+                )}
+              </div>
             </CardHeader>
             <CardContent>
               <span className="text-2xl font-bold text-neon-green">
-                {character.money.toLocaleString()} eb
+                {(characterId ? (balance ?? character.money ?? 0) : character.money ?? 0).toLocaleString()} eb
               </span>
             </CardContent>
           </Card>
@@ -112,6 +135,10 @@ export function StatusTab({ character }: StatusTabProps) {
           </Card>
         )}
       </div>
+
+      {characterId && (
+        <AdjustEBDialog characterId={characterId} open={adjustOpen} onOpenChange={setAdjustOpen} />
+      )}
     </div>
   );
 }
