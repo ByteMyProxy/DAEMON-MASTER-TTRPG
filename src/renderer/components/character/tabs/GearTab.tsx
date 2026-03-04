@@ -35,7 +35,7 @@ export function GearTab({ character, characterId }: GearTabProps) {
   const weapons = character.weapons;
   const armor = normalizeArmor(character.armor);
   const gear = character.gear;
-  const { balance, items: inventoryItems, fetchInventory, sellItem } = useInventoryStore();
+  const { items: inventoryItems, fetchInventory, sellItem } = useInventoryStore();
 
   useEffect(() => {
     if (characterId) {
@@ -50,16 +50,6 @@ export function GearTab({ character, characterId }: GearTabProps) {
 
   return (
     <div className="space-y-6 pt-4">
-      {/* EB Balance badge (only when inventory is available) */}
-      {characterId && balance !== null && (
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-text-muted">Eurobucks</span>
-          <Badge variant="default" className="font-mono text-neon-cyan bg-neon-cyan/10 border-neon-cyan/30">
-            {balance}eb
-          </Badge>
-        </div>
-      )}
-
       {/* Normalized Inventory (from DB) */}
       {characterId && inventoryItems.length > 0 && (
         <Card>

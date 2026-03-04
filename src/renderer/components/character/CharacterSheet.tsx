@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { OverviewTab } from './tabs/OverviewTab';
@@ -14,9 +15,23 @@ interface CharacterSheetProps {
   reputation: ReputationState | null;
   corpoHeat: CorpoHeatState | null;
   characterId?: string;
+  defaultTab?: string;
 }
 
-export function CharacterSheet({ character, reputation, corpoHeat, characterId }: CharacterSheetProps) {
+const VALID_TABS = ['overview', 'skills', 'gear', 'cyberware', 'status', 'market'] as const;
+type ValidTab = typeof VALID_TABS[number];
+
+function sanitizeTab(tab: string | undefined): ValidTab {
+  return VALID_TABS.includes(tab as ValidTab) ? (tab as ValidTab) : 'overview';
+}
+
+export function CharacterSheet({ character, reputation, corpoHeat, characterId, defaultTab }: CharacterSheetProps) {
+  const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
+
+  useEffect(() => {
+    if (defaultTab) setActiveTab(sanitizeTab(defaultTab));
+  }, [defaultTab]);
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -27,7 +42,7 @@ export function CharacterSheet({ character, reputation, corpoHeat, characterId }
         )}
       </div>
 
-      <Tabs defaultValue="overview">
+      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(sanitizeTab(v))}>
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="skills">Skills</TabsTrigger>
@@ -50,7 +65,7 @@ export function CharacterSheet({ character, reputation, corpoHeat, characterId }
           <CyberwareTab character={character} />
         </TabsContent>
         <TabsContent value="status">
-          <StatusTab character={character} />
+          <StatusTab character={character} characterId={characterId} />
         </TabsContent>
         {characterId && (
           <TabsContent value="market">
