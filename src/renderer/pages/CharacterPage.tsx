@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Plus, Trash2, Pencil } from 'lucide-react';
 import type { LibraryCharacter } from '@shared/types/character';
 import type { CampaignMetadata } from '@shared/types/campaign';
@@ -19,6 +19,15 @@ import { Badge } from '@/components/ui/badge';
 
 export function CharacterPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const rawState = location.state;
+  const navState = (
+    rawState &&
+    typeof rawState === 'object' &&
+    (rawState.defaultTab === undefined || typeof rawState.defaultTab === 'string') &&
+    (rawState.campaignId === undefined || typeof rawState.campaignId === 'string')
+  ) ? rawState as { defaultTab?: string; campaignId?: string } : null;
+
   const { activeCharacter, libraryCharacterId, reputation, corpoHeat, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
   const { campaigns, activeCampaign, fetchCampaigns, activateCampaign } = useCampaignStore();
@@ -46,6 +55,14 @@ export function CharacterPage() {
       clear();
     }
   }, [selectedCampaignId, fetchCharacter, clear]);
+
+  const appliedNavState = useRef(false);
+  useEffect(() => {
+    if (!appliedNavState.current && navState?.campaignId) {
+      setSelectedCampaignId(navState.campaignId);
+      appliedNavState.current = true;
+    }
+  }, [navState?.campaignId]);
 
   const displayError = error || libraryError;
   const isLoading = loading || libraryLoading;
@@ -159,6 +176,7 @@ export function CharacterPage() {
             reputation={reputation}
             corpoHeat={corpoHeat}
             characterId={libraryCharacterId ?? undefined}
+            defaultTab={navState?.defaultTab}
           />
         </>
       )}
