@@ -86,7 +86,7 @@ describe('LLMClient - CLI Provider', () => {
         '--verbose',
         '--print',
         '--model', 'sonnet',
-        '--max-turns', '1',
+        '--max-turns', '3',
         '--system-prompt', 'system prompt',
       ]),
       expect.objectContaining({
