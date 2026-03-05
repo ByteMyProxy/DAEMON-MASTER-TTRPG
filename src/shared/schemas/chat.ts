@@ -1,0 +1,60 @@
+import Ajv from 'ajv';
+
+const ajv = new Ajv({ allowUnionTypes: true });
+
+export const mechanicsBlockSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    roll: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        skill:  { type: 'string' },
+        base:   { type: 'number' },
+        dv:     { type: 'number' },
+        result: { type: 'string', enum: ['HIT', 'MISS', 'CRITICAL'] },
+      },
+      required: ['skill', 'base', 'dv', 'result'],
+    },
+    damage: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        amount:          { type: 'number' },
+        location:        { type: 'string' },
+        armor_remaining: { type: 'number' },
+      },
+      required: ['amount', 'location', 'armor_remaining'],
+    },
+    state_mutations: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          field: { type: 'string' },
+          // Advisory 1 (milestone): value constrained to primitives only.
+          // Eliminates need for recursive prototype-pollution checks.
+          value: { oneOf: [
+            { type: 'string' },
+            { type: 'number' },
+            { type: 'boolean' },
+            { type: 'null' },
+          ] },
+          delta: { type: 'number' },
+        },
+        required: ['field'],
+      },
+    },
+  },
+};
+
+export const validateMechanicsBlock = ajv.compile(mechanicsBlockSchema);
+
+/** Returns true if the object contains prototype-poisoning keys (shallow check). */
+export function hasDangerousKeys(obj: unknown): boolean {
+  if (typeof obj !== 'object' || obj === null) return false;
+  const keys = Object.keys(obj);
+  return keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype');
+}

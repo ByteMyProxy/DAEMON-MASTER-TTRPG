@@ -1,6 +1,4 @@
 import { spawn, execSync } from 'child_process';
-import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
 import type {
   LLMProvider,
   LLMResponse,
@@ -13,11 +11,8 @@ import type {
 const DEFAULT_CLI_TIMEOUT = 60000;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MAX_PROMPT_BYTES = 50 * 1024; // 50KB
-const MAX_TOKENS = 4096;
 const RATE_LIMIT_WINDOW_MS = 60000;
 const RATE_LIMIT_MAX_REQUESTS = 5;
-
-const API_KEY_PATTERN = /\b(sk-ant-[a-zA-Z0-9_-]+|sk-[a-zA-Z0-9_-]+|or-[a-zA-Z0-9_-]+)\b/g;
 
 /**
  * Sanitize prompt content: strip null bytes, enforce size limit.
@@ -52,25 +47,12 @@ export class LLMClient {
   }
 
   private detectProvider(): LLMProvider {
-    // 1. Try CLI
     try {
       execSync('which claude', { stdio: 'pipe' });
       return 'cli';
     } catch {
-      // CLI not available
+      throw new Error('No LLM provider available: Claude CLI not found');
     }
-
-    // 2. Try Anthropic SDK
-    if (process.env.CLAUDE_API_KEY) {
-      return 'anthropic';
-    }
-
-    // 3. Try OpenRouter
-    if (process.env.OPENROUTER_API_KEY) {
-      return 'openrouter';
-    }
-
-    throw new Error('No LLM provider available');
   }
 
   getProvider(): LLMProvider {
@@ -79,7 +61,6 @@ export class LLMClient {
 
   private checkRateLimit(): void {
     const now = Date.now();
-    // Remove timestamps outside the window
     this.requestTimestamps = this.requestTimestamps.filter(
       (ts) => now - ts < RATE_LIMIT_WINDOW_MS
     );
@@ -94,7 +75,6 @@ export class LLMClient {
   async complete(systemPrompt: string, userPrompt: string): Promise<LLMResponse> {
     this.checkRateLimit();
 
-    // Sanitize prompts for ALL providers (null byte stripping + size cap)
     const sanitizedSystem = sanitizePrompt(systemPrompt, this.maxPromptBytes);
     const sanitizedUser = sanitizePrompt(userPrompt, this.maxPromptBytes);
 
@@ -102,28 +82,18 @@ export class LLMClient {
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       try {
-        switch (this.provider) {
-          case 'cli':
-            return await this.completeCLI(sanitizedSystem, sanitizedUser);
-          case 'anthropic':
-            return await this.completeAnthropic(sanitizedSystem, sanitizedUser);
-          case 'openrouter':
-            return await this.completeOpenRouter(sanitizedSystem, sanitizedUser);
-        }
+        return await this.completeCLI(sanitizedSystem, sanitizedUser);
       } catch (error: unknown) {
         lastError = error instanceof Error ? error : new Error(String(error));
 
-        // Do not retry permanent errors (4xx except 429)
         if (this.isPermanentError(lastError)) {
           throw lastError;
         }
 
-        // Do not retry on last attempt
         if (attempt === this.maxRetries) {
           break;
         }
 
-        // Exponential backoff
         const delay = Math.pow(2, attempt) * 1000;
         await this.sleep(delay);
       }
@@ -134,13 +104,11 @@ export class LLMClient {
 
   private isPermanentError(error: Error): boolean {
     const message = error.message.toLowerCase();
-    // 4xx errors except 429 (rate limit) are permanent
     if (message.includes('400') || message.includes('401') ||
         message.includes('403') || message.includes('404') ||
         message.includes('422')) {
       return true;
     }
-    // Prompt size exceeded is permanent
     if (message.includes('prompt exceeds maximum size')) {
       return true;
     }
@@ -166,7 +134,15 @@ export class LLMClient {
         '--print',
         '--model', 'sonnet',
         '--max-turns', '1',
-        '--system-prompt', systemPrompt,
+        // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
+        // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
+        // subprocess) because it cannot render the tool-permission prompt. Risk is
+        // accepted: process runs as non-root appuser in an isolated container and is
+        // used solely for text generation. (A05 — documented accepted risk)
+        '--dangerously-skip-permissions',
+        // SEC: Replace literal newlines in --system-prompt arg — certain CLI versions
+        // treat embedded \n as multi-turn separators. Spaces preserve semantic meaning.
+        '--system-prompt', systemPrompt.replace(/\n/g, ' '),
       ];
 
       const proc = spawn('claude', args, {
@@ -178,7 +154,6 @@ export class LLMClient {
         timeout: this.cliTimeout,
       });
 
-      // Write the user prompt via stdin and close to signal EOF.
       proc.stdin.write(userPrompt, 'utf8');
       proc.stdin.end();
 
@@ -191,9 +166,7 @@ export class LLMClient {
       proc.stdout.on('data', (data: Buffer) => {
         stdout += data.toString();
 
-        // Parse newline-delimited JSON events
         const lines = stdout.split('\n');
-        // Keep the last (possibly incomplete) line in the buffer
         stdout = lines.pop() ?? '';
 
         for (const line of lines) {
@@ -218,7 +191,6 @@ export class LLMClient {
                 reject(new Error(`CLI error: ${resultEvent.error ?? resultEvent.result}`));
                 return;
               }
-              // Use result text if we got it, otherwise use accumulated text
               if (resultEvent.result && !resultText) {
                 resultText = resultEvent.result;
               }
@@ -257,75 +229,91 @@ export class LLMClient {
     });
   }
 
-  private async completeAnthropic(systemPrompt: string, userPrompt: string): Promise<LLMResponse> {
-    try {
-      const client = new Anthropic({ apiKey: process.env.CLAUDE_API_KEY });
-      const response = await client.messages.create({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: MAX_TOKENS,
-        system: systemPrompt,
-        messages: [{ role: 'user', content: userPrompt }],
-      });
+  completeStream(
+    systemPrompt: string,
+    userPrompt: string,
+    onChunk: (text: string) => void,
+  ): { promise: Promise<{ inputTokens: number; outputTokens: number }>; abort: () => void } {
+    this.checkRateLimit();
+    const sanitizedSystem = sanitizePrompt(systemPrompt, this.maxPromptBytes);
+    const sanitizedUser   = sanitizePrompt(userPrompt,   this.maxPromptBytes);
 
-      const text = response.content
-        .filter((block): block is Anthropic.TextBlock => block.type === 'text')
-        .map((block) => block.text)
-        .join('');
-
+    if (!sanitizedSystem.trim()) {
       return {
-        text,
-        provider: 'anthropic',
-        usage: {
-          inputTokens: response.usage.input_tokens,
-          outputTokens: response.usage.output_tokens,
-        },
+        promise: Promise.reject(new Error('System prompt must not be empty')),
+        abort: () => {},
       };
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      const sanitized = message.replace(API_KEY_PATTERN, '[REDACTED]');
-      throw new Error(`LLM SDK error: ${sanitized}`);
     }
+
+    return this.completeStreamCLI(sanitizedSystem, sanitizedUser, onChunk);
   }
 
-  private async completeOpenRouter(systemPrompt: string, userPrompt: string): Promise<LLMResponse> {
-    try {
-      const client = new OpenAI({
-        apiKey: process.env.OPENROUTER_API_KEY,
-        baseURL: 'https://openrouter.ai/api/v1',
-      });
+  private completeStreamCLI(
+    systemPrompt: string,
+    userPrompt: string,
+    onChunk: (text: string) => void,
+  ): { promise: Promise<{ inputTokens: number; outputTokens: number }>; abort: () => void } {
+    let proc: ReturnType<typeof spawn>;
 
-      const response = await client.chat.completions.create({
-        model: process.env.OPENROUTER_MODEL || 'anthropic/claude-sonnet-4-20250514',
-        max_tokens: MAX_TOKENS,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      });
+    const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve, reject) => {
+      const args = [
+        '--output-format', 'stream-json', '--verbose', '--print',
+        '--model', 'sonnet', '--max-turns', '1',
+        // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
+        // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
+        // subprocess) because it cannot render the tool-permission prompt. Risk is
+        // accepted: process runs as non-root appuser in an isolated container and is
+        // used solely for text generation. (A05 — documented accepted risk)
+        '--dangerously-skip-permissions',
+        '--system-prompt', systemPrompt.replace(/\n/g, ' '),
+      ];
+      proc = spawn('claude', args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'], timeout: this.cliTimeout });
+      proc.stdin!.write(userPrompt, 'utf8');
+      proc.stdin!.end();
 
-      const text = response.choices[0]?.message?.content ?? '';
-
-      return {
-        text,
-        provider: 'openrouter',
-        usage: response.usage
-          ? {
-              inputTokens: response.usage.prompt_tokens,
-              outputTokens: response.usage.completion_tokens ?? 0,
+      let buf = ''; let inputTokens = 0; let outputTokens = 0;
+      proc.stdout!.on('data', (data: Buffer) => {
+        buf += data.toString();
+        const lines = buf.split('\n'); buf = lines.pop() ?? '';
+        for (const line of lines) {
+          const trimmed = line.trim(); if (!trimmed) continue;
+          try {
+            const event = JSON.parse(trimmed) as ClaudeStreamEvent;
+            if (event.type === 'assistant') {
+              for (const block of (event as ClaudeAssistantMessage).message.content) {
+                if (block.type === 'text' && block.text) onChunk(block.text);
+              }
+            } else if (event.type === 'result') {
+              const r = event as ClaudeResult;
+              if (r.is_error) { reject(new Error(`CLI error: ${r.error ?? r.result}`)); return; }
+              inputTokens = r.usage.input_tokens; outputTokens = r.usage.output_tokens;
             }
-          : undefined,
-      };
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      const sanitized = message.replace(API_KEY_PATTERN, '[REDACTED]');
-      throw new Error(`LLM SDK error: ${sanitized}`);
-    }
+          } catch { /* skip malformed line */ }
+        }
+      });
+      let stderr = '';
+      proc.stderr!.on('data', (d: Buffer) => { stderr += d.toString(); });
+      proc.on('close', (code) => {
+        if (code !== 0) {
+          reject(new Error(`CLI exited ${code}: ${stderr.slice(0, 200)}`));
+          return;
+        }
+        resolve({ inputTokens, outputTokens });
+      });
+      proc.on('error', (err) => reject(new Error(`CLI error: ${err.message}`)));
+    });
+
+    return {
+      promise,
+      abort: () => { proc?.kill(); },
+    };
   }
 
   parseJSON(text: string): unknown {
     // Strip markdown fences: ```json ... ``` or ``` ... ```
+    // Anchors and strict newlines omitted so trailing text/newlines don't break the match.
     let cleaned = text.trim();
-    const fenceMatch = cleaned.match(/^```(?:json)?\s*\n([\s\S]*?)\n```$/);
+    const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
     if (fenceMatch) {
       cleaned = fenceMatch[1].trim();
     }
