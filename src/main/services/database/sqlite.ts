@@ -66,6 +66,29 @@ export class DatabaseService {
     if (currentVersion < 12) {
       this.migrateToV12();
     }
+    if (currentVersion < 13) {
+      this.migrateToV13();
+    }
+  }
+
+  private migrateToV13(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS messages (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          role TEXT NOT NULL CHECK(role IN ('player', 'assistant')),
+          content TEXT NOT NULL,
+          metadata_json TEXT,
+          feedback_json TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_messages_campaign ON messages(campaign_id);
+        CREATE INDEX idx_messages_session ON messages(session_id, created_at);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(13);
+    })();
   }
 
   private migrateToV1(): void {

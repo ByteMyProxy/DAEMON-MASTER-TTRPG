@@ -45,7 +45,7 @@ export interface ClaudeResult {
 export type ClaudeStreamEvent = ClaudeSystemInit | ClaudeAssistantMessage | ClaudeResult;
 
 // Provider types
-export type LLMProvider = 'cli' | 'anthropic' | 'openrouter';
+export type LLMProvider = 'cli';
 
 export interface LLMResponse {
   text: string;

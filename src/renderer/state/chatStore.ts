@@ -1,0 +1,128 @@
+import { create } from 'zustand';
+import type { ChatMessage, MessageFeedback } from '@shared/types/chat';
+
+interface ChatState {
+  messages: ChatMessage[];
+  streamingContent: string;
+  isStreaming: boolean;
+  error: string | null;
+
+  loadHistory: (campaignId: string, sessionId: string) => Promise<void>;
+  sendMessage: (
+    campaignId: string,
+    sessionId: string,
+    content: string,
+    gmContextSlice: { page: string; data: Record<string, unknown> },
+  ) => Promise<void>;
+  updateFeedback: (campaignId: string, messageId: string, feedback: Partial<MessageFeedback>) => Promise<void>;
+  clearMessages: () => void;
+}
+
+export const useChatStore = create<ChatState>((set, get) => ({
+  messages: [],
+  streamingContent: '',
+  isStreaming: false,
+  error: null,
+
+  loadHistory: async (campaignId: string, sessionId: string) => {
+    try {
+      const res = await fetch(`/api/chat/${campaignId}/messages?session_id=${encodeURIComponent(sessionId)}`);
+      if (!res.ok) throw new Error(`Failed to load history: ${res.status}`);
+      const data = await res.json() as { messages: ChatMessage[] };
+      set({ messages: data.messages, error: null });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to load chat history' });
+    }
+  },
+
+  sendMessage: async (campaignId, sessionId, content, gmContextSlice) => {
+    set({ isStreaming: true, streamingContent: '', error: null });
+
+    // Optimistically append the player message
+    const playerMsg: ChatMessage = {
+      id: `optimistic-${Date.now()}`,
+      campaign_id: campaignId,
+      session_id: sessionId,
+      role: 'player',
+      content,
+      created_at: new Date().toISOString(),
+    };
+    set((state) => ({ messages: [...state.messages, playerMsg] }));
+
+    try {
+      const res = await fetch(`/api/chat/${campaignId}/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, content, gm_context: gmContextSlice }),
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Chat request failed: ${res.status}`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let fullContent = '';
+      let messageId: string | null = null;
+      let buf = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue;
+          try {
+            const event = JSON.parse(line.slice(6)) as { type: string; text?: string; messageId?: string };
+            if (event.type === 'chunk' && event.text) {
+              fullContent += event.text;
+              set({ streamingContent: fullContent });
+            } else if (event.type === 'done') {
+              messageId = event.messageId ?? null;
+            }
+          } catch { /* skip malformed event */ }
+        }
+      }
+
+      // Commit the streamed assistant message to the messages array
+      const assistantMsg: ChatMessage = {
+        id: messageId ?? `streamed-${Date.now()}`,
+        campaign_id: campaignId,
+        session_id: sessionId,
+        role: 'assistant',
+        content: fullContent,
+        created_at: new Date().toISOString(),
+      };
+
+      set((state) => ({
+        messages: [...state.messages, assistantMsg],
+        streamingContent: '',
+        isStreaming: false,
+      }));
+    } catch (err) {
+      set({
+        isStreaming: false,
+        streamingContent: '',
+        error: err instanceof Error ? err.message : 'Chat failed',
+      });
+    }
+  },
+
+  updateFeedback: async (campaignId, messageId, feedback) => {
+    try {
+      await fetch(`/api/chat/${campaignId}/messages/${messageId}/feedback`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(feedback),
+      });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to update feedback' });
+    }
+  },
+
+  clearMessages: () => set({ messages: [], streamingContent: '', isStreaming: false, error: null }),
+}));

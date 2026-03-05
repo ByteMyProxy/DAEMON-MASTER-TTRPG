@@ -33,7 +33,7 @@ const mockLLMClient = {
     const cleaned = text.replace(/```json\n?|\n?```/g, '').trim();
     return JSON.parse(cleaned);
   },
-  getProvider: () => 'anthropic' as const,
+  getProvider: () => 'cli' as const,
 } as unknown as LLMClient;
 
 async function createCampaign() {
@@ -121,7 +121,7 @@ describe('NetrunningService', () => {
 
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
         text: JSON.stringify(mockResponse),
-        provider: 'anthropic',
+        provider: 'cli',
       });
 
       const floors = await service.generateArchitecture(campaign.id, 2);
@@ -159,7 +159,7 @@ describe('NetrunningService', () => {
 
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
         text: JSON.stringify(mockResponse),
-        provider: 'anthropic',
+        provider: 'cli',
       });
 
       const contextWithControlChars = 'Corp\x00database\x1fwith\x07hidden\x7fdata';

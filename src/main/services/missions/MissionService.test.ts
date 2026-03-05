@@ -29,7 +29,7 @@ const mockLLMClient = {
     const cleaned = text.replace(/```json\n?|\n?```/g, '').trim();
     return JSON.parse(cleaned);
   },
-  getProvider: () => 'anthropic' as const,
+  getProvider: () => 'cli' as const,
 } as unknown as LLMClient;
 
 const mockRAGSearchService = {
@@ -155,7 +155,7 @@ describe('MissionService', () => {
 
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
         text: JSON.stringify(mockResponse),
-        provider: 'anthropic',
+        provider: 'cli',
       });
 
       const mission = await service.generateMission(campaign.id, 'datasteal');
@@ -209,7 +209,7 @@ describe('MissionService', () => {
 
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
         text: JSON.stringify(mockResponse),
-        provider: 'anthropic',
+        provider: 'cli',
       });
 
       const contextWithControlChars = 'Corp\x00database\x1fwith\x07hidden\x7fdata';
@@ -280,7 +280,7 @@ describe('MissionService', () => {
 
       (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
         text: JSON.stringify(mockResponse),
-        provider: 'anthropic',
+        provider: 'cli',
       });
 
       const mission = await service.generateMission(campaign.id, 'datasteal');

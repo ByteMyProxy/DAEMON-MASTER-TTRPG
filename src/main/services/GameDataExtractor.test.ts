@@ -40,7 +40,7 @@ function createMockDb() {
 
 function createMockLlm(responseText: string) {
   return {
-    complete: vi.fn().mockResolvedValue({ text: responseText, provider: 'anthropic' }),
+    complete: vi.fn().mockResolvedValue({ text: responseText, provider: 'cli' }),
     parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
   };
 }
@@ -234,8 +234,8 @@ describe('GameDataExtractor', () => {
         complete: vi.fn().mockImplementation(async () => {
           callCount++;
           if (callCount === 1) throw new Error('LLM timeout');
-          if (callCount === 2) return { text: VALID_CYBERWARE, provider: 'anthropic' };
-          return { text: '[]', provider: 'anthropic' };
+          if (callCount === 2) return { text: VALID_CYBERWARE, provider: 'cli' };
+          return { text: '[]', provider: 'cli' };
         }),
         parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
       };
@@ -512,8 +512,8 @@ describe('category-label routing', () => {
       complete: vi.fn().mockImplementation(async () => {
         callCount++;
         return callCount === 3
-          ? { text: JSON.stringify(gearItems), provider: 'anthropic' }
-          : { text: '[]', provider: 'anthropic' };
+          ? { text: JSON.stringify(gearItems), provider: 'cli' }
+          : { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
@@ -977,8 +977,8 @@ describe('extraction_failed and expectedCategories', () => {
       complete: vi.fn().mockImplementation(async () => {
         callCount++;
         // First call is weapons — return a valid weapon
-        if (callCount === 1) return { text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' };
-        return { text: '[]', provider: 'anthropic' };
+        if (callCount === 1) return { text: JSON.stringify([VALID_WEAPON]), provider: 'cli' };
+        return { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
@@ -1031,14 +1031,14 @@ describe('extract auto-retry', () => {
     // All 7 categories (including programs and vehicles) participate in retry.
     const llm = {
       complete: vi.fn()
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // weapons
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // cyberware
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // gear
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // armor
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // fashion
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // programs
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // vehicles
-        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),  // retries
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // weapons
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // cyberware
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // gear
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // armor
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // fashion
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // programs
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // vehicles
+        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'cli' }),  // retries
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
     vi.mocked(fs.readFile).mockResolvedValue('# Weapons\nPistol Cost: 50eb\nDescription.');
@@ -1071,14 +1071,14 @@ describe('extract auto-retry', () => {
     const db = createMockDb();
     const llm = {
       complete: vi.fn()
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // weapons
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // cyberware
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // gear
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // armor
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // fashion
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // programs
-        .mockResolvedValueOnce({ text: '[]', provider: 'anthropic' })  // vehicles
-        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' }),  // retries
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // weapons
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // cyberware
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // gear
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // armor
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // fashion
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // programs
+        .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // vehicles
+        .mockResolvedValue({ text: JSON.stringify([VALID_WEAPON]), provider: 'cli' }),  // retries
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
     vi.mocked(fs.readFile).mockResolvedValue('Weapon Cost: 50eb\nDescription.');
@@ -1123,8 +1123,8 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
       complete: vi.fn().mockImplementation(async () => {
         call++;
         // weapons retry (call 8) returns a valid weapon — no RAG service, still works
-        if (call === 8) return { text: JSON.stringify([VALID_WEAPON]), provider: 'anthropic' };
-        return { text: '[]', provider: 'anthropic' };
+        if (call === 8) return { text: JSON.stringify([VALID_WEAPON]), provider: 'cli' };
+        return { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
@@ -1147,7 +1147,7 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
       complete: vi.fn().mockImplementation(async (_systemPrompt: string, chunk: string) => {
         call++;
         if (call > 7) capturedChunks.push(chunk); // chunk is 2nd arg — contains RAG+narrowed context
-        return { text: '[]', provider: 'anthropic' };
+        return { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
@@ -1175,7 +1175,7 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
       complete: vi.fn().mockImplementation(async (prompt: string) => {
         call++;
         if (call > 7) capturedPrompts.push(prompt);
-        return { text: '[]', provider: 'anthropic' };
+        return { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };
@@ -1214,7 +1214,7 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
       complete: vi.fn().mockImplementation(async (_systemPrompt: string, chunk: string) => {
         call++;
         if (call > 7) capturedChunks.push(chunk);
-        return { text: '[]', provider: 'anthropic' };
+        return { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
     };

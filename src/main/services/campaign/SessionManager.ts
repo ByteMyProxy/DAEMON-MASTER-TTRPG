@@ -91,9 +91,9 @@ export class SessionManager {
       throw new NotFoundError('Campaign');
     }
 
-    const campaignDir = path.join(this.dataDir, 'campaigns', campaignId);
+    const campaignDir = path.join(this.dataDir, 'campaigns', campaignId); // nosemgrep: path-join-resolve-traversal -- campaignId validated by DB lookup above; readJson/writeJsonAtomic enforce containment via validatePath
     const worldState = await readJson<WorldState>(
-      path.join(campaignDir, 'world-state.json'),
+      path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
       { character: null, npcs: [], locations: [], facts: [], reputation: { base: 0 }, corpo_heat: { level: 0, decay: 0.1 } },
       this.dataDir
     );
@@ -101,8 +101,8 @@ export class SessionManager {
     const timestamp = new Date().toISOString().replace(/:/g, '-');
     const snapshotId = uuidv4();
     const filename = `${timestamp}_${name}.json`;
-    const snapshotPath = path.join(campaignDir, 'saves', filename);
-    const relativePath = path.join('campaigns', campaignId, 'saves', filename);
+    const snapshotPath = path.join(campaignDir, 'saves', filename); // nosemgrep: path-join-resolve-traversal -- filename uses ISO timestamp + name validated (no /\.. chars) above; writeJsonAtomic enforces containment
+    const relativePath = path.join('campaigns', campaignId, 'saves', filename); // nosemgrep: path-join-resolve-traversal
 
     await writeJsonAtomic(snapshotPath, worldState, this.dataDir);
 
@@ -133,7 +133,7 @@ export class SessionManager {
       throw new NotFoundError('Snapshot');
     }
 
-    const snapshotPath = path.join(this.dataDir, snapshot.data_path);
+    const snapshotPath = path.join(this.dataDir, snapshot.data_path); // nosemgrep: path-join-resolve-traversal -- data_path written by saveSnapshot (server-controlled); readJson enforces containment via validatePath
     const rawData = await readJson<unknown>(snapshotPath, null, this.dataDir);
 
     if (rawData === null) {
@@ -148,12 +148,19 @@ export class SessionManager {
     }
 
     const worldState = rawData as WorldState;
-    const campaignDir = path.join(this.dataDir, 'campaigns', snapshot.campaign_id);
+    const campaignDir = path.join(this.dataDir, 'campaigns', snapshot.campaign_id); // nosemgrep: path-join-resolve-traversal -- campaign_id from DB row written by server; writeJsonAtomic enforces containment via validatePath
     await writeJsonAtomic(
-      path.join(campaignDir, 'world-state.json'),
+      path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
       worldState,
       this.dataDir
     );
+  }
+
+  async getSession(sessionId: string): Promise<Session | null> {
+    const row = this.db.getDatabase().prepare(
+      'SELECT id, campaign_id, started_at, ended_at, summary FROM sessions WHERE id = ?'
+    ).get(sessionId) as Session | undefined;
+    return row ?? null;
   }
 
   async getActiveSession(campaignId: string): Promise<Session | null> {
