@@ -107,6 +107,16 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
 
     res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsg.id })}\n\n`);
     res.end();
+
+    // Non-blocking: auto-name session on first complete exchange (2 messages = one player + one GM)
+    const msgCount = svc.chatService.getHistory(campaignId, sessionId).length;
+    if (msgCount === 2) {
+      void svc.llmClient.complete(
+        'Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.',
+        `First exchange:\n\nPlayer: ${content}\n\nGM: ${fullContent}\n\nGenerate only the title.`
+      ).then(({ text }) => svc.sessionManager.autoNameSession(sessionId, text.trim().slice(0, 100)))
+        .catch(() => { /* non-critical */ });
+    }
   } catch (streamErr) {
     const message = streamErr instanceof Error ? streamErr.message : 'Stream failed';
     if (!res.writableEnded) {

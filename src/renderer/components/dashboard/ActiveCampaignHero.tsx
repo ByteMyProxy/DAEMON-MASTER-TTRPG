@@ -1,8 +1,6 @@
 import { useEffect } from 'react';
-import { Play, Square } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import type { CampaignTone } from '@shared/types/campaign';
@@ -28,7 +26,7 @@ function formatLastPlayed(date: string | null): string {
 
 export function ActiveCampaignHero() {
   const activeCampaign = useCampaignStore((s) => s.activeCampaign);
-  const { currentSession, fetchActiveSession, startSession, endSession } = useSessionStore();
+  const { fetchActiveSession } = useSessionStore();
 
   useEffect(() => {
     if (activeCampaign?.id) {
@@ -37,16 +35,6 @@ export function ActiveCampaignHero() {
   }, [activeCampaign?.id, fetchActiveSession]);
 
   if (!activeCampaign) return null;
-
-  async function handleStartSession() {
-    if (!activeCampaign) return;
-    await startSession(activeCampaign.id);
-  }
-
-  async function handleEndSession() {
-    if (!currentSession) return;
-    await endSession(currentSession.id);
-  }
 
   return (
     <Card className="border-neon-cyan/30 bg-gradient-to-r from-neon-cyan/5 to-transparent">
@@ -62,33 +50,9 @@ export function ActiveCampaignHero() {
         </div>
       </CardHeader>
       <CardContent>
-        <div className="flex items-center justify-between">
-          <div className="flex gap-4 text-sm text-text-muted">
-            <span>{activeCampaign.session_count} session{activeCampaign.session_count !== 1 ? 's' : ''}</span>
-            <span>Last played: {formatLastPlayed(activeCampaign.last_played)}</span>
-          </div>
-          <div className="flex gap-2">
-            {!currentSession ? (
-              <Button
-                onClick={handleStartSession}
-                className="bg-neon-green text-void hover:bg-neon-green/80"
-                size="sm"
-              >
-                <Play className="w-3 h-3 mr-1" />
-                Start Session
-              </Button>
-            ) : (
-              <Button
-                onClick={handleEndSession}
-                variant="outline"
-                size="sm"
-                className="border-danger/50 text-danger hover:bg-danger/10"
-              >
-                <Square className="w-3 h-3 mr-1" />
-                End Session
-              </Button>
-            )}
-          </div>
+        <div className="flex gap-4 text-sm text-text-muted">
+          <span>{activeCampaign.session_count} session{activeCampaign.session_count !== 1 ? 's' : ''}</span>
+          <span>Last played: {formatLastPlayed(activeCampaign.last_played)}</span>
         </div>
       </CardContent>
     </Card>

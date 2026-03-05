@@ -73,6 +73,80 @@ describe('SessionManager - sessions', () => {
     expect(campaign!.session_count).toBe(1);
   });
 
+  it('does not increment session_count for new_chat end_reason', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    await sessionManager.endSession(session.id, '', 'new_chat');
+
+    const campaign = await campaignManager.get(campaignId);
+    expect(campaign!.session_count).toBe(0);
+  });
+
+  it('stores end_reason on session end', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    await sessionManager.endSession(session.id, 'summary', 'new_chat');
+
+    const row = db.getDatabase().prepare('SELECT end_reason FROM sessions WHERE id = ?').get(session.id) as { end_reason: string };
+    expect(row.end_reason).toBe('new_chat');
+  });
+
+  it('includes new fields in startSession result', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    expect(session.end_reason).toBeNull();
+    expect(session.name).toBeNull();
+    expect(session.name_locked).toBe(false);
+  });
+
+  it('getActiveSession returns the active session', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    const active = await sessionManager.getActiveSession(campaignId);
+    expect(active?.id).toBe(session.id);
+  });
+
+  it('getActiveSession returns null after session ended', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    await sessionManager.endSession(session.id, '');
+    const active = await sessionManager.getActiveSession(campaignId);
+    expect(active).toBeNull();
+  });
+
+  it('listSessions returns all sessions for a campaign', async () => {
+    const s1 = await sessionManager.startSession(campaignId);
+    await sessionManager.endSession(s1.id, '');
+    const s2 = await sessionManager.startSession(campaignId);
+
+    const list = await sessionManager.listSessions(campaignId);
+    expect(list.length).toBe(2);
+    const ids = list.map(s => s.id);
+    expect(ids).toContain(s1.id);
+    expect(ids).toContain(s2.id);
+  });
+
+  it('renameSession locks name', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    await sessionManager.renameSession(session.id, 'My Session');
+
+    const s = await sessionManager.getSession(session.id);
+    expect(s?.name).toBe('My Session');
+    expect(s?.name_locked).toBe(true);
+  });
+
+  it('autoNameSession respects name_locked', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    await sessionManager.renameSession(session.id, 'Locked Name');
+    await sessionManager.autoNameSession(session.id, 'Auto Name');
+
+    const s = await sessionManager.getSession(session.id);
+    expect(s?.name).toBe('Locked Name');
+  });
+
+  it('autoNameSession sets name when not locked', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    await sessionManager.autoNameSession(session.id, 'Auto Name');
+
+    const s = await sessionManager.getSession(session.id);
+    expect(s?.name).toBe('Auto Name');
+  });
+
   it('throws on session start with nonexistent campaign', async () => {
     await expect(
       sessionManager.startSession('nonexistent')

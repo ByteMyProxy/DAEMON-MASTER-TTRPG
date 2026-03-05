@@ -3,6 +3,7 @@ import path from 'path';
 import Ajv from 'ajv';
 import { DatabaseService } from '../database/sqlite.js';
 import { CampaignManager } from './CampaignManager.js';
+import { LLMClient } from '../llm/LLMClient.js';
 import { writeJsonAtomic, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
@@ -16,15 +17,18 @@ export class SessionManager {
   private db: DatabaseService;
   private campaignManager: CampaignManager;
   private dataDir: string;
+  private llmClient?: LLMClient;
 
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
-    dataDir: string = './data'
+    dataDir: string = './data',
+    llmClient?: LLMClient
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
     this.dataDir = dataDir;
+    this.llmClient = llmClient;
   }
 
   async startSession(campaignId: string): Promise<Session> {
@@ -38,14 +42,17 @@ export class SessionManager {
       campaign_id: campaignId,
       started_at: new Date().toISOString(),
       ended_at: null,
-      summary: null
+      summary: null,
+      end_reason: null,
+      name: null,
+      name_locked: false
     };
 
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary)
-      VALUES (?, ?, ?, ?, ?)
+      INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary);
+    stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary, null, null, 0);
 
     const updateStmt = this.db.getDatabase().prepare(
       'UPDATE campaigns SET last_played = ? WHERE id = ?'
@@ -55,7 +62,7 @@ export class SessionManager {
     return session;
   }
 
-  async endSession(sessionId: string, summary: string): Promise<void> {
+  async endSession(sessionId: string, summary: string, endReason: 'new_chat' | 'manual' = 'manual'): Promise<void> {
     if (summary && summary.length > 5000) {
       throw new ValidationError('Session summary must be ≤5000 characters');
     }
@@ -68,14 +75,27 @@ export class SessionManager {
       throw new NotFoundError('Session');
     }
 
-    const stmt = this.db.getDatabase().prepare(`
-      UPDATE sessions SET ended_at = ?, summary = ? WHERE id = ?
-    `);
-    stmt.run(new Date().toISOString(), summary, sessionId);
+    const endedAt = new Date().toISOString();
+    this.db.getDatabase().prepare(`
+      UPDATE sessions SET ended_at = ?, summary = ?, end_reason = ? WHERE id = ?
+    `).run(endedAt, summary, endReason, sessionId);
 
-    this.db.getDatabase().prepare(
-      'UPDATE campaigns SET session_count = session_count + 1 WHERE id = ?'
-    ).run(session.campaign_id);
+    // Only increment session_count for intentional closes, not 'new_chat' branching
+    if (endReason === 'manual') {
+      this.db.getDatabase().prepare(
+        'UPDATE campaigns SET session_count = session_count + 1 WHERE id = ?'
+      ).run(session.campaign_id);
+    }
+
+    // Fire non-blocking final auto-name on session end using summary
+    if (summary && this.llmClient) {
+      const llmClient = this.llmClient;
+      void llmClient.complete(
+        'Generate a brief, evocative title (3-7 words) for this Cyberpunk Red TTRPG session. Return only the title, no explanations.',
+        `Session summary:\n\n${summary}\n\nGenerate only the title.`
+      ).then(({ text }) => this.autoNameSession(sessionId, text.trim().slice(0, 100)))
+        .catch(() => { /* non-critical */ });
+    }
   }
 
   async saveSnapshot(campaignId: string, name: string): Promise<Snapshot> {
@@ -158,20 +178,43 @@ export class SessionManager {
 
   async getSession(sessionId: string): Promise<Session | null> {
     const row = this.db.getDatabase().prepare(
-      'SELECT id, campaign_id, started_at, ended_at, summary FROM sessions WHERE id = ?'
-    ).get(sessionId) as Session | undefined;
-    return row ?? null;
+      'SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked FROM sessions WHERE id = ?'
+    ).get(sessionId) as (Omit<Session, 'name_locked'> & { name_locked: number }) | undefined;
+    if (!row) return null;
+    return { ...row, name_locked: row.name_locked === 1 };
   }
 
   async getActiveSession(campaignId: string): Promise<Session | null> {
-    const stmt = this.db.getDatabase().prepare(`
-      SELECT id, campaign_id, started_at, ended_at, summary FROM sessions
+    const row = this.db.getDatabase().prepare(`
+      SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked
+      FROM sessions
       WHERE campaign_id = ? AND ended_at IS NULL
       ORDER BY started_at DESC
       LIMIT 1
-    `);
-    const row = stmt.get(campaignId) as Session | undefined;
-    return row ?? null;
+    `).get(campaignId) as (Omit<Session, 'name_locked'> & { name_locked: number }) | undefined;
+    if (!row) return null;
+    return { ...row, name_locked: row.name_locked === 1 };
+  }
+
+  async listSessions(campaignId: string): Promise<Session[]> {
+    const rows = this.db.getDatabase().prepare(`
+      SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked
+      FROM sessions WHERE campaign_id = ? ORDER BY started_at DESC
+    `).all(campaignId) as (Omit<Session, 'name_locked'> & { name_locked: number })[];
+    return rows.map(row => ({ ...row, name_locked: row.name_locked === 1 }));
+  }
+
+  async renameSession(sessionId: string, name: string): Promise<void> {
+    this.db.getDatabase().prepare(
+      'UPDATE sessions SET name = ?, name_locked = 1 WHERE id = ?'
+    ).run(name, sessionId);
+  }
+
+  async autoNameSession(sessionId: string, name: string): Promise<void> {
+    const safeName = name.slice(0, 100);
+    this.db.getDatabase().prepare(
+      'UPDATE sessions SET name = ? WHERE id = ? AND name_locked = 0'
+    ).run(safeName, sessionId);
   }
 
   async listSnapshots(campaignId: string): Promise<Snapshot[]> {
