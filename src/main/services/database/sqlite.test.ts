@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(13);
+    expect(version.version).toBe(14);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(13);
+    expect(version.version).toBe(14);
     db2.close();
   });
 
@@ -492,6 +492,25 @@ describe('DatabaseService - migrations', () => {
     const enabledCol = columns.find(c => c.name === 'enabled');
     expect(enabledCol).toBeDefined();
     expect(enabledCol?.dflt_value).toBe('1');
+
+    db.close();
+  });
+
+  it('adds end_reason, name, name_locked columns in v14 migration', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const columns = db.getDatabase().prepare(
+      'PRAGMA table_info(sessions)'
+    ).all() as Array<{ name: string; dflt_value: string | null; notnull: number }>;
+
+    const columnNames = columns.map(c => c.name);
+    expect(columnNames).toContain('end_reason');
+    expect(columnNames).toContain('name');
+    expect(columnNames).toContain('name_locked');
+
+    const nameLocked = columns.find(c => c.name === 'name_locked');
+    expect(nameLocked?.dflt_value).toBe('0');
+    expect(nameLocked?.notnull).toBe(1);
 
     db.close();
   });
