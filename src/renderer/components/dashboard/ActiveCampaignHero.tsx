@@ -3,6 +3,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
+import { useCharacterStore } from '@/state/characterStore';
 import type { CampaignTone } from '@shared/types/campaign';
 
 const toneVariantMap: Record<CampaignTone, 'gritty' | 'heroic' | 'neon-noir' | 'survival'> = {
@@ -27,12 +28,14 @@ function formatLastPlayed(date: string | null): string {
 export function ActiveCampaignHero() {
   const activeCampaign = useCampaignStore((s) => s.activeCampaign);
   const { fetchActiveSession } = useSessionStore();
+  const { fetchCharacter } = useCharacterStore();
 
   useEffect(() => {
     if (activeCampaign?.id) {
       fetchActiveSession(activeCampaign.id);
+      fetchCharacter(activeCampaign.id);
     }
-  }, [activeCampaign?.id, fetchActiveSession]);
+  }, [activeCampaign?.id, fetchActiveSession, fetchCharacter]);
 
   if (!activeCampaign) return null;
 

@@ -312,4 +312,15 @@ export class CampaignManager {
     const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
     return state.character || null;
   }
+
+  /**
+   * Returns the library character UUID assigned to this campaign, or null if none.
+   * Used to look up runtime inventory (character_inventory table) for GM world state.
+   */
+  async getLibraryCharacterId(campaignId: string): Promise<string | null> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
+    validatePath(wsPath, this.dataDir);
+    const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
+    return state.library_character_id ?? null;
+  }
 }
