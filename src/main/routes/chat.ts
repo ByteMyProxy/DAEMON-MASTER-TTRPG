@@ -1,0 +1,175 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import type { ServiceRequest } from '../server.js';
+import { isValidUUID } from '../server.js';
+import { ChatService } from '../services/chat/ChatService.js';
+import type { MessageFeedback } from '../../shared/types/chat.js';
+
+const router = Router();
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+function validateCampaignId(id: string): void {
+  if (!isValidUUID(id)) throw new ValidationError('Invalid campaign ID format');
+}
+
+async function validateSession(
+  svc: ServiceRequest['services'],
+  sessionId: unknown,
+): Promise<string> {
+  if (typeof sessionId !== 'string' || !sessionId) {
+    throw new ValidationError('session_id is required');
+  }
+  if (!isValidUUID(sessionId)) throw new ValidationError('Invalid session ID format');
+  const session = await svc.sessionManager.getSession(sessionId);
+  if (!session) throw new NotFoundError('Session not found');
+  return sessionId;
+}
+
+// ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
+
+router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
+  // ── Pre-flush zone: all validation + prep (errors go through next()) ───────
+  const svc = (req as ServiceRequest).services;
+  let campaignId = '';
+  let sessionId = '';
+  let content = '';
+  let systemPrompt = '';
+  let ragContext = '';
+
+  try {
+    validateCampaignId(req.params.campaignId);
+    campaignId = req.params.campaignId;
+
+    const body = req.body as Record<string, unknown>;
+    sessionId = await validateSession(svc, body.session_id);
+    content = ChatService.validateContent(body.content);
+    const gmContextSlice = (body.gm_context as { page: string; data: Record<string, unknown> } | undefined)
+      ?? { page: 'none', data: {} };
+
+    svc.chatService.persistMessage(campaignId, sessionId, 'player', content);
+
+    const history = svc.chatService.getHistory(campaignId, sessionId);
+    ragContext = await svc.ragSearch.getGMContext({ query: content });
+    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId });
+
+    systemPrompt = await svc.chatService.buildSystemPrompt(
+      history,
+      gmContextSlice,
+      ragContext,
+      worldStateJson,
+    );
+  } catch (error) {
+    return next(error);
+  }
+
+  // ── SSE zone: headers committed — errors must be written as SSE events ─────
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  let activeStream: ReturnType<typeof svc.llmClient.completeStream> | null = null;
+  req.on('close', () => { activeStream?.abort(); });
+
+  try {
+    const fullChunks: string[] = [];
+    const startMs = Date.now();
+
+    activeStream = svc.llmClient.completeStream(systemPrompt, content, (text) => {
+      fullChunks.push(text);
+      res.write(`data: ${JSON.stringify({ type: 'chunk', text })}\n\n`);
+    });
+
+    const { inputTokens, outputTokens } = await activeStream.promise;
+
+    const fullContent = fullChunks.join('');
+    const latency_ms = Date.now() - startMs;
+
+    const ragChunks = (ragContext.match(/<chunk[^>]*>([\s\S]*?)<\/chunk>/g) ?? []).map((c) => ({
+      source_id: (c.match(/source="([^"]*)"/) ?? [])[1] ?? '',
+      chunk_id: '',
+      content: c.replace(/<[^>]+>/g, '').trim(),
+      score: parseFloat((c.match(/relevance="([^"]*)"/) ?? [])[1] ?? '0'),
+    }));
+
+    const assistantMsg = svc.chatService.persistMessage(
+      campaignId,
+      sessionId,
+      'assistant',
+      fullContent,
+      {
+        retrieval: { query: content, chunks: ragChunks },
+        tokens: { prompt: inputTokens, completion: outputTokens },
+        latency_ms,
+      },
+    );
+
+    res.write(`data: ${JSON.stringify({ type: 'done', messageId: assistantMsg.id })}\n\n`);
+    res.end();
+  } catch (streamErr) {
+    const message = streamErr instanceof Error ? streamErr.message : 'Stream failed';
+    if (!res.writableEnded) {
+      res.write(`data: ${JSON.stringify({ type: 'error', message })}\n\n`);
+      res.end();
+    }
+  }
+});
+
+// ── GET /api/chat/:campaignId/messages ────────────────────────────────────
+
+router.get('/:campaignId/messages', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    validateCampaignId(req.params.campaignId);
+
+    const sessionId = req.query['session_id'];
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new ValidationError('session_id query param is required');
+    }
+    if (!isValidUUID(sessionId)) throw new ValidationError('Invalid session ID format');
+
+    const messages = svc.chatService.getHistory(req.params.campaignId, sessionId);
+    res.json({ messages });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ── GET /api/chat/:campaignId/export-training-data ────────────────────────
+
+router.get('/:campaignId/export-training-data', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    validateCampaignId(req.params.campaignId);
+
+    res.setHeader('Content-Type', 'application/x-ndjson');
+    res.setHeader('Content-Disposition', `attachment; filename="training-${req.params.campaignId}.jsonl"`);
+
+    for await (const line of svc.chatService.exportTrainingData(req.params.campaignId)) {
+      res.write(line);
+    }
+    res.end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ── PATCH /api/chat/:campaignId/messages/:id/feedback ────────────────────
+
+router.patch('/:campaignId/messages/:id/feedback', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    validateCampaignId(req.params.campaignId);
+
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid message ID format');
+
+    const body = req.body as Partial<MessageFeedback>;
+    svc.chatService.updateFeedback(req.params.id, body);
+    res.json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+export default router;

@@ -1,0 +1,190 @@
+import { randomUUID } from 'crypto';
+import { readFile } from 'fs/promises';
+import { fileURLToPath } from 'url';
+import path from 'path';
+import { ValidationError } from '../../../shared/errors.js';
+import type { DatabaseService } from '../database/sqlite.js';
+import type { LLMClient } from '../llm/LLMClient.js';
+import type { RAGSearchService } from '../rag/RAGSearchService.js';
+import type { SessionManager } from '../campaign/SessionManager.js';
+import type { ChatMessage, MessageMetadata, MessageFeedback } from '../../../shared/types/chat.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Path to GM persona file, relative to compiled location (dist/main/services/chat/)
+const GM_NARRATOR_PATH = path.resolve(__dirname, '../../../../.claude/agents/gm-narrator.md');
+
+const HISTORY_LIMIT = 20;
+const CONTENT_MAX_CHARS = 2000;
+
+export class ChatService {
+  private personaCache: string | null = null;
+
+  constructor(
+    private db: DatabaseService,
+    private llmClient: LLMClient,
+    private ragSearch: RAGSearchService,
+    private sessionManager: SessionManager,
+  ) {}
+
+  // ── Message persistence ────────────────────────────────────────────────────
+
+  persistMessage(
+    campaignId: string,
+    sessionId: string,
+    role: 'player' | 'assistant',
+    content: string,
+    metadata?: MessageMetadata,
+    feedback?: MessageFeedback,
+  ): ChatMessage {
+    const id = randomUUID();
+    const created_at = new Date().toISOString();
+    const db = this.db.getDatabase();
+    db.prepare(`
+      INSERT INTO messages (id, campaign_id, session_id, role, content, metadata_json, feedback_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      campaignId,
+      sessionId,
+      role,
+      content,
+      metadata ? JSON.stringify(metadata) : null,
+      feedback ? JSON.stringify(feedback) : null,
+      created_at,
+    );
+    return { id, campaign_id: campaignId, session_id: sessionId, role, content, metadata, feedback, created_at };
+  }
+
+  getHistory(campaignId: string, sessionId: string, limit: number = HISTORY_LIMIT): ChatMessage[] {
+    const db = this.db.getDatabase();
+    const rows = db.prepare(`
+      SELECT id, campaign_id, session_id, role, content, metadata_json, feedback_json, created_at
+      FROM messages
+      WHERE campaign_id = ? AND session_id = ?
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(campaignId, sessionId, limit) as Array<{
+      id: string; campaign_id: string; session_id: string;
+      role: string; content: string; metadata_json: string | null;
+      feedback_json: string | null; created_at: string;
+    }>;
+
+    return rows.reverse().map((row) => ({
+      id: row.id,
+      campaign_id: row.campaign_id,
+      session_id: row.session_id,
+      role: row.role as 'player' | 'assistant',
+      content: row.content,
+      metadata: row.metadata_json ? JSON.parse(row.metadata_json) as MessageMetadata : undefined,
+      feedback: row.feedback_json ? JSON.parse(row.feedback_json) as MessageFeedback : undefined,
+      created_at: row.created_at,
+    }));
+  }
+
+  updateFeedback(messageId: string, feedback: Partial<MessageFeedback>): void {
+    const db = this.db.getDatabase();
+    const existing = db.prepare('SELECT feedback_json FROM messages WHERE id = ?').get(messageId) as
+      { feedback_json: string | null } | undefined;
+    if (!existing) return;
+
+    const current: MessageFeedback = existing.feedback_json
+      ? JSON.parse(existing.feedback_json) as MessageFeedback
+      : { regenerated: false, follow_up_length: 0, explicit_rating: null };
+
+    const updated = { ...current, ...feedback };
+    db.prepare('UPDATE messages SET feedback_json = ? WHERE id = ?')
+      .run(JSON.stringify(updated), messageId);
+  }
+
+  // ── System prompt builder ──────────────────────────────────────────────────
+
+  async buildSystemPrompt(
+    history: ChatMessage[],
+    gmContextSlice: { page: string; data: Record<string, unknown> },
+    ragContextXml: string,
+    worldStateJson: string,
+  ): Promise<string> {
+    const persona = await this.getPersona();
+
+    // Assembly order per plan:
+    // 1. GM persona
+    // 2. WorldState compact JSON
+    // 3. GM context slice (current page + data)
+    // 4. RAG XML block
+    // 5. Conversation history (wrapped in XML delimiters — Advisory 3)
+    // 6. Mechanics fence reminder
+
+    const historyBlock = history
+      .map((m) => (m.role === 'player' ? `Player: ${m.content}` : `GM: ${m.content}`))
+      .join('\n');
+
+    const parts: string[] = [
+      persona,
+      `[WORLD STATE]\n${worldStateJson}`,
+      `[CURRENT PAGE: ${gmContextSlice.page}]\n${JSON.stringify(gmContextSlice.data)}`,
+      ragContextXml,
+      // Advisory 3 (milestone): wrap conversation history in XML delimiters.
+      `<conversation_history>\n${historyBlock}\n</conversation_history>`,
+      'When a rule interaction occurs, append a mechanics block:\n<!--MECHANICS\n{"roll":{"skill":"...","base":0,"dv":0,"result":"HIT|MISS|CRITICAL"},"state_mutations":[{"field":"armorBody.current","delta":-4}]}\nMECHANICS-->',
+    ];
+
+    return parts.join('\n\n');
+  }
+
+  // ── Training data export ───────────────────────────────────────────────────
+
+  async *exportTrainingData(campaignId: string): AsyncGenerator<string> {
+    const db = this.db.getDatabase();
+    // Pair up player messages with the following assistant response for training triples
+    const rows = db.prepare(`
+      SELECT id, role, content, metadata_json, created_at
+      FROM messages
+      WHERE campaign_id = ?
+      ORDER BY created_at ASC
+    `).all(campaignId) as Array<{
+      id: string; role: string; content: string;
+      metadata_json: string | null; created_at: string;
+    }>;
+
+    for (let i = 0; i < rows.length - 1; i++) {
+      const current = rows[i];
+      const next = rows[i + 1];
+      if (current.role !== 'player' || next.role !== 'assistant') continue;
+
+      const metadata: MessageMetadata | null = next.metadata_json
+        ? JSON.parse(next.metadata_json) as MessageMetadata
+        : null;
+
+      const trainingRow = {
+        question: current.content,
+        retrieved_passages: metadata?.retrieval?.chunks?.map((c) => c.content) ?? [],
+        answer: next.content,
+      };
+      yield JSON.stringify(trainingRow) + '\n';
+    }
+  }
+
+  // ── Private helpers ────────────────────────────────────────────────────────
+
+  private async getPersona(): Promise<string> {
+    if (this.personaCache) return this.personaCache;
+    try {
+      const raw = await readFile(GM_NARRATOR_PATH, 'utf8');
+      this.personaCache = raw;
+      return raw;
+    } catch {
+      // Fallback if the file doesn't exist yet
+      return 'You are a Cyberpunk Red Game Master running a solo session. Be narrative-first, immersive, and mechanically accurate.';
+    }
+  }
+
+  static validateContent(content: unknown): string {
+    if (typeof content !== 'string' || !content.trim()) {
+      throw new ValidationError('content is required and must be a non-empty string');
+    }
+    if (content.length > CONTENT_MAX_CHARS) {
+      throw new ValidationError(`content must not exceed ${CONTENT_MAX_CHARS} characters`);
+    }
+    return content.trim();
+  }
+}

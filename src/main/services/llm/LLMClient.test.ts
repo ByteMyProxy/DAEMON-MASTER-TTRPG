@@ -1,43 +1,13 @@
 import { EventEmitter } from 'events';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
-// Track mock instances for per-test control
-let anthropicCreateMock = vi.fn();
-let openaiCreateMock = vi.fn();
-
 // Mock child_process
 vi.mock('child_process', () => ({
   spawn: vi.fn(),
   execSync: vi.fn(),
 }));
 
-// Mock Anthropic SDK - use function (not arrow) for constructor compatibility
-vi.mock('@anthropic-ai/sdk', () => ({
-  default: vi.fn().mockImplementation(function () {
-    return {
-      messages: {
-        create: anthropicCreateMock,
-      },
-    };
-  }),
-}));
-
-// Mock OpenAI SDK - use function (not arrow) for constructor compatibility
-vi.mock('openai', () => ({
-  default: vi.fn().mockImplementation(function () {
-    return {
-      chat: {
-        completions: {
-          create: openaiCreateMock,
-        },
-      },
-    };
-  }),
-}));
-
 import { spawn, execSync } from 'child_process';
-import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
 import { LLMClient, sanitizePrompt } from './LLMClient.js';
 
 const mockSpawn = vi.mocked(spawn);
@@ -83,7 +53,6 @@ function emitCLIStream(proc: MockProcess, text: string): void {
   });
 
   proc.stdout.emit('data', Buffer.from(assistantEvent + '\n' + resultEvent + '\n'));
-  // Trigger close with code 0
   const closeHandler = proc.on.mock.calls.find((c) => c[0] === 'close');
   if (closeHandler) {
     closeHandler[1](0);
@@ -92,12 +61,6 @@ function emitCLIStream(proc: MockProcess, text: string): void {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  anthropicCreateMock = vi.fn();
-  openaiCreateMock = vi.fn();
-  // Reset env vars
-  delete process.env.CLAUDE_API_KEY;
-  delete process.env.OPENROUTER_API_KEY;
-  delete process.env.OPENROUTER_MODEL;
 });
 
 describe('LLMClient - CLI Provider', () => {
@@ -182,6 +145,21 @@ describe('LLMClient - CLI Provider', () => {
     );
   });
 
+  it('replaces newlines in system prompt with spaces before spawn', async () => {
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc as never);
+
+    const client = new LLMClient();
+    const promise = client.complete('line1\nline2\nline3', 'user');
+
+    emitCLIStream(proc, 'response');
+    await promise;
+
+    const spawnArgs = mockSpawn.mock.calls[0][1] as string[];
+    const systemIdx = spawnArgs.indexOf('--system-prompt');
+    expect(spawnArgs[systemIdx + 1]).toBe('line1 line2 line3');
+  });
+
   it('strips null bytes from prompt content before spawn', async () => {
     const proc = createMockProcess();
     mockSpawn.mockReturnValue(proc as never);
@@ -200,111 +178,6 @@ describe('LLMClient - CLI Provider', () => {
   });
 });
 
-describe('LLMClient - Anthropic Provider', () => {
-  beforeEach(() => {
-    mockExecSync.mockImplementation(() => {
-      throw new Error('not found');
-    });
-    process.env.CLAUDE_API_KEY = 'sk-ant-test-key';
-  });
-
-  it('calls messages.create() with correct params including max_tokens 4096', async () => {
-    anthropicCreateMock.mockResolvedValue({
-      content: [{ type: 'text', text: 'Anthropic response' }],
-      usage: { input_tokens: 200, output_tokens: 100 },
-    });
-
-    const client = new LLMClient();
-    const result = await client.complete('system prompt', 'user prompt');
-
-    expect(anthropicCreateMock).toHaveBeenCalledWith({
-      model: 'claude-sonnet-4-20250514',
-      max_tokens: 4096,
-      system: 'system prompt',
-      messages: [{ role: 'user', content: 'user prompt' }],
-    });
-
-    expect(result.text).toBe('Anthropic response');
-    expect(result.provider).toBe('anthropic');
-    expect(result.usage).toEqual({ inputTokens: 200, outputTokens: 100 });
-  });
-
-  it('sanitizes API key from SDK error messages', async () => {
-    anthropicCreateMock.mockRejectedValue(
-      new Error('Authentication failed with key sk-ant-abc123-def456')
-    );
-
-    const client = new LLMClient({ maxRetries: 0 });
-
-    try {
-      await client.complete('system', 'user');
-      expect.fail('Should have thrown');
-    } catch (error: unknown) {
-      const message = (error as Error).message;
-      expect(message).toContain('[REDACTED]');
-      expect(message).not.toContain('sk-ant-');
-    }
-  });
-});
-
-describe('LLMClient - OpenRouter Provider', () => {
-  beforeEach(() => {
-    mockExecSync.mockImplementation(() => {
-      throw new Error('not found');
-    });
-    delete process.env.CLAUDE_API_KEY;
-    // deepcode ignore HardcodedNonCryptoSecret/test: mock-only value in isolated test context, not a real API key
-    process.env.OPENROUTER_API_KEY = 'test-mock-openrouter-key';
-  });
-
-  it('sends to correct base URL with model override and max_tokens 4096', async () => {
-    process.env.OPENROUTER_MODEL = 'anthropic/claude-3-haiku';
-
-    openaiCreateMock.mockResolvedValue({
-      choices: [{ message: { content: 'OpenRouter response' } }],
-      usage: { prompt_tokens: 150, completion_tokens: 75 },
-    });
-
-    const client = new LLMClient();
-    const result = await client.complete('system prompt', 'user prompt');
-
-    expect(vi.mocked(OpenAI)).toHaveBeenCalledWith({
-      apiKey: process.env.OPENROUTER_API_KEY,
-      baseURL: 'https://openrouter.ai/api/v1',
-    });
-
-    expect(openaiCreateMock).toHaveBeenCalledWith({
-      model: 'anthropic/claude-3-haiku',
-      max_tokens: 4096,
-      messages: [
-        { role: 'system', content: 'system prompt' },
-        { role: 'user', content: 'user prompt' },
-      ],
-    });
-
-    expect(result.text).toBe('OpenRouter response');
-    expect(result.provider).toBe('openrouter');
-    expect(result.usage).toEqual({ inputTokens: 150, outputTokens: 75 });
-  });
-
-  it('sanitizes API key from SDK error messages', async () => {
-    openaiCreateMock.mockRejectedValue(
-      new Error('Invalid API key or-abc123-def456')
-    );
-
-    const client = new LLMClient({ maxRetries: 0 });
-
-    try {
-      await client.complete('system', 'user');
-      expect.fail('Should have thrown');
-    } catch (error: unknown) {
-      const message = (error as Error).message;
-      expect(message).toContain('[REDACTED]');
-      expect(message).not.toContain('or-');
-    }
-  });
-});
-
 describe('LLMClient - Auto-detection', () => {
   it('selects CLI when which succeeds', () => {
     mockExecSync.mockReturnValue(Buffer.from('/usr/bin/claude'));
@@ -313,33 +186,10 @@ describe('LLMClient - Auto-detection', () => {
     expect(client.getProvider()).toBe('cli');
   });
 
-  it('falls back to Anthropic SDK when CLI unavailable', () => {
+  it('throws when CLI not available', () => {
     mockExecSync.mockImplementation(() => {
       throw new Error('not found');
     });
-    process.env.CLAUDE_API_KEY = 'sk-ant-test';
-
-    const client = new LLMClient();
-    expect(client.getProvider()).toBe('anthropic');
-  });
-
-  it('falls back to OpenRouter when CLI and Anthropic unavailable', () => {
-    mockExecSync.mockImplementation(() => {
-      throw new Error('not found');
-    });
-    delete process.env.CLAUDE_API_KEY;
-    process.env.OPENROUTER_API_KEY = 'test-mock-openrouter-key';
-
-    const client = new LLMClient();
-    expect(client.getProvider()).toBe('openrouter');
-  });
-
-  it('throws when no provider available', () => {
-    mockExecSync.mockImplementation(() => {
-      throw new Error('not found');
-    });
-    delete process.env.CLAUDE_API_KEY;
-    delete process.env.OPENROUTER_API_KEY;
 
     expect(() => new LLMClient()).toThrow('No LLM provider available');
   });
@@ -369,10 +219,7 @@ describe('LLMClient - Rate Limiting', () => {
 describe('LLMClient - Retry Logic', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    mockExecSync.mockImplementation(() => {
-      throw new Error('not found');
-    });
-    process.env.CLAUDE_API_KEY = 'sk-ant-test';
+    mockExecSync.mockReturnValue(Buffer.from('/usr/bin/claude'));
   });
 
   afterEach(() => {
@@ -380,40 +227,53 @@ describe('LLMClient - Retry Logic', () => {
   });
 
   it('retries on transient error and succeeds', async () => {
-    let callCount = 0;
-    anthropicCreateMock.mockImplementation(() => {
-      callCount++;
-      if (callCount === 1) {
-        return Promise.reject(new Error('500 Internal Server Error'));
-      }
-      return Promise.resolve({
-        content: [{ type: 'text', text: 'Success after retry' }],
-        usage: { input_tokens: 100, output_tokens: 50 },
-      });
+    const procs: MockProcess[] = [];
+
+    mockSpawn.mockImplementation(() => {
+      const proc = createMockProcess();
+      procs.push(proc);
+      return proc as never;
+    });
+
+    const client = new LLMClient({ maxRetries: 1 });
+    const promise = client.complete('system', 'user');
+
+    // Trigger first proc failure (transient — 500 is not a permanent error)
+    procs[0].stderr.emit('data', Buffer.from('500 Internal Server Error'));
+    const ch0 = procs[0].on.mock.calls.find((c) => c[0] === 'close');
+    if (ch0) ch0[1](1);
+
+    // Advance past exponential backoff (2^0 * 1000ms = 1000ms)
+    await vi.advanceTimersByTimeAsync(1500);
+
+    // Second spawn should now exist — emit success
+    expect(procs).toHaveLength(2);
+    emitCLIStream(procs[1], 'Success after retry');
+
+    const result = await promise;
+    expect(result.text).toBe('Success after retry');
+    expect(procs).toHaveLength(2);
+  });
+
+  it('does not retry permanent errors', async () => {
+    const procs: MockProcess[] = [];
+
+    mockSpawn.mockImplementation(() => {
+      const proc = createMockProcess();
+      procs.push(proc);
+      return proc as never;
     });
 
     const client = new LLMClient({ maxRetries: 3 });
     const promise = client.complete('system', 'user');
 
-    // Advance past the exponential backoff (2^0 * 1000 = 1000ms)
-    await vi.advanceTimersByTimeAsync(1500);
+    // Emit 401 — permanent error, should not retry
+    procs[0].stderr.emit('data', Buffer.from('401 Unauthorized'));
+    const ch0 = procs[0].on.mock.calls.find((c) => c[0] === 'close');
+    if (ch0) ch0[1](1);
 
-    const result = await promise;
-    expect(result.text).toBe('Success after retry');
-    expect(callCount).toBe(2);
-  });
-
-  it('does not retry permanent errors', async () => {
-    anthropicCreateMock.mockRejectedValue(
-      new Error('401 Unauthorized')
-    );
-
-    const client = new LLMClient({ maxRetries: 3 });
-
-    // The permanent error wraps in "LLM SDK error: 401 Unauthorized"
-    // isPermanentError checks for '401' in the message
-    await expect(client.complete('system', 'user')).rejects.toThrow('401');
-    expect(anthropicCreateMock).toHaveBeenCalledTimes(1);
+    await expect(promise).rejects.toThrow('401');
+    expect(procs).toHaveLength(1); // no retry
   });
 });
 
