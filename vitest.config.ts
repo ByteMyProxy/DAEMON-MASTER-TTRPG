@@ -8,7 +8,8 @@ export default defineConfig({
     env: {
       RATE_LIMIT_MAX: '10000',
       RATE_LIMIT_WRITE_MAX: '10000',
-      RATE_LIMIT_READ_MAX: '10000'
+      RATE_LIMIT_READ_MAX: '10000',
+      RATE_LIMIT_LLM_MAX: '10000'
     },
     coverage: {
       provider: 'v8',

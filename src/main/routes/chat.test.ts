@@ -1,0 +1,223 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import request from 'supertest';
+import { app, llmClient, chatService } from '../server.js';
+
+process.env.NODE_ENV = 'test';
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+async function createCampaign(): Promise<string> {
+  const res = await request(app).post('/api/campaigns').send({ name: 'Chat Test', tone: 'gritty' });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+async function startSession(campaignId: string): Promise<string> {
+  const res = await request(app).post('/api/sessions/start').send({ campaign_id: campaignId });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+// Mock completeStream to avoid spawning Claude CLI
+function mockCompleteStream(chunks: string[] = ['Hello, ', 'Night City!']) {
+  return vi.spyOn(llmClient, 'completeStream').mockImplementation((_sys, _usr, onChunk) => {
+    const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) => {
+      setImmediate(() => {
+        chunks.forEach((c) => onChunk(c));
+        resolve({ inputTokens: 10, outputTokens: 20 });
+      });
+    });
+    return { promise, abort: vi.fn() };
+  });
+}
+
+// ── Input validation tests ─────────────────────────────────────────────────
+
+describe('Chat API - input validation', () => {
+  it('rejects non-UUID campaign ID', async () => {
+    const res = await request(app)
+      .post('/api/chat/not-a-uuid/message')
+      .send({ session_id: '00000000-0000-4000-8000-000000000001', content: 'hello' });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects missing content', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    const res = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects empty content', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    const res = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: '   ' });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects content exceeding 2000 chars', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    const res = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'a'.repeat(2001) });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects non-UUID session_id', async () => {
+    const campaignId = await createCampaign();
+    const res = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: 'not-a-uuid', content: 'hello' });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects unknown session_id (404)', async () => {
+    const campaignId = await createCampaign();
+    const res = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: '00000000-0000-4000-8000-000000000001', content: 'hello' });
+    expect(res.status).toBe(404);
+  });
+});
+
+// ── History tests ──────────────────────────────────────────────────────────
+
+describe('Chat API - history', () => {
+  it('returns empty messages for new session', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    const res = await request(app)
+      .get(`/api/chat/${campaignId}/messages`)
+      .query({ session_id: sessionId });
+    expect(res.status).toBe(200);
+    expect(res.body.messages).toEqual([]);
+  });
+
+  it('requires session_id query param', async () => {
+    const campaignId = await createCampaign();
+    const res = await request(app).get(`/api/chat/${campaignId}/messages`);
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects non-UUID session_id in history query', async () => {
+    const campaignId = await createCampaign();
+    const res = await request(app)
+      .get(`/api/chat/${campaignId}/messages`)
+      .query({ session_id: 'bad-id' });
+    expect(res.status).toBe(400);
+  });
+});
+
+// ── Message persistence ────────────────────────────────────────────────────
+
+describe('Chat API - message persistence', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('persists player and assistant messages after streaming', async () => {
+    mockCompleteStream(['The streets ', 'are dark.']);
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    const streamRes = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'I look around.' });
+
+    expect(streamRes.status).toBe(200);
+    expect(streamRes.headers['content-type']).toMatch(/text\/event-stream/);
+
+    // Verify messages persisted
+    const historyRes = await request(app)
+      .get(`/api/chat/${campaignId}/messages`)
+      .query({ session_id: sessionId });
+
+    expect(historyRes.status).toBe(200);
+    expect(historyRes.body.messages).toHaveLength(2);
+    expect(historyRes.body.messages[0].role).toBe('player');
+    expect(historyRes.body.messages[0].content).toBe('I look around.');
+    expect(historyRes.body.messages[1].role).toBe('assistant');
+    expect(historyRes.body.messages[1].content).toBe('The streets are dark.');
+  });
+});
+
+// ── Training data export ───────────────────────────────────────────────────
+
+describe('Chat API - training data export', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('returns JSONL content type', async () => {
+    const campaignId = await createCampaign();
+    const res = await request(app)
+      .get(`/api/chat/${campaignId}/export-training-data`);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/x-ndjson/);
+  });
+
+  it('exports training triples for existing messages', async () => {
+    mockCompleteStream(['The megacorp owns everything.']);
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'Who runs this city?' });
+
+    const res = await request(app)
+      .get(`/api/chat/${campaignId}/export-training-data`);
+
+    expect(res.status).toBe(200);
+    const lines = res.text.trim().split('\n').filter(Boolean);
+    expect(lines.length).toBeGreaterThan(0);
+    const first = JSON.parse(lines[0]) as { question: string; answer: string; retrieved_passages: string[] };
+    expect(first.question).toBe('Who runs this city?');
+    expect(first.answer).toBe('The megacorp owns everything.');
+    expect(Array.isArray(first.retrieved_passages)).toBe(true);
+  });
+});
+
+// ── Feedback ───────────────────────────────────────────────────────────────
+
+describe('Chat API - feedback', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('persists feedback on a message', async () => {
+    mockCompleteStream(['Good response.']);
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'Test message' });
+
+    const historyRes = await request(app)
+      .get(`/api/chat/${campaignId}/messages`)
+      .query({ session_id: sessionId });
+    const assistantMsg = (historyRes.body.messages as Array<{ id: string; role: string }>)
+      .find((m) => m.role === 'assistant');
+    expect(assistantMsg).toBeDefined();
+
+    const feedbackRes = await request(app)
+      .patch(`/api/chat/${campaignId}/messages/${assistantMsg!.id}/feedback`)
+      .send({ explicit_rating: 1 });
+    expect(feedbackRes.status).toBe(200);
+    expect(feedbackRes.body.success).toBe(true);
+  });
+
+  it('rejects non-UUID message ID in feedback patch', async () => {
+    const campaignId = await createCampaign();
+    const res = await request(app)
+      .patch(`/api/chat/${campaignId}/messages/bad-id/feedback`)
+      .send({ explicit_rating: 1 });
+    expect(res.status).toBe(400);
+  });
+});
