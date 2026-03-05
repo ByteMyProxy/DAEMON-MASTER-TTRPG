@@ -69,6 +69,18 @@ export class DatabaseService {
     if (currentVersion < 13) {
       this.migrateToV13();
     }
+    if (currentVersion < 14) {
+      this.migrateToV14();
+    }
+  }
+
+  private migrateToV14(): void {
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN end_reason TEXT`);
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN name TEXT`);
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN name_locked INTEGER NOT NULL DEFAULT 0`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(14);
+    })();
   }
 
   private migrateToV13(): void {

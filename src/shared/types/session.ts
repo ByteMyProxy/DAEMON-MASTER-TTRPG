@@ -10,6 +10,9 @@ export interface Session {
   started_at: string;
   ended_at: string | null;
   summary: string | null;
+  end_reason: 'new_chat' | 'manual' | null;
+  name: string | null;
+  name_locked: boolean;
 }
 
 export interface Snapshot {

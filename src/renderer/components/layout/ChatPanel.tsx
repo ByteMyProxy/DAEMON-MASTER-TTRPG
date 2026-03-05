@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from 'react';
-import { MessageSquare, PanelRightClose, PanelRightOpen, ThumbsUp, ThumbsDown, RotateCcw, Send } from 'lucide-react';
+import { MessageSquare, PanelRightClose, PanelRightOpen, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
 import { mechanicsDispatcher } from '@/lib/mechanicsDispatcher';
+import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
 
 interface ChatPanelProps {
@@ -199,15 +200,105 @@ function StreamingBubble({ content }: { content: string }) {
   );
 }
 
+// ── SessionTitle (inline rename) ────────────────────────────────────────────
+
+function formatSessionTitle(session: { name: string | null; started_at: string }): string {
+  if (session.name) return session.name;
+  const d = new Date(session.started_at);
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
+  campaignId: string;
+  sessionId: string;
+  name: string | null;
+  nameLocked: boolean;
+  startedAt: string;
+}) {
+  const { renameSession } = useSessionStore();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const displayTitle = name || formatSessionTitle({ name, started_at: startedAt });
+
+  function startEdit() {
+    setDraft(name ?? '');
+    setEditing(true);
+    setTimeout(() => inputRef.current?.select(), 0);
+  }
+
+  async function confirmEdit() {
+    const trimmed = draft.trim();
+    if (trimmed && trimmed !== name) {
+      await renameSession(campaignId, sessionId, trimmed).catch(() => {});
+    }
+    setEditing(false);
+  }
+
+  function cancelEdit() {
+    setEditing(false);
+  }
+
+  function handleKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Enter') { e.preventDefault(); void confirmEdit(); }
+    if (e.key === 'Escape') cancelEdit();
+  }
+
+  if (editing) {
+    return (
+      <div className="flex items-center gap-1 flex-1 min-w-0">
+        <input
+          ref={inputRef}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={handleKeyDown}
+          maxLength={100}
+          className="flex-1 min-w-0 bg-void border border-neon-cyan/50 rounded px-1.5 py-0.5 text-xs text-text-primary focus:outline-none"
+          autoFocus
+        />
+        <button onClick={() => void confirmEdit()} className="p-0.5 text-neon-green hover:text-neon-green/80"><Check className="w-3 h-3" /></button>
+        <button onClick={cancelEdit} className="p-0.5 text-text-muted hover:text-red-400"><X className="w-3 h-3" /></button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1 flex-1 min-w-0 group">
+      <span className="text-xs text-text-muted truncate">{displayTitle}</span>
+      {!nameLocked && (
+        <button
+          onClick={startEdit}
+          className="opacity-0 group-hover:opacity-100 p-0.5 text-text-muted hover:text-neon-cyan transition-opacity"
+          title="Rename session"
+        >
+          <Pencil className="w-2.5 h-2.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ── ChatPanel ──────────────────────────────────────────────────────────────
 
 export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback } = useChatStore();
   const { page, data: gmData } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
-  const { currentSession } = useSessionStore();
+  const {
+    currentSession,
+    browsingSession,
+    resumedFromDate,
+    dismissResumeBanner,
+    setBrowsingSession,
+    resumeSession,
+    endSession,
+    fetchActiveSession,
+    fetchSessionHistory,
+  } = useSessionStore();
 
   const [input, setInput] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
   // animatingIdRef is written synchronously during render so the new MessageBubble's
   // first render already sees isAnimating=true — preventing the full-content flash.
   const animatingIdRef = useRef<string | null>(null);
@@ -242,12 +333,13 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     });
   }, []);
 
-  // Load history on session change
+  // Load history whenever the displayed session changes (current or browsing)
+  const displaySessionId = browsingSession?.id ?? currentSession?.id;
   useEffect(() => {
-    if (activeCampaign?.id && currentSession?.id) {
-      loadHistory(activeCampaign.id, currentSession.id);
+    if (activeCampaign?.id && displaySessionId) {
+      loadHistory(activeCampaign.id, displaySessionId);
     }
-  }, [activeCampaign?.id, currentSession?.id, loadHistory]);
+  }, [activeCampaign?.id, displaySessionId, loadHistory]);
 
   // Auto-scroll to bottom
   useEffect(() => {
@@ -255,7 +347,7 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   }, [messages, streamingContent]);
 
   const handleSend = async () => {
-    if (!input.trim() || isStreaming || !activeCampaign?.id || !currentSession?.id) return;
+    if (!input.trim() || isStreaming || !activeCampaign?.id || !currentSession?.id || browsingSession) return;
     const text = input.trim();
     setInput('');
     await sendMessage(activeCampaign.id, currentSession.id, text, { page, data: gmData });
@@ -275,6 +367,19 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     if (type === 'regen') await updateFeedback(activeCampaign.id, messageId, { regenerated: true });
   };
 
+  const handleNewChat = async () => {
+    if (!activeCampaign?.id || !currentSession?.id) return;
+    await endSession(currentSession.id, '', 'new_chat');
+    await fetchActiveSession(activeCampaign.id);
+  };
+
+  const handleOpenHistory = () => {
+    if (activeCampaign?.id) {
+      void fetchSessionHistory(activeCampaign.id);
+    }
+    setHistoryOpen(true);
+  };
+
   if (collapsed) {
     return (
       <div className="flex flex-col items-center border-l border-border bg-surface py-3 px-1">
@@ -289,7 +394,8 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     );
   }
 
-  const noSession = !activeCampaign || !currentSession;
+  const isBrowsing = !!browsingSession;
+  const inputDisabled = isBrowsing || isStreaming || !activeCampaign || !currentSession;
 
   return (
     <div
@@ -311,17 +417,82 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
         </button>
       </div>
 
+      {/* Session sub-header */}
+      {activeCampaign && currentSession && (
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border/50 bg-void/30 flex-shrink-0">
+          {isBrowsing ? (
+            <>
+              <span className="text-xs text-text-muted truncate flex-1">
+                {formatSessionTitle({ name: browsingSession.name, started_at: browsingSession.started_at })}
+              </span>
+              <span className="text-xs text-neon-cyan/60 shrink-0">read-only</span>
+              <button
+                onClick={() => void resumeSession(browsingSession)}
+                className="p-0.5 text-text-muted hover:text-neon-green ml-1"
+                title="Continue this session"
+              >
+                <CornerDownLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setBrowsingSession(null)}
+                className="p-0.5 text-text-muted hover:text-neon-cyan"
+                title="Return to current session"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </>
+          ) : (
+            <>
+              <SessionTitle
+                campaignId={activeCampaign.id}
+                sessionId={currentSession.id}
+                name={currentSession.name}
+                nameLocked={currentSession.name_locked}
+                startedAt={currentSession.started_at}
+              />
+              <button
+                onClick={() => void handleNewChat()}
+                className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                title="New chat"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+              <button
+                onClick={handleOpenHistory}
+                className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                title="Session history"
+              >
+                <History className="w-3 h-3" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Resume banner */}
+      {resumedFromDate && !isBrowsing && (
+        <div className="flex items-center justify-between px-3 py-1.5 bg-neon-cyan/5 border-b border-neon-cyan/20 flex-shrink-0">
+          <span className="text-xs text-neon-cyan/70">
+            Resumed from {new Date(resumedFromDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+          </span>
+          <button
+            onClick={dismissResumeBanner}
+            className="text-text-muted hover:text-neon-cyan"
+            title="Dismiss"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
       {/* Message list */}
       <div className="flex-1 overflow-y-auto p-3">
-        {noSession ? (
+        {messages.length === 0 && !isStreaming ? (
           <div className="flex flex-col items-center justify-center h-full text-center">
             <MessageSquare className="w-10 h-10 text-text-muted mb-3 opacity-50" />
-            <p className="text-sm text-text-muted">Start a session to chat with your GM.</p>
-          </div>
-        ) : messages.length === 0 && !isStreaming ? (
-          <div className="flex flex-col items-center justify-center h-full text-center">
-            <MessageSquare className="w-10 h-10 text-text-muted mb-3 opacity-50" />
-            <p className="text-sm text-text-muted">What do you do?</p>
+            <p className="text-sm text-text-muted">
+              {isBrowsing ? 'No messages in this session.' : 'What do you do?'}
+            </p>
           </div>
         ) : (
           <>
@@ -351,14 +522,14 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={noSession ? 'Start a session first…' : 'What do you do? (Enter to send)'}
-            disabled={noSession || isStreaming}
+            placeholder={isBrowsing ? 'Viewing past session — read only' : 'What do you do? (Enter to send)'}
+            disabled={inputDisabled}
             rows={2}
             className="flex-1 resize-none rounded bg-void border border-border text-sm text-text-primary placeholder:text-text-muted px-2 py-1.5 focus:outline-none focus:border-neon-cyan/50 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <button
-            onClick={handleSend}
-            disabled={!input.trim() || isStreaming || noSession}
+            onClick={() => void handleSend()}
+            disabled={!input.trim() || inputDisabled}
             className="p-2 rounded bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan hover:bg-neon-cyan/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors flex-shrink-0"
             title="Send"
           >
@@ -366,6 +537,15 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
           </button>
         </div>
       </div>
+
+      {/* Session history drawer */}
+      {activeCampaign && (
+        <SessionHistoryDrawer
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          campaignId={activeCampaign.id}
+        />
+      )}
     </div>
   );
 }

@@ -168,7 +168,6 @@ gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
 const campaignManager = new CampaignManager(db);
 const characterManager = new CharacterManager(db, inventoryService);
-const sessionManager = new SessionManager(db, campaignManager);
 const combatService = new CombatService(db, campaignManager);
 const reputationService = new ReputationService(db, campaignManager);
 const renderingService = new CognitiveRenderingService(db, campaignManager);
@@ -197,6 +196,7 @@ const markdownExtractor = new MarkdownExtractor(db, {
 const vectorService = new VectorizationService(chromadb, db);
 
 const llmClient = new LLMClient();
+const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
 const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
@@ -273,6 +273,7 @@ app.post('/api/campaigns', writeRateLimit);
 app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
 app.post('/api/sessions/*', writeRateLimit);
+app.patch('/api/sessions/*', writeRateLimit);
 app.get('/api/sessions/*', readRateLimit);
 app.delete('/api/rag/entities/:id', writeRateLimit);
 app.post('/api/game/*', writeRateLimit);

@@ -133,7 +133,7 @@ export class LLMClient {
         '--verbose',
         '--print',
         '--model', 'sonnet',
-        '--max-turns', '1',
+        '--max-turns', '3',
         // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
         // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
         // subprocess) because it cannot render the tool-permission prompt. Risk is
@@ -258,7 +258,7 @@ export class LLMClient {
     const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve, reject) => {
       const args = [
         '--output-format', 'stream-json', '--verbose', '--print',
-        '--model', 'sonnet', '--max-turns', '1',
+        '--model', 'sonnet', '--max-turns', '3',
         // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
         // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
         // subprocess) because it cannot render the tool-permission prompt. Risk is
@@ -271,7 +271,7 @@ export class LLMClient {
       proc.stdin!.write(userPrompt, 'utf8');
       proc.stdin!.end();
 
-      let buf = ''; let inputTokens = 0; let outputTokens = 0;
+      let buf = ''; let inputTokens = 0; let outputTokens = 0; let hasText = false;
       proc.stdout!.on('data', (data: Buffer) => {
         buf += data.toString();
         const lines = buf.split('\n'); buf = lines.pop() ?? '';
@@ -281,11 +281,14 @@ export class LLMClient {
             const event = JSON.parse(trimmed) as ClaudeStreamEvent;
             if (event.type === 'assistant') {
               for (const block of (event as ClaudeAssistantMessage).message.content) {
-                if (block.type === 'text' && block.text) onChunk(block.text);
+                if (block.type === 'text' && block.text) { onChunk(block.text); hasText = true; }
               }
             } else if (event.type === 'result') {
               const r = event as ClaudeResult;
               if (r.is_error) { reject(new Error(`CLI error: ${r.error ?? r.result}`)); return; }
+              // Fallback: when Claude uses tools its assistant turn has tool_use blocks (no text).
+              // The result event carries the final synthesised text in r.result.
+              if (!hasText && r.result) { onChunk(r.result); hasText = true; }
               inputTokens = r.usage.input_tokens; outputTokens = r.usage.output_tokens;
             }
           } catch { /* skip malformed line */ }

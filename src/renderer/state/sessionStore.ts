@@ -4,35 +4,58 @@ import type { Session, Snapshot } from '@shared/types/session';
 
 interface SessionState {
   currentSession: Session | null;
+  sessionHistory: Session[];
+  resumedFromDate: string | null;   // ISO string of started_at when resuming from a prior day
+  browsingSession: Session | null;  // session currently viewed in history drawer
   snapshots: Snapshot[];
   loading: boolean;
   error: string | null;
   fetchActiveSession: (campaignId: string) => Promise<void>;
   startSession: (campaignId: string) => Promise<void>;
-  endSession: (sessionId: string, summary?: string) => Promise<void>;
+  endSession: (sessionId: string, summary?: string, endReason?: 'new_chat' | 'manual') => Promise<void>;
   fetchSnapshots: (campaignId: string) => Promise<void>;
   saveSnapshot: (campaignId: string, name: string) => Promise<void>;
   restoreSnapshot: (snapshotId: string) => Promise<void>;
+  fetchSessionHistory: (campaignId: string) => Promise<void>;
+  renameSession: (campaignId: string, sessionId: string, name: string) => Promise<void>;
+  dismissResumeBanner: () => void;
+  setBrowsingSession: (session: Session | null) => void;
+  resumeSession: (session: Session) => Promise<void>;
   clearSession: () => void;
 }
 
 export const useSessionStore = create<SessionState>((set, get) => ({
   currentSession: null,
+  sessionHistory: [],
+  resumedFromDate: null,
+  browsingSession: null,
   snapshots: [],
   loading: false,
   error: null,
 
   fetchActiveSession: async (campaignId: string) => {
     try {
-      const session = await apiClient.get<Session>(`/api/sessions/active/${campaignId}`);
-      set({ currentSession: session });
-    } catch (err) {
-      // 404 means no active session — not an error
-      if (err instanceof ApiError && err.status === 404) {
-        set({ currentSession: null });
-        return;
+      let session: Session;
+      try {
+        session = await apiClient.get<Session>(`/api/sessions/active/${campaignId}`);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) {
+          // No active session — auto-create one transparently
+          session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
+          set({ currentSession: session, resumedFromDate: null });
+          return;
+        }
+        throw err;
       }
-      set({ error: err instanceof Error ? err.message : 'Failed to fetch active session' });
+
+      // Show resume banner only when resuming a session started on a previous calendar day
+      const sessionDate = session.started_at.slice(0, 10);
+      const today = new Date().toISOString().slice(0, 10);
+      const resumedFromDate = sessionDate < today ? session.started_at : null;
+
+      set({ currentSession: session, resumedFromDate });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to fetch session' });
     }
   },
 
@@ -47,10 +70,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  endSession: async (sessionId: string, summary?: string) => {
+  endSession: async (sessionId: string, summary?: string, endReason: 'new_chat' | 'manual' = 'manual') => {
     set({ error: null });
     try {
-      await apiClient.post(`/api/sessions/${sessionId}/end`, { summary: summary || '' });
+      await apiClient.post(`/api/sessions/${sessionId}/end`, {
+        summary: summary || '',
+        end_reason: endReason,
+      });
       set({ currentSession: null });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to end session' });
@@ -89,7 +115,56 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
+  fetchSessionHistory: async (campaignId: string) => {
+    try {
+      const sessions = await apiClient.get<Session[]>(`/api/sessions/${campaignId}/history`);
+      set({ sessionHistory: sessions });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to fetch session history' });
+    }
+  },
+
+  renameSession: async (campaignId: string, sessionId: string, name: string) => {
+    try {
+      await apiClient.patch(`/api/sessions/${campaignId}/${sessionId}/rename`, { name });
+      const { currentSession, sessionHistory } = get();
+      if (currentSession?.id === sessionId) {
+        set({ currentSession: { ...currentSession, name, name_locked: true } });
+      }
+      set({
+        sessionHistory: sessionHistory.map(s =>
+          s.id === sessionId ? { ...s, name, name_locked: true } : s
+        ),
+      });
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to rename session' });
+      throw err;
+    }
+  },
+
+  dismissResumeBanner: () => {
+    set({ resumedFromDate: null });
+  },
+
+  setBrowsingSession: (session: Session | null) => {
+    set({ browsingSession: session });
+  },
+
+  resumeSession: async (session: Session) => {
+    const { currentSession } = get();
+    // Cleanly end the current active session before promoting the browsed one
+    if (currentSession && currentSession.id !== session.id) {
+      try {
+        await apiClient.post(`/api/sessions/${currentSession.id}/end`, {
+          summary: '',
+          end_reason: 'new_chat',
+        });
+      } catch { /* best-effort */ }
+    }
+    set({ currentSession: session, browsingSession: null, resumedFromDate: null });
+  },
+
   clearSession: () => {
-    set({ currentSession: null, snapshots: [] });
+    set({ currentSession: null, sessionHistory: [], resumedFromDate: null, browsingSession: null, snapshots: [] });
   },
 }));

@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { ValidationError } from '../../shared/errors.js';
+import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 
@@ -37,13 +37,20 @@ router.post('/:id/end', async (req: Request, res: Response, next: NextFunction) 
       throw new ValidationError('Invalid session ID format');
     }
 
-    const { summary } = req.body as Record<string, unknown>;
+    const { summary, end_reason } = req.body as Record<string, unknown>;
 
     if (summary !== undefined && typeof summary !== 'string') {
       throw new ValidationError('Summary must be a string');
     }
+    if (end_reason !== undefined && end_reason !== 'new_chat' && end_reason !== 'manual') {
+      throw new ValidationError('end_reason must be "new_chat" or "manual"');
+    }
 
-    await svc.sessionManager.endSession(req.params.id, (summary as string) || '');
+    await svc.sessionManager.endSession(
+      req.params.id,
+      (summary as string) || '',
+      (end_reason as 'new_chat' | 'manual') ?? 'manual'
+    );
 
     res.json({ success: true });
   } catch (error) {
@@ -125,6 +132,50 @@ router.get('/active/:campaignId', async (req: Request, res: Response, next: Next
       return res.status(404).json({ error: 'No active session' });
     }
     res.json(session);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/sessions/:campaignId/history - List all sessions for a campaign
+router.get('/:campaignId/history', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+    const sessions = await svc.sessionManager.listSessions(req.params.campaignId);
+    res.json(sessions);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PATCH /api/sessions/:campaignId/:id/rename - Rename a session (player manual rename, locks name)
+router.patch('/:campaignId/:id/rename', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+    if (!isValidUUID(req.params.id)) {
+      throw new ValidationError('Invalid session ID format');
+    }
+
+    const { name } = req.body as Record<string, unknown>;
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (!trimmedName || trimmedName.length > 100) {
+      throw new ValidationError('name must be a non-empty string ≤100 chars');
+    }
+
+    // Ownership check: verify session belongs to the specified campaign
+    const session = await svc.sessionManager.getSession(req.params.id);
+    if (!session || session.campaign_id !== req.params.campaignId) {
+      throw new NotFoundError('Session');
+    }
+
+    await svc.sessionManager.renameSession(req.params.id, trimmedName);
+    res.json({ success: true });
   } catch (error) {
     next(error);
   }
