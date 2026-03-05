@@ -283,7 +283,7 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
 
 export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback } = useChatStore();
-  const { page, data: gmData } = useGMContextStore();
+  const { page, data: gmData, setGMContext } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
   const {
     currentSession,
@@ -332,6 +332,13 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
       console.log('[mechanicsDispatcher:character] mutations:', mutations);
     });
   }, []);
+
+  // Set default gmContext for the chat view; page-specific pages override this on mount
+  useEffect(() => {
+    if (activeCampaign && currentSession) {
+      setGMContext({ page: 'chat', data: {} });
+    }
+  }, [activeCampaign?.id, currentSession?.id, setGMContext]);
 
   // Load history whenever the displayed session changes (current or browsing)
   const displaySessionId = browsingSession?.id ?? currentSession?.id;

@@ -51,7 +51,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
 
     const history = svc.chatService.getHistory(campaignId, sessionId);
     ragContext = await svc.ragSearch.getGMContext({ query: content });
-    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId });
+    const character = await svc.campaignManager.exportCharacter(campaignId);
+    const libraryCharId = await svc.campaignManager.getLibraryCharacterId(campaignId);
+    const inventory = libraryCharId ? svc.inventoryService.getInventory(libraryCharId) : [];
+    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId, character, inventory });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(
       history,
