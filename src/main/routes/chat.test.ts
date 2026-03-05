@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
-import { app, llmClient, chatService } from '../server.js';
+import { app, llmClient, chatService, campaignManager, inventoryService } from '../server.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -219,5 +219,75 @@ describe('Chat API - feedback', () => {
       .patch(`/api/chat/${campaignId}/messages/bad-id/feedback`)
       .send({ explicit_rating: 1 });
     expect(res.status).toBe(400);
+  });
+});
+
+// ── worldStateJson character injection ─────────────────────────────────────
+
+describe('Chat API - worldState character injection', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('includes character in worldStateJson when character is assigned', async () => {
+    const mockChar = { name: 'Ghost', role: 'Solo', stats: { INT: 6, REF: 8 } };
+    vi.spyOn(campaignManager, 'exportCharacter').mockResolvedValue(mockChar as unknown as never);
+
+    let capturedSystem = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
+      async (_hist, _ctx, _rag, worldState) => { capturedSystem = worldState; return 'prompt'; }
+    );
+    mockCompleteStream(['ok']);
+
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'hello' });
+
+    const parsed = JSON.parse(capturedSystem) as { character: typeof mockChar };
+    expect(parsed.character).toEqual(mockChar);
+  });
+
+  it('includes character:null in worldStateJson when no character assigned', async () => {
+    vi.spyOn(campaignManager, 'exportCharacter').mockResolvedValue(null);
+
+    let capturedSystem = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
+      async (_hist, _ctx, _rag, worldState) => { capturedSystem = worldState; return 'prompt'; }
+    );
+    mockCompleteStream(['ok']);
+
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'hello' });
+
+    const parsed = JSON.parse(capturedSystem) as { character: null };
+    expect(parsed.character).toBeNull();
+  });
+
+  it('includes inventory in worldStateJson when character has items', async () => {
+    vi.spyOn(campaignManager, 'getLibraryCharacterId').mockResolvedValue('lib-char-uuid-1');
+    vi.spyOn(inventoryService, 'getInventory').mockReturnValue(
+      [{ id: 'item-1', item_name: 'Breacher', item_key: 'cyberware:Breacher', item_category: 'cyberware', item_data: '{}', quantity: 1, purchase_price: 500, character_id: 'lib-char-uuid-1', acquired_at: '2026-01-01T00:00:00Z', equipped: 0 }]
+    );
+
+    let capturedSystem = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
+      async (_hist, _ctx, _rag, worldState) => { capturedSystem = worldState; return 'prompt'; }
+    );
+    mockCompleteStream(['ok']);
+
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'hello' });
+
+    const parsed = JSON.parse(capturedSystem) as { inventory: Array<{ item_name: string }> };
+    expect(parsed.inventory).toHaveLength(1);
+    expect(parsed.inventory[0].item_name).toBe('Breacher');
   });
 });
