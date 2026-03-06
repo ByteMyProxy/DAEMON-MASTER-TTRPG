@@ -4,6 +4,9 @@ import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
+import { useCombatStore } from '@/state/combatStore';
+import { useCharacterStore } from '@/state/characterStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { mechanicsDispatcher } from '@/lib/mechanicsDispatcher';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
@@ -16,30 +19,16 @@ interface ChatPanelProps {
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
 
-function MechanicsCard({ block, onApply }: { block: MechanicsBlock; onApply: () => void }) {
-  const [applied, setApplied] = useState(false);
-
-  const handleApply = () => {
-    mechanicsDispatcher.dispatch(block);
-    setApplied(true);
-    onApply();
-  };
-
+function MechanicsCard({ block }: { block: MechanicsBlock }) {
   return (
     <div className="mt-2 border border-neon-cyan/30 bg-void rounded p-2 text-xs font-mono text-text-muted">
       <div className="flex items-center justify-between mb-1">
         <span className="text-neon-cyan text-xs font-bold tracking-wider">MECHANICS</span>
-        <button
-          onClick={handleApply}
-          disabled={applied}
-          className={`px-2 py-0.5 rounded text-xs border transition-colors ${
-            applied
-              ? 'border-text-muted text-text-muted cursor-default'
-              : 'border-neon-cyan text-neon-cyan hover:bg-neon-cyan/10'
-          }`}
-        >
-          {applied ? 'Applied' : 'Apply'}
-        </button>
+        {block.state_mutations && block.state_mutations.length > 0 && (
+          <span className="px-2 py-0.5 rounded text-xs border border-text-muted text-text-muted">
+            Applied
+          </span>
+        )}
       </div>
       {block.roll && (
         <div className="mb-1">
@@ -140,7 +129,7 @@ function MessageBubble({
         )}
 
         {mechanics && (
-          <MechanicsCard block={mechanics} onApply={() => {}} />
+          <MechanicsCard block={mechanics} />
         )}
 
         {!isPlayer && (
@@ -324,16 +313,49 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     forceRerender((v) => v + 1);
   }, []);
 
-  // Register combat handler (reference implementation for mechanicsDispatcher)
+  // Register store-backed mechanics handlers
   useEffect(() => {
     mechanicsDispatcher.register('combat', (mutations) => {
-      // Reference implementation: log mutations; combat store integration in future issue
-      console.log('[mechanicsDispatcher:combat] mutations:', mutations);
+      const { applyPlayerStatusDelta } = useCombatStore.getState();
+      for (const m of mutations) {
+        if (m.delta !== undefined) applyPlayerStatusDelta(m.field, m.delta);
+      }
     });
     mechanicsDispatcher.register('character', (mutations) => {
-      console.log('[mechanicsDispatcher:character] mutations:', mutations);
+      const charState = useCharacterStore.getState();
+      for (const m of mutations) {
+        if (m.field === 'character.money' && m.delta !== undefined && charState.libraryCharacterId) {
+          void useInventoryStore.getState().adjustBalance(
+            charState.libraryCharacterId, m.delta, 'GM: mechanics update', 'gm_grant'
+          ).catch(() => { /* silent — GM mutations are best-effort */ });
+        } else if (m.delta !== undefined) {
+          charState.applyCharacterFieldDelta(m.field, m.delta);
+        }
+      }
+    });
+    // inventory namespace: handles LLM mutations that use `inventory.balance` field
+    mechanicsDispatcher.register('inventory', (mutations) => {
+      const { libraryCharacterId } = useCharacterStore.getState();
+      if (!libraryCharacterId) return;
+      for (const m of mutations) {
+        if (m.field === 'inventory.balance' && m.delta !== undefined) {
+          void useInventoryStore.getState().adjustBalance(
+            libraryCharacterId, m.delta, 'GM: mechanics update', 'gm_grant'
+          ).catch(() => { /* silent — GM mutations are best-effort */ });
+        }
+      }
     });
   }, []);
+
+  // Auto-dispatch mechanics fence when a new assistant message commits from streaming.
+  // Gated on animatingId so history loads never trigger dispatch.
+  useEffect(() => {
+    if (!animatingId) return;
+    const last = messages[messages.length - 1];
+    if (!last || last.id !== animatingId) return;
+    const block = mechanicsDispatcher.parseFence(last.content);
+    if (block) mechanicsDispatcher.dispatch(block);
+  }, [animatingId, messages]);
 
   // Set default gmContext for the chat view; page-specific pages override this on mount
   useEffect(() => {
@@ -562,7 +584,7 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
             onKeyDown={handleKeyDown}
             placeholder={isBrowsing ? 'Viewing past session — read only' : 'What do you do? (Enter to send)'}
             disabled={inputDisabled}
-            rows={2}
+            rows={4}
             className="flex-1 resize-none rounded bg-void border border-border text-sm text-text-primary placeholder:text-text-muted px-2 py-1.5 focus:outline-none focus:border-neon-cyan/50 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <button

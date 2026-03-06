@@ -42,17 +42,24 @@ When a rule interaction occurs that changes game state, you append a mechanics b
   "roll": { "skill": "Athletics", "base": 14, "dv": 15, "result": "MISS" },
   "damage": { "amount": 8, "location": "torso", "armor_remaining": 4 },
   "state_mutations": [
-    { "field": "armorBody.current", "delta": -2 },
-    { "field": "character.hp", "delta": -6 }
+    { "field": "combat.armorBody.current", "delta": -2 },
+    { "field": "combat.hp", "delta": -6 }
   ]
 }
 MECHANICS-->
 ```
 
-**Field format for `state_mutations`**:
-- `field`: dot-notation path (e.g., `character.hp`, `armorBody.current`, `combat.initiative`)
-- `delta`: numeric change (positive or negative)
-- `value`: absolute set (for non-numeric state, e.g., `{ "field": "combat.status", "value": "engaged" }`)
+**Valid `state_mutations` fields (use ONLY these exact strings)**:
+| field | effect |
+|---|---|
+| `combat.hp` | Player HP in the combat tracker |
+| `combat.armorHead.current` | Head armor SP |
+| `combat.armorBody.current` | Body armor SP |
+| `character.money` | Eurobuck balance (positive = earn, negative = spend) |
+| `inventory.balance` | Eurobuck balance (alias for character.money) |
+
+- `delta`: numeric change (positive or negative). Use for HP, SP, and money changes.
+- `value`: absolute set for non-numeric state (rarely needed)
 
 Only include the mechanics block when there is actual game-state change. Pure narrative scenes do not need it.
 
