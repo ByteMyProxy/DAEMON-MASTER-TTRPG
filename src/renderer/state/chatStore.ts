@@ -57,7 +57,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
 
       if (!res.ok || !res.body) {
-        throw new Error(`Chat request failed: ${res.status}`);
+        const err = await res.json().catch(() => ({})) as { error?: string; message?: string };
+        throw new Error(err.error ?? err.message ?? `Chat request failed: ${res.status}`);
       }
 
       const reader = res.body.getReader();

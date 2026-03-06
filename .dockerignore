@@ -10,7 +10,9 @@ test-data*/
 .env.*
 .omc/
 .claude/
+!.claude/agents/
 *.md
+!.claude/agents/*.md
 *.test.ts
 vitest.config.*
 tsconfig.json

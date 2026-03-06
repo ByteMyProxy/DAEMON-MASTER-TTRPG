@@ -24,11 +24,23 @@ function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
     if (typeof r.skill !== 'string' || typeof r.base !== 'number' || typeof r.dv !== 'number') return false;
     if (!['HIT', 'MISS', 'CRITICAL'].includes(String(r.result))) return false;
   }
+  if (b.damage !== undefined) {
+    if (typeof b.damage !== 'object' || b.damage === null) return false;
+    if (hasDangerousKeys(b.damage)) return false;
+    const d = b.damage as Record<string, unknown>;
+    if (typeof d.amount !== 'number' || !Number.isFinite(d.amount)) return false;
+    if (typeof d.location !== 'string') return false;
+    if (typeof d.armor_remaining !== 'number' || !Number.isFinite(d.armor_remaining)) return false;
+  }
   if (b.state_mutations !== undefined) {
     if (!Array.isArray(b.state_mutations)) return false;
     for (const m of b.state_mutations) {
       if (typeof m !== 'object' || m === null) return false;
-      if (typeof (m as Record<string, unknown>).field !== 'string') return false;
+      if (hasDangerousKeys(m)) return false;
+      const mut = m as Record<string, unknown>;
+      if (typeof mut.field !== 'string') return false;
+      if (mut.delta !== undefined && (typeof mut.delta !== 'number' || !Number.isFinite(mut.delta as number))) return false;
+      if (mut.value !== undefined && !['string', 'number', 'boolean'].includes(typeof mut.value) && mut.value !== null) return false;
     }
   }
   return true;
