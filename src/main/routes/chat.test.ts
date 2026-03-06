@@ -59,12 +59,12 @@ describe('Chat API - input validation', () => {
     expect(res.status).toBe(400);
   });
 
-  it('rejects content exceeding 2000 chars', async () => {
+  it('rejects content exceeding 8000 chars', async () => {
     const campaignId = await createCampaign();
     const sessionId = await startSession(campaignId);
     const res = await request(app)
       .post(`/api/chat/${campaignId}/message`)
-      .send({ session_id: sessionId, content: 'a'.repeat(2001) });
+      .send({ session_id: sessionId, content: 'a'.repeat(8001) });
     expect(res.status).toBe(400);
   });
 
