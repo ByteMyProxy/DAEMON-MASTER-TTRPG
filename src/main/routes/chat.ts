@@ -50,7 +50,18 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     svc.chatService.persistMessage(campaignId, sessionId, 'player', content);
 
     const history = svc.chatService.getHistory(campaignId, sessionId);
-    ragContext = await svc.ragSearch.getGMContext({ query: content });
+
+    // For long messages, distill a focused RAG query via LLM rather than truncating.
+    // Short messages (≤1000 chars) go straight through — no extra latency.
+    let ragQuery = content;
+    if (content.length > 1000) {
+      const { text } = await svc.llmClient.complete(
+        'You extract concise search queries from TTRPG player messages. Return ONLY a search query of 50-150 words capturing the key rules, lore, or game-state topics in the message. No explanation, no preamble.',
+        content,
+      ).catch(() => ({ text: content.slice(0, 1000) }));
+      ragQuery = text.trim().slice(0, 1000);
+    }
+    ragContext = await svc.ragSearch.getGMContext({ query: ragQuery });
     const character = await svc.campaignManager.exportCharacter(campaignId);
     const libraryCharId = await svc.campaignManager.getLibraryCharacterId(campaignId);
     const inventory = libraryCharId ? svc.inventoryService.getInventory(libraryCharId) : [];

@@ -9,8 +9,8 @@ const STORAGE_KEY_WIDTH = 'daemon-master:chat-panel-width';
 const STORAGE_KEY_COLLAPSED = 'daemon-master:chat-panel-collapsed';
 const STORAGE_KEY_SIDEBAR = 'daemon-master:sidebar-collapsed';
 const MIN_WIDTH = 240;
-const MAX_WIDTH = 600;
-const DEFAULT_WIDTH = 320;
+const MAX_WIDTH = 900;
+const DEFAULT_WIDTH = 480;
 const AUTO_COLLAPSE_BREAKPOINT = 1024;
 
 function parseSavedWidth(): number {
