@@ -5,7 +5,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { CampaignManager } from './CampaignManager.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { writeJsonAtomic, readJson } from '../../utils/json.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { Session, Snapshot, WorldState } from '../../../shared/types/session.js';
 
@@ -215,6 +215,27 @@ export class SessionManager {
     this.db.getDatabase().prepare(
       'UPDATE sessions SET name = ? WHERE id = ? AND name_locked = 0'
     ).run(safeName, sessionId);
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    const session = this.db.getDatabase().prepare(
+      'SELECT id, campaign_id, ended_at FROM sessions WHERE id = ?'
+    ).get(sessionId) as { id: string; campaign_id: string; ended_at: string | null } | undefined;
+
+    if (!session) {
+      throw new NotFoundError('Session');
+    }
+    if (!session.ended_at) {
+      throw new ConflictError('Cannot delete an active session');
+    }
+
+    const result = this.db.getDatabase().prepare(
+      'DELETE FROM sessions WHERE id = ?'
+    ).run(sessionId);
+
+    if (result.changes === 0) {
+      throw new NotFoundError('Session');
+    }
   }
 
   async listSnapshots(campaignId: string): Promise<Snapshot[]> {

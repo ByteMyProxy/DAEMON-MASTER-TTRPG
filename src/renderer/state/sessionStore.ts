@@ -18,6 +18,7 @@ interface SessionState {
   restoreSnapshot: (snapshotId: string) => Promise<void>;
   fetchSessionHistory: (campaignId: string) => Promise<void>;
   renameSession: (campaignId: string, sessionId: string, name: string) => Promise<void>;
+  deleteSession: (campaignId: string, sessionId: string) => Promise<void>;
   dismissResumeBanner: () => void;
   setBrowsingSession: (session: Session | null) => void;
   resumeSession: (session: Session) => Promise<void>;
@@ -138,6 +139,26 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to rename session' });
+      throw err;
+    }
+  },
+
+  deleteSession: async (campaignId: string, sessionId: string) => {
+    try {
+      await apiClient.delete(`/api/sessions/${campaignId}/${sessionId}`);
+      set({ sessionHistory: get().sessionHistory.filter(s => s.id !== sessionId) });
+      if (get().browsingSession?.id === sessionId) {
+        set({ browsingSession: null });
+      }
+    } catch (err) {
+      // Re-fetch history to reconcile local state with server on failure
+      try {
+        const history = await apiClient.get<Session[]>(`/api/sessions/${campaignId}/history`);
+        set({ sessionHistory: history });
+      } catch {
+        // If re-fetch also fails, just set the error
+      }
+      set({ error: err instanceof Error ? err.message : 'Failed to delete session' });
       throw err;
     }
   },
