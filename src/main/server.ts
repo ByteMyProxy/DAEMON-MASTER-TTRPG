@@ -112,8 +112,11 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   // L-2: Disable deprecated XSS auditor (CSP provides protection)
   res.setHeader('X-XSS-Protection', '0');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  // L-1: HSTS for reverse proxy deployments
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  // L-1: HSTS for reverse proxy deployments — only set over HTTPS to avoid poisoning
+  // plain-HTTP clients (Tailscale, localhost) into upgrade loops with no TLS server.
+  if (_req.secure || _req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   next();
 });
 
