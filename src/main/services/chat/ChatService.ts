@@ -14,7 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const GM_NARRATOR_PATH = path.resolve(__dirname, '../../../../.claude/agents/gm-narrator.md');
 
 const HISTORY_LIMIT = 20;
-const CONTENT_MAX_CHARS = 2000;
+const CONTENT_MAX_CHARS = 8000;
 
 export class ChatService {
   private personaCache: string | null = null;
@@ -125,7 +125,7 @@ export class ChatService {
       ragContextXml,
       // Advisory 3 (milestone): wrap conversation history in XML delimiters.
       `<conversation_history>\n${historyBlock}\n</conversation_history>`,
-      'When a rule interaction occurs, append a mechanics block:\n<!--MECHANICS\n{"roll":{"skill":"...","base":0,"dv":0,"result":"HIT|MISS|CRITICAL"},"state_mutations":[{"field":"armorBody.current","delta":-4}]}\nMECHANICS-->',
+      'When a rule interaction occurs, append a mechanics block at the END of your response:\n<!--MECHANICS\n{"roll":{"skill":"Athletics","base":14,"dv":15,"result":"MISS"},"damage":{"amount":8,"location":"torso","armor_remaining":4},"state_mutations":[{"field":"combat.armorBody.current","delta":-2},{"field":"combat.hp","delta":-6}]}\nMECHANICS-->\nValid state_mutations fields: "combat.hp" (player HP), "combat.armorHead.current" (head SP), "combat.armorBody.current" (body SP), "character.money" (eb balance), "inventory.balance" (eb balance). Use ONLY these exact field strings.',
     ];
 
     return parts.join('\n\n');

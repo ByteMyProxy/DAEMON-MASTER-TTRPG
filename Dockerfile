@@ -25,6 +25,7 @@ RUN npm install -g @anthropic-ai/claude-code@2.1.50
 COPY dist/ ./dist/
 COPY src/shared/ ./src/shared/
 COPY .mcp.json ./
+COPY .claude/agents/ ./.claude/agents/
 
 RUN mkdir -p /app/data /app/pdfs /app/temp-uploads /app/.uv-cache
 
