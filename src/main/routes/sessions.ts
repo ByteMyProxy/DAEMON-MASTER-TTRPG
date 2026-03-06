@@ -181,4 +181,28 @@ router.patch('/:campaignId/:id/rename', async (req: Request, res: Response, next
   }
 });
 
+// DELETE /api/sessions/:campaignId/:id - Delete an ended session
+router.delete('/:campaignId/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+    if (!isValidUUID(req.params.id)) {
+      throw new ValidationError('Invalid session ID format');
+    }
+
+    // Ownership check: verify session belongs to the specified campaign
+    const session = await svc.sessionManager.getSession(req.params.id);
+    if (!session || session.campaign_id !== req.params.campaignId) {
+      throw new NotFoundError('Session');
+    }
+
+    await svc.sessionManager.deleteSession(req.params.id);
+    res.status(204).send();
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;

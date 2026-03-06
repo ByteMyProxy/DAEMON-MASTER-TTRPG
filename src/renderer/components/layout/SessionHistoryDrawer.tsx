@@ -1,5 +1,5 @@
 import { useRef, useState, KeyboardEvent } from 'react';
-import { X, Pencil, Check, CornerDownLeft } from 'lucide-react';
+import { X, Pencil, Check, CornerDownLeft, Trash2 } from 'lucide-react';
 import { useSessionStore } from '@/state/sessionStore';
 import type { Session } from '@shared/types/session';
 
@@ -29,7 +29,7 @@ function SessionRow({ session, campaignId, isActive, onResume }: {
   isActive: boolean;
   onResume: () => void;
 }) {
-  const { renameSession, setBrowsingSession, resumeSession } = useSessionStore();
+  const { renameSession, setBrowsingSession, resumeSession, deleteSession } = useSessionStore();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -81,37 +81,42 @@ function SessionRow({ session, campaignId, isActive, onResume }: {
               className="flex-1 min-w-0 bg-void border border-neon-cyan/50 rounded px-1.5 py-0.5 text-xs text-text-primary focus:outline-none"
               autoFocus
             />
-            <button onClick={(e) => void confirmEdit(e)} className="p-0.5 text-neon-green hover:text-neon-green/80"><Check className="w-3 h-3" /></button>
-            <button onClick={cancelEdit} className="p-0.5 text-text-muted hover:text-red-400"><X className="w-3 h-3" /></button>
+            <button onClick={(e) => void confirmEdit(e)} className="p-0.5 text-neon-green hover:text-neon-green/80"><Check className="w-3.5 h-3.5" /></button>
+            <button onClick={cancelEdit} className="p-0.5 text-text-muted hover:text-red-400"><X className="w-3.5 h-3.5" /></button>
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-1">
-              <span className="text-xs text-text-primary truncate">{formatSessionLabel(session)}</span>
-              {isActive && <span className="text-xs text-neon-cyan/60 shrink-0">active</span>}
-              {!isActive && isEnded && (
-                <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                  <button
-                    onClick={(e) => { e.stopPropagation(); void resumeSession(session).then(onResume); }}
-                    className="p-0.5 text-text-muted hover:text-neon-green"
-                    title="Continue this session"
-                  >
-                    <CornerDownLeft className="w-2.5 h-2.5" />
-                  </button>
-                  <button
-                    onClick={startEdit}
-                    className="p-0.5 text-text-muted hover:text-neon-cyan"
-                    title="Rename"
-                  >
-                    <Pencil className="w-2.5 h-2.5" />
-                  </button>
-                </div>
-              )}
-            </div>
+            <span className="text-xs text-text-primary truncate block">{formatSessionLabel(session)}</span>
             <div className="text-xs text-text-muted mt-0.5">{formatSessionDate(session)}</div>
           </>
         )}
       </div>
+      {isActive && <span className="text-xs text-neon-cyan/60 shrink-0">active</span>}
+      {!isActive && isEnded && !editing && (
+        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+          <button
+            onClick={(e) => { e.stopPropagation(); void resumeSession(session).then(onResume); }}
+            className="p-1 text-text-muted hover:text-neon-green"
+            title="Continue this session"
+          >
+            <CornerDownLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={startEdit}
+            className="p-1 text-text-muted hover:text-neon-cyan"
+            title="Rename"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); void deleteSession(campaignId, session.id); }}
+            className="p-1 text-text-muted hover:text-red-400"
+            title="Delete session"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
