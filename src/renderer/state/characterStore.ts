@@ -20,6 +20,7 @@ interface CharacterState {
   unassignCharacter: (campaignId: string) => Promise<void>;
   exportCharacter: (campaignId: string) => Promise<LibraryCharacter>;
   clear: () => void;
+  applyCharacterFieldDelta: (field: string, delta: number) => void;
 }
 
 export const useCharacterStore = create<CharacterState>((set) => ({
@@ -149,4 +150,15 @@ export const useCharacterStore = create<CharacterState>((set) => ({
     corpoHeat: null,
     error: null,
   }),
+
+  applyCharacterFieldDelta: (field, delta) =>
+    set((s) => {
+      if (!s.activeCharacter) return s;
+      if (field === 'character.hp') {
+        const hp = s.activeCharacter.hp ?? {};
+        const max = hp.max ?? Infinity;
+        return { activeCharacter: { ...s.activeCharacter, hp: { ...hp, current: Math.max(0, Math.min(max, (hp.current ?? 0) + delta)) } } };
+      }
+      return s;
+    }),
 }));

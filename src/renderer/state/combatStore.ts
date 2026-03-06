@@ -45,6 +45,7 @@ interface CombatState {
   startCombat: () => void;
   endCombat: () => void;
   clearError: () => void;
+  applyPlayerStatusDelta: (field: string, delta: number) => void;
 }
 
 export const useCombatStore = create<CombatState>((set, get) => ({
@@ -108,4 +109,20 @@ export const useCombatStore = create<CombatState>((set, get) => ({
   startCombat: () => set({ round: 1, activeTurnIndex: 0, combatLog: [] }),
   endCombat: () => set({ combatants: [], round: 1, activeTurnIndex: 0, combatLog: [] }),
   clearError: () => set({ error: null }),
+
+  applyPlayerStatusDelta: (field, delta) =>
+    set((s) => {
+      if (!s.status) return s;
+      const st = s.status;
+      if (field === 'combat.hp') {
+        return { status: { ...st, hp: { ...st.hp, current: Math.max(0, Math.min(st.hp.max, st.hp.current + delta)) } } };
+      }
+      if (field === 'combat.armorHead.current') {
+        return { status: { ...st, armor: { ...st.armor, head_sp: { ...st.armor.head_sp, current: Math.max(0, Math.min(st.armor.head_sp.max, st.armor.head_sp.current + delta)) } } } };
+      }
+      if (field === 'combat.armorBody.current') {
+        return { status: { ...st, armor: { ...st.armor, body_sp: { ...st.armor.body_sp, current: Math.max(0, Math.min(st.armor.body_sp.max, st.armor.body_sp.current + delta)) } } } };
+      }
+      return s;
+    }),
 }));
