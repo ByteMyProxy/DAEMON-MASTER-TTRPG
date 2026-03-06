@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -726,6 +727,7 @@ export function CombatPage() {
   } = useCombatStore();
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
   const { activeCharacter, fetchCharacter } = useCharacterStore();
+  const { setGMContext } = useGMContextStore();
 
   // Bootstrap activeCampaign on mount (handles direct navigation to /combat)
   useEffect(() => {
@@ -742,6 +744,31 @@ export function CombatPage() {
       fetchCharacter(activeCampaign.id);
     }
   }, [activeCampaign?.id, activeCharacter, fetchCharacter]);
+
+  // Inject combat state into gmContextStore so the AI GM is aware of combat status
+  useEffect(() => {
+    if (!status) return;
+    const { hp, armor, critical_injuries, death_save_penalty } = status;
+    const woundState =
+      hp.current >= hp.max                  ? 'Full Health'       :
+      hp.current >= Math.ceil(hp.max / 2)   ? 'Lightly Wounded'  :
+      hp.current > 0                         ? 'Seriously Wounded' :
+                                               'Mortally Wounded';
+    setGMContext({
+      page: 'combat',
+      data: {
+        playerHP: hp.current,
+        playerMaxHP: hp.max,
+        woundState,
+        armorHead: { current: armor.head_sp.current, max: armor.head_sp.max },
+        armorBody: { current: armor.body_sp.current, max: armor.body_sp.max },
+        activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated })),
+        deathSaveActive: hp.current <= 0,
+        deathSavePenalty: death_save_penalty,
+      },
+    });
+    return () => { setGMContext({ page: '', data: {} }); };
+  }, [status, setGMContext]);
 
   if (!activeCampaign && !loading) {
     return (
