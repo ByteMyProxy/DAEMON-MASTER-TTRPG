@@ -282,7 +282,7 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
 // ── ChatPanel ──────────────────────────────────────────────────────────────
 
 export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
-  const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback } = useChatStore();
+  const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
   const { page, data: gmData, setGMContext } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
   const {
@@ -305,6 +305,8 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   const [, forceRerender] = useState(0);
   const prevStreamingRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const isCreatingSessionRef = useRef(false);
+  const justCreatedSessionRef = useRef<'pending' | null>(null);
 
   // Synchronously detect streaming→done during render (same pass as the new MessageBubble mount)
   if (prevStreamingRef.current && !isStreaming) {
@@ -344,6 +346,13 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   const displaySessionId = browsingSession?.id ?? currentSession?.id;
   useEffect(() => {
     if (activeCampaign?.id && displaySessionId) {
+      // Skip if a new session is being lazily created. The sentinel is set synchronously
+      // BEFORE fetchActiveSession so it's visible when this effect fires (the store update
+      // inside fetchActiveSession triggers the re-render before the await resolves).
+      if (justCreatedSessionRef.current !== null) {
+        justCreatedSessionRef.current = null;
+        return;
+      }
       loadHistory(activeCampaign.id, displaySessionId);
     }
   }, [activeCampaign?.id, displaySessionId, loadHistory]);
@@ -354,10 +363,25 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   }, [messages, streamingContent]);
 
   const handleSend = async () => {
-    if (!input.trim() || isStreaming || !activeCampaign?.id || !currentSession?.id || browsingSession) return;
+    if (!input.trim() || isStreaming || !activeCampaign?.id || browsingSession) return;
+    if (isCreatingSessionRef.current) return; // prevent duplicate session creation on rapid clicks
+    if (!currentSession?.id) {
+      isCreatingSessionRef.current = true;
+      // Set sentinel BEFORE fetchActiveSession — the store update inside it triggers a re-render
+      // (and the loadHistory effect) before this await resolves, so a post-await write is too late.
+      justCreatedSessionRef.current = 'pending';
+      try {
+        await fetchActiveSession(activeCampaign.id); // auto-creates on 404
+      } finally {
+        isCreatingSessionRef.current = false;
+        justCreatedSessionRef.current = null;
+      }
+    }
+    const sessionId = useSessionStore.getState().currentSession?.id;
+    if (!sessionId) return; // creation failed
     const text = input.trim();
     setInput('');
-    await sendMessage(activeCampaign.id, currentSession.id, text, { page, data: gmData });
+    await sendMessage(activeCampaign.id, sessionId, text, { page, data: gmData });
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -377,7 +401,8 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   const handleNewChat = async () => {
     if (!activeCampaign?.id || !currentSession?.id) return;
     await endSession(currentSession.id, '', 'new_chat');
-    await fetchActiveSession(activeCampaign.id);
+    clearMessages();
+    // Session creation is deferred — endSession already sets currentSession: null
   };
 
   const handleOpenHistory = () => {
@@ -402,7 +427,7 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   }
 
   const isBrowsing = !!browsingSession;
-  const inputDisabled = isBrowsing || isStreaming || !activeCampaign || !currentSession;
+  const inputDisabled = isBrowsing || isStreaming || !activeCampaign;
 
   return (
     <div
@@ -425,7 +450,7 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
       </div>
 
       {/* Session sub-header */}
-      {activeCampaign && currentSession && (
+      {activeCampaign && (
         <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border/50 bg-void/30 flex-shrink-0">
           {isBrowsing ? (
             <>
@@ -450,26 +475,32 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
             </>
           ) : (
             <>
-              <SessionTitle
-                campaignId={activeCampaign.id}
-                sessionId={currentSession.id}
-                name={currentSession.name}
-                nameLocked={currentSession.name_locked}
-                startedAt={currentSession.started_at}
-              />
-              <button
-                onClick={() => void handleNewChat()}
-                className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
-                title="New chat"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
+              {currentSession ? (
+                <>
+                  <SessionTitle
+                    campaignId={activeCampaign.id}
+                    sessionId={currentSession.id}
+                    name={currentSession.name}
+                    nameLocked={currentSession.name_locked}
+                    startedAt={currentSession.started_at}
+                  />
+                  <button
+                    onClick={() => void handleNewChat()}
+                    className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                    title="New chat"
+                  >
+                    <Plus className="w-4.5 h-4.5" />
+                  </button>
+                </>
+              ) : (
+                <span className="text-xs text-text-muted italic flex-1">New Session</span>
+              )}
               <button
                 onClick={handleOpenHistory}
                 className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
                 title="Session history"
               >
-                <History className="w-3 h-3" />
+                <History className="w-4.5 h-4.5" />
               </button>
             </>
           )}

@@ -277,6 +277,7 @@ app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
 app.post('/api/sessions/*', writeRateLimit);
 app.patch('/api/sessions/*', writeRateLimit);
+app.delete('/api/sessions/*', writeRateLimit);
 app.get('/api/sessions/*', readRateLimit);
 app.delete('/api/rag/entities/:id', writeRateLimit);
 app.post('/api/game/*', writeRateLimit);
