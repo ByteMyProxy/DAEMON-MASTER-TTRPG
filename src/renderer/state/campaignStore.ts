@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
 import type { Campaign, CampaignMetadata, CreateCampaignInput } from '@shared/types/campaign';
 
+// Deduplication: Shell, DashboardPage, and ChatPanel all call fetchActiveCampaign on mount.
+// Share a single in-flight Promise so only one GET hits the server.
+let _fetchActiveCampaignInflight: Promise<void> | null = null;
+
 interface CampaignState {
   campaigns: CampaignMetadata[];
   activeCampaign: Campaign | null;
@@ -32,17 +36,26 @@ export const useCampaignStore = create<CampaignState>((set, get) => ({
   },
 
   fetchActiveCampaign: async () => {
-    try {
-      const campaign = await apiClient.get<Campaign>('/api/campaigns/active/current');
-      set({ activeCampaign: campaign });
-    } catch (err) {
-      // 404 means no active campaign — not an error
-      if (err instanceof ApiError && err.status === 404) {
-        set({ activeCampaign: null });
-        return;
+    if (_fetchActiveCampaignInflight) return _fetchActiveCampaignInflight;
+
+    const doFetch = async () => {
+      try {
+        const campaign = await apiClient.get<Campaign>('/api/campaigns/active/current');
+        set({ activeCampaign: campaign });
+      } catch (err) {
+        // 404 means no active campaign — not an error
+        if (err instanceof ApiError && err.status === 404) {
+          set({ activeCampaign: null });
+          return;
+        }
+        set({ error: err instanceof Error ? err.message : 'Failed to fetch active campaign' });
+      } finally {
+        _fetchActiveCampaignInflight = null;
       }
-      set({ error: err instanceof Error ? err.message : 'Failed to fetch active campaign' });
-    }
+    };
+
+    _fetchActiveCampaignInflight = doFetch();
+    return _fetchActiveCampaignInflight;
   },
 
   createCampaign: async (input: CreateCampaignInput) => {

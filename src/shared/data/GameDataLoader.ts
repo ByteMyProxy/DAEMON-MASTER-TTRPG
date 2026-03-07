@@ -1,4 +1,4 @@
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill, NetrunnerProgram, Gear, Fashion } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryTable, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment } from '../types/gamedata.js';
 
 import weaponsData from './cyberpunk-red/weapons.json' with { type: 'json' };
 import armorData from './cyberpunk-red/armor.json' with { type: 'json' };
@@ -8,6 +8,8 @@ import skillsData from './cyberpunk-red/skills.json' with { type: 'json' };
 import netrunnerData from './cyberpunk-red/netrunner.json' with { type: 'json' };
 import gearData from './cyberpunk-red/gear.json' with { type: 'json' };
 import fashionData from './cyberpunk-red/fashion.json' with { type: 'json' };
+import ammunitionData from './cyberpunk-red/ammunition.json' with { type: 'json' };
+import weaponAttachmentsData from './cyberpunk-red/weapon-attachments.json' with { type: 'json' };
 
 // Runtime validation functions
 function validateWeapon(item: unknown): item is Weapon {
@@ -101,6 +103,49 @@ function validateFashion(item: unknown): item is Fashion {
   return true;
 }
 
+function validateCyberware(item: unknown): item is Cyberware {
+  if (typeof item !== 'object' || item === null) return false;
+  const c = item as Record<string, unknown>;
+  const CYBERWARE_CATEGORIES = ['neuralware', 'cyberoptics', 'cyberaudio', 'internal', 'external', 'fashionware', 'borgware', 'cyberlimbs'];
+  const INSTALL_TYPES = ['mall', 'clinic', 'hospital'];
+  return (
+    typeof c.name === 'string' && c.name.length > 0 && c.name.length <= 200 &&
+    CYBERWARE_CATEGORIES.includes(c.type as string) &&
+    typeof c.humanity_loss === 'string' && c.humanity_loss.length > 0 &&
+    typeof c.cost === 'number' &&
+    typeof c.description === 'string' &&
+    INSTALL_TYPES.includes(c.install as string)
+  );
+}
+
+function validateAmmunition(item: unknown): item is Ammunition {
+  if (typeof item !== 'object' || item === null) return false;
+  const a = item as Record<string, unknown>;
+  const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket'];
+  return (
+    typeof a.name === 'string' && a.name.length > 0 && a.name.length <= 200 &&
+    typeof a.cost === 'number' &&
+    (a.cost_unit === 'per_10_units' || a.cost_unit === 'per_unit') &&
+    ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(a.availability as string) &&
+    Array.isArray(a.compatible_ammo_types) && a.compatible_ammo_types.every((t: unknown) => AMMO_TYPES.includes(t as string)) &&
+    typeof a.effect === 'string'
+  );
+}
+
+function validateWeaponAttachment(item: unknown): item is WeaponAttachment {
+  if (typeof item !== 'object' || item === null) return false;
+  const w = item as Record<string, unknown>;
+  return (
+    typeof w.name === 'string' && w.name.length > 0 && w.name.length <= 200 &&
+    typeof w.cost === 'number' &&
+    ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(w.availability as string) &&
+    typeof w.slot_cost === 'number' &&
+    Array.isArray(w.eligible_weapons) && w.eligible_weapons.every((s: unknown) => typeof s === 'string') &&
+    typeof w.prevents_concealment === 'boolean' &&
+    typeof w.effect === 'string'
+  );
+}
+
 function validateNetrunnerProgram(item: unknown): item is NetrunnerProgram {
   if (typeof item !== 'object' || item === null) return false;
   const p = item as Record<string, unknown>;
@@ -163,12 +208,14 @@ function validateGameData<T>(data: unknown[], validator: (item: unknown) => item
 // Validate data at load time
 const weapons = validateGameData(weaponsData, validateWeapon, 'weapon');
 const armor = validateGameData(armorData, validateArmor, 'armor');
-const cyberware = cyberwareData as Cyberware[];
+const cyberware = validateGameData(cyberwareData as unknown[], validateCyberware, 'cyberware');
 const criticalInjuries = criticalInjuriesData as unknown as CriticalInjuryTable;
 const skills = skillsData as Skill[];
 const netrunnerPrograms = validateGameData(netrunnerData, validateNetrunnerProgram, 'netrunner program');
 const gear = validateGameData(gearData, validateGear, 'gear');
 const fashion = validateGameData(fashionData, validateFashion, 'fashion');
+const ammunition = validateGameData(ammunitionData as unknown[], validateAmmunition, 'ammunition');
+const weaponAttachments = validateGameData(weaponAttachmentsData as unknown[], validateWeaponAttachment, 'weapon attachment');
 
 export function getWeapons(): Weapon[] {
   return weapons;
@@ -226,6 +273,14 @@ export function getGear(): Gear[] {
 
 export function getFashion(): Fashion[] {
   return fashion;
+}
+
+export function getAmmunition(): Ammunition[] {
+  return ammunition;
+}
+
+export function getWeaponAttachments(): WeaponAttachment[] {
+  return weaponAttachments;
 }
 
 export function getProgramsByType(type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware'): NetrunnerProgram[] {

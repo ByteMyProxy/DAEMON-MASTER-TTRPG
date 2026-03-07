@@ -109,6 +109,41 @@ export class ChromaDBService {
     }
   }
 
+  async upsertDocuments(
+    collectionName: string,
+    documents: string[],
+    metadatas: Record<string, string>[],
+    ids: string[],
+    embeddings?: number[][]
+  ): Promise<void> {
+    const collection = await this.getOrCreateCollection(collectionName);
+    if (embeddings) {
+      await collection.upsert({ ids, embeddings, documents, metadatas });
+    } else {
+      await collection.upsert({ ids, documents, metadatas });
+    }
+  }
+
+  async deleteWhere(
+    collectionName: string,
+    where: Record<string, string>
+  ): Promise<void> {
+    // SEC: Reject empty-string values and enforce max length to prevent
+    // malformed ChromaDB filters from matching unintended documents.
+    for (const [key, value] of Object.entries(where)) {
+      if (value === '' || value.length > 100) {
+        throw new Error(`Invalid deleteWhere filter: key "${key}" has empty or oversized value`);
+      }
+    }
+    const collection = await this.getOrCreateCollection(collectionName);
+    // ChromaDB v2 requires $and for multi-field filters; single fields use direct equality
+    const entries = Object.entries(where);
+    const chromaWhere = entries.length === 1
+      ? { [entries[0][0]]: { $eq: entries[0][1] } }
+      : { $and: entries.map(([k, v]) => ({ [k]: { $eq: v } })) };
+    await collection.delete({ where: chromaWhere as never });
+  }
+
   private async ensureOllamaModel(): Promise<void> {
     if (this.modelPullPromise) return this.modelPullPromise;
     this.modelPullPromise = this._pullIfNeeded().catch(err => {

@@ -4,6 +4,7 @@ import { Header } from './Header';
 import { ChatPanel } from './ChatPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { useAppStore } from '@/state/appStore';
+import { useCampaignStore } from '@/state/campaignStore';
 
 const STORAGE_KEY_WIDTH = 'daemon-master:chat-panel-width';
 const STORAGE_KEY_COLLAPSED = 'daemon-master:chat-panel-collapsed';
@@ -49,11 +50,19 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(parseSavedSidebarCollapsed);
   const [isResizing, setIsResizing] = useState(false);
   const checkHealth = useAppStore((s) => s.checkHealth);
+  const fetchActiveCampaign = useCampaignStore((s) => s.fetchActiveCampaign);
 
   // Health check at Shell level
   useEffect(() => {
     checkHealth();
   }, [checkHealth]);
+
+  // Ensure active campaign is loaded on any page (not just DashboardPage).
+  // Without this, page refresh on non-dashboard routes leaves activeCampaign null
+  // and ChatPanel never restores the active session.
+  useEffect(() => {
+    void fetchActiveCampaign();
+  }, [fetchActiveCampaign]);
 
   // Auto-collapse below breakpoint
   useEffect(() => {
