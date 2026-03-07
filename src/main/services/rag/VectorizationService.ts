@@ -2,6 +2,10 @@ import { ChromaDBService, ChromaQueryResult } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata } from '../../../shared/types/rag.js';
+import type { GameDataService } from '../GameDataService.js';
+import {
+  getSkills, getCriticalInjuries, getAmmunition, getWeaponAttachments
+} from '../../../shared/data/GameDataLoader.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -16,10 +20,12 @@ export const RESERVED_SOURCE_NAMES = new Set(['null', 'undefined', 'true', 'fals
 export class VectorizationService {
   private chromadb: ChromaDBService;
   private db: DatabaseService;
+  private gameDataService?: GameDataService;
 
-  constructor(chromadb: ChromaDBService, db: DatabaseService) {
+  constructor(chromadb: ChromaDBService, db: DatabaseService, gameDataService?: GameDataService) {
     this.chromadb = chromadb;
     this.db = db;
+    this.gameDataService = gameDataService;
   }
 
   private getCollectionName(target: CollectionTarget): string {
@@ -218,5 +224,294 @@ export class VectorizationService {
       return { healthy: false };
     }
     return { healthy: true };
+  }
+
+  async syncGameData(category?: string): Promise<void> {
+    if (!this.gameDataService) {
+      console.warn('[VectorizationService] syncGameData: no GameDataService injected, skipping');
+      return;
+    }
+
+    // SEC: Strip control chars (except tab/newline), enforce max 200 chars on metadata strings
+    const sanitizeMeta = (s: string): string =>
+      s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').slice(0, 200);
+
+    const toSlug = (name: string): string =>
+      name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+    const collectionName = this.getCollectionName({ scope: 'global', sourceName: 'gamedata' });
+    const BATCH_SIZE = 50;
+
+    const syncCategory = async (
+      catName: string,
+      items: Array<{ id: string; text: string; name: string }>
+    ): Promise<void> => {
+      if (items.length === 0) return;
+      // Deduplicate by ID — same item appears in multiple sourcebooks (Core + Night Market etc.)
+      const seen = new Set<string>();
+      const deduped = items.filter(it => seen.has(it.id) ? false : (seen.add(it.id), true));
+      items = deduped;
+      await this.chromadb.deleteWhere(collectionName, { data_type: 'gamedata', source: catName });
+      for (let i = 0; i < items.length; i += BATCH_SIZE) {
+        const batch = items.slice(i, i + BATCH_SIZE);
+        const ids = batch.map(it => it.id);
+        const documents = batch.map(it => it.text);
+        const metadatas = batch.map(it => ({
+          data_type: 'gamedata',
+          source: catName,
+          item_name: sanitizeMeta(it.name),
+          // Map to filename so VectorizationService.search() renders a non-empty source= attribute
+          // in the XML world context. Without this, the LLM sees source="" and cannot assess
+          // the trustworthiness of the data.
+          filename: `Cyberpunk Red Core Rulebook — ${catName}`,
+        }));
+        const embeddings = await this.chromadb.generateEmbeddings(documents);
+        await this.chromadb.upsertDocuments(collectionName, documents, metadatas, ids, embeddings);
+      }
+      console.log(`[VectorizationService] syncGameData: ${catName} complete (${items.length} items)`);
+    };
+
+    // Build category→items map
+    const allData = this.gameDataService.getAll() as unknown as Record<string, unknown[]>;
+
+    type CategoryDef = { name: string; items: Array<{ id: string; text: string; name: string }> };
+
+    const buildCategories = (): CategoryDef[] => {
+      const cats: CategoryDef[] = [];
+
+      // ── GameDataService categories (7) — returns unknown[], use defensive access ──
+
+      const defStr = (item: unknown, key: string, fallback = ''): string => {
+        const r = item as Record<string, unknown>;
+        return typeof r[key] === 'string' ? r[key] as string :
+               typeof r[key] === 'number' ? String(r[key]) : fallback;
+      };
+      const defNum = (item: unknown, key: string, fallback = 0): number => {
+        const r = item as Record<string, unknown>;
+        return typeof r[key] === 'number' ? r[key] as number : fallback;
+      };
+
+      // weapons
+      if (!category || category === 'weapons') {
+        cats.push({ name: 'weapons', items: (allData['weapons'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Weapon');
+          const type = defStr(item, 'type');
+          const damage = defStr(item, 'damage');
+          const rof = defNum(item, 'rof');
+          const cost = defNum(item, 'cost');
+          const skill = defStr(item, 'skill');
+          const concealable = (item as Record<string, unknown>)['concealable'] === true;
+          const availability = defStr(item, 'availability');
+          const description = defStr(item, 'description');
+          const flavorText = defStr(item, 'flavorText');
+          const extra = [description, flavorText].filter(Boolean).join(' ');
+          const text = [
+            `${name} — ${type.charAt(0).toUpperCase() + type.slice(1)} Weapon`,
+            `Damage: ${damage} | ROF: ${rof} | Cost: ${cost}eb | Skill: ${skill}`,
+            `${concealable ? 'Concealable' : 'Not concealable'} | Availability: ${availability}`,
+            extra,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:weapons:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // armor
+      if (!category || category === 'armor') {
+        cats.push({ name: 'armor', items: (allData['armor'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Armor');
+          const sp = defNum(item, 'sp');
+          const penalty = defNum(item, 'penalty');
+          const r = item as Record<string, unknown>;
+          const covers = Array.isArray(r['covers']) ? (r['covers'] as string[]).join(', ') : '';
+          const cost = defNum(item, 'cost');
+          const availability = defStr(item, 'availability');
+          const description = defStr(item, 'description');
+          const text = [
+            `${name} — Armor`,
+            `SP: ${sp} | Penalty: ${penalty} | Covers: ${covers} | Cost: ${cost}eb`,
+            `Availability: ${availability}`,
+            description,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:armor:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // cyberware
+      if (!category || category === 'cyberware') {
+        cats.push({ name: 'cyberware', items: (allData['cyberware'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Cyberware');
+          const type = defStr(item, 'type');
+          const humanityLoss = defStr(item, 'humanity_loss');
+          const cost = defNum(item, 'cost');
+          const install = defStr(item, 'install');
+          const description = defStr(item, 'description');
+          const r = item as Record<string, unknown>;
+          const foundational = r['foundational'] === true ? ' Foundational.' : '';
+          const requires = defStr(item, 'requires');
+          const requiresStr = requires ? ` Requires: ${requires}.` : '';
+          const text = [
+            `${name} — ${type} (Cyberware)`,
+            `Humanity Loss: ${humanityLoss} | Cost: ${cost}eb | Install: ${install}`,
+            `${foundational}${requiresStr}`,
+            description,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:cyberware:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // gear
+      if (!category || category === 'gear') {
+        cats.push({ name: 'gear', items: (allData['gear'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Gear');
+          const cat = defStr(item, 'category');
+          const cost = defNum(item, 'cost');
+          const availability = defStr(item, 'availability');
+          const description = defStr(item, 'description');
+          const text = [
+            `${name} — ${cat} (Gear)`,
+            `Cost: ${cost}eb | Availability: ${availability}`,
+            description,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:gear:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // fashion
+      if (!category || category === 'fashion') {
+        cats.push({ name: 'fashion', items: (allData['fashion'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Fashion');
+          const cat = defStr(item, 'category');
+          const style = defStr(item, 'style');
+          const cost = defNum(item, 'cost');
+          const availability = defStr(item, 'availability');
+          const description = defStr(item, 'description');
+          const text = [
+            `${name} — ${cat} (Fashion, ${style} style)`,
+            `Cost: ${cost}eb | Availability: ${availability}`,
+            description,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:fashion:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // programs
+      if (!category || category === 'programs') {
+        cats.push({ name: 'programs', items: (allData['programs'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Program');
+          const type = defStr(item, 'type');
+          const cls = defStr(item, 'class');
+          const cost = defNum(item, 'cost');
+          const slotCost = defNum(item, 'slot_cost');
+          const availability = defStr(item, 'availability');
+          const effect = defStr(item, 'effect');
+          const r = item as Record<string, unknown>;
+          const stats = r['stats'] as Record<string, unknown> | undefined;
+          const statsStr = stats
+            ? `ATK: ${stats['atk'] ?? 0} | DEF: ${stats['def'] ?? 0} | REZ: ${stats['rez'] ?? 0}${stats['per'] !== undefined ? ` | PER: ${stats['per']}` : ''}${stats['spd'] !== undefined ? ` | SPD: ${stats['spd']}` : ''}`
+            : '';
+          const notes = defStr(item, 'notes');
+          // Include notes only when it adds information beyond the effect text
+          const notesLine = notes && notes !== effect ? `Notes: ${notes}` : '';
+          const text = [
+            `${name} — ${cls} (Netrunning Program)`,
+            `Cost: ${cost}eb | Slot Cost: ${slotCost} | Availability: ${availability}`,
+            statsStr,
+            effect,
+            notesLine,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:programs:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // vehicles (include even if empty, for completeness)
+      if (!category || category === 'vehicles') {
+        cats.push({ name: 'vehicles', items: (allData['vehicles'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Vehicle');
+          const cost = defNum(item, 'cost');
+          const description = defStr(item, 'description');
+          const text = [`${name} — Vehicle`, `Cost: ${cost}eb`, description].filter(Boolean).join('\n');
+          return { id: `gamedata:vehicles:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // ── GameDataLoader extras (4) — typed arrays, direct access safe ──
+
+      // skills
+      if (!category || category === 'skills') {
+        cats.push({ name: 'skills', items: getSkills().map(skill => {
+          const text = [
+            `${skill.name} — Skill (${skill.stat})`,
+            `Category: ${skill.category}`,
+            skill.description,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:skills:${toSlug(skill.name)}`, text, name: skill.name };
+        })});
+      }
+
+      // critical-injuries
+      if (!category || category === 'critical-injuries') {
+        const table = getCriticalInjuries();
+        const injuryItems: Array<{ id: string; text: string; name: string }> = [];
+        for (const location of ['body', 'head'] as const) {
+          for (const [roll, injury] of Object.entries(table[location])) {
+            const label = `${injury.name} (${location} ${roll})`;
+            const text = [
+              `${injury.name} — Critical Injury (${location}, roll ${roll})`,
+              injury.effect,
+              injury.death_save_penalty ? `Death Save Penalty: ${injury.death_save_penalty}` : '',
+              injury.treatment_dv ? `Treatment DV: ${injury.treatment_dv}` : '',
+            ].filter(Boolean).join('\n');
+            injuryItems.push({ id: `gamedata:critical-injuries:${location}-${toSlug(injury.name)}`, text, name: label });
+          }
+        }
+        cats.push({ name: 'critical-injuries', items: injuryItems });
+      }
+
+      // ammunition
+      if (!category || category === 'ammunition') {
+        cats.push({ name: 'ammunition', items: getAmmunition().map(ammo => {
+          const costUnit = ammo.cost_unit === 'per_10_units' ? 'per 10 units' : 'per unit';
+          const compatible = Array.isArray(ammo.compatible_ammo_types)
+            ? ammo.compatible_ammo_types.join(', ') : '';
+          const text = [
+            `${ammo.name} — Ammunition`,
+            `Cost: ${ammo.cost}eb ${costUnit} | Availability: ${ammo.availability}`,
+            compatible ? `Compatible: ${compatible}` : '',
+            ammo.description ?? '',
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:ammunition:${toSlug(ammo.name)}`, text, name: ammo.name };
+        })});
+      }
+
+      // weapon-attachments
+      if (!category || category === 'weapon-attachments') {
+        cats.push({ name: 'weapon-attachments', items: getWeaponAttachments().map(att => {
+          const eligible = Array.isArray(att.eligible_weapons)
+            ? att.eligible_weapons.join(', ') : '';
+          const text = [
+            `${att.name} — Weapon Attachment`,
+            `Cost: ${att.cost}eb | Slot Cost: ${att.slot_cost} | Availability: ${att.availability}`,
+            eligible ? `Eligible: ${eligible}` : '',
+            att.prevents_concealment ? 'Prevents concealment' : '',
+            att.effect,
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:weapon-attachments:${toSlug(att.name)}`, text, name: att.name };
+        })});
+      }
+
+      return cats;
+    };
+
+    const categories = buildCategories();
+    for (const { name: catName, items } of categories) {
+      try {
+        await syncCategory(catName, items);
+      } catch (err) {
+        console.warn(
+          `[VectorizationService] syncGameData: ${catName} failed (non-fatal):`,
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
   }
 }
