@@ -480,7 +480,7 @@ If you encounter persistent extraction errors:
 
 1. Note the category and sourcebook
 2. Save the reference doc (`.omc/reference/{category}-reference.md`)
-3. Open an issue at `BiteMyProxy/DAEMON-MASTER-TTRPG` with:
+3. Open an issue at `ByteMyProxy/DAEMON-MASTER-TTRPG` with:
    - Error message
    - Reference doc (if generated)
    - Expected vs actual output
