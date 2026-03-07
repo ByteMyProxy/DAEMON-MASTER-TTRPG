@@ -132,7 +132,7 @@ export function SessionHistoryDrawer({ open, onClose, campaignId }: SessionHisto
       <div className="flex-1 bg-black/40" />
       {/* Drawer */}
       <div
-        className="w-64 bg-surface border-l border-border flex flex-col shadow-xl"
+        className="w-[512px] bg-surface border-l border-border flex flex-col shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-3 py-2.5 border-b border-border">

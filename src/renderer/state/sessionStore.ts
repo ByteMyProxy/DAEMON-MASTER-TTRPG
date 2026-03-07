@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
 import type { Session, Snapshot } from '@shared/types/session';
 
+// Deduplication: if multiple callers fire fetchActiveSession concurrently (e.g. on page refresh),
+// share a single in-flight Promise so only one GET/POST hits the server.
+let _fetchSessionInflight: Promise<void> | null = null;
+
 interface SessionState {
   currentSession: Session | null;
   sessionHistory: Session[];
@@ -35,29 +39,40 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   error: null,
 
   fetchActiveSession: async (campaignId: string) => {
-    try {
-      let session: Session;
+    // Deduplicate: if a fetch is already in flight, wait for it instead of firing a second one.
+    // This prevents concurrent page-load effects from each creating a new session.
+    if (_fetchSessionInflight) return _fetchSessionInflight;
+
+    const doFetch = async () => {
       try {
-        session = await apiClient.get<Session>(`/api/sessions/active/${campaignId}`);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) {
-          // No active session — auto-create one transparently
-          session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
-          set({ currentSession: session, resumedFromDate: null });
-          return;
+        let session: Session;
+        try {
+          session = await apiClient.get<Session>(`/api/sessions/active/${campaignId}`);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            // No active session — auto-create one transparently
+            session = await apiClient.post<Session>('/api/sessions/start', { campaign_id: campaignId });
+            set({ currentSession: session, resumedFromDate: null });
+            return;
+          }
+          throw err;
         }
-        throw err;
+
+        // Show resume banner only when resuming a session started on a previous calendar day
+        const sessionDate = session.started_at.slice(0, 10);
+        const today = new Date().toISOString().slice(0, 10);
+        const resumedFromDate = sessionDate < today ? session.started_at : null;
+
+        set({ currentSession: session, resumedFromDate });
+      } catch (err) {
+        set({ error: err instanceof Error ? err.message : 'Failed to fetch session' });
+      } finally {
+        _fetchSessionInflight = null;
       }
+    };
 
-      // Show resume banner only when resuming a session started on a previous calendar day
-      const sessionDate = session.started_at.slice(0, 10);
-      const today = new Date().toISOString().slice(0, 10);
-      const resumedFromDate = sessionDate < today ? session.started_at : null;
-
-      set({ currentSession: session, resumedFromDate });
-    } catch (err) {
-      set({ error: err instanceof Error ? err.message : 'Failed to fetch session' });
-    }
+    _fetchSessionInflight = doFetch();
+    return _fetchSessionInflight;
   },
 
   startSession: async (campaignId: string) => {
@@ -172,17 +187,18 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   },
 
   resumeSession: async (session: Session) => {
-    const { currentSession } = get();
-    // Cleanly end the current active session before promoting the browsed one
-    if (currentSession && currentSession.id !== session.id) {
-      try {
-        await apiClient.post(`/api/sessions/${currentSession.id}/end`, {
-          summary: '',
-          end_reason: 'new_chat',
-        });
-      } catch { /* best-effort */ }
+    // Reactivate the session in the DB (clears ended_at so it persists across page refreshes).
+    // The backend also ends any currently active session for the campaign atomically.
+    try {
+      const reactivated = await apiClient.post<Session>(
+        `/api/sessions/${session.campaign_id}/${session.id}/reactivate`,
+        {}
+      );
+      set({ currentSession: reactivated, browsingSession: null, resumedFromDate: null });
+    } catch (err) {
+      // Surface the error — do not silently set an ended session as currentSession
+      set({ error: err instanceof Error ? err.message : 'Failed to reactivate session' });
     }
-    set({ currentSession: session, browsingSession: null, resumedFromDate: null });
   },
 
   clearSession: () => {
