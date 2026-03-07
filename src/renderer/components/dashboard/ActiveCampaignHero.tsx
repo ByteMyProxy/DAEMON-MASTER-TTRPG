@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useCampaignStore } from '@/state/campaignStore';
-import { useSessionStore } from '@/state/sessionStore';
 import { useCharacterStore } from '@/state/characterStore';
 import type { CampaignTone } from '@shared/types/campaign';
 
@@ -27,15 +26,15 @@ function formatLastPlayed(date: string | null): string {
 
 export function ActiveCampaignHero() {
   const activeCampaign = useCampaignStore((s) => s.activeCampaign);
-  const { fetchActiveSession } = useSessionStore();
   const { fetchCharacter } = useCharacterStore();
 
+  // Session restoration is handled by ChatPanel.restoreOnMount (always mounted in Shell).
+  // Calling fetchActiveSession here would race against that restore and create duplicate sessions.
   useEffect(() => {
     if (activeCampaign?.id) {
-      fetchActiveSession(activeCampaign.id);
       fetchCharacter(activeCampaign.id);
     }
-  }, [activeCampaign?.id, fetchActiveSession, fetchCharacter]);
+  }, [activeCampaign?.id, fetchCharacter]);
 
   if (!activeCampaign) return null;
 
