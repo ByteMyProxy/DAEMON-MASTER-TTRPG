@@ -51,8 +51,8 @@
     "availability": "costly",
     "slot_cost": 1,
     "stats": { "atk": 0, "def": 0, "rez": 7 },
-    "effect": "Lowers the amount of brain damage done to the Netrunner by 4. Only once per Netrun.",
-    "notes": "Once per Netrun.",
+    "effect": "Lowers all brain damage you would receive by 4, as long as this Program remains Rezzed. Only 1 copy of this Program can be running at a time. Each copy of this Program can only be used once per Netrun.",
+    "notes": "Persistent while Rezzed. Unique (1 copy at a time). Once per Netrun per copy.",
     "icon": "Transparent golden armor worn by the Netrunner."
   },
   {

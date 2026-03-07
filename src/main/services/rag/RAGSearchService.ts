@@ -174,6 +174,8 @@ export class RAGSearchService {
       scope: 'global' as const,
       sourceName: source_name,
     }));
+    // Always include game data collection — stored directly in ChromaDB, not via documents table
+    targets.push({ scope: 'global', sourceName: 'gamedata' });
     if (query.campaign_id) {
       targets.push({ scope: 'campaign', campaignId: query.campaign_id });
     }

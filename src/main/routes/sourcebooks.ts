@@ -467,6 +467,9 @@ async function processSourcebook(params: {
       // Step 4: Trigger automatic game data extraction
       await svc.gameDataExtractor.extract(result.document.id, stagingPath, undefined, expectedCategories);
       svc.gameDataService.reloadGameData();
+      svc.vectorService.syncGameData().catch(err =>
+        console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
+      );
 
     } catch (gameDataErr) {
       const gameDataErrMsg = (gameDataErr instanceof Error ? gameDataErr.message : String(gameDataErr)).slice(0, 200);
@@ -891,7 +894,12 @@ router.post('/:id/re-extract',
 
       // Fire-and-forget: extract() manages game_data_status internally via try/finally
       svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories)
-        .then(() => { svc.gameDataService.reloadGameData(); })
+        .then(() => {
+          svc.gameDataService.reloadGameData();
+          svc.vectorService.syncGameData().catch(err =>
+            console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
+          );
+        })
         .catch(err => {
           console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(doc.source_name ?? id)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
         });
@@ -951,6 +959,9 @@ router.delete('/:id',
 
     svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
     svc.gameDataService.reloadGameData();
+    svc.vectorService.syncGameData().catch(err =>
+      console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
+    );
     res.status(204).send();
   } catch (err) { next(err); }
 });
@@ -995,6 +1006,9 @@ router.patch('/:id/enabled',
     svc.db.getDatabase()
       .prepare('UPDATE documents SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, doc.id);
     svc.gameDataService.reloadGameData();
+    svc.vectorService.syncGameData().catch(err =>
+      console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
+    );
     res.json({ id: doc.id, enabled });
   } catch (err) { next(err); }
 });
