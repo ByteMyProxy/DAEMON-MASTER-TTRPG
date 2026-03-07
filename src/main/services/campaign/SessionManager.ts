@@ -217,6 +217,31 @@ export class SessionManager {
     ).run(safeName, sessionId);
   }
 
+  async reactivateSession(sessionId: string): Promise<Session> {
+    const row = this.db.getDatabase().prepare(
+      'SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked FROM sessions WHERE id = ?'
+    ).get(sessionId) as (Omit<Session, 'name_locked'> & { name_locked: number }) | undefined;
+
+    if (!row) {
+      throw new NotFoundError('Session');
+    }
+
+    // Atomically: end any other active session for this campaign, then clear ended_at on target
+    const db = this.db.getDatabase();
+    const reactivateTxn = db.transaction(() => {
+      db.prepare(
+        'UPDATE sessions SET ended_at = ?, end_reason = ? WHERE campaign_id = ? AND ended_at IS NULL AND id != ?'
+      ).run(new Date().toISOString(), 'new_chat', row.campaign_id, sessionId);
+
+      db.prepare(
+        'UPDATE sessions SET ended_at = NULL, end_reason = NULL WHERE id = ?'
+      ).run(sessionId);
+    });
+    reactivateTxn();
+
+    return { ...row, ended_at: null, end_reason: null, name_locked: row.name_locked === 1 };
+  }
+
   async deleteSession(sessionId: string): Promise<void> {
     const session = this.db.getDatabase().prepare(
       'SELECT id, campaign_id, ended_at FROM sessions WHERE id = ?'

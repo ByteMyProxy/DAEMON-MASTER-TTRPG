@@ -357,6 +357,23 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     if (block) mechanicsDispatcher.dispatch(block);
   }, [animatingId, messages]);
 
+  // Restore active session on page refresh — runs once on mount.
+  // Reads store state imperatively so it doesn't depend on reactive state changes.
+  // This avoids the async timing gap of waiting for activeCampaign to populate via a separate effect.
+  useEffect(() => {
+    async function restoreOnMount() {
+      let campaignId = useCampaignStore.getState().activeCampaign?.id;
+      if (!campaignId) {
+        await useCampaignStore.getState().fetchActiveCampaign();
+        campaignId = useCampaignStore.getState().activeCampaign?.id;
+      }
+      if (!campaignId) return;
+      if (useSessionStore.getState().currentSession) return;
+      await useSessionStore.getState().fetchActiveSession(campaignId);
+    }
+    void restoreOnMount();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Set default gmContext for the chat view; page-specific pages override this on mount
   useEffect(() => {
     if (activeCampaign && currentSession) {

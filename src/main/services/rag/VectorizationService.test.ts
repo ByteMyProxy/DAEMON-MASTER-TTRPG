@@ -175,3 +175,125 @@ describe('VectorizationService - health', () => {
     expect(health.healthy).toBe(false);
   });
 });
+
+describe('VectorizationService - syncGameData', () => {
+  let mockGameDataService: { getAll: ReturnType<typeof vi.fn> };
+  let syncVectorService: VectorizationService;
+  let mockChromadbSync: typeof mockChromadb;
+
+  beforeEach(() => {
+    mockChromadbSync = {
+      isHealthy: vi.fn().mockResolvedValue(true),
+      addDocuments: vi.fn().mockResolvedValue(undefined),
+      upsertDocuments: vi.fn().mockResolvedValue(undefined),
+      deleteWhere: vi.fn().mockResolvedValue(undefined),
+      generateEmbeddings: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
+      query: vi.fn().mockResolvedValue({ ids: [[]], documents: [[]], metadatas: [[]], distances: [[]] }),
+      deleteDocuments: vi.fn().mockResolvedValue(undefined),
+      countDocuments: vi.fn().mockResolvedValue(0),
+      getOrCreateCollection: vi.fn().mockResolvedValue({}),
+    } as unknown as typeof mockChromadb;
+
+    mockGameDataService = {
+      getAll: vi.fn().mockReturnValue({
+        weapons: [{ name: 'Medium Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 100, skill: 'Handgun', concealable: true, availability: 'everyday' }],
+        armor: [{ name: 'Leathers', sp: 4, penalty: 0, covers: ['body'], cost: 20, availability: 'everyday' }],
+        cyberware: [{ name: 'Neuralware Processor', type: 'neuralware', humanity_loss: '7', cost: 500, install: 'Mall Chic Ripperdoc', description: 'Foundational implant.', foundational: true }],
+        gear: [{ name: 'Medtech Bag', category: 'medical', cost: 100, availability: 'everyday', description: 'Full medical kit.' }],
+        fashion: [{ name: 'Mirrorshades', category: 'Hats', style: 'Urban Flash', cost: 20, availability: 'everyday' }],
+        programs: [{ name: 'Hellbolt', type: 'attacker', class: 'Attacker', cost: 100, slot_cost: 1, availability: 'premium', stats: { atk: 6, def: 2, rez: 8 }, effect: 'Deals 2d6 damage directly to the target\'s brain.' }],
+        vehicles: [],
+      }),
+    };
+
+    syncVectorService = new VectorizationService(mockChromadbSync, db, mockGameDataService as never);
+  });
+
+  it('is a no-op and logs warning when GameDataService not injected', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const noGameDataService = new VectorizationService(mockChromadbSync, db);
+    await noGameDataService.syncGameData();
+    expect(mockChromadbSync.upsertDocuments).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('no GameDataService'));
+    warnSpy.mockRestore();
+  });
+
+  it('serializes a weapon item to readable text with cost and damage', async () => {
+    await syncVectorService.syncGameData('weapons');
+    expect(mockChromadbSync.generateEmbeddings).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.stringContaining('Medium Pistol')])
+    );
+    const [[texts]] = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls;
+    expect(texts[0]).toContain('2d6');
+    expect(texts[0]).toContain('100eb');
+    expect(texts[0]).toContain('Handgun');
+  });
+
+  it('serializes a netrunner program including ATK/DEF/REZ stats', async () => {
+    await syncVectorService.syncGameData('programs');
+    const [[texts]] = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls;
+    expect(texts[0]).toContain('Hellbolt');
+    expect(texts[0]).toContain('ATK: 6');
+    expect(texts[0]).toContain('REZ: 8');
+    expect(texts[0]).toContain('100eb');
+  });
+
+  it('serializes critical injuries from both body and head tables', async () => {
+    await syncVectorService.syncGameData('critical-injuries');
+    const allTexts = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls.flat(2) as string[];
+    const hasBody = allTexts.some(t => t.includes('body'));
+    const hasHead = allTexts.some(t => t.includes('head'));
+    expect(hasBody).toBe(true);
+    expect(hasHead).toBe(true);
+  });
+
+  it('serializes ammunition with cost_unit and compatible types', async () => {
+    await syncVectorService.syncGameData('ammunition');
+    const allTexts = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls.flat(2) as string[];
+    expect(allTexts.some(t => t.includes('Ammunition'))).toBe(true);
+  });
+
+  it('serializes weapon attachments with slot_cost and eligible weapons', async () => {
+    await syncVectorService.syncGameData('weapon-attachments');
+    const allTexts = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls.flat(2) as string[];
+    expect(allTexts.some(t => t.includes('Weapon Attachment'))).toBe(true);
+  });
+
+  it('calls deleteWhere then upsertDocuments for each category', async () => {
+    await syncVectorService.syncGameData('weapons');
+    expect(mockChromadbSync.deleteWhere).toHaveBeenCalledWith(
+      'global_gamedata_chunks',
+      { data_type: 'gamedata', source: 'weapons' }
+    );
+    expect(mockChromadbSync.upsertDocuments).toHaveBeenCalled();
+  });
+
+  it('uses deterministic chunk IDs in gamedata:category:slug format', async () => {
+    await syncVectorService.syncGameData('weapons');
+    const [,, , ids] = (mockChromadbSync.upsertDocuments as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(ids[0]).toBe('gamedata:weapons:medium-pistol');
+  });
+
+  it('continues syncing other categories if one category throws', async () => {
+    (mockChromadbSync.deleteWhere as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(new Error('ChromaDB error'))
+      .mockResolvedValue(undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await syncVectorService.syncGameData(); // sync all
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('non-fatal'), expect.any(String));
+    expect(mockChromadbSync.upsertDocuments).toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('sanitizes item_name metadata — strips control chars, truncates to 200', async () => {
+    mockGameDataService.getAll.mockReturnValue({
+      weapons: [{ name: 'Evil\x01Weapon\x0FName'.padEnd(250, 'x'), type: 'melee', damage: '1d6', rof: 1, cost: 10, skill: 'Melee Weapon', concealable: false, availability: 'everyday' }],
+      armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
+    });
+    await syncVectorService.syncGameData('weapons');
+    const [,, metadatas] = (mockChromadbSync.upsertDocuments as ReturnType<typeof vi.fn>).mock.calls[0];
+    const itemName: string = metadatas[0].item_name;
+    expect(itemName).not.toMatch(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/);
+    expect(itemName.length).toBeLessThanOrEqual(200);
+  });
+});

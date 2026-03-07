@@ -121,9 +121,10 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 });
 
 // TIER 1 Fix #1: Rate Limiting (general)
+// Defaults tuned for single-user self-hosted deployment (chat-heavy workload).
 const generalRateLimit = rateLimit({
   windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000', 10),
-  max: parseInt(process.env.RATE_LIMIT_MAX || '200', 10),
+  max: parseInt(process.env.RATE_LIMIT_MAX || '500', 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please slow down' }
@@ -132,7 +133,7 @@ const generalRateLimit = rateLimit({
 // M-4: Stricter write rate limit for mutation endpoints
 const writeRateLimit = rateLimit({
   windowMs: 60000,
-  max: parseInt(process.env.RATE_LIMIT_WRITE_MAX || '30', 10),
+  max: parseInt(process.env.RATE_LIMIT_WRITE_MAX || '100', 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many write requests, please slow down' }
@@ -140,16 +141,16 @@ const writeRateLimit = rateLimit({
 
 const readRateLimit = rateLimit({
   windowMs: 60000,
-  max: parseInt(process.env.RATE_LIMIT_READ_MAX || '60', 10),
+  max: parseInt(process.env.RATE_LIMIT_READ_MAX || '300', 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many read requests, please slow down' }
 });
 
-// SEC-4: Stricter rate limit for LLM-backed endpoints (netrunning architecture generation)
+// SEC-4: Stricter rate limit for LLM-backed endpoints (chat + netrunning/mission generation)
 const llmRateLimit = rateLimit({
   windowMs: 60000,
-  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '5', 10),
+  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '20', 10),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many LLM requests, please slow down' }
@@ -196,7 +197,12 @@ const markdownExtractor = new MarkdownExtractor(db, {
   maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '500', 10)
 });
 
-const vectorService = new VectorizationService(chromadb, db);
+const vectorService = new VectorizationService(chromadb, db, gameDataService);
+
+// Non-blocking startup sync — runs after ChromaDB is ready
+vectorService.syncGameData().catch(err =>
+  console.warn('[Server] Startup game data sync failed:', err instanceof Error ? err.message : String(err))
+);
 
 const llmClient = new LLMClient();
 const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
@@ -255,7 +261,12 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
       }
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
       gameDataExtractor.extract(doc.id, stagingPath)
-        .then(() => { gameDataService.reloadGameData(); })
+        .then(() => {
+          gameDataService.reloadGameData();
+          vectorService.syncGameData().catch(err =>
+            console.warn('[Server] Game data sync failed after re-extraction (non-fatal):', err instanceof Error ? err.message : String(err))
+          );
+        })
         .catch((err: unknown) =>
           console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
         );

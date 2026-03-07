@@ -47,4 +47,31 @@ router.post('/reload-game-data', async (req: Request, res: Response, next: NextF
   }
 });
 
+// POST /api/admin/sync-gamedata
+// Re-indexes all game data JSON into ChromaDB. Call after re-extracting a category.
+// SEC: category param validated against explicit allowlist before reaching service code.
+const SYNC_GAMEDATA_CATEGORIES = new Set([
+  // GameDataService categories
+  'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
+  // GameDataLoader extras
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+]);
+
+router.post('/sync-gamedata', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const category = typeof req.body?.category === 'string' ? req.body.category : undefined;
+
+    if (category !== undefined && !SYNC_GAMEDATA_CATEGORIES.has(category)) {
+      res.status(400).json({ error: `Invalid category: "${category.slice(0, 50)}". Valid: ${[...SYNC_GAMEDATA_CATEGORIES].join(', ')}` });
+      return;
+    }
+
+    await svc.vectorService.syncGameData(category);
+    res.json({ synced: true, category: category ?? 'all' });
+  } catch (error) {
+    next(error);
+  }
+});
+
 export default router;
