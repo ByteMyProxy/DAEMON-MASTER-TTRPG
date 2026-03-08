@@ -23,6 +23,33 @@ export interface Snapshot {
   data_path: string;
 }
 
+// Raw DB row shapes for snapshot serialization (avoids cross-layer imports)
+export interface SnapshotMessage {
+  id: string;
+  role: 'player' | 'assistant';
+  content: string;
+  metadata_json: string | null;
+  feedback_json: string | null;
+  created_at: string;
+}
+
+export interface SnapshotInventory {
+  character_id: string;
+  balance: number;
+  items: Record<string, unknown>[];       // character_inventory rows
+  transactions: Record<string, unknown>[]; // character_transactions rows
+  wishlist: Record<string, unknown>[];    // character_wishlist rows
+}
+
+export interface SnapshotEnvelope {
+  snapshot_version: 2;
+  captured_at: string;
+  world_state: WorldState;
+  session: Session | null;
+  messages: SnapshotMessage[];
+  inventory: SnapshotInventory | null;
+}
+
 // === WorldState Types ===
 
 export interface EntitySource {
