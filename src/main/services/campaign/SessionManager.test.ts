@@ -229,7 +229,7 @@ describe('SessionManager - snapshots', () => {
     await fsp.writeFile(worldStatePath, JSON.stringify(modified));
 
     // Restore snapshot
-    await sessionManager.restoreSnapshot(snapshot.id);
+    await sessionManager.restoreSnapshot(snapshot.id, campaignId);
 
     // Verify world state was restored
     const restored = JSON.parse(await fsp.readFile(worldStatePath, 'utf8'));
@@ -247,7 +247,7 @@ describe('SessionManager - snapshots', () => {
 
     // Restore should fail validation
     await expect(
-      sessionManager.restoreSnapshot(snapshot.id)
+      sessionManager.restoreSnapshot(snapshot.id, campaignId)
     ).rejects.toThrow('Invalid snapshot');
   });
 
@@ -267,7 +267,7 @@ describe('SessionManager - snapshots', () => {
 
   it('throws on restoring nonexistent snapshot', async () => {
     await expect(
-      sessionManager.restoreSnapshot('nonexistent')
+      sessionManager.restoreSnapshot('nonexistent', campaignId)
     ).rejects.toThrow('not found');
   });
 });

@@ -19,7 +19,8 @@ interface SessionState {
   endSession: (sessionId: string, summary?: string, endReason?: 'new_chat' | 'manual') => Promise<void>;
   fetchSnapshots: (campaignId: string) => Promise<void>;
   saveSnapshot: (campaignId: string, name: string) => Promise<void>;
-  restoreSnapshot: (snapshotId: string) => Promise<void>;
+  restoreSnapshot: (snapshotId: string, campaignId: string) => Promise<void>;
+  deleteSnapshot: (snapshotId: string, campaignId: string) => Promise<void>;
   fetchSessionHistory: (campaignId: string) => Promise<void>;
   renameSession: (campaignId: string, sessionId: string, name: string) => Promise<void>;
   deleteSession: (campaignId: string, sessionId: string) => Promise<void>;
@@ -121,12 +122,23 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  restoreSnapshot: async (snapshotId: string) => {
+  restoreSnapshot: async (snapshotId: string, campaignId: string) => {
     set({ error: null });
     try {
-      await apiClient.post(`/api/sessions/snapshots/${snapshotId}/restore`);
+      await apiClient.post(`/api/sessions/snapshots/${campaignId}/${snapshotId}/restore`, {});
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to restore snapshot' });
+      throw err;
+    }
+  },
+
+  deleteSnapshot: async (snapshotId: string, campaignId: string) => {
+    set({ error: null });
+    try {
+      await apiClient.delete(`/api/sessions/snapshots/${campaignId}/${snapshotId}`);
+      get().fetchSnapshots(campaignId);
+    } catch (err) {
+      set({ error: err instanceof Error ? err.message : 'Failed to delete snapshot' });
       throw err;
     }
   },
