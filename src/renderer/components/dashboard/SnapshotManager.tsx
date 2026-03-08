@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Save, RotateCcw } from 'lucide-react';
+import { Save, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useSessionStore } from '@/state/sessionStore';
+import { useChatStore } from '@/state/chatStore';
+import { useInventoryStore } from '@/state/inventoryStore';
+import { useCharacterStore } from '@/state/characterStore';
 
 function validateSnapshotName(value: string): string | null {
   const trimmed = value.trim();
@@ -18,12 +21,19 @@ function validateSnapshotName(value: string): string | null {
 
 export function SnapshotManager() {
   const activeCampaign = useCampaignStore((s) => s.activeCampaign);
-  const { snapshots, fetchSnapshots, saveSnapshot, restoreSnapshot } = useSessionStore();
+  const fetchActiveCampaign = useCampaignStore((s) => s.fetchActiveCampaign);
+  const { snapshots, fetchSnapshots, saveSnapshot, restoreSnapshot, fetchActiveSession, deleteSnapshot } = useSessionStore();
+  const loadHistory = useChatStore((s) => s.loadHistory);
+  const fetchInventory = useInventoryStore((s) => s.fetchInventory);
+  const libraryCharacterId = useCharacterStore((s) => s.libraryCharacterId);
+
   const [snapshotName, setSnapshotName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [restoreTarget, setRestoreTarget] = useState<{ id: string; name: string } | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<{ id: string; name: string; created_at: string } | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (activeCampaign?.id) {
@@ -53,12 +63,39 @@ export function SnapshotManager() {
     if (!restoreTarget) return;
     setRestoring(true);
     try {
-      await restoreSnapshot(restoreTarget.id);
+      await restoreSnapshot(restoreTarget.id, activeCampaign!.id);
       setRestoreTarget(null);
+
+      // Broad reload — read fresh state after each async step to avoid stale closures
+      await fetchActiveCampaign();
+      const freshCampaign = useCampaignStore.getState().activeCampaign;
+      if (freshCampaign) {
+        await fetchActiveSession(freshCampaign.id);
+        const freshSession = useSessionStore.getState().currentSession;
+        if (freshSession) {
+          await loadHistory(freshCampaign.id, freshSession.id);
+        }
+      }
+      if (libraryCharacterId) {
+        await fetchInventory(libraryCharacterId);
+      }
     } catch {
       // Error handled in store
     } finally {
       setRestoring(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await deleteSnapshot(deleteTarget.id, activeCampaign!.id);
+      setDeleteTarget(null);
+    } catch {
+      // Error handled in store
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -105,15 +142,25 @@ export function SnapshotManager() {
                   {new Date(snap.created_at).toLocaleString()}
                 </p>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setRestoreTarget({ id: snap.id, name: snap.name })}
-                className="text-text-muted hover:text-neon-cyan"
-              >
-                <RotateCcw className="w-3 h-3 mr-1" />
-                Restore
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRestoreTarget({ id: snap.id, name: snap.name, created_at: snap.created_at })}
+                  className="text-text-muted hover:text-neon-cyan"
+                >
+                  <RotateCcw className="w-3 h-3 mr-1" />
+                  Restore
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setDeleteTarget({ id: snap.id, name: snap.name })}
+                  className="text-text-muted hover:text-danger"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </Button>
+              </div>
             </div>
           ))}
         </div>
@@ -125,7 +172,11 @@ export function SnapshotManager() {
           <DialogHeader>
             <DialogTitle>Restore Snapshot</DialogTitle>
             <DialogDescription>
-              Restore world state from <strong className="text-text">{restoreTarget?.name}</strong>? Current world state will be overwritten.
+              Restore <strong className="text-text">{restoreTarget?.name}</strong>? Sessions and messages created after{' '}
+              <strong className="text-text">
+                {restoreTarget ? new Date(restoreTarget.created_at).toLocaleString() : ''}
+              </strong>{' '}
+              will be removed. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -136,6 +187,28 @@ export function SnapshotManager() {
               className="bg-neon-cyan text-void hover:bg-neon-cyan/80"
             >
               {restoring ? 'Restoring...' : 'Restore'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete confirmation dialog */}
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete Snapshot</DialogTitle>
+            <DialogDescription>
+              Delete snapshot <strong className="text-text">{deleteTarget?.name}</strong>? This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button
+              onClick={handleDelete}
+              disabled={deleting}
+              variant="destructive"
+            >
+              {deleting ? 'Deleting...' : 'Delete'}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -1,17 +1,22 @@
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
+import fs from 'fs/promises';
 import Ajv from 'ajv';
 import { DatabaseService } from '../database/sqlite.js';
 import { CampaignManager } from './CampaignManager.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { writeJsonAtomic, readJson } from '../../utils/json.js';
+import { writeJsonAtomic, readJson, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
-import type { Session, Snapshot, WorldState } from '../../../shared/types/session.js';
+import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
+import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory } from '../../../shared/types/session.js';
 
-// M-1: Compile validator once at module level, not per request
+const MAX_SNAPSHOT_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
+
+// M-1: Compile validators once at module level, not per request
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
+const validateSnapshotEnvelope = ajv.compile(SnapshotEnvelopeSchema);
 
 export class SessionManager {
   private db: DatabaseService;
@@ -111,6 +116,7 @@ export class SessionManager {
       throw new NotFoundError('Campaign');
     }
 
+    const db = this.db.getDatabase();
     const campaignDir = path.join(this.dataDir, 'campaigns', campaignId); // nosemgrep: path-join-resolve-traversal -- campaignId validated by DB lookup above; readJson/writeJsonAtomic enforce containment via validatePath
     const worldState = await readJson<WorldState>(
       path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
@@ -118,19 +124,55 @@ export class SessionManager {
       this.dataDir
     );
 
-    const timestamp = new Date().toISOString().replace(/:/g, '-');
+    // Capture active session and its messages
+    const sessionRow = db.prepare(
+      'SELECT * FROM sessions WHERE campaign_id = ? AND ended_at IS NULL ORDER BY started_at DESC LIMIT 1'
+    ).get(campaignId) as Session | undefined;
+    const messages = sessionRow
+      ? db.prepare('SELECT id, role, content, metadata_json, feedback_json, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC').all(sessionRow.id) as unknown[]
+      : [];
+
+    // Capture inventory if a library character is assigned
+    let inventory: SnapshotInventory | null = null;
+    if (worldState.library_character_id) {
+      const charId = worldState.library_character_id;
+      const moneyRow = db.prepare('SELECT balance FROM character_money WHERE character_id = ?').get(charId) as { balance: number } | undefined;
+      const balance = moneyRow?.balance ?? 0;
+      const items = db.prepare(
+        'SELECT id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped FROM character_inventory WHERE character_id = ?'
+      ).all(charId) as unknown[];
+      const transactions = db.prepare(
+        'SELECT id, character_id, type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC'
+      ).all(charId) as unknown[];
+      const wishlist = db.prepare(
+        'SELECT id, character_id, item_key, item_name, item_data, added_at FROM character_wishlist WHERE character_id = ?'
+      ).all(charId) as unknown[];
+      inventory = { character_id: charId, balance, items: items as Record<string, unknown>[], transactions: transactions as Record<string, unknown>[], wishlist: wishlist as Record<string, unknown>[] };
+    }
+
+    const capturedAt = new Date().toISOString();
+    const envelope: SnapshotEnvelope = {
+      snapshot_version: 2,
+      captured_at: capturedAt,
+      world_state: worldState,
+      session: sessionRow ?? null,
+      messages: messages as SnapshotEnvelope['messages'],
+      inventory
+    };
+
+    const timestamp = capturedAt.replace(/:/g, '-');
     const snapshotId = uuidv4();
     const filename = `${timestamp}_${name}.json`;
     const snapshotPath = path.join(campaignDir, 'saves', filename); // nosemgrep: path-join-resolve-traversal -- filename uses ISO timestamp + name validated (no /\.. chars) above; writeJsonAtomic enforces containment
     const relativePath = path.join('campaigns', campaignId, 'saves', filename); // nosemgrep: path-join-resolve-traversal
 
-    await writeJsonAtomic(snapshotPath, worldState, this.dataDir);
+    await writeJsonAtomic(snapshotPath, envelope, this.dataDir);
 
     const snapshot: Snapshot = {
       id: snapshotId,
       campaign_id: campaignId,
       name,
-      created_at: new Date().toISOString(),
+      created_at: capturedAt,
       data_path: relativePath
     };
 
@@ -143,8 +185,7 @@ export class SessionManager {
     return snapshot;
   }
 
-  // TIER 1 Fix #5 - Snapshot Validation with ajv
-  async restoreSnapshot(snapshotId: string): Promise<void> {
+  async restoreSnapshot(snapshotId: string, campaignId: string): Promise<void> {
     const snapshot = this.db.getDatabase().prepare(
       'SELECT * FROM snapshots WHERE id = ?'
     ).get(snapshotId) as Snapshot | undefined;
@@ -153,27 +194,149 @@ export class SessionManager {
       throw new NotFoundError('Snapshot');
     }
 
+    // Verify campaign ownership (IDOR guard)
+    if (snapshot.campaign_id !== campaignId) {
+      throw new NotFoundError('Snapshot');
+    }
+
     const snapshotPath = path.join(this.dataDir, snapshot.data_path); // nosemgrep: path-join-resolve-traversal -- data_path written by saveSnapshot (server-controlled); readJson enforces containment via validatePath
+
+    // File size guard (M-1: prevent memory exhaustion from oversized files)
+    const stat = await fs.stat(snapshotPath).catch(() => null);
+    if (!stat) {
+      throw new ValidationError('Snapshot data not found');
+    }
+    if (stat.size > MAX_SNAPSHOT_SIZE_BYTES) {
+      throw new ValidationError('Snapshot file too large');
+    }
+
     const rawData = await readJson<unknown>(snapshotPath, null, this.dataDir);
 
     if (rawData === null) {
       throw new ValidationError('Snapshot data not found');
     }
 
-    // Runtime validation with pre-compiled validator (M-1)
-    if (!validateWorldState(rawData)) {
-      throw new ValidationError(
-        `Invalid snapshot: ${ajv.errorsText(validateWorldState.errors)}`
+    const campaignDir = path.join(this.dataDir, 'campaigns', snapshot.campaign_id); // nosemgrep: path-join-resolve-traversal
+
+    // Detect v2 envelope vs v1 raw WorldState
+    if ('snapshot_version' in (rawData as object)) {
+      // V2 path — full-fidelity restore
+      if (!validateSnapshotEnvelope(rawData)) {
+        throw new ValidationError(
+          `Invalid snapshot envelope: ${ajv.errorsText(validateSnapshotEnvelope.errors)}`
+        );
+      }
+      const envelope = rawData as SnapshotEnvelope;
+
+      if (!validateWorldState(envelope.world_state)) {
+        throw new ValidationError(
+          `Invalid world state in snapshot: ${ajv.errorsText(validateWorldState.errors)}`
+        );
+      }
+
+      // Validate captured_at is a parseable date before using in SQL
+      if (isNaN(new Date(envelope.captured_at).getTime())) {
+        throw new ValidationError('Invalid captured_at timestamp in snapshot');
+      }
+
+      const db = this.db.getDatabase();
+      const restoreTxn = db.transaction(() => {
+        // Clobber sessions created after the snapshot (cascade deletes their messages)
+        db.prepare(
+          'DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?'
+        ).run(snapshot.campaign_id, envelope.captured_at);
+
+        if (envelope.session) {
+          // Check if the session from the snapshot still exists (it may have been clobbered above if it started after captured_at, but snapshot sessions should predate captured_at)
+          const existingSession = db.prepare('SELECT id FROM sessions WHERE id = ?').get(envelope.session.id) as { id: string } | undefined;
+          if (existingSession) {
+            // Reactivate: clear ended_at
+            db.prepare(
+              'UPDATE sessions SET ended_at = NULL, end_reason = NULL, name = ?, name_locked = ? WHERE id = ?'
+            ).run(envelope.session.name, envelope.session.name_locked ? 1 : 0, envelope.session.id);
+          } else {
+            // Insert the session from the snapshot — use snapshot.campaign_id (DB-verified) not
+            // envelope.session.campaign_id (from untrusted JSON file) to prevent field-level tampering.
+            db.prepare(
+              'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            ).run(
+              envelope.session.id,
+              snapshot.campaign_id,
+              envelope.session.started_at,
+              null,
+              envelope.session.summary,
+              null,
+              envelope.session.name,
+              envelope.session.name_locked ? 1 : 0
+            );
+          }
+
+          // Clear any remaining messages for this session, then bulk insert snapshot messages
+          db.prepare('DELETE FROM messages WHERE session_id = ?').run(envelope.session.id);
+          const insertMsg = db.prepare(
+            'INSERT INTO messages (id, session_id, campaign_id, role, content, metadata_json, feedback_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const msg of envelope.messages) {
+            insertMsg.run(msg.id, envelope.session.id, snapshot.campaign_id, msg.role, msg.content, msg.metadata_json, msg.feedback_json, msg.created_at);
+          }
+        }
+
+        // Restore inventory if present
+        if (envelope.inventory) {
+          const { character_id, balance, items, transactions, wishlist } = envelope.inventory;
+
+          db.prepare('DELETE FROM character_inventory WHERE character_id = ?').run(character_id);
+          db.prepare('DELETE FROM character_transactions WHERE character_id = ?').run(character_id);
+          db.prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(character_id);
+
+          const insertItem = db.prepare(
+            'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const item of items as Record<string, unknown>[]) {
+            insertItem.run(item.id, item.character_id, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price ?? null, item.acquired_at, item.equipped);
+          }
+
+          const insertTx = db.prepare(
+            'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const tx of transactions as Record<string, unknown>[]) {
+            insertTx.run(tx.id, tx.character_id, tx.type, tx.amount, tx.balance_after, tx.description, tx.item_ids ?? null, tx.created_at);
+          }
+
+          const insertWish = db.prepare(
+            'INSERT INTO character_wishlist (id, character_id, item_key, item_name, item_data, added_at) VALUES (?, ?, ?, ?, ?, ?)'
+          );
+          for (const w of wishlist as Record<string, unknown>[]) {
+            insertWish.run(w.id, w.character_id, w.item_key, w.item_name, w.item_data, w.added_at);
+          }
+
+          // Update character balance in character_money (updated_at = captured_at for restore point consistency)
+          db.prepare(
+            'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET balance = excluded.balance, updated_at = excluded.updated_at'
+          ).run(character_id, balance, envelope.captured_at);
+        }
+      });
+      restoreTxn();
+
+      await writeJsonAtomic(
+        path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
+        envelope.world_state,
+        this.dataDir
+      );
+    } else {
+      // V1 path — backward compat: validate as raw WorldState and write file only
+      if (!validateWorldState(rawData)) {
+        throw new ValidationError(
+          `Invalid snapshot: ${ajv.errorsText(validateWorldState.errors)}`
+        );
+      }
+      const worldState = rawData as WorldState;
+      await writeJsonAtomic(
+        path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
+        worldState,
+        this.dataDir
       );
     }
-
-    const worldState = rawData as WorldState;
-    const campaignDir = path.join(this.dataDir, 'campaigns', snapshot.campaign_id); // nosemgrep: path-join-resolve-traversal -- campaign_id from DB row written by server; writeJsonAtomic enforces containment via validatePath
-    await writeJsonAtomic(
-      path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
-      worldState,
-      this.dataDir
-    );
   }
 
   async getSession(sessionId: string): Promise<Session | null> {
@@ -268,5 +431,25 @@ export class SessionManager {
       SELECT * FROM snapshots WHERE campaign_id = ? ORDER BY created_at DESC
     `);
     return stmt.all(campaignId) as Snapshot[];
+  }
+
+  async deleteSnapshot(snapshotId: string, campaignId: string): Promise<void> {
+    const snapshot = this.db.getDatabase().prepare(
+      'SELECT * FROM snapshots WHERE id = ?'
+    ).get(snapshotId) as Snapshot | undefined;
+    if (!snapshot) throw new NotFoundError('Snapshot');
+
+    // Verify campaign ownership (IDOR guard)
+    if (snapshot.campaign_id !== campaignId) throw new NotFoundError('Snapshot');
+
+    const snapshotPath = path.join(this.dataDir, snapshot.data_path); // nosemgrep: path-join-resolve-traversal
+
+    // Path traversal guard — reuse existing validatePath utility
+    validatePath(snapshotPath, this.dataDir);
+
+    // Delete file (ignore if already missing)
+    await fs.unlink(snapshotPath).catch(() => {});
+
+    this.db.getDatabase().prepare('DELETE FROM snapshots WHERE id = ?').run(snapshotId);
   }
 }

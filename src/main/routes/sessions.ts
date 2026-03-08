@@ -84,16 +84,18 @@ router.post('/snapshots', async (req: Request, res: Response, next: NextFunction
   }
 });
 
-// POST /api/sessions/snapshots/:id/restore - Restore snapshot
-router.post('/snapshots/:id/restore', async (req: Request, res: Response, next: NextFunction) => {
+// POST /api/sessions/snapshots/:campaignId/:id/restore - Restore snapshot
+router.post('/snapshots/:campaignId/:id/restore', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    // H-1: Validate UUID format
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
     if (!isValidUUID(req.params.id)) {
       throw new ValidationError('Invalid snapshot ID format');
     }
 
-    await svc.sessionManager.restoreSnapshot(req.params.id);
+    await svc.sessionManager.restoreSnapshot(req.params.id, req.params.campaignId);
 
     res.json({ success: true });
   } catch (error) {
@@ -116,6 +118,21 @@ router.get('/snapshots/:campaignId', async (req: Request, res: Response, next: N
   } catch (error) {
     next(error);
   }
+});
+
+// DELETE /api/sessions/snapshots/:campaignId/:id - Delete snapshot
+router.delete('/snapshots/:campaignId/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+    if (!isValidUUID(req.params.id)) {
+      throw new ValidationError('Invalid snapshot ID format');
+    }
+    await svc.sessionManager.deleteSnapshot(req.params.id, req.params.campaignId);
+    res.status(204).send();
+  } catch (error) { next(error); }
 });
 
 // GET /api/sessions/active/:campaignId - Get active (non-ended) session
