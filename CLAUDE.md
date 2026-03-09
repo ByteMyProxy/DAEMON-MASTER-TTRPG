@@ -154,7 +154,7 @@ Note: The extraction command produces JSON files only. Integration into `GameDat
 
 ### GitHub Repository
 
-Remote: `git@github.com:BiteMyProxy/DAEMON-MASTER-TTRPG.git`
+Remote: `git@github.com:ByteMyProxy/DAEMON-MASTER-TTRPG.git`
 
 **Note**: Local directory is `Daemon-Master` but GitHub repo name is `DAEMON-MASTER-TTRPG`. Use `DAEMON-MASTER-TTRPG` in all GitHub API calls.
 

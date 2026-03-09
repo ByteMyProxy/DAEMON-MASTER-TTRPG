@@ -24,6 +24,16 @@ export interface RawChunk {
   token_count: number;    // Estimated tokens (length / 4)
 }
 
+/** Collapse runs of spaces/tabs produced by Docling wide-column table formatting.
+ *  Whitespace padding dilutes vector embeddings — a chunk that is 90% spaces
+ *  produces an embedding dominated by whitespace rather than semantic content.
+ *  Applied only to content destined for ChromaDB; LLM extraction uses its own
+ *  normalizeDoclingMarkdown() pipeline and is unaffected by this change.
+ */
+function normalizeTableWhitespace(text: string): string {
+  return text.replace(/[ \t]{2,}/g, ' ');
+}
+
 export class DocumentChunker {
   private config: ChunkingConfig;
 
@@ -49,7 +59,7 @@ export class DocumentChunker {
    */
   public chunkSections(sections: Section[]): RawChunk[] {
     // Build full text with section boundary tracking
-    const fullText = sections.map(s => s.text).join('\n');
+    const fullText = sections.map(s => normalizeTableWhitespace(s.text)).join('\n');
     if (fullText.trim().length === 0) return [];
 
     // Build section offset map for tracking section numbers per character position

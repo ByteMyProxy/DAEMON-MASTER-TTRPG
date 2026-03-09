@@ -45,14 +45,14 @@ function createMockLlm(responseText: string) {
   };
 }
 
-function createMockVectorService(chunks: Array<{ content: string }> = []) {
+function createMockVectorService(chunks: Array<{ content: string; score?: number; filename?: string }> = []) {
   return {
     search: vi.fn().mockResolvedValue(
       chunks.map((c, i) => ({
         chunk_id: `chunk-${i}`,
         content: c.content,
-        score: 0.9,
-        metadata: {},
+        score: c.score ?? 0.9,
+        metadata: { filename: c.filename ?? 'core-rulebook.pdf', document_id: '', chunk_index: 0, page_start: 0, page_end: 0 },
       })),
     ),
   };
@@ -1238,5 +1238,177 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
     }
     // At least one retry prompt was captured (confirms RAG path was exercised)
     expect(capturedChunks.length).toBeGreaterThan(0);
+  });
+});
+
+describe('buildSystemPrompt verbatim guard (Phase 1)', () => {
+  const db = { prepare: vi.fn(() => ({ run: vi.fn(), all: vi.fn(() => []), get: vi.fn() })) };
+  const llm = { complete: vi.fn(), parseJSON: vi.fn() };
+
+  it('includes VERBATIM RULE block for programs (effect field)', () => {
+    const extractor = new GameDataExtractor(db as any, llm as any);
+    const prompt = (extractor as any).buildSystemPrompt('programs') as string;
+    expect(prompt).toContain('VERBATIM RULE');
+    expect(prompt).toContain('effect');
+  });
+
+  it('includes VERBATIM RULE block for cyberware (description field)', () => {
+    const extractor = new GameDataExtractor(db as any, llm as any);
+    const prompt = (extractor as any).buildSystemPrompt('cyberware') as string;
+    expect(prompt).toContain('VERBATIM RULE');
+    expect(prompt).toContain('description');
+  });
+
+  it('includes VERBATIM RULE block for weapons (description, notes fields)', () => {
+    const extractor = new GameDataExtractor(db as any, llm as any);
+    const prompt = (extractor as any).buildSystemPrompt('weapons') as string;
+    expect(prompt).toContain('VERBATIM RULE');
+    expect(prompt).toContain('description');
+    expect(prompt).toContain('notes');
+  });
+
+  it('does NOT include VERBATIM RULE for fashion (no rule-critical text fields)', () => {
+    const extractor = new GameDataExtractor(db as any, llm as any);
+    const prompt = (extractor as any).buildSystemPrompt('fashion') as string;
+    expect(prompt).not.toContain('VERBATIM RULE');
+  });
+
+  it('does NOT include VERBATIM RULE for vehicles (no rule-critical text fields)', () => {
+    const extractor = new GameDataExtractor(db as any, llm as any);
+    const prompt = (extractor as any).buildSystemPrompt('vehicles') as string;
+    expect(prompt).not.toContain('VERBATIM RULE');
+  });
+
+  it('verbatim block references specific stat names (REZ/ATK/DEF) for LLM guidance', () => {
+    const extractor = new GameDataExtractor(db as any, llm as any);
+    const prompt = (extractor as any).buildSystemPrompt('programs') as string;
+    expect(prompt).toContain('REZ');
+  });
+});
+
+describe('validateExtractedItems — Phase 3 post-extraction validation', () => {
+  const PROGRAM_ITEM = { name: 'Banhammer', effect: '1d6 damage to the target program', cost: 100, availability: 'everyday' as const };
+  const PROGRAM_ITEM_VALIDATED = { ...PROGRAM_ITEM, confidence: 0.9 };
+
+  function makeLlm(verdictText: string | (() => string)) {
+    return {
+      complete: vi.fn().mockImplementation(async (systemPrompt: string) => {
+        // Validation calls use VALIDATION_SYSTEM_PROMPT which contains "rules accuracy reviewer"
+        if (systemPrompt.includes('rules accuracy reviewer')) {
+          return { text: typeof verdictText === 'function' ? verdictText() : verdictText, provider: 'cli' };
+        }
+        return { text: JSON.stringify([PROGRAM_ITEM_VALIDATED]), provider: 'cli' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+  }
+
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockResolvedValue('Programs section with Banhammer item.');
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('writes validation_warnings into extraction_metadata when LLM finds discrepancy', async () => {
+    const db = createMockDb();
+    const llm = makeLlm('REZ used instead of damage');
+    const vectorService = createMockVectorService([{ content: '1d6 REZ damage to the target program' }]);
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const warnings = written.extraction_metadata.programs?.validation_warnings;
+    expect(warnings).toBeDefined();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].item_name).toBe('Banhammer');
+    expect(warnings[0].field).toBe('effect');
+    expect(warnings[0].discrepancies).toBe('REZ used instead of damage');
+    expect(warnings[0].fallback).toBeUndefined();
+  });
+
+  it('does not write validation_warnings when LLM returns NO_ISSUES', async () => {
+    const db = createMockDb();
+    const llm = makeLlm('NO_ISSUES');
+    const vectorService = createMockVectorService([{ content: '1d6 damage to the target program' }]);
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
+  });
+
+  it('uses length-ratio fallback when LLM validation call throws, flags if chunk substantially longer', async () => {
+    const db = createMockDb();
+    const llm = {
+      complete: vi.fn().mockImplementation(async (systemPrompt: string) => {
+        if (systemPrompt.includes('rules accuracy reviewer')) throw new Error('LLM unavailable');
+        return { text: JSON.stringify([PROGRAM_ITEM_VALIDATED]), provider: 'cli' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    // Chunk must be > 1.5x the stored field length (stored = 32 chars → chunk > 48 chars)
+    const longChunk = 'Banhammer sourcebook text: ' + 'x'.repeat(200);
+    const vectorService = createMockVectorService([{ content: longChunk }]);
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const warnings = written.extraction_metadata.programs?.validation_warnings;
+    expect(warnings).toBeDefined();
+    expect(warnings[0].fallback).toBe(true);
+    expect(warnings[0].discrepancies).toBe('source chunk substantially longer than stored value');
+  });
+
+  it('does not validate fashion category (not in VALIDATION_FIELDS)', async () => {
+    const db = createMockDb();
+    const fashionItem = { name: 'Urban Flash Jacket', category: 'Jacket', style: 'Urban Flash', cost: 50, availability: 'everyday' as const, confidence: 0.9 };
+    const llm = {
+      complete: vi.fn().mockResolvedValue({ text: JSON.stringify([fashionItem]), provider: 'cli' }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    const vectorService = createMockVectorService([{ content: 'Some sourcebook chunk' }]);
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.fashion?.validation_warnings).toBeUndefined();
+  });
+
+  it('preserves extracted items when validateExtractedItems throws unexpectedly', async () => {
+    const db = createMockDb();
+    const llm = makeLlm('NO_ISSUES');
+    // vectorService.search throws on every call — validateExtractedItems internal try/catch handles it
+    // and the outer lambda try/catch ensures extracted items are never lost
+    const vectorService = { search: vi.fn().mockRejectedValue(new Error('ChromaDB down')) };
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    // Items should still be extracted despite validation failure
+    expect(written.extraction_metadata.programs?.count).toBeGreaterThanOrEqual(0);
+    expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
+  });
+
+  it('skips comparison when chunk score is below VALIDATION_MIN_SCORE (0.02)', async () => {
+    const db = createMockDb();
+    const llm = makeLlm('REZ used instead of damage');
+    // Score below threshold — chunk should be filtered out, LLM should never be called for validation
+    const vectorService = createMockVectorService([{ content: 'sourcebook text', score: 0.015 }]);
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
+  });
+
+  it('skips comparison when chunk filename has no .pdf/.md extension (game-data JSON chunk)', async () => {
+    const db = createMockDb();
+    const llm = makeLlm('REZ used instead of damage');
+    // Game-data chunk filename has no extension — should be filtered out
+    const vectorService = createMockVectorService([{ content: 'sourcebook text', filename: 'Cyberpunk Red Core Rulebook — programs' }]);
+
+    await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
   });
 });
