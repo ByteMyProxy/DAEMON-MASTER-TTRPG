@@ -12,7 +12,7 @@ interface ChatState {
     campaignId: string,
     sessionId: string,
     content: string,
-    gmContextSlice: { page: string; data: Record<string, unknown> },
+    gmContextSlice: Record<string, Record<string, unknown>>,
   ) => Promise<void>;
   updateFeedback: (campaignId: string, messageId: string, feedback: Partial<MessageFeedback>) => Promise<void>;
   clearMessages: () => void;

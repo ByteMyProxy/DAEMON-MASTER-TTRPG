@@ -100,7 +100,7 @@ export class ChatService {
 
   async buildSystemPrompt(
     history: ChatMessage[],
-    gmContextSlice: { page: string; data: Record<string, unknown> },
+    gmContextSlice: Record<string, Record<string, unknown>>,
     ragContextXml: string,
     worldStateJson: string,
   ): Promise<string> {
@@ -118,17 +118,21 @@ export class ChatService {
       .map((m) => (m.role === 'player' ? `Player: ${m.content}` : `GM: ${m.content}`))
       .join('\n');
 
-    const parts: string[] = [
+    const parts: (string | null)[] = [
       persona,
       `[WORLD STATE]\n${worldStateJson}`,
-      `[CURRENT PAGE: ${gmContextSlice.page}]\n${JSON.stringify(gmContextSlice.data)}`,
+      Object.keys(gmContextSlice).length > 0
+        ? `[OPEN WINDOWS]\n${Object.entries(gmContextSlice)
+            .map(([key, data]) => `[${key}]: ${JSON.stringify(data)}`)
+            .join('\n')}`
+        : null,
       ragContextXml,
       // Advisory 3 (milestone): wrap conversation history in XML delimiters.
       `<conversation_history>\n${historyBlock}\n</conversation_history>`,
       'When a rule interaction occurs, append a mechanics block at the END of your response:\n<!--MECHANICS\n{"roll":{"skill":"Athletics","base":14,"dv":15,"result":"MISS"},"damage":{"amount":8,"location":"torso","armor_remaining":4},"state_mutations":[{"field":"combat.armorBody.current","delta":-2},{"field":"combat.hp","delta":-6}]}\nMECHANICS-->\nValid state_mutations fields: "combat.hp" (player HP), "combat.armorHead.current" (head SP), "combat.armorBody.current" (body SP), "character.money" (eb balance), "inventory.balance" (eb balance). Use ONLY these exact field strings.',
     ];
 
-    return parts.join('\n\n');
+    return parts.filter(Boolean).join('\n\n');
   }
 
   // ── Training data export ───────────────────────────────────────────────────

@@ -44,8 +44,28 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const body = req.body as Record<string, unknown>;
     sessionId = await validateSession(svc, body.session_id);
     content = ChatService.validateContent(body.content);
-    const gmContextSlice = (body.gm_context as { page: string; data: Record<string, unknown> } | undefined)
-      ?? { page: 'none', data: {} };
+    // Allowlisted window types — prevents unbounded map and prompt-injection via crafted keys
+    const ALLOWED_CONTEXT_KEYS = new Set([
+      'combat', 'character', 'inventory', 'netrunning', 'session',
+    ]);
+
+    function isContextMap(v: unknown): v is Record<string, Record<string, unknown>> {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+      return Object.values(v as object).every(
+        (entry) => entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+      );
+    }
+
+    let gmContextSlice: Record<string, Record<string, unknown>> = {};
+    if (isContextMap(body.gm_context)) {
+      const filtered = Object.fromEntries(
+        Object.entries(body.gm_context).filter(([k]) => ALLOWED_CONTEXT_KEYS.has(k)),
+      );
+      // Cap total serialized size to prevent system prompt stuffing
+      if (JSON.stringify(filtered).length <= 4096) {
+        gmContextSlice = filtered;
+      }
+    }
 
     svc.chatService.persistMessage(campaignId, sessionId, 'player', content);
 
