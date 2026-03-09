@@ -79,7 +79,7 @@ describe.skipIf(!HAS_LLM_KEY)('NetrunningService Integration', () => {
 
       for (let i = 0; i < floors.length; i++) {
         const floor = floors[i];
-        expect(floor.level).toBe(i);
+        expect(floor.level).toBe(String(i));
         expect(floor.description).toBeTruthy();
         console.log(`Floor ${i}: ${floor.description}`);
         console.log(`  ICE count: ${floor.ice?.length || 0}`);
