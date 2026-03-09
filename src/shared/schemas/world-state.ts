@@ -82,25 +82,26 @@ export const WorldStateSchema = {
           maxItems: 20,
           items: {
             type: 'object' as const,
-            required: ['level', 'ice'] as const,
+            required: ['level', 'floor_type', 'ice'] as const,
             properties: {
-              level: { type: 'number' as const, minimum: 0, maximum: 20 },
+              level: { type: 'string' as const, maxLength: 10 },
+              floor_type: { type: 'string' as const, enum: ['password', 'file', 'control_node', 'black_ice', 'demon', 'empty'] },
               description: { type: 'string' as const, maxLength: 500 },
               ice: {
                 type: 'array' as const,
                 maxItems: 10,
                 items: {
                   type: 'object' as const,
-                  required: ['name', 'type', 'status', 'per', 'spd', 'atk', 'def', 'hp'] as const,
+                  required: ['name', 'type', 'status', 'per', 'spd', 'atk', 'def', 'rez'] as const,
                   properties: {
                     name: { type: 'string' as const, maxLength: 100 },
-                    type: { type: 'string' as const, enum: ['password', 'file_lock', 'skunk', 'wisp', 'killer', 'hellhound', 'scorpion', 'dragon', 'giant', 'kraken'] },
-                    status: { type: 'string' as const, enum: ['active', 'broken', 'derezzed'] },
+                    type: { type: 'string' as const, enum: ['raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant', 'sabertooth', 'killer', 'dragon'] },
+                    status: { type: 'string' as const, enum: ['active', 'derezzed', 'destroyed'] },
                     per: { type: 'number' as const, minimum: 0, maximum: 20 },
                     spd: { type: 'number' as const, minimum: 0, maximum: 20 },
                     atk: { type: 'number' as const, minimum: 0, maximum: 20 },
                     def: { type: 'number' as const, minimum: 0, maximum: 20 },
-                    hp: {
+                    rez: {
                       type: 'object' as const,
                       required: ['current', 'max'] as const,
                       properties: {
@@ -140,9 +141,19 @@ export const WorldStateSchema = {
             required: ['name', 'type', 'active'] as const,
             properties: {
               name: { type: 'string' as const, maxLength: 100 },
-              type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_ice', 'anti_personnel'] },
+              type: { type: 'string' as const, enum: ['booster', 'defender', 'attacker', 'anti_program', 'anti_personnel', 'hardware'] },
               active: { type: 'boolean' as const },
-              rez_cost: { type: 'number' as const, minimum: 0, maximum: 1000 }
+              rez_cost: { type: 'number' as const, minimum: 0, maximum: 1000 },
+              rez: {
+                type: ['object', 'null'] as const,
+                properties: {
+                  current: { type: 'number' as const, minimum: 0, maximum: 100 },
+                  max: { type: 'number' as const, minimum: 1, maximum: 100 }
+                },
+                additionalProperties: false
+              },
+              slots: { type: 'number' as const, minimum: 0, maximum: 20 },
+              status: { type: 'string' as const, enum: ['ready', 'rezzed', 'derezzed', 'destroyed'] }
             },
             additionalProperties: false
           }
@@ -153,7 +164,12 @@ export const WorldStateSchema = {
           type: 'array' as const,
           items: { type: 'string' as const, maxLength: 500 },
           maxItems: 100
-        }
+        },
+        brain_damage: { type: 'number' as const, minimum: 0, maximum: 1000 },
+        pursuing_ice: { type: 'array' as const, items: { type: 'string' as const, maxLength: 100 }, maxItems: 20 },
+        scouted_floors: { type: 'array' as const, items: { type: 'string' as const, maxLength: 10 }, maxItems: 20 },
+        net_actions_per_turn: { type: 'number' as const, minimum: 1, maximum: 10 },
+        turn_number: { type: 'number' as const, minimum: 0, maximum: 10000 }
       },
       additionalProperties: false
     },
