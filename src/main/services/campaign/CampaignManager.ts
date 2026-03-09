@@ -113,7 +113,7 @@ export class CampaignManager {
     const stmt = this.db.getDatabase().prepare(`
       SELECT id, name, session_count, last_played, tone, character_name
       FROM campaigns
-      ORDER BY last_played DESC, created_at DESC
+      ORDER BY last_played DESC NULLS FIRST, created_at DESC
     `);
     return stmt.all() as CampaignMetadata[];
   }
