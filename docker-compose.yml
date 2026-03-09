@@ -154,7 +154,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 16G   # Observed peak: ~9GB RSS for 460-page illustrated PDF with do_ocr=false. See #102 for chunking work that will reduce this further.
+          memory: 16G   # Observed peak: ~9GB RSS for 460-page illustrated PDF with do_ocr=false. Chunking (#102) caps per-request memory to ~50-page slices.
           cpus: '6.0'   # Cap at 6 logical CPUs; PDF inference is CPU-intensive, prevent host starvation
         reservations:
           devices:
