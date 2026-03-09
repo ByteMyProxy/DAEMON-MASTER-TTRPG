@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'path';
-import { DoclingHttpConverter, computeImageDominantPages, filterImageDominantPages, stripBase64Images } from './DoclingHttpConverter.js';
+import * as mupdf from 'mupdf';
+import { DoclingHttpConverter, computeImageDominantPages, filterImageDominantPages, stripBase64Images, splitPdf } from './DoclingHttpConverter.js';
 
 // ALLOWED_BASE_DIR is resolved at module load time from UPLOAD_TEMP_DIR || './temp-uploads'.
 // Tests must use a path inside that directory. We derive it the same way the module does.
@@ -47,6 +48,24 @@ vi.mock('fs/promises', () => ({
   default: {
     readFile: vi.fn().mockResolvedValue(Buffer.from('%PDF-fake')),
   },
+}));
+
+// Prevent real mupdf WASM from being called with fake PDF data in tests.
+// Default: countPages() returns 1 → single-chunk fast path (splitPdf returns [buffer] unchanged).
+// Tests that exercise multi-chunk paths override this via vi.mocked(mupdf.PDFDocument).mockImplementationOnce().
+//
+// IMPORTANT: Must use `function()` (not arrow functions) — PDFDocument is called with `new`,
+// and arrow functions cannot be constructors (Vitest warns and JS throws).
+vi.mock('mupdf', () => ({
+  PDFDocument: vi.fn(function () {
+    return {
+      countPages: vi.fn().mockReturnValue(1),
+      graftPage: vi.fn(),
+      saveToBuffer: vi.fn().mockReturnValue({
+        asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
+      }),
+    };
+  }),
 }));
 
 describe('DoclingHttpConverter.convert()', () => {
@@ -459,5 +478,222 @@ describe('stripBase64Images()', () => {
     const result = stripBase64Images(md);
     expect(result).not.toContain('data:image');
     expect(result).toContain('text');
+  });
+});
+
+// ---- splitPdf() unit tests ----
+
+describe('splitPdf()', () => {
+  beforeEach(() => {
+    // Re-apply default implementation before each test to prevent bleed from mockImplementationOnce.
+    // Must use function() — arrow functions cannot be used as constructors (new mupdf.PDFDocument()).
+    vi.mocked(mupdf.PDFDocument).mockImplementation(function () {
+      return {
+        countPages: vi.fn().mockReturnValue(1),
+        graftPage: vi.fn(),
+        saveToBuffer: vi.fn().mockReturnValue({
+          asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
+        }),
+      };
+    } as any);
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('T27 – returns [buffer] unchanged for PDF within chunk size (fast path)', () => {
+    // countPages=1 ≤ chunkSizePages=50 → single-chunk fast path, no re-encoding
+    const buf = Buffer.from('pdf-data');
+    const result = splitPdf(buf, 50);
+    expect(result).toHaveLength(1);
+    expect(result[0]).toBe(buf); // exact same Buffer reference — no mupdf graftPage called
+  });
+
+  it('T28 – splits 100-page PDF into 2 chunks of 50 pages each', () => {
+    const dstGraftPage = vi.fn();
+    const dstSaveBuffer = vi.fn().mockReturnValue({
+      asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
+    });
+    vi.mocked(mupdf.PDFDocument)
+      .mockImplementationOnce(function () {
+        // First call: source doc — reports 100 pages
+        return { countPages: vi.fn().mockReturnValue(100), graftPage: vi.fn(), saveToBuffer: vi.fn() };
+      } as any)
+      .mockImplementation(function () {
+        // Subsequent calls: destination chunk docs
+        return { countPages: vi.fn(), graftPage: dstGraftPage, saveToBuffer: dstSaveBuffer };
+      } as any);
+
+    const result = splitPdf(Buffer.from('fake-pdf'), 50);
+
+    expect(result).toHaveLength(2);
+    // 100 pages total: 50 grafted into chunk 1 + 50 grafted into chunk 2
+    expect(dstGraftPage).toHaveBeenCalledTimes(100);
+    // Each chunk should be a Buffer
+    expect(Buffer.isBuffer(result[0])).toBe(true);
+    expect(Buffer.isBuffer(result[1])).toBe(true);
+  });
+
+  it('T29 – throws for PDF exceeding MAX_PDF_PAGES (S1 security guard)', () => {
+    vi.mocked(mupdf.PDFDocument).mockImplementationOnce(function () {
+      return { countPages: vi.fn().mockReturnValue(10_001), graftPage: vi.fn(), saveToBuffer: vi.fn() };
+    } as any);
+
+    expect(() => splitPdf(Buffer.from('huge-pdf'), 50)).toThrow(
+      'splitPdf: PDF has 10001 pages (max 10000)'
+    );
+  });
+});
+
+// ---- Multi-chunk convert() integration tests ----
+
+describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
+  // Helper: build a PDFDocument mock where the first call returns a source doc with `totalPages`
+  // and all subsequent calls return a destination chunk doc.
+  // Must use function() — arrow functions cannot be constructors.
+  function mockMupdfForChunks(totalPages: number) {
+    const dstDoc = {
+      graftPage: vi.fn(),
+      saveToBuffer: vi.fn().mockReturnValue({
+        asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
+      }),
+    };
+    vi.mocked(mupdf.PDFDocument)
+      .mockImplementationOnce(function () {
+        return { countPages: vi.fn().mockReturnValue(totalPages), graftPage: vi.fn(), saveToBuffer: vi.fn() };
+      } as any)
+      .mockImplementation(function () { return dstDoc; } as any);
+    return dstDoc;
+  }
+
+  beforeEach(() => {
+    process.env.DOCLING_URL = 'http://localhost:5001';
+    vi.mocked(mupdf.PDFDocument).mockImplementation(function () {
+      return {
+        countPages: vi.fn().mockReturnValue(1),
+        graftPage: vi.fn(),
+        saveToBuffer: vi.fn().mockReturnValue({
+          asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
+        }),
+      };
+    } as any);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('T30 – joins chunk markdowns with \\n\\n and merges imagePageAnalysis', async () => {
+    mockMupdfForChunks(100); // 100 pages → 2 chunks of 50
+
+    const chunk1Response = {
+      document: {
+        md_content: '## Page 1\n\nChunk one text.',
+        json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } } } },
+      },
+      status: 'success',
+    };
+    const chunk2Response = {
+      document: {
+        md_content: '## Page 1\n\nChunk two text.',
+        json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } } } },
+      },
+      status: 'success',
+    };
+
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(makeFetchResponse(chunk1Response))
+      .mockResolvedValueOnce(makeFetchResponse(chunk2Response)));
+
+    const converter = new DoclingHttpConverter();
+    const result = await converter.convert(TEST_FILE);
+
+    expect(result.markdown).toContain('Chunk one text.');
+    expect(result.markdown).toContain('Chunk two text.');
+    // The two chunk markdowns are joined with \n\n
+    const joinIndex = result.markdown.indexOf('Chunk one text.');
+    const twoIndex = result.markdown.indexOf('Chunk two text.');
+    expect(twoIndex).toBeGreaterThan(joinIndex);
+    expect(result.markdown.slice(joinIndex + 'Chunk one text.'.length, twoIndex)).toBe('\n\n## Page 1\n\n');
+  });
+
+  it('T31 – FormData includes json format, do_picture_classification, md_page_break_placeholder', async () => {
+    // Default mock: countPages=1 → single chunk (one fetch call to capture)
+    let capturedFormData: FormData | undefined;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, options: RequestInit) => {
+      capturedFormData = options.body as FormData;
+      return Promise.resolve(makeFetchResponse({
+        document: {
+          md_content: '## Page 1\n\nContent.',
+          json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } } } },
+        },
+        status: 'success',
+      }));
+    }));
+
+    const converter = new DoclingHttpConverter();
+    await converter.convert(TEST_FILE);
+
+    expect(capturedFormData).toBeDefined();
+    expect(capturedFormData!.getAll('to_formats')).toContain('json');
+    expect(capturedFormData!.get('do_picture_classification')).toBe('true');
+    expect(capturedFormData!.get('md_page_break_placeholder')).toBe('\n## Page {page_no}\n');
+  });
+
+  it('T32 – page offset: chunk 2 imagePageAnalysis pageNos are shifted by CHUNK_SIZE_PAGES (50)', async () => {
+    mockMupdfForChunks(100); // 100 pages → 2 chunks of 50
+
+    // Chunk 1: picture on chunk-relative page 1; offset=0 → full-doc pageNo=1
+    const chunk1Response = {
+      document: {
+        md_content: '## Page 1\n\nText.\n\n## Page 2\n\nMore.',
+        json_content: {
+          pictures: [
+            { label: 'picture', prov: [{ page_no: 1, bbox: { l: 0, t: 0, r: 10, b: 10 }, charspan: [0, 0] as [number, number] }] },
+          ],
+          pages: {
+            '1': { size: { width: 100, height: 100 } },
+            '2': { size: { width: 100, height: 100 } },
+          },
+        },
+      },
+      status: 'success',
+    };
+    // Chunk 2: picture on chunk-relative page 1; offset=50 → full-doc pageNo=51
+    const chunk2Response = {
+      document: {
+        md_content: '## Page 1\n\nText.\n\n## Page 2\n\nMore.',
+        json_content: {
+          pictures: [
+            { label: 'picture', prov: [{ page_no: 1, bbox: { l: 0, t: 0, r: 10, b: 10 }, charspan: [0, 0] as [number, number] }] },
+          ],
+          pages: {
+            '1': { size: { width: 100, height: 100 } },
+            '2': { size: { width: 100, height: 100 } },
+          },
+        },
+      },
+      status: 'success',
+    };
+
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(makeFetchResponse(chunk1Response))
+      .mockResolvedValueOnce(makeFetchResponse(chunk2Response)));
+
+    const converter = new DoclingHttpConverter();
+    const result = await converter.convert(TEST_FILE);
+
+    // Chunk 1: chunk-relative pageNo=1, offset=0 → full-doc pageNo=1
+    const page1Entries = result.imagePageAnalysis.filter(p => p.pageNo === 1);
+    expect(page1Entries).toHaveLength(1);
+
+    // Chunk 2: chunk-relative pageNo=1, offset=50 → full-doc pageNo=51
+    const page51Entries = result.imagePageAnalysis.filter(p => p.pageNo === 51);
+    expect(page51Entries).toHaveLength(1);
+
+    // Total: 2 entries (one from each chunk)
+    expect(result.imagePageAnalysis).toHaveLength(2);
   });
 });
