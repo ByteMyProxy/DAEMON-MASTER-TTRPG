@@ -85,23 +85,25 @@ describe('NetrunningService', () => {
 
       const mockResponse: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           description: 'Entry node with basic security',
           ice: [
             {
               name: 'PASSWORD_01',
-              type: 'password',
+              type: 'wisp',
               status: 'active',
               per: 4,
               spd: 4,
               atk: 6,
               def: 5,
-              hp: { current: 10, max: 10 },
+              rez: { current: 10, max: 10 },
             },
           ],
         },
         {
-          level: 1,
+          level: '1',
+          floor_type: 'black_ice',
           description: 'Data vault protected by anti-personnel ICE',
           ice: [
             {
@@ -112,7 +114,7 @@ describe('NetrunningService', () => {
               spd: 5,
               atk: 7,
               def: 6,
-              hp: { current: 15, max: 15 },
+              rez: { current: 15, max: 15 },
             },
           ],
           files: ['corporate_data.db', 'encrypted_comms.log'],
@@ -127,7 +129,7 @@ describe('NetrunningService', () => {
       const floors = await service.generateArchitecture(campaign.id, 2);
 
       expect(floors).toHaveLength(2);
-      expect(floors[0].level).toBe(0);
+      expect(floors[0].level).toBe('0');
       expect(floors[0].ice).toHaveLength(1);
       expect(floors[1].files).toEqual(['corporate_data.db', 'encrypted_comms.log']);
     });
@@ -142,8 +144,8 @@ describe('NetrunningService', () => {
       const floors = await service.generateArchitecture(campaign.id, 3);
 
       expect(floors).toHaveLength(3);
-      expect(floors[0].level).toBe(0);
-      expect(floors[0].ice.length).toBeGreaterThan(0);
+      expect(floors[0].level).toBe('0');
+      expect(floors[2].ice.length).toBeGreaterThan(0);
     });
 
     it('should sanitize context parameter (SEC-2)', async () => {
@@ -151,7 +153,8 @@ describe('NetrunningService', () => {
 
       const mockResponse: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'empty',
           description: 'Test floor',
           ice: [],
         },
@@ -192,18 +195,19 @@ describe('NetrunningService', () => {
 
       const floors: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           description: 'Test floor',
           ice: [
             {
               name: 'TEST_ICE',
-              type: 'password',
+              type: 'wisp',
               status: 'active',
               per: 4,
               spd: 4,
               atk: 6,
               def: 5,
-              hp: { current: 10, max: 10 },
+              rez: { current: 10, max: 10 },
             },
           ],
         },
@@ -217,7 +221,7 @@ describe('NetrunningService', () => {
 
     it('should reject invalid architecture names (SEC-1)', async () => {
       const campaign = await createCampaign();
-      const floors: NetFloor[] = [{ level: 0, ice: [] }];
+      const floors: NetFloor[] = [{ level: '0', floor_type: 'empty', ice: [] }];
 
       await expect(
         service.saveArchitecture(campaign.id, '../escape', floors)
@@ -230,7 +234,7 @@ describe('NetrunningService', () => {
 
     it('should reject names >100 chars (SEC-1)', async () => {
       const campaign = await createCampaign();
-      const floors: NetFloor[] = [{ level: 0, ice: [] }];
+      const floors: NetFloor[] = [{ level: '0', floor_type: 'empty', ice: [] }];
       const longName = 'a'.repeat(101);
 
       await expect(
@@ -240,7 +244,7 @@ describe('NetrunningService', () => {
 
     it('should accept valid architecture name (SEC-1)', async () => {
       const campaign = await createCampaign();
-      const floors: NetFloor[] = [{ level: 0, ice: [] }];
+      const floors: NetFloor[] = [{ level: '0', floor_type: 'empty', ice: [] }];
 
       await expect(
         service.saveArchitecture(campaign.id, 'my-architecture-01', floors)
@@ -254,23 +258,25 @@ describe('NetrunningService', () => {
 
       const floors: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           description: 'Entry node',
           ice: [
             {
               name: 'GUARD_01',
-              type: 'password',
+              type: 'wisp',
               status: 'active',
               per: 4,
               spd: 4,
               atk: 6,
               def: 5,
-              hp: { current: 10, max: 10 },
+              rez: { current: 10, max: 10 },
             },
           ],
         },
         {
-          level: 1,
+          level: '1',
+          floor_type: 'empty',
           description: 'Data vault',
           ice: [],
         },
@@ -381,17 +387,18 @@ describe('NetrunningService', () => {
 
       const floors: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           ice: [
             {
               name: 'WEAK_ICE',
-              type: 'password',
+              type: 'wisp',
               status: 'active',
               per: 4,
               spd: 4,
               atk: 6,
               def: 5,
-              hp: { current: 10, max: 10 },
+              rez: { current: 10, max: 10 },
             },
           ],
         },
@@ -415,17 +422,18 @@ describe('NetrunningService', () => {
 
       const floors: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           ice: [
             {
               name: 'WEAK_ICE',
-              type: 'password',
+              type: 'wisp',
               status: 'active',
               per: 4,
               spd: 4,
               atk: 6,
               def: 5,
-              hp: { current: 1, max: 10 },
+              rez: { current: 1, max: 10 },
             },
           ],
         },
@@ -446,17 +454,18 @@ describe('NetrunningService', () => {
 
       const floors: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           ice: [
             {
               name: 'GUARD_ICE',
-              type: 'password',
+              type: 'wisp',
               status: 'active',
               per: 4,
               spd: 4,
               atk: 6,
               def: 5,
-              hp: { current: 10, max: 10 },
+              rez: { current: 10, max: 10 },
             },
           ],
         },
@@ -477,7 +486,8 @@ describe('NetrunningService', () => {
 
       const floors: NetFloor[] = [
         {
-          level: 0,
+          level: '0',
+          floor_type: 'black_ice',
           ice: [
             {
               name: 'STRONG_ICE',
@@ -487,7 +497,7 @@ describe('NetrunningService', () => {
               spd: 8,
               atk: 10,
               def: 9,
-              hp: { current: 20, max: 20 },
+              rez: { current: 20, max: 20 },
             },
           ],
         },
@@ -552,7 +562,7 @@ describe('NetrunningService', () => {
     it('should list all saved architectures', async () => {
       const campaign = await createCampaign();
 
-      const floors: NetFloor[] = [{ level: 0, ice: [] }];
+      const floors: NetFloor[] = [{ level: '0', floor_type: 'empty', ice: [] }];
       await service.saveArchitecture(campaign.id, 'arch1', floors);
       await service.saveArchitecture(campaign.id, 'arch2', floors);
       await service.saveArchitecture(campaign.id, 'arch3', floors);
