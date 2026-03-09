@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs/promises';
 import { Agent } from 'undici';
+import * as mupdf from 'mupdf';
 import type { PdfConverter } from './PdfConverter.js';
 import type { ConversionResult, ImagePageMetadata } from './ConversionResult.js';
 
@@ -20,6 +21,13 @@ const PAGE_MARKER_REGEX = /^## Page (\d+)/m;
 
 // SEC: Uses negated character class [^)] instead of .* to prevent ReDoS (A08)
 const BASE64_IMAGE_REGEX = /!\[[^\]]*\]\(data:[^)]+\)/g;
+
+// Number of PDF pages per Docling conversion request.
+// 50 pages: upper bound of community-recommended 20-50 range.
+// Each chunk's JSON response is ~75MB (vs 698MB for 460 pages) — well within V8's ~512MB limit.
+const CHUNK_SIZE_PAGES = 50;
+// SEC: S1 — guard against adversarial PDFs claiming enormous page counts (A05:2021)
+const MAX_PDF_PAGES = 10_000;
 
 // ---- Inline Docling JSON shape interfaces (not exported — internal to this module) ----
 interface BboxShape { l: number; t: number; r: number; b: number; }
@@ -208,6 +216,42 @@ export function stripBase64Images(markdown: string): string {
   return markdown.replace(BASE64_IMAGE_REGEX, '');
 }
 
+/**
+ * Split a PDF buffer into chunks of at most chunkSizePages pages each.
+ * Uses mupdf WASM — memory is isolated from the V8 heap.
+ *
+ * Returns an array of Buffers. When the PDF fits in a single chunk, returns
+ * the original buffer unchanged to avoid unnecessary re-encoding.
+ *
+ * SEC: S1 — MAX_PDF_PAGES guard prevents WASM heap exhaustion on adversarial inputs (A05:2021).
+ * Exported for unit testing (consistent with computeImageDominantPages export pattern).
+ */
+export function splitPdf(buffer: Buffer, chunkSizePages: number): Buffer[] {
+  const srcDoc = new mupdf.PDFDocument(buffer);
+  const totalPages = srcDoc.countPages();
+
+  if (totalPages > MAX_PDF_PAGES) {
+    throw new Error(`splitPdf: PDF has ${totalPages} pages (max ${MAX_PDF_PAGES})`);
+  }
+
+  if (totalPages <= chunkSizePages) {
+    // Single chunk — return original buffer to avoid re-encoding overhead
+    return [buffer];
+  }
+
+  const chunks: Buffer[] = [];
+  for (let start = 0; start < totalPages; start += chunkSizePages) {
+    const end = Math.min(start + chunkSizePages - 1, totalPages - 1);
+    const dst = new mupdf.PDFDocument();
+    for (let pageIdx = start; pageIdx <= end; pageIdx++) {
+      dst.graftPage(-1, srcDoc, pageIdx);
+    }
+    chunks.push(Buffer.from(dst.saveToBuffer().asUint8Array()));
+  }
+
+  return chunks;
+}
+
 export class DoclingHttpConverter implements PdfConverter {
   private readonly baseUrl: string;
 
@@ -220,7 +264,56 @@ export class DoclingHttpConverter implements PdfConverter {
     validateFilePath(filePath);
 
     const filename = path.basename(filePath);
+    const pdfBuffer = await fs.readFile(filePath);
+    const chunks = splitPdf(pdfBuffer, CHUNK_SIZE_PAGES);
 
+    if (chunks.length === 1) {
+      // Small PDF (≤ CHUNK_SIZE_PAGES pages) — single request, no join overhead
+      const result = await this.convertChunk(chunks[0], filename, 0);
+      if (!result.markdown.trim()) {
+        throw new Error('DoclingHttpConverter: markdown is empty after filtering');
+      }
+      return result;
+    }
+
+    // Large PDF — process chunks sequentially, then merge results.
+    // Sequential matches DOCLING_SERVE_ENG_LOC_NUM_WORKERS=1; parallel requests would queue anyway.
+    const markdowns: string[] = [];
+    const allImageAnalysis: ImagePageMetadata[] = [];
+
+    for (let i = 0; i < chunks.length; i++) {
+      const pageOffset = i * CHUNK_SIZE_PAGES;
+      const result = await this.convertChunk(chunks[i], `${filename}-chunk-${i + 1}`, pageOffset);
+      markdowns.push(result.markdown);
+      allImageAnalysis.push(...result.imagePageAnalysis);
+    }
+
+    const combined = markdowns.join('\n\n');
+    if (!combined.trim()) {
+      throw new Error('DoclingHttpConverter: markdown is empty after chunked conversion');
+    }
+
+    return { markdown: combined, imagePageAnalysis: allImageAnalysis };
+  }
+
+  /**
+   * Convert a single PDF buffer (one chunk) via the Docling sidecar.
+   *
+   * Re-enables JSON format, do_picture_classification, and md_page_break_placeholder
+   * now that per-chunk responses are ~75MB — well within V8's ~512MB string limit.
+   *
+   * B1 ordering (mandatory): filter using chunk-relative page numbers FIRST,
+   * then apply pageOffset to imagePageAnalysis for full-document page numbering.
+   *
+   * @param chunkBuffer  PDF bytes for this chunk
+   * @param filename     Name sent to Docling (used in logs; chunk N uses `original-chunk-N`)
+   * @param pageOffset   i * CHUNK_SIZE_PAGES — added to each imagePageAnalysis.pageNo
+   */
+  private async convertChunk(
+    chunkBuffer: Buffer,
+    filename: string,
+    pageOffset: number,
+  ): Promise<ConversionResult> {
     const MAX_ATTEMPTS = 2;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const controller = new AbortController();
@@ -228,28 +321,29 @@ export class DoclingHttpConverter implements PdfConverter {
 
       let response: Response;
       try {
-        const pdfBuffer = await fs.readFile(filePath);
         const formData = new FormData();
-        formData.append('files', new Blob([pdfBuffer], { type: 'application/pdf' }), filename);
+        // Wrap in Uint8Array: Node.js Buffer's .buffer is typed as ArrayBufferLike (includes
+        // SharedArrayBuffer), but Blob only accepts ArrayBuffer. new Uint8Array() gives TypeScript
+        // the narrower ArrayBuffer-backed type it requires.
+        formData.append('files', new Blob([new Uint8Array(chunkBuffer)], { type: 'application/pdf' }), filename);
         formData.append('to_formats', 'md');
-        // JSON format omitted intentionally: the full Docling JSON response for illustrated
-        // sourcebooks (460 pages) exceeds V8's hard string limit (~512MB) and is not usable.
-        // imagePageAnalysis returns [] when json_content is absent — acceptable because
-        // filterImageDominantPages() is a no-op in production (Docling does not emit
-        // '## Page N' markers; see NOTE at PAGE_MARKER_REGEX declaration).
-        // TODO: Re-enable per-chunk when PDF chunking is implemented (each chunk's JSON
-        // response will be proportionally smaller and within V8 limits).
+        // JSON format re-enabled: per-chunk responses are ~75MB (vs 698MB full-doc),
+        // well within V8's ~512MB string limit. Enables computeImageDominantPages() and
+        // do_picture_classification per chunk.
+        formData.append('to_formats', 'json');
         formData.append('from_formats', 'pdf');
         // Publisher PDFs are digital-native — OCR is unnecessary and triggers a confirmed
         // EasyOCR upstream memory leak (github.com/docling-project/docling/issues/1343).
-        // Disabling OCR is the single largest memory reduction for illustrated sourcebooks.
         formData.append('do_ocr', 'false');
         // Explicit off: do_picture_description causes confirmed indefinite hangs on
         // image-heavy pages (github.com/docling-project/docling/issues/1797).
-        // Default is false; set explicitly for clarity and forward-compat.
         formData.append('do_picture_description', 'false');
-        // do_picture_classification omitted when JSON format not requested — classification
-        // data is embedded in json_content only, unused without that format.
+        // Re-enabled alongside JSON format — classification labels embedded in json_content.
+        formData.append('do_picture_classification', 'true');
+        // Injects "## Page N" markers into markdown output, activating filterImageDominantPages().
+        // {page_no} is Docling's template variable; emits 1-indexed chunk-relative page numbers.
+        // Verify during manual testing: response markdown should contain "## Page 1", "## Page 2", etc.
+        formData.append('md_page_break_placeholder', '\n## Page {page_no}\n');
         response = await fetch(`${this.baseUrl}/v1/convert/file`, {
           method: 'POST',
           body: formData,
@@ -272,15 +366,9 @@ export class DoclingHttpConverter implements PdfConverter {
         throw new Error(`DoclingHttpConverter: sidecar returned HTTP ${response.status}`);
       }
 
-      // SEC: Guard against oversized sidecar responses before parsing (A05 — defence-in-depth)
-      // Use arrayBuffer() to read the actual bytes — content-length header is optional and unreliable
-      // (absent → parseInt returns 0 → header check always passes → unbounded response.json() call).
-      // Markdown-only responses (JSON format removed): 460-page illustrated sourcebook
-      // produces ~30-50MB markdown. 200MB ceiling gives 4× headroom vs. observed peak
-      // and stays safely within the 4G daemon-master container limit (no heap multiplier
-      // from decode+parse on a string this size). If JSON format is re-enabled per-chunk
-      // (#102), raise this proportionally to the chunk page count. (A05 — defence-in-depth)
-      const MAX_RESPONSE_BYTES = 200 * 1024 * 1024; // 200MB — markdown-only ceiling
+      // Per-chunk JSON responses: ~75MB for 50-page illustrated chunk. 200MB ceiling
+      // gives >2× headroom. Raise proportionally only if CHUNK_SIZE_PAGES increases. (A05)
+      const MAX_RESPONSE_BYTES = 200 * 1024 * 1024;
       const rawBuffer = await response.arrayBuffer();
       if (rawBuffer.byteLength > MAX_RESPONSE_BYTES) {
         throw new Error(
@@ -302,16 +390,15 @@ export class DoclingHttpConverter implements PdfConverter {
         throw new Error('DoclingHttpConverter: empty md_content in sidecar response');
       }
       // SEC: Sanity ceiling on markdown length — defence-in-depth against rogue/malfunctioning sidecar (A08)
-      // Aligned with MAX_EXTRACTED_TEXT_MB (500MB default) — large sourcebooks can produce substantial markdown
-      const MAX_MARKDOWN_BYTES = 500 * 1024 * 1024; // 500MB — matches MAX_EXTRACTED_TEXT_MB server config
+      const MAX_MARKDOWN_BYTES = 500 * 1024 * 1024;
       if (md.length > MAX_MARKDOWN_BYTES) {
         throw new Error(
           `DoclingHttpConverter: md_content exceeds maximum expected length (${md.length} bytes)`
         );
       }
 
-      // Compute image-dominant pages from JSON (if available)
-      const imagePageAnalysis: ImagePageMetadata[] = [];
+      // Compute image-dominant pages from JSON (chunk-relative page numbers, e.g. 1..50)
+      const chunkImageAnalysis: ImagePageMetadata[] = [];
       const jsonContent = json?.document?.json_content;
       if (jsonContent && typeof jsonContent === 'object') {
         // A1: Structural guard — avoid re-serializing to check size (memory efficiency)
@@ -322,29 +409,34 @@ export class DoclingHttpConverter implements PdfConverter {
           (!pages || Object.keys(pages).length <= 10_000);
         if (hasSaneStructure) {
           const computed = computeImageDominantPages(jsonContent);
-          imagePageAnalysis.push(...computed);
+          chunkImageAnalysis.push(...computed);
         }
       }
 
-      // Build set of dominant page numbers for fast lookup
+      // B1: Correct ordering — filter with chunk-relative page numbers FIRST,
+      // then apply pageOffset to imagePageAnalysis for full-document page numbering.
+      //
+      // Step 1: build dominantPageNos from chunk-relative numbers (match ## Page 1..50 markers)
       const dominantPageNos = new Set(
-        imagePageAnalysis
+        chunkImageAnalysis
           .filter(p => p.isImageDominant)
           .map(p => p.pageNo)
       );
-
-      // Filter → base64 strip → return
+      // Step 2: filter markdown (chunk-relative ## Page N matches chunk-relative dominantPageNos)
       const filtered = filterImageDominantPages(md.trim(), dominantPageNos);
+      // Step 3: strip residual base64 images
       const cleaned = stripBase64Images(filtered);
-
-      if (!cleaned.trim()) {
-        throw new Error('DoclingHttpConverter: markdown is empty after filtering');
-      }
+      // Step 4: apply pageOffset — converts chunk-relative page numbers to full-document numbers
+      // A1: allow empty per-chunk markdown (all-image chunk); empty check is on the merged result
+      const imagePageAnalysis = chunkImageAnalysis.map(p => ({
+        ...p,
+        pageNo: p.pageNo + pageOffset,
+      }));
 
       return { markdown: cleaned, imagePageAnalysis };
     }
 
     // Unreachable — loop always returns or throws — required for TypeScript exhaustiveness
-    throw new Error('DoclingHttpConverter: conversion failed after all attempts');
+    throw new Error('DoclingHttpConverter: chunk conversion failed after all attempts');
   }
 }
