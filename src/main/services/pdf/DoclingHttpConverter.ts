@@ -299,8 +299,10 @@ export class DoclingHttpConverter implements PdfConverter {
   /**
    * Convert a single PDF buffer (one chunk) via the Docling sidecar.
    *
-   * Re-enables JSON format, do_picture_classification, and md_page_break_placeholder
-   * now that per-chunk responses are ~75MB — well within V8's ~512MB string limit.
+   * Re-enables JSON format and md_page_break_placeholder now that per-chunk responses
+   * are ~75MB — well within V8's ~512MB string limit.
+   * do_picture_classification is kept false: confirmed to cause md_content=NULL for
+   * certain PDFs with the installed Docling version (2026-03-09 regression).
    *
    * B1 ordering (mandatory): filter using chunk-relative page numbers FIRST,
    * then apply pageOffset to imagePageAnalysis for full-document page numbering.
@@ -338,8 +340,11 @@ export class DoclingHttpConverter implements PdfConverter {
         // Explicit off: do_picture_description causes confirmed indefinite hangs on
         // image-heavy pages (github.com/docling-project/docling/issues/1797).
         formData.append('do_picture_description', 'false');
-        // Re-enabled alongside JSON format — classification labels embedded in json_content.
-        formData.append('do_picture_classification', 'true');
+        // Disabled: do_picture_classification=true causes Docling to return md_content=NULL
+        // for certain PDFs (confirmed via progressive field isolation testing, 2026-03-09).
+        // Root cause: the installed Docling version does not reliably support this flag.
+        // isImageDominant falls back to area-ratio comparison; classifierLabel will be undefined.
+        formData.append('do_picture_classification', 'false');
         // Injects "## Page N" markers into markdown output, activating filterImageDominantPages().
         // {page_no} is Docling's template variable; emits 1-indexed chunk-relative page numbers.
         // Verify during manual testing: response markdown should contain "## Page 1", "## Page 2", etc.

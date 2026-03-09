@@ -638,7 +638,7 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
 
     expect(capturedFormData).toBeDefined();
     expect(capturedFormData!.getAll('to_formats')).toContain('json');
-    expect(capturedFormData!.get('do_picture_classification')).toBe('true');
+    expect(capturedFormData!.get('do_picture_classification')).toBe('false');
     expect(capturedFormData!.get('md_page_break_placeholder')).toBe('\n## Page {page_no}\n');
   });
 
