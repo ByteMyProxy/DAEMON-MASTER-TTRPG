@@ -1,13 +1,18 @@
 import { create } from 'zustand';
 
 interface GMContextState {
-  page: string;
-  data: Record<string, unknown>;
-  setGMContext: (slice: { page: string; data: Record<string, unknown> }) => void;
+  contexts: Record<string, Record<string, unknown>>;
+  registerContext:   (windowType: string, data: Record<string, unknown>) => void;
+  unregisterContext: (windowType: string) => void;
 }
 
 export const useGMContextStore = create<GMContextState>((set) => ({
-  page: 'none',
-  data: {},
-  setGMContext: (slice) => set({ page: slice.page, data: slice.data }),
+  contexts: {},
+  registerContext: (windowType, data) =>
+    set((s) => ({ contexts: { ...s.contexts, [windowType]: data } })),
+  unregisterContext: (windowType) =>
+    set((s) => {
+      const { [windowType]: _, ...rest } = s.contexts;
+      return { contexts: rest };
+    }),
 }));
