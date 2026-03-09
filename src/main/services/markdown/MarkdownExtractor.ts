@@ -309,6 +309,37 @@ export class MarkdownExtractor {
   }
 
   /**
+   * Rechunk an existing document from markdown text without touching the document record.
+   * Replaces existing text_chunks with freshly-chunked content (new UUIDs).
+   * Does NOT update the document status — caller is responsible for status lifecycle.
+   * Used by POST /:id/re-index to rebuild ChromaDB vectors from cached markdown.
+   *
+   * @returns Array of TextChunk objects ready for VectorizationService.vectorizeDocument()
+   */
+  async reindexFromMarkdown(documentId: string, markdownText: string): Promise<TextChunk[]> {
+    this.updateStatus(documentId, 'chunking');
+    // Replace existing chunks — new UUIDs ensure no stale vectors survive in ChromaDB
+    // (caller must call VectorizationService.removeDocument() before vectorizeDocument())
+    this.db.getDatabase().prepare('DELETE FROM text_chunks WHERE document_id = ?').run(documentId);
+    const sections = this.parseSections(markdownText);
+    const rawChunks = this.chunker.chunkSections(sections);
+    const chunks: TextChunk[] = rawChunks.map((chunk, index) => ({
+      id: uuidv4(),
+      document_id: documentId,
+      chunk_index: index,
+      content: chunk.content,
+      page_start: chunk.section_start,
+      page_end: chunk.section_end,
+      token_count: chunk.token_count,
+      section_title: sections[chunk.section_start - 1]?.title,
+      section_path: sections[chunk.section_start - 1]?.path,
+    }));
+    this.storeChunks(chunks);
+    this.db.getDatabase().prepare('UPDATE documents SET page_count = ? WHERE id = ?').run(sections.length, documentId);
+    return chunks;
+  }
+
+  /**
    * Update document status in database.
    */
   private updateStatus(documentId: string, status: string, errorMessage?: string): void {

@@ -9,6 +9,7 @@ import type {
   ExtractionCategoryMetadata,
   ExtractionCategoryStatus,
   ExtractionMetadata,
+  ValidationWarning,
 } from '../../shared/types/rag.js';
 
 export type ValidCategory = 'weapons' | 'cyberware' | 'gear' | 'armor' | 'fashion' | 'programs' | 'vehicles';
@@ -46,6 +47,36 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   programs:  'program software ICE black ice booster defender attacker netrunning cyberspace',
   vehicles:  'vehicle car motorcycle AV aerodyne truck van nomad transport',
 };
+
+// Map per category -- only categories with rule-critical text fields
+const VERBATIM_FIELDS: Partial<Record<ValidCategory, string[]>> = {
+  programs:  ['effect'],
+  cyberware: ['description'],
+  weapons:   ['description', 'notes'],
+  armor:     ['description', 'notes'],
+  gear:      ['description'],
+};
+
+// Fields to validate per category -- must have rule-critical text
+const VALIDATION_FIELDS: Partial<Record<ValidCategory, string[]>> = {
+  programs:  ['effect'],
+  cyberware: ['description'],
+  weapons:   ['description', 'notes'],
+  armor:     ['description', 'notes'],
+  gear:      ['description'],
+};
+
+const VALIDATION_SYSTEM_PROMPT =
+  `You are a Cyberpunk Red rules accuracy reviewer. Compare STORED text against the SOURCEBOOK EXCERPT. ` +
+  `Identify mechanical discrepancies only: wrong game terms (e.g. "damage" vs "REZ"), missing conditions, ` +
+  `missing limits, missing qualifiers. Ignore formatting differences. ` +
+  `If no mechanical discrepancies: respond exactly with NO_ISSUES. ` +
+  `Otherwise: respond with a brief comma-separated list (<=200 chars).`;
+
+/** Minimum similarity score for a RAG chunk to be used in validation.
+ *  Chunks below this threshold indicate the search returned an irrelevant
+ *  document, producing false-positive discrepancy warnings. */
+const VALIDATION_MIN_SCORE = 0.02;
 
 // Max RAG chunks prepended to the narrowed context per retry call.
 const RAG_RETRY_MAX_CHUNKS = 5;
@@ -654,6 +685,13 @@ export class GameDataExtractor {
       const settledResults = await Promise.allSettled(
         categories.map(async (cat) => {
           const result = await this.extractCategory(cat, markdown, sourceName);
+          try {
+            const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
+            if (warnings.length > 0) result.metadata.validation_warnings = warnings;
+          } catch (err) {
+            console.warn(`[GameDataExtractor] validateExtractedItems failed for ${cat}, continuing without validation:`,
+              err instanceof Error ? err.message : String(err));
+          }
           done++;
           database
             .prepare('UPDATE documents SET extraction_categories_done = ? WHERE id = ?')
@@ -1081,6 +1119,83 @@ export class GameDataExtractor {
   }
 
   /**
+   * Post-extraction LLM validation: compare stored rule-critical fields against
+   * the sourcebook RAG to detect paraphrasing or condensation.
+   * Returns an array of ValidationWarning for any discrepancies found.
+   * Always returns [] on error — validation is best-effort; extracted items are never lost.
+   */
+  private async validateExtractedItems(
+    category: ValidCategory,
+    items: unknown[],
+    sourcebookId: string,
+    sourceName: string,
+  ): Promise<ValidationWarning[]> {
+    if (!this.vectorService) return [];
+    const fields = VALIDATION_FIELDS[category];
+    if (!fields) return [];
+
+    const warnings: ValidationWarning[] = [];
+    for (const item of items) {
+      const obj = item as Record<string, unknown>;
+      const itemName = typeof obj.name === 'string' ? obj.name : null;
+      if (!itemName) continue;
+
+      for (const field of fields) {
+        const stored = typeof obj[field] === 'string' ? (obj[field] as string) : null;
+        if (!stored || stored.length < 10) continue; // skip empty/trivial fields
+
+        try {
+          const rawChunks = await this.vectorService.search(
+            { scope: 'global', sourceName: sourceName.toLowerCase() },
+            `${itemName} ${field}: ${stored.slice(0, 60)}`,
+            5,
+            sourcebookId,
+          );
+          // Exclude game-data JSON chunks (no .pdf/.md extension) and low-relevance results.
+          // Game-data filenames are "Sourcebook — {category}" (no extension); sourcebook PDF/markdown
+          // chunks end in .pdf or .md. Low scores indicate an irrelevant chunk was returned.
+          const chunks = rawChunks.filter(c => {
+            const fn = (c.metadata.filename ?? '').toLowerCase();
+            return (fn.endsWith('.pdf') || fn.endsWith('.md')) && c.score >= VALIDATION_MIN_SCORE;
+          });
+          if (chunks.length === 0) continue;
+
+          // Fence-strip RAG chunk content before embedding in LLM prompt
+          const safeChunk = chunks[0].content
+            .replace(/---RAG-CONTEXT-(?:START|END)---/g, '')
+            .replace(/```[\s\S]*?```/g, '[code block]')
+            .trim()
+            .slice(0, 1500);
+
+          const userMsg = `STORED:\n${stored}\n\nSOURCEBOOK EXCERPT:\n${safeChunk}`;
+          const response = await this.llmClient.complete(VALIDATION_SYSTEM_PROMPT, userMsg);
+          const verdict = response.text.trim();
+          if (verdict !== 'NO_ISSUES' && verdict.length > 0) {
+            // Strip any HTML tags the LLM may include before storing
+            warnings.push({ item_name: itemName, field, discrepancies: verdict.replace(/<[^>]*>/g, '').slice(0, 200) });
+          }
+        } catch {
+          // Fallback: flag if source chunk is substantially longer than stored field
+          try {
+            const rawFallback = await this.vectorService.search(
+              { scope: 'global', sourceName: sourceName.toLowerCase() },
+              itemName, 1, sourcebookId,
+            );
+            const chunks = rawFallback.filter(c => {
+              const fn = (c.metadata.filename ?? '').toLowerCase();
+              return (fn.endsWith('.pdf') || fn.endsWith('.md')) && c.score >= VALIDATION_MIN_SCORE;
+            });
+            if (chunks.length > 0 && chunks[0].content.length / stored.length > 1.5) {
+              warnings.push({ item_name: itemName, field, discrepancies: 'source chunk substantially longer than stored value', fallback: true });
+            }
+          } catch { /* silent */ }
+        }
+      }
+    }
+    return warnings;
+  }
+
+  /**
    * Extract items of one category from the full document text.
    * Full-document-per-category approach: the LLM simultaneously classifies and extracts.
    * No detectSections() — the ▶/> marker is semantically ambiguous in staged markdown.
@@ -1202,6 +1317,14 @@ export class GameDataExtractor {
    * only items with a "Cost:" line, returning a JSON array matching the interface.
    */
   private buildSystemPrompt(category: ValidCategory): string {
+    const verbatimFields = VERBATIM_FIELDS[category];
+    const verbatimBlock = verbatimFields
+      ? `\n\nVERBATIM RULE: Copy the ${verbatimFields.join(', ')} field(s) EXACTLY as written in the sourcebook. ` +
+        `Do not paraphrase, summarise, or substitute game terms. Every condition, duration, and limit clause ` +
+        `("as long as", "once per", "only if", "each copy", specific stat names like REZ/ATK/DEF) ` +
+        `must appear verbatim in the output.`
+      : '';
+
     return `You are a game data extractor for Cyberpunk Red TTRPG sourcebooks.
 
 Extract only ${category} items from the following text.
@@ -1219,7 +1342,7 @@ FASHION EXCEPTION: Fashion items appear in a style × clothing-slot price matrix
     cost         = numeric value from the cell  e.g. 20  (from "20eb (Everyday)")
     availability = tier from the cell parenthetical  e.g. "everyday"  (from "(Everyday)")
 - Skip cells that are empty or contain only dashes.
-- Extract ALL styles and ALL non-empty slots — do not stop after the first style.` : ''}
+- Extract ALL styles and ALL non-empty slots — do not stop after the first style.` : ''}${verbatimBlock}
 
 Return a JSON array of objects matching this TypeScript interface:
 \`\`\`typescript

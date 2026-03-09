@@ -909,6 +909,94 @@ router.post('/:id/re-extract',
   }
 );
 
+// POST /api/sourcebooks/:id/re-index
+// Re-runs chunking + vectorization from the cached markdown file, skipping PDF conversion.
+// Use this to apply updated chunking logic (e.g. whitespace normalization) to existing sourcebooks
+// without re-uploading the PDF. Returns 409 if no markdown cache exists for this sourcebook.
+router.post('/:id/re-index',
+  importAuthMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const svc = (req as ServiceRequest).services;
+      const { id } = req.params;
+
+      if (!isValidUUID(id)) {
+        throw new ValidationError('Invalid sourcebook ID format');
+      }
+
+      // Fetch document metadata including cached markdown path
+      const doc = svc.db.getDatabase().prepare(
+        "SELECT id, source_name, filename, status, md_cache_path FROM documents WHERE id = ? AND scope = 'global'"
+      ).get(id) as { id: string; source_name: string; filename: string; status: string; md_cache_path: string | null } | undefined;
+
+      if (!doc) {
+        throw new NotFoundError('Sourcebook');
+      }
+
+      // Guard: markdown cache must exist (set at import time)
+      if (!doc.md_cache_path) {
+        return res.status(409).json({
+          error: 'Markdown cache not found for this sourcebook. Re-upload the PDF to regenerate the cache before re-indexing.',
+        });
+      }
+
+      // SEC: Resolve relative cache path anchored to CACHE_DIR_RESOLVED; confinement check prevents traversal
+      const cachePath = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path); // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
+      if (!cachePath.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
+        throw new ValidationError('Invalid cache path');
+      }
+
+      // Guard: cache file must be present on disk
+      try {
+        await fs.access(cachePath);
+      } catch {
+        return res.status(409).json({
+          error: 'Cached markdown file not found on disk. Re-upload the PDF to regenerate the cache before re-indexing.',
+        });
+      }
+
+      // Concurrency guard: only proceed if not already chunking or vectorizing
+      const guard = svc.db.getDatabase().prepare(
+        "UPDATE documents SET status = 'chunking' WHERE id = ? AND scope = 'global' AND status NOT IN ('chunking', 'vectorizing')"
+      ).run(id);
+
+      if (guard.changes === 0) {
+        throw new ConflictError('Re-index already in progress');
+      }
+
+      res.status(202).json({ message: 'Re-index started', id });
+
+      // Fire-and-forget: manage status internally
+      (async () => {
+        try {
+          const markdownText = await fs.readFile(cachePath, 'utf-8');
+
+          // Remove stale ChromaDB vectors before inserting new chunk IDs
+          const target = { scope: 'global' as const, sourceName: doc.source_name };
+          await svc.vectorService.removeDocument(target, id);
+
+          // Rechunk from cached markdown (updates text_chunks table + sets status='chunking')
+          const chunks = await svc.markdownExtractor.reindexFromMarkdown(id, markdownText);
+
+          // Re-embed into ChromaDB (sets status='vectorizing' → 'ready')
+          await svc.vectorService.vectorizeDocument(target, id, chunks, doc.filename);
+
+          console.log(`[Sourcebooks] Re-index complete for ${sanitizeLog(doc.source_name)}: ${chunks.length} chunks`);
+        } catch (err) {
+          const rawMessage = err instanceof Error ? err.message : 'Re-index failed';
+          const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
+          svc.db.getDatabase().prepare(
+            "UPDATE documents SET status = 'error', error_message = ? WHERE id = ?"
+          ).run(sanitizedMessage, id);
+          console.error(`[Sourcebooks] Re-index error for ${sanitizeLog(doc.source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
+        }
+      })();
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // DELETE /api/sourcebooks/:id
 router.delete('/:id',
   importAuthMiddleware,
