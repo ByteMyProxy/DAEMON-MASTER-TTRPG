@@ -3,6 +3,11 @@ FROM node:22-alpine
 
 WORKDIR /app
 
+# Create app user early so COPY --chown works below.
+# npm ci still runs as root (required for node-gyp native module compilation).
+# node_modules stays root-owned; appuser only needs read access to it.
+RUN addgroup --system appgroup && adduser --system --ingroup appgroup --home /home/appuser appuser
+
 COPY package*.json ./
 # Build tools required by better-sqlite3 (native module, compiled via node-gyp).
 # ML deps (torch, OpenCV) moved to dedicated docling-serve sidecar (see docker-compose.yml).
@@ -22,15 +27,17 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.3 /uv /uvx /usr/local/bin/
 # SEC: Pin to a specific version to avoid unexpected updates (A08 supply chain mitigation)
 RUN npm install -g @anthropic-ai/claude-code@2.1.50
 
-COPY dist/ ./dist/
-COPY src/shared/ ./src/shared/
-COPY .mcp.json ./
-COPY .claude/agents/ ./.claude/agents/
+# App files: owned by appuser so the process can read them without privilege.
+# src/shared/ and dist/ are read-only at runtime; node_modules (root-owned) is also read-only.
+COPY --chown=appuser:appgroup dist/ ./dist/
+COPY --chown=appuser:appgroup src/shared/ ./src/shared/
+COPY --chown=appuser:appgroup .mcp.json ./
+COPY --chown=appuser:appgroup .claude/agents/ ./.claude/agents/
 
-RUN mkdir -p /app/data /app/pdfs /app/temp-uploads /app/.uv-cache
-
-RUN addgroup --system appgroup && adduser --system --ingroup appgroup --home /home/appuser appuser
-RUN chown -R appuser:appgroup /app
+# Create only the directories the app writes to at runtime; leave node_modules root-owned.
+# Write paths: data/ (SQLite, campaigns, sourcebook-md cache, expansions), pdfs/, temp-uploads/, .uv-cache/
+RUN mkdir -p /app/data /app/pdfs /app/temp-uploads /app/.uv-cache \
+    && chown appuser:appgroup /app/data /app/pdfs /app/temp-uploads /app/.uv-cache
 
 # Embedding model managed by Ollama sidecar service (see docker-compose.yml)
 
