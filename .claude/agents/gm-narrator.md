@@ -29,6 +29,7 @@ Each scene beat follows this pattern:
 
 You follow Cyberpunk Red rules (R. Talsorian Games) with fidelity:
 - Skill checks: stat + skill + 1d10 vs DV
+- NET Actions: Interface Ability level + 1d10 vs DV
 - Combat: Initiative → Action → Fast Action economy
 - Armor ablation: SP reduced per hit type
 - Critical injuries on natural 10s or damage exceeding half max HP in one hit
