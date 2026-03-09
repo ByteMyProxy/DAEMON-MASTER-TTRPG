@@ -8,7 +8,7 @@ import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import type { NetFloor, NetrunState, ICENode, ICEStatus, ActiveProgram } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, ICENode, ICEStatus, ActiveProgram, FloorType, ICEType } from '../../../shared/types/netrun.js';
 import { rollPool, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 
@@ -92,30 +92,80 @@ export class NetrunningService {
     return sanitized;
   }
 
+  private normalizeFloors(raw: Array<Record<string, unknown>>): NetFloor[] {
+    return raw.map((floor) => {
+      const ice = (floor.ice as Array<Record<string, unknown>> ?? []).map((iceNode) => {
+        const { hp, ...rest } = iceNode as Record<string, unknown> & { hp?: object };
+        return {
+          ...rest,
+          rez: (iceNode.rez as object | undefined) ?? hp ?? { current: 10, max: 10 },
+        };
+      });
+      return {
+        ...floor,
+        level: String(floor.level ?? '0'),
+        floor_type: floor.floor_type ?? 'empty',
+        ice,
+      } as NetFloor;
+    });
+  }
+
+  private normalizeNetrunState(raw: Record<string, unknown>): NetrunState {
+    const state = raw as unknown as NetrunState & { floors?: Array<Record<string, unknown>> };
+    const floors = this.normalizeFloors(state.floors as Array<Record<string, unknown>> ?? []);
+    return {
+      ...state,
+      floors,
+      brain_damage: state.brain_damage ?? 0,
+      pursuing_ice: state.pursuing_ice ?? [],
+      scouted_floors: state.scouted_floors ?? [],
+      net_actions_per_turn: state.net_actions_per_turn ?? 2,
+      turn_number: state.turn_number ?? 1,
+    };
+  }
+
+  /**
+   * Extracts and normalizes netrun_state from WorldState inside updateJson callbacks.
+   * Consolidates the duplicated guard pattern and ensures pre-migration data
+   * (hp -> rez, numeric level -> string, missing floor_type) is normalized
+   * before any reads or Ajv validation on write.
+   */
+  private getNetrun(state: WorldState): NetrunState {
+    const raw = state.netrun_state;
+    if (!raw || !raw.active) {
+      throw new ValidationError('No active netrun session');
+    }
+    return this.normalizeNetrunState(raw as unknown as Record<string, unknown>);
+  }
+
   private generateTemplateLLMResponse(difficulty: number): NetFloor[] {
     // Template fallback: generate basic floors with ICE
     const floors: NetFloor[] = [];
     for (let i = 0; i < difficulty; i++) {
       const iceCount = Math.min(1 + Math.floor(i / 2), 3);
       const ice: ICENode[] = [];
+      const floorType: FloorType = i < 2 ? 'password' : 'black_ice';
 
-      for (let j = 0; j < iceCount; j++) {
-        const iceType = i < 2 ? 'password' : i < 4 ? 'skunk' : 'killer';
-        const baseStat = 4 + i;
-        ice.push({
-          name: `${iceType.toUpperCase()}_${i}_${j}`,
-          type: iceType as 'password' | 'skunk' | 'killer',
-          status: 'active',
-          per: baseStat,
-          spd: baseStat,
-          atk: baseStat + 2,
-          def: baseStat + 1,
-          hp: { current: 10 + (i * 5), max: 10 + (i * 5) },
-        });
+      if (floorType === 'black_ice') {
+        for (let j = 0; j < iceCount; j++) {
+          const iceType: ICEType = i < 4 ? 'skunk' : 'killer';
+          const baseStat = 4 + i;
+          ice.push({
+            name: `${iceType.toUpperCase()}_${i}_${j}`,
+            type: iceType,
+            status: 'active',
+            per: baseStat,
+            spd: baseStat,
+            atk: baseStat + 2,
+            def: baseStat + 1,
+            rez: { current: 10 + (i * 5), max: 10 + (i * 5) },
+          });
+        }
       }
 
       floors.push({
-        level: i,
+        level: String(i),
+        floor_type: floorType,
         description: `Floor ${i} - Security level ${i + 1}`,
         ice,
       });
@@ -141,16 +191,17 @@ export class NetrunningService {
     const systemPrompt = `You are a Cyberpunk Red NET architecture generator. Generate a JSON array of NetFloor objects for a ${difficulty}-difficulty architecture.
 
 Each NetFloor must have:
-- level: number (0-indexed)
+- level: string (e.g. '0', '1', '3a', '3b' for branching)
+- floor_type: one of password, file, control_node, black_ice, demon, empty
 - description: string (max 500 chars)
-- ice: array of ICE nodes with name, type, status, per, spd, atk, def, hp
+- ice: array of ICE nodes with name, type, status, per, spd, atk, def, rez
 - files: optional array of strings
 - controls: optional array of strings
 
-ICE types: password, file_lock, skunk, wisp, killer, hellhound, scorpion, dragon, giant, kraken
+ICE types: raven, wisp, scorpion, asp, hellhound, skunk, liche, kraken, giant, sabertooth, killer, dragon
 ICE status: always "active" for new architectures
 Stats (per, spd, atk, def): scale with difficulty (4-10 range)
-HP: current and max (10-50 range)
+REZ: current and max (10-50 range)
 
 Return ONLY the JSON array, no markdown fences.`;
 
@@ -169,11 +220,13 @@ Return ONLY the JSON array, no markdown fences.`;
         throw new Error('LLM response is not a valid array');
       }
 
-      // SEC-3: HTML-encode descriptions
-      const sanitized = parsed.map((floor) => ({
-        ...floor,
-        description: floor.description ? htmlEncode(floor.description) : undefined,
-      }));
+      // SEC-3: HTML-encode descriptions and normalize field names (hp->rez, level->string, floor_type default)
+      const sanitized = this.normalizeFloors(
+        parsed.map((floor) => ({
+          ...floor,
+          description: floor.description ? htmlEncode(floor.description as string) : undefined,
+        })) as Array<Record<string, unknown>>
+      );
 
       // If we have a name, save automatically
       if (name) {
@@ -208,7 +261,8 @@ Return ONLY the JSON array, no markdown fences.`;
 
     const archPath = this.getArchitecturePath(campaignId, name);
     const floors = await readJson<NetFloor[] | null>(archPath, null, this.dataDir);
-    return floors;
+    if (!floors) return null;
+    return this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>);
   }
 
   async updateArchitecture(
@@ -261,6 +315,11 @@ Return ONLY the JSON array, no markdown fences.`;
       interface_skill: 6, // Default skill level
       net_actions_remaining: 3,
       encounter_log: ['Dive initiated'],
+      brain_damage: 0,
+      pursuing_ice: [],
+      scouted_floors: [],
+      net_actions_per_turn: 3, // default: Interface 6 -> bracket 4-6 = 3 actions
+      turn_number: 1,
     };
 
     await updateJson<WorldState>(
@@ -285,10 +344,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        const netrun = state.netrun_state;
-        if (!netrun || !netrun.active) {
-          throw new ValidationError('No active netrun session');
-        }
+        const netrun = this.getNetrun(state);
 
         const newFloor = direction === 'up' ? netrun.current_floor + 1 : netrun.current_floor - 1;
 
@@ -332,10 +388,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        const netrun = state.netrun_state;
-        if (!netrun || !netrun.active) {
-          throw new ValidationError('No active netrun session');
-        }
+        const netrun = this.getNetrun(state);
 
         const currentFloor = netrun.floors[netrun.current_floor];
         const activeIce = currentFloor.ice.find((ice) => ice.status === 'active');
@@ -367,11 +420,11 @@ Return ONLY the JSON array, no markdown fences.`;
           if (action === 'attack') {
             // Deal damage to ICE
             const dmg = Math.max(1, roll.total - dv);
-            activeIce.hp.current = Math.max(0, activeIce.hp.current - dmg);
+            activeIce.rez.current = Math.max(0, activeIce.rez.current - dmg);
             damage = dmg;
             log += ` - Dealt ${dmg} damage to ${activeIce.name}`;
 
-            if (activeIce.hp.current === 0) {
+            if (activeIce.rez.current === 0) {
               activeIce.status = 'derezzed';
               iceStatus = 'derezzed';
               log += ` - ${activeIce.name} DEREZZED`;
@@ -415,10 +468,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        const netrun = state.netrun_state;
-        if (!netrun || !netrun.active) {
-          throw new ValidationError('No active netrun session');
-        }
+        const netrun = this.getNetrun(state);
 
         const program = netrun.programs.find((p) => p.name === programName);
         if (!program) {
@@ -456,10 +506,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        const netrun = state.netrun_state;
-        if (!netrun || !netrun.active) {
-          throw new ValidationError('No active netrun session');
-        }
+        const netrun = this.getNetrun(state);
 
         finalState = {
           ...netrun,
@@ -485,7 +532,8 @@ Return ONLY the JSON array, no markdown fences.`;
 
     const wsPath = this.getWorldStatePath(campaignId);
     const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
-    return state.netrun_state ?? null;
+    if (!state?.netrun_state) return null;
+    return this.normalizeNetrunState(state.netrun_state as unknown as Record<string, unknown>);
   }
 
   async listArchitectures(campaignId: string): Promise<string[]> {
