@@ -27,6 +27,7 @@
     "isomorphic-dompurify": "^2.36.0",
     "lucide-react": "^0.469.0",
     "multer": "^2.0.0",
+    "mupdf": "^1.27.0",
     "openai": "^4.77.0",
     "pdf-parse": "^2.4.5",
     "radix-ui": "^1.4.3",
