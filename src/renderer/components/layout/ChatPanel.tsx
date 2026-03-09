@@ -272,7 +272,7 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
 
 export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
   const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
-  const { page, data: gmData, setGMContext } = useGMContextStore();
+  const { contexts: gmContexts } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
   const {
     currentSession,
@@ -374,12 +374,6 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     void restoreOnMount();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Set default gmContext for the chat view; page-specific pages override this on mount
-  useEffect(() => {
-    if (activeCampaign && currentSession) {
-      setGMContext({ page: 'chat', data: {} });
-    }
-  }, [activeCampaign?.id, currentSession?.id, setGMContext]);
 
   // Load history whenever the displayed session changes (current or browsing)
   const displaySessionId = browsingSession?.id ?? currentSession?.id;
@@ -420,7 +414,7 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     if (!sessionId) return; // creation failed
     const text = input.trim();
     setInput('');
-    await sendMessage(activeCampaign.id, sessionId, text, { page, data: gmData });
+    await sendMessage(activeCampaign.id, sessionId, text, gmContexts);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {

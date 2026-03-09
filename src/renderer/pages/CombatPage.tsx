@@ -727,7 +727,7 @@ export function CombatPage() {
   } = useCombatStore();
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
   const { activeCharacter, fetchCharacter } = useCharacterStore();
-  const { setGMContext } = useGMContextStore();
+  const { registerContext, unregisterContext } = useGMContextStore();
 
   // Bootstrap activeCampaign on mount (handles direct navigation to /combat)
   useEffect(() => {
@@ -754,21 +754,18 @@ export function CombatPage() {
       hp.current >= Math.ceil(hp.max / 2)   ? 'Lightly Wounded'  :
       hp.current > 0                         ? 'Seriously Wounded' :
                                                'Mortally Wounded';
-    setGMContext({
-      page: 'combat',
-      data: {
-        playerHP: hp.current,
-        playerMaxHP: hp.max,
-        woundState,
-        armorHead: { current: armor.head_sp.current, max: armor.head_sp.max },
-        armorBody: { current: armor.body_sp.current, max: armor.body_sp.max },
-        activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated })),
-        deathSaveActive: hp.current <= 0,
-        deathSavePenalty: death_save_penalty,
-      },
+    registerContext('combat', {
+      playerHP: hp.current,
+      playerMaxHP: hp.max,
+      woundState,
+      armorHead: { current: armor.head_sp.current, max: armor.head_sp.max },
+      armorBody: { current: armor.body_sp.current, max: armor.body_sp.max },
+      activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated })),
+      deathSaveActive: hp.current <= 0,
+      deathSavePenalty: death_save_penalty,
     });
-    return () => { setGMContext({ page: '', data: {} }); };
-  }, [status, setGMContext]);
+    return () => { unregisterContext('combat'); };
+  }, [status, registerContext, unregisterContext]);
 
   if (!activeCampaign && !loading) {
     return (
