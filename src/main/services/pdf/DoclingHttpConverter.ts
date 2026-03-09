@@ -33,8 +33,6 @@ const MAX_PDF_PAGES = 10_000;
 interface BboxShape { l: number; t: number; r: number; b: number; }
 interface ProvShape { page_no: number; bbox: BboxShape; charspan: [number, number]; }
 interface PictureItemShape {
-  label?: string;
-  meta?: { classification?: { predictions?: Array<{ class_name: string; confidence: number }> } };
   prov: ProvShape[];
 }
 // Docling pages field is an object keyed by page number string, not an array.
@@ -63,10 +61,9 @@ function validateFilePath(filePath: string): void {
 /**
  * Compute per-page image metadata from a Docling JSON document.
  * Returns metadata for ALL pages that contain pictures (not just dominant ones).
- * isImageDominant=true when area ratio > threshold OR classifierLabel === "map".
+ * isImageDominant=true when area ratio > IMAGE_DOMINANT_THRESHOLD.
  *
  * A4: Runtime type guards applied throughout.
- * A5: classifierLabel sanitized (truncated to 100 chars, control chars stripped).
  */
 export function computeImageDominantPages(doc: unknown): ImagePageMetadata[] {
   // A4: top-level type guards
@@ -86,11 +83,8 @@ export function computeImageDominantPages(doc: unknown): ImagePageMetadata[] {
   }
 
   // Aggregate picture area per page
-  // classificationLabels: from meta.predicted_classes only (requires do_picture_classification=true).
-  // These are separated from structural labels (pic.label = 'picture') which are always present.
   const pageData = new Map<number, {
     totalPictureArea: number;
-    classificationLabels: string[];
     largestBbox: BboxShape | null;
     largestArea: number;
   }>();
@@ -108,15 +102,9 @@ export function computeImageDominantPages(doc: unknown): ImagePageMetadata[] {
 
       const pictureArea = Math.abs((bbox.r - bbox.l) * (bbox.t - bbox.b));
       const entry = pageData.get(page_no) ?? {
-        totalPictureArea: 0, classificationLabels: [], largestBbox: null, largestArea: 0
+        totalPictureArea: 0, largestBbox: null, largestArea: 0
       };
       entry.totalPictureArea += pictureArea;
-      // Only collect classification labels from classification.predictions (not structural pic.label).
-      // pic.label is always 'picture' for PictureItems — it's a Docling structural label,
-      // not a classifier output. classificationAbsent tracks whether the classifier ran.
-      if (pic.meta?.classification?.predictions?.[0]?.class_name) {
-        entry.classificationLabels.push(pic.meta.classification.predictions[0].class_name);
-      }
       if (pictureArea > entry.largestArea) {
         entry.largestArea = pictureArea;
         entry.largestBbox = bbox;
@@ -126,7 +114,6 @@ export function computeImageDominantPages(doc: unknown): ImagePageMetadata[] {
   }
 
   const results: ImagePageMetadata[] = [];
-  let classificationAbsent = true;
 
   for (const [page_no, data] of pageData) {
     const dims = pageDims.get(page_no);
@@ -141,34 +128,14 @@ export function computeImageDominantPages(doc: unknown): ImagePageMetadata[] {
     }
     // ADV2: Missing page dimensions → ratio defaults to 0 (page not flagged as dominant)
 
-    // classifierLabel: most specific classification label from predicted_classes.
-    // undefined when do_picture_classification was not active or no labels were returned.
-    const uniqueClassLabels = [...new Set(data.classificationLabels)];
-    const rawLabel = uniqueClassLabels.find(l => l !== 'picture' && l !== 'chart')
-      ?? (uniqueClassLabels.length > 0 ? uniqueClassLabels[0] : undefined);
-    if (rawLabel) classificationAbsent = false;
-
-    // A5: Sanitize classifierLabel before storage
-    const classifierLabel = rawLabel
-      ? rawLabel.slice(0, 100).replace(/[\x00-\x1f\x7f]/g, '')
-      : undefined;
-
-    const isImageDominant =
-      ratio > IMAGE_DOMINANT_THRESHOLD ||
-      classifierLabel === 'map';
+    const isImageDominant = ratio > IMAGE_DOMINANT_THRESHOLD;
 
     results.push({
       pageNo: page_no,
       pictureAreaRatio: ratio,
       isImageDominant,
-      ...(classifierLabel !== undefined ? { classifierLabel } : {}),
       ...(data.largestBbox !== null ? { bbox: data.largestBbox } : {}),
     });
-  }
-
-  // Risk #3: warn if classification appears to be unavailable
-  if (d.pictures.length > 0 && classificationAbsent) {
-    console.warn('[DoclingHttpConverter] do_picture_classification appears unsupported — filtering by area ratio only');
   }
 
   return results;

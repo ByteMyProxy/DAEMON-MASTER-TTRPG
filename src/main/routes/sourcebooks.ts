@@ -392,7 +392,7 @@ async function processSourcebook(params: {
               p.pageNo,
               p.pictureAreaRatio,
               p.isImageDominant ? 1 : 0,
-              p.classifierLabel ?? null,
+              null,  // classifier_label: reserved for future map classification (issue #50)
               bboxL,
               bboxT,
               bboxR,

@@ -5,8 +5,7 @@
 export interface ImagePageMetadata {
   pageNo: number;
   pictureAreaRatio: number;     // sum of picture areas / page area, clamped to [0, 1]
-  isImageDominant: boolean;     // ratio > IMAGE_DOMINANT_THRESHOLD OR label === "map"
-  classifierLabel?: string;     // e.g. "map", "chart", "picture" — absent if classification unsupported
+  isImageDominant: boolean;     // ratio > IMAGE_DOMINANT_THRESHOLD
   bbox?: {                      // bounding box of largest picture on the page, in page coordinates
     l: number;
     t: number;

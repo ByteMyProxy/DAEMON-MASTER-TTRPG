@@ -133,17 +133,14 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).toContain('## Page 1');
   });
 
-  it('T4 – map label override: ratio=0.1 but classifierLabel="map" → isImageDominant=true', async () => {
+  it('T4 – sub-threshold picture: ratio=0.1 is not dominant (area ratio is sole criterion)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
       document: {
-        // Page 1: picture covers 10x100 = 1000 of 100x100 = 10000 → ratio=0.1 but map label → dominant
-        // Page 2: no pictures → retained in output so markdown is non-empty
+        // Page 1: picture covers 10x100 = 1000 of 100x100 = 10000 → ratio=0.1 → not dominant
         md_content: '## Page 1\n\nMap content.\n\n## Page 2\n\nText content.',
         json_content: {
           pictures: [
             {
-              label: 'picture',
-              meta: { classification: { predictions: [{ class_name: 'map', confidence: 0.95 }] } },
               prov: [{ page_no: 1, bbox: { l: 0, t: 0, r: 10, b: 100 }, charspan: [0, 0] as [number, number] }],
             },
           ],
@@ -161,10 +158,10 @@ describe('DoclingHttpConverter.convert()', () => {
 
     const page1 = result.imagePageAnalysis.find(p => p.pageNo === 1);
     expect(page1).toBeDefined();
-    expect(page1!.classifierLabel).toBe('map');
-    expect(page1!.isImageDominant).toBe(true);
-    // Page 1 should be filtered from markdown (dominant via map label)
-    expect(result.markdown).not.toContain('## Page 1');
+    expect(page1!.pictureAreaRatio).toBeCloseTo(0.1, 2);
+    expect(page1!.isImageDominant).toBe(false);
+    // Both pages retained — page 1 is not dominant
+    expect(result.markdown).toContain('## Page 1');
     expect(result.markdown).toContain('## Page 2');
   });
 
@@ -235,19 +232,15 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).not.toContain('data:image/png;base64');
   });
 
-  it('T9 – do_picture_classification absent: area ratio still used, warn logged', async () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-
+  it('T9 – area ratio is the sole dominance criterion: ratio=1.0 → isImageDominant=true', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
       document: {
-        // Page 1: picture covers 100% — dominant but no meta/predicted_classes
+        // Page 1: picture covers 100% of page — dominant by area ratio alone
         // Page 2: text only — retained so output is non-empty
         md_content: '## Page 1\n\nImage content.\n\n## Page 2\n\nText content.',
         json_content: {
           pictures: [
             {
-              label: 'picture',
-              // no meta property — classification absent
               prov: [{ page_no: 1, bbox: { l: 0, t: 0, r: 100, b: 200 }, charspan: [0, 0] as [number, number] }],
             },
           ],
@@ -263,16 +256,9 @@ describe('DoclingHttpConverter.convert()', () => {
     const converter = new DoclingHttpConverter();
     const result = await converter.convert(TEST_FILE);
 
-    // Area ratio = 1.0 → isImageDominant=true even without classification
     const page1 = result.imagePageAnalysis.find(p => p.pageNo === 1);
     expect(page1?.isImageDominant).toBe(true);
-    expect(page1?.classifierLabel).toBeUndefined();
-    // Warning should have been logged (no meta on any picture = classification absent)
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('do_picture_classification appears unsupported')
-    );
-
-    warnSpy.mockRestore();
+    expect(page1?.pictureAreaRatio).toBeCloseTo(1.0, 2);
   });
 
   it('T10 – missing json_content: falls back to imagePageAnalysis=[] without throwing', async () => {
@@ -408,34 +394,19 @@ describe('computeImageDominantPages()', () => {
     expect(result).toEqual([]);
   });
 
-  it('sanitizes classifierLabel: truncates to 100 chars and strips control chars (A5)', () => {
-    const longLabel = 'a'.repeat(150);
-    const labelWithControls = 'map\x00\x1f\x7f';
+  it('multiple pictures on same page: totalPictureArea is summed correctly', () => {
     const doc = {
       pictures: [
-        {
-          label: 'picture',
-          // Classification label with control chars — should be sanitized
-          meta: { classification: { predictions: [{ class_name: labelWithControls, confidence: 0.9 }] } },
-          prov: [{ page_no: 1, bbox: { l: 0, t: 0, r: 10, b: 10 }, charspan: [0, 0] as [number, number] }],
-        },
-        {
-          label: 'picture',
-          // Classification label that is too long — should be truncated
-          meta: { classification: { predictions: [{ class_name: longLabel, confidence: 0.8 }] } },
-          prov: [{ page_no: 2, bbox: { l: 0, t: 0, r: 10, b: 10 }, charspan: [0, 0] as [number, number] }],
-        },
+        // Two pictures on page 1, each 10x10 = 100 area → total 200 of 100x100 = 10000 → ratio=0.02
+        { prov: [{ page_no: 1, bbox: { l: 0, t: 0, r: 10, b: 10 }, charspan: [0, 0] as [number, number] }] },
+        { prov: [{ page_no: 1, bbox: { l: 20, t: 0, r: 30, b: 10 }, charspan: [0, 0] as [number, number] }] },
       ],
-      pages: {
-        '1': { size: { width: 100, height: 100 } },
-        '2': { size: { width: 100, height: 100 } },
-      },
+      pages: { '1': { size: { width: 100, height: 100 } } },
     };
     const result = computeImageDominantPages(doc);
-    const page1 = result.find(r => r.pageNo === 1);
-    const page2 = result.find(r => r.pageNo === 2);
-    expect(page1?.classifierLabel).toBe('map'); // control chars stripped
-    expect(page2?.classifierLabel?.length).toBeLessThanOrEqual(100);
+    expect(result).toHaveLength(1);
+    expect(result[0].pictureAreaRatio).toBeCloseTo(0.02, 3);
+    expect(result[0].isImageDominant).toBe(false);
   });
 });
 
