@@ -77,4 +77,30 @@ describe('DocumentChunker', () => {
     expect(chunks[0].section_end).toBe(1);
     expect(chunks[0].content).toBe('Short text');
   });
+
+  it('collapses multi-space Docling table padding before chunking (Phase 2)', () => {
+    const chunker = new DocumentChunker();
+    // Simulate Docling table row: wide columns padded with spaces
+    const sections = [{ index: 1, text: 'Banhammer   |   Anti-Program   |   500eb' }];
+
+    const chunks = chunker.chunkSections(sections);
+
+    expect(chunks).toHaveLength(1);
+    // Multi-space runs must be collapsed to single spaces
+    expect(chunks[0].content).not.toMatch(/[ \t]{2,}/);
+    expect(chunks[0].content).toBe('Banhammer | Anti-Program | 500eb');
+  });
+
+  it('preserves single spaces and newlines during whitespace normalization', () => {
+    const chunker = new DocumentChunker();
+    const sections = [
+      { index: 1, text: 'Normal text with single spaces.' },
+      { index: 2, text: 'Second section.' },
+    ];
+
+    const chunks = chunker.chunkSections(sections);
+
+    expect(chunks[0].content).toContain('Normal text with single spaces.');
+    expect(chunks[0].content).toContain('Second section.');
+  });
 });

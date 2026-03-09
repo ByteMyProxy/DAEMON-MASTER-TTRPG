@@ -32,7 +32,19 @@ function CategoryNotesCell({ meta }: { meta: ExtractionCategoryMetadata }) {
   if (meta.dropped_count) parts.push(`${meta.dropped_count} dropped`);
   if (meta.suspicious_reason) parts.push(meta.suspicious_reason);
   if (meta.auto_retried) parts.push('auto-retried');
-  return <span className="text-text-muted">{parts.join(' · ') || '—'}</span>;
+  const warningCount = meta.validation_warnings?.length ?? 0;
+  if (!parts.length && warningCount === 0) return <span className="text-text-muted">—</span>;
+  return (
+    <span>
+      {parts.length > 0 && <span className="text-text-muted">{parts.join(' · ')}</span>}
+      {parts.length > 0 && warningCount > 0 && <span className="text-text-muted"> · </span>}
+      {warningCount > 0 && (
+        <span className="text-amber-400" title="Validation warnings: potential rule text discrepancies vs sourcebook">
+          {warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function ExtractionTable({
@@ -111,9 +123,11 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
   const [metadata, setMetadata] = useState<ExtractionMetadata | null>(null);
   const [metaLoading, setMetaLoading] = useState(true);
   const [reExtracting, setReExtracting] = useState(false);
+  const [reIndexing, setReIndexing] = useState(false);
 
   const isFailed = sourcebook.game_data_status === 'extraction_failed';
   const canReExtract = isFailed || sourcebook.game_data_status === 'extraction_complete';
+  const canReIndex = sourcebook.status === 'ready';
 
   useEffect(() => {
     let cancelled = false;
@@ -159,6 +173,17 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
     }
   }
 
+  async function handleReIndex() {
+    setReIndexing(true);
+    try {
+      await apiClient.post(`/api/sourcebooks/${encodeURIComponent(sourcebook.id)}/re-index`);
+      window.location.reload();
+    } catch (err) {
+      console.error('[ExtractionReviewCard] re-index:', err);
+      setReIndexing(false);
+    }
+  }
+
   return (
     <div className="space-y-3">
       {/* Header badge row */}
@@ -197,6 +222,20 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
 
       {/* Action row */}
       <div className="flex items-center gap-2 flex-wrap">
+        {canReIndex && (
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={reIndexing}
+            onClick={handleReIndex}
+            title="Re-run chunking and vectorization from cached markdown (skips PDF conversion)"
+            className="text-xs h-7 gap-1"
+          >
+            <RefreshCw className={`w-3 h-3 ${reIndexing ? 'animate-spin' : ''}`} />
+            {reIndexing ? 'Re-indexing…' : 'Re-index'}
+          </Button>
+        )}
+
         {canReExtract && (
           <Button
             variant="outline"

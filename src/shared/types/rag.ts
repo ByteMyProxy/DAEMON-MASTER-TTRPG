@@ -19,6 +19,13 @@ export type GameDataStatus =
 
 export type ExtractionCategoryStatus = 'success' | 'failed' | 'suspicious';
 
+export interface ValidationWarning {
+  item_name: string;
+  field: string;         // 'effect' | 'description' | 'notes'
+  discrepancies: string; // <=200 chars from LLM, HTML-stripped
+  fallback?: boolean;    // true: LLM call failed, length-ratio used instead
+}
+
 export interface ExtractionCategoryMetadata {
   status: ExtractionCategoryStatus;
   count: number;
@@ -27,6 +34,7 @@ export interface ExtractionCategoryMetadata {
   error?: string;                // present on 'failed'
   suspicious_reason?: string;    // present on 'suspicious' (e.g. "0 items for likely-covered category")
   auto_retried?: boolean;        // true when category was retried after suspicious detection
+  validation_warnings?: ValidationWarning[];
 }
 
 export interface ExtractionMetadata {
