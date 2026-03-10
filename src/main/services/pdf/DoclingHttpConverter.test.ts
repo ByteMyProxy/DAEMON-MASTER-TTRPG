@@ -610,7 +610,7 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
     expect(capturedFormData).toBeDefined();
     expect(capturedFormData!.getAll('to_formats')).toContain('json');
     expect(capturedFormData!.get('do_picture_classification')).toBe('false');
-    expect(capturedFormData!.get('md_page_break_placeholder')).toBe('\n## Page {page_no}\n');
+    expect(capturedFormData!.get('md_page_break_placeholder')).toBe('\n__DM_PAGE_BREAK__\n');
   });
 
   it('T32 – page offset: chunk 2 imagePageAnalysis pageNos are shifted by CHUNK_SIZE_PAGES (50)', async () => {
@@ -666,5 +666,23 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
 
     // Total: 2 entries (one from each chunk)
     expect(result.imagePageAnalysis).toHaveLength(2);
+  });
+
+  it('T33 – sentinel replacement: __DM_PAGE_BREAK__ in md_content is replaced with ## Page N', async () => {
+    // Simulate Docling returning the sentinel verbatim (as it actually does)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
+      document: {
+        md_content: '__DM_PAGE_BREAK__\n\nSection one.\n\n__DM_PAGE_BREAK__\n\nSection two.',
+        json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } }, '2': { size: { width: 100, height: 200 } } } },
+      },
+      status: 'success',
+    })));
+
+    const converter = new DoclingHttpConverter();
+    const result = await converter.convert(TEST_FILE);
+
+    expect(result.markdown).toContain('## Page 1');
+    expect(result.markdown).toContain('## Page 2');
+    expect(result.markdown).not.toContain('__DM_PAGE_BREAK__');
   });
 });

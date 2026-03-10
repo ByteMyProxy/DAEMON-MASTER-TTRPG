@@ -291,6 +291,8 @@ async function processSourcebook(params: {
       const cached = await fs.readFile(cachePath, 'utf-8');
       if (cached.length > MAX_CACHE_READ_BYTES) {
         console.warn(`[Sourcebooks] Cache file for ${sanitizeLog(sourceName)} exceeds size limit — re-converting`); // nosemgrep: console-log-express
+      } else if (cached.includes('## Page {page_no}')) {
+        console.warn(`[Sourcebooks] Cache file for ${sanitizeLog(sourceName)} contains stale page markers — re-converting`); // nosemgrep: console-log-express
       } else {
         markdownContent = cached;
         cacheHit = true;
