@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { ChevronDown, ChevronRight, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -513,6 +513,7 @@ function HealthTable({ summaries }: HealthTableProps) {
 // ---------------------------------------------------------------------------
 
 export function SourcebookCatalogPage() {
+  const { openWindow } = useWindowManagerStore();
   const [summaries, setSummaries] = useState<ExtractionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -537,13 +538,13 @@ export function SourcebookCatalogPage() {
       {/* Header */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div className="space-y-1">
-          <Link
-            to="/sourcebooks"
+          <button
+            onClick={() => openWindow('sourcebooks')}
             className="inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-neon-cyan transition-colors mb-1"
           >
             <ArrowLeft className="w-3 h-3" />
             Back to Sourcebooks
-          </Link>
+          </button>
           <h2 className="text-2xl font-bold text-text tracking-tight">
             Sourcebook Catalog Health
           </h2>
@@ -551,8 +552,8 @@ export function SourcebookCatalogPage() {
             Extraction status and item counts across all imported sourcebooks.
           </p>
         </div>
-        <Button variant="outline" size="sm" asChild>
-          <Link to="/sourcebooks">Manage Sourcebooks</Link>
+        <Button variant="outline" size="sm" onClick={() => openWindow('sourcebooks')}>
+          Manage Sourcebooks
         </Button>
       </div>
 

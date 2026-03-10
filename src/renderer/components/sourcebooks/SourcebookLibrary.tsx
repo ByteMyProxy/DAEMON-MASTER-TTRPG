@@ -1,5 +1,5 @@
 import { AlertTriangle, BarChart2, BookOpen, Database, Trash2 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -23,6 +23,7 @@ function isImportInProgress(s: UploadedSourcebook): boolean {
 }
 
 export function SourcebookLibrary() {
+  const { openWindow } = useWindowManagerStore();
   const { sourcebooks, error } = useSourcebookStore();
 
   // Build set of enabled slugs for conflict detection
@@ -80,18 +81,14 @@ export function SourcebookLibrary() {
           </div>
         </div>
         <div className="shrink-0 flex flex-col gap-2">
-          <Link to="/sourcebook-cache">
-            <Button variant="outline" size="sm" className="w-full text-xs gap-1.5">
-              <Database className="w-3.5 h-3.5" />
-              Manage Cache
-            </Button>
-          </Link>
-          <Link to="/sourcebook-catalog">
-            <Button variant="outline" size="sm" className="w-full text-xs gap-1.5">
-              <BarChart2 className="w-3.5 h-3.5" />
-              Catalog Health
-            </Button>
-          </Link>
+          <Button variant="outline" size="sm" className="w-full text-xs gap-1.5" onClick={() => openWindow('sourcebookCache')}>
+            <Database className="w-3.5 h-3.5" />
+            Manage Cache
+          </Button>
+          <Button variant="outline" size="sm" className="w-full text-xs gap-1.5" onClick={() => openWindow('sourcebookCatalog')}>
+            <BarChart2 className="w-3.5 h-3.5" />
+            Catalog Health
+          </Button>
           <ImportProgressPanel sourcebooks={sourcebooks} />
         </div>
       </div>

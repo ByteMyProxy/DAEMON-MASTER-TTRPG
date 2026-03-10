@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { useCampaignStore } from '@/state/campaignStore';
 import { AssignCharacterDialog } from './AssignCharacterDialog';
 
 interface CharacterEmptyStateProps {
   variant: 'no-characters' | 'no-campaign-character';
+  onCreateCharacter: () => void;
 }
 
 const messages: Record<CharacterEmptyStateProps['variant'], { title: string; description: string }> = {
@@ -19,8 +19,7 @@ const messages: Record<CharacterEmptyStateProps['variant'], { title: string; des
   },
 };
 
-export function CharacterEmptyState({ variant }: CharacterEmptyStateProps) {
-  const navigate = useNavigate();
+export function CharacterEmptyState({ variant, onCreateCharacter }: CharacterEmptyStateProps) {
   const activeCampaign = useCampaignStore(s => s.activeCampaign);
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const { title, description } = messages[variant];
@@ -45,7 +44,7 @@ export function CharacterEmptyState({ variant }: CharacterEmptyStateProps) {
         </>
       ) : (
         <Button
-          onClick={() => navigate('/character/create')}
+          onClick={onCreateCharacter}
           className="mt-6"
         >
           Create Character
