@@ -1,0 +1,135 @@
+import { useState, useRef, useEffect } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { useCampaignStore } from '@/state/campaignStore'
+import { useSessionStore } from '@/state/sessionStore'
+import { useWindowManagerStore } from '@/state/windowManagerStore'
+import { ActiveWindowsPanel } from './ActiveWindowsPanel'
+
+// ---------------------------------------------------------------------------
+// Dropdown helpers
+// ---------------------------------------------------------------------------
+
+type DropdownItem =
+  | { label: string; onClick?: () => void; separator?: false }
+  | { separator: true; label?: never; onClick?: never }
+
+function Dropdown({ label, items }: { label: string; items: DropdownItem[] }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onClickOutside(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onClickOutside)
+    return () => document.removeEventListener('mousedown', onClickOutside)
+  }, [open])
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-0.5 px-2 py-1 rounded text-xs text-text-muted hover:text-text hover:bg-surface-raised transition-colors select-none"
+      >
+        {label}
+        <ChevronDown className="w-3 h-3" />
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full mt-1 z-50 min-w-44 rounded-lg border border-border bg-surface shadow-2xl overflow-hidden">
+          {items.map((item, i) =>
+            item.separator ? (
+              <div key={i} className="border-t border-border my-1" />
+            ) : (
+              <button
+                key={i}
+                onClick={() => { item.onClick?.(); setOpen(false) }}
+                className="w-full text-left px-3 py-1.5 text-xs text-text-muted hover:text-text hover:bg-surface-raised transition-colors"
+              >
+                {item.label}
+              </button>
+            )
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// DesktopTopBar
+// ---------------------------------------------------------------------------
+
+export function DesktopTopBar() {
+  const [panelOpen, setPanelOpen] = useState(false)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const activeCampaign = useCampaignStore((s) => s.activeCampaign)
+  const currentSession = useSessionStore((s) => s.currentSession)
+  const { windows, openWindow } = useWindowManagerStore()
+
+  // Close active-windows panel on click outside
+  useEffect(() => {
+    if (!panelOpen) return
+    function onClickOutside(e: MouseEvent) {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) setPanelOpen(false)
+    }
+    document.addEventListener('mousedown', onClickOutside)
+    return () => document.removeEventListener('mousedown', onClickOutside)
+  }, [panelOpen])
+
+  const logoItems: DropdownItem[] = [
+    { label: 'About DAEMON//MASTER', onClick: () => {} },
+    { separator: true },
+    { label: 'Quit', onClick: () => window.close() },
+  ]
+
+  const settingsItems: DropdownItem[] = [
+    { label: 'General', onClick: () => openWindow('settings') },
+    { label: 'Sourcebooks', onClick: () => openWindow('sourcebooks') },
+    { label: 'Sourcebook Cache', onClick: () => openWindow('sourcebookCache') },
+  ]
+
+  const contextLabel = activeCampaign
+    ? currentSession
+      ? `${activeCampaign.name} — ${currentSession.name ?? 'Active Session'}`
+      : activeCampaign.name
+    : 'No Campaign'
+
+  return (
+    <div className="relative h-10 bg-surface border-b border-border flex items-center justify-between px-2 shrink-0 z-[200]">
+      {/* Left: Logo + Settings dropdowns */}
+      <div className="flex items-center gap-1">
+        <Dropdown label="DAEMON//MASTER" items={logoItems} />
+        <Dropdown label="Settings" items={settingsItems} />
+      </div>
+
+      {/* Center: Campaign / session context */}
+      <span className="absolute left-1/2 -translate-x-1/2 text-xs text-text-muted truncate max-w-xs pointer-events-none">
+        {contextLabel}
+      </span>
+
+      {/* Right: Active Windows badge */}
+      <div ref={panelRef} className="relative">
+        <button
+          onClick={() => setPanelOpen((v) => !v)}
+          title="Active Windows"
+          className="relative flex items-center justify-center w-8 h-7 rounded border border-border bg-surface-raised hover:border-neon-cyan/50 hover:bg-surface transition-colors select-none group"
+        >
+          {/* Window chrome miniature */}
+          <div className="w-5 h-4 rounded-sm border border-text-muted/40 group-hover:border-neon-cyan/60 transition-colors overflow-hidden flex flex-col">
+            <div className="h-1 bg-text-muted/20 group-hover:bg-neon-cyan/20 transition-colors shrink-0" />
+            <div className="flex-1 bg-transparent" />
+          </div>
+          {/* Count badge */}
+          {windows.length > 0 && (
+            <span className="absolute -top-1 -right-1 flex items-center justify-center w-3.5 h-3.5 rounded-full bg-neon-cyan text-void text-[9px] font-bold leading-none">
+              {windows.length}
+            </span>
+          )}
+        </button>
+
+        <ActiveWindowsPanel open={panelOpen} onClose={() => setPanelOpen(false)} />
+      </div>
+    </div>
+  )
+}

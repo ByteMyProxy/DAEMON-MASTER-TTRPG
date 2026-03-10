@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -102,7 +102,7 @@ function CharacterSnapshot({ character, characterId }: { character: CyberpunkCha
 }
 
 export function DashboardPage() {
-  const navigate = useNavigate();
+  const { openWindow } = useWindowManagerStore();
   const { campaigns, activeCampaign, loading, error, fetchCampaigns, fetchActiveCampaign, activateCampaign } = useCampaignStore();
   const { currentSession } = useSessionStore();
   const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
@@ -164,7 +164,7 @@ export function DashboardPage() {
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => navigate('/character', { state: { defaultTab: 'market', campaignId: activeCampaign.id } })}
+                onClick={() => openWindow('character', { defaultTab: 'market', campaignId: activeCampaign.id })}
               >
                 Night Market
               </Button>
@@ -200,8 +200,8 @@ export function DashboardPage() {
       {!loading && campaigns.length === 0 && (
         <div className="flex flex-col items-center justify-center py-20 space-y-4">
           <p className="text-text-muted">No campaigns yet.</p>
-          <Button asChild>
-            <Link to="/character">Go to Dossier</Link>
+          <Button onClick={() => openWindow('character')}>
+            Go to Dossier
           </Button>
         </div>
       )}

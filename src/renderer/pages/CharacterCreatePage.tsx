@@ -1,14 +1,16 @@
 import { useCallback, useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { WizardShell } from '@/components/character/create/WizardShell';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
-export function CharacterCreatePage() {
-  const { id } = useParams<{ id?: string }>();
-  const navigate = useNavigate();
+interface CharacterCreatePageProps {
+  editId?: string
+  onDone?: () => void
+}
+
+export function CharacterCreatePage({ editId: id, onDone }: CharacterCreatePageProps = {}) {
   const { createCharacter, updateCharacter, libraryCharacters, fetchLibraryCharacters } = useCharacterLibraryStore();
 
   useEffect(() => {
@@ -33,17 +35,17 @@ export function CharacterCreatePage() {
             await useCharacterStore.getState().assignCharacter(newCharacter.id, activeCampaign.id);
           }
         }
-        navigate('/character');
+        onDone?.();
       } catch {
         // Error is set in the store
       }
     },
-    [id, editCharacter, createCharacter, updateCharacter, navigate]
+    [id, editCharacter, createCharacter, updateCharacter, onDone]
   );
 
   const handleCancel = useCallback(() => {
-    navigate('/character');
-  }, [navigate]);
+    onDone?.();
+  }, [onDone]);
 
   // If editing, wait for character data to load
   if (id && !editCharacter) {
