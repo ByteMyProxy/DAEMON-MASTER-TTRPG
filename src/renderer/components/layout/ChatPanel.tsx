@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback, KeyboardEvent } from 'react';
-import { MessageSquare, PanelRightClose, PanelRightOpen, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
+import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -10,12 +10,6 @@ import { useInventoryStore } from '@/state/inventoryStore';
 import { mechanicsDispatcher } from '@/lib/mechanicsDispatcher';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
-
-interface ChatPanelProps {
-  width: number;
-  collapsed: boolean;
-  onToggle: () => void;
-}
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
 
@@ -107,7 +101,7 @@ function MessageBubble({
 
   return (
     <div className={`flex ${isPlayer ? 'justify-end' : 'justify-start'} mb-3`}>
-      <div className={`max-w-[85%] ${isPlayer ? 'items-end' : 'items-start'} flex flex-col`}>
+      <div className={`${isPlayer ? 'max-w-[85%] items-end' : 'w-full items-start'} flex flex-col`}>
         <div
           className={`rounded px-3 py-2 text-sm text-text-primary whitespace-pre-wrap break-words ${
             isPlayer
@@ -270,7 +264,7 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
 
 // ── ChatPanel ──────────────────────────────────────────────────────────────
 
-export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
+export function ChatPanel() {
   const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
   const { contexts: gmContexts } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
@@ -445,41 +439,17 @@ export function ChatPanel({ width, collapsed, onToggle }: ChatPanelProps) {
     setHistoryOpen(true);
   };
 
-  if (collapsed) {
-    return (
-      <div className="flex flex-col items-center border-l border-border bg-surface py-3 px-1">
-        <button
-          onClick={onToggle}
-          className="p-2 rounded hover:bg-void text-text-muted hover:text-neon-cyan transition-colors"
-          title="Open chat panel"
-        >
-          <PanelRightOpen className="w-5 h-5" />
-        </button>
-      </div>
-    );
-  }
-
   const isBrowsing = !!browsingSession;
   const inputDisabled = isBrowsing || isStreaming || !activeCampaign;
 
   return (
-    <div
-      className="flex flex-col border-l border-border bg-surface"
-      style={{ width, minWidth: width, maxWidth: width }}
-    >
+    <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center justify-between h-12 px-3 border-b border-border flex-shrink-0">
         <div className="flex items-center gap-2">
           <MessageSquare className="w-4 h-4 text-neon-cyan" />
           <span className="text-sm font-semibold text-neon-cyan tracking-wider">GM CHAT</span>
         </div>
-        <button
-          onClick={onToggle}
-          className="p-1.5 rounded hover:bg-void text-text-muted hover:text-neon-cyan transition-colors"
-          title="Close chat panel"
-        >
-          <PanelRightClose className="w-4 h-4" />
-        </button>
       </div>
 
       {/* Session sub-header */}

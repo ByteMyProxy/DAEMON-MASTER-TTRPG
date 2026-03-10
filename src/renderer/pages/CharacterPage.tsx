@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Plus, Trash2, Pencil } from 'lucide-react';
 import type { LibraryCharacter } from '@shared/types/character';
 import type { CampaignMetadata } from '@shared/types/campaign';
@@ -16,17 +15,15 @@ import { DeleteCharacterDialog } from '@/components/character/DeleteCharacterDia
 import { UnassignCharacterDialog } from '@/components/character/UnassignCharacterDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { CharacterCreatePage } from './CharacterCreatePage';
 
-export function CharacterPage() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const rawState = location.state;
-  const navState = (
-    rawState &&
-    typeof rawState === 'object' &&
-    (rawState.defaultTab === undefined || typeof rawState.defaultTab === 'string') &&
-    (rawState.campaignId === undefined || typeof rawState.campaignId === 'string')
-  ) ? rawState as { defaultTab?: string; campaignId?: string } : null;
+interface CharacterPageProps {
+  defaultTab?: string
+  campaignId?: string
+}
+
+export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: CharacterPageProps = {}) {
+  const [wizardState, setWizardState] = useState<{ mode: 'create' | 'edit'; editId?: string } | null>(null);
 
   const { activeCharacter, libraryCharacterId, reputation, corpoHeat, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
@@ -56,13 +53,13 @@ export function CharacterPage() {
     }
   }, [selectedCampaignId, fetchCharacter, clear]);
 
-  const appliedNavState = useRef(false);
+  const appliedInitialProps = useRef(false);
   useEffect(() => {
-    if (!appliedNavState.current && navState?.campaignId) {
-      setSelectedCampaignId(navState.campaignId);
-      appliedNavState.current = true;
+    if (!appliedInitialProps.current && initialCampaignId) {
+      setSelectedCampaignId(initialCampaignId);
+      appliedInitialProps.current = true;
     }
-  }, [navState?.campaignId]);
+  }, [initialCampaignId]);
 
   const displayError = error || libraryError;
   const isLoading = loading || libraryLoading;
@@ -95,6 +92,16 @@ export function CharacterPage() {
     } finally {
       setUnassigning(false);
     }
+  }
+
+  // Show wizard inline when wizard state is active
+  if (wizardState) {
+    return (
+      <CharacterCreatePage
+        editId={wizardState.editId}
+        onDone={() => setWizardState(null)}
+      />
+    );
   }
 
   return (
@@ -137,7 +144,7 @@ export function CharacterPage() {
               <Plus className="w-4 h-4 mr-1" />
               New Campaign
             </Button>
-            <Button onClick={() => navigate('/character/create')}>
+            <Button onClick={() => setWizardState({ mode: 'create' })}>
               Create Character
             </Button>
           </div>
@@ -176,13 +183,13 @@ export function CharacterPage() {
             reputation={reputation}
             corpoHeat={corpoHeat}
             characterId={libraryCharacterId ?? undefined}
-            defaultTab={navState?.defaultTab}
+            defaultTab={defaultTab}
           />
         </>
       )}
 
       {showingCampaignDetail && !activeCharacter && !loading && (
-        <CharacterEmptyState variant="no-campaign-character" />
+        <CharacterEmptyState variant="no-campaign-character" onCreateCharacter={() => setWizardState({ mode: 'create' })} />
       )}
 
       {/* Library character detail view */}
@@ -251,7 +258,7 @@ export function CharacterPage() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={(e) => { e.stopPropagation(); navigate(`/character/create/${character.id}`); }}
+                      onClick={(e) => { e.stopPropagation(); setWizardState({ mode: 'edit', editId: character.id }); }}
                       className="text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 h-7 w-7 p-0"
                     >
                       <Pencil className="w-3 h-3" />
@@ -273,7 +280,7 @@ export function CharacterPage() {
       )}
 
       {showingLibrary && !isLoading && hasNoCharacters && (
-        <CharacterEmptyState variant="no-characters" />
+        <CharacterEmptyState variant="no-characters" onCreateCharacter={() => setWizardState({ mode: 'create' })} />
       )}
 
       {/* Dialogs */}
