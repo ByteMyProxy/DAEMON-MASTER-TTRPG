@@ -27,7 +27,6 @@ LABEL="${TYPE}-${NUMBER}"
 WORKTREE_DIR="${HOME}/dev/dm-${LABEL}"
 PROJECT_NAME="dm-${LABEL}"
 PRIMARY_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORKTREE_VOLUME="${PROJECT_NAME}_data"
 
 if [ ! -d "${WORKTREE_DIR}" ]; then
   echo "ERROR: ${WORKTREE_DIR} does not exist." >&2
@@ -36,17 +35,12 @@ fi
 
 # --- Stop container ---
 
-echo "==> Stopping container"
+echo "==> Stopping container and removing worktree volumes"
 docker compose \
   -f "${PRIMARY_ROOT}/docker-compose.worktree.yml" \
   --project-directory "${WORKTREE_DIR}" \
   --env-file "${WORKTREE_DIR}/.env" \
-  -p "${PROJECT_NAME}" down 2>/dev/null || true
-
-# --- Remove worktree-local Docker volume ---
-
-echo "==> Removing worktree data volume (${WORKTREE_VOLUME})"
-docker volume rm "${WORKTREE_VOLUME}" 2>/dev/null || true
+  -p "${PROJECT_NAME}" down --volumes 2>/dev/null || true
 
 # --- Merge .omc artifacts back to primary ---
 #
@@ -92,6 +86,8 @@ git -C "${PRIMARY_ROOT}" worktree remove "${WORKTREE_DIR}" --force
 echo ""
 echo "Worktree for ${TYPE} #${NUMBER} removed."
 echo ""
-echo "Artifacts merged to ${PRIMARY_ROOT}/.omc/"
+if [ -d "${PRIMARY_ROOT}/.omc" ]; then
+  echo "Artifacts merged to ${PRIMARY_ROOT}/.omc/"
+fi
 echo "Branch '$(git -C "${PRIMARY_ROOT}" branch --list "feat/${TYPE}-${NUMBER}*" | head -1 | tr -d ' *')' still exists locally."
 echo "Delete it when done: git branch -d feat/${TYPE}-${NUMBER}"
