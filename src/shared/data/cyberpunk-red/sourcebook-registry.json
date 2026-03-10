@@ -3,14 +3,14 @@
     "slug": "cyberpunk-red",
     "display_name": "Cyberpunk RED Core Rulebook",
     "publisher": "R. Talsorian Games",
-    "categories": ["weapons", "armor", "cyberware", "gear", "fashion"],
+    "categories": ["weapons", "armor", "cyberware", "gear", "fashion", "programs", "vehicles"],
     "is_baseline": false
   },
   {
     "slug": "black-chrome",
     "display_name": "Black Chrome",
     "publisher": "R. Talsorian Games",
-    "categories": ["weapons", "armor", "cyberware", "gear", "fashion"],
+    "categories": ["weapons", "armor", "cyberware", "gear", "fashion", "programs", "vehicles"],
     "is_baseline": false
   },
   {
@@ -127,5 +127,12 @@
     "categories": ["weapons"],
     "is_baseline": false,
     "consolidated_in": "interface-red-vol-5"
+  },
+  {
+    "slug": "night-market-index",
+    "display_name": "Night Market Index",
+    "publisher": "R. Talsorian Games",
+    "categories": ["weapons", "armor", "cyberware", "gear", "fashion", "programs", "vehicles"],
+    "is_baseline": false
   }
 ]

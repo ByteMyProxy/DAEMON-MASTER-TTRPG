@@ -117,7 +117,7 @@ function ExtractionTable({
 }
 
 export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) {
-  const { deleteSourcebook } = useSourcebookStore();
+  const { deleteSourcebook, fetchSourcebooks, startPolling } = useSourcebookStore();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [metadata, setMetadata] = useState<ExtractionMetadata | null>(null);
@@ -166,7 +166,8 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
     setReExtracting(true);
     try {
       await apiClient.post(`/api/sourcebooks/${encodeURIComponent(sourcebook.id)}/re-extract`);
-      window.location.reload();
+      await fetchSourcebooks();
+      startPolling(sourcebook.id);
     } catch (err) {
       console.error('[ExtractionReviewCard] re-extract:', err);
       setReExtracting(false);
@@ -177,7 +178,8 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
     setReIndexing(true);
     try {
       await apiClient.post(`/api/sourcebooks/${encodeURIComponent(sourcebook.id)}/re-index`);
-      window.location.reload();
+      await fetchSourcebooks();
+      startPolling(sourcebook.id);
     } catch (err) {
       console.error('[ExtractionReviewCard] re-index:', err);
       setReIndexing(false);
