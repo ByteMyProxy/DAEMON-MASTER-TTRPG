@@ -95,10 +95,19 @@ set_env PORT              "${PORT}"                        "${WORKTREE_DIR}/.env
 set_env COMPOSE_PROJECT_NAME "${PROJECT_NAME}"             "${WORKTREE_DIR}/.env"
 set_env ALLOWED_ORIGINS   "http://localhost:${PORT}"       "${WORKTREE_DIR}/.env"
 
-# --- Copy SQLite database from primary ---
+# --- Create volumes and copy SQLite database from primary ---
+#
+# Use --no-start so compose creates the named volumes (including data) before we copy
+# into them. This avoids the "volume not created by Docker Compose" warning.
+
+echo "==> Creating volumes"
+docker compose \
+  -f "${PRIMARY_ROOT}/docker-compose.worktree.yml" \
+  --project-directory "${WORKTREE_DIR}" \
+  --env-file "${WORKTREE_DIR}/.env" \
+  -p "${PROJECT_NAME}" up --no-start --build
 
 echo "==> Copying SQLite database from primary (${PRIMARY_VOLUME} -> ${WORKTREE_VOLUME})"
-docker volume create "${WORKTREE_VOLUME}" >/dev/null
 docker run --rm \
   -v "${PRIMARY_VOLUME}:/src:ro" \
   -v "${WORKTREE_VOLUME}:/dst" \
@@ -107,9 +116,11 @@ docker run --rm \
 # --- Start worktree container ---
 
 echo "==> Starting container (shares primary chromadb/ollama/docling)"
-docker compose -f "${WORKTREE_DIR}/docker-compose.worktree.yml" \
+docker compose \
+  -f "${PRIMARY_ROOT}/docker-compose.worktree.yml" \
+  --project-directory "${WORKTREE_DIR}" \
   --env-file "${WORKTREE_DIR}/.env" \
-  -p "${PROJECT_NAME}" up -d --build
+  -p "${PROJECT_NAME}" start
 
 # --- Done ---
 
