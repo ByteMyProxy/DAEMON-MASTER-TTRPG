@@ -37,7 +37,9 @@ fi
 # --- Stop container ---
 
 echo "==> Stopping container"
-docker compose -f "${WORKTREE_DIR}/docker-compose.worktree.yml" \
+docker compose \
+  -f "${PRIMARY_ROOT}/docker-compose.worktree.yml" \
+  --project-directory "${WORKTREE_DIR}" \
   --env-file "${WORKTREE_DIR}/.env" \
   -p "${PROJECT_NAME}" down 2>/dev/null || true
 
