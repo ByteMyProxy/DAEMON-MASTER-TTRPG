@@ -14,9 +14,9 @@ const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1
 const httpAgent = new Agent({ headersTimeout: TIMEOUT_MS, bodyTimeout: TIMEOUT_MS, connections: 2 });
 
 const IMAGE_DOMINANT_THRESHOLD = 0.5;
-// NOTE (Verification Point #4 — RESOLVED): Live sidecar testing confirms Docling does NOT produce
-// `## Page N` markers in its markdown output. filterImageDominantPages() is a no-op in production.
-// Future: investigate md_page_break_placeholder API param to inject page markers.
+// Sentinel emitted by Docling at each page break (md_page_break_placeholder).
+// Docling does NOT expand {page_no} — use a static token, then replace with ## Page N in convertChunk().
+const PAGE_BREAK_SENTINEL = '__DM_PAGE_BREAK__';
 const PAGE_MARKER_REGEX = /^## Page (\d+)/m;
 
 // SEC: Uses negated character class [^)] instead of .* to prevent ReDoS (A08)
@@ -312,10 +312,10 @@ export class DoclingHttpConverter implements PdfConverter {
         // Root cause: the installed Docling version does not reliably support this flag.
         // isImageDominant falls back to area-ratio comparison; classifierLabel will be undefined.
         formData.append('do_picture_classification', 'false');
-        // Injects "## Page N" markers into markdown output, activating filterImageDominantPages().
-        // {page_no} is Docling's template variable; emits 1-indexed chunk-relative page numbers.
-        // Verify during manual testing: response markdown should contain "## Page 1", "## Page 2", etc.
-        formData.append('md_page_break_placeholder', '\n## Page {page_no}\n');
+        // Docling inserts this string verbatim at each page break — {page_no} is NOT expanded.
+        // We use a static sentinel here, then replace each occurrence with ## Page N in the
+        // post-processing step below, using an incrementing counter offset by pageOffset.
+        formData.append('md_page_break_placeholder', `\n${PAGE_BREAK_SENTINEL}\n`);
         response = await fetch(`${this.baseUrl}/v1/convert/file`, {
           method: 'POST',
           body: formData,
@@ -394,8 +394,16 @@ export class DoclingHttpConverter implements PdfConverter {
           .filter(p => p.isImageDominant)
           .map(p => p.pageNo)
       );
-      // Step 2: filter markdown (chunk-relative ## Page N matches chunk-relative dominantPageNos)
-      const filtered = filterImageDominantPages(md.trim(), dominantPageNos);
+      // Step 2a: replace sentinels with accurate ## Page N markers (chunk-relative, 1-indexed).
+      // pageOffset is applied in Step 4; here we use 1..N so filterImageDominantPages() can match
+      // chunk-relative page numbers from computeImageDominantPages().
+      let markerCount = 0;
+      const withMarkers = md.trim().replace(
+        new RegExp(PAGE_BREAK_SENTINEL, 'g'),
+        () => `\n## Page ${++markerCount}\n`,
+      );
+      // Step 2b: filter markdown (chunk-relative ## Page N matches chunk-relative dominantPageNos)
+      const filtered = filterImageDominantPages(withMarkers, dominantPageNos);
       // Step 3: strip residual base64 images
       const cleaned = stripBase64Images(filtered);
       // Step 4: apply pageOffset — converts chunk-relative page numbers to full-document numbers

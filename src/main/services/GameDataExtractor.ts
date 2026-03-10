@@ -195,7 +195,12 @@ export function normalizeDoclingMarkdown(markdown: string): string {
   // SEC: CJK_RE is anchored with bounded quantifier {1,4} — no ReDoS risk.
   const CJK_RE = /^[\u4E00-\u9FFF\u3000-\u303F]{1,4}$/;
   lines = lines.filter(
-    (line) => line !== 'T2AT' && line !== 'ag' && line !== '电##' && !CJK_RE.test(line),
+    (line) =>
+      line !== 'T2AT' &&
+      line !== 'ag' &&
+      line !== '电##' &&
+      line.trim() !== '## Page {page_no}' &&
+      !CJK_RE.test(line),
   );
 
   // ── Pass 4: global string replacements ────────────────────────────────────
@@ -689,7 +694,7 @@ export class GameDataExtractor {
             const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
             if (warnings.length > 0) result.metadata.validation_warnings = warnings;
           } catch (err) {
-            console.warn(`[GameDataExtractor] validateExtractedItems failed for ${cat}, continuing without validation:`,
+            console.warn(`[GameDataExtractor] validateExtractedItems failed for ${sanitizeLog(cat)}, continuing without validation:`, // nosemgrep: unsafe-formatstring
               err instanceof Error ? err.message : String(err));
           }
           done++;
