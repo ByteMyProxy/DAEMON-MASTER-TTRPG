@@ -51,7 +51,7 @@ docker compose \
 if [ -d "${WORKTREE_DIR}/.omc" ]; then
   echo "==> Merging .omc artifacts into primary"
 
-  for dir in 01_research 02_plans 03_milestones 04_security-review; do
+  for dir in 01_research 02_plans 03_milestones 04_security-review gap-analysis; do
     src="${WORKTREE_DIR}/.omc/${dir}"
     if [ ! -d "${src}" ]; then continue; fi
 
