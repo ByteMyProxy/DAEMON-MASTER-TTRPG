@@ -3,18 +3,19 @@
 
 @theme {
   /* Cyberpunk color palette */
-  --color-void: #0a0a0f;
-  --color-surface: #12121a;
-  --color-surface-raised: #1c1c2a;   /* title bars, panel headers */
-  --color-surface-bright: #1a1a2e;   /* kept for backward compat */
+  --color-void: #07080c;
+  --color-surface: #0f1117;
+  --color-surface-raised: #181b22;   /* title bars, panel headers */
+  --color-surface-bright: #1d2028;   /* kept for backward compat */
   --color-neon-cyan: #00f0ff;
   --color-neon-magenta: #ff2a6d;
   --color-neon-green: #39ff14;
   --color-danger: #f03a47;
   --color-warning: #ffb627;
-  --color-text-primary: #e0e0e0;
-  --color-text-muted: #6b7280;
-  --color-border: #2a2a3e;
+  --color-text-primary: #a8c4d4;
+  --color-text-muted: #6b8fa3;
+  --color-border: #252b35;
+  --color-amber: #d97706;
 }
 
 /* Base styles */
@@ -33,7 +34,7 @@ body {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--color-border);
-  border-radius: 3px;
+  border-radius: 0;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--color-neon-cyan);
@@ -56,4 +57,30 @@ body {
 .resize-handle:active {
   background: var(--color-neon-cyan);
   opacity: 0.6;
+}
+
+/* Canvas atmosphere */
+.canvas-grid {
+  background-image:
+    linear-gradient(var(--color-neon-cyan) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-neon-cyan) 1px, transparent 1px),
+    linear-gradient(var(--color-neon-cyan) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-neon-cyan) 1px, transparent 1px);
+  background-size: 128px 128px, 128px 128px, 32px 32px, 32px 32px;
+  background-position: -1px -1px, -1px -1px, -1px -1px, -1px -1px;
+}
+
+.canvas-scanline::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(0, 0, 0, 0.15) 2px,
+    rgba(0, 0, 0, 0.15) 4px
+  );
+  pointer-events: none;
+  z-index: 1;
 }

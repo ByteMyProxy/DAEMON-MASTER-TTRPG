@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from 'react'
-import { motion, useDragControls, useMotionValue } from 'framer-motion'
+import { motion, AnimatePresence, useDragControls, useMotionValue } from 'framer-motion'
 import type { PanInfo } from 'framer-motion'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { X, Minus, Square, Maximize2, ChevronLeft, ChevronRight } from 'lucide-react'
@@ -114,6 +114,68 @@ function ResizeHandle({ win, onResize, onMove, onFocus }: ResizeHandleProps) {
         />
       ))}
     </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// WindowBorderDraw — SVG pathLength animation, fires once on mount
+// ---------------------------------------------------------------------------
+
+function WindowBorderDraw({ width, height }: { focused: boolean; width: number; height: number }) {
+  const animationFired = useRef(false)
+  const opacityRef = useRef<SVGRectElement>(null)
+
+  if (animationFired.current) {
+    return (
+      <svg
+        className="absolute inset-0 pointer-events-none z-10"
+        width={width}
+        height={height}
+        style={{ position: 'absolute', top: 0, left: 0 }}
+      >
+        <rect
+          ref={opacityRef}
+          x={0.5}
+          y={0.5}
+          width={width - 1}
+          height={height - 1}
+          fill="none"
+          stroke="rgba(217,119,6,0.08)"
+          strokeWidth="1"
+        />
+      </svg>
+    )
+  }
+
+  return (
+    <AnimatePresence>
+      <svg
+        key="border-draw"
+        className="absolute inset-0 pointer-events-none z-10"
+        width={width}
+        height={height}
+        style={{ position: 'absolute', top: 0, left: 0 }}
+      >
+        <motion.rect
+          x={0.5}
+          y={0.5}
+          width={width - 1}
+          height={height - 1}
+          fill="none"
+          stroke="rgba(217,119,6,1)"
+          strokeWidth="1"
+          initial={{ pathLength: 0, opacity: 1 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: 0.5, ease: 'easeInOut' }}
+          onAnimationComplete={() => {
+            animationFired.current = true
+            if (opacityRef.current) {
+              opacityRef.current.style.opacity = '1'
+            }
+          }}
+        />
+      </svg>
+    </AnimatePresence>
   )
 }
 
@@ -248,7 +310,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       data-window-id={win.id}
       ref={containerRef}
       className={[
-        'absolute flex flex-col rounded-lg bg-surface overflow-hidden transition-shadow duration-150',
+        'absolute flex flex-col rounded-none bg-surface overflow-hidden transition-shadow duration-150',
         win.focused
           ? 'border border-neon-cyan/30 shadow-[0_0_30px_rgba(0,240,255,0.06),0_8px_32px_rgba(0,0,0,0.6)]'
           : 'border border-border/60 shadow-[0_4px_24px_rgba(0,0,0,0.5)]',
@@ -276,23 +338,44 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       }}
       transition={{ duration: 0.15 }}
     >
+      {/* NETWATCH corner bracket markers */}
+      <div className={`absolute top-0 left-0 w-3 h-3 border-t border-l pointer-events-none z-10 transition-colors duration-150 ${win.focused ? 'border-amber/50' : 'border-amber/20'}`} />
+      <div className={`absolute top-0 right-0 w-3 h-3 border-t border-r pointer-events-none z-10 transition-colors duration-150 ${win.focused ? 'border-amber/50' : 'border-amber/20'}`} />
+      <div className={`absolute bottom-0 left-0 w-3 h-3 border-b border-l pointer-events-none z-10 transition-colors duration-150 ${win.focused ? 'border-amber/50' : 'border-amber/20'}`} />
+      <div className={`absolute bottom-0 right-0 w-3 h-3 border-b border-r pointer-events-none z-10 transition-colors duration-150 ${win.focused ? 'border-amber/50' : 'border-amber/20'}`} />
+      {/* Border draw animation — fires once on window open */}
+      <WindowBorderDraw focused={win.focused} width={win.width} height={win.height} />
+      {/* Diagonal cut — SVG polygon stroke, renders correctly along diagonal edge */}
+      <svg
+        className="absolute inset-0 pointer-events-none z-0"
+        width={win.width}
+        height={win.height}
+        style={{ position: 'absolute', top: 0, left: 0 }}
+      >
+        <polygon
+          points={`0,0 ${win.width - 14},0 ${win.width},14 ${win.width},${win.height} 0,${win.height}`}
+          fill="none"
+          stroke={win.focused ? 'rgba(0,240,255,0.15)' : 'rgba(37,43,53,0.6)'}
+          strokeWidth="1"
+        />
+      </svg>
       {/* Title bar — drag handle + right-click context menu */}
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
             data-window-titlebar
-            className="flex items-center justify-between px-3 h-9 bg-surface-raised border-b border-border cursor-grab active:cursor-grabbing select-none shrink-0"
+            className={`flex items-center justify-between px-3 h-9 bg-surface-raised border-b border-border border-t-2 cursor-grab active:cursor-grabbing select-none shrink-0 ${win.focused ? 'border-t-amber/60' : 'border-t-amber/15'}`}
             onPointerDown={(e) => dragControls.start(e)}
             onDoubleClick={() => maximizeWindow(win.id)}
           >
-            <span className={`text-xs font-medium truncate flex-1 mr-2 ${win.focused ? 'text-text' : 'text-text-muted'}`}>
+            <span className={`text-xs uppercase tracking-widest font-mono truncate flex-1 mr-2 ${win.focused ? 'text-text-primary' : 'text-text-muted'}`}>
               {win.title}
             </span>
             <div className="flex items-center gap-0.5">
               <button
                 onClick={(e) => { e.stopPropagation(); navigateHistory(win.id, -1) }}
                 disabled={win.historyIndex <= 0}
-                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                className="w-5 h-5 flex items-center justify-center hover:bg-border text-text-muted hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                 title="Back"
               >
                 <ChevronLeft className="w-3 h-3" />
@@ -300,28 +383,28 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
               <button
                 onClick={(e) => { e.stopPropagation(); navigateHistory(win.id, 1) }}
                 disabled={win.historyIndex >= win.history.length - 1}
-                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                className="w-5 h-5 flex items-center justify-center hover:bg-border text-text-muted hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                 title="Forward"
               >
                 <ChevronRight className="w-3 h-3" />
               </button>
               <button
                 onClick={(e) => { e.stopPropagation(); minimizeWindow(win.id) }}
-                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
+                className="w-5 h-5 flex items-center justify-center hover:bg-border text-text-muted hover:text-text transition-colors"
                 title="Minimize"
               >
                 <Minus className="w-3 h-3" />
               </button>
               <button
                 onClick={(e) => { e.stopPropagation(); maximizeWindow(win.id) }}
-                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
+                className="w-5 h-5 flex items-center justify-center hover:bg-border text-text-muted hover:text-text transition-colors"
                 title={win.maximized ? 'Restore' : 'Maximize'}
               >
                 {win.maximized ? <Square className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
               </button>
               <button
                 onClick={(e) => { e.stopPropagation(); closeWindow(win.id) }}
-                className="w-5 h-5 flex items-center justify-center rounded hover:bg-danger/20 text-text-muted hover:text-danger transition-colors"
+                className="w-5 h-5 flex items-center justify-center hover:bg-danger/20 text-text-muted hover:text-danger transition-colors"
                 title="Close"
               >
                 <X className="w-3 h-3" />
@@ -330,44 +413,44 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
           </div>
         </ContextMenu.Trigger>
         <ContextMenu.Portal>
-          <ContextMenu.Content className="z-[9999] min-w-[160px] rounded-md border border-border bg-surface-raised p-1 shadow-xl">
+          <ContextMenu.Content className="z-[9999] min-w-[160px] rounded-none border border-border border-l-2 border-l-amber/50 bg-surface-raised p-1 shadow-xl">
             <ContextMenu.Item
               onSelect={() => minimizeWindow(win.id)}
-              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+              className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
             >
               Minimize
             </ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => maximizeWindow(win.id)}
-              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+              className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
             >
               {win.maximized ? 'Restore' : 'Maximize'}
             </ContextMenu.Item>
-            <ContextMenu.Separator className="my-1 h-px bg-border" />
+            <ContextMenu.Separator className="my-1 h-px bg-amber/15" />
             <ContextMenu.Item
               onSelect={() => snapWindow(win.id, 'left')}
-              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+              className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
             >
               Snap Left
             </ContextMenu.Item>
             <ContextMenu.Item
               onSelect={() => snapWindow(win.id, 'right')}
-              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+              className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
             >
               Snap Right
             </ContextMenu.Item>
-            <ContextMenu.Separator className="my-1 h-px bg-border" />
+            <ContextMenu.Separator className="my-1 h-px bg-amber/15" />
             {tabGroup && (
               <ContextMenu.Item
                 onSelect={() => removeFromTabGroup(win.id)}
-                className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+                className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
               >
                 Detach Tab
               </ContextMenu.Item>
             )}
             <ContextMenu.Item
               onSelect={() => closeWindow(win.id)}
-              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-danger/20 hover:text-danger"
+              className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-danger/20 hover:text-danger"
             >
               Close
             </ContextMenu.Item>

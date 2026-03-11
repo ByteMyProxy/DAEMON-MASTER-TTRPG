@@ -64,7 +64,7 @@ export function AssignCharacterWindow({ campaignId }: AssignCharacterWindowProps
       <p className="text-sm text-text-muted mb-6">Select a character from your library to use in this campaign.</p>
 
       {conflict && (
-        <div className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2 mb-4">
+        <div className="rounded-none border border-warning/50 bg-warning/10 p-3 space-y-2 mb-4">
           <p className="text-sm text-text">
             This campaign already has <strong>{conflict.characterName}</strong> assigned.
             You can export them to your library to preserve campaign progress,
