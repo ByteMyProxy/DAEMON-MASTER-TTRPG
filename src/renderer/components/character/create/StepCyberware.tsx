@@ -102,7 +102,7 @@ function SlotBar({ used, total }: { used: number; total: number }) {
         {Array.from({ length: total }, (_, i) => (
           <div
             key={i}
-            className={`w-3 h-3 border rounded-sm ${
+            className={`w-3 h-3 border rounded-none ${
               i < used
                 ? 'bg-neon-cyan border-neon-cyan'
                 : 'bg-background border-border'
@@ -137,7 +137,7 @@ function CategoryButton({
       type="button"
       onClick={onClick}
       className={`
-        px-3 py-2 rounded-md border text-left transition-all
+        px-3 py-2 rounded-none border text-left transition-all
         ${isSelected
           ? 'border-neon-cyan bg-neon-cyan/10 text-neon-cyan shadow-[0_0_10px_rgba(0,255,255,0.1)]'
           : 'border-border/60 bg-surface/80 text-text-muted hover:border-neon-cyan/40'}
@@ -198,7 +198,7 @@ function FoundationBlock({
   });
 
   return (
-    <div className="border border-border rounded-md p-3 bg-surface/50 space-y-2">
+    <div className="border border-border rounded-none p-3 bg-surface/50 space-y-2">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold">
@@ -241,7 +241,7 @@ function FoundationBlock({
                 return (
                   <div
                     key={i}
-                    className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded text-xs"
+                    className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
                   >
                     <div className="flex items-center gap-2 flex-wrap">
                       {childCat ? (
@@ -295,7 +295,7 @@ function FoundationBlock({
                   return (
                     <div
                       key={opt.name}
-                      className={`flex items-center justify-between px-2 py-1.5 bg-background border rounded text-xs ${
+                      className={`flex items-center justify-between px-2 py-1.5 bg-background border rounded-none text-xs ${
                         pairedBlocked ? 'border-danger/30 opacity-60' : 'border-border'
                       }`}
                     >
@@ -393,7 +393,7 @@ function CategoryPanel({
         )}
 
         {chipwareSocket && (
-          <div className="border border-border rounded-md p-3 bg-surface/50 space-y-2">
+          <div className="border border-border rounded-none p-3 bg-surface/50 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold">{chipwareSocket.name}</span>
               {hasCS ? (
@@ -431,7 +431,7 @@ function CategoryPanel({
                       return (
                         <div
                           key={i}
-                          className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded text-xs"
+                          className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
                         >
                           {childCat ? (
                             <CyberwareTooltip item={childCat}>
@@ -465,7 +465,7 @@ function CategoryPanel({
                         return (
                           <div
                             key={opt.name}
-                            className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded text-xs"
+                            className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
                           >
                             <div className="flex flex-col gap-0.5">
                               <CyberwareTooltip item={opt}>
@@ -570,7 +570,7 @@ function CategoryPanel({
                 return (
                   <div
                     key={opt.name}
-                    className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded text-xs"
+                    className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
                   >
                     <div className="flex flex-col gap-0.5">
                       <CyberwareTooltip item={opt}>
@@ -656,7 +656,7 @@ function CategoryPanel({
               return (
                 <div
                   key={item.name}
-                  className="flex items-center justify-between px-2 py-1.5 bg-neon-cyan/5 border border-neon-cyan/20 rounded text-sm"
+                  className="flex items-center justify-between px-2 py-1.5 bg-neon-cyan/5 border border-neon-cyan/20 rounded-none text-sm"
                 >
                   <div className="flex items-center gap-2 flex-wrap">
                     {cat ? (
@@ -711,7 +711,7 @@ function CategoryPanel({
                 return (
                   <div
                     key={item.name}
-                    className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded text-xs"
+                    className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
                   >
                     <div className="flex flex-col gap-0.5">
                       <CyberwareTooltip item={item}>
@@ -753,7 +753,7 @@ function CategoryPanel({
             return (
               <div
                 key={item.name}
-                className="flex items-center justify-between px-2 py-1.5 bg-neon-cyan/5 border border-neon-cyan/20 rounded text-sm"
+                className="flex items-center justify-between px-2 py-1.5 bg-neon-cyan/5 border border-neon-cyan/20 rounded-none text-sm"
               >
                 <div className="flex items-center gap-2 flex-wrap">
                   {cat ? (
@@ -800,7 +800,7 @@ function CategoryPanel({
               return (
                 <div
                   key={item.name}
-                  className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded text-xs"
+                  className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
                 >
                   <div className="flex flex-col gap-0.5">
                     <CyberwareTooltip item={item}>
@@ -978,7 +978,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
 
       {/* Humanity tracker */}
-      <div className="flex items-center gap-3 text-sm rounded-md border border-border bg-surface px-3 py-2">
+      <div className="flex items-center gap-3 text-sm rounded-none border border-border bg-surface px-3 py-2">
         <Brain className="w-4 h-4 text-neon-cyan flex-shrink-0" />
         <span className="text-text-muted text-xs">Humanity</span>
         <span className="text-neon-cyan font-bold">{derived.humanity}</span>
@@ -1019,7 +1019,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
 
       {/* Detail panel */}
       {selectedCategoryData && (
-        <div className="rounded-lg border border-neon-cyan/30 bg-surface p-4 space-y-3">
+        <div className="rounded-none border border-neon-cyan/30 bg-surface p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h4 className="text-sm font-semibold flex items-center gap-2">
               {selectedCategoryData.label}

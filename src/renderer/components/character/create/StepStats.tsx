@@ -105,7 +105,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
       </div>
 
       {/* Derived Values Panel */}
-      <div className="rounded-lg border border-border bg-surface p-4">
+      <div className="rounded-none border border-border bg-surface p-4">
         <h4 className="text-lg font-bold text-text mb-4">Derived Values</h4>
         <div className="grid grid-cols-2 gap-4">
           <div>

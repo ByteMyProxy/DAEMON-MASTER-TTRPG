@@ -28,7 +28,7 @@ export function ActiveWindowsPanel({ open, onClose }: ActiveWindowsPanelProps) {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -8 }}
           transition={{ duration: 0.15 }}
-          className="absolute right-2 top-11 z-50 w-64 rounded-lg border border-border bg-surface shadow-2xl overflow-hidden"
+          className="absolute right-2 top-11 z-50 w-64 rounded-none border border-border border-l-2 border-l-amber/50 bg-surface shadow-2xl overflow-hidden"
         >
           <div className="flex items-center justify-between px-3 py-2 border-b border-border">
             <span className="text-xs font-medium text-text-muted uppercase tracking-wider">Active Windows</span>
@@ -68,7 +68,7 @@ export function ActiveWindowsPanel({ open, onClose }: ActiveWindowsPanelProps) {
                   </div>
                   <button
                     onClick={(e) => handleClose(e, win.id)}
-                    className="ml-2 p-0.5 rounded text-text-muted hover:text-danger transition-colors shrink-0"
+                    className="ml-2 p-0.5 border border-border hover:border-danger/50 text-text-muted hover:text-danger transition-colors shrink-0"
                   >
                     <X className="w-3 h-3" />
                   </button>

@@ -65,7 +65,7 @@ export function AssignCharacterDialog({ open, onOpenChange, campaignId }: Assign
         </DialogHeader>
 
         {conflict && (
-          <div className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2">
+          <div className="rounded-none border border-warning/50 bg-warning/10 p-3 space-y-2">
             <p className="text-sm text-text">
               This campaign already has <strong>{conflict.characterName}</strong> assigned.
               You can export them to your library to preserve campaign progress,
