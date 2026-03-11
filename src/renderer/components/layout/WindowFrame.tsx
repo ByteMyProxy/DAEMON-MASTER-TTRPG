@@ -1,10 +1,12 @@
 import { motion, useDragControls, useMotionValue } from 'framer-motion'
 import { useEffect, useRef } from 'react'
+import * as ContextMenu from '@radix-ui/react-context-menu'
 import { X, Minus, Square, Maximize2 } from 'lucide-react'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useWindowManagerStore, type WindowState } from '@/state/windowManagerStore'
 import { useSnapPreviewStore } from '@/state/snapPreviewStore'
 import { COMPONENT_REGISTRY } from './componentRegistry'
+import { DOCK_WIDTH } from '@/lib/layout-constants'
 
 // ---------------------------------------------------------------------------
 // ResizeHandle
@@ -139,11 +141,12 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
 
   function onDrag() {
     const { setZone } = useSnapPreviewStore.getState()
+    const canvasW = window.innerWidth - DOCK_WIDTH
     const currentX = win.x + motionX.get()
-    const clampedX = Math.max(-win.width + 100, Math.min(window.innerWidth - 100, currentX))
+    const clampedX = Math.max(-win.width + 100, Math.min(canvasW - 100, currentX))
     if (clampedX < 8) {
       setZone('left')
-    } else if (clampedX + win.width > window.innerWidth - 8) {
+    } else if (clampedX + win.width > canvasW - 8) {
       setZone('right')
     } else {
       setZone(null)
@@ -153,17 +156,17 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
   function onDragEnd() {
     useSnapPreviewStore.getState().setZone(null)
 
+    const canvasW = window.innerWidth - DOCK_WIDTH
     const newX = win.x + motionX.get()
     const newY = win.y + motionY.get()
 
-    // Snap detection: cursor near viewport edges triggers snap
-    // Use element final position for snap zone calculation
-    const clampedX = Math.max(-win.width + 100, Math.min(window.innerWidth - 100, newX))
+    // Snap detection: cursor near canvas edges triggers snap
+    const clampedX = Math.max(-win.width + 100, Math.min(canvasW - 100, newX))
     const clampedY = Math.max(0, Math.min(window.innerHeight - 40 - 36, newY)) // keep title bar visible
 
     if (clampedX < 8) {
       snapWindow(win.id, 'left')
-    } else if (clampedX + win.width > window.innerWidth - 8) {
+    } else if (clampedX + win.width > canvasW - 8) {
       snapWindow(win.id, 'right')
     } else {
       moveWindow(win.id, clampedX, clampedY)
@@ -177,7 +180,12 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
   return (
     <motion.div
       ref={containerRef}
-      className="absolute flex flex-col rounded-lg border border-border bg-surface shadow-2xl overflow-hidden"
+      className={[
+        'absolute flex flex-col rounded-lg bg-surface overflow-hidden transition-shadow duration-150',
+        win.focused
+          ? 'border border-neon-cyan/30 shadow-[0_0_30px_rgba(0,240,255,0.06),0_8px_32px_rgba(0,0,0,0.6)]'
+          : 'border border-border/60 shadow-[0_4px_24px_rgba(0,0,0,0.5)]',
+      ].join(' ')}
       style={{
         left: win.x,
         top: win.y,
@@ -201,37 +209,79 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       }}
       transition={{ duration: 0.15 }}
     >
-      {/* Title bar — drag handle */}
-      <div
-        className="flex items-center justify-between px-3 h-9 bg-surface-raised border-b border-border cursor-grab active:cursor-grabbing select-none shrink-0"
-        onPointerDown={(e) => dragControls.start(e)}
-        onDoubleClick={() => maximizeWindow(win.id)}
-      >
-        <span className="text-xs font-medium text-text-muted truncate flex-1 mr-2">{win.title}</span>
-        <div className="flex items-center gap-0.5">
-          <button
-            onClick={(e) => { e.stopPropagation(); minimizeWindow(win.id) }}
-            className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
-            title="Minimize"
+      {/* Title bar — drag handle + right-click context menu */}
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild>
+          <div
+            className="flex items-center justify-between px-3 h-9 bg-surface-raised border-b border-border cursor-grab active:cursor-grabbing select-none shrink-0"
+            onPointerDown={(e) => dragControls.start(e)}
+            onDoubleClick={() => maximizeWindow(win.id)}
           >
-            <Minus className="w-3 h-3" />
-          </button>
-          <button
-            onClick={(e) => { e.stopPropagation(); maximizeWindow(win.id) }}
-            className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
-            title={win.maximized ? 'Restore' : 'Maximize'}
-          >
-            {win.maximized ? <Square className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-          </button>
-          <button
-            onClick={(e) => { e.stopPropagation(); closeWindow(win.id) }}
-            className="w-5 h-5 flex items-center justify-center rounded hover:bg-danger/20 text-text-muted hover:text-danger transition-colors"
-            title="Close"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        </div>
-      </div>
+            <span className={`text-xs font-medium truncate flex-1 mr-2 ${win.focused ? 'text-text' : 'text-text-muted'}`}>
+              {win.title}
+            </span>
+            <div className="flex items-center gap-0.5">
+              <button
+                onClick={(e) => { e.stopPropagation(); minimizeWindow(win.id) }}
+                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
+                title="Minimize"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); maximizeWindow(win.id) }}
+                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
+                title={win.maximized ? 'Restore' : 'Maximize'}
+              >
+                {win.maximized ? <Square className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); closeWindow(win.id) }}
+                className="w-5 h-5 flex items-center justify-center rounded hover:bg-danger/20 text-text-muted hover:text-danger transition-colors"
+                title="Close"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+        </ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content className="z-[9999] min-w-[160px] rounded-md border border-border bg-surface-raised p-1 shadow-xl">
+            <ContextMenu.Item
+              onSelect={() => minimizeWindow(win.id)}
+              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+            >
+              Minimize
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => maximizeWindow(win.id)}
+              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+            >
+              {win.maximized ? 'Restore' : 'Maximize'}
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="my-1 h-px bg-border" />
+            <ContextMenu.Item
+              onSelect={() => snapWindow(win.id, 'left')}
+              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+            >
+              Snap Left
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => snapWindow(win.id, 'right')}
+              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+            >
+              Snap Right
+            </ContextMenu.Item>
+            <ContextMenu.Separator className="my-1 h-px bg-border" />
+            <ContextMenu.Item
+              onSelect={() => closeWindow(win.id)}
+              className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-danger/20 hover:text-danger"
+            >
+              Close
+            </ContextMenu.Item>
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
 
       {/* Window content */}
       <div className="flex-1 overflow-hidden">

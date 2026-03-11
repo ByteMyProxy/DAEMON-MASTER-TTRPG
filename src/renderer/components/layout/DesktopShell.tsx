@@ -4,11 +4,11 @@ import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import type { PersistedWindow } from '@/state/windowManagerStore'
 import { saveLayout, loadLayout, validateBounds } from '@/lib/layout-persistence'
+import { DOCK_WIDTH } from '@/lib/layout-constants'
 import { registerComponents } from './componentRegistry'
 import { DesktopCanvas } from './DesktopCanvas'
 import { DesktopTopBar } from './DesktopTopBar'
-import { DraggableDesktopIcon } from './DraggableDesktopIcon'
-import { DESKTOP_ICONS } from './desktopIcons'
+import { Dock } from './Dock'
 
 export function DesktopShell() {
   const checkHealth = useAppStore((s) => s.checkHealth)
@@ -82,9 +82,10 @@ export function DesktopShell() {
       const validated = saved.map(validateBounds)
       restoreLayout(validated)
     } else {
-      // Cold desktop: open chat on the right side (80px from right edge)
+      // Cold desktop: open chat on the right side of the canvas (80px from canvas right edge)
       const chatWidth = 480
-      const x = window.innerWidth - chatWidth - 80
+      const canvasWidth = window.innerWidth - DOCK_WIDTH
+      const x = canvasWidth - chatWidth - 80
       useWindowManagerStore.getState().openWindow('chat')
       const opened = useWindowManagerStore.getState().windows.find((w) => w.componentKey === 'chat')
       if (opened) useWindowManagerStore.getState().moveWindow(opened.id, x, 80)
@@ -94,14 +95,10 @@ export function DesktopShell() {
   return (
     <div className="flex flex-col h-screen bg-void overflow-hidden">
       <DesktopTopBar />
-      <div className="relative flex-1 overflow-hidden">
+      {/* Dock (left sidebar) + Canvas (flex-1, canvas-relative window positioning) */}
+      <div className="flex flex-1 overflow-hidden">
+        <Dock />
         <DesktopCanvas />
-        {/* Desktop icons — top-left corner of canvas */}
-        <div className="absolute top-4 left-4 flex flex-col gap-3 pointer-events-none">
-          {DESKTOP_ICONS.map((icon) => (
-            <DraggableDesktopIcon key={icon.componentKey} {...icon} />
-          ))}
-        </div>
       </div>
     </div>
   )

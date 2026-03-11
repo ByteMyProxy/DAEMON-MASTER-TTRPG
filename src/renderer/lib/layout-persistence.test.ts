@@ -64,10 +64,11 @@ describe('validateBounds', () => {
     expect(result.width).toBe(320)
   })
 
-  it('clamps width to vw maximum', async () => {
+  it('clamps width to canvas width maximum (vw - DOCK_WIDTH)', async () => {
     const { validateBounds } = await getUtils()
     const result = validateBounds({ componentKey: 'chat', x: 80, y: 80, width: 9999, height: 700, minimized: false, maximized: false, snappedTo: null })
-    expect(result.width).toBe(1280)
+    // vw=1280, DOCK_WIDTH=76 → canvasW = 1204
+    expect(result.width).toBe(1204)
   })
 
   it('clamps height to minHeight minimum', async () => {
