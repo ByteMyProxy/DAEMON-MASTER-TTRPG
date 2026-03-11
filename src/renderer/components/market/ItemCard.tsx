@@ -1,9 +1,10 @@
-import { ShoppingCart, Heart } from 'lucide-react';
+import { ShoppingCart, Heart, ExternalLink } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useCartStore } from '@/state/cartStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 
 interface ItemCardProps {
   itemKey: string;
@@ -16,6 +17,7 @@ interface ItemCardProps {
 
 export function ItemCard({ itemKey, name, cost, category, availability, characterId }: ItemCardProps) {
   const { wishlist, addToWishlist, removeFromWishlist } = useInventoryStore();
+  const openWindow = useWindowManagerStore((s) => s.openWindow)
 
   const wishlistEntry = wishlist.find((w) => w.item_key === itemKey);
   const isWishlisted = !!wishlistEntry;
@@ -65,6 +67,15 @@ export function ItemCard({ itemKey, name, cost, category, availability, characte
                 title="Add to cart"
               >
                 <ShoppingCart className="w-3 h-3" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => openWindow('sourcebookCatalog', { itemKey, itemName: name })}
+                className="h-6 w-6 p-0 text-text-muted hover:text-neon-cyan"
+                title="Open in window"
+              >
+                <ExternalLink className="w-3 h-3" />
               </Button>
             </div>
           </div>
