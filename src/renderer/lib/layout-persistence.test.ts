@@ -116,43 +116,48 @@ describe('loadLayout', () => {
 
   it('filters out entries with unknown componentKey', async () => {
     const { loadLayout } = await getUtils()
+    const id = '00000000-0000-0000-0000-000000000123'
     const data = [
       { componentKey: 'chat', x: 80, y: 80, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null },
       { componentKey: 'unknown-app', x: 80, y: 80, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null },
     ]
-    localStorage.setItem('dm-layout-campaign-123', JSON.stringify(data))
-    const result = loadLayout('campaign-123')
+    localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
+    const result = loadLayout(id)
     expect(result).toHaveLength(1)
     expect(result![0].componentKey).toBe('chat')
   })
 
   it('filters out entries with NaN numeric fields', async () => {
     const { loadLayout } = await getUtils()
+    const id = '00000000-0000-0000-0000-000000000123'
     const data = [{ componentKey: 'chat', x: 'foo', y: 80, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null }]
-    localStorage.setItem('dm-layout-campaign-123', JSON.stringify(data))
-    expect(loadLayout('campaign-123')).toBeNull()
+    localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
+    expect(loadLayout(id)).toBeNull()
   })
 
   it('filters out entries with missing boolean fields', async () => {
     const { loadLayout } = await getUtils()
+    const id = '00000000-0000-0000-0000-000000000123'
     const data = [{ componentKey: 'chat', x: 80, y: 80, width: 480, height: 700, snappedTo: null }]
-    localStorage.setItem('dm-layout-campaign-123', JSON.stringify(data))
-    expect(loadLayout('campaign-123')).toBeNull()
+    localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
+    expect(loadLayout(id)).toBeNull()
   })
 
   it('strips extra properties from valid entries', async () => {
     const { loadLayout } = await getUtils()
+    const id = '00000000-0000-0000-0000-000000000123'
     const data = [{ componentKey: 'chat', x: 80, y: 80, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null, __proto__: null, injected: 'evil' }]
-    localStorage.setItem('dm-layout-campaign-123', JSON.stringify(data))
-    const result = loadLayout('campaign-123')
+    localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
+    const result = loadLayout(id)
     expect(result![0]).not.toHaveProperty('injected')
   })
 
   it('returns valid entries correctly', async () => {
     const { loadLayout } = await getUtils()
+    const id = '00000000-0000-0000-0000-000000000123'
     const data = [{ componentKey: 'chat', x: 80, y: 80, width: 480, height: 700, minimized: true, maximized: false, snappedTo: 'left' }]
-    localStorage.setItem('dm-layout-campaign-123', JSON.stringify(data))
-    const result = loadLayout('campaign-123')
+    localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
+    const result = loadLayout(id)
     expect(result).toHaveLength(1)
     expect(result![0].minimized).toBe(true)
     expect(result![0].snappedTo).toBe('left')
@@ -162,9 +167,10 @@ describe('loadLayout', () => {
 describe('saveLayout', () => {
   it('writes serialized windows to localStorage', async () => {
     const { saveLayout, loadLayout } = await getUtils()
+    const id = '00000000-0000-0000-0000-0000000000ab'
     const windows = [{ componentKey: 'chat', x: 100, y: 200, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null as null }]
-    saveLayout('campaign-abc', windows)
-    const result = loadLayout('campaign-abc')
+    saveLayout(id, windows)
+    const result = loadLayout(id)
     expect(result).toHaveLength(1)
     expect(result![0].x).toBe(100)
   })
