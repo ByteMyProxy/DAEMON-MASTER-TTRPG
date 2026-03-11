@@ -49,8 +49,10 @@ const validateExtractionMetadata = ajv.compile({
     fashion:   EXTRACTION_CATEGORY_SCHEMA,
     programs:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
     vehicles:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
-    extracted_at:         { type: 'string' },
-    expected_categories:  { type: 'array', items: { type: 'string' } },
+    extracted_at:            { type: 'string' },
+    expected_categories:     { type: 'array', items: { type: 'string' } },
+    normalization_version:   { type: 'number' },
+    normalization_warnings:  { type: 'array' },
   },
   required: ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'extracted_at'],
   additionalProperties: false,

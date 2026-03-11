@@ -1,0 +1,73 @@
+# docker-compose.worktree.yml
+#
+# Use this file when running daemon-master from a git worktree.
+# Shares ChromaDB, Ollama, and Docling from the primary stack's internal network
+# instead of spinning up new instances (avoids re-downloading PyTorch, model weights, etc.)
+#
+# Prerequisites:
+#   - Primary stack must be running: docker compose up -d (from main working tree)
+#   - Set PORT in .env to a free host port (e.g. PORT=3002)
+#   - Set COMPOSE_PROJECT_NAME in .env (e.g. COMPOSE_PROJECT_NAME=dm-issue-95)
+#
+# Usage:
+#   cp .env.example .env          # edit PORT and COMPOSE_PROJECT_NAME
+#   npm run build
+#   docker compose -f docker-compose.worktree.yml up -d --build
+#
+# Teardown:
+#   docker compose -f docker-compose.worktree.yml down
+
+services:
+  daemon-master:
+    build: .
+    ports:
+      - "127.0.0.1:${PORT:-3002}:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - CHROMADB_URL=http://chromadb:8000
+      - CHROMADB_TOKEN=${CHROMADB_TOKEN}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}  # Set by worktree-create.sh to match PORT
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - CLAUDE_API_KEY=${CLAUDE_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
+      - OLLAMA_PULL_TIMEOUT_MS=${OLLAMA_PULL_TIMEOUT_MS:-900000}
+      - OLLAMA_EMBED_TIMEOUT_MS=${OLLAMA_EMBED_TIMEOUT_MS:-120000}
+      - UV_CACHE_DIR=/app/.uv-cache
+      - ADMIN_TOKEN=${ADMIN_TOKEN}
+      - PDF_CONVERTER=docling-http
+      - DOCLING_URL=http://docling:5001
+    volumes:
+      - data:/app/data
+      - pdfs:/app/pdfs
+      - uv-cache:/app/.uv-cache
+      - claude-config:/home/appuser/.claude
+      - type: tmpfs
+        target: /app/temp-uploads
+        tmpfs:
+          size: 268435456  # 256M
+          mode: 0777
+    networks:
+      - primary_internal  # Join primary stack's network for chromadb/ollama/docling access
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+
+networks:
+  primary_internal:
+    external: true
+    name: daemon-master_internal  # Primary stack creates this; name = <project>_<network>
+
+volumes:
+  data:        # Worktree-local SQLite — isolated from primary (prefixed by COMPOSE_PROJECT_NAME)
+  pdfs:        # Worktree-local PDF uploads
+  uv-cache:    # Worktree-local uv cache
+  claude-config:  # Worktree-local Claude CLI OAuth session; run `claude login` once after first start
