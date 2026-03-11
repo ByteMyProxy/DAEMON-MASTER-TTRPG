@@ -13,6 +13,9 @@ import { SourcebookCatalogPage } from '@/pages/SourcebookCatalogPage'
 import { MissionsPage } from '@/pages/MissionsPage'
 import { WorldPage } from '@/pages/WorldPage'
 import { ReputationPage } from '@/pages/ReputationPage'
+import { CreateCampaignWindow } from '@/components/dashboard/CreateCampaignWindow'
+import { AssignCharacterWindow } from '@/components/character/AssignCharacterWindow'
+import { AdjustEBWindow } from '@/components/market/AdjustEBWindow'
 
 export type ComponentKey =
   | 'chat'
@@ -28,6 +31,9 @@ export type ComponentKey =
   | 'missions'
   | 'world'
   | 'reputation'
+  | 'createCampaign'
+  | 'assignCharacter'
+  | 'adjustEB'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -159,6 +165,30 @@ export function registerComponents() {
       minHeight: 300,
       allowedProps: [],
     },
+    createCampaign: {
+      title: 'New Campaign',
+      defaultWidth: 480,
+      defaultHeight: 480,
+      minWidth: 380,
+      minHeight: 380,
+      allowedProps: [],
+    },
+    assignCharacter: {
+      title: 'Assign Character',
+      defaultWidth: 400,
+      defaultHeight: 360,
+      minWidth: 360,
+      minHeight: 320,
+      allowedProps: ['campaignId'],
+    },
+    adjustEB: {
+      title: 'Adjust Eurodollars',
+      defaultWidth: 400,
+      defaultHeight: 440,
+      minWidth: 360,
+      minHeight: 380,
+      allowedProps: ['characterId'],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -180,6 +210,9 @@ export function registerComponents() {
     missions: MissionsPage,
     world: WorldPage,
     reputation: ReputationPage,
+    createCampaign: CreateCampaignWindow,
+    assignCharacter: AssignCharacterWindow,
+    adjustEB: AdjustEBWindow,
   }
 
   for (const [key, component] of Object.entries(pages)) {

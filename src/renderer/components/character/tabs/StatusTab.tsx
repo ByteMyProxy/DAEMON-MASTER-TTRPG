@@ -1,9 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useInventoryStore } from '@/state/inventoryStore';
-import { AdjustEBDialog } from '@/components/market/AdjustEBDialog';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
 interface StatusTabProps {
@@ -13,7 +13,7 @@ interface StatusTabProps {
 
 export function StatusTab({ character, characterId }: StatusTabProps) {
   const { balance, refreshBalance } = useInventoryStore();
-  const [adjustOpen, setAdjustOpen] = useState(false);
+  const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
   const wounds = character.wounds;
   const conditions = character.conditions;
@@ -109,7 +109,7 @@ export function StatusTab({ character, characterId }: StatusTabProps) {
                     size="sm"
                     variant="ghost"
                     className="h-6 text-xs text-text-muted"
-                    onClick={() => setAdjustOpen(true)}
+                    onClick={() => openWindow('adjustEB', { characterId })}
                   >
                     Adjust
                   </Button>
@@ -136,9 +136,6 @@ export function StatusTab({ character, characterId }: StatusTabProps) {
         )}
       </div>
 
-      {characterId && (
-        <AdjustEBDialog characterId={characterId} open={adjustOpen} onOpenChange={setAdjustOpen} />
-      )}
     </div>
   );
 }

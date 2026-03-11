@@ -6,11 +6,10 @@ import { useCharacterStore } from '@/state/characterStore';
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
-import { CreateCampaignDialog } from '@/components/dashboard/CreateCampaignDialog';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { DeleteConfirmDialog } from '@/components/dashboard/DeleteConfirmDialog';
 import { CharacterEmptyState } from '@/components/character/CharacterEmptyState';
 import { CharacterSheet } from '@/components/character/CharacterSheet';
-import { AssignCharacterDialog } from '@/components/character/AssignCharacterDialog';
 import { DeleteCharacterDialog } from '@/components/character/DeleteCharacterDialog';
 import { UnassignCharacterDialog } from '@/components/character/UnassignCharacterDialog';
 import { Button } from '@/components/ui/button';
@@ -31,10 +30,8 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
 
   const [selectedCampaignId, setSelectedCampaignId] = useState<string | null>(null);
   const [selectedLibraryChar, setSelectedLibraryChar] = useState<LibraryCharacter | null>(null);
-  const [assignTargetId, setAssignTargetId] = useState<string | null>(null);
   const [campaignDeleteTarget, setCampaignDeleteTarget] = useState<CampaignMetadata | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [assignDialogOpen, setAssignDialogOpen] = useState(false);
+  const openWindow = useWindowManagerStore((s) => s.openWindow);
   const [exporting, setExporting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LibraryCharacter | null>(null);
   const [unassigning, setUnassigning] = useState(false);
@@ -138,7 +135,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
           <div className="flex gap-2">
             <Button
               variant="outline"
-              onClick={() => setCreateOpen(true)}
+              onClick={() => openWindow('createCampaign')}
               className="border-neon-cyan/50 text-neon-cyan hover:bg-neon-cyan/10"
             >
               <Plus className="w-4 h-4 mr-1" />
@@ -215,7 +212,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
                 onActivate={activateCampaign}
                 onDelete={(id) => { const t = campaigns.find(c => c.id === id); if (t) setCampaignDeleteTarget(t); }}
                 onViewCharacter={(id) => setSelectedCampaignId(id)}
-                onAssign={(id) => { setAssignTargetId(id); setAssignDialogOpen(true); }}
+                onAssign={(id) => openWindow('assignCharacter', { campaignId: id })}
               />
             ))}
           </div>
@@ -284,7 +281,6 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       )}
 
       {/* Dialogs */}
-      <CreateCampaignDialog open={createOpen} onOpenChange={setCreateOpen} />
       <DeleteConfirmDialog
         campaign={campaignDeleteTarget}
         open={!!campaignDeleteTarget}
@@ -297,13 +293,6 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
           }
         }}
       />
-      {assignTargetId && (
-        <AssignCharacterDialog
-          open={assignDialogOpen}
-          onOpenChange={setAssignDialogOpen}
-          campaignId={assignTargetId}
-        />
-      )}
       <DeleteCharacterDialog
         character={deleteTarget}
         open={!!deleteTarget}
