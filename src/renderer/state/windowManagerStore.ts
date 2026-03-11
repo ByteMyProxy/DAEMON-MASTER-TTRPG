@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { DOCK_WIDTH } from '../lib/layout-constants'
 
 export type SnapZone = 'left' | 'right' | null
 
@@ -226,7 +227,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
                 snappedTo: null,
                 x: 0,
                 y: 0,
-                width: window.innerWidth,
+                width: window.innerWidth - DOCK_WIDTH,
                 height: window.innerHeight - 40, // 40px for TopBar
                 restoreState: { x: w.x, y: w.y, width: w.width, height: w.height },
               }
@@ -237,7 +238,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   },
 
   snapWindow(id, zone) {
-    const vw = window.innerWidth
+    const vw = window.innerWidth - DOCK_WIDTH // canvas width (excludes dock)
     const vh = window.innerHeight - 40 // 40px for TopBar
     const half = Math.floor(vw / 2)
 

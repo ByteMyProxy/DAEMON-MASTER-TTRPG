@@ -1,5 +1,6 @@
 import type { PersistedWindow } from '../state/windowManagerStore'
 import { COMPONENT_DEFAULTS } from '../state/windowManagerStore'
+import { DOCK_WIDTH } from './layout-constants'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const LAYOUT_KEY = (campaignId: string) => `dm-layout-${campaignId}`
@@ -78,16 +79,16 @@ export function loadLayout(campaignId: string): PersistedWindow[] | null {
 }
 
 export function validateBounds(pw: PersistedWindow): PersistedWindow {
-  const vw = window.innerWidth
+  const canvasW = window.innerWidth - DOCK_WIDTH // canvas width (excludes dock)
   const vh = window.innerHeight - 40 // 40px TopBar
   const defaults = COMPONENT_DEFAULTS[pw.componentKey]
   const minW = defaults?.minWidth ?? 400
   const minH = defaults?.minHeight ?? 300
   return {
     ...pw,
-    width: Math.min(Math.max(pw.width, minW), vw),
+    width: Math.min(Math.max(pw.width, minW), canvasW),
     height: Math.min(Math.max(pw.height, minH), vh),
-    x: Math.min(Math.max(pw.x, 0), vw - minW),
+    x: Math.min(Math.max(pw.x, 0), canvasW - minW),
     y: Math.min(Math.max(pw.y, 0), vh - minH),
   }
 }
