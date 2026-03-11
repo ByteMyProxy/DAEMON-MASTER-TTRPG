@@ -1667,3 +1667,255 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
     expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
   });
 });
+
+// ── Two-pass extraction ───────────────────────────────────────────────────────
+
+describe('two-pass extraction', () => {
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('cyberware table-only item (LLM returns []) appears in output with description=""', async () => {
+    const markdown = `
+## Page 1
+| Name | Type | Cost | Install | Humanity Loss |
+|---|---|---|---|---|
+| Appetite Controller | Internal Body Cyberware | 500eb (Expensive) | Hospital | 7 (2d6) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.cyberware).toHaveLength(1);
+    expect(written.cyberware[0].name).toBe('Appetite Controller');
+    expect(written.cyberware[0].description).toBe('');
+    expect(written.extraction_metadata.cyberware.table_only_count).toBe(1);
+  });
+
+  it('item found by both passes: LLM description wins over empty table description', async () => {
+    const markdown = `
+## Page 1
+| Name | Type | Cost | Install | Humanity Loss |
+|---|---|---|---|---|
+| Neural Link | Internal Neuralware | 100eb (Premium) | Mall | 3 (1d6) |
+
+Cost: 100eb
+`;
+    const db = createMockDb();
+    const llm = createMockLlm(JSON.stringify([{
+      name: 'Neural Link', type: 'neuralware', humanity_loss: '3 (1d6)',
+      cost: 100, description: 'Basic neural interface.', install: 'mall',
+    }]));
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.cyberware[0].description).toBe('Basic neural interface.');
+    expect(written.extraction_metadata.cyberware.table_only_count).toBeUndefined();
+  });
+
+  it('case-insensitive merge: "heavy smg" (table) + "Heavy SMG" (LLM) -> single merged item', async () => {
+    // Merge is case-insensitive via toLowerCase(). Both names lower to "heavy smg" — they merge.
+    const markdown = `
+## Page 1
+| Weapon Type | Weapon Skill | Single Shot Damage | Standard Magazine | Rate of Fire (ROF) | Hands Required | Can be Concealed? | Cost |
+|---|---|---|---|---|---|---|---|
+| heavy smg | Autofire | 3d6 | 40 | 1 | 2 | NO | 100eb (Premium) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm(JSON.stringify([{
+      name: 'Heavy SMG', type: 'ranged', damage: '3d6', rof: 1,
+      cost: 100, availability: 'premium', description: 'A heavy SMG.',
+    }]));
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.weapons).toHaveLength(1);
+    expect(written.weapons[0].description).toBe('A heavy SMG.'); // LLM wins on rich field
+  });
+
+  it('programs table: ATK/DEF/REZ discriminator parsed correctly', async () => {
+    const markdown = `
+## Page 1
+| Name | Class | ATK | DEF | REZ | Effect | Cost |
+|---|---|---|---|---|---|---|
+| Kraken | Black Ice | 4 | 2 | 15 | Damages Netrunner | 1000eb (Very Expensive) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.programs).toHaveLength(1);
+    expect(written.programs[0].name).toBe('Kraken');
+    expect(written.programs[0].cost).toBe(1000);
+    expect(written.programs[0].availability).toBe('very_expensive');
+    expect(written.extraction_metadata.programs?.table_only_count).toBe(1);
+  });
+
+  it('vehicles table: SDP/Seats discriminator parsed correctly', async () => {
+    const markdown = `
+## Page 1
+| Vehicle | Description | SDP | Seats | Speed (Combat) | Speed (Narrative) | Cost |
+|---|---|---|---|---|---|---|
+| Aerondight | Luxury flying car | 45 | 4 | 50 | 250mph | 100000eb |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.vehicles).toHaveLength(1);
+    expect(written.vehicles[0].name).toBe('Aerondight');
+    expect(written.vehicles[0].seats).toBe(4);
+    expect(written.vehicles[0].availability).toBe('super_luxury');
+    expect(written.extraction_metadata.vehicles?.table_only_count).toBe(1);
+  });
+
+  it('armor table: Armor Penalty discriminator parsed with covers:["body"] default', async () => {
+    const markdown = `
+## Page 1
+| Armor Type | Armor Description | Damage Stopping Power (SP) | Armor Penalty (Minimum 0) | Cost |
+|---|---|---|---|---|
+| Light Armorjack | Standard body armor | 11 | 0 | 100eb (Premium) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].name).toBe('Light Armorjack');
+    expect(written.armor[0].covers).toEqual(['body']);
+    expect(written.armor[0].sp).toBe(11);
+    expect(written.armor[0].penalty).toBe(0);
+    expect(written.extraction_metadata.armor.table_only_count).toBe(1);
+  });
+
+  it('armor penalty forced non-positive: raw "2" becomes -2', async () => {
+    const markdown = `
+## Page 1
+| Armor Type | Armor Description | Damage Stopping Power (SP) | Armor Penalty (Minimum 0) | Cost |
+|---|---|---|---|---|
+| Heavy Armorjack | Heavy body armor | 13 | 2 | 500eb (Expensive) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].penalty).toBe(-2);
+  });
+
+  it('gear table: Description&Data without Install -> parsed as Gear category', async () => {
+    const markdown = `
+## Page 1
+| Name | Description &Data | Cost |
+|---|---|---|
+| Agent | Personal AI assistant | 100eb (Premium) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('Agent');
+    expect(written.gear[0].category).toBe('Gear');
+    expect(written.extraction_metadata.gear.table_only_count).toBe(1);
+  });
+
+  it('gear discriminator rejects vehicle table that also has a description column', async () => {
+    // Vehicle table header has "Description" AND "SDP"/"Seats" — negative guard must exclude it from gear.
+    const markdown = `
+## Page 1
+| Vehicle | Description | SDP | Seats | Speed (Combat) | Speed (Narrative) | Cost |
+|---|---|---|---|---|---|---|
+| Aerondight | Luxury flying car | 45 | 4 | 50 | 250mph | 100000eb |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear).toHaveLength(0); // vehicle table must NOT be parsed as gear
+  });
+
+  it('fashion category -> table parse skipped, no table_only_count', async () => {
+    const markdown = `
+## Page 1
+| Name | Style | Slot | Cost |
+|---|---|---|---|
+| Asia Pop Jacket | Asia Pop | Jacket | 100eb (Premium) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.extraction_metadata.fashion.table_only_count).toBeUndefined();
+  });
+
+  it('no regression: prose-only markdown produces same item count as single-pass', async () => {
+    const markdown = `
+## Page 1
+Heavy SMG costs 100eb. Rate of Fire: 1. Damage: 3d6. Type: Ranged.
+`;
+    const db = createMockDb();
+    const llm = createMockLlm(JSON.stringify([{
+      name: 'Heavy SMG', type: 'ranged', damage: '3d6', rof: 1,
+      cost: 100, availability: 'premium',
+    }]));
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.weapons).toHaveLength(1);
+    expect(written.extraction_metadata.weapons.table_only_count).toBeUndefined();
+  });
+
+  it('MAX_ITEMS_PER_CATEGORY cap: 600 table rows -> merged output capped at 500', async () => {
+    // Generate 600 unique gear rows; table parser returns all 600, merge caps at 500.
+    const rows = Array.from({ length: 600 }, (_, i) =>
+      `| Item${i} | Useful item ${i} | 100eb (Premium) |`,
+    ).join('\n');
+    const markdown = `
+## Page 1
+| Name | Description &Data | Cost |
+|---|---|---|
+${rows}
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    expect(written.gear.length).toBeLessThanOrEqual(500);
+  });
+});
