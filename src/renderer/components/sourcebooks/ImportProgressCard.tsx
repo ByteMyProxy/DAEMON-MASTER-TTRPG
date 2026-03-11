@@ -1,4 +1,4 @@
-import { CheckCircle, XCircle, Loader2 } from 'lucide-react';
+import { CheckCircle, XCircle, Loader2, Circle } from 'lucide-react';
 import type { UploadedSourcebook } from '@/state/sourcebookStore';
 
 interface ImportProgressCardProps {
@@ -56,19 +56,47 @@ function StageIcon({ state }: { state: StageState }) {
   }
 }
 
-function CategoryProgressBar({ done, total }: { done: number; total: number }) {
-  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+const ORDERED_CATEGORIES = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'] as const;
+const CATEGORY_LABELS: Record<string, string> = {
+  weapons: 'Weapons', cyberware: 'Cyberware', gear: 'Gear', armor: 'Armor',
+  fashion: 'Fashion', programs: 'Programs', vehicles: 'Vehicles',
+};
+// Mirror server-side sliding window concurrency so in-progress indicators are accurate.
+const CATEGORY_CONCURRENCY = 2;
+
+function CategoryExtractionTable({ done, total }: { done: number; total: number }) {
+  const visibleCats = ORDERED_CATEGORIES.slice(0, Math.max(total, ORDERED_CATEGORIES.length));
   return (
-    <div className="mt-1 ml-6 space-y-0.5">
-      <div className="flex items-center gap-2">
-        <div className="flex-1 h-1.5 bg-border rounded-full overflow-hidden">
-          <div
-            className="h-full bg-neon-cyan rounded-full transition-all duration-500"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-        <span className="text-xs text-text-muted tabular-nums shrink-0">{done}/{total}</span>
-      </div>
+    <div className="mt-1.5 ml-6">
+      <table className="w-full text-xs border-collapse">
+        <tbody>
+          {visibleCats.map((cat, i) => {
+            const isDone = i < done;
+            const isActive = !isDone && i < done + CATEGORY_CONCURRENCY;
+            return (
+              <tr key={cat} className="border-b border-border/30 last:border-0">
+                <td className="py-0.5 pr-2 w-4 align-middle">
+                  {isDone
+                    ? <CheckCircle className="w-3 h-3 text-neon-green" />
+                    : isActive
+                      ? <Loader2 className="w-3 h-3 text-neon-cyan animate-spin" />
+                      : <Circle className="w-3 h-3 text-border" />}
+                </td>
+                <td className={`py-0.5 pr-3 whitespace-nowrap align-middle ${isDone ? 'text-text-muted' : isActive ? 'text-text' : 'text-text-muted/40'}`}>
+                  {CATEGORY_LABELS[cat]}
+                </td>
+                <td className="py-0.5 w-full align-middle">
+                  {isActive && (
+                    <div className="h-1 bg-border rounded-full overflow-hidden">
+                      <div className="h-full w-1/2 bg-neon-cyan rounded-full animate-pulse" />
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -97,7 +125,7 @@ export function ImportProgressCard({ sourcebook }: ImportProgressCardProps) {
             )}
           </div>
           {stage.label === 'Catalog Extraction' && showCategoryProgress && (
-            <CategoryProgressBar
+            <CategoryExtractionTable
               done={extraction_categories_done ?? 0}
               total={extraction_categories_total}
             />
