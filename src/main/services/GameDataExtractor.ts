@@ -114,6 +114,100 @@ function stripLabelPrefix(value: string): string {
   return value;
 }
 
+/** Parse "500eb (Expensive)" -> 500. Returns null if no numeric cost found. */
+function parseCostEb(raw: string): number | null {
+  const m = raw.slice(0, 50).replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*eb/i);
+  return m ? parseFloat(m[1]) : null;
+}
+
+/** Infer availability tier from numeric cost. Mirrors CPR pricing tiers. */
+function costToAvailability(cost: number): string {
+  if (cost <= 10)    return 'cheap';
+  if (cost <= 20)    return 'everyday';
+  if (cost <= 50)    return 'costly';
+  if (cost <= 100)   return 'premium';
+  if (cost <= 500)   return 'expensive';
+  if (cost <= 1000)  return 'very_expensive';
+  if (cost <= 5000)  return 'luxury';
+  return 'super_luxury';
+}
+
+/** Build a category-typed item from parsed table row cells. Returns null if required fields missing. */
+function buildTableItem(
+  category: ValidCategory,
+  name: string,
+  cost: number,
+  get: (keyword: string) => string,
+  cols: string[],
+  _cells: string[],
+): unknown | null {
+  switch (category) {
+    case 'cyberware': {
+      const rawInstall = get('install').toLowerCase();
+      const install = rawInstall.includes('hospital') ? 'hospital'
+        : rawInstall.includes('clinic') ? 'clinic'
+        : rawInstall.includes('mall') ? 'mall'
+        : null;
+      if (!install) return null;
+      const rawType = get('type').toLowerCase();
+      const type = rawType.includes('neural') ? 'neuralware'
+        : rawType.includes('optic') ? 'cyberoptics'
+        : rawType.includes('audio') ? 'cyberaudio'
+        : rawType.includes('fashion') ? 'fashionware'
+        : rawType.includes('borg') ? 'borgware'
+        : rawType.includes('limb') || rawType.includes('arm') || rawType.includes('leg') ? 'cyberlimbs'
+        : rawType.includes('external') ? 'external'
+        : 'internal';
+      const hlRaw = get('humanity loss') || get('hl');
+      return { name, type, cost, install, humanity_loss: hlRaw || '0', description: '' };
+    }
+    case 'armor': {
+      const spRaw = get('sp') || get('stopping power') || get('damage stopping');
+      const sp = parseFloat(spRaw);
+      if (isNaN(sp)) return null;
+      const penRaw = get('penalty');
+      const penParsed = parseFloat(penRaw.replace(/[^0-9.-]/g, '')) || 0;
+      const penalty = penRaw.toLowerCase().includes('none') || penRaw === '0' ? 0
+        : -Math.abs(penParsed);
+      return { name, sp, penalty, covers: ['body'], cost, availability: costToAvailability(cost) };
+    }
+    case 'weapons': {
+      const headerStr = cols.join(' ');
+      const isMelee = headerStr.includes('melee');
+      const dmg = get('damage') || get('single shot');
+      const rofRaw = parseFloat(get('rof') || get('rate of fire') || '1');
+      if (!dmg) return null;
+      return {
+        name,
+        type: isMelee ? 'melee' : 'ranged',
+        damage: dmg,
+        rof: isNaN(rofRaw) ? 1 : rofRaw,
+        cost,
+        availability: costToAvailability(cost),
+      };
+    }
+    case 'gear': {
+      const desc = get('description');
+      return { name, category: 'Gear', cost, availability: costToAvailability(cost), ...(desc ? { description: desc } : {}) };
+    }
+    case 'programs': {
+      const classRaw = get('class').toLowerCase();
+      const type = classRaw.includes('black ice') || classRaw.includes('black_ice') ? 'black_ice'
+        : classRaw.includes('attacker') ? 'attacker'
+        : classRaw.includes('defender') ? 'defender'
+        : classRaw.includes('booster') ? 'booster'
+        : 'utility';
+      const effect = get('effect');
+      return { name, type, cost, availability: costToAvailability(cost), ...(effect ? { effect } : {}) };
+    }
+    case 'vehicles': {
+      const seatsRaw = parseFloat(get('seats'));
+      return { name, cost, availability: costToAvailability(cost), ...(isNaN(seatsRaw) ? {} : { seats: seatsRaw }) };
+    }
+    default: return null;
+  }
+}
+
 function isRepeatedCellRow(line: string): { repeated: boolean; value: string } {
   if (!line.startsWith('|') || !line.endsWith('|')) return { repeated: false, value: '' };
   const cells = line.slice(1, -1).split('|').map((c) => c.trim());
@@ -516,6 +610,15 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
 
     // AnGeD rows: drop entirely (T1.2 — OCR page header artifact)
     if (ANGD_RE.test(line)) continue;
+
+    // Table separator rows (|---|---|) are structural markers — preserve them unchanged.
+    // Without this guard, isRepeatedCellRow incorrectly treats |---|---|...| as a
+    // meaningful repeated-cell row (all cells equal '---') and merges it into the
+    // previous header row, destroying the table structure that parseTableItems relies on.
+    if (SEPARATOR_RE.test(line.trim())) {
+      result.push(line);
+      continue;
+    }
 
     const { repeated, value } = isRepeatedCellRow(line);
     if (repeated) {
@@ -1374,6 +1477,155 @@ export class GameDataExtractor {
   }
 
   /**
+   * Pass 1: Deterministic price table parser.
+   *
+   * Scans normalized markdown for known table header signatures per category,
+   * parses each data row into the minimal field set required by the category
+   * schema, and fills un-parseable required fields with safe defaults.
+   *
+   * Returns unknown[] using the same item shape as the LLM pass, ready for
+   * merge via mergeTableAndLlmItems().
+   *
+   * Fashion is excluded: its style x slot matrix structure is handled by the
+   * existing LLM matrix pass.
+   */
+  private parseTableItems(markdown: string, category: ValidCategory): unknown[] {
+    if (category === 'fashion') return [];
+
+    const lines = markdown.split('\n');
+    const results: unknown[] = [];
+
+    // Header discriminators per category. A header line must contain ALL strings
+    // in the discriminator set (case-insensitive) to be recognized as this category's table.
+    const DISCRIMINATORS: Partial<Record<ValidCategory, string[]>> = {
+      cyberware: ['install'],                      // HL | Humanity Loss also present
+      armor:     ['armor', 'penalty'],             // "Armor Type"/"Armor Penalty" or "SP"+"Armor Penalty"
+      weapons:   ['damage', 'rof'],                // ranged: "Single Shot Damage"+"Rate of Fire"; melee: "Damage"+"ROF"
+      gear:      ['description'],                  // "Description &Data" -- guarded by negative checks below
+      programs:  ['atk', 'def', 'rez'],
+      vehicles:  ['sdp', 'seats'],
+    };
+
+    const discriminators = DISCRIMINATORS[category];
+    if (!discriminators) return [];
+
+    for (let i = 0; i < lines.length; i++) {
+      const headerLine = lines[i];
+      if (!headerLine.startsWith('|')) continue;
+      const headerLower = headerLine.toLowerCase();
+
+      // Negative guards for gear: exclude tables that contain 'description' but
+      // belong to other categories (cyberware, vehicles, programs, weapons, armor).
+      if (category === 'gear' && (
+        headerLower.includes('install') || headerLower.includes('hl') || headerLower.includes('humanity') ||
+        headerLower.includes('sdp') || headerLower.includes('seats') ||
+        headerLower.includes('atk') || headerLower.includes('def') || headerLower.includes('rez') ||
+        headerLower.includes('damage') || headerLower.includes('rof') ||
+        headerLower.includes('stopping power') || headerLower.includes('armor penalty')
+      )) continue;
+
+      // Check all discriminators are present in this header.
+      if (!discriminators.every(d => headerLower.includes(d))) continue;
+
+      // Found a matching header. Skip the separator row (|---|...).
+      const sepIndex = i + 1;
+      if (sepIndex >= lines.length || !SEPARATOR_RE.test(lines[sepIndex].trim())) continue;
+
+      // Parse column indices from header.
+      const cols = headerLine.split('|').map(c => c.trim().toLowerCase());
+
+      // Parse data rows until blank line or non-table line.
+      for (let j = sepIndex + 1; j < lines.length; j++) {
+        const row = lines[j];
+        if (!row.startsWith('|')) break;
+        if (SEPARATOR_RE.test(row.trim())) continue;
+
+        const cells = row.split('|').map(c => c.trim());
+        const get = (keyword: string): string => {
+          const idx = cols.findIndex(c => c.includes(keyword));
+          return idx >= 0 && idx < cells.length ? cells[idx] : '';
+        };
+
+        const rawName = get('name') || get('vehicle') || get('weapon type') || get('melee weapon type') || get('armor type');
+        if (!rawName) continue;
+
+        const parsedCost = parseCostEb(get('cost'));
+        if (parsedCost === null) continue; // no cost = not a priced item row
+
+        const item = buildTableItem(category, rawName, parsedCost, get, cols, cells);
+        if (item) results.push(item);
+      }
+    }
+
+    return results;
+  }
+
+  /**
+   * Merges table-parsed items (Pass 1) with LLM-extracted items (Pass 2).
+   *
+   * - Match by name, case-insensitive.
+   * - LLM item wins on all fields when both passes found the item:
+   *     { ...tableItem, ...llmItem } -- table fills required fields the LLM might omit.
+   * - Table-only items (no LLM match) enter the pipeline as-is.
+   * - Merged output is capped at MAX_ITEMS_PER_CATEGORY to prevent memory exhaustion.
+   * - Returns merged array and the count of table-only items for metadata.
+   */
+  private mergeTableAndLlmItems(
+    tableItems: unknown[],
+    llmItems: unknown[],
+  ): { merged: unknown[]; tableOnlyCount: number } {
+    if (tableItems.length === 0) return { merged: llmItems, tableOnlyCount: 0 };
+
+    // Build case-insensitive index over LLM items.
+    const llmByName = new Map<string, unknown>();
+    for (const item of llmItems) {
+      const name = (item as { name?: string }).name;
+      if (name) llmByName.set(name.toLowerCase(), item);
+    }
+
+    const merged: unknown[] = [];
+    let tableOnlyCount = 0;
+
+    for (const tableItem of tableItems) {
+      const name = (tableItem as { name?: string }).name;
+      if (!name) continue;
+      const llmMatch = llmByName.get(name.toLowerCase());
+      if (llmMatch) {
+        // Both passes found it: LLM wins on rich fields, table fills required gaps.
+        // SEC: Use Object.entries-based merge to avoid prototype pollution risk from
+        // JSON.parse'd LLM output that could contain a '__proto__' key (A03).
+        const safeItem: Record<string, unknown> = {};
+        const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+        for (const [k, v] of Object.entries(tableItem as object)) {
+          if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
+        }
+        for (const [k, v] of Object.entries(llmMatch as object)) {
+          if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
+        }
+        merged.push(safeItem);
+        llmByName.delete(name.toLowerCase()); // prevent duplicate from llmItems sweep below
+      } else {
+        // Table-only: LLM missed this item.
+        merged.push(tableItem);
+        tableOnlyCount++;
+      }
+    }
+
+    // Add remaining LLM items not matched by any table item.
+    for (const item of llmByName.values()) {
+      merged.push(item);
+    }
+
+    // SEC: Cap merged output at MAX_ITEMS_PER_CATEGORY (A08 mitigation).
+    // The LLM loop already caps allRaw, but table items could push total over the limit.
+    if (merged.length > MAX_ITEMS_PER_CATEGORY) {
+      merged.length = MAX_ITEMS_PER_CATEGORY;
+    }
+
+    return { merged, tableOnlyCount };
+  }
+
+  /**
    * Augments the narrowed retry context with relevant RAG chunks from ChromaDB.
    *
    * Prepends up to RAG_RETRY_MAX_CHUNKS additional sourcebook excerpts, deduplicating
@@ -1515,10 +1767,13 @@ export class GameDataExtractor {
     markdown: string,  // pre-normalized by caller (extract() hoists normalizeDoclingMarkdown)
     sourceName: string,
   ): Promise<CategoryResult> {
+    // Pass 1: deterministic table parse (synchronous, no LLM).
+    const tableItems = this.parseTableItems(markdown, category);
+
     const systemPrompt = this.buildSystemPrompt(category);
     const chunks = this.chunkDocument(markdown, MAX_CHUNK_BYTES);
 
-    // Collect raw items from all chunks.
+    // Pass 2: LLM extraction (unchanged).
     const allRaw: unknown[] = [];
     for (const chunk of chunks) {
       try {
@@ -1540,16 +1795,19 @@ export class GameDataExtractor {
       }
     }
 
-    // Deduplicate by name, keeping first occurrence (handles chunked multi-page results).
+    // Deduplicate LLM results by name (unchanged logic).
     const seen = new Set<string>();
-    const deduplicated: unknown[] = [];
+    const llmDeduplicated: unknown[] = [];
     for (const item of allRaw) {
       const name = (item as { name?: string }).name;
       if (name && !seen.has(name)) {
         seen.add(name);
-        deduplicated.push(item);
+        llmDeduplicated.push(item);
       }
     }
+
+    // Merge Pass 1 + Pass 2: case-insensitive name join, LLM wins on rich fields.
+    const { merged: deduplicated, tableOnlyCount } = this.mergeTableAndLlmItems(tableItems, llmDeduplicated);
 
     // Count items the LLM flagged as low-confidence before stripping the field.
     const lowConfidenceCount = deduplicated.filter(
@@ -1581,6 +1839,7 @@ export class GameDataExtractor {
       count: valid.length,
       ...(dropped > 0 ? { dropped_count: dropped } : {}),
       ...(lowConfidenceCount > 0 ? { low_confidence_count: lowConfidenceCount } : {}),
+      ...(tableOnlyCount > 0 ? { table_only_count: tableOnlyCount } : {}),
       ...(suspicious_reason ? { suspicious_reason } : {}),
     };
 
