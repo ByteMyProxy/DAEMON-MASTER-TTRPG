@@ -5,7 +5,8 @@
   /* Cyberpunk color palette */
   --color-void: #0a0a0f;
   --color-surface: #12121a;
-  --color-surface-bright: #1a1a2e;
+  --color-surface-raised: #1c1c2a;   /* title bars, panel headers */
+  --color-surface-bright: #1a1a2e;   /* kept for backward compat */
   --color-neon-cyan: #00f0ff;
   --color-neon-magenta: #ff2a6d;
   --color-neon-green: #39ff14;
