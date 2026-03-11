@@ -23,6 +23,7 @@ import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
+import type { ValidCategory } from './services/GameDataExtractor.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { runBootstrap } from './services/SourcebookBootstrap.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
@@ -241,6 +242,10 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 (async () => {
   try {
     const stagingDir = path.resolve('./data/expansions/staging');
+    const expansionDir = path.resolve('./data/expansions');
+
+    // ── Phase A: Stranded at 'staged' ────────────────────────────────────────
+    // These never started extraction — run all categories from scratch.
     const staged = db.getDatabase()
       .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='staged'")
       .all() as Array<{ id: string; source_name: string }>;
@@ -273,8 +278,76 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
         );
     }
 
-    // Phase 6: Auto-re-normalization — scan extraction_complete/failed sourcebooks whose
-    // expansion JSON has normalization_version < NORMALIZATION_VERSION and re-extract them.
+    // ── Phase B: Stranded at 'extracting' ────────────────────────────────────
+    // These were mid-extraction when the server was killed (container restart, rebuild, OOM).
+    // Read the expansion JSON to find which categories already completed in a prior run,
+    // then re-extract only the remaining ones. This preserves all completed category data.
+    const ALL_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'];
+    const strandedExtracting = db.getDatabase()
+      .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='extracting'")
+      .all() as Array<{ id: string; source_name: string }>;
+    for (const doc of strandedExtracting) {
+      const stagingFilePath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
+      if (!path.resolve(stagingFilePath).startsWith(path.resolve(stagingDir) + path.sep)) { continue; }
+      try {
+        await fs.readFile(stagingFilePath, { flag: 'r' });
+      } catch (existErr: unknown) {
+        const code = (existErr as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') {
+          console.warn(`[Server] Staging file missing for stranded-extracting book ${doc.source_name} — marking error`);
+          db.getDatabase()
+            .prepare("UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?")
+            .run('Staging file missing — please re-import.', doc.id);
+          continue;
+        }
+        throw existErr;
+      }
+
+      // Determine which categories completed in the last successful write of the expansion JSON.
+      // Categories with status:'success' are preserved; everything else is re-extracted.
+      let targetCategories: ValidCategory[] | undefined;
+      const jsonPath = path.join(expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
+      if (path.resolve(jsonPath).startsWith(expansionDir + path.sep)) {
+        try {
+          const raw = await fs.readFile(jsonPath, 'utf-8');
+          const meta = (JSON.parse(raw) as { extraction_metadata?: Record<string, { status?: string }> })
+            ?.extraction_metadata ?? {};
+          const doneCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status === 'success');
+          const pendingCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status !== 'success');
+          if (pendingCats.length === 0) {
+            // All categories already done — just fix the stuck status.
+            db.getDatabase()
+              .prepare("UPDATE documents SET game_data_status = 'extraction_complete' WHERE id = ?")
+              .run(doc.id);
+            console.log(`[Server] Stranded-extracting ${doc.source_name}: all categories already complete, status corrected`);
+            continue;
+          }
+          if (doneCats.length > 0) {
+            targetCategories = pendingCats;
+            console.log(`[Server] Resuming partial extraction for ${doc.source_name}: keeping [${doneCats.join(', ')}], re-extracting [${pendingCats.join(', ')}]`);
+          } else {
+            console.log(`[Server] Resuming full extraction for ${doc.source_name}: no prior completed categories`);
+          }
+        } catch {
+          console.log(`[Server] Resuming full extraction for ${doc.source_name}: no prior expansion data`);
+        }
+      }
+
+      gameDataExtractor.extract(doc.id, stagingFilePath, targetCategories)
+        .then(() => {
+          gameDataService.reloadGameData();
+          vectorService.syncGameData().catch(err =>
+            console.warn('[Server] Game data sync failed after resumed extraction (non-fatal):', err instanceof Error ? err.message : String(err))
+          );
+        })
+        .catch((err: unknown) =>
+          console.error(`[Server] Resumed extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- server-side startup log; doc.source_name is DB-internal
+        );
+    }
+
+    // ── Phase C: Auto-re-normalization ───────────────────────────────────────
+    // Scan extraction_complete/failed sourcebooks whose expansion JSON has
+    // normalization_version < NORMALIZATION_VERSION and re-extract them.
     //
     // TOCTOU fix (S1): atomic UPDATE first, THEN read JSON version. If version is already
     // current, reset status back to extraction_complete and skip. This eliminates the
@@ -282,7 +355,6 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
     //
     // Path confinement: same stagingDir + path.resolve + startsWith pattern as the
     // stranded-book loop above (see nosemgrep comments on lines 248-249).
-    const expansionDir = path.resolve('./data/expansions');
     const outdatedCandidates = db.getDatabase()
       .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
       .all() as Array<{ id: string; source_name: string }>;
