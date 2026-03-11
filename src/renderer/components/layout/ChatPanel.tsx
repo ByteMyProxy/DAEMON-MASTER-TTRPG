@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, useCallback, KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback, KeyboardEvent } from 'react';
+import { EntityLink } from '@/components/EntityLink';
+import { getEntityCandidates, tokenizeEntities } from '@/lib/entityTokenizer';
 import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
@@ -94,6 +96,17 @@ function MessageBubble({
   const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(displayed) : null;
   const displayText = mechanics ? mechanicsDispatcher.stripFence(displayed) : displayed;
 
+  // Tokenize entity names into clickable chips — only for finalized GM messages (not streaming)
+  const isStreamingMsg = isAnimating;
+  const candidates = useMemo(
+    () => (!isPlayer && !isStreamingMsg ? getEntityCandidates() : []),
+    [isPlayer, isStreamingMsg]
+  );
+  const tokens = useMemo(
+    () => (!isPlayer && !isStreamingMsg ? tokenizeEntities(displayText, candidates) : null),
+    [displayText, isPlayer, isStreamingMsg, candidates]
+  );
+
   // Extract RAG citations from metadata
   const citations = message.metadata?.retrieval?.chunks
     ?.filter((c) => c.score > 0.5)
@@ -109,7 +122,14 @@ function MessageBubble({
               : 'bg-void border border-border'
           }`}
         >
-          {displayText}
+          {tokens
+            ? tokens.map((t, i) =>
+                typeof t === 'string'
+                  ? <span key={i}>{t}</span>
+                  : <EntityLink key={i} candidate={t} text={t.matchedText} />
+              )
+            : displayText
+          }
         </div>
 
         {citations.length > 0 && (

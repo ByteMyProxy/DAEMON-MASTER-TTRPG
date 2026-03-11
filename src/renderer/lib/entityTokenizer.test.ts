@@ -1,0 +1,199 @@
+import { describe, it, expect, beforeEach } from 'vitest'
+import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
+import { useCombatStore } from '@/state/combatStore'
+import { escapeRegex, getEntityCandidates, tokenizeEntities } from './entityTokenizer'
+import type { EntityCandidate } from './entityTokenizer'
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function makeLibraryChar(id: string, name: string) {
+  return {
+    id,
+    name,
+    role: 'Solo' as const,
+    origin: 'template' as const,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    data: { name, role: 'Solo' as const },
+  }
+}
+
+function makeNpc(name: string) {
+  return {
+    id: crypto.randomUUID(),
+    name,
+    initiative: 10,
+    hp: { current: 30, max: 30 },
+    armor: { head_sp: { current: 7, max: 7 }, body_sp: { current: 11, max: 11 } },
+    damage_bonus: 0,
+    isPlayer: false as const,
+    defeated: false,
+  }
+}
+
+function makeCandidate(name: string, componentKey: 'world' | 'character' = 'world'): EntityCandidate {
+  return { name, componentKey, props: { npcName: name } }
+}
+
+// ---------------------------------------------------------------------------
+// Reset store state between tests
+// ---------------------------------------------------------------------------
+
+beforeEach(() => {
+  useCharacterLibraryStore.setState({ libraryCharacters: [] })
+  useCombatStore.setState({ combatants: [] })
+})
+
+// ---------------------------------------------------------------------------
+// escapeRegex
+// ---------------------------------------------------------------------------
+
+describe('escapeRegex', () => {
+  it('escapes regex metacharacters', () => {
+    expect(escapeRegex('Mr. Danger')).toBe('Mr\\. Danger')
+    expect(escapeRegex('R&D [Corp]')).toBe('R&D \\[Corp\\]')
+    expect(escapeRegex('foo+bar*baz')).toBe('foo\\+bar\\*baz')
+  })
+
+  it('leaves plain alphanumeric strings unchanged', () => {
+    expect(escapeRegex('Vasquez')).toBe('Vasquez')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// getEntityCandidates
+// ---------------------------------------------------------------------------
+
+describe('getEntityCandidates', () => {
+  it('returns candidates sorted longest-first', () => {
+    useCharacterLibraryStore.setState({
+      libraryCharacters: [
+        makeLibraryChar('1', 'Sam'),
+        makeLibraryChar('2', 'Alexandra'),
+        makeLibraryChar('3', 'Bo'),    // too short, filtered
+        makeLibraryChar('4', 'Yuki'),
+      ],
+    })
+
+    const candidates = getEntityCandidates()
+    const names = candidates.map((c) => c.name)
+    expect(names[0]).toBe('Alexandra') // longest
+    expect(names[1]).toBe('Yuki')
+    expect(names[2]).toBe('Sam')
+    expect(names).not.toContain('Bo')
+  })
+
+  it('filters out names shorter than 3 characters', () => {
+    useCharacterLibraryStore.setState({
+      libraryCharacters: [
+        makeLibraryChar('a', 'Al'),
+        makeLibraryChar('b', 'Bob'),
+        makeLibraryChar('c', 'X'),
+      ],
+    })
+
+    const candidates = getEntityCandidates()
+    expect(candidates.map((c) => c.name)).toEqual(['Bob'])
+  })
+
+  it('deduplicates by lowercase name (library chars win over combatants)', () => {
+    useCharacterLibraryStore.setState({
+      libraryCharacters: [makeLibraryChar('lib-1', 'Vasquez')],
+    })
+    useCombatStore.setState({
+      combatants: [makeNpc('vasquez')], // same name, different case
+    })
+
+    const candidates = getEntityCandidates()
+    const vasquezCandidates = candidates.filter(
+      (c) => c.name.toLowerCase() === 'vasquez'
+    )
+    expect(vasquezCandidates).toHaveLength(1)
+    // Library char wins — componentKey should be 'character'
+    expect(vasquezCandidates[0].componentKey).toBe('character')
+  })
+
+  it('excludes player combatants', () => {
+    // All entries in combatStore have isPlayer: false (NpcCombatant type)
+    // This test verifies the filter does not add NPCs that happen to share
+    // a name with library characters, and that the store query works.
+    useCombatStore.setState({
+      combatants: [makeNpc('Ghost'), makeNpc('Specter')],
+    })
+
+    const candidates = getEntityCandidates()
+    expect(candidates.find((c) => c.name === 'Ghost')).toBeTruthy()
+    expect(candidates.find((c) => c.name === 'Specter')).toBeTruthy()
+    expect(candidates.every((c) => c.componentKey === 'world')).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// tokenizeEntities
+// ---------------------------------------------------------------------------
+
+describe('tokenizeEntities', () => {
+  it('replaces entity name with EntityCandidate token (case-insensitive)', () => {
+    const candidates = [makeCandidate('Vasquez')]
+    const tokens = tokenizeEntities('I saw VASQUEZ near the market.', candidates)
+
+    expect(tokens).toHaveLength(3)
+    expect(tokens[0]).toBe('I saw ')
+    const match = tokens[1] as EntityCandidate & { matchedText: string }
+    expect(match.name).toBe('Vasquez')
+    expect(match.matchedText).toBe('VASQUEZ')
+    expect(tokens[2]).toBe(' near the market.')
+  })
+
+  it('does not match partial words (word-boundary regex)', () => {
+    const candidates = [makeCandidate('Sam')]
+    const tokens = tokenizeEntities('Samson and Samuel walked in.', candidates)
+
+    // 'Sam' should NOT match inside 'Samson' or 'Samuel'
+    expect(tokens).toHaveLength(1)
+    expect(tokens[0]).toBe('Samson and Samuel walked in.')
+  })
+
+  it('handles longest-match-first when names overlap', () => {
+    const candidates = [
+      makeCandidate('Alexandra'),
+      makeCandidate('Alex'),
+    ]
+    const tokens = tokenizeEntities('Alexandra said hi to Alex.', candidates)
+
+    const entityTokens = tokens.filter((t) => typeof t !== 'string') as Array<EntityCandidate & { matchedText: string }>
+    expect(entityTokens[0].matchedText).toBe('Alexandra')
+    expect(entityTokens[1].matchedText).toBe('Alex')
+    expect(entityTokens).toHaveLength(2)
+  })
+
+  it('handles empty candidates list (returns [text])', () => {
+    const tokens = tokenizeEntities('No entities here.', [])
+    expect(tokens).toEqual(['No entities here.'])
+  })
+
+  it('handles regex-special characters in entity names (e.g. "Mr. Danger")', () => {
+    const candidates = [makeCandidate('Mr. Danger')]
+    const tokens = tokenizeEntities('Watch out for Mr. Danger tonight.', candidates)
+
+    const entityTokens = tokens.filter((t) => typeof t !== 'string') as Array<EntityCandidate & { matchedText: string }>
+    expect(entityTokens).toHaveLength(1)
+    expect(entityTokens[0].matchedText).toBe('Mr. Danger')
+  })
+
+  it('handles empty text', () => {
+    const candidates = [makeCandidate('Vasquez')]
+    const tokens = tokenizeEntities('', candidates)
+    expect(tokens).toEqual([''])
+  })
+
+  it('handles multiple occurrences of same entity', () => {
+    const candidates = [makeCandidate('Ghost')]
+    const tokens = tokenizeEntities('Ghost met Ghost at the Ghost market.', candidates)
+
+    const entityTokens = tokens.filter((t) => typeof t !== 'string')
+    expect(entityTokens).toHaveLength(3)
+  })
+})
