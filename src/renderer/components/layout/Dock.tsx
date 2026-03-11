@@ -38,7 +38,7 @@ export function Dock() {
   }
 
   return (
-    <aside className="flex-none w-[76px] h-full flex flex-col bg-void/80 backdrop-blur-sm border-r border-border/40 z-40 overflow-hidden">
+    <aside className="flex-none w-24 h-full flex flex-col bg-void/80 backdrop-blur-sm border-r border-amber/20 z-40 overflow-hidden">
       {/* Pinned icons — drag to reorder */}
       <Reorder.Group
         as="div"
@@ -80,12 +80,12 @@ export function Dock() {
           <Popover.Root>
             <Popover.Trigger asChild>
               <button
-                className="w-full flex flex-col items-center justify-center py-1.5 gap-1 rounded-md hover:bg-border/40 transition-colors text-text-muted hover:text-text"
+                className="w-full flex flex-col items-center justify-center py-1.5 gap-1 rounded-none hover:bg-amber/5 transition-colors text-text-muted hover:text-text"
                 title="More apps"
               >
                 <MoreHorizontal className="w-5 h-5" />
                 {showLabels && (
-                  <span className="text-[9px] leading-tight">More</span>
+                  <span className="text-[11px] leading-tight">More</span>
                 )}
               </button>
             </Popover.Trigger>
@@ -93,9 +93,9 @@ export function Dock() {
               <Popover.Content
                 side="right"
                 sideOffset={8}
-                className="z-[9999] w-48 rounded-md border border-border bg-surface-raised p-2 shadow-xl"
+                className="z-[9999] w-48 rounded-none border border-border border-l-2 border-l-amber/50 bg-surface-raised p-2 shadow-xl"
               >
-                <p className="text-[9px] text-text-muted uppercase tracking-widest mb-2 px-1">
+                <p className="text-[11px] text-text-muted uppercase tracking-widest mb-2 px-1">
                   Unpinned
                 </p>
                 {unpinned.map((item) => {
@@ -104,7 +104,7 @@ export function Dock() {
                   return (
                     <div
                       key={item.id}
-                      className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-border/40 transition-colors group"
+                      className="flex items-center gap-2 px-2 py-1.5 hover:bg-amber/5 transition-colors group"
                     >
                       <button
                         className="flex items-center gap-2 flex-1 text-left min-w-0"

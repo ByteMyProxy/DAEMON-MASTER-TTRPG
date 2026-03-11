@@ -81,7 +81,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
     <div className="space-y-6">
       {/* Compliance Warnings */}
       {warnings.length > 0 && (
-        <div className="rounded-md border border-yellow-400/50 bg-yellow-400/5 p-3 space-y-1">
+        <div className="rounded-none border border-yellow-400/50 bg-yellow-400/5 p-3 space-y-1">
           <h3 className="text-sm font-semibold text-yellow-400 mb-2">
             <AlertTriangle className="w-4 h-4 inline mr-1" />
             {warnings.length} Compliance {warnings.length === 1 ? 'Warning' : 'Warnings'}
@@ -130,7 +130,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
             const base = stats[stat] ?? 2;
             const isEmpReduced = stat === 'EMP' && effectiveEmp < baseEmp;
             return (
-              <div key={stat} className="bg-surface rounded px-2 py-1 text-center">
+              <div key={stat} className="bg-surface rounded-none px-2 py-1 text-center">
                 <div className="text-xs text-text-muted">{stat}</div>
                 {isEmpReduced ? (
                   <>
@@ -145,21 +145,21 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
           })}
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
-          <div className="bg-surface rounded px-2 py-1.5">
+          <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">HP:</span>{' '}
             <span className="font-medium">{state.character.hp?.max ?? derived.hp}</span>
           </div>
-          <div className="bg-surface rounded px-2 py-1.5">
+          <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">Seriously Wounded:</span>{' '}
             <span className="font-medium">{derived.seriouslyWoundedThreshold}</span>
           </div>
-          <div className="bg-surface rounded px-2 py-1.5">
+          <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">Death Save:</span>{' '}
             <span className="font-medium">
               {state.character.death_save ?? derived.deathSave}
             </span>
           </div>
-          <div className="bg-surface rounded px-2 py-1.5">
+          <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">Humanity:</span>{' '}
             <span
               className={`font-medium ${
@@ -200,7 +200,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
             {weapons.map((w, i) => (
               <div
                 key={`w-${i}`}
-                className="flex items-center justify-between bg-surface rounded px-3 py-1 text-sm"
+                className="flex items-center justify-between bg-surface rounded-none px-3 py-1 text-sm"
               >
                 <span className="font-medium">{w.name}</span>
                 <span className="text-text-muted text-xs">
@@ -246,7 +246,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
         <SectionHeader title="Armor" onEdit={() => goToStep(4)} />
         {armorData ? (
           <div className="grid grid-cols-2 gap-2 text-sm">
-            <div className="bg-surface rounded px-3 py-1.5">
+            <div className="bg-surface rounded-none px-3 py-1.5">
               <span className="text-text-muted text-xs">Head SP:</span>{' '}
               <span className="font-medium">
                 {armorData.head_sp.max || '\u2014'}
@@ -257,7 +257,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
                 </span>
               )}
             </div>
-            <div className="bg-surface rounded px-3 py-1.5">
+            <div className="bg-surface rounded-none px-3 py-1.5">
               <span className="text-text-muted text-xs">Body SP:</span>{' '}
               <span className="font-medium">
                 {armorData.body_sp.max || '\u2014'}
@@ -285,7 +285,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
             {cyberware.map((c, i) => (
               <div
                 key={`c-${i}`}
-                className="flex items-center justify-between bg-surface rounded px-3 py-1 text-sm"
+                className="flex items-center justify-between bg-surface rounded-none px-3 py-1 text-sm"
               >
                 <div className="flex items-center gap-2">
                   <span className="font-medium">{c.name}</span>
@@ -311,7 +311,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
       {state.character.lifepath && (
         <div>
           <SectionHeader title="Lifepath" onEdit={() => goToStep(0)} />
-          <p className="text-sm text-text whitespace-pre-wrap bg-surface rounded p-3">
+          <p className="text-sm text-text whitespace-pre-wrap bg-surface rounded-none p-3">
             {state.character.lifepath}
           </p>
         </div>

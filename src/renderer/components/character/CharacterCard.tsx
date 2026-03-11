@@ -37,10 +37,10 @@ export function CharacterCard({ character, isActive, onActivate }: CharacterCard
         </Card>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className="z-[9999] min-w-[160px] rounded-md border border-border bg-surface-raised p-1 shadow-xl">
+        <ContextMenu.Content className="z-[9999] min-w-[160px] rounded-none border border-border border-l-2 border-l-amber/50 bg-surface-raised p-1 shadow-xl">
           <ContextMenu.Item
             onSelect={() => openWindow('character', { campaignId: character.campaign_id })}
-            className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+            className="flex cursor-pointer select-none items-center px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
           >
             Open Dossier
           </ContextMenu.Item>

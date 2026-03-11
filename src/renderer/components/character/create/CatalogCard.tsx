@@ -25,7 +25,7 @@ export function CatalogCard({
 }: CatalogCardProps) {
   return (
     <div
-      className={`rounded-md border p-3 transition-colors ${
+      className={`rounded-none border p-3 transition-colors ${
         selected
           ? 'border-neon-cyan bg-neon-cyan/5'
           : 'border-border bg-surface hover:bg-surface/80'

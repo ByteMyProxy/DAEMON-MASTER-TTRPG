@@ -84,7 +84,7 @@ function CharacterSnapshot({ character, characterId }: { character: CyberpunkCha
         )}
 
         {activeInjuries.length > 0 && (
-          <div className="rounded-md border border-danger/30 bg-danger/10 px-3 py-2">
+          <div className="rounded-none border border-danger/30 bg-danger/10 px-3 py-2">
             <p className="text-xs font-semibold text-danger">
               {activeInjuries.length} Critical Injur{activeInjuries.length === 1 ? 'y' : 'ies'}
             </p>
@@ -135,7 +135,7 @@ export function DashboardPage() {
       <h2 className="text-2xl font-bold text-text">Session Hub</h2>
 
       {error && (
-        <div className="rounded-md border border-danger/50 bg-danger/10 p-3">
+        <div className="rounded-none border border-danger/50 bg-danger/10 p-3">
           <p className="text-sm text-danger">{error}</p>
         </div>
       )}

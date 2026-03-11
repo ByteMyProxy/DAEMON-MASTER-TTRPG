@@ -120,11 +120,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
 
       {/* Weapon Catalog */}
-      <div className="border border-border rounded-md">
+      <div className="border border-border rounded-none">
         <button
           type="button"
           onClick={() => setCatalogOpen(!catalogOpen)}
-          className="flex items-center gap-2 w-full px-4 py-2 bg-surface hover:bg-surface/80 transition-colors rounded-t-md"
+          className="flex items-center gap-2 w-full px-4 py-2 bg-surface hover:bg-surface/80 transition-colors"
         >
           {catalogOpen ? (
             <ChevronDown className="w-4 h-4 text-text-muted" />
@@ -178,7 +178,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
             return (
               <div
                 key={`${w.name}-${i}`}
-                className="flex items-center justify-between px-3 py-1.5 bg-surface rounded text-sm"
+                className="flex items-center justify-between px-3 py-1.5 bg-surface rounded-none text-sm"
               >
                 <div className="flex items-center gap-2">
                   {cat ? (
@@ -230,7 +230,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
         {(state.character.gear || []).map((item, i) => (
           <div
             key={`gear-${i}`}
-            className="flex items-center justify-between px-3 py-1.5 bg-surface rounded text-sm"
+            className="flex items-center justify-between px-3 py-1.5 bg-surface rounded-none text-sm"
           >
             <span>{item}</span>
             <Button
@@ -282,7 +282,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
         {state.fashionItems.map((item, i) => (
           <div
             key={`fashion-${i}`}
-            className="flex items-center justify-between px-3 py-1.5 bg-surface rounded text-sm"
+            className="flex items-center justify-between px-3 py-1.5 bg-surface rounded-none text-sm"
           >
             <div className="flex items-center gap-2">
               <span>{item.name}</span>

@@ -88,7 +88,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
 
       {/* Current selection */}
       {selectedItem ? (
-        <div className="flex items-center justify-between px-3 py-2 bg-neon-cyan/5 border border-neon-cyan rounded text-sm">
+        <div className="flex items-center justify-between px-3 py-2 bg-neon-cyan/5 border border-neon-cyan rounded-none text-sm">
           <div className="flex items-center gap-2">
             <span className="font-semibold">{selectedItem.name}</span>
             <Badge variant="outline" className="text-xs">

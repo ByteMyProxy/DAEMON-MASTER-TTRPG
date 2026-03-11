@@ -12,7 +12,7 @@ export function LockToggle({ locked, onToggle, size = 'sm' }: LockToggleProps) {
     <button
       type="button"
       onClick={onToggle}
-      className={`p-1 rounded transition-colors ${locked ? 'text-neon-cyan hover:text-neon-cyan/80' : 'text-text-muted hover:text-text'}`}
+      className={`p-1 rounded-none transition-colors ${locked ? 'text-neon-cyan hover:text-neon-cyan/80' : 'text-text-muted hover:text-text'}`}
       title={locked ? 'Unlock field' : 'Lock field'}
     >
       {locked ? <Lock className={iconSize} /> : <Unlock className={iconSize} />}
