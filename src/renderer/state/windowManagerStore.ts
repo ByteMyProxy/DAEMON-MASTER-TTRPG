@@ -21,6 +21,18 @@ export interface WindowState {
   initialProps?: Record<string, unknown>
 }
 
+export interface PersistedWindow {
+  componentKey: string
+  x: number
+  y: number
+  width: number
+  height: number
+  minimized: boolean
+  maximized: boolean
+  snappedTo: SnapZone
+  restoreState?: { x: number; y: number; width: number; height: number }
+}
+
 interface WindowManagerStore {
   windows: WindowState[]
   maxZIndex: number
@@ -33,6 +45,7 @@ interface WindowManagerStore {
   restoreWindow: (id: string) => void
   maximizeWindow: (id: string) => void
   snapWindow: (id: string, zone: 'left' | 'right') => void
+  restoreLayout: (persisted: PersistedWindow[]) => void
 }
 
 // Populated by componentRegistry.ts at module load — kept here to avoid circular imports.
@@ -55,13 +68,6 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   maxZIndex: 100,
 
   openWindow(componentKey, initialProps) {
-    // De-duplication: if a window with this componentKey already exists, focus it instead
-    const existing = get().windows.find((w) => w.componentKey === componentKey)
-    if (existing) {
-      get().focusWindow(existing.id)
-      return
-    }
-
     const defaults = COMPONENT_DEFAULTS[componentKey] ?? {
       defaultWidth: 800,
       defaultHeight: 600,
@@ -80,6 +86,28 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
             Object.entries(initialProps).filter(([k]) => allowedProps.includes(k))
           )
         : undefined
+
+    // De-duplication: if a window with this componentKey already exists, focus it and
+    // update its initialProps so components can react to navigation changes (e.g. tab switching)
+    const existing = get().windows.find((w) => w.componentKey === componentKey)
+    if (existing) {
+      const nextZ = get().maxZIndex + 1
+      set((s) => ({
+        maxZIndex: nextZ,
+        windows: s.windows.map((w) =>
+          w.id === existing.id
+            ? {
+                ...w,
+                zIndex: nextZ,
+                minimized: false,
+                focused: true,
+                ...(safeProps !== undefined ? { initialProps: safeProps } : {}),
+              }
+            : { ...w, focused: false }
+        ),
+      }))
+      return
+    }
 
     const nextZ = get().maxZIndex + 1
     const offset = get().windows.length * 24
@@ -232,5 +260,34 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
           : w
       ),
     }))
+  },
+
+  restoreLayout(persisted) {
+    if (persisted.length === 0) return
+    const baseZ = 100
+    const windows: WindowState[] = persisted.map((pw, i) => {
+      const defaults = COMPONENT_DEFAULTS[pw.componentKey] ?? {
+        title: pw.componentKey, defaultWidth: pw.width, defaultHeight: pw.height,
+        minWidth: 400, minHeight: 300,
+      }
+      return {
+        id: crypto.randomUUID(),
+        componentKey: pw.componentKey,
+        title: defaults.title,
+        x: pw.x,
+        y: pw.y,
+        width: pw.width,
+        height: pw.height,
+        minWidth: defaults.minWidth,
+        minHeight: defaults.minHeight,
+        zIndex: baseZ + i,
+        minimized: pw.minimized,
+        maximized: pw.maximized,
+        focused: false,
+        snappedTo: pw.snappedTo,
+        restoreState: pw.restoreState,
+      }
+    })
+    set({ windows, maxZIndex: baseZ + persisted.length })
   },
 }))

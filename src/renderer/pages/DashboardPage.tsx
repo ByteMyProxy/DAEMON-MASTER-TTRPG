@@ -9,7 +9,6 @@ import { useInventoryStore } from '@/state/inventoryStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
-import { AdjustEBDialog } from '@/components/market/AdjustEBDialog';
 import { apiClient } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
 
@@ -107,8 +106,6 @@ export function DashboardPage() {
   const { currentSession } = useSessionStore();
   const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
   const [libraryCharacterId, setLibraryCharacterId] = useState<string | null>(null);
-  const [adjustOpen, setAdjustOpen] = useState(false);
-
   useEffect(() => {
     fetchCampaigns();
     fetchActiveCampaign();
@@ -158,7 +155,7 @@ export function DashboardPage() {
           )}
           {libraryCharacterId && (
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => setAdjustOpen(true)}>
+              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: libraryCharacterId })}>
                 Adjust EB
               </Button>
               <Button
@@ -168,11 +165,6 @@ export function DashboardPage() {
               >
                 Night Market
               </Button>
-              <AdjustEBDialog
-                characterId={libraryCharacterId}
-                open={adjustOpen}
-                onOpenChange={setAdjustOpen}
-              />
             </div>
           )}
           {currentSession && <SnapshotManager />}
