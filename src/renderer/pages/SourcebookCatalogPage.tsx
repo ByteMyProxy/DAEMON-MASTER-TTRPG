@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { useWindowContext } from '@/components/layout/WindowFrame';
 import { ChevronDown, ChevronRight, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -318,10 +319,11 @@ function ItemTable({ cat, items }: { cat: Category; items: unknown[] }) {
 
 interface SourcebookDetailProps {
   summary: ExtractionSummary;
+  open: boolean;
+  onToggle: () => void;
 }
 
-function SourcebookDetailSection({ summary }: SourcebookDetailProps) {
-  const [open, setOpen] = useState(false);
+function SourcebookDetailSection({ summary, open, onToggle }: SourcebookDetailProps) {
   const [activeTab, setActiveTab] = useState<Category>('weapons');
   const [itemCache, setItemCache] = useState<Partial<Record<Category, unknown[]>>>({});
   const [loadingCat, setLoadingCat] = useState<Category | null>(null);
@@ -358,11 +360,10 @@ function SourcebookDetailSection({ summary }: SourcebookDetailProps) {
   }
 
   function handleToggle() {
-    const next = !open;
-    setOpen(next);
-    if (next && itemCache[activeTab] === undefined) {
+    if (!open && itemCache[activeTab] === undefined) {
       void loadCategory(activeTab);
     }
+    onToggle();
   }
 
   const isFailed = summary.game_data_status === 'extraction_failed';
@@ -517,6 +518,31 @@ export function SourcebookCatalogPage() {
   const [summaries, setSummaries] = useState<ExtractionSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+
+  const { windowId, pushHistory } = useWindowContext();
+  const historyEntry = useWindowManagerStore(s => {
+    const w = s.windows.find(win => win.id === windowId);
+    if (!w || w.historyIndex < 0) return null;
+    return w.history[w.historyIndex] ?? null;
+  });
+
+  // Push initial history entry on mount
+  useEffect(() => {
+    pushHistory('list');
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync selectedSourceId from back/forward navigation
+  useEffect(() => {
+    if (historyEntry === null) return;
+    setSelectedSourceId(historyEntry === 'list' ? null : historyEntry);
+  }, [historyEntry]);
+
+  function handleSourceToggle(sourceId: string) {
+    const next = selectedSourceId === sourceId ? null : sourceId;
+    setSelectedSourceId(next);
+    pushHistory(next ?? 'list');
+  }
 
   useEffect(() => {
     setLoading(true);
@@ -591,7 +617,12 @@ export function SourcebookCatalogPage() {
               </h3>
               <div className="space-y-3">
                 {summaries.map(s => (
-                  <SourcebookDetailSection key={s.id} summary={s} />
+                  <SourcebookDetailSection
+                    key={s.id}
+                    summary={s}
+                    open={selectedSourceId === s.id}
+                    onToggle={() => handleSourceToggle(s.id)}
+                  />
                 ))}
               </div>
             </section>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import { ArrowLeft, Plus, Trash2, Pencil } from 'lucide-react';
 import type { LibraryCharacter } from '@shared/types/character';
 import type { CampaignMetadata } from '@shared/types/campaign';
@@ -7,6 +7,8 @@ import { useCharacterLibraryStore } from '@/state/characterLibraryStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { useWindowContext } from '@/components/layout/WindowFrame';
+import { useGMContextStore } from '@/state/gmContextStore';
 import { DeleteConfirmDialog } from '@/components/dashboard/DeleteConfirmDialog';
 import { CharacterEmptyState } from '@/components/character/CharacterEmptyState';
 import { CharacterSheet } from '@/components/character/CharacterSheet';
@@ -32,6 +34,14 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
   const [selectedLibraryChar, setSelectedLibraryChar] = useState<LibraryCharacter | null>(null);
   const [campaignDeleteTarget, setCampaignDeleteTarget] = useState<CampaignMetadata | null>(null);
   const openWindow = useWindowManagerStore((s) => s.openWindow);
+
+  const { windowId, pushHistory } = useWindowContext();
+  const historyEntry = useWindowManagerStore(s => {
+    const w = s.windows.find(win => win.id === windowId);
+    if (!w || w.historyIndex < 0) return null;
+    return w.history[w.historyIndex] ?? null;
+  });
+  const { registerContext, unregisterContext } = useGMContextStore();
   const [exporting, setExporting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LibraryCharacter | null>(null);
   const [unassigning, setUnassigning] = useState(false);
@@ -50,13 +60,66 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     }
   }, [selectedCampaignId, fetchCharacter, clear]);
 
+  // Push initial 'library' history entry once on mount
+  useEffect(() => {
+    pushHistory('library');
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Apply campaignId from openWindow props — only on first provision (ref prevents re-lock)
   const appliedInitialProps = useRef(false);
   useEffect(() => {
     if (!appliedInitialProps.current && initialCampaignId) {
       setSelectedCampaignId(initialCampaignId);
+      pushHistory(`campaign:${initialCampaignId}`);
       appliedInitialProps.current = true;
     }
-  }, [initialCampaignId]);
+  }, [initialCampaignId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync view from back/forward navigation
+  useEffect(() => {
+    if (historyEntry === null) return;
+    if (historyEntry === 'library') {
+      setSelectedCampaignId(null);
+      setSelectedLibraryChar(null);
+    } else if (historyEntry.startsWith('campaign:')) {
+      setSelectedCampaignId(historyEntry.slice('campaign:'.length));
+      setSelectedLibraryChar(null);
+    } else if (historyEntry.startsWith('lib:')) {
+      const charId = historyEntry.slice('lib:'.length);
+      const char = useCharacterLibraryStore.getState().libraryCharacters.find(c => c.id === charId);
+      if (char) {
+        setSelectedLibraryChar(char);
+        setSelectedCampaignId(null);
+      }
+    }
+  }, [historyEntry]);
+
+  const navigateToCampaign = useCallback((id: string | null) => {
+    setSelectedCampaignId(id);
+    pushHistory(id ? `campaign:${id}` : 'library');
+  }, [pushHistory]);
+
+  const navigateToLibraryChar = useCallback((char: LibraryCharacter | null) => {
+    setSelectedLibraryChar(char);
+    pushHistory(char ? `lib:${char.id}` : 'library');
+  }, [pushHistory]);
+
+  // Register active campaign character in GM context for AI awareness
+  useEffect(() => {
+    if (!activeCharacter) {
+      unregisterContext('character');
+      return;
+    }
+    registerContext('character', {
+      name: activeCharacter.name,
+      role: activeCharacter.role,
+      handle: activeCharacter.handle,
+      stats: activeCharacter.stats,
+      hp: activeCharacter.hp,
+      money: activeCharacter.money,
+    });
+    return () => { unregisterContext('character'); };
+  }, [activeCharacter, registerContext, unregisterContext]);
 
   const displayError = error || libraryError;
   const isLoading = loading || libraryLoading;
@@ -109,7 +172,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setSelectedCampaignId(null)}
+              onClick={() => navigateToCampaign(null)}
               className="text-text-muted hover:text-neon-cyan"
             >
               <ArrowLeft className="w-4 h-4 mr-1" />
@@ -120,7 +183,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setSelectedLibraryChar(null)}
+              onClick={() => navigateToLibraryChar(null)}
               className="text-text-muted hover:text-neon-cyan"
             >
               <ArrowLeft className="w-4 h-4 mr-1" />
@@ -211,7 +274,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
                 isActive={activeCampaign?.id === campaign.id}
                 onActivate={activateCampaign}
                 onDelete={(id) => { const t = campaigns.find(c => c.id === id); if (t) setCampaignDeleteTarget(t); }}
-                onViewCharacter={(id) => setSelectedCampaignId(id)}
+                onViewCharacter={(id) => navigateToCampaign(id)}
                 onAssign={(id) => openWindow('assignCharacter', { campaignId: id })}
               />
             ))}
@@ -229,7 +292,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
             {libraryCharacters.map((character) => (
               <div
                 key={character.id}
-                onClick={() => setSelectedLibraryChar(character)}
+                onClick={() => navigateToLibraryChar(character)}
                 className="rounded-lg border border-border bg-surface p-4 hover:border-neon-cyan/50 transition-colors cursor-pointer"
               >
                 <div className="flex items-start justify-between">

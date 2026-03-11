@@ -139,7 +139,7 @@ export function registerComponents() {
       defaultHeight: 650,
       minWidth: 500,
       minHeight: 400,
-      allowedProps: [],
+      allowedProps: ['itemKey', 'itemName'],
     },
     missions: {
       title: 'Missions',
@@ -155,7 +155,7 @@ export function registerComponents() {
       defaultHeight: 550,
       minWidth: 400,
       minHeight: 300,
-      allowedProps: [],
+      allowedProps: ['npcName'],
     },
     reputation: {
       title: 'Reputation',

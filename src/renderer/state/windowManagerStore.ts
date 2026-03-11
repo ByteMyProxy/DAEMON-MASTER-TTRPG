@@ -20,6 +20,9 @@ export interface WindowState {
   snappedTo: SnapZone
   restoreState?: { x: number; y: number; width: number; height: number }
   initialProps?: Record<string, unknown>
+  history: string[]
+  historyIndex: number
+  tabGroupId: string | null
 }
 
 export interface PersistedWindow {
@@ -34,9 +37,16 @@ export interface PersistedWindow {
   restoreState?: { x: number; y: number; width: number; height: number }
 }
 
+export interface TabGroup {
+  id: string
+  windowIds: string[]  // ordered; drives tab strip render
+  activeId: string
+}
+
 interface WindowManagerStore {
   windows: WindowState[]
   maxZIndex: number
+  tabGroups: TabGroup[]
   openWindow: (componentKey: string, initialProps?: Record<string, unknown>) => void
   closeWindow: (id: string) => void
   focusWindow: (id: string) => void
@@ -47,6 +57,12 @@ interface WindowManagerStore {
   maximizeWindow: (id: string) => void
   snapWindow: (id: string, zone: 'left' | 'right') => void
   restoreLayout: (persisted: PersistedWindow[]) => void
+  pushHistory: (id: string, route: string) => void
+  navigateHistory: (id: string, delta: -1 | 1) => void
+  createTabGroup: (windowId1: string, windowId2: string) => void
+  addToTabGroup: (groupId: string, windowId: string) => void
+  removeFromTabGroup: (windowId: string) => void
+  setActiveTab: (groupId: string, windowId: string) => void
 }
 
 // Populated by componentRegistry.ts at module load — kept here to avoid circular imports.
@@ -67,6 +83,7 @@ export const COMPONENT_DEFAULTS: Record<
 export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   windows: [],
   maxZIndex: 100,
+  tabGroups: [],
 
   openWindow(componentKey, initialProps) {
     const defaults = COMPONENT_DEFAULTS[componentKey] ?? {
@@ -81,10 +98,11 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
     const { defaultWidth, defaultHeight, minWidth, minHeight, title, allowedProps } = defaults
 
     // Filter initialProps against allowedProps allowlist (security: prevent prop injection)
+    // Also validate value types — only string values pass through to prevent type-confusion attacks
     const safeProps =
       initialProps && allowedProps && allowedProps.length > 0
         ? Object.fromEntries(
-            Object.entries(initialProps).filter(([k]) => allowedProps.includes(k))
+            Object.entries(initialProps).filter(([k, v]) => allowedProps.includes(k) && typeof v === 'string')
           )
         : undefined
 
@@ -133,12 +151,16 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
           focused: true,
           snappedTo: null,
           initialProps: safeProps,
+          history: [],
+          historyIndex: -1,
+          tabGroupId: null,
         },
       ],
     }))
   },
 
   closeWindow(id) {
+    get().removeFromTabGroup(id)
     set((s) => ({ windows: s.windows.filter((w) => w.id !== id) }))
   },
 
@@ -287,8 +309,143 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
         focused: false,
         snappedTo: pw.snappedTo,
         restoreState: pw.restoreState,
+        history: [],
+        historyIndex: -1,
+        tabGroupId: null,
       }
     })
     set({ windows, maxZIndex: baseZ + persisted.length })
+  },
+
+  pushHistory(id, route) {
+    set((s) => ({
+      windows: s.windows.map((w) => {
+        if (w.id !== id) return w
+        // Truncate forward history on new push
+        const base = w.historyIndex >= 0 ? w.history.slice(0, w.historyIndex + 1) : []
+        const newHistory = [...base, route]
+        return { ...w, history: newHistory, historyIndex: newHistory.length - 1 }
+      }),
+    }))
+  },
+
+  navigateHistory(id, delta) {
+    set((s) => ({
+      windows: s.windows.map((w) => {
+        if (w.id !== id) return w
+        const newIndex = Math.max(0, Math.min(w.history.length - 1, w.historyIndex + delta))
+        return { ...w, historyIndex: newIndex }
+      }),
+    }))
+  },
+
+  createTabGroup(windowId1, windowId2) {
+    const { windows, tabGroups } = get()
+    const win1 = windows.find((w) => w.id === windowId1)
+    const win2 = windows.find((w) => w.id === windowId2)
+    if (!win1 || !win2) return
+
+    // Guard: both windows already in the same group — nothing to do
+    if (win1.tabGroupId && win1.tabGroupId === win2.tabGroupId) return
+
+    // If win2 is already in a group, add win1 to it
+    if (win2.tabGroupId) {
+      get().addToTabGroup(win2.tabGroupId, windowId1)
+      return
+    }
+
+    // If win1 is already in a group, add win2 to it
+    if (win1.tabGroupId) {
+      get().addToTabGroup(win1.tabGroupId, windowId2)
+      return
+    }
+
+    const groupId = crypto.randomUUID()
+    // Copy win2's geometry to win1 so both windows share the same frame position
+    const { x, y, width, height, maximized, snappedTo, restoreState } = win2
+
+    set((s) => ({
+      tabGroups: [...s.tabGroups, { id: groupId, windowIds: [windowId1, windowId2], activeId: windowId2 }],
+      windows: s.windows.map((w) => {
+        if (w.id === windowId1) return { ...w, x, y, width, height, maximized, snappedTo, restoreState, tabGroupId: groupId }
+        if (w.id === windowId2) return { ...w, tabGroupId: groupId }
+        return w
+      }),
+    }))
+  },
+
+  addToTabGroup(groupId, windowId) {
+    const { tabGroups, windows } = get()
+    const group = tabGroups.find((g) => g.id === groupId)
+    if (!group) return
+    // Guard: window already a member — prevent duplicate entries in tab strip
+    if (group.windowIds.includes(windowId)) return
+    const activeWin = windows.find((w) => w.id === group.activeId)
+    if (!activeWin) return
+
+    // Copy the group's active window geometry to the newly added window
+    const { x, y, width, height, maximized, snappedTo, restoreState } = activeWin
+
+    set((s) => ({
+      tabGroups: s.tabGroups.map((g) =>
+        g.id === groupId ? { ...g, windowIds: [...g.windowIds, windowId] } : g
+      ),
+      windows: s.windows.map((w) =>
+        w.id === windowId ? { ...w, x, y, width, height, maximized, snappedTo, restoreState, tabGroupId: groupId } : w
+      ),
+    }))
+  },
+
+  removeFromTabGroup(windowId) {
+    const { tabGroups, windows } = get()
+    const win = windows.find((w) => w.id === windowId)
+    if (!win?.tabGroupId) return
+
+    const group = tabGroups.find((g) => g.id === win.tabGroupId)
+    if (!group) return
+
+    const remaining = group.windowIds.filter((id) => id !== windowId)
+
+    if (remaining.length <= 1) {
+      // Dissolve the group — clear tabGroupId on all members
+      set((s) => ({
+        tabGroups: s.tabGroups.filter((g) => g.id !== group.id),
+        windows: s.windows.map((w) =>
+          group.windowIds.includes(w.id) ? { ...w, tabGroupId: null } : w
+        ),
+      }))
+    } else {
+      // Keep the group — pick a new activeId if needed
+      const newActiveId = group.activeId === windowId ? remaining[0] : group.activeId
+      set((s) => ({
+        tabGroups: s.tabGroups.map((g) =>
+          g.id === group.id ? { ...g, windowIds: remaining, activeId: newActiveId } : g
+        ),
+        windows: s.windows.map((w) =>
+          w.id === windowId ? { ...w, tabGroupId: null } : w
+        ),
+      }))
+    }
+  },
+
+  setActiveTab(groupId, windowId) {
+    const { tabGroups, windows } = get()
+    const group = tabGroups.find((g) => g.id === groupId)
+    if (!group) return
+    const currentActiveWin = windows.find((w) => w.id === group.activeId)
+    if (!currentActiveWin) return
+
+    // Copy outgoing active window's geometry to the newly active window
+    const { x, y, width, height, maximized, snappedTo, restoreState } = currentActiveWin
+
+    set((s) => ({
+      tabGroups: s.tabGroups.map((g) =>
+        g.id === groupId ? { ...g, activeId: windowId } : g
+      ),
+      windows: s.windows.map((w) =>
+        w.id === windowId ? { ...w, x, y, width, height, maximized, snappedTo, restoreState } : w
+      ),
+    }))
+    get().focusWindow(windowId)
   },
 }))

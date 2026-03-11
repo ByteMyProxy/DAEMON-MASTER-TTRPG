@@ -1,12 +1,29 @@
+import { createContext, useContext, useEffect, useRef } from 'react'
 import { motion, useDragControls, useMotionValue } from 'framer-motion'
-import { useEffect, useRef } from 'react'
+import type { PanInfo } from 'framer-motion'
 import * as ContextMenu from '@radix-ui/react-context-menu'
-import { X, Minus, Square, Maximize2 } from 'lucide-react'
+import { X, Minus, Square, Maximize2, ChevronLeft, ChevronRight } from 'lucide-react'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useWindowManagerStore, type WindowState } from '@/state/windowManagerStore'
 import { useSnapPreviewStore } from '@/state/snapPreviewStore'
 import { COMPONENT_REGISTRY } from './componentRegistry'
 import { DOCK_WIDTH } from '@/lib/layout-constants'
+
+// ---------------------------------------------------------------------------
+// WindowContext — provides bound navigation actions to content components
+// ---------------------------------------------------------------------------
+
+export const WindowContext = createContext<{
+  windowId: string
+  pushHistory: (route: string) => void
+  navigateHistory: (delta: -1 | 1) => void
+} | null>(null)
+
+export function useWindowContext() {
+  const ctx = useContext(WindowContext)
+  if (!ctx) throw new Error('useWindowContext must be used inside WindowFrame')
+  return ctx
+}
 
 // ---------------------------------------------------------------------------
 // ResizeHandle
@@ -105,8 +122,10 @@ function ResizeHandle({ win, onResize, onMove, onFocus }: ResizeHandleProps) {
 // ---------------------------------------------------------------------------
 
 export function WindowFrame({ window: win }: { window: WindowState }) {
-  const { focusWindow, closeWindow, minimizeWindow, maximizeWindow, snapWindow, moveWindow, resizeWindow } =
-    useWindowManagerStore()
+  const {
+    focusWindow, closeWindow, minimizeWindow, maximizeWindow, snapWindow, moveWindow, resizeWindow,
+    navigateHistory, pushHistory, setActiveTab, createTabGroup, addToTabGroup, removeFromTabGroup,
+  } = useWindowManagerStore()
   const dragControls = useDragControls()
 
   // useMotionValue for drag offset — avoids position doubling when store updates win.x/win.y
@@ -115,6 +134,10 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
   const motionY = useMotionValue(0)
 
   const Component = COMPONENT_REGISTRY[win.componentKey]
+
+  // Tab group for this window — derived selector to avoid re-renders from unrelated groups
+  const tabGroup = useWindowManagerStore((s) => s.tabGroups.find((g) => g.windowIds.includes(win.id)) ?? null)
+  const allWindows = useWindowManagerStore((s) => s.windows)
 
   // Keyboard shortcuts (only when this window is focused)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -153,8 +176,34 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
     }
   }
 
-  function onDragEnd() {
+  function onDragEnd(_event: PointerEvent, info: PanInfo) {
     useSnapPreviewStore.getState().setZone(null)
+
+    // Tab group hit-test: only run when this window is NOT already in a tab group.
+    // If it is grouped, all siblings share the same coordinates — the hit-test would
+    // find a sibling's title bar and re-group the window into its own group.
+    if (!win.tabGroupId) {
+      const { x: px, y: py } = info.point
+      const els = document.elementsFromPoint(px, py)
+      const selfId = containerRef.current?.getAttribute('data-window-id')
+      let tabTargetId: string | null = null
+      for (const el of els) {
+        if (!el.closest('[data-window-titlebar]')) continue
+        const wid = el.closest('[data-window-id]')?.getAttribute('data-window-id') ?? null
+        if (wid && wid !== selfId) { tabTargetId = wid; break }
+      }
+      if (tabTargetId) {
+        const targetWin = useWindowManagerStore.getState().windows.find((w) => w.id === tabTargetId)
+        if (targetWin?.tabGroupId) {
+          addToTabGroup(targetWin.tabGroupId, win.id)
+        } else {
+          createTabGroup(win.id, tabTargetId)
+        }
+        motionX.set(0)
+        motionY.set(0)
+        return // skip snap/move logic
+      }
+    }
 
     const canvasW = window.innerWidth - DOCK_WIDTH
     const newX = win.x + motionX.get()
@@ -166,10 +215,27 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
 
     if (clampedX < 8) {
       snapWindow(win.id, 'left')
+      // Sync all group members to the same snap zone
+      if (tabGroup) {
+        for (const wid of tabGroup.windowIds) {
+          if (wid !== win.id) snapWindow(wid, 'left')
+        }
+      }
     } else if (clampedX + win.width > canvasW - 8) {
       snapWindow(win.id, 'right')
+      if (tabGroup) {
+        for (const wid of tabGroup.windowIds) {
+          if (wid !== win.id) snapWindow(wid, 'right')
+        }
+      }
     } else {
       moveWindow(win.id, clampedX, clampedY)
+      // Sync all group members to the new position so the group moves as a unit
+      if (tabGroup) {
+        for (const wid of tabGroup.windowIds) {
+          if (wid !== win.id) moveWindow(wid, clampedX, clampedY)
+        }
+      }
     }
 
     // Reset Framer's internal drag offset so it doesn't stack on next drag
@@ -179,6 +245,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
 
   return (
     <motion.div
+      data-window-id={win.id}
       ref={containerRef}
       className={[
         'absolute flex flex-col rounded-lg bg-surface overflow-hidden transition-shadow duration-150',
@@ -213,6 +280,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       <ContextMenu.Root>
         <ContextMenu.Trigger asChild>
           <div
+            data-window-titlebar
             className="flex items-center justify-between px-3 h-9 bg-surface-raised border-b border-border cursor-grab active:cursor-grabbing select-none shrink-0"
             onPointerDown={(e) => dragControls.start(e)}
             onDoubleClick={() => maximizeWindow(win.id)}
@@ -221,6 +289,22 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
               {win.title}
             </span>
             <div className="flex items-center gap-0.5">
+              <button
+                onClick={(e) => { e.stopPropagation(); navigateHistory(win.id, -1) }}
+                disabled={win.historyIndex <= 0}
+                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Back"
+              >
+                <ChevronLeft className="w-3 h-3" />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); navigateHistory(win.id, 1) }}
+                disabled={win.historyIndex >= win.history.length - 1}
+                className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                title="Forward"
+              >
+                <ChevronRight className="w-3 h-3" />
+              </button>
               <button
                 onClick={(e) => { e.stopPropagation(); minimizeWindow(win.id) }}
                 className="w-5 h-5 flex items-center justify-center rounded hover:bg-border text-text-muted hover:text-text transition-colors"
@@ -273,6 +357,14 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
               Snap Right
             </ContextMenu.Item>
             <ContextMenu.Separator className="my-1 h-px bg-border" />
+            {tabGroup && (
+              <ContextMenu.Item
+                onSelect={() => removeFromTabGroup(win.id)}
+                className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-border hover:text-text"
+              >
+                Detach Tab
+              </ContextMenu.Item>
+            )}
             <ContextMenu.Item
               onSelect={() => closeWindow(win.id)}
               className="flex cursor-pointer select-none items-center rounded px-2 py-1.5 text-xs text-text-muted outline-none hover:bg-danger/20 hover:text-danger"
@@ -283,15 +375,43 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
         </ContextMenu.Portal>
       </ContextMenu.Root>
 
+      {/* Tab strip — shown when this window is part of a tab group */}
+      {tabGroup && (
+        <div className="flex border-b border-border bg-void shrink-0">
+          {tabGroup.windowIds.map((wid) => {
+            const tw = allWindows.find((w) => w.id === wid)
+            return tw ? (
+              <button
+                key={wid}
+                onClick={() => setActiveTab(tabGroup.id, wid)}
+                className={`px-3 py-1 text-xs truncate max-w-[120px] border-r border-border transition-colors ${
+                  wid === tabGroup.activeId ? 'text-text bg-surface' : 'text-text-muted hover:text-text'
+                }`}
+              >
+                {tw.title}
+              </button>
+            ) : null
+          })}
+        </div>
+      )}
+
       {/* Window content */}
       <div className="flex-1 overflow-hidden">
-        <ErrorBoundary>
-          {Component ? (
-            <Component {...(win.initialProps ?? {})} />
-          ) : (
-            <div className="p-4 text-text-muted text-sm">This window could not be loaded.</div>
-          )}
-        </ErrorBoundary>
+        <WindowContext.Provider
+          value={{
+            windowId: win.id,
+            pushHistory: (route) => pushHistory(win.id, route),
+            navigateHistory: (delta) => navigateHistory(win.id, delta),
+          }}
+        >
+          <ErrorBoundary>
+            {Component ? (
+              <Component {...(win.initialProps ?? {})} />
+            ) : (
+              <div className="p-4 text-text-muted text-sm">This window could not be loaded.</div>
+            )}
+          </ErrorBoundary>
+        </WindowContext.Provider>
       </div>
 
       {/* Resize handles */}

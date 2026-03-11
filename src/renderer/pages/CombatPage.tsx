@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCombatStore } from '@/state/combatStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useGMContextStore } from '@/state/gmContextStore';
@@ -516,6 +517,7 @@ function InitiativeTracker({
   status, character, combatants, round, activeTurnIndex,
   addNpc, removeNpc, damageNpc, healNpc, addLogEntry, nextTurn, startCombat, endCombat,
 }: InitiativeTrackerProps) {
+  const openWindow = useWindowManagerStore((s) => s.openWindow)
   const [playerInit, setPlayerInit] = useState(0);
   const [initRolled, setInitRolled] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -665,7 +667,10 @@ function InitiativeTracker({
                 <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">
                   {c.initiative || '—'}
                 </span>
-                <span className={`flex-1 font-medium truncate ${c.defeated ? 'line-through' : ''}`}>
+                <span
+                  className={`flex-1 font-medium truncate ${c.defeated ? 'line-through' : (!c.isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
+                  onClick={!c.isPlayer && !c.defeated ? () => openWindow('world', { npcName: c.name }) : undefined}
+                >
                   {c.name}
                   {c.isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
                   {c.defeated && (
