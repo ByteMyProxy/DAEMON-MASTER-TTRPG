@@ -37,6 +37,12 @@ export interface ExtractionCategoryMetadata {
   validation_warnings?: ValidationWarning[];
 }
 
+export interface NormalizationWarning {
+  type: 'merged_row';
+  rawLine: string;    // sanitized, max 500 chars, control chars stripped
+  costCell: string;   // sanitized, max 500 chars
+}
+
 export interface ExtractionMetadata {
   weapons: ExtractionCategoryMetadata;
   cyberware: ExtractionCategoryMetadata;
@@ -47,6 +53,8 @@ export interface ExtractionMetadata {
   vehicles?: ExtractionCategoryMetadata;   // optional: absent in pre-v111 expansion files
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
+  normalization_version?: number;
+  normalization_warnings?: NormalizationWarning[];
 }
 
 export type DocumentScope = 'campaign' | 'global';
