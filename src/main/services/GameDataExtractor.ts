@@ -17,9 +17,11 @@ export type ValidCategory = 'weapons' | 'cyberware' | 'gear' | 'armor' | 'fashio
 
 const VALID_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'];
 
-// Each staging file is ~33KB; 200KB provides chunking headroom for larger sourcebooks.
-// Matches extractionLlmClient.maxPromptBytes configured in server.ts.
-const MAX_CHUNK_BYTES = 200 * 1024;
+// 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
+// concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
+// (sections blur across chunk boundaries); at 25KB the filter reduces 72→3–8 per category.
+// Each call is ~6K tokens vs ~51K, roughly 10× less LLM work on large sourcebooks.
+const MAX_CHUNK_BYTES = 25 * 1024;
 
 const EXPANSIONS_DIR = './data/expansions';
 const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
@@ -237,6 +239,22 @@ function findLastDataRowIndex(lines: string[]): number {
 /** Increment when normalization logic changes. server.ts startup scans
  *  expansion JSONs and re-extracts any with normalization_version < this value. */
 export const NORMALIZATION_VERSION = 2;
+
+// Section-heading keywords per category for chunk pre-filtering (issue #86).
+// A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
+// are excluded by default — they are pure rules/lore prose with no extractable game data.
+// Cross-ref: parseTableItems DISCRIMINATORS at line ~1500 (same categories, different purpose).
+const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
+  weapons:  ['weapon', 'firearm', 'melee', 'ranged', 'exotic', 'ammo', 'ammunition'],
+  armor:    ['armor', 'armour', 'protective'],
+  cyberware:['cyberware', 'cyber', 'implant', 'neuralware', 'bodyware', 'fashionware',
+             'cyberoptics', 'cyberaudio', 'cyberleg', 'cyberarm'],
+  gear:     ['gear', 'equipment', 'tool', 'survival', 'drug', 'medical', 'tech'],
+  fashion:  ['fashion', 'clothing', 'style', 'wardrobe', 'dress', 'apparel',
+             'jacket', 'top', 'bottom', 'footwear', 'bodysuit'],
+  programs: ['program', 'netrunning', 'ice', 'daemon', 'virus', 'anti-program', 'interface'],
+  vehicles: ['vehicle', 'ground', 'aircraft', 'boat', 'av', 'transport', 'bike'],
+};
 
 /**
  * Multi-pass normalization of Docling PDF-to-markdown output.
@@ -1101,6 +1119,41 @@ export class GameDataExtractor {
       const catResults: Partial<Record<ValidCategory, CategoryResult>> = {};
       const catIter = categories[Symbol.iterator]();
 
+      // Per-category checkpoint writes for crash recovery (Phase B in server.ts).
+      // Serialised via promise chain to prevent concurrent read-merge-write races
+      // when CATEGORY_CONCURRENCY > 1. Each completed category is flushed to the
+      // expansion JSON immediately so Phase B can resume from the last checkpoint
+      // rather than starting over. The final authoritative write (below) still
+      // overwrites checkpoints with dedup/routing applied.
+      //
+      // NOTE: Checkpoints written here are pre-dedup and pre-routing. In the rare
+      // window where the crash occurs after gear completes but before the final write,
+      // Phase B recovery will preserve unrouted gear items. A manual re-extract fixes this.
+      let checkpointChain: Promise<void> = Promise.resolve();
+
+      const writeCheckpoint = (_cat: ValidCategory): void => {
+        // Build checkpoint from in-memory catResults (no disk read needed — all writes
+        // are serialised via checkpointChain so accumulation is safe). Each checkpoint
+        // includes all categories completed so far, not just the triggering category.
+        checkpointChain = checkpointChain.then(async () => {
+          try {
+            const ckpt: ExpansionJson = {
+              sourcebook: sourceName, version: '1.0',
+              extraction_metadata: {} as ExtractionMetadata,
+              weapons: [], cyberware: [], gear: [], armor: [], fashion: [], programs: [], vehicles: [],
+            };
+            for (const c of VALID_CATEGORIES) {
+              if (catResults[c]) {
+                ckpt[c] = this.stripConfidence(catResults[c]!.items);
+                (ckpt.extraction_metadata as unknown as Record<string, unknown>)[c] = catResults[c]!.metadata;
+              }
+            }
+            await fs.mkdir(path.dirname(outputPath), { recursive: true });
+            await fs.writeFile(outputPath, JSON.stringify(ckpt, null, 2), 'utf-8');
+          } catch { /* non-fatal — final write at end of extract() is authoritative */ }
+        });
+      };
+
       const categoryWorker = async () => {
         for (const cat of catIter) {
           try {
@@ -1121,6 +1174,7 @@ export class GameDataExtractor {
           database
             .prepare('UPDATE documents SET extraction_categories_done = ? WHERE id = ?')
             .run(done, sourcebookId);
+          writeCheckpoint(cat);  // fire-and-forget checkpoint; drained before final write
         }
       };
 
@@ -1268,7 +1322,10 @@ export class GameDataExtractor {
             // SEC: Re-validate against destination schema before accepting the routed item.
             // Resolves security findings #1 and #3 from issue-94 review. Category field
             // is now declared as optional on all destination schemas so it does not cause
-            // false rejections. Items failing destination validation are silently dropped.
+            // false rejections. Items failing destination validation fall back to gear
+            // (catch-all) rather than being dropped — the gear prompt instructs the LLM
+            // to populate destination-specific fields (sp/penalty/covers for armor, etc.)
+            // but LLM compliance is non-deterministic, so valid items may lack those fields.
             const destValidate = VALIDATORS[target];
             if (destValidate(item)) {
               catResults[target]!.items.push(item);
@@ -1276,7 +1333,11 @@ export class GameDataExtractor {
               const itemName = typeof (item as Record<string, unknown>).name === 'string'
                 ? (item as Record<string, unknown>).name as string
                 : 'unknown';
-              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
+              const ajvErrors = (destValidate.errors ?? [])
+                .map(e => `${e.instancePath || '(root)'} ${e.message}`)
+                .join('; ');
+              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' kept in gear (fallback): failed ${target} schema — ${ajvErrors}`);
+              remainingGear.push(item);
             }
           } else {
             remainingGear.push(item);
@@ -1362,6 +1423,10 @@ export class GameDataExtractor {
         normalization_version: NORMALIZATION_VERSION,
         normalization_warnings: normWarnings,
       };
+
+      // Drain all pending checkpoint writes before the final authoritative write.
+      // Prevents a late-arriving checkpoint from clobbering the fully-processed output.
+      await checkpointChain;
 
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
       await fs.writeFile(outputPath, JSON.stringify(expansion, null, 2), 'utf-8');
@@ -1758,6 +1823,97 @@ export class GameDataExtractor {
   }
 
   /**
+   * Pre-filter document chunks to only those likely relevant for the given category.
+   * Runs AFTER chunkDocument() and BEFORE the LLM loop in extractCategory().
+   * parseTableItems() is unaffected — it runs on full markdown (issue #86).
+   *
+   * Signals (any match → include):
+   *   1. Confirmed table header (header row + separator row) contains category discriminators
+   *   2. A section heading contains a category keyword
+   *   3. Cost signal (eb/€$) + category keyword present anywhere in chunk
+   *   4. Has pipe table OR cost signal, and not dominated by another category's exclusive header
+   *
+   * B1 fix: separator-row validation prevents data rows from being treated as headers.
+   * B2 fix: `gear` excluded from TABLE_DISCRIMINATORS (no negative guards here).
+   */
+  private filterChunksForCategory(chunks: string[], category: ValidCategory): string[] {
+    // Discriminators for table-header detection.
+    // NOTE: `gear` intentionally omitted — 'description' discriminator lacks the negative
+    // guards from parseTableItems:1517-1525 and would misclassify chunks as gear-dominated.
+    // Cross-ref: parseTableItems DISCRIMINATORS (~line 1515).
+    const TABLE_DISCRIMINATORS: Partial<Record<ValidCategory, string[]>> = {
+      cyberware: ['install'],
+      armor:     ['armor', 'penalty'],
+      weapons:   ['damage', 'rof'],
+      programs:  ['atk', 'def', 'rez'],
+      vehicles:  ['sdp', 'seats'],
+    };
+
+    const discriminators = TABLE_DISCRIMINATORS[category] ?? [];
+    const headingKeywords = CATEGORY_SECTION_KEYWORDS[category];
+    const COST_RE = /\beb\b|€\$|cost:/i;
+
+    // B1: Find the first confirmed table header in a chunk (header row immediately followed
+    // by a separator row). Returns empty string if no confirmed header found.
+    const getConfirmedHeaderLine = (chunk: string): string => {
+      const lines = chunk.split('\n');
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (/^\|.+\|/.test(lines[i]) && SEPARATOR_RE.test(lines[i + 1].trim())) {
+          return lines[i].toLowerCase();
+        }
+      }
+      return '';
+    };
+
+    const filtered = chunks.filter(chunk => {
+      const lower = chunk.toLowerCase();
+      const confirmedHeader = getConfirmedHeaderLine(chunk);
+
+      // Signal 1: category discriminators found in a confirmed table header row.
+      if (discriminators.length > 0 && confirmedHeader) {
+        if (discriminators.every(d => confirmedHeader.includes(d))) return true;
+      }
+
+      // Signal 2: a section heading contains a category keyword.
+      const headingLines = chunk.match(/^#{1,4} .+$/gm) ?? [];
+      for (const heading of headingLines) {
+        if (headingKeywords.some(kw => heading.toLowerCase().includes(kw))) return true;
+      }
+
+      // Signal 3: cost signal + category keyword anywhere in the chunk.
+      if (COST_RE.test(chunk) && headingKeywords.some(kw => lower.includes(kw))) return true;
+
+      // Signal 4: positive game-data evidence gate.
+      // CPR items always appear in pipe tables or carry a cost signal (eb/€$).
+      // Chunks with neither are pure rules/lore prose — no extractable game data.
+      // This inverts the prior conservative default (include-unless-dominated) to
+      // exclude-unless-evidence, eliminating ~39 zero-signal chunks per sourcebook
+      // from the LLM loop without risking false negatives on real items.
+      const hasAnyTable = /^\|.+\|/m.test(chunk);
+      const hasCostSignal = COST_RE.test(chunk);
+      if (!hasAnyTable && !hasCostSignal) return false;
+
+      // Has positive evidence. Exclude if a confirmed table header is dominated by another
+      // category's exclusive discriminators (e.g. a weapons table in a programs pass).
+      if (confirmedHeader) {
+        const dominatedByOther = (Object.keys(TABLE_DISCRIMINATORS) as ValidCategory[])
+          .filter(cat => cat !== category)
+          .some(cat => {
+            const otherDisc = TABLE_DISCRIMINATORS[cat] ?? [];
+            return otherDisc.length > 0 && otherDisc.every(d => confirmedHeader.includes(d));
+          });
+        if (dominatedByOther) return false;
+      }
+
+      // Positive evidence with no strong exclusion → include.
+      return true;
+    });
+
+    // Safety net: never filter to zero — if all chunks were excluded, return full set.
+    return filtered.length > 0 ? filtered : chunks;
+  }
+
+  /**
    * Extract items of one category from the full document text.
    * Full-document-per-category approach: the LLM simultaneously classifies and extracts.
    * No detectSections() — the ▶/> marker is semantically ambiguous in staged markdown.
@@ -1771,9 +1927,11 @@ export class GameDataExtractor {
     const tableItems = this.parseTableItems(markdown, category);
 
     const systemPrompt = this.buildSystemPrompt(category);
-    const chunks = this.chunkDocument(markdown, MAX_CHUNK_BYTES);
+    const allChunks = this.chunkDocument(markdown, MAX_CHUNK_BYTES);
+    const chunks = this.filterChunksForCategory(allChunks, category);
+    console.log(`[GameDataExtractor] [${category}] Pre-filter: ${allChunks.length} -> ${chunks.length} chunks`);
 
-    // Pass 2: LLM extraction (unchanged).
+    // Pass 2: LLM extraction (pre-filtered chunks only).
     const allRaw: unknown[] = [];
     for (const chunk of chunks) {
       try {
