@@ -123,8 +123,8 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      expect(vi.mocked(fs.writeFile)).toHaveBeenCalledOnce();
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      expect(vi.mocked(fs.writeFile)).toHaveBeenCalled();
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
 
       // Keys MUST be flat top-level (GameDataService.loadAll() checks top-level keys)
       expect(written).toHaveProperty('weapons');
@@ -156,7 +156,7 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       expect(written.weapons).toHaveLength(0);
       expect(written.extraction_metadata.weapons.dropped_count).toBe(1);
     });
@@ -169,7 +169,7 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       expect(written.weapons).toHaveLength(0);
       expect(written.extraction_metadata.weapons.dropped_count).toBe(1);
     });
@@ -182,7 +182,7 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       // Confidence stripped → item passes additionalProperties:false → included in output
       expect(written.weapons).toHaveLength(1);
       expect(written.weapons[0]).not.toHaveProperty('confidence');
@@ -199,7 +199,7 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       expect(written.extraction_metadata.weapons.status).toBe('suspicious');
       expect(written.extraction_metadata.weapons.suspicious_reason).toBeDefined();
     });
@@ -211,7 +211,7 @@ describe('GameDataExtractor', () => {
 
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       expect(written.extraction_metadata.weapons.status).toBe('success');
       expect(written.extraction_metadata.weapons.suspicious_reason).toBeUndefined();
     });
@@ -244,13 +244,13 @@ describe('GameDataExtractor', () => {
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
       // JSON written despite chunk-level failure
-      expect(vi.mocked(fs.writeFile)).toHaveBeenCalledOnce();
+      expect(vi.mocked(fs.writeFile)).toHaveBeenCalled();
       // Status is extraction_complete (not error) — partial failure is first-class.
       // Check the LAST run call because category-progress tracking adds intermediate run() calls.
       const runCalls = db._runMock.mock.calls as unknown[][];
       expect(runCalls[runCalls.length - 1][0]).toBe('extraction_complete');
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       // Failed category (weapons) has 0 items
       expect(written.weapons).toHaveLength(0);
       // Cyberware succeeded with 1 item
@@ -290,7 +290,7 @@ describe('GameDataExtractor', () => {
       // Re-extract only weapons category
       await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH, ['weapons']);
 
-      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+      const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
       // Weapons category overwritten with new (empty) results
       expect(written.weapons).toHaveLength(0);
       // Cyberware preserved from existing JSON (not re-extracted)
@@ -783,7 +783,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(0);
     expect(written.cyberware).toHaveLength(1);
     expect(written.cyberware[0].name).toBe('Neural Sleeve');
@@ -798,7 +798,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(0);
     expect(written.armor).toHaveLength(1);
     expect(written.armor[0].name).toBe('Light Jacket');
@@ -813,7 +813,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(0);
     expect(written.programs).toHaveLength(1);
     expect(written.programs[0].name).toBe('Speakeasy');
@@ -827,7 +827,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(1);
     expect(written.gear[0].name).toBe('Standard Cyberdeck');
     expect(written.programs).toHaveLength(0);
@@ -841,7 +841,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(0);
     expect(written.vehicles).toHaveLength(1);
     expect(written.vehicles[0].name).toBe('Nomad Truck');
@@ -855,7 +855,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(0);
     expect(written.cyberware).toHaveLength(1);
   });
@@ -868,7 +868,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(1);
     expect(written.gear[0].name).toBe('Scrambler');
     expect(written.cyberware).toHaveLength(0);
@@ -886,7 +886,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     // 1 item routed out → gear.count=1, cyberware.count=1
     expect(written.extraction_metadata.gear.count).toBe(1);
     expect(written.extraction_metadata.cyberware.count).toBe(1);
@@ -906,7 +906,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.armor).toHaveLength(1);
     expect(written.armor[0].sp).toBe(8);
     expect(written.armor[0].penalty).toBe(0);
@@ -922,7 +922,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.weapons).toHaveLength(1);
     expect(written.weapons[0].damage).toBe('2d6');
     expect(written.weapons[0].rof).toBe(2);
@@ -941,7 +941,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.armor).toHaveLength(1);
     expect(written.armor[0].sp).toBe(5);
     expect(written.gear).toHaveLength(0);
@@ -956,7 +956,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.weapons).toHaveLength(1);
     expect(written.weapons[0].damage).toBe('3d6');
     expect(written.gear).toHaveLength(0);
@@ -971,7 +971,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.cyberware).toHaveLength(1);
     expect(written.gear).toHaveLength(0);
   });
@@ -980,8 +980,8 @@ describe('category-label routing', () => {
     const db = createMockDb();
     // Wolvers-style: has both humanity_loss (cyberware signal) and damage+rof (weapon signals).
     // Routing prioritises humanity_loss → item is attempted for cyberware destination.
-    // Destination re-validation drops it: damage/rof are not declared in CYBERWARE_SCHEMA.
-    // The console log proves cyberware routing was chosen, not weapon routing.
+    // Destination re-validation fails (damage/rof not in CYBERWARE_SCHEMA additionalProperties:false)
+    // → item falls back to gear catch-all instead of being dropped.
     const item = { name: 'Wolvers', category: 'Gear', cost: 500, availability: 'everyday', humanity_loss: '2d6', damage: '2d6', rof: 2, type: 'internal', install: 'clinic', description: 'Retractable claw implants.' };
     const consoleSpy = vi.spyOn(console, 'log');
     const llm = createGearLlm([item]);
@@ -989,21 +989,21 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
-    // Routing chose cyberware (humanity_loss priority) — dropped by destination re-validation
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    // Routing chose cyberware (humanity_loss priority) — failed re-validation, fell back to gear
     expect(written.cyberware).toHaveLength(0);
     expect(written.weapons).toHaveLength(0);
-    expect(written.gear).toHaveLength(0);
-    // Verify cyberware routing was attempted (not weapon routing)
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Wolvers' dropped: failed cyberware schema"));
+    expect(written.gear).toHaveLength(1);
+    // Verify cyberware routing was attempted and fallback log emitted (not weapon routing)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Wolvers' kept in gear (fallback): failed cyberware schema"));
     consoleSpy.mockRestore();
   });
 
   it('label routing wins over field inference when both disagree', async () => {
     const db = createMockDb();
     // Label says 'Cyberware', fields say armor (sp + covers) — label wins routing.
-    // Destination re-validation drops it: sp/covers are not declared in CYBERWARE_SCHEMA.
-    // The console log proves cyberware routing was chosen (not armor routing).
+    // Destination re-validation fails: sp/covers not in CYBERWARE_SCHEMA additionalProperties:false.
+    // Item falls back to gear catch-all instead of being dropped.
     const item = { name: 'Subdermal Plating', category: 'Cyberware', cost: 1000, availability: 'premium', sp: 3, covers: ['body'], type: 'internal', humanity_loss: '2d6', install: 'clinic', description: 'Subdermal armor plating.' };
     const consoleSpy = vi.spyOn(console, 'log');
     const llm = createGearLlm([item]);
@@ -1011,13 +1011,13 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
-    // Routing chose cyberware (label priority) — dropped by destination re-validation
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    // Routing chose cyberware (label priority) — failed re-validation, fell back to gear
     expect(written.cyberware).toHaveLength(0);
     expect(written.armor).toHaveLength(0);
-    expect(written.gear).toHaveLength(0);
-    // Verify cyberware routing was attempted (not armor routing)
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Subdermal Plating' dropped: failed cyberware schema"));
+    expect(written.gear).toHaveLength(1);
+    // Verify cyberware routing was attempted and fallback log emitted (not armor routing)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Subdermal Plating' kept in gear (fallback): failed cyberware schema"));
     consoleSpy.mockRestore();
   });
 
@@ -1029,7 +1029,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(1);
     expect(written.armor).toHaveLength(0);
     expect(written.weapons).toHaveLength(0);
@@ -1045,7 +1045,7 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.vehicles).toHaveLength(0);
     expect(written.gear).toHaveLength(1);
   });
@@ -1067,16 +1067,17 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.armor).toHaveLength(1);
     expect(written.armor[0].sp).toBe(11);
     expect(written.gear).toHaveLength(0);
   });
 
-  it('gear item routed to armor missing required penalty field is dropped by destination re-validation', async () => {
+  it('gear item routed to armor missing required penalty field falls back to gear', async () => {
     const db = createMockDb();
     // penalty is optional in GEAR_SCHEMA but required in ARMOR_SCHEMA.
-    // This item passes GEAR_SCHEMA validation but must fail ARMOR_SCHEMA and be dropped.
+    // This item passes GEAR_SCHEMA validation but fails ARMOR_SCHEMA re-validation.
+    // With the fallback fix, it stays in gear rather than being dropped.
     const item = {
       name: 'Incomplete Vest',
       category: 'Armor',
@@ -1091,17 +1092,19 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
-    // Item must be dropped — not in armor (failed re-validation) and not in gear (was routed out)
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    // Item falls back to gear — not in armor (failed re-validation), kept in gear (catch-all)
     expect(written.armor).toHaveLength(0);
-    expect(written.gear).toHaveLength(0);
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('Incomplete Vest');
   });
 
-  it('gear item routed to cyberware missing required fields is dropped by destination re-validation', async () => {
+  it('gear item routed to cyberware missing required fields falls back to gear', async () => {
     const db = createMockDb();
     // CYBERWARE_SCHEMA requires: name, type, humanity_loss, cost, description, install.
     // type/install/description are optional in GEAR_SCHEMA but required in CYBERWARE_SCHEMA.
-    // This item passes GEAR_SCHEMA but must fail CYBERWARE_SCHEMA and be dropped.
+    // This item passes GEAR_SCHEMA but fails CYBERWARE_SCHEMA re-validation.
+    // With the fallback fix, it stays in gear rather than being dropped.
     const item = {
       name: 'Sketchy Implant',
       category: 'Cyberware',
@@ -1115,9 +1118,10 @@ describe('category-label routing', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.cyberware).toHaveLength(0);
-    expect(written.gear).toHaveLength(0);
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('Sketchy Implant');
   });
 });
 
@@ -1140,7 +1144,7 @@ describe('all categories retry on suspicious', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     // programs: now participates in retry — auto_retried IS set
     expect(written.extraction_metadata.programs?.auto_retried).toBe(true);
     // vehicles: now participates in retry — auto_retried IS set
@@ -1170,7 +1174,7 @@ describe('confidence gating', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.weapons.low_confidence_count).toBe(1);
   });
 
@@ -1182,7 +1186,7 @@ describe('confidence gating', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.weapons).toHaveLength(1);
     expect(written.extraction_metadata.weapons.low_confidence_count).toBe(1);
   });
@@ -1195,7 +1199,7 @@ describe('confidence gating', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.weapons.low_confidence_count).toBeUndefined();
   });
 });
@@ -1266,8 +1270,8 @@ describe('extraction_failed and expectedCategories', () => {
       )
     ).resolves.toBeUndefined();
 
-    // writeFile still called exactly once (no crash from the parameter)
-    expect(vi.mocked(fs.writeFile)).toHaveBeenCalledOnce();
+    // writeFile called at least once (checkpoints + final write; no crash from the parameter)
+    expect(vi.mocked(fs.writeFile)).toHaveBeenCalled();
   });
 });
 
@@ -1300,7 +1304,7 @@ describe('extract auto-retry', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     // Weapons: VALID_WEAPON passes the weapons schema on retry
     expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
     expect(written.extraction_metadata.weapons.count).toBe(1);
@@ -1316,7 +1320,7 @@ describe('extract auto-retry', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
     expect(written.extraction_metadata.weapons.count).toBe(0);
     expect(written.extraction_metadata.weapons.status).toBe('suspicious');
@@ -1340,7 +1344,7 @@ describe('extract auto-retry', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     // Weapons retry succeeded — auto_retried must be true even though status is 'success'
     expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
     expect(written.extraction_metadata.weapons.count).toBe(1);
@@ -1354,7 +1358,7 @@ describe('extract auto-retry', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     // Exactly 7 LLM calls (one per category: weapons, cyberware, gear, armor, fashion, programs, vehicles — no retries)
     expect(llm.complete.mock.calls.length).toBe(7);
     expect(written.extraction_metadata.weapons.auto_retried).toBeUndefined();
@@ -1388,7 +1392,7 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
     // No vectorService — third constructor arg omitted
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
     expect(written.extraction_metadata.weapons.count).toBe(1);
   });
@@ -1570,7 +1574,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     const warnings = written.extraction_metadata.programs?.validation_warnings;
     expect(warnings).toBeDefined();
     expect(warnings).toHaveLength(1);
@@ -1587,7 +1591,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
   });
 
@@ -1606,7 +1610,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     const warnings = written.extraction_metadata.programs?.validation_warnings;
     expect(warnings).toBeDefined();
     expect(warnings[0].fallback).toBe(true);
@@ -1624,7 +1628,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.fashion?.validation_warnings).toBeUndefined();
   });
 
@@ -1637,7 +1641,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     // Items should still be extracted despite validation failure
     expect(written.extraction_metadata.programs?.count).toBeGreaterThanOrEqual(0);
     expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
@@ -1651,7 +1655,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
   });
 
@@ -1663,7 +1667,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.programs?.validation_warnings).toBeUndefined();
   });
 });
@@ -1690,7 +1694,7 @@ describe('two-pass extraction', () => {
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.cyberware).toHaveLength(1);
     expect(written.cyberware[0].name).toBe('Appetite Controller');
     expect(written.cyberware[0].description).toBe('');
@@ -1715,7 +1719,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.cyberware[0].description).toBe('Basic neural interface.');
     expect(written.extraction_metadata.cyberware.table_only_count).toBeUndefined();
   });
@@ -1737,7 +1741,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.weapons).toHaveLength(1);
     expect(written.weapons[0].description).toBe('A heavy SMG.'); // LLM wins on rich field
   });
@@ -1755,7 +1759,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.programs).toHaveLength(1);
     expect(written.programs[0].name).toBe('Kraken');
     expect(written.programs[0].cost).toBe(1000);
@@ -1776,7 +1780,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.vehicles).toHaveLength(1);
     expect(written.vehicles[0].name).toBe('Aerondight');
     expect(written.vehicles[0].seats).toBe(4);
@@ -1797,7 +1801,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.armor).toHaveLength(1);
     expect(written.armor[0].name).toBe('Light Armorjack');
     expect(written.armor[0].covers).toEqual(['body']);
@@ -1819,7 +1823,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.armor).toHaveLength(1);
     expect(written.armor[0].penalty).toBe(-2);
   });
@@ -1837,7 +1841,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(1);
     expect(written.gear[0].name).toBe('Agent');
     expect(written.gear[0].category).toBe('Gear');
@@ -1858,7 +1862,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear).toHaveLength(0); // vehicle table must NOT be parsed as gear
   });
 
@@ -1875,7 +1879,7 @@ Cost: 100eb
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.fashion.table_only_count).toBeUndefined();
   });
 
@@ -1893,7 +1897,7 @@ Heavy SMG costs 100eb. Rate of Fire: 1. Damage: 3d6. Type: Ranged.
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.weapons).toHaveLength(1);
     expect(written.extraction_metadata.weapons.table_only_count).toBeUndefined();
   });
@@ -1915,7 +1919,174 @@ ${rows}
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[0][1] as string);
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear.length).toBeLessThanOrEqual(500);
   });
+});
+
+// ---------------------------------------------------------------------------
+// filterChunksForCategory — unit tests (issue #86)
+// Access private method via cast: (ext as any).filterChunksForCategory(...)
+// ---------------------------------------------------------------------------
+describe('filterChunksForCategory', () => {
+  const makeExtractor = () =>
+    new GameDataExtractor(createMockDb() as any, createMockLlm('[]') as any);
+
+  const filter = (extractor: GameDataExtractor, chunks: string[], category: string) =>
+    (extractor as any).filterChunksForCategory(chunks, category) as string[];
+
+  // Signal 1: confirmed table header (header + separator) with category discriminators
+  it('includes chunk with weapons table header (damage + rof)', () => {
+    const ext = makeExtractor();
+    const chunk = `## Page 5\n| Name | Damage | ROF | Cost |\n|---|---|---|---|\n| Pistol | 2d6 | 2 | 100eb |`;
+    expect(filter(ext, [chunk], 'weapons')).toContain(chunk);
+  });
+
+  it('includes chunk with cyberware table header (install)', () => {
+    const ext = makeExtractor();
+    const chunk = `## Page 10\n| Cyberware | Install | HL | Cost |\n|---|---|---|---|\n| Neural Link | Neuralware | 0 | 500eb |`;
+    expect(filter(ext, [chunk], 'cyberware')).toContain(chunk);
+  });
+
+  // Signal 2: section heading contains category keyword
+  it('includes chunk with category heading keyword', () => {
+    const ext = makeExtractor();
+    const chunk = `## Weapons and Gear\nSome prose about weapons here.`;
+    expect(filter(ext, [chunk], 'weapons')).toContain(chunk);
+  });
+
+  it('fashion: includes chunk with heading keyword "clothing"', () => {
+    const ext = makeExtractor();
+    const chunk = `## Clothing & Style\nIn 2045, clothing trends vary wildly.`;
+    expect(filter(ext, [chunk], 'fashion')).toContain(chunk);
+  });
+
+  it('fashion: includes chunk with "fashion" in heading', () => {
+    const ext = makeExtractor();
+    const chunk = `## Fashion Trends\n| Fashion Trend | Style | Cost |\n|---|---|---|\n| Generic Chic | Standard | 50eb |`;
+    expect(filter(ext, [chunk], 'fashion')).toContain(chunk);
+  });
+
+  // Signal 3: cost signal + category keyword in chunk body
+  it('includes chunk with cost signal and category keyword', () => {
+    const ext = makeExtractor();
+    const chunk = `## Night Market\nA variety of cyberware available. 500eb per unit.`;
+    expect(filter(ext, [chunk], 'cyberware')).toContain(chunk);
+  });
+
+  // Signal 4: zero-evidence exclusion — chunks with no pipe tables and no cost signal are excluded
+  it('excludes zero-evidence chunk (no tables, no cost signal) when other valid chunks exist', () => {
+    const ext = makeExtractor();
+    const zeroChunk = `## Page 3\nGeneral lore text with no specific signals.`;
+    const validChunk = `## Page 4\n| Name | Damage | ROF | Cost |\n|---|---|---|---|\n| Pistol | 2d6 | 2 | 100eb |`;
+    const result = filter(ext, [zeroChunk, validChunk], 'weapons');
+    expect(result).not.toContain(zeroChunk);
+    expect(result).toContain(validChunk);
+  });
+
+  // Signal 4: exclusion — chunk dominated by another category's confirmed exclusive table
+  it('excludes chunk dominated by another category exclusive table for unrelated category', () => {
+    const ext = makeExtractor();
+    // weapons table: confirmed header (damage + rof) + separator row
+    const weaponsChunk = `## Page 20\n| Name | Damage | ROF | Cost |\n|---|---|---|---|\n| Shotgun | 5d6 | 1 | 500eb |`;
+    // programs-relevant chunk — passes through as Signal 2 match (heading keyword)
+    const programsChunk = `## Netrunning Programs\nInterface programs available for purchase.`;
+    // Safety net requires at least one non-excluded chunk so it doesn't override the exclusion
+    const result = filter(ext, [weaponsChunk, programsChunk], 'programs');
+    expect(result).not.toContain(weaponsChunk);
+    expect(result).toContain(programsChunk);
+  });
+
+  // B1 fix: data row (no separator) must NOT be treated as a header for exclusion
+  it('does not exclude chunk where pipe row is a data row (no separator follows)', () => {
+    const ext = makeExtractor();
+    // Table continuation chunk: first pipe row is a data row (no separator line follows)
+    const chunk = `| Shotgun | 5d6 | 1 | 500eb |\n| Pistol | 2d6 | 2 | 100eb |`;
+    // Should NOT be excluded for fashion — has pipe table (positive evidence), Signal 4 includes it
+    expect(filter(ext, [chunk], 'fashion')).toContain(chunk);
+  });
+
+  // B2 fix: gear has no table discriminator — must not cause exclusion for other categories
+  it('does not exclude cyberware chunk due to "description" column (B2 gear guard)', () => {
+    const ext = makeExtractor();
+    // Cyberware table that has a Description column — would wrongly match gear if gear were in discriminators
+    const chunk = `## Cyberware\n| Name | Install | HL | Description | Cost |\n|---|---|---|---|---|\n| Cybereye | Cyberoptics | 2 | Enhances vision | 1000eb |`;
+    expect(filter(ext, [chunk], 'cyberware')).toContain(chunk);
+  });
+
+  // Safety net: never return empty array
+  it('returns all chunks if all would be filtered (safety net)', () => {
+    const ext = makeExtractor();
+    // Two weapon chunks passed for 'programs' — both would be excluded by Signal 4
+    const chunks = [
+      `## Page 1\n| Name | Damage | ROF |\n|---|---|---|\n| Pistol | 2d6 | 2 |`,
+      `## Page 2\n| Name | Damage | ROF |\n|---|---|---|\n| Rifle | 5d6 | 1 |`,
+    ];
+    // Safety net ensures at least the full set is returned rather than empty
+    const result = filter(ext, chunks, 'programs');
+    expect(result.length).toBeGreaterThan(0);
+  });
+});
+
+describe('gear-label routing fallback', () => {
+  // Tests the fix for items that fail destination schema validation after routing:
+  // instead of being dropped, they fall back to the gear catch-all bucket.
+  // Root cause: the gear prompt instructs the LLM to populate destination-specific fields
+  // (sp/penalty/covers for armor, etc.) but LLM compliance is non-deterministic.
+
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('gear item labeled "armor" but missing sp/penalty/covers falls back to gear, not dropped', async () => {
+    // Simulates: SkidRow PackShield extracted from a gear table by the gear LLM pass.
+    // LLM labels it category:"armor" (triggering routing) but omits the required
+    // armor fields (sp, penalty, covers), causing ARMOR_SCHEMA validation to fail.
+    const markdown = `## Gear\nSkidRow PackShield — Cost: 500eb (Expensive)\nA collapsible riot shield.\n`;
+    const db = createMockDb();
+    const llm = createMockLlm(JSON.stringify([{
+      name: 'SkidRow PackShield',
+      category: 'armor',   // signals routing attempt → armor bucket
+      cost: 500,
+      availability: 'expensive',
+      description: 'A collapsible riot shield.',
+      // sp, penalty, covers intentionally omitted — LLM failed to populate them
+    }]));
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH, ['gear']);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    // Item must be present in gear (fallback) — not silently dropped
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('SkidRow PackShield');
+    // Armor bucket must remain empty — routing attempt was correctly rejected
+    expect(written.armor).toHaveLength(0);
+  });
+
+  it('gear item labeled "cyberware" but missing required fields falls back to gear, not dropped', async () => {
+    // Simulates: a cyberware-adjacent item (e.g. Smart Glove) extracted from a gear table.
+    // LLM labels category:"cyberware" but omits type, humanity_loss, install — required by CYBERWARE_SCHEMA.
+    const markdown = `## Gear\nDynalar Xtra-Dex Smart Glove — Cost: 500eb (Expensive)\nEnhanced haptic gloves.\n`;
+    const db = createMockDb();
+    const llm = createMockLlm(JSON.stringify([{
+      name: 'Dynalar Xtra-Dex Smart Glove',
+      category: 'cyberware', // signals routing attempt → cyberware bucket
+      cost: 500,
+      availability: 'expensive',
+      description: 'Enhanced haptic gloves.',
+      // type, humanity_loss, install intentionally omitted
+    }]));
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH, ['gear']);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.gear).toHaveLength(1);
+    expect(written.gear[0].name).toBe('Dynalar Xtra-Dex Smart Glove');
+    expect(written.cyberware).toHaveLength(0);
+  });
+
 });
