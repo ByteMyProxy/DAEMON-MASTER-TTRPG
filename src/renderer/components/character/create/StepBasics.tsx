@@ -149,7 +149,7 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
             disabled={isFieldLocked(state, 'lifepath')}
             placeholder="Enter character backstory and history"
             rows={6}
-            className="flex w-full rounded-md border border-border bg-void px-3 py-2 text-sm text-text ring-offset-surface placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-cyan focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 flex-1"
+            className="flex w-full rounded-none border border-border bg-void px-3 py-2 text-sm text-text ring-offset-surface placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-cyan focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 flex-1"
           />
           <LockToggle
             locked={isFieldLocked(state, 'lifepath')}

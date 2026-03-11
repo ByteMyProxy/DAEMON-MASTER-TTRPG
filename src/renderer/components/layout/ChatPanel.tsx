@@ -17,11 +17,11 @@ import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
 
 function MechanicsCard({ block }: { block: MechanicsBlock }) {
   return (
-    <div className="mt-2 border border-neon-cyan/30 bg-void rounded p-2 text-xs font-mono text-text-muted">
+    <div className="mt-2 border border-neon-cyan/30 bg-void p-2 text-xs font-mono text-text-muted">
       <div className="flex items-center justify-between mb-1">
         <span className="text-neon-cyan text-xs font-bold tracking-wider">MECHANICS</span>
         {block.state_mutations && block.state_mutations.length > 0 && (
-          <span className="px-2 py-0.5 rounded text-xs border border-text-muted text-text-muted">
+          <span className="px-2 py-0.5 text-xs border border-text-muted text-text-muted">
             Applied
           </span>
         )}
@@ -135,7 +135,7 @@ function MessageBubble({
         {citations.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1">
             {citations.map((c, i) => (
-              <span key={i} className="text-xs text-text-muted bg-void border border-border rounded px-1">
+              <span key={i} className="text-xs text-text-muted bg-void border border-border px-1">
                 [{c.source_id.replace(/\.[^.]+$/, '')}]
               </span>
             ))}
@@ -150,21 +150,21 @@ function MessageBubble({
           <div className="flex gap-1 mt-1 opacity-0 hover:opacity-100 transition-opacity group-hover:opacity-100">
             <button
               onClick={() => onFeedback(message.id, 'up')}
-              className="p-1 rounded text-text-muted hover:text-neon-cyan transition-colors"
+              className="p-1 text-text-muted hover:text-neon-cyan transition-colors"
               title="Good response"
             >
               <ThumbsUp className="w-3 h-3" />
             </button>
             <button
               onClick={() => onFeedback(message.id, 'down')}
-              className="p-1 rounded text-text-muted hover:text-red-400 transition-colors"
+              className="p-1 text-text-muted hover:text-red-400 transition-colors"
               title="Bad response"
             >
               <ThumbsDown className="w-3 h-3" />
             </button>
             <button
               onClick={() => onFeedback(message.id, 'regen')}
-              className="p-1 rounded text-text-muted hover:text-neon-cyan transition-colors"
+              className="p-1 text-text-muted hover:text-neon-cyan transition-colors"
               title="Regenerate"
             >
               <RotateCcw className="w-3 h-3" />
@@ -257,7 +257,7 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
           maxLength={100}
-          className="flex-1 min-w-0 bg-void border border-neon-cyan/50 rounded px-1.5 py-0.5 text-xs text-text-primary focus:outline-none"
+          className="flex-1 min-w-0 bg-void border border-neon-cyan/50 px-1.5 py-0.5 text-xs text-text-primary focus:outline-none"
           autoFocus
         />
         <button onClick={() => void confirmEdit()} className="p-0.5 text-neon-green hover:text-neon-green/80"><Check className="w-3 h-3" /></button>
@@ -509,7 +509,7 @@ export function ChatPanel() {
                   />
                   <button
                     onClick={() => void handleNewChat()}
-                    className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                    className="p-1 text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
                     title="New chat"
                   >
                     <Plus className="w-4.5 h-4.5" />
@@ -520,7 +520,7 @@ export function ChatPanel() {
               )}
               <button
                 onClick={handleOpenHistory}
-                className="p-1 rounded text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                className="p-1 text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
                 title="Session history"
               >
                 <History className="w-4.5 h-4.5" />
@@ -586,12 +586,12 @@ export function ChatPanel() {
             placeholder={isBrowsing ? 'Viewing past session — read only' : 'What do you do? (Enter to send)'}
             disabled={inputDisabled}
             rows={4}
-            className="flex-1 resize-none rounded bg-void border border-border text-sm text-text-primary placeholder:text-text-muted px-2 py-1.5 focus:outline-none focus:border-neon-cyan/50 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex-1 resize-none bg-void border border-border text-sm text-text-primary placeholder:text-text-muted px-2 py-1.5 focus:outline-none focus:border-neon-cyan/50 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <button
             onClick={() => void handleSend()}
             disabled={!input.trim() || inputDisabled}
-            className="p-2 rounded bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan hover:bg-neon-cyan/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors flex-shrink-0"
+            className="p-2 bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan hover:bg-neon-cyan/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors flex-shrink-0"
             title="Send"
           >
             <Send className="w-4 h-4" />

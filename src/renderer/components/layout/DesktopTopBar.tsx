@@ -30,13 +30,13 @@ function Dropdown({ label, items }: { label: string; items: DropdownItem[] }) {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-0.5 px-2 py-1 rounded text-xs text-text-muted hover:text-text hover:bg-surface-raised transition-colors select-none"
+        className="flex items-center gap-0.5 px-2 py-1 text-xs uppercase tracking-widest font-mono text-text-muted hover:text-text hover:bg-surface-raised transition-colors select-none"
       >
         {label}
         <ChevronDown className="w-3 h-3" />
       </button>
       {open && (
-        <div className="absolute left-0 top-full mt-1 z-50 min-w-44 rounded-lg border border-border bg-surface shadow-2xl overflow-hidden">
+        <div className="absolute left-0 top-full mt-1 z-50 min-w-44 rounded-none border border-border border-l-2 border-l-amber/50 bg-surface shadow-2xl overflow-hidden">
           {items.map((item, i) =>
             item.separator ? (
               <div key={i} className="border-t border-border my-1" />
@@ -96,7 +96,7 @@ export function DesktopTopBar() {
     : 'No Campaign'
 
   return (
-    <div className="relative h-10 bg-surface border-b border-border flex items-center justify-between px-2 shrink-0 z-[200]">
+    <div className="relative h-10 bg-surface border-b border-amber/25 flex items-center justify-between px-2 shrink-0 z-[200]">
       {/* Left: Logo + Settings dropdowns */}
       <div className="flex items-center gap-1">
         <Dropdown label="DAEMON//MASTER" items={logoItems} />
@@ -104,8 +104,9 @@ export function DesktopTopBar() {
       </div>
 
       {/* Center: Campaign / session context */}
-      <span className="absolute left-1/2 -translate-x-1/2 text-xs text-text-muted truncate max-w-xs pointer-events-none">
-        {contextLabel}
+      <span className="absolute left-1/2 -translate-x-1/2 text-xs tracking-widest uppercase text-text-muted max-w-xs flex items-center gap-1.5 pointer-events-none">
+        <span className={`w-1.5 h-1.5 shrink-0 inline-block ${activeCampaign && currentSession ? 'bg-neon-green' : 'bg-amber/60'}`} />
+        <span className="truncate min-w-0">{contextLabel}</span>
       </span>
 
       {/* Right: Active Windows badge */}
@@ -113,10 +114,10 @@ export function DesktopTopBar() {
         <button
           onClick={() => setPanelOpen((v) => !v)}
           title="Active Windows"
-          className="relative flex items-center justify-center w-8 h-7 rounded border border-border bg-surface-raised hover:border-neon-cyan/50 hover:bg-surface transition-colors select-none group"
+          className="relative flex items-center justify-center w-8 h-7 border border-border bg-surface-raised hover:border-neon-cyan/50 hover:bg-surface transition-colors select-none group"
         >
           {/* Window chrome miniature */}
-          <div className="w-5 h-4 rounded-sm border border-text-muted/40 group-hover:border-neon-cyan/60 transition-colors overflow-hidden flex flex-col">
+          <div className="w-5 h-4 border border-text-muted/40 group-hover:border-neon-cyan/60 transition-colors overflow-hidden flex flex-col">
             <div className="h-1 bg-text-muted/20 group-hover:bg-neon-cyan/20 transition-colors shrink-0" />
             <div className="flex-1 bg-transparent" />
           </div>

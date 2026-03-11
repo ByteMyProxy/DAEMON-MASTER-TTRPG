@@ -354,7 +354,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
             className="pl-9"
           />
           {/* Search operators tooltip — visible on hover or focus */}
-          <div className={`absolute left-0 top-full mt-1 z-30 bg-surface border border-border rounded px-3 py-2 text-xs shadow-lg w-80 ${
+          <div className={`absolute left-0 top-full mt-1 z-30 bg-surface border border-border rounded-none px-3 py-2 text-xs shadow-lg w-80 ${
             searchFocused ? 'block' : 'hidden group-hover/search:block'
           }`}>
             <p className="font-semibold text-text mb-1.5">Search Operators</p>
@@ -412,9 +412,9 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
             const allLocked = skills.every((s) => isFieldLocked(state, s.name));
 
             return (
-              <div key={category} className="border border-border rounded-md">
+              <div key={category} className="border border-border rounded-none">
                 {/* Category Header */}
-                <div className="flex items-center justify-between px-4 py-2 bg-surface hover:bg-surface/80 transition-colors rounded-t-md">
+                <div className="flex items-center justify-between px-4 py-2 bg-surface hover:bg-surface/80 transition-colors">
                   <button
                     type="button"
                     onClick={() => toggleCategory(category)}
@@ -437,7 +437,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                   <button
                     type="button"
                     onClick={() => handleToggleGroupLock(category, skills)}
-                    className="p-1 rounded hover:bg-surface/60 transition-colors"
+                    className="p-1 rounded-none hover:bg-surface/60 transition-colors"
                     title={allLocked ? 'Unlock all in group' : 'Lock all in group'}
                   >
                     {allLocked ? (
@@ -480,7 +480,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                             {/* Hover description — show above for last row to avoid clip */}
                             {description && (
                               <span
-                                className={`hidden group-hover:block absolute left-0 z-20 bg-surface border border-border rounded px-3 py-1.5 text-xs text-text-muted shadow-lg max-w-xs whitespace-normal ${
+                                className={`hidden group-hover:block absolute left-0 z-20 bg-surface border border-border rounded-none px-3 py-1.5 text-xs text-text-muted shadow-lg max-w-xs whitespace-normal ${
                                   isLastInGroup ? 'bottom-full mb-1' : 'top-full mt-1'
                                 }`}
                               >

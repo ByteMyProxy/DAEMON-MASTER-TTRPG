@@ -212,7 +212,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       </div>
 
       {displayError && (
-        <div className="rounded-md border border-danger/50 bg-danger/10 p-3">
+        <div className="rounded-none border border-danger/50 bg-danger/10 p-3">
           <p className="text-sm text-danger">{displayError}</p>
         </div>
       )}
@@ -293,7 +293,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
               <div
                 key={character.id}
                 onClick={() => navigateToLibraryChar(character)}
-                className="rounded-lg border border-border bg-surface p-4 hover:border-neon-cyan/50 transition-colors cursor-pointer"
+                className="rounded-none border border-border bg-surface p-4 hover:border-neon-cyan/50 transition-colors cursor-pointer"
               >
                 <div className="flex items-start justify-between">
                   <h4 className="font-bold text-text">{character.name}</h4>

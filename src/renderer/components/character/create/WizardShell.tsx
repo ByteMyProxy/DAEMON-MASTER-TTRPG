@@ -176,7 +176,7 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
 
       {/* Compliance warnings panel */}
       {warningsOpen && warnings.length > 0 && (
-        <div className="rounded-md border border-yellow-400/50 bg-yellow-400/5 p-3 space-y-1">
+        <div className="rounded-none border border-yellow-400/50 bg-yellow-400/5 p-3 space-y-1">
           {warnings.map((w, i) => (
             <div key={i} className="flex items-start gap-2 text-sm">
               <AlertTriangle className={`w-4 h-4 mt-0.5 flex-shrink-0 ${w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'}`} />

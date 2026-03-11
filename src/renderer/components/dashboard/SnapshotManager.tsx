@@ -134,7 +134,7 @@ export function SnapshotManager() {
           {snapshots.map((snap) => (
             <div
               key={snap.id}
-              className="flex items-center justify-between rounded-md border border-border bg-void/50 px-3 py-2"
+              className="flex items-center justify-between rounded-none border border-border bg-void/50 px-3 py-2"
             >
               <div>
                 <p className="text-sm text-text">{snap.name}</p>
