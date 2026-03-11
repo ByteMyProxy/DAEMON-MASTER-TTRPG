@@ -9,6 +9,7 @@ import type {
   ExtractionCategoryMetadata,
   ExtractionCategoryStatus,
   ExtractionMetadata,
+  NormalizationWarning,
   ValidationWarning,
 } from '../../shared/types/rag.js';
 
@@ -139,22 +140,122 @@ function findLastDataRowIndex(lines: string[]): number {
   return -1;
 }
 
+/** Increment when normalization logic changes. server.ts startup scans
+ *  expansion JSONs and re-extracts any with normalization_version < this value. */
+export const NORMALIZATION_VERSION = 2;
+
 /**
  * Multi-pass normalization of Docling PDF-to-markdown output.
  * Removes known OCR/PDF-conversion artifacts before LLM extraction.
  *
- * Pass order (ordering is significant):
+ * Pass order (ordering is significant — see ordering dependency comment below):
+ *   0. Section boundary stripping (T2.9 ToC, T2.10 Index, T2.11 CharSheet)
  *   1. Remove <!-- image --> placeholders
  *   2. Remove page boundary debris blocks (fixed-signature detection)
  *   3. Remove standalone T2AT, ag, CJK character debris
  *   4. Global string replacements: &amp;→&, \uF6DC→1, name spacing fixes
- *   5. Table reconstruction: merge alt-fire/icon repeated-cell rows into
- *      preceding data row as 9th column; drop AnGeD rows and empty/None repeats
+ *  4a. Heading normalization: drop-cap repair (T2.2 Patterns A/B, Sub-B) + trailing noise
+ *  4b. Line debris: ## DATA blocks (T2.6), bare page refs (T2.7), standalone punctuation (T2.8)
+ *  4c. Single-char / short debris (T2.3) — MUST follow 4a (Sub-B needs orphaned capital)
+ *  4d. Page-to-table buffer (T2.13)
+ * 2.5. Duplicate header de-dup (T2.1) — applied after Pass 2
+ *   5. Table reconstruction: merge alt-fire/icon repeated-cell rows; T2.4 fashion rows; T2.5 merged-row warnings
+ *
+ * ORDERING DEPENDENCY: Pass 4a (heading repair / Sub-B) MUST run before Pass 4c
+ * (T2.3 single-char removal). Sub-B prepends an orphaned capital letter back onto
+ * a heading; if T2.3 runs first it strips that capital and Sub-B can't recover it.
  *
  * SEC: No backreferences inside quantified regex groups (ReDoS mitigation).
  * Adversarial input from user-uploaded PDFs cannot cause catastrophic backtracking.
  */
-export function normalizeDoclingMarkdown(markdown: string): string {
+export function normalizeDoclingMarkdown(markdown: string): { markdown: string; warnings: NormalizationWarning[] } {
+  const warnings: NormalizationWarning[] = [];
+
+  // ── Pass 0: section boundary stripping ────────────────────────────────────
+  // Removes non-game-data sections that inflate document size and confuse LLM extraction.
+  // Must run first — no point normalizing content we'll discard.
+  //
+  // T2.9: Table of Contents — anchor: trimmed line === '## contents'
+  //   Strip from anchor through the next ## heading that is NOT a sub-heading.
+  //
+  // T2.10: Index — anchor: trimmed line === '## index'
+  //   Strip from anchor through EOF (index is always at the end).
+  //
+  // T2.11: Character Sheet OCR cluster — mixed-caps form-label lines (≥3 within 10-line window)
+  //   Signals: /^[A-Z][a-zA-Z]*[A-Z][a-zA-Z]*$/ (e.g. GeaR, alIases, WounDeD)
+  //   Guard: skip table rows (line.startsWith('|')) to avoid false-positives on
+  //          camelCase cyberware names like CyberArm, CyberLeg, CyberEye (B2 fix).
+  //   Strip from cluster start through the next ## heading or EOF.
+  {
+    const raw = markdown.split('\n');
+    const kept: string[] = [];
+    // SEC: CharSheet regex is anchored, no nested quantifiers — no ReDoS risk.
+    const CHARSHEET_RE = /^[A-Z][a-zA-Z]*[A-Z][a-zA-Z]*$/;
+    const CHARSHEET_WINDOW = 10;
+    const CHARSHEET_THRESHOLD = 3;
+
+    let i = 0;
+    while (i < raw.length) {
+      const trimmed = raw[i].trim().toLowerCase();
+
+      // T2.9 — ToC anchor
+      if (trimmed === '## contents') {
+        i++;
+        while (i < raw.length) {
+          const t = raw[i].trim();
+          if (t.startsWith('##') && !t.startsWith('### ')) break; // next section heading
+          i++;
+        }
+        continue; // resume at the next ## heading (kept below)
+      }
+
+      // T2.10 — Index anchor
+      if (trimmed === '## index') {
+        break; // strip to EOF
+      }
+
+      // T2.11 — CharSheet cluster (look-ahead scan within CHARSHEET_WINDOW)
+      // Only trigger when the CURRENT line is a CharSheet-signal line (not a heading or table).
+      // This prevents false detection at game-data headings that merely precede a CharSheet section.
+      if (!raw[i].trim().startsWith('#') && !raw[i].trim().startsWith('|') && CHARSHEET_RE.test(raw[i].trim())) {
+        let clusterCount = 0;
+        const windowEnd = Math.min(i + CHARSHEET_WINDOW, raw.length);
+        for (let j = i; j < windowEnd; j++) {
+          const ln = raw[j].trim();
+          if (!ln.startsWith('|') && CHARSHEET_RE.test(ln)) clusterCount++;
+        }
+        if (clusterCount >= CHARSHEET_THRESHOLD) {
+          // Strip from here through next ## heading or EOF
+          i++;
+          while (i < raw.length) {
+            if (raw[i].trim().startsWith('##')) break;
+            i++;
+          }
+          continue;
+        }
+      }
+
+      kept.push(raw[i]);
+      i++;
+    }
+
+    // Pass 2.5: duplicate header de-dup (T2.1) — applied immediately after boundary stripping.
+    // Keep first occurrence of each all-caps ## heading (e.g. ## THE NEW STREET ECONOMY).
+    // SEC: Regex is anchored and bounded — no ReDoS risk.
+    const seenHeadings = new Set<string>();
+    const deduped: string[] = [];
+    const CAPS_HEADING_RE = /^## [A-Z ]{10,}$/;
+    for (const line of kept) {
+      if (CAPS_HEADING_RE.test(line.trim())) {
+        if (seenHeadings.has(line.trim())) continue; // drop duplicate
+        seenHeadings.add(line.trim());
+      }
+      deduped.push(line);
+    }
+
+    markdown = deduped.join('\n');
+  }
+
   // ── Pass 1: remove image placeholders ─────────────────────────────────────
   // Replace with empty string to preserve surrounding blank lines (line count stays constant).
   let lines = markdown.split('\n').map((line) => (line === '<!-- image -->' ? '' : line));
@@ -226,16 +327,193 @@ export function normalizeDoclingMarkdown(markdown: string): string {
 
   lines = text.split('\n');
 
+  // ── Pass 4a: heading normalization (T2.2 drop-cap repair + trailing noise) ─
+  // ORDERING DEPENDENCY: Must run before Pass 4c (T2.3 single-char removal).
+  // Sub-B scans ahead for an orphaned capital letter and prepends it to the heading.
+  // If T2.3 ran first it would strip that capital and Sub-B could not recover it.
+  //
+  // Pattern A: split-cap all-caps heading — ## V EHICLE COMBAT → ## VEHICLE COMBAT
+  //   Guard: continuation must start with ≥2 uppercase chars (not ## A Rockerboy).
+  //   SEC: Regex is anchored, no nested quantifiers — no ReDoS risk.
+  //
+  // Pattern B: split-cap title-case heading — ## W eapons → ## Weapons
+  //   Also handles ## he Three Methods + orphaned T on next line (Sub-B stateful).
+  //
+  // Trailing noise: spaced chars on ## lines only — ## Weapons w e a p o n s → ## Weapons
+  {
+    const DROP_CAP_A = /^(## )([A-Z]) ([A-Z]{2,}.*)$/;      // ## V EHICLE COMBAT
+    const DROP_CAP_B = /^(## )([A-Z]) ([a-z].*)$/;           // ## W eapons
+    const HEADING_LOWER_START = /^(## )([a-z].*)$/;           // ## he Three Methods (Sub-B target)
+    // SEC: Bounded quantifier {2,} — no ReDoS risk.
+    const TRAILING_SPACED = / ([a-z] ){2,}[a-z]?\s*$/;       // trailing "w e a p o n s"
+
+    const fixed: string[] = [];
+    for (let idx = 0; idx < lines.length; idx++) {
+      let line = lines[idx];
+
+      // Pattern A
+      const mA = DROP_CAP_A.exec(line);
+      if (mA) {
+        line = mA[1] + mA[2] + mA[3];
+      } else {
+        // Pattern B (and Sub-B)
+        const mB = DROP_CAP_B.exec(line);
+        if (mB) {
+          line = mB[1] + mB[2] + mB[3];
+        } else {
+          // Sub-B stateful: heading starts with lowercase — look ahead ≤2 lines for any
+          // standalone uppercase letter (the orphaned first char). Prepend it to the heading.
+          // e.g. "## he Three Methods\n\nT" → "## The Three Methods"
+          const mLower = HEADING_LOWER_START.exec(line);
+          if (mLower) {
+            for (let lookahead = 1; lookahead <= 2 && idx + lookahead < lines.length; lookahead++) {
+              const candidate = lines[idx + lookahead].trim();
+              if (/^[A-Z]$/.test(candidate)) {
+                line = mLower[1] + candidate + mLower[2]; // prepend orphaned capital
+                lines[idx + lookahead] = ''; // consume the orphaned capital
+                break;
+              } else if (candidate !== '') {
+                break; // non-empty non-matching line — stop looking
+              }
+            }
+          }
+        }
+      }
+
+      // Trailing noise: on ## lines only, strip " a b c " suffix
+      if (line.startsWith('## ')) {
+        line = line.replace(TRAILING_SPACED, '');
+      }
+
+      fixed.push(line);
+    }
+    lines = fixed;
+  }
+
+  // ── Pass 4b: line-level debris ────────────────────────────────────────────
+  // T2.6: ## DATA blocks — stateful; enter on trimmed line === '## DATA', drop until next blank or ##
+  // T2.7: bare page refs — /^Page \d+$/ drop (real markers are ## Page N)
+  // T2.8: standalone punctuation — ': ' or '▶'
+  {
+    const debris4b: string[] = [];
+    let inDataBlock = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+
+      if (trimmed === '## DATA') {
+        inDataBlock = true;
+        continue; // drop the ## DATA line itself
+      }
+      if (inDataBlock) {
+        if (trimmed === '' || trimmed.startsWith('#')) {
+          inDataBlock = false;
+          // Don't skip — fall through to push the exit line
+        } else {
+          continue; // still in DATA block, drop
+        }
+      }
+
+      // T2.7: bare page refs (NOT ## Page N markers)
+      if (/^Page \d+$/.test(trimmed)) continue;
+
+      // T2.8: standalone punctuation
+      if (trimmed === ':' || trimmed === '▶') continue;
+
+      debris4b.push(line);
+    }
+    lines = debris4b;
+  }
+
+  // ── Pass 4c: single-char / short debris (T2.3) ────────────────────────────
+  // MUST follow Pass 4a — Sub-B needs orphaned capitals to still be present.
+  // Only removes non-table lines to avoid stripping single-letter table cells.
+  // SEC: Regexes are anchored with bounded quantifiers — no ReDoS risk.
+  {
+    const SINGLE_CHAR_RE = /^[a-zA-Z]$/;
+    const SHORT_DEBRIS_RE = /^[a-zA-Z0-9\/-]{2,4}$/;
+    const cleaned4c: string[] = [];
+    for (let idx = 0; idx < lines.length; idx++) {
+      const line = lines[idx];
+      if (line.startsWith('|')) {
+        cleaned4c.push(line);
+        continue;
+      }
+      const trimmed = line.trim();
+      if (SINGLE_CHAR_RE.test(trimmed)) continue; // drop standalone letter
+      if (SHORT_DEBRIS_RE.test(trimmed)) {
+        // Adjacent-context guard: only drop if surrounded by empty/debris lines
+        const prevEmpty = idx === 0 || lines[idx - 1].trim() === '' || SINGLE_CHAR_RE.test(lines[idx - 1].trim()) || SHORT_DEBRIS_RE.test(lines[idx - 1].trim());
+        const nextEmpty = idx === lines.length - 1 || lines[idx + 1].trim() === '' || SINGLE_CHAR_RE.test(lines[idx + 1].trim()) || SHORT_DEBRIS_RE.test(lines[idx + 1].trim());
+        if (prevEmpty || nextEmpty) continue;
+      }
+      cleaned4c.push(line);
+    }
+    lines = cleaned4c;
+  }
+
+  // ── Pass 4d: page-to-table buffer (T2.13) ────────────────────────────────
+  // Insert blank line between ## Page N marker and immediately following table row.
+  // Prevents the chunker from treating the page marker as a table header row.
+  {
+    const PAGE_MARKER_RE = /^## Page \d+$/;
+    const buffered: string[] = [];
+    for (let idx = 0; idx < lines.length; idx++) {
+      buffered.push(lines[idx]);
+      if (PAGE_MARKER_RE.test(lines[idx].trim())) {
+        const next = lines[idx + 1];
+        if (next !== undefined && next.startsWith('|')) {
+          buffered.push(''); // insert blank line
+        }
+      }
+    }
+    lines = buffered;
+  }
+
   // ── Pass 5: table reconstruction ──────────────────────────────────────────
   // Merges alt-fire / icon repeated-cell rows into the preceding data row as
   // the 9th column. Each ranged weapon occupies exactly 2 rows in the Docling
   // output (data row + alt-fire row); this pass collapses them into one record.
   //
+  // Also handles:
+  //   T2.4: fashion grouping rows — strip rows with non-empty col[0] and all other cols empty
+  //          when context heading contains fashion/style/outfit keywords.
+  //   T2.5: merged gear rows — detect two eb amounts in cost cell with no comma between;
+  //          emit NormalizationWarning and leave row intact (feeds #146 audit).
+  //
   // Orphaned alt-fire rows (no preceding data row — e.g. chunk boundary split)
   // are silently dropped rather than appended to the wrong weapon.
-  const result: string[] = [];
+  //
+  // SEC: T2.5 regex [^,\n]{1,200} has explicit length bound — no ReDoS risk.
+  const FASHION_HEADING_RE = /fashion|style|outfit/i;
+  const MERGED_COST_RE = /\d+eb[^,\n]{1,200}\s+\d+eb/;
+  // Control char sanitizer for NormalizationWarning (S2 fix)
+  // Strip all control chars < 0x20 except \n (0x0A) and \t (0x09); also strip \r (0x0D) and DEL (0x7F).
+  function sanitizeWarningStr(s: string): string {
+    return s.replace(/[\x00-\x08\x0B\x0C\x0D\x0E-\x1F\x7F]/g, '').slice(0, 500);
+  }
 
-  for (const line of lines) {
+  const result: string[] = [];
+  let inFashionTable = false;
+  let lastFashionHeadingLine = -1;
+  const FASHION_HEADING_WINDOW = 50;
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx];
+
+    // Track fashion table context (T2.4)
+    if (line.startsWith('#')) {
+      if (FASHION_HEADING_RE.test(line)) {
+        inFashionTable = true;
+        lastFashionHeadingLine = lineIdx;
+      } else {
+        inFashionTable = false;
+      }
+    }
+    // Expire fashion context after FASHION_HEADING_WINDOW lines
+    if (inFashionTable && lineIdx - lastFashionHeadingLine > FASHION_HEADING_WINDOW) {
+      inFashionTable = false;
+    }
+
     // AnGeD rows: drop entirely (T1.2 — OCR page header artifact)
     if (ANGD_RE.test(line)) continue;
 
@@ -255,10 +533,32 @@ export function normalizeDoclingMarkdown(markdown: string): string {
       continue;
     }
 
+    // T2.4: fashion grouping rows — col[0] non-empty, all remaining cols empty
+    if (inFashionTable && line.startsWith('|') && line.endsWith('|') && !SEPARATOR_RE.test(line)) {
+      const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+      if (cells.length >= 2 && cells[0] !== '' && cells.slice(1).every((c) => c === '')) {
+        continue; // drop grouping row
+      }
+    }
+
+    // T2.5: merged gear row detection — two eb amounts in cost cell, no comma between
+    if (line.startsWith('|') && line.endsWith('|') && !SEPARATOR_RE.test(line)) {
+      const cells = line.slice(1, -1).split('|').map((c) => c.trim());
+      const costCell = cells.slice(1).find((c) => MERGED_COST_RE.test(c)) ?? '';
+      if (costCell) {
+        warnings.push({
+          type: 'merged_row',
+          rawLine: sanitizeWarningStr(line),
+          costCell: sanitizeWarningStr(costCell),
+        });
+        // Leave row intact — downstream #146 will handle remediation
+      }
+    }
+
     result.push(line);
   }
 
-  return result.join('\n');
+  return { markdown: result.join('\n'), warnings };
 }
 
 // ── Availability enum shared across all gamedata types ───────────────────────
@@ -674,6 +974,11 @@ export class GameDataExtractor {
       if (!outputPath.startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) {
         throw new Error(`[GameDataExtractor] outputPath escapes expansions directory`);
       }
+
+      // Normalize once here — all categories share the same input document.
+      // Warnings are document-level artifacts collected once, not per-category.
+      const { markdown: normalized, warnings: normWarnings } = normalizeDoclingMarkdown(markdown);
+
       const categories = targetCategories ?? VALID_CATEGORIES;
 
       // Initialise category progress counters so the frontend can show N/total in real time.
@@ -683,45 +988,40 @@ export class GameDataExtractor {
         .prepare('UPDATE documents SET extraction_categories_done = 0, extraction_categories_total = ? WHERE id = ?')
         .run(total, sourcebookId);
 
-      // Run per-category extraction in parallel — partial failures are first-class.
-      // allSettled ensures one failing category doesn't abort the others.
-      // Each category increments the done counter immediately on completion (success or fail)
-      // so the progress counter reflects real work finished, not just successes.
-      const settledResults = await Promise.allSettled(
-        categories.map(async (cat) => {
-          const result = await this.extractCategory(cat, markdown, sourceName);
+      // Sliding-window pool: cap concurrent category LLM calls to CATEGORY_CONCURRENCY.
+      // All 7 categories firing simultaneously causes CLI subprocesses to be SIGTERMed
+      // (exit 143) under resource pressure. Two concurrent workers keep throughput high
+      // while staying within the per-process budget.
+      // Partial failures remain first-class: each category increments the done counter
+      // immediately on completion (success or fail) so the progress bar reflects real work.
+      const CATEGORY_CONCURRENCY = 2;
+      const catResults: Partial<Record<ValidCategory, CategoryResult>> = {};
+      const catIter = categories[Symbol.iterator]();
+
+      const categoryWorker = async () => {
+        for (const cat of catIter) {
           try {
-            const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
-            if (warnings.length > 0) result.metadata.validation_warnings = warnings;
-          } catch (err) {
-            console.warn(`[GameDataExtractor] validateExtractedItems failed for ${sanitizeLog(cat)}, continuing without validation:`, // nosemgrep: unsafe-formatstring
-              err instanceof Error ? err.message : String(err));
+            const result = await this.extractCategory(cat, normalized, sourceName);
+            try {
+              const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
+              if (warnings.length > 0) result.metadata.validation_warnings = warnings;
+            } catch (err) {
+              console.warn(`[GameDataExtractor] validateExtractedItems failed for ${sanitizeLog(cat)}, continuing without validation:`, // nosemgrep: unsafe-formatstring
+                err instanceof Error ? err.message : String(err));
+            }
+            catResults[cat] = result;
+          } catch (err: unknown) {
+            const errMsg = err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200);
+            catResults[cat] = { metadata: { status: 'failed', count: 0, error: errMsg }, items: [] };
           }
           done++;
           database
             .prepare('UPDATE documents SET extraction_categories_done = ? WHERE id = ?')
             .run(done, sourcebookId);
-          return result;
-        }),
-      );
-
-      // Accumulate results — failed categories get error metadata, not a throw.
-      const catResults: Partial<Record<ValidCategory, CategoryResult>> = {};
-      settledResults.forEach((result, i) => {
-        const cat = categories[i];
-        if (result.status === 'fulfilled') {
-          catResults[cat] = result.value;
-        } else {
-          const errMsg =
-            result.reason instanceof Error
-              ? result.reason.message.slice(0, 200)
-              : String(result.reason).slice(0, 200);
-          catResults[cat] = {
-            metadata: { status: 'failed', count: 0, error: errMsg },
-            items: [],
-          };
         }
-      });
+      };
+
+      await Promise.all(Array.from({ length: CATEGORY_CONCURRENCY }, () => categoryWorker()));
 
       // Auto-retry suspicious categories with Cost:-narrowed markdown (one pass, no recursion).
       const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
@@ -729,7 +1029,8 @@ export class GameDataExtractor {
         .map(([cat]) => cat);
 
       if (suspiciousCategories.length > 0) {
-        const retryLines = markdown.split('\n');
+        // B1: use normalized (pre-processed) markdown, not raw — retries must operate on clean text.
+        const retryLines = normalized.split('\n');
         const costIndices = retryLines
           .map((line, i) => (line.includes('Cost:') ? i : -1))
           .filter((i) => i !== -1);
@@ -943,6 +1244,8 @@ export class GameDataExtractor {
       }
 
       // Build extraction_metadata, preserving existing metadata for untouched categories.
+      // normalization_version and normalization_warnings are written unconditionally here,
+      // intentionally overwriting any stale values from the existing JSON (targetCategories path).
       const prevMeta = (expansion.extraction_metadata ?? {}) as Partial<ExtractionMetadata>;
       expansion.extraction_metadata = {
         weapons: catResults.weapons?.metadata ?? prevMeta.weapons ?? { status: 'failed', count: 0 },
@@ -953,6 +1256,8 @@ export class GameDataExtractor {
         programs: catResults.programs?.metadata ?? prevMeta.programs ?? { status: 'failed', count: 0 },
         vehicles: catResults.vehicles?.metadata ?? prevMeta.vehicles ?? { status: 'failed', count: 0 },
         extracted_at: new Date().toISOString(),
+        normalization_version: NORMALIZATION_VERSION,
+        normalization_warnings: normWarnings,
       };
 
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
@@ -1207,12 +1512,11 @@ export class GameDataExtractor {
    */
   private async extractCategory(
     category: ValidCategory,
-    markdown: string,
+    markdown: string,  // pre-normalized by caller (extract() hoists normalizeDoclingMarkdown)
     sourceName: string,
   ): Promise<CategoryResult> {
     const systemPrompt = this.buildSystemPrompt(category);
-    const normalized = normalizeDoclingMarkdown(markdown);
-    const chunks = this.chunkDocument(normalized, MAX_CHUNK_BYTES);
+    const chunks = this.chunkDocument(markdown, MAX_CHUNK_BYTES);
 
     // Collect raw items from all chunks.
     const allRaw: unknown[] = [];
@@ -1260,7 +1564,7 @@ export class GameDataExtractor {
     const { valid, dropped } = this.validateItems(category, stripped);
 
     // Suspicious detection: LLM returned 0 items but document contains priced items.
-    const hasCostLines = normalized.includes('Cost:');
+    const hasCostLines = markdown.includes('Cost:');
     let status: ExtractionCategoryStatus = 'success';
     let suspicious_reason: string | undefined;
 

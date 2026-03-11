@@ -22,7 +22,7 @@ import { ConsequenceService } from './services/consequences/ConsequenceService.j
 import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
-import { GameDataExtractor } from './services/GameDataExtractor.js';
+import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { runBootstrap } from './services/SourcebookBootstrap.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
@@ -271,6 +271,88 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
         .catch((err: unknown) =>
           console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
         );
+    }
+
+    // Phase 6: Auto-re-normalization — scan extraction_complete/failed sourcebooks whose
+    // expansion JSON has normalization_version < NORMALIZATION_VERSION and re-extract them.
+    //
+    // TOCTOU fix (S1): atomic UPDATE first, THEN read JSON version. If version is already
+    // current, reset status back to extraction_complete and skip. This eliminates the
+    // race window between reading version and claiming the document.
+    //
+    // Path confinement: same stagingDir + path.resolve + startsWith pattern as the
+    // stranded-book loop above (see nosemgrep comments on lines 248-249).
+    const expansionDir = path.resolve('./data/expansions');
+    const outdatedCandidates = db.getDatabase()
+      .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
+      .all() as Array<{ id: string; source_name: string }>;
+
+    // Build work queue: claim each document atomically and check version before queueing.
+    type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number };
+    const renormQueue: RenormJob[] = [];
+
+    for (const doc of outdatedCandidates) {
+      // Atomic guard — same pattern as re-extract route (sourcebooks.ts).
+      // Claim before reading version; prevents race with UI re-extract button.
+      const claimed = db.getDatabase()
+        .prepare("UPDATE documents SET game_data_status='extracting' WHERE id=? AND game_data_status!='extracting'")
+        .run(doc.id);
+      if (claimed.changes === 0) continue; // already extracting (UI re-extract in flight)
+
+      const jsonPath = path.join(expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
+      if (!path.resolve(jsonPath).startsWith(expansionDir + path.sep)) {
+        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
+        continue;
+      }
+
+      let version = 0;
+      try {
+        const raw = await fs.readFile(jsonPath, 'utf-8');
+        version = (JSON.parse(raw) as { extraction_metadata?: { normalization_version?: number } })
+          ?.extraction_metadata?.normalization_version ?? 0;
+      } catch {
+        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
+        continue;
+      }
+
+      if (version >= NORMALIZATION_VERSION) {
+        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
+        continue;
+      }
+
+      const stagingFilePath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
+      if (!path.resolve(stagingFilePath).startsWith(path.resolve(stagingDir) + path.sep)) {
+        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
+        continue;
+      }
+
+      renormQueue.push({ id: doc.id, source_name: doc.source_name, stagingFilePath, version });
+    }
+
+    if (renormQueue.length > 0) {
+      // Sliding-window pool: RENORM_CONCURRENCY workers share one iterator.
+      // Each worker immediately picks up the next book when its current one finishes —
+      // no waiting for its partner. Caps concurrent LLM saturation (each book = 7 category
+      // extractions) while keeping throughput higher than strict sequential processing.
+      const RENORM_CONCURRENCY = 2;
+      const iter = renormQueue[Symbol.iterator]();
+
+      const renormWorker = async () => {
+        for (const job of iter) {
+          console.log(`[Server] Re-normalizing ${job.source_name} (version ${job.version} < ${NORMALIZATION_VERSION})`);  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal, validated at import
+          try {
+            await gameDataExtractor.extract(job.id, job.stagingFilePath);
+            gameDataService.reloadGameData();
+            vectorService.syncGameData().catch(err =>
+              console.warn('[Server] Game data sync failed after re-normalization (non-fatal):', err instanceof Error ? err.message : String(err))
+            );
+          } catch (err: unknown) {
+            console.error(`[Server] Re-normalization failed for ${job.source_name}:`, err instanceof Error ? err.message : String(err));  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: RENORM_CONCURRENCY }, renormWorker));
     }
   } catch (err: unknown) {
     console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));

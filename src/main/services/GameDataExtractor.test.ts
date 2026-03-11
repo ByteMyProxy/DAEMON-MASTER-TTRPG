@@ -325,28 +325,40 @@ describe('GameDataExtractor', () => {
 // ── normalizeDoclingMarkdown (exported pure function) ─────────────────────────
 
 describe('normalizeDoclingMarkdown', () => {
+  // Helper: extract just the markdown string from the return value.
+  // All existing Tier 1 tests use this; Tier 2 tests that need warnings use the full result.
+  function norm(input: string): string {
+    return normalizeDoclingMarkdown(input).markdown;
+  }
+
   it('replaces \\uF6DC glyph with "1"', () => {
-    expect(normalizeDoclingMarkdown('Hands Required: \uF6DC')).toBe('Hands Required: 1');
+    expect(norm('Hands Required: \uF6DC')).toBe('Hands Required: 1');
   });
 
   it('drops repeated-cell rows where all cells are "None"', () => {
     const noneRow = '| None | None | None | None |';
-    expect(normalizeDoclingMarkdown(noneRow)).toBe('');
+    expect(norm(noneRow)).toBe('');
   });
 
   it('drops repeated-cell rows where all cells are empty', () => {
     const emptyRow = '|  |  |  |  |';
-    expect(normalizeDoclingMarkdown(emptyRow)).toBe('');
+    expect(norm(emptyRow)).toBe('');
   });
 
   it('removes AnGeD artifact rows', () => {
     const row = '| AnGeD | AnGeD | AnGeD |';
-    expect(normalizeDoclingMarkdown(row)).toBe('');
+    expect(norm(row)).toBe('');
   });
 
   it('leaves clean markdown unchanged', () => {
     const clean = '# Chapter 1\n\nSome content.\n\n| Name | Cost |\n| Pistol | 50eb |';
-    expect(normalizeDoclingMarkdown(clean)).toEqual(clean);
+    expect(norm(clean)).toEqual(clean);
+  });
+
+  it('returns empty warnings array for clean input', () => {
+    const clean = '| Name | Cost |\n| Pistol | 50eb |';
+    const { warnings } = normalizeDoclingMarkdown(clean);
+    expect(warnings).toEqual([]);
   });
 
   // ── T1.1: Row Merge ─────────────────────────────────────────────────────────
@@ -362,8 +374,7 @@ describe('normalizeDoclingMarkdown', () => {
       '| SMG | Handgun | 2d6 | 30 (M Pistol) | 1 | 1 | YES | 100eb (Premium) |',
       altFireRow,
     ].join('\n');
-    const result = normalizeDoclingMarkdown(input);
-    expect(result).toBe(
+    expect(norm(input)).toBe(
       '| SMG | Handgun | 2d6 | 30 (M Pistol) | 1 | 1 | YES | 100eb (Premium) | Autofire (3) •Suppressive Fire |',
     );
   });
@@ -373,8 +384,7 @@ describe('normalizeDoclingMarkdown', () => {
       '| Medium Pistol | Handgun | 2d6 | 12 (M Pistol) | 2 | 1 | YES | 50eb (Costly) |',
       '| None | None | None | None | None | None | None | None |',
     ].join('\n');
-    const result = normalizeDoclingMarkdown(input);
-    expect(result).toBe(
+    expect(norm(input)).toBe(
       '| Medium Pistol | Handgun | 2d6 | 12 (M Pistol) | 2 | 1 | YES | 50eb (Costly) |',
     );
   });
@@ -384,8 +394,7 @@ describe('normalizeDoclingMarkdown', () => {
       '| Heavy Pistol | Handgun | 3d6 | 8 | 2 | 1 | YES | 100eb (Premium) |',
       '|  |  |  |  |  |  |  |  |',
     ].join('\n');
-    const result = normalizeDoclingMarkdown(input);
-    expect(result).toBe(
+    expect(norm(input)).toBe(
       '| Heavy Pistol | Handgun | 3d6 | 8 | 2 | 1 | YES | 100eb (Premium) |',
     );
   });
@@ -401,7 +410,7 @@ describe('normalizeDoclingMarkdown', () => {
       '| Blistering Poison | 3 | 3 | 1d6 | 2 | 200eb (Expensive) |',
       iconRow,
     ].join('\n');
-    const result = normalizeDoclingMarkdown(input);
+    const result = norm(input);
     expect(result).toContain('A pink glob exuding tiny soap bubbles.');
     expect(result).not.toContain('Icon :');
   });
@@ -409,28 +418,28 @@ describe('normalizeDoclingMarkdown', () => {
   // ── T1.4: Name spacing ──────────────────────────────────────────────────────
 
   it('fixes HeavySMG to Heavy SMG', () => {
-    expect(normalizeDoclingMarkdown('| HeavySMG | Handgun |')).toBe('| Heavy SMG | Handgun |');
+    expect(norm('| HeavySMG | Handgun |')).toBe('| Heavy SMG | Handgun |');
   });
 
   it('inserts space before ( when preceded by eb', () => {
-    expect(normalizeDoclingMarkdown('100eb(Premium)')).toBe('100eb (Premium)');
+    expect(norm('100eb(Premium)')).toBe('100eb (Premium)');
   });
 
   it('fixes Bows& Crossbows spacing', () => {
-    expect(normalizeDoclingMarkdown('Bows& Crossbows')).toBe('Bows & Crossbows');
+    expect(norm('Bows& Crossbows')).toBe('Bows & Crossbows');
   });
 
   // ── T1.5: HTML entity ───────────────────────────────────────────────────────
 
   it('decodes &amp; to &', () => {
-    expect(normalizeDoclingMarkdown('Smith &amp; Wesson')).toBe('Smith & Wesson');
+    expect(norm('Smith &amp; Wesson')).toBe('Smith & Wesson');
   });
 
   // ── T1.6: Image placeholders ────────────────────────────────────────────────
 
   it('removes <!-- image --> placeholders', () => {
     const input = '## Chapter\n\n<!-- image -->\n\n| Name |';
-    expect(normalizeDoclingMarkdown(input)).toBe('## Chapter\n\n\n\n| Name |');
+    expect(norm(input)).toBe('## Chapter\n\n\n\n| Name |');
   });
 
   // ── T1.7: Page debris ───────────────────────────────────────────────────────
@@ -445,7 +454,7 @@ describe('normalizeDoclingMarkdown', () => {
       '',
       '## Next Section',
     ].join('\n');
-    const result = normalizeDoclingMarkdown(input);
+    const result = norm(input);
     expect(result).toContain('| Gear | Cost |');
     expect(result).toContain('## Next Section');
     expect(result).not.toContain('687345');
@@ -454,36 +463,282 @@ describe('normalizeDoclingMarkdown', () => {
 
   it('exits debris block on prose line meeting 20-char threshold', () => {
     const input = ['687345', '524757554', 'Armor types vary widely.'].join('\n');
-    const result = normalizeDoclingMarkdown(input);
-    expect(result).toBe('Armor types vary widely.');
+    expect(norm(input)).toBe('Armor types vary widely.');
   });
 
   // ── T1.8: T2AT / ag ─────────────────────────────────────────────────────────
 
   it('removes T2AT standalone lines', () => {
     const input = 'Some text\nT2AT\nMore text';
-    expect(normalizeDoclingMarkdown(input)).toBe('Some text\nMore text');
+    expect(norm(input)).toBe('Some text\nMore text');
   });
 
   it('removes ag standalone lines', () => {
     const input = 'Some text\nag\nMore text';
-    expect(normalizeDoclingMarkdown(input)).toBe('Some text\nMore text');
+    expect(norm(input)).toBe('Some text\nMore text');
   });
 
   // ── T1.9: CJK debris ────────────────────────────────────────────────────────
 
   it('removes standalone CJK character lines', () => {
-    expect(normalizeDoclingMarkdown('号')).toBe('');
-    expect(normalizeDoclingMarkdown('电')).toBe('');
+    expect(norm('号')).toBe('');
+    expect(norm('电')).toBe('');
   });
 
   it('removes 电## artifact', () => {
-    expect(normalizeDoclingMarkdown('电##')).toBe('');
+    expect(norm('电##')).toBe('');
   });
 
   it('preserves lines with CJK embedded in longer text', () => {
     // CJK regex only removes 1–4 char standalone lines; 3-char strings are caught
-    expect(normalizeDoclingMarkdown('福满楼')).toBe('');
+    expect(norm('福满楼')).toBe('');
+  });
+});
+
+// ── Tier 2 normalization passes ───────────────────────────────────────────────
+
+describe('normalizeDoclingMarkdown — Tier 2', () => {
+  function norm(input: string): string {
+    return normalizeDoclingMarkdown(input).markdown;
+  }
+
+  // ── T2.1: Duplicate header de-dup ──────────────────────────────────────────
+
+  it('T2.1: removes duplicate all-caps ## headings, keeps first occurrence', () => {
+    const input = [
+      '## THE NEW STREET ECONOMY',
+      '| Item | Cost |',
+      '## SOME OTHER SECTION',
+      '## THE NEW STREET ECONOMY',
+      '| Duplicate |',
+    ].join('\n');
+    const result = norm(input);
+    const occurrences = result.split('## THE NEW STREET ECONOMY').length - 1;
+    expect(occurrences).toBe(1);
+    expect(result).toContain('## SOME OTHER SECTION');
+    expect(result).toContain('| Item | Cost |');
+  });
+
+  it('T2.1: does not remove short or mixed-case headings', () => {
+    const input = '## SKILLS\n## Weapons\n## SKILLS\n## Weapons';
+    const result = norm(input);
+    // SKILLS (6 chars) is below 10-char threshold — both kept
+    expect(result.split('## SKILLS').length - 1).toBe(2);
+    // Mixed-case not matched
+    expect(result.split('## Weapons').length - 1).toBe(2);
+  });
+
+  // ── T2.9: Table of Contents ────────────────────────────────────────────────
+
+  it('T2.9: removes ## contents ToC block through next ## section', () => {
+    const input = [
+      '## Chapter One',
+      '| Data | Row |',
+      '## contents',
+      'Introduction ... 1',
+      'Weapons ... 12',
+      'Cyberware ... 30',
+      '## Weapons',
+      '| Weapon | Cost |',
+    ].join('\n');
+    const result = norm(input);
+    expect(result).toContain('| Data | Row |');
+    expect(result).toContain('## Weapons');
+    expect(result).toContain('| Weapon | Cost |');
+    expect(result).not.toContain('Introduction ... 1');
+    expect(result).not.toContain('## contents');
+  });
+
+  // ── T2.10: Index ───────────────────────────────────────────────────────────
+
+  it('T2.10: removes ## index block through EOF', () => {
+    const input = [
+      '## Weapons',
+      '| Weapon | Cost |',
+      '## index',
+      'Armor, 45',
+      'Weapons, 12',
+    ].join('\n');
+    const result = norm(input);
+    expect(result).toContain('## Weapons');
+    expect(result).toContain('| Weapon | Cost |');
+    expect(result).not.toContain('## index');
+    expect(result).not.toContain('Armor, 45');
+  });
+
+  // ── T2.11: CharSheet OCR cluster ───────────────────────────────────────────
+
+  it('T2.11: removes CharSheet OCR cluster (3+ mixed-caps lines in 10-line window)', () => {
+    // CharSheet regex: /^[A-Z][a-zA-Z]*[A-Z][a-zA-Z]*$/ — starts uppercase, has mixed-caps
+    // Examples from CPR character sheet OCR: GeaR, AlIaseS, WounDeD
+    const input = [
+      '## Weapons',
+      '| Weapon | Cost |',
+      '## Character Sheet',
+      'GeaR',
+      'AlIaseS',
+      'WounDeD',
+      'Some more form labels',
+      '## Cyberware',
+      '| Cyberware | Cost |',
+    ].join('\n');
+    const result = norm(input);
+    expect(result).toContain('## Weapons');
+    expect(result).not.toContain('GeaR');
+    expect(result).not.toContain('AlIaseS');
+    expect(result).toContain('## Cyberware');
+    expect(result).toContain('| Cyberware | Cost |');
+  });
+
+  it('T2.11: does not strip table rows with camelCase names (B2 guard)', () => {
+    const input = [
+      '| CyberArm | 500eb |',
+      '| CyberLeg | 600eb |',
+      '| CyberEye | 200eb |',
+      '| Neural Link | 100eb |',
+    ].join('\n');
+    const result = norm(input);
+    expect(result).toContain('CyberArm');
+    expect(result).toContain('CyberLeg');
+    expect(result).toContain('CyberEye');
+  });
+
+  // ── T2.2: Heading drop-cap repair ─────────────────────────────────────────
+
+  it('T2.2 Pattern A: ## V EHICLE COMBAT → ## VEHICLE COMBAT', () => {
+    expect(norm('## V EHICLE COMBAT')).toBe('## VEHICLE COMBAT');
+  });
+
+  it('T2.2 Pattern A: ## S KILLS → ## SKILLS', () => {
+    expect(norm('## S KILLS')).toBe('## SKILLS');
+  });
+
+  it('T2.2 Pattern A guard: ## A Rockerboy unchanged (continuation not all-caps)', () => {
+    expect(norm('## A Rockerboy')).toBe('## A Rockerboy');
+  });
+
+  it('T2.2 Pattern A guard: ## A Tabletop RPG Primer unchanged', () => {
+    expect(norm('## A Tabletop RPG Primer')).toBe('## A Tabletop RPG Primer');
+  });
+
+  it('T2.2 Pattern B: ## W eapons → ## Weapons (NMI timeout fix)', () => {
+    expect(norm('## W eapons')).toBe('## Weapons');
+  });
+
+  it('T2.2 Pattern B: ## M elee Weapons → ## Melee Weapons', () => {
+    expect(norm('## M elee Weapons')).toBe('## Melee Weapons');
+  });
+
+  it('T2.2 Sub-B: orphaned capital on next line prepended to heading', () => {
+    const input = '## he Three Methods\n\nT';
+    expect(norm(input)).toBe('## The Three Methods\n\n');
+  });
+
+  it('T2.2 trailing noise: ## heading with trailing spaced chars stripped', () => {
+    expect(norm('## Weapons w e a p o n s')).toBe('## Weapons');
+    expect(norm('## Weapons, Ammunition and Gear w e a p o n s a n d a r m o r')).toBe('## Weapons, Ammunition and Gear');
+  });
+
+  it('T2.2 trailing noise: normal heading without trailing noise unchanged', () => {
+    expect(norm('## Weapons and Gear')).toBe('## Weapons and Gear');
+  });
+
+  // ── T2.3: Single-char debris ───────────────────────────────────────────────
+
+  it('T2.3: standalone single letter (non-table) removed', () => {
+    const input = 'Some text\nc\nMore text';
+    expect(norm(input)).toBe('Some text\nMore text');
+  });
+
+  it('T2.3: table cell with single letter preserved', () => {
+    const input = '| c | value |';
+    expect(norm(input)).toBe('| c | value |');
+  });
+
+  // ── T2.4: Fashion row removal ─────────────────────────────────────────────
+
+  it('T2.4: fashion grouping rows with empty price cols removed', () => {
+    const input = [
+      '## Fashion Items',
+      '| Item | Cost | Coverage |',
+      '| --- | --- | --- |',
+      '| Gang Colors |  |  |',
+      '| Leather Jacket | 50eb | Upper Body |',
+    ].join('\n');
+    const result = norm(input);
+    expect(result).not.toContain('| Gang Colors |  |  |');
+    expect(result).toContain('| Leather Jacket | 50eb | Upper Body |');
+  });
+
+  // ── T2.5: Merged row warning ──────────────────────────────────────────────
+
+  it('T2.5: dual-cost cell emits merged_row warning, row preserved', () => {
+    const input = '| Chemical Analyzer Computer | 1,000eb (Very Expensive) 50eb (Costly) |';
+    const { markdown: result, warnings } = normalizeDoclingMarkdown(input);
+    expect(result).toContain('Chemical Analyzer Computer');
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].type).toBe('merged_row');
+    expect(warnings[0].rawLine).toContain('Chemical Analyzer');
+  });
+
+  it('T2.5: single-cost cell does not emit warning', () => {
+    const input = '| Chemical Analyzer | 1,000eb (Very Expensive) |';
+    const { warnings } = normalizeDoclingMarkdown(input);
+    expect(warnings).toHaveLength(0);
+  });
+
+  // ── T2.6: ## DATA blocks ─────────────────────────────────────────────────
+
+  it('T2.6: ## DATA block removed until next blank line or heading', () => {
+    const input = [
+      '## Cyberware',
+      '## DATA',
+      'Full Cyberoptics listing...',
+      'Page 360',
+      '',
+      '| CyberEye | 200eb |',
+    ].join('\n');
+    const result = norm(input);
+    expect(result).not.toContain('## DATA');
+    expect(result).not.toContain('Full Cyberoptics listing');
+    expect(result).toContain('## Cyberware');
+    expect(result).toContain('| CyberEye | 200eb |');
+  });
+
+  // ── T2.7: Bare page refs ─────────────────────────────────────────────────
+
+  it('T2.7: bare "Page N" line removed', () => {
+    const input = 'Some text\nPage 91\nMore text';
+    expect(norm(input)).toBe('Some text\nMore text');
+  });
+
+  it('T2.7: ## Page N heading preserved', () => {
+    const input = '## Page 91\n| Name | Cost |';
+    expect(norm(input)).toContain('## Page 91');
+  });
+
+  // ── T2.8: Standalone punctuation ─────────────────────────────────────────
+
+  it('T2.8: standalone ▶ line removed', () => {
+    expect(norm('Before\n▶\nAfter')).toBe('Before\nAfter');
+  });
+
+  it('T2.8: standalone : line removed', () => {
+    expect(norm('Before\n:\nAfter')).toBe('Before\nAfter');
+  });
+
+  // ── T2.13: Page-to-table buffer ─────────────────────────────────────────
+
+  it('T2.13: blank line inserted between ## Page N and table row', () => {
+    const input = '## Page 4\n| Name | Cost |';
+    const result = norm(input);
+    expect(result).toBe('## Page 4\n\n| Name | Cost |');
+  });
+
+  it('T2.13: no extra blank inserted when already separated', () => {
+    const input = '## Page 4\n\n| Name | Cost |';
+    const result = norm(input);
+    expect(result).toBe('## Page 4\n\n| Name | Cost |');
   });
 });
 
