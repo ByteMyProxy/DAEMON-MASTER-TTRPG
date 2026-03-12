@@ -16,6 +16,7 @@ import { ReputationPage } from '@/pages/ReputationPage'
 import { CreateCampaignWindow } from '@/components/dashboard/CreateCampaignWindow'
 import { AssignCharacterWindow } from '@/components/character/AssignCharacterWindow'
 import { AdjustEBWindow } from '@/components/market/AdjustEBWindow'
+import { KeyboardShortcutsPage } from '@/pages/KeyboardShortcutsPage'
 
 export type ComponentKey =
   | 'chat'
@@ -34,6 +35,7 @@ export type ComponentKey =
   | 'createCampaign'
   | 'assignCharacter'
   | 'adjustEB'
+  | 'keyboardShortcuts'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -189,6 +191,14 @@ export function registerComponents() {
       minHeight: 380,
       allowedProps: ['characterId'],
     },
+    keyboardShortcuts: {
+      title: 'Keyboard Shortcuts',
+      defaultWidth: 680,
+      defaultHeight: 560,
+      minWidth: 480,
+      minHeight: 400,
+      allowedProps: [],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -213,6 +223,7 @@ export function registerComponents() {
     createCampaign: CreateCampaignWindow,
     assignCharacter: AssignCharacterWindow,
     adjustEB: AdjustEBWindow,
+    keyboardShortcuts: KeyboardShortcutsPage,
   }
 
   for (const [key, component] of Object.entries(pages)) {
