@@ -81,7 +81,7 @@ describe('restoreLayout', () => {
 
     useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
-    expect(useWindowManagerStore.getState().maxZIndex).toBe(102) // baseZ(100) + 2
+    expect(useWindowManagerStore.getState().maxZIndex).toBe(12) // BASE_Z(10) + 2
   })
 
   it('restores minimized state', () => {

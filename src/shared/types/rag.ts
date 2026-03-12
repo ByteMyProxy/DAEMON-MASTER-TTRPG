@@ -36,12 +36,16 @@ export interface ExtractionCategoryMetadata {
   suspicious_reason?: string;    // present on 'suspicious' (e.g. "0 items for likely-covered category")
   auto_retried?: boolean;        // true when category was retried after suspicious detection
   validation_warnings?: ValidationWarning[];
+  dropped_routing_items?: Array<{ name: string; target: string; ajv_errors: string }>;  // items dropped at gear-routing destination schema check
+  dropped_dedup_items?: Array<{ name: string; winning_category: string }>;              // gear items removed by cross-category dedup
+  truncated_count?: number;      // items silently cut by mergeTableAndLlmItems cap
 }
 
 export interface NormalizationWarning {
   type: 'merged_row';
-  rawLine: string;    // sanitized, max 500 chars, control chars stripped
-  costCell: string;   // sanitized, max 500 chars
+  rawLine: string;         // sanitized, max 500 chars, control chars stripped
+  costCell: string;        // sanitized, max 500 chars
+  candidate_names?: string[];  // item names extracted from rawLine pipe-split; enables Merged Rows tab correlation
 }
 
 export interface ExtractionMetadata {

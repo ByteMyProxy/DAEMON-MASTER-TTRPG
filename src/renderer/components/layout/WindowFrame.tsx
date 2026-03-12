@@ -378,6 +378,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       onDrag={onDrag}
       onDragEnd={onDragEnd}
       onPointerDown={() => focusWindow(win.id)}
+      onContextMenu={(e) => e.stopPropagation()}
       animate={{
         opacity: win.minimized ? 0 : 1,
         scale: win.minimized ? 0.15 : 1,

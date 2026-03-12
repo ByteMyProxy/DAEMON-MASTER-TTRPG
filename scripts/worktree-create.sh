@@ -14,6 +14,9 @@
 #   ./scripts/worktree-create.sh 95 feat/issue-95-my-feature
 #   ./scripts/worktree-create.sh --epic 42
 #   ./scripts/worktree-create.sh --epic 42 feat/epic-42-window-manager
+#
+# When building a new container in the worktree, be sure to run:
+# npm run build && docker compose -f docker-compose.worktree.yml up -d --build
 
 set -euo pipefail
 
@@ -74,7 +77,7 @@ source ~/.nvm/nvm.sh && nvm use 22
 npm install --silent
 
 echo "==> Building"
-npm run build
+npm run build && docker compose -f docker-compose.worktree.yml up -d --build
 
 # --- Create .env for worktree ---
 

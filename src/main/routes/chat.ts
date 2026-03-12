@@ -85,7 +85,19 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const character = await svc.campaignManager.exportCharacter(campaignId);
     const libraryCharId = await svc.campaignManager.getLibraryCharacterId(campaignId);
     const inventory = libraryCharId ? svc.inventoryService.getInventory(libraryCharId) : [];
-    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId, character, inventory });
+    // Inject compact program list for deterministic grounding — avoids Claude substituting
+    // parametric memory for structured mechanical data.
+    const rawPrograms = svc.gameDataService.getPrograms() as Array<Record<string, unknown>>;
+    const available_programs = rawPrograms.map((p) => ({
+      name: p.name,
+      type: p.type,
+      class: p.class,
+      cost: p.cost,
+      slot_cost: p.slot_cost,
+      ...(p.stats ? { stats: p.stats } : {}),
+      effect: p.effect,
+    }));
+    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId, character, inventory, available_programs });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(
       history,

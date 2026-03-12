@@ -47,7 +47,10 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     death_save: character.death_save ?? derived.deathSave,
     skills: (character.skills ?? []).filter((s) => s.level > 0),
     cyberware: character.cyberware,
-    gear: (character.gear ?? []).map((g) => typeof g === 'string' ? g.trim().slice(0, 200) : g),
+    gear: [
+      ...(character.gear ?? []).map((g) => typeof g === 'string' ? g.trim().slice(0, 200) : g),
+      ...state.programSelections.map((p) => p.name),
+    ],
     weapons: character.weapons,
     armor: character.armor,
     money: moneyRemaining,
