@@ -4,6 +4,7 @@ import { useCampaignStore } from '@/state/campaignStore'
 import { useSessionStore } from '@/state/sessionStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { ActiveWindowsPanel } from './ActiveWindowsPanel'
+import { ProfileMenu } from './ProfileMenu'
 
 // ---------------------------------------------------------------------------
 // Dropdown helpers
@@ -102,6 +103,7 @@ export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void })
       {/* Left: Logo + Settings dropdowns */}
       <div className="flex items-center gap-1">
         <Dropdown label="DAEMON//MASTER" items={logoItems} />
+        <ProfileMenu />
         <Dropdown label="Settings" items={settingsItems} />
       </div>
 

@@ -36,7 +36,7 @@ describe('restoreLayout', () => {
       snappedTo: null as null,
     }]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const { windows } = useWindowManagerStore.getState()
     expect(windows).toHaveLength(1)
@@ -53,7 +53,7 @@ describe('restoreLayout', () => {
       { componentKey: 'combat', x: 200, y: 200, width: 800, height: 600, minimized: false, maximized: false, snappedTo: null as null },
     ]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const { windows } = useWindowManagerStore.getState()
     expect(windows[0].id).toBeTruthy()
@@ -67,7 +67,7 @@ describe('restoreLayout', () => {
       { componentKey: 'combat', x: 200, y: 200, width: 800, height: 600, minimized: false, maximized: false, snappedTo: null as null },
     ]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const { windows } = useWindowManagerStore.getState()
     expect(windows.every((w) => w.focused === false)).toBe(true)
@@ -79,7 +79,7 @@ describe('restoreLayout', () => {
       { componentKey: 'combat', x: 200, y: 200, width: 800, height: 600, minimized: false, maximized: false, snappedTo: null as null },
     ]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     expect(useWindowManagerStore.getState().maxZIndex).toBe(102) // baseZ(100) + 2
   })
@@ -93,7 +93,7 @@ describe('restoreLayout', () => {
       snappedTo: null as null,
     }]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     expect(useWindowManagerStore.getState().windows[0].minimized).toBe(true)
   })
@@ -108,7 +108,7 @@ describe('restoreLayout', () => {
       restoreState: { x: 80, y: 80, width: 480, height: 700 },
     }]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const win = useWindowManagerStore.getState().windows[0]
     expect(win.maximized).toBe(true)
@@ -123,7 +123,7 @@ describe('restoreLayout', () => {
       snappedTo: 'left' as const,
     }]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     expect(useWindowManagerStore.getState().windows[0].snappedTo).toBe('left')
   })
@@ -135,7 +135,7 @@ describe('restoreLayout', () => {
       minimized: false, maximized: false, snappedTo: null as null,
     }]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const win = useWindowManagerStore.getState().windows[0]
     expect(win.title).toBe('Chat')
@@ -150,15 +150,15 @@ describe('restoreLayout', () => {
       minimized: false, maximized: false, snappedTo: null as null,
     }]
 
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const win = useWindowManagerStore.getState().windows[0]
     expect(win.minWidth).toBe(400)
     expect(win.minHeight).toBe(300)
   })
 
-  it('does nothing when passed an empty array', () => {
-    useWindowManagerStore.getState().restoreLayout([])
+  it('does nothing when passed an empty windows array', () => {
+    useWindowManagerStore.getState().restoreLayout({ windows: [], tabGroups: [] })
     expect(useWindowManagerStore.getState().windows).toHaveLength(0)
     expect(useWindowManagerStore.getState().maxZIndex).toBe(100) // unchanged
   })
@@ -174,7 +174,7 @@ describe('restoreLayout', () => {
       x: 200, y: 200, width: 800, height: 600,
       minimized: false, maximized: false, snappedTo: null as null,
     }]
-    useWindowManagerStore.getState().restoreLayout(persisted)
+    useWindowManagerStore.getState().restoreLayout({ windows: persisted, tabGroups: [] })
 
     const { windows } = useWindowManagerStore.getState()
     expect(windows).toHaveLength(1)
