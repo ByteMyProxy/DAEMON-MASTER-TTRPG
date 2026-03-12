@@ -12,7 +12,7 @@ import { apiClient } from '@/lib/api';
 import { useSourcebookStore } from '@/state/sourcebookStore';
 import type { StepProps } from './WizardShell';
 import type { CharacterWeapon } from '@shared/types/character';
-import type { Weapon } from '@shared/types/gamedata';
+import type { Weapon, NetrunnerProgram } from '@shared/types/gamedata';
 
 const WEAPON_TYPE_LABELS: Record<string, string> = {
   ranged: 'Ranged',
@@ -28,11 +28,17 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   const [fashionCost, setFashionCost] = useState('');
 
   const [weaponsCatalog, setWeaponsCatalog] = useState<Weapon[]>([]);
+  const [programsCatalog, setProgramsCatalog] = useState<NetrunnerProgram[]>([]);
+  const [programsOpen, setProgramsOpen] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
     apiClient.get<{ items: Weapon[] }>('/api/sourcebooks/catalog?category=weapons')
       .then((data) => { if (!cancelled) setWeaponsCatalog(data.items); })
       .catch((err) => { console.warn('[StepGearWeapons] catalog fetch failed:', err); });
+    apiClient.get<{ items: NetrunnerProgram[] }>('/api/sourcebooks/catalog?category=programs')
+      .then((data) => { if (!cancelled) setProgramsCatalog(data.items); })
+      .catch((err) => { console.warn('[StepGearWeapons] programs fetch failed:', err); });
     return () => { cancelled = true; };
   }, [catalogVersion]);
   const weapons = useMemo(() => {
@@ -53,6 +59,35 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
     });
     return groups;
   }, [weapons]);
+
+  const filteredPrograms = useMemo(() => {
+    if (state.sourcebookFilter === 'all') return programsCatalog;
+    return programsCatalog.filter((p) => (p as unknown as Record<string, unknown>).source === state.sourcebookFilter);
+  }, [programsCatalog, state.sourcebookFilter]);
+
+  const groupedPrograms = useMemo(() => {
+    const TYPE_ORDER = ['cyberdeck', 'booster', 'defender', 'attacker', 'black_ice', 'demon', 'hardware'];
+    const TYPE_LABELS: Record<string, string> = {
+      cyberdeck: 'Cyberdecks',
+      booster: 'Boosters',
+      defender: 'Defenders',
+      attacker: 'Attackers',
+      black_ice: 'Black ICE',
+      demon: 'Demons',
+      hardware: 'Hardware',
+    };
+    const groups: { type: string; label: string; items: NetrunnerProgram[] }[] = [];
+    for (const t of TYPE_ORDER) {
+      const items = filteredPrograms.filter((p) => p.type === t);
+      if (items.length > 0) groups.push({ type: t, label: TYPE_LABELS[t] ?? t, items });
+    }
+    return groups;
+  }, [filteredPrograms]);
+
+  const selectedProgramNames = useMemo(
+    () => new Set(state.programSelections.map((p) => p.name)),
+    [state.programSelections],
+  );
 
   const handleAddWeapon = (w: Weapon) => {
     dispatch({
@@ -301,6 +336,105 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
           </div>
         ))}
       </div>
+
+      {/* Programs & Cyberdecks Catalog */}
+      {programsCatalog.length > 0 && (
+        <div className="border border-border rounded-none">
+          <button
+            type="button"
+            onClick={() => setProgramsOpen(!programsOpen)}
+            className="flex items-center gap-2 w-full px-4 py-2 bg-surface hover:bg-surface/80 transition-colors"
+          >
+            {programsOpen ? (
+              <ChevronDown className="w-4 h-4 text-text-muted" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-text-muted" />
+            )}
+            <span className="font-semibold text-sm">
+              Programs &amp; Cyberdecks ({filteredPrograms.length})
+            </span>
+            {state.programSelections.length > 0 && (
+              <Badge variant="outline" className="ml-auto text-xs text-neon-cyan border-neon-cyan/50">
+                {state.programSelections.length} selected
+              </Badge>
+            )}
+          </button>
+          {programsOpen && (
+            <div className="p-3 space-y-4">
+              {groupedPrograms.map(({ type, label, items }) => (
+                <div key={type}>
+                  <h4 className="text-xs font-semibold text-text-muted mb-2 uppercase tracking-wider">
+                    {label}
+                  </h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {items.map((p) => {
+                      const alreadySelected = selectedProgramNames.has(p.name);
+                      return (
+                        <CatalogCard
+                          key={p.name}
+                          name={p.name}
+                          cost={p.cost}
+                          onAdd={alreadySelected ? undefined : () => dispatch({
+                            type: 'ADD_PROGRAM',
+                            program: { name: p.name, cost: p.cost, type: p.type, slot_cost: p.slot_cost },
+                          })}
+                        >
+                          <p className="text-xs text-text-muted line-clamp-2">{p.effect}</p>
+                          <div className="flex gap-1 flex-wrap mt-1">
+                            <Badge variant="outline" className="text-xs">{p.class}</Badge>
+                            {p.slot_cost > 0 && (
+                              <Badge variant="outline" className="text-xs">{p.slot_cost} slot{p.slot_cost !== 1 ? 's' : ''}</Badge>
+                            )}
+                            {p.stats && (
+                              <Badge variant="outline" className="text-xs font-mono">
+                                ATK {p.stats.atk} / DEF {p.stats.def} / REZ {p.stats.rez}
+                              </Badge>
+                            )}
+                            {alreadySelected && (
+                              <Badge className="text-xs bg-neon-cyan/20 text-neon-cyan border-neon-cyan/50">
+                                Selected
+                              </Badge>
+                            )}
+                          </div>
+                        </CatalogCard>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Selected Programs */}
+      {state.programSelections.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold text-text-muted">Selected Programs</h4>
+          {state.programSelections.map((p, i) => (
+            <div
+              key={`prog-${i}`}
+              className="flex items-center justify-between px-3 py-1.5 bg-surface rounded-none text-sm"
+            >
+              <div className="flex items-center gap-2">
+                <span>{p.name}</span>
+                <Badge variant="outline" className="text-xs text-text-muted">{p.type}</Badge>
+                <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
+                  {p.cost}eb
+                </Badge>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => dispatch({ type: 'REMOVE_PROGRAM', index: i })}
+                className="h-6 w-6 p-0 text-danger hover:text-danger"
+              >
+                <X className="w-3 h-3" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

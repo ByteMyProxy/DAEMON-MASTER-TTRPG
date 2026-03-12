@@ -52,9 +52,11 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     // file paths, SQL queries). The server error handler (server.ts:241-300)
     // enforces this via message whitelist and generic 500 fallback.
     // When adding new fields here, verify the backend only sends safe data.
-    const { characterName } = err;
+    const { characterName, validation_errors } = err;
     throw new ApiError(res.status, err.error || res.statusText, {
       ...(characterName !== undefined && { characterName }),
+      // validation_errors: string[] from approve-reextracted-item AJV failures — safe to expose
+      ...(Array.isArray(validation_errors) && { validation_errors }),
     });
   }
   if (res.status === 204) {

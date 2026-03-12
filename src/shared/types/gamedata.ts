@@ -144,7 +144,7 @@ export interface Gear {
 
 export interface NetrunnerProgram {
   name: string;
-  type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware';
+  type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware' | 'demon';
   class: string;             // Full class (e.g., "Anti-Personnel Black ICE", "Booster", "Cyberdeck")
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';

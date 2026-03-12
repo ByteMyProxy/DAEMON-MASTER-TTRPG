@@ -47,7 +47,7 @@ export function DesktopCanvas() {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.1 }}
                 className={[
-                  'absolute pointer-events-none z-[150] border-2 border-dashed border-neon-cyan/50',
+                  'absolute pointer-events-none z-[9999] border-2 border-dashed border-neon-cyan/50',
                   snapPreviewZone === 'full'
                     ? 'inset-0'
                     : snapPreviewZone === 'left'

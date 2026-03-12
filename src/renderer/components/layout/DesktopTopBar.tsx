@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { ChevronDown, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, Search } from 'lucide-react'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useSessionStore } from '@/state/sessionStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
@@ -11,11 +11,12 @@ import { ProfileMenu } from './ProfileMenu'
 // ---------------------------------------------------------------------------
 
 type DropdownItem =
-  | { label: string; onClick?: () => void; separator?: false }
-  | { separator: true; label?: never; onClick?: never }
+  | { label: string; onClick?: () => void; separator?: false; submenu?: DropdownItem[] }
+  | { separator: true; label?: never; onClick?: never; submenu?: never }
 
 function Dropdown({ label, items }: { label: string; items: DropdownItem[] }) {
   const [open, setOpen] = useState(false)
+  const [openSubmenu, setOpenSubmenu] = useState<string | null>(null)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -41,6 +42,33 @@ function Dropdown({ label, items }: { label: string; items: DropdownItem[] }) {
           {items.map((item, i) =>
             item.separator ? (
               <div key={i} className="border-t border-border my-1" />
+            ) : item.submenu ? (
+              <div key={i}>
+                <button
+                  onClick={() => setOpenSubmenu(openSubmenu === item.label ? null : item.label!)}
+                  className="w-full text-left flex items-center justify-between px-3 py-1.5 text-xs text-text-muted hover:text-text hover:bg-surface-raised transition-colors"
+                >
+                  {item.label}
+                  <ChevronRight className={`w-3 h-3 transition-transform duration-150 ${openSubmenu === item.label ? 'rotate-90' : ''}`} />
+                </button>
+                {openSubmenu === item.label && (
+                  <div className="border-l border-border/60 ml-3">
+                    {item.submenu.map((sub, j) =>
+                      sub.separator ? (
+                        <div key={j} className="border-t border-border my-1" />
+                      ) : (
+                        <button
+                          key={j}
+                          onClick={() => { sub.onClick?.(); setOpen(false); setOpenSubmenu(null) }}
+                          className="w-full text-left px-3 py-1.5 text-xs text-text-muted hover:text-text hover:bg-surface-raised transition-colors"
+                        >
+                          {sub.label}
+                        </button>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
             ) : (
               <button
                 key={i}
@@ -86,8 +114,15 @@ export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void })
 
   const settingsItems: DropdownItem[] = [
     { label: 'General', onClick: () => openWindow('settings') },
-    { label: 'Sourcebooks', onClick: () => openWindow('sourcebooks') },
-    { label: 'Sourcebook Cache', onClick: () => openWindow('sourcebookCache') },
+    {
+      label: 'Sourcebooks',
+      submenu: [
+        { label: 'Manage', onClick: () => openWindow('sourcebooks') },
+        { label: 'Cache', onClick: () => openWindow('sourcebookCache') },
+        { label: 'Category Health', onClick: () => openWindow('sourcebookCatalog') },
+        { label: 'Audit', onClick: () => openWindow('sourcebookAudit') },
+      ],
+    },
     { separator: true },
     { label: 'Keyboard Shortcuts', onClick: () => openWindow('keyboardShortcuts') },
   ]

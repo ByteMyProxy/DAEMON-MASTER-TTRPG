@@ -845,8 +845,8 @@ router.post('/:id/re-extract',
         throw new ValidationError('Invalid sourcebook ID format');
       }
 
-      // Validate optional categories array
-      const { categories } = req.body as { categories?: unknown };
+      // Validate optional categories array and per-book item cap override
+      const { categories, max_items_per_category } = req.body as { categories?: unknown; max_items_per_category?: unknown };
       let targetCategories: ValidCategory[] | undefined;
       if (categories !== undefined) {
         const VALID_CATEGORY_SET = new Set<string>(['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles']);
@@ -854,6 +854,14 @@ router.post('/:id/re-extract',
           throw new ValidationError('categories must be an array of valid category names');
         }
         targetCategories = categories as ValidCategory[];
+      }
+      let maxItemsPerCategory: number | undefined;
+      if (max_items_per_category !== undefined) {
+        const parsed = Number(max_items_per_category);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 10000) {
+          throw new ValidationError('max_items_per_category must be an integer between 1 and 10000');
+        }
+        maxItemsPerCategory = parsed;
       }
 
       // Fetch document to get source_name for staging path
@@ -897,7 +905,7 @@ router.post('/:id/re-extract',
       }
 
       // Fire-and-forget: extract() manages game_data_status internally via try/finally
-      svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories)
+      svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories, { maxItemsPerCategory })
         .then(() => {
           svc.gameDataService.reloadGameData();
           svc.vectorService.syncGameData().catch(err =>

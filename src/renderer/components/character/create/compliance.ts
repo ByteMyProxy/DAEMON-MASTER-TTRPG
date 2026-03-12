@@ -73,6 +73,11 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
     fashionSpent += f.cost;
   }
 
+  // Programs & cyberdecks (catalog items with known costs)
+  for (const p of state.programSelections || []) {
+    spent += p.cost;
+  }
+
   return { spent, fashionSpent };
 }
 
