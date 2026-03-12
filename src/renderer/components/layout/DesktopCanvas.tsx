@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import {
   MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star,
+  Layout, Minus, Maximize2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
@@ -22,7 +23,7 @@ const CANVAS_APPS: Array<{ key: ComponentKey; label: string; Icon: LucideIcon }>
 ]
 
 export function DesktopCanvas() {
-  const { windows, openWindow } = useWindowManagerStore()
+  const { windows, openWindow, minimizeAll, restoreAll, arrangeTile } = useWindowManagerStore()
   const snapPreviewZone = useSnapPreviewStore((s) => s.zone)
 
   return (
@@ -45,9 +46,14 @@ export function DesktopCanvas() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.1 }}
-                className={`absolute top-0 bottom-0 w-1/2 pointer-events-none z-[150] border-2 border-dashed border-neon-cyan/50 ${
-                  snapPreviewZone === 'left' ? 'left-0' : 'right-0'
-                }`}
+                className={[
+                  'absolute pointer-events-none z-[150] border-2 border-dashed border-neon-cyan/50',
+                  snapPreviewZone === 'full'
+                    ? 'inset-0'
+                    : snapPreviewZone === 'left'
+                      ? 'top-0 bottom-0 left-0 w-1/2'
+                      : 'top-0 bottom-0 right-0 w-1/2',
+                ].join(' ')}
                 style={{ boxShadow: 'inset 0 0 60px 0 rgba(0,240,255,0.04)' }}
               />
             )}
@@ -63,6 +69,33 @@ export function DesktopCanvas() {
 
       <ContextMenu.Portal>
         <ContextMenu.Content className="z-[9999] w-48 rounded-none border border-border border-l-2 border-l-amber/50 bg-surface-raised p-1 shadow-xl">
+          {/* Window management commands */}
+          <ContextMenu.Item
+            onSelect={() => arrangeTile()}
+            className="flex cursor-pointer select-none items-center gap-2 px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
+          >
+            <Layout className="w-4 h-4 shrink-0" />
+            Arrange Windows
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            onSelect={() => minimizeAll()}
+            className="flex cursor-pointer select-none items-center gap-2 px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
+          >
+            <Minus className="w-4 h-4 shrink-0" />
+            Minimize All
+          </ContextMenu.Item>
+          <ContextMenu.Item
+            onSelect={() => restoreAll()}
+            className="flex cursor-pointer select-none items-center gap-2 px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
+          >
+            <Maximize2 className="w-4 h-4 shrink-0" />
+            Restore All
+          </ContextMenu.Item>
+
+          {/* Separator between management and app launcher */}
+          <ContextMenu.Separator className="my-1 h-px bg-amber/15" />
+
+          {/* Existing "Open App" section — unchanged */}
           <p className="text-[11px] text-text-muted uppercase tracking-widest px-2 py-1">
             Open App
           </p>
