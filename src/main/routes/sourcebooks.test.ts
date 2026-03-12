@@ -581,7 +581,8 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
       REEXTRACT_UUID,
       expect.stringContaining('test-book.md'),
       ['weapons', 'cyberware'],
-      expect.anything() // expectedCategories: Set from ragSearch.detectExpectedCategories
+      expect.anything(), // expectedCategories: Set from ragSearch.detectExpectedCategories
+      expect.anything()  // options: { maxItemsPerCategory }
     );
   });
 });

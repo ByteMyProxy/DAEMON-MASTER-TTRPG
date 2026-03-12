@@ -73,7 +73,7 @@ describe('GameDataLoader', () => {
     it('returns an array of programs', () => {
       const programs = getNetrunnerPrograms();
       expect(Array.isArray(programs)).toBe(true);
-      expect(programs.length).toBe(24);
+      expect(programs.length).toBe(40);
     });
 
     it('validates program structure', () => {
@@ -102,7 +102,7 @@ describe('GameDataLoader', () => {
 
     it('validates type enum values', () => {
       const programs = getNetrunnerPrograms();
-      const validTypes = ['booster', 'defender', 'attacker', 'black_ice'];
+      const validTypes = ['booster', 'defender', 'attacker', 'black_ice', 'demon', 'cyberdeck', 'hardware'];
       programs.forEach(program => {
         expect(validTypes).toContain(program.type);
       });
@@ -119,7 +119,7 @@ describe('GameDataLoader', () => {
     it('validates slot_cost values', () => {
       const programs = getNetrunnerPrograms();
       programs.forEach(program => {
-        expect([1, 2]).toContain(program.slot_cost);
+        expect([0, 1, 2]).toContain(program.slot_cost);
       });
     });
 
@@ -133,7 +133,7 @@ describe('GameDataLoader', () => {
 
     it('validates regular programs have 1 slot cost', () => {
       const programs = getNetrunnerPrograms();
-      const regularPrograms = programs.filter(p => p.type !== 'black_ice');
+      const regularPrograms = programs.filter(p => ['booster', 'defender', 'attacker'].includes(p.type));
       regularPrograms.forEach(program => {
         expect(program.slot_cost).toBe(1);
       });
@@ -152,7 +152,7 @@ describe('GameDataLoader', () => {
 
     it('validates regular programs do not have PER and SPD', () => {
       const programs = getNetrunnerPrograms();
-      const regularPrograms = programs.filter(p => p.type !== 'black_ice');
+      const regularPrograms = programs.filter(p => ['booster', 'defender', 'attacker'].includes(p.type));
       regularPrograms.forEach(program => {
         expect(program.stats.per).toBeUndefined();
         expect(program.stats.spd).toBeUndefined();
@@ -179,7 +179,7 @@ describe('GameDataLoader', () => {
 
     it('returns only attackers', () => {
       const attackers = getProgramsByType('attacker');
-      expect(attackers.length).toBe(8);
+      expect(attackers.length).toBe(9);
       attackers.forEach(program => {
         expect(program.type).toBe('attacker');
       });
@@ -187,7 +187,7 @@ describe('GameDataLoader', () => {
 
     it('returns only black_ice', () => {
       const blackICE = getProgramsByType('black_ice');
-      expect(blackICE.length).toBe(9);
+      expect(blackICE.length).toBe(12);
       blackICE.forEach(program => {
         expect(program.type).toBe('black_ice');
       });
@@ -197,7 +197,7 @@ describe('GameDataLoader', () => {
   describe('getBlackICE', () => {
     it('returns all Black ICE programs', () => {
       const blackICE = getBlackICE();
-      expect(blackICE.length).toBe(9);
+      expect(blackICE.length).toBe(12);
       blackICE.forEach(ice => {
         expect(ice.type).toBe('black_ice');
       });
@@ -327,8 +327,14 @@ describe('GameDataLoader', () => {
       const defenders = getProgramsByType('defender');
       const attackers = getProgramsByType('attacker');
       const blackICE = getProgramsByType('black_ice');
+      const demons = getProgramsByType('demon');
+      const cyberdecks = getProgramsByType('cyberdeck');
+      const hardware = getProgramsByType('hardware');
 
-      expect(all.length).toBe(boosters.length + defenders.length + attackers.length + blackICE.length);
+      expect(all.length).toBe(
+        boosters.length + defenders.length + attackers.length + blackICE.length +
+        demons.length + cyberdecks.length + hardware.length
+      );
     });
 
     it('has no duplicate program names', () => {

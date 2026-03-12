@@ -93,6 +93,12 @@ export const COMPONENT_DEFAULTS: Record<
   }
 > = {}
 
+// Windows are kept in a bounded z-index range [BASE_Z, BASE_Z + N-1] so they never
+// exceed the topbar stacking context (z-[200]) or the snap overlay (z-[9999]).
+// focusWindow and openWindow re-normalize the entire stack rather than incrementing
+// a monotonic counter, which would eventually push windows above the UI chrome.
+const BASE_Z = 10
+
 /** Compute balanced grid dimensions for N items */
 function computeGrid(n: number): { cols: number; rows: number } {
   if (n <= 0) return { cols: 1, rows: 1 }
@@ -110,7 +116,7 @@ function computeGrid(n: number): { cols: number; rows: number } {
 
 export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   windows: [],
-  maxZIndex: 100,
+  maxZIndex: BASE_Z,
   tabGroups: [],
 
   openWindow(componentKey, initialProps) {
@@ -138,29 +144,27 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
     // update its initialProps so components can react to navigation changes (e.g. tab switching)
     const existing = get().windows.find((w) => w.componentKey === componentKey)
     if (existing) {
-      const nextZ = get().maxZIndex + 1
-      set((s) => ({
-        maxZIndex: nextZ,
-        windows: s.windows.map((w) =>
-          w.id === existing.id
-            ? {
-                ...w,
-                zIndex: nextZ,
-                minimized: false,
-                focused: true,
-                ...(safeProps !== undefined ? { initialProps: safeProps } : {}),
-              }
-            : { ...w, focused: false }
-        ),
-      }))
+      set((s) => {
+        const sorted = [...s.windows].sort((a, b) => a.zIndex - b.zIndex)
+        const reordered = [...sorted.filter((w) => w.id !== existing.id), sorted.find((w) => w.id === existing.id)!]
+        const zMap = new Map(reordered.map((w, i) => [w.id, BASE_Z + i]))
+        return {
+          maxZIndex: BASE_Z + s.windows.length - 1,
+          windows: s.windows.map((w) =>
+            w.id === existing.id
+              ? { ...w, zIndex: zMap.get(w.id)!, minimized: false, focused: true, ...(safeProps !== undefined ? { initialProps: safeProps } : {}) }
+              : { ...w, zIndex: zMap.get(w.id) ?? w.zIndex, focused: false }
+          ),
+        }
+      })
       return
     }
 
-    const nextZ = get().maxZIndex + 1
     const offset = get().windows.length * 24
+    const newZ = BASE_Z + get().windows.length // new window lands on top
 
     set((s) => ({
-      maxZIndex: nextZ,
+      maxZIndex: newZ,
       windows: [
         ...s.windows,
         {
@@ -173,7 +177,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
           height: defaultHeight,
           minWidth,
           minHeight,
-          zIndex: nextZ,
+          zIndex: newZ,
           minimized: false,
           maximized: false,
           focused: true,
@@ -193,16 +197,20 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   },
 
   focusWindow(id) {
-    const nextZ = get().maxZIndex + 1
-    set((s) => ({
-      maxZIndex: nextZ,
-      windows: s.windows.map((w) => ({
-        ...w,
-        focused: w.id === id,
-        zIndex: w.id === id ? nextZ : w.zIndex,
-        minimized: w.id === id ? false : w.minimized,
-      })),
-    }))
+    set((s) => {
+      const sorted = [...s.windows].sort((a, b) => a.zIndex - b.zIndex)
+      const reordered = [...sorted.filter((w) => w.id !== id), sorted.find((w) => w.id === id)!].filter(Boolean)
+      const zMap = new Map(reordered.map((w, i) => [w.id, BASE_Z + i]))
+      return {
+        maxZIndex: BASE_Z + s.windows.length - 1,
+        windows: s.windows.map((w) => ({
+          ...w,
+          focused: w.id === id,
+          zIndex: zMap.get(w.id) ?? w.zIndex,
+          minimized: w.id === id ? false : w.minimized,
+        })),
+      }
+    })
   },
 
   moveWindow(id, x, y) {
@@ -321,7 +329,6 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   restoreLayout(snapshot) {
     const { windows: persisted, tabGroups: persistedGroups } = snapshot
     if (persisted.length === 0) return
-    const baseZ = 100
     const newWindows: WindowState[] = persisted.map((pw, i) => {
       const defaults = COMPONENT_DEFAULTS[pw.componentKey] ?? {
         title: pw.componentKey, defaultWidth: pw.width, defaultHeight: pw.height,
@@ -337,7 +344,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
         height: pw.height,
         minWidth: defaults.minWidth,
         minHeight: defaults.minHeight,
-        zIndex: baseZ + i,
+        zIndex: BASE_Z + i,
         minimized: pw.minimized,
         maximized: pw.maximized,
         focused: false,
@@ -361,7 +368,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
         validIndices.forEach((idx) => { newWindows[idx].tabGroupId = groupId })
         return [{ id: groupId as string, windowIds, activeId }]
       })
-    set({ windows: newWindows, tabGroups: newTabGroups, maxZIndex: baseZ + persisted.length })
+    set({ windows: newWindows, tabGroups: newTabGroups, maxZIndex: BASE_Z + persisted.length })
   },
 
   pushHistory(id, route) {

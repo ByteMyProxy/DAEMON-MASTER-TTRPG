@@ -1,4 +1,4 @@
-import { Database } from 'lucide-react';
+import { Database, ShieldAlert } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useDockStore } from '@/state/dockStore';
@@ -54,6 +54,15 @@ export function SettingsPage() {
               <div>
                 <p className="font-medium text-text">Sourcebook Cache</p>
                 <p className="text-xs text-text-muted">Manage Docling markdown cache</p>
+              </div>
+            </CardContent>
+          </Card>
+          <Card className="hover:border-neon-cyan/50 transition-colors cursor-pointer" onClick={() => openWindow('sourcebookAudit')}>
+            <CardContent className="flex items-center gap-3 p-4">
+              <ShieldAlert className="w-6 h-6 text-neon-cyan" />
+              <div>
+                <p className="font-medium text-text">Sourcebook Audit</p>
+                <p className="text-xs text-text-muted">Review extraction flags &amp; drop log</p>
               </div>
             </CardContent>
           </Card>

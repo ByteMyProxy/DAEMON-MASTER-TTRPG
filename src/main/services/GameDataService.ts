@@ -57,14 +57,20 @@ const EXPANSION_VALIDATORS: Partial<Record<keyof GameDataCache, (item: Record<st
     typeof item.style === 'string' && item.style.length > 0 &&
     typeof item.cost === 'number',
 
-  programs: (item) =>
-    (item.type === 'booster' || item.type === 'defender' || item.type === 'attacker' || item.type === 'black_ice') &&
-    typeof item.slot_cost === 'number' &&
-    typeof item.cost === 'number' &&
-    typeof item.stats === 'object' && item.stats !== null &&
-    typeof (item.stats as Record<string, unknown>).atk === 'number' &&
-    typeof (item.stats as Record<string, unknown>).def === 'number' &&
-    typeof (item.stats as Record<string, unknown>).rez === 'number',
+  programs: (item) => {
+    const VALID_PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon'];
+    if (!VALID_PROGRAM_TYPES.includes(item.type as string)) return false;
+    if (typeof item.cost !== 'number') return false;
+    // Stats (atk/def/rez) are required for active combat programs; cyberdecks/hardware/demons omit them
+    const requiresStats = item.type === 'booster' || item.type === 'defender' || item.type === 'attacker' || item.type === 'black_ice';
+    if (requiresStats) {
+      if (typeof item.slot_cost !== 'number') return false;
+      if (typeof item.stats !== 'object' || item.stats === null) return false;
+      const stats = item.stats as Record<string, unknown>;
+      if (typeof stats.atk !== 'number' || typeof stats.def !== 'number' || typeof stats.rez !== 'number') return false;
+    }
+    return true;
+  },
 
   vehicles: (item) =>
     typeof item.cost === 'number',
@@ -91,18 +97,8 @@ export class GameDataService {
   }
 
   private loadAll(): void {
-    // Load base catalogs
-    const base: GameDataCache = {
-      weapons:   this.readJson(BASE_CATALOGS.weapons),
-      armor:     this.readJson(BASE_CATALOGS.armor),
-      cyberware: this.readJson(BASE_CATALOGS.cyberware),
-      gear:      this.readJson(BASE_CATALOGS.gear),
-      fashion:   this.readJson(BASE_CATALOGS.fashion),
-      programs:  this.readJson(BASE_CATALOGS.programs),
-      vehicles:  this.readJson(BASE_CATALOGS.vehicles),
-    };
-
-    // Scan expansions dir for *.json (exclude staging subdirectory)
+    // Scan expansions dir for *.json (exclude staging subdirectory).
+    // Done first so we know which slugs have expansion files before loading base catalogs.
     const resolvedExpansionsDir = path.resolve(EXPANSIONS_DIR);
     const expansionFiles = fs.existsSync(EXPANSIONS_DIR)
       ? fs.readdirSync(EXPANSIONS_DIR)
@@ -110,6 +106,26 @@ export class GameDataService {
           // SEC: path.basename() strips any traversal sequences from filesystem entries (A03)
           .map(f => path.join(resolvedExpansionsDir, path.basename(f))) // nosemgrep: path-join-resolve-traversal
       : [];
+
+    // If an expansion file exists for the core rulebook slug, skip the static base catalogs —
+    // the expansion file is the authoritative version (it has extraction_metadata and source tags).
+    // Loading both would merge the same items twice into the in-memory cache.
+    const expansionSlugs = new Set(expansionFiles.map(f => path.basename(f, '.json')));
+    const skipBase = expansionSlugs.has('cyberpunk-red');
+
+    // Load base catalogs (skipped per-category when an expansion override exists)
+    const base: GameDataCache = {
+      weapons:   skipBase ? [] : this.readJson(BASE_CATALOGS.weapons),
+      armor:     skipBase ? [] : this.readJson(BASE_CATALOGS.armor),
+      cyberware: skipBase ? [] : this.readJson(BASE_CATALOGS.cyberware),
+      gear:      skipBase ? [] : this.readJson(BASE_CATALOGS.gear),
+      fashion:   skipBase ? [] : this.readJson(BASE_CATALOGS.fashion),
+      programs:  skipBase ? [] : this.readJson(BASE_CATALOGS.programs),
+      vehicles:  skipBase ? [] : this.readJson(BASE_CATALOGS.vehicles),
+    };
+    if (skipBase) {
+      console.log('[GameDataService] Core rulebook expansion file found — skipping static base catalogs to prevent duplication.');
+    }
 
     for (const filePath of expansionFiles) {
       try {
@@ -172,6 +188,23 @@ export class GameDataService {
         }
       } catch (err) {
         console.warn(`[GameDataService] Failed to load expansion ${path.basename(filePath)}:`, err); // nosemgrep: unsafe-formatstring
+      }
+    }
+
+    // Per-category fallback: if an expansion replaced the base catalogs but produced 0 valid items
+    // for a category (e.g. due to extraction errors), fall back to the static base catalog so the
+    // category is never empty when real data exists.
+    if (skipBase) {
+      for (const key of VALID_CATEGORIES) {
+        if ((base[key] as unknown[]).length === 0 && key in BASE_CATALOGS) {
+          try {
+            const fallback = this.readJson(BASE_CATALOGS[key]);
+            if (fallback.length > 0) {
+              (base[key] as unknown[]).push(...fallback);
+              console.log(`[GameDataService] ${key}: expansion returned 0 valid items — fell back to static base catalog (${fallback.length} items)`);
+            }
+          } catch { /* base catalog may not exist for this category */ }
+        }
       }
     }
 

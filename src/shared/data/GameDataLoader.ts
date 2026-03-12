@@ -5,7 +5,7 @@ import armorData from './cyberpunk-red/armor.json' with { type: 'json' };
 import cyberwareData from './cyberpunk-red/cyberware.json' with { type: 'json' };
 import criticalInjuriesData from './cyberpunk-red/critical-injuries.json' with { type: 'json' };
 import skillsData from './cyberpunk-red/skills.json' with { type: 'json' };
-import netrunnerData from './cyberpunk-red/netrunner.json' with { type: 'json' };
+import programsData from './cyberpunk-red/programs.json' with { type: 'json' };
 import gearData from './cyberpunk-red/gear.json' with { type: 'json' };
 import fashionData from './cyberpunk-red/fashion.json' with { type: 'json' };
 import ammunitionData from './cyberpunk-red/ammunition.json' with { type: 'json' };
@@ -153,7 +153,7 @@ function validateNetrunnerProgram(item: unknown): item is NetrunnerProgram {
   // Validate base fields
   if (
     !(typeof p.name === 'string' && p.name.length > 0 && p.name.length <= 200) ||
-    !(p.type === 'booster' || p.type === 'defender' || p.type === 'attacker' || p.type === 'black_ice' || p.type === 'cyberdeck' || p.type === 'hardware') ||
+    !(p.type === 'booster' || p.type === 'defender' || p.type === 'attacker' || p.type === 'black_ice' || p.type === 'cyberdeck' || p.type === 'hardware' || p.type === 'demon') ||
     !(typeof p.class === 'string' && p.class.length > 0 && p.class.length <= 100) ||
     typeof p.cost !== 'number' ||
     !['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'].includes(p.availability as string) ||
@@ -211,7 +211,7 @@ const armor = validateGameData(armorData, validateArmor, 'armor');
 const cyberware = validateGameData(cyberwareData as unknown[], validateCyberware, 'cyberware');
 const criticalInjuries = criticalInjuriesData as unknown as CriticalInjuryTable;
 const skills = skillsData as Skill[];
-const netrunnerPrograms = validateGameData(netrunnerData, validateNetrunnerProgram, 'netrunner program');
+const netrunnerPrograms = validateGameData(programsData, validateNetrunnerProgram, 'netrunner program');
 const gear = validateGameData(gearData, validateGear, 'gear');
 const fashion = validateGameData(fashionData, validateFashion, 'fashion');
 const ammunition = validateGameData(ammunitionData as unknown[], validateAmmunition, 'ammunition');

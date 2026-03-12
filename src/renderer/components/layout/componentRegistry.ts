@@ -17,6 +17,7 @@ import { CreateCampaignWindow } from '@/components/dashboard/CreateCampaignWindo
 import { AssignCharacterWindow } from '@/components/character/AssignCharacterWindow'
 import { AdjustEBWindow } from '@/components/market/AdjustEBWindow'
 import { KeyboardShortcutsPage } from '@/pages/KeyboardShortcutsPage'
+import { SourcebookAuditPage } from '@/pages/SourcebookAuditPage'
 
 export type ComponentKey =
   | 'chat'
@@ -29,6 +30,7 @@ export type ComponentKey =
   | 'sourcebooks'
   | 'sourcebookCache'
   | 'sourcebookCatalog'
+  | 'sourcebookAudit'
   | 'missions'
   | 'world'
   | 'reputation'
@@ -143,6 +145,14 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: ['itemKey', 'itemName'],
     },
+    sourcebookAudit: {
+      title: 'Sourcebook Audit',
+      defaultWidth: 900,
+      defaultHeight: 650,
+      minWidth: 600,
+      minHeight: 400,
+      allowedProps: [],
+    },
     missions: {
       title: 'Missions',
       defaultWidth: 700,
@@ -217,6 +227,7 @@ export function registerComponents() {
     sourcebooks: SourcebooksPage,
     sourcebookCache: SourcebookCachePage,
     sourcebookCatalog: SourcebookCatalogPage,
+    sourcebookAudit: SourcebookAuditPage,
     missions: MissionsPage,
     world: WorldPage,
     reputation: ReputationPage,
