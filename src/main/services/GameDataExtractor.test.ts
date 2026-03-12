@@ -981,7 +981,7 @@ describe('category-label routing', () => {
     // Wolvers-style: has both humanity_loss (cyberware signal) and damage+rof (weapon signals).
     // Routing prioritises humanity_loss → item is attempted for cyberware destination.
     // Destination re-validation fails (damage/rof not in CYBERWARE_SCHEMA additionalProperties:false)
-    // → item falls back to gear catch-all instead of being dropped.
+    // → item is dropped. #146 provides the remediation path for recovering it.
     const item = { name: 'Wolvers', category: 'Gear', cost: 500, availability: 'everyday', humanity_loss: '2d6', damage: '2d6', rof: 2, type: 'internal', install: 'clinic', description: 'Retractable claw implants.' };
     const consoleSpy = vi.spyOn(console, 'log');
     const llm = createGearLlm([item]);
@@ -990,12 +990,12 @@ describe('category-label routing', () => {
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
-    // Routing chose cyberware (humanity_loss priority) — failed re-validation, fell back to gear
+    // Routing chose cyberware (humanity_loss priority) — failed re-validation, item dropped
     expect(written.cyberware).toHaveLength(0);
     expect(written.weapons).toHaveLength(0);
-    expect(written.gear).toHaveLength(1);
-    // Verify cyberware routing was attempted and fallback log emitted (not weapon routing)
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Wolvers' kept in gear (fallback): failed cyberware schema"));
+    expect(written.gear).toHaveLength(0);
+    // Verify cyberware routing was attempted and drop log emitted (not weapon routing)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Wolvers' dropped: failed cyberware schema"));
     consoleSpy.mockRestore();
   });
 
@@ -1003,7 +1003,7 @@ describe('category-label routing', () => {
     const db = createMockDb();
     // Label says 'Cyberware', fields say armor (sp + covers) — label wins routing.
     // Destination re-validation fails: sp/covers not in CYBERWARE_SCHEMA additionalProperties:false.
-    // Item falls back to gear catch-all instead of being dropped.
+    // Item is dropped. #146 provides the remediation path for recovering it.
     const item = { name: 'Subdermal Plating', category: 'Cyberware', cost: 1000, availability: 'premium', sp: 3, covers: ['body'], type: 'internal', humanity_loss: '2d6', install: 'clinic', description: 'Subdermal armor plating.' };
     const consoleSpy = vi.spyOn(console, 'log');
     const llm = createGearLlm([item]);
@@ -1012,12 +1012,12 @@ describe('category-label routing', () => {
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
-    // Routing chose cyberware (label priority) — failed re-validation, fell back to gear
+    // Routing chose cyberware (label priority) — failed re-validation, item dropped
     expect(written.cyberware).toHaveLength(0);
     expect(written.armor).toHaveLength(0);
-    expect(written.gear).toHaveLength(1);
-    // Verify cyberware routing was attempted and fallback log emitted (not armor routing)
-    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Subdermal Plating' kept in gear (fallback): failed cyberware schema"));
+    expect(written.gear).toHaveLength(0);
+    // Verify cyberware routing was attempted and drop log emitted (not armor routing)
+    expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("Subdermal Plating' dropped: failed cyberware schema"));
     consoleSpy.mockRestore();
   });
 
@@ -1073,11 +1073,11 @@ describe('category-label routing', () => {
     expect(written.gear).toHaveLength(0);
   });
 
-  it('gear item routed to armor missing required penalty field falls back to gear', async () => {
+  it('gear item routed to armor missing required penalty field is dropped', async () => {
     const db = createMockDb();
     // penalty is optional in GEAR_SCHEMA but required in ARMOR_SCHEMA.
     // This item passes GEAR_SCHEMA validation but fails ARMOR_SCHEMA re-validation.
-    // With the fallback fix, it stays in gear rather than being dropped.
+    // Item is dropped — #146 provides the remediation path.
     const item = {
       name: 'Incomplete Vest',
       category: 'Armor',
@@ -1093,18 +1093,17 @@ describe('category-label routing', () => {
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
-    // Item falls back to gear — not in armor (failed re-validation), kept in gear (catch-all)
+    // Item dropped — not in armor (failed re-validation), not in gear
     expect(written.armor).toHaveLength(0);
-    expect(written.gear).toHaveLength(1);
-    expect(written.gear[0].name).toBe('Incomplete Vest');
+    expect(written.gear).toHaveLength(0);
   });
 
-  it('gear item routed to cyberware missing required fields falls back to gear', async () => {
+  it('gear item routed to cyberware missing required fields is dropped', async () => {
     const db = createMockDb();
     // CYBERWARE_SCHEMA requires: name, type, humanity_loss, cost, description, install.
     // type/install/description are optional in GEAR_SCHEMA but required in CYBERWARE_SCHEMA.
     // This item passes GEAR_SCHEMA but fails CYBERWARE_SCHEMA re-validation.
-    // With the fallback fix, it stays in gear rather than being dropped.
+    // Item is dropped — #146 provides the remediation path.
     const item = {
       name: 'Sketchy Implant',
       category: 'Cyberware',
@@ -1120,8 +1119,72 @@ describe('category-label routing', () => {
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.cyberware).toHaveLength(0);
-    expect(written.gear).toHaveLength(1);
-    expect(written.gear[0].name).toBe('Sketchy Implant');
+    expect(written.gear).toHaveLength(0);
+  });
+
+  it('gear routing drop: failed destination schema populates dropped_routing_items', async () => {
+    const db = createMockDb();
+    // Item has category 'Cyberware' label (triggers routing) but is missing required
+    // 'install' field — passes GEAR_SCHEMA but fails CYBERWARE_SCHEMA re-validation.
+    const item = {
+      name: 'Phantom Hand',
+      category: 'Cyberware',
+      type: 'internal',
+      humanity_loss: '2d6',
+      // 'install' deliberately omitted — required by CYBERWARE_SCHEMA
+      cost: 500,
+      availability: 'premium',
+    };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.cyberware).toHaveLength(0);
+    expect(written.gear).toHaveLength(0);
+    const droppedRouting = written.extraction_metadata.gear.dropped_routing_items as Array<{ name: string; target: string; ajv_errors: string }>;
+    expect(droppedRouting).toHaveLength(1);
+    expect(droppedRouting[0].name).toBe('Phantom Hand');
+    expect(droppedRouting[0].target).toBe('cyberware');
+    expect(typeof droppedRouting[0].ajv_errors).toBe('string');
+    expect(droppedRouting[0].ajv_errors.length).toBeGreaterThan(0);
+  });
+
+  it('cross-category dedup: gear item sharing name with weapon populates dropped_dedup_items', async () => {
+    const db = createMockDb();
+    // LLM returns the same item name from both the weapons extractor (call 1)
+    // and the gear extractor (call 3). The weapons item wins; the gear copy is removed.
+    const weaponItem = {
+      name: 'Dual-Purpose Blade',
+      type: 'melee',
+      damage: '2d6',
+      rof: 2,
+      cost: 100,
+      availability: 'everyday',
+    };
+    const gearCopy = { name: 'Dual-Purpose Blade', category: 'Gear', cost: 100, availability: 'everyday' };
+    let callCount = 0;
+    const llm = {
+      complete: vi.fn().mockImplementation(async () => {
+        callCount++;
+        if (callCount === 1) return { text: JSON.stringify([weaponItem]), provider: 'cli' }; // weapons
+        if (callCount === 3) return { text: JSON.stringify([gearCopy]),   provider: 'cli' }; // gear
+        return { text: '[]', provider: 'cli' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.weapons).toHaveLength(1);
+    expect(written.gear).toHaveLength(0);
+    const droppedDedup = written.extraction_metadata.gear.dropped_dedup_items as Array<{ name: string; winning_category: string }>;
+    expect(droppedDedup).toHaveLength(1);
+    expect(droppedDedup[0].name).toBe('Dual-Purpose Blade');
+    expect(droppedDedup[0].winning_category).toBe('weapons');
   });
 });
 
@@ -1922,6 +1985,54 @@ ${rows}
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.gear.length).toBeLessThanOrEqual(500);
   });
+
+  it('cap exceeded: truncated_count reflects overflow', async () => {
+    // 600 table rows, LLM returns [] → table-only path; merge caps at 500 → truncated_count = 100
+    const rows = Array.from({ length: 600 }, (_, i) =>
+      `| Item${i} | Useful item ${i} | 100eb (Premium) |`,
+    ).join('\n');
+    const markdown = `
+## Page 1
+| Name | Description &Data | Cost |
+|---|---|---|
+${rows}
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.gear.length).toBe(500);
+    expect(written.extraction_metadata.gear.truncated_count).toBe(100);
+  });
+
+  it('candidate_names populated from rawLine pipe-split in normalization warning', async () => {
+    // A merged-row line (two cost tokens) should emit a NormalizationWarning
+    // with candidate_names extracted from the first non-empty pipe-cell of rawLine.
+    const markdown = `
+## Gear Table
+| Name | Description | Cost |
+|---|---|---|
+| Trauma Team Card | Emergency services subscription | 500eb (Expensive) 50eb/month (Costly) |
+`;
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    const warnings = written.extraction_metadata.normalization_warnings as Array<{ type: string; candidate_names?: string[] }>;
+    expect(warnings).toBeDefined();
+    expect(warnings.length).toBeGreaterThan(0);
+    const mergedWarning = warnings.find(w => w.type === 'merged_row');
+    expect(mergedWarning).toBeDefined();
+    expect(Array.isArray(mergedWarning!.candidate_names)).toBe(true);
+    expect(mergedWarning!.candidate_names!.length).toBeGreaterThan(0);
+    expect(mergedWarning!.candidate_names![0]).toBe('Trauma Team Card');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -2028,65 +2139,3 @@ describe('filterChunksForCategory', () => {
   });
 });
 
-describe('gear-label routing fallback', () => {
-  // Tests the fix for items that fail destination schema validation after routing:
-  // instead of being dropped, they fall back to the gear catch-all bucket.
-  // Root cause: the gear prompt instructs the LLM to populate destination-specific fields
-  // (sp/penalty/covers for armor, etc.) but LLM compliance is non-deterministic.
-
-  beforeEach(() => {
-    vi.mocked(fs.readFile).mockReset();
-    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
-    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
-  });
-
-  it('gear item labeled "armor" but missing sp/penalty/covers falls back to gear, not dropped', async () => {
-    // Simulates: SkidRow PackShield extracted from a gear table by the gear LLM pass.
-    // LLM labels it category:"armor" (triggering routing) but omits the required
-    // armor fields (sp, penalty, covers), causing ARMOR_SCHEMA validation to fail.
-    const markdown = `## Gear\nSkidRow PackShield — Cost: 500eb (Expensive)\nA collapsible riot shield.\n`;
-    const db = createMockDb();
-    const llm = createMockLlm(JSON.stringify([{
-      name: 'SkidRow PackShield',
-      category: 'armor',   // signals routing attempt → armor bucket
-      cost: 500,
-      availability: 'expensive',
-      description: 'A collapsible riot shield.',
-      // sp, penalty, covers intentionally omitted — LLM failed to populate them
-    }]));
-    vi.mocked(fs.readFile).mockResolvedValue(markdown);
-
-    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH, ['gear']);
-
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
-    // Item must be present in gear (fallback) — not silently dropped
-    expect(written.gear).toHaveLength(1);
-    expect(written.gear[0].name).toBe('SkidRow PackShield');
-    // Armor bucket must remain empty — routing attempt was correctly rejected
-    expect(written.armor).toHaveLength(0);
-  });
-
-  it('gear item labeled "cyberware" but missing required fields falls back to gear, not dropped', async () => {
-    // Simulates: a cyberware-adjacent item (e.g. Smart Glove) extracted from a gear table.
-    // LLM labels category:"cyberware" but omits type, humanity_loss, install — required by CYBERWARE_SCHEMA.
-    const markdown = `## Gear\nDynalar Xtra-Dex Smart Glove — Cost: 500eb (Expensive)\nEnhanced haptic gloves.\n`;
-    const db = createMockDb();
-    const llm = createMockLlm(JSON.stringify([{
-      name: 'Dynalar Xtra-Dex Smart Glove',
-      category: 'cyberware', // signals routing attempt → cyberware bucket
-      cost: 500,
-      availability: 'expensive',
-      description: 'Enhanced haptic gloves.',
-      // type, humanity_loss, install intentionally omitted
-    }]));
-    vi.mocked(fs.readFile).mockResolvedValue(markdown);
-
-    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH, ['gear']);
-
-    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
-    expect(written.gear).toHaveLength(1);
-    expect(written.gear[0].name).toBe('Dynalar Xtra-Dex Smart Glove');
-    expect(written.cyberware).toHaveLength(0);
-  });
-
-});

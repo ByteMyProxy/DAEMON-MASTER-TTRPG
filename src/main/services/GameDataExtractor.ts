@@ -667,10 +667,16 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
       const cells = line.slice(1, -1).split('|').map((c) => c.trim());
       const costCell = cells.slice(1).find((c) => MERGED_COST_RE.test(c)) ?? '';
       if (costCell) {
+        // Extract candidate item names from the first pipe-delimited cell of rawLine.
+        // Heuristic: split on '|', strip whitespace, take the first non-empty cell.
+        // Used by the admin Merged Rows tab to correlate warnings to catalog items.
+        const rawCells = line.slice(1, -1).split('|').map((c) => c.trim()).filter(Boolean);
+        const candidateNames: string[] = rawCells.length > 0 ? [rawCells[0]] : [];
         warnings.push({
           type: 'merged_row',
           rawLine: sanitizeWarningStr(line),
           costCell: sanitizeWarningStr(costCell),
+          ...(candidateNames.length > 0 ? { candidate_names: candidateNames } : {}),
         });
         // Leave row intact — downstream #146 will handle remediation
       }
@@ -1071,6 +1077,7 @@ export class GameDataExtractor {
     stagingPath: string,
     targetCategories?: ValidCategory[],
     expectedCategories?: Set<string>,   // stub; wired in Step 3C
+    options?: { maxItemsPerCategory?: number },
   ): Promise<void> {
     const database = this.db.getDatabase();
     let finalStatus: 'extraction_complete' | 'extraction_failed' | 'error' = 'error';
@@ -1101,6 +1108,7 @@ export class GameDataExtractor {
       const { markdown: normalized, warnings: normWarnings } = normalizeDoclingMarkdown(markdown);
 
       const categories = targetCategories ?? VALID_CATEGORIES;
+      const itemCap = Math.max(1, Math.floor(options?.maxItemsPerCategory ?? MAX_ITEMS_PER_CATEGORY));
 
       // Initialise category progress counters so the frontend can show N/total in real time.
       const total = categories.length;
@@ -1157,7 +1165,7 @@ export class GameDataExtractor {
       const categoryWorker = async () => {
         for (const cat of catIter) {
           try {
-            const result = await this.extractCategory(cat, normalized, sourceName);
+            const result = await this.extractCategory(cat, normalized, sourceName, itemCap);
             try {
               const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
               if (warnings.length > 0) result.metadata.validation_warnings = warnings;
@@ -1207,7 +1215,7 @@ export class GameDataExtractor {
 
           for (const cat of suspiciousCategories) {
             const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
-            const retry = await this.extractCategory(cat, context, sourceName);
+            const retry = await this.extractCategory(cat, context, sourceName, itemCap);
             if (retry.metadata.count > 0) {
               retry.metadata.auto_retried = true; // flag retry even on success
               catResults[cat] = retry;            // retry succeeded — replace result
@@ -1223,22 +1231,31 @@ export class GameDataExtractor {
       // tables that include weapons/armor/programs — both extractors pick them up.
       // The specific extractor wins; gear keeps the rest.
       if (catResults.gear && catResults.gear.items.length > 0) {
-        const claimedNames = new Set<string>();
+        const claimedNames = new Map<string, ValidCategory>();
         for (const cat of ['weapons', 'armor', 'cyberware', 'fashion', 'programs', 'vehicles'] as ValidCategory[]) {
           for (const item of catResults[cat]?.items ?? []) {
             const name = (item as { name?: string }).name;
-            if (name) claimedNames.add(name.toLowerCase());
+            if (name) claimedNames.set(name.toLowerCase(), cat);
           }
         }
         if (claimedNames.size > 0) {
+          const dedupDropped: Array<{ name: string; winning_category: string }> = [];
           const before = catResults.gear.items.length;
           catResults.gear.items = catResults.gear.items.filter(item => {
             const name = (item as { name?: string }).name;
-            return !name || !claimedNames.has(name.toLowerCase());
+            if (name && claimedNames.has(name.toLowerCase())) {
+              dedupDropped.push({ name, winning_category: claimedNames.get(name.toLowerCase())! });
+              return false;
+            }
+            return true;
           });
           const removed = before - catResults.gear.items.length;
           if (removed > 0) {
-            catResults.gear.metadata = { ...catResults.gear.metadata, count: catResults.gear.items.length };
+            catResults.gear.metadata = {
+              ...catResults.gear.metadata,
+              count: catResults.gear.items.length,
+              ...(dedupDropped.length > 0 ? { dropped_dedup_items: dedupDropped } : {}),
+            };
             console.log(`[GameDataExtractor] Cross-category dedup: removed ${removed} item(s) from gear for ${sanitizeLog(sourceName)}`);
           }
         }
@@ -1296,6 +1313,7 @@ export class GameDataExtractor {
         };
 
         const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+        const routingDrops: Array<{ name: string; target: string; ajv_errors: string }> = [];
         const remainingGear: unknown[] = [];
         for (const item of catResults.gear.items) {
           const raw = (item as { category?: string }).category ?? '';
@@ -1322,10 +1340,8 @@ export class GameDataExtractor {
             // SEC: Re-validate against destination schema before accepting the routed item.
             // Resolves security findings #1 and #3 from issue-94 review. Category field
             // is now declared as optional on all destination schemas so it does not cause
-            // false rejections. Items failing destination validation fall back to gear
-            // (catch-all) rather than being dropped — the gear prompt instructs the LLM
-            // to populate destination-specific fields (sp/penalty/covers for armor, etc.)
-            // but LLM compliance is non-deterministic, so valid items may lack those fields.
+            // false rejections. Items failing destination validation are dropped — #146
+            // provides the remediation path for recovering these items via audit.
             const destValidate = VALIDATORS[target];
             if (destValidate(item)) {
               catResults[target]!.items.push(item);
@@ -1333,11 +1349,9 @@ export class GameDataExtractor {
               const itemName = typeof (item as Record<string, unknown>).name === 'string'
                 ? (item as Record<string, unknown>).name as string
                 : 'unknown';
-              const ajvErrors = (destValidate.errors ?? [])
-                .map(e => `${e.instancePath || '(root)'} ${e.message}`)
-                .join('; ');
-              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' kept in gear (fallback): failed ${target} schema — ${ajvErrors}`);
-              remainingGear.push(item);
+              const ajvErrors = (destValidate.errors ?? []).map(e => `${e.instancePath || '(root)'} ${e.message}`).join('; ');
+              routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500) });
+              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
             }
           } else {
             remainingGear.push(item);
@@ -1345,9 +1359,14 @@ export class GameDataExtractor {
         }
 
         const routedCount = catResults.gear.items.length - remainingGear.length;
+        // Always update gear items + metadata (routing loop always produces remainingGear)
+        catResults.gear.items = remainingGear;
+        catResults.gear.metadata = {
+          ...catResults.gear.metadata,
+          count: remainingGear.length,
+          ...(routingDrops.length > 0 ? { dropped_routing_items: routingDrops } : {}),
+        };
         if (routedCount > 0) {
-          catResults.gear.items = remainingGear;
-          catResults.gear.metadata = { ...catResults.gear.metadata, count: remainingGear.length };
           // Update routed-to buckets' metadata counts
           for (const cat of ['cyberware', 'armor', 'weapons', 'fashion', 'programs', 'vehicles'] as ValidCategory[]) {
             if (catResults[cat]) {
@@ -1638,8 +1657,9 @@ export class GameDataExtractor {
   private mergeTableAndLlmItems(
     tableItems: unknown[],
     llmItems: unknown[],
-  ): { merged: unknown[]; tableOnlyCount: number } {
-    if (tableItems.length === 0) return { merged: llmItems, tableOnlyCount: 0 };
+    maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
+  ): { merged: unknown[]; tableOnlyCount: number; truncatedCount: number } {
+    if (tableItems.length === 0) return { merged: llmItems, tableOnlyCount: 0, truncatedCount: 0 };
 
     // Build case-insensitive index over LLM items.
     const llmByName = new Map<string, unknown>();
@@ -1681,13 +1701,15 @@ export class GameDataExtractor {
       merged.push(item);
     }
 
-    // SEC: Cap merged output at MAX_ITEMS_PER_CATEGORY (A08 mitigation).
+    // SEC: Cap merged output at maxItemsPerCategory (A08 mitigation).
     // The LLM loop already caps allRaw, but table items could push total over the limit.
-    if (merged.length > MAX_ITEMS_PER_CATEGORY) {
-      merged.length = MAX_ITEMS_PER_CATEGORY;
+    const beforeCap = merged.length;
+    if (merged.length > maxItemsPerCategory) {
+      merged.length = maxItemsPerCategory;
     }
+    const truncatedCount = beforeCap - merged.length;
 
-    return { merged, tableOnlyCount };
+    return { merged, tableOnlyCount, truncatedCount };
   }
 
   /**
@@ -1922,6 +1944,7 @@ export class GameDataExtractor {
     category: ValidCategory,
     markdown: string,  // pre-normalized by caller (extract() hoists normalizeDoclingMarkdown)
     sourceName: string,
+    maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
   ): Promise<CategoryResult> {
     // Pass 1: deterministic table parse (synchronous, no LLM).
     const tableItems = this.parseTableItems(markdown, category);
@@ -1939,10 +1962,10 @@ export class GameDataExtractor {
         const parsed = this.llmClient.parseJSON(response.text);
         if (Array.isArray(parsed)) {
           // SEC: Cap per category to prevent memory exhaustion from crafted sourcebooks (A08 mitigation).
-          const remaining = MAX_ITEMS_PER_CATEGORY - allRaw.length;
+          const remaining = maxItemsPerCategory - allRaw.length;
           if (remaining <= 0) { break; }
           allRaw.push(...parsed.slice(0, remaining));
-          if (allRaw.length >= MAX_ITEMS_PER_CATEGORY) { break; }
+          if (allRaw.length >= maxItemsPerCategory) { break; }
         }
       } catch (err) {
         // Chunk-level failure: log and continue with remaining chunks.
@@ -1965,7 +1988,7 @@ export class GameDataExtractor {
     }
 
     // Merge Pass 1 + Pass 2: case-insensitive name join, LLM wins on rich fields.
-    const { merged: deduplicated, tableOnlyCount } = this.mergeTableAndLlmItems(tableItems, llmDeduplicated);
+    const { merged: deduplicated, tableOnlyCount, truncatedCount } = this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory);
 
     // Count items the LLM flagged as low-confidence before stripping the field.
     const lowConfidenceCount = deduplicated.filter(
@@ -1998,6 +2021,7 @@ export class GameDataExtractor {
       ...(dropped > 0 ? { dropped_count: dropped } : {}),
       ...(lowConfidenceCount > 0 ? { low_confidence_count: lowConfidenceCount } : {}),
       ...(tableOnlyCount > 0 ? { table_only_count: tableOnlyCount } : {}),
+      ...(truncatedCount > 0 ? { truncated_count: truncatedCount } : {}),
       ...(suspicious_reason ? { suspicious_reason } : {}),
     };
 
@@ -2107,5 +2131,18 @@ Rules:
       }
       return item;
     });
+  }
+
+  /**
+   * Validate a single item against the Ajv schema for the given category.
+   * Used by the approve-reextracted-item admin endpoint before writing to disk.
+   * Returns { valid, errors } where errors is a list of human-readable AJV messages.
+   */
+  validateItem(category: ValidCategory, item: Record<string, unknown>): { valid: boolean; errors: string[] } {
+    const valid = VALIDATORS[category](item) as boolean;
+    const errors = valid
+      ? []
+      : (VALIDATORS[category].errors ?? []).map(e => `${e.instancePath || '/'} ${e.message}`);
+    return { valid, errors };
   }
 }

@@ -470,6 +470,11 @@ app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
 app.delete('/api/sourcebooks/:id', writeRateLimit);
 app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
 app.patch('/api/sourcebooks/*', writeRateLimit);
+// SEC: Admin LLM endpoints — must precede wildcard writeRateLimit (LOW-2 from ralplan review)
+app.post('/api/admin/audit-gamedata', llmRateLimit);
+app.post('/api/admin/reextract-dropped-item', llmRateLimit);
+app.get('/api/admin/expansion-metadata/:slug', readRateLimit);
+app.get('/api/admin/find-duplicates/:slug', readRateLimit);
 app.post('/api/admin/*', writeRateLimit);
 app.get('/api/catalog', readRateLimit);
 app.get('/api/inventory/:characterId/balance', readRateLimit);

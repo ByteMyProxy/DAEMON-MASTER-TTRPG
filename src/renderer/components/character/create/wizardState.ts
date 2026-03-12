@@ -12,6 +12,13 @@ export interface FashionItem {
   cost: number;
 }
 
+export interface ProgramSelection {
+  name: string;
+  cost: number;
+  type: string;
+  slot_cost: number;
+}
+
 export interface WizardState {
   step: number;
   character: Partial<CyberpunkCharacter>;
@@ -20,6 +27,7 @@ export interface WizardState {
   equipmentBudget: { spent: number; fashionSpent: number };
   armorSelections: { head?: string; body?: string };
   fashionItems: FashionItem[];
+  programSelections: ProgramSelection[];
   sourcebookFilter: 'all' | string;
 }
 
@@ -41,6 +49,8 @@ export type WizardAction =
   | { type: 'REMOVE_GEAR'; index: number }
   | { type: 'ADD_FASHION'; item: FashionItem }
   | { type: 'REMOVE_FASHION'; index: number }
+  | { type: 'ADD_PROGRAM'; program: ProgramSelection }
+  | { type: 'REMOVE_PROGRAM'; index: number }
   | { type: 'TOGGLE_LOCK'; field: string }
   | { type: 'SET_CHARACTER'; character: Partial<CyberpunkCharacter> }
   | { type: 'SET_BUDGET'; spent: number; fashionSpent: number }
@@ -129,6 +139,7 @@ export const initialWizardState: WizardState = {
   equipmentBudget: { spent: 0, fashionSpent: 0 },
   armorSelections: {},
   fashionItems: [],
+  programSelections: [],
   sourcebookFilter: 'all',
 };
 
@@ -348,6 +359,15 @@ export function wizardReducer(
       return { ...state, fashionItems };
     }
 
+    case 'ADD_PROGRAM':
+      return { ...state, programSelections: [...state.programSelections, action.program] };
+
+    case 'REMOVE_PROGRAM': {
+      const programSelections = [...state.programSelections];
+      programSelections.splice(action.index, 1);
+      return { ...state, programSelections };
+    }
+
     case 'TOGGLE_LOCK':
       return {
         ...state,
@@ -409,11 +429,12 @@ export function wizardReducer(
           return { ...state, character: { ...state.character, skills: clearedSkills } };
         }
         case 3:
-          // Gear & Weapons: clear all weapons, gear, fashion
+          // Gear & Weapons: clear all weapons, gear, fashion, programs
           return {
             ...state,
             character: { ...state.character, weapons: [], gear: [] },
             fashionItems: [],
+            programSelections: [],
           };
         case 4:
           // Armor: clear selections
@@ -466,6 +487,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
     equipmentBudget: { spent: 0, fashionSpent: 0 },
     armorSelections: {},
     fashionItems: [],
+    programSelections: [],
     sourcebookFilter: 'all',
   };
 }
