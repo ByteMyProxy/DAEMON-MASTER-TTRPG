@@ -119,6 +119,7 @@ export class CombatService {
     dv: number,
     location: 'head' | 'body' = 'body',
     rng?: RngFn,
+    weaponQuality?: 'poor' | 'standard' | 'excellent',
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -133,11 +134,20 @@ export class CombatService {
         const poolResult = rollPool(attackerStat, attackerSkill, 0, rng);
         const hit = checkAgainstDV(poolResult.total, dv);
 
+        const jammed = weaponQuality === 'poor' && poolResult.fumble ? true : undefined;
         const attack: AttackResolution = {
           hit,
           rollResult: poolResult.total,
           dv,
-          critical: poolResult.isCriticalSuccess,
+          critical: poolResult.critical,
+          fumble: poolResult.fumble,
+          d10Roll: poolResult.d10Roll,
+          stat: attackerStat,
+          skill: attackerSkill,
+          modifier: 0,
+          explodingD10: poolResult.explodingD10,
+          penaltyD10: poolResult.penaltyD10,
+          weapon_jammed: jammed,
         };
 
         const hp = this.getCharacterHp(state);
@@ -149,6 +159,7 @@ export class CombatService {
             hp_before: hpBefore,
             hp_after: hpBefore,
             death_save_required: false,
+            weapon_jammed: jammed,
           };
           return this.validateAndWrite(state);
         }
@@ -229,6 +240,7 @@ export class CombatService {
           hp_after: newHp,
           critical_injury: critInjury,
           death_save_required: newHp <= 0,
+          weapon_jammed: jammed,
         };
 
         return this.validateAndWrite(state);

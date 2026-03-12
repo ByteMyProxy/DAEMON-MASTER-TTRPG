@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rollD10, rollD6, rollDice, rollPool, checkAgainstDV,
-  rollDamage, isCriticalSuccess, isCriticalFail, explodingRoll, applyFumble
+  rollDamage, isCriticalSuccess, isCriticalFail, explodingRoll
 } from './index.js';
 import type { RngFn } from './index.js';
 
@@ -55,8 +55,8 @@ describe('Dice Engine', () => {
       const result = rollPool(6, 4, 2, createSeededRng([5]));
       expect(result.d10Roll).toBe(5);
       expect(result.total).toBe(17);
-      expect(result.isCriticalSuccess).toBe(false);
-      expect(result.isCriticalFail).toBe(false);
+      expect(result.critical).toBe(false);
+      expect(result.fumble).toBe(false);
     });
 
     it('defaults modifier to 0', () => {
@@ -64,23 +64,31 @@ describe('Dice Engine', () => {
       expect(result.total).toBe(15);
     });
 
-    it('handles critical success with exploding dice', () => {
-      // d10=10 (crit), exploding: d10=7 (stop)
+    it('handles critical success with one extra d10, no flat bonus, no chain (CPR)', () => {
+      // d10=10 (crit), extra d10=7 (CPR: one extra, no chain, no flat bonus)
       const result = rollPool(5, 3, 0, createSeededRng([10, 7]));
-      expect(result.isCriticalSuccess).toBe(true);
-      expect(result.explodingTotal).toBe(7);
-      // total = 5 + 3 + 10 + 0 + 7 + 1(bonus) = 26
-      expect(result.total).toBe(26);
+      expect(result.critical).toBe(true);
+      expect(result.explodingD10).toBe(7);
+      // total = 5 + 3 + 10 + 0 + 7 = 25 (no flat bonus)
+      expect(result.total).toBe(25);
     });
 
-    it('handles critical fail with fumble and penalty', () => {
-      // d10=1 (fumble), fumble d6=3 (hit ally), penalty d10=4
-      const result = rollPool(5, 3, 0, createSeededRng([1, 3, 4]));
-      expect(result.isCriticalFail).toBe(true);
-      expect(result.fumbleResult).toBeDefined();
-      expect(result.fumbleResult!.description).toBe('Hit ally');
+    it('handles critical fail with one penalty d10 subtracted, no fumble table (CPR)', () => {
+      // d10=1 (fumble), penalty d10=4
+      const result = rollPool(5, 3, 0, createSeededRng([1, 4]));
+      expect(result.fumble).toBe(true);
+      expect(result.penaltyD10).toBe(4);
       // total = 5 + 3 + 1 + 0 - 4 = 5
       expect(result.total).toBe(5);
+    });
+
+    it('double-10 does NOT re-explode (CPR: second 10 is just value 10)', () => {
+      // d10=10 (crit), extra d10=10 (second 10 — no further chain)
+      const result = rollPool(5, 3, 0, createSeededRng([10, 10]));
+      expect(result.critical).toBe(true);
+      expect(result.explodingD10).toBe(10);
+      // total = 5 + 3 + 10 + 0 + 10 = 28 (no third roll)
+      expect(result.total).toBe(28);
     });
   });
 
@@ -121,42 +129,14 @@ describe('Dice Engine', () => {
   });
 
   describe('explodingRoll', () => {
-    it('returns single roll when not 10', () => {
+    it('returns a single d10 value', () => {
       expect(explodingRoll(createSeededRng([7]))).toBe(7);
     });
-    it('explodes on 10 and adds', () => {
-      expect(explodingRoll(createSeededRng([10, 7]))).toBe(17);
-    });
-    it('explodes multiple times', () => {
-      expect(explodingRoll(createSeededRng([10, 10, 5]))).toBe(25);
-    });
-    it('terminates at max depth with always-10 RNG (HARD REQUIREMENT)', () => {
-      const result = explodingRoll(createSeededRng([10]), 100);
-      expect(result).toBe(1000);
-    });
-    it('respects custom max depth', () => {
-      const result = explodingRoll(createSeededRng([10]), 5);
-      expect(result).toBe(50);
+    it('returns 10 when seeded with 10 (CPR: no chaining)', () => {
+      expect(explodingRoll(createSeededRng([10]))).toBe(10);
     });
     it('produces identical results with same seed', () => {
-      expect(explodingRoll(createSeededRng([10, 3]))).toBe(explodingRoll(createSeededRng([10, 3])));
-    });
-  });
-
-  describe('applyFumble', () => {
-    it('returns no fumble for non-1 rolls', () => {
-      expect(applyFumble(5).description).toBe('No fumble');
-    });
-    it('returns fumble result for d10=1', () => {
-      const result = applyFumble(1, createSeededRng([1]));
-      expect(result.description).toBe('Weapon jam/trip');
-    });
-    it('covers all fumble table entries', () => {
-      for (let i = 1; i <= 6; i++) {
-        const result = applyFumble(1, createSeededRng([i]));
-        expect(result.description).toBeTruthy();
-        expect(result.effect).toBeTruthy();
-      }
+      expect(explodingRoll(createSeededRng([5]))).toBe(explodingRoll(createSeededRng([5])));
     });
   });
 });

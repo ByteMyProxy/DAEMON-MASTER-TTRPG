@@ -1,14 +1,64 @@
+import { useRef, useEffect } from 'react'
 import { Reorder } from 'framer-motion'
 import * as Popover from '@radix-ui/react-popover'
 import {
-  MoreHorizontal, Pin,
+  MoreHorizontal, Pin, Dice6,
   MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ComponentKey } from './componentRegistry'
 import { useDockStore, type DockItem } from '@/state/dockStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
+import { registerDockIconRef } from '@/lib/dock-refs'
 import { DockIcon } from './DockIcon'
+
+function DiceTrayDockButton({ showLabel }: { showLabel: boolean }) {
+  const { openWindow, focusWindow } = useWindowManagerStore()
+  const win = useWindowManagerStore((s) => s.windows.find((w) => w.componentKey === 'diceTray'))
+  const buttonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    registerDockIconRef('diceTray', buttonRef.current)
+    return () => registerDockIconRef('diceTray', null)
+  }, [])
+
+  const isRunning = !!win && !win.minimized
+  const isMinimized = !!win && win.minimized
+  const isFocused = !!win && win.focused
+
+  function handleClick() {
+    if (!win) {
+      openWindow('diceTray')
+    } else {
+      focusWindow(win.id)
+    }
+  }
+
+  const indicatorClass = isFocused && (isRunning || isMinimized)
+    ? 'h-6 bg-neon-cyan shadow-[0_0_6px_rgba(0,240,255,0.8)]'
+    : isRunning
+    ? 'h-4 bg-amber/60'
+    : isMinimized
+    ? 'h-3 bg-amber/30'
+    : 'h-0'
+
+  return (
+    <button
+      ref={buttonRef}
+      onClick={handleClick}
+      className="relative w-full flex flex-col items-center justify-center py-1.5 gap-1 rounded-none hover:bg-amber/5 transition-colors group"
+      title={showLabel ? undefined : 'Dice Tray'}
+    >
+      <div className={`absolute left-0 top-1/2 -translate-y-1/2 w-1 transition-all duration-200 ${indicatorClass}`} />
+      <Dice6 className={`w-5 h-5 transition-colors ${isFocused ? 'text-neon-cyan' : isRunning || isMinimized ? 'text-text' : 'text-text-muted group-hover:text-text'}`} />
+      {showLabel && (
+        <span className={`text-[11px] leading-tight transition-colors ${isFocused ? 'text-neon-cyan' : 'text-text-muted group-hover:text-text'}`}>
+          Dice
+        </span>
+      )}
+    </button>
+  )
+}
 
 // Icon mapping for all 9 dockable components
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -73,6 +123,11 @@ export function Dock() {
           )
         })}
       </Reorder.Group>
+
+      {/* Dice Tray — always visible, above More */}
+      <div className="p-2 border-t border-border/30 shrink-0">
+        <DiceTrayDockButton showLabel={showLabels} />
+      </div>
 
       {/* Overflow: unpinned apps */}
       {unpinned.length > 0 && (
