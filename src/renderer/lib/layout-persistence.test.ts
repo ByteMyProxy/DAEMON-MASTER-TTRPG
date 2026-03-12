@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { COMPONENT_DEFAULTS } from '../state/windowManagerStore'
+import type { LayoutSnapshot } from '../state/windowManagerStore'
 
 // Populate COMPONENT_DEFAULTS with a known entry for testing
 beforeEach(() => {
@@ -67,8 +68,8 @@ describe('validateBounds', () => {
   it('clamps width to canvas width maximum (vw - DOCK_WIDTH)', async () => {
     const { validateBounds } = await getUtils()
     const result = validateBounds({ componentKey: 'chat', x: 80, y: 80, width: 9999, height: 700, minimized: false, maximized: false, snappedTo: null })
-    // vw=1280, DOCK_WIDTH=76 → canvasW = 1204
-    expect(result.width).toBe(1204)
+    // vw=1280, DOCK_WIDTH=96 → canvasW = 1184
+    expect(result.width).toBe(1184)
   })
 
   it('clamps height to minHeight minimum', async () => {
@@ -109,9 +110,9 @@ describe('loadLayout', () => {
     expect(loadLayout('campaign-123')).toBeNull()
   })
 
-  it('returns null for non-array JSON', async () => {
+  it('returns null for non-object/non-array JSON', async () => {
     const { loadLayout } = await getUtils()
-    localStorage.setItem('dm-layout-campaign-123', JSON.stringify({ componentKey: 'chat' }))
+    localStorage.setItem('dm-layout-campaign-123', JSON.stringify(42))
     expect(loadLayout('campaign-123')).toBeNull()
   })
 
@@ -124,8 +125,8 @@ describe('loadLayout', () => {
     ]
     localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
     const result = loadLayout(id)
-    expect(result).toHaveLength(1)
-    expect(result![0].componentKey).toBe('chat')
+    expect(result!.windows).toHaveLength(1)
+    expect(result!.windows[0].componentKey).toBe('chat')
   })
 
   it('filters out entries with NaN numeric fields', async () => {
@@ -150,7 +151,7 @@ describe('loadLayout', () => {
     const data = [{ componentKey: 'chat', x: 80, y: 80, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null, __proto__: null, injected: 'evil' }]
     localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
     const result = loadLayout(id)
-    expect(result![0]).not.toHaveProperty('injected')
+    expect(result!.windows[0]).not.toHaveProperty('injected')
   })
 
   it('returns valid entries correctly', async () => {
@@ -159,9 +160,9 @@ describe('loadLayout', () => {
     const data = [{ componentKey: 'chat', x: 80, y: 80, width: 480, height: 700, minimized: true, maximized: false, snappedTo: 'left' }]
     localStorage.setItem(`dm-layout-${id}`, JSON.stringify(data))
     const result = loadLayout(id)
-    expect(result).toHaveLength(1)
-    expect(result![0].minimized).toBe(true)
-    expect(result![0].snappedTo).toBe('left')
+    expect(result!.windows).toHaveLength(1)
+    expect(result!.windows[0].minimized).toBe(true)
+    expect(result!.windows[0].snappedTo).toBe('left')
   })
 })
 
@@ -170,10 +171,10 @@ describe('saveLayout', () => {
     const { saveLayout, loadLayout } = await getUtils()
     const id = '00000000-0000-0000-0000-0000000000ab'
     const windows = [{ componentKey: 'chat', x: 100, y: 200, width: 480, height: 700, minimized: false, maximized: false, snappedTo: null as null }]
-    saveLayout(id, windows)
+    saveLayout(id, { windows, tabGroups: [] })
     const result = loadLayout(id)
-    expect(result).toHaveLength(1)
-    expect(result![0].x).toBe(100)
+    expect(result!.windows).toHaveLength(1)
+    expect(result!.windows[0].x).toBe(100)
   })
 
   it('does not throw on localStorage quota error', async () => {
@@ -182,6 +183,56 @@ describe('saveLayout', () => {
       setItem: () => { throw new Error('QuotaExceededError') },
       getItem: () => null,
     })
-    expect(() => saveLayout('campaign-abc', [])).not.toThrow()
+    expect(() => saveLayout('campaign-abc', { windows: [], tabGroups: [] })).not.toThrow()
+  })
+})
+
+describe('tab group persistence', () => {
+  it('round-trips a single tab group', async () => {
+    const { saveLayout, loadLayout } = await getUtils()
+    const campaignId = '00000000-0000-0000-0000-000000000001'
+    const snapshot: LayoutSnapshot = {
+      windows: [
+        { componentKey: 'chat', x: 0, y: 0, width: 400, height: 500, minimized: false, maximized: false, snappedTo: null },
+        { componentKey: 'combat', x: 10, y: 10, width: 600, height: 400, minimized: false, maximized: false, snappedTo: null },
+      ],
+      tabGroups: [{ windowIndices: [0, 1], activeIndex: 1 }],
+    }
+    saveLayout(campaignId, snapshot)
+    const loaded = loadLayout(campaignId)
+    expect(loaded).not.toBeNull()
+    expect(loaded!.windows).toHaveLength(2)
+    expect(loaded!.tabGroups).toHaveLength(1)
+    expect(loaded!.tabGroups[0].windowIndices).toEqual([0, 1])
+    expect(loaded!.tabGroups[0].activeIndex).toBe(1)
+  })
+
+  it('migrates old bare-array format to LayoutSnapshot', async () => {
+    const { loadLayout } = await getUtils()
+    const campaignId = '00000000-0000-0000-0000-000000000002'
+    const oldFormat = [
+      { componentKey: 'chat', x: 0, y: 0, width: 400, height: 500, minimized: false, maximized: false, snappedTo: null },
+    ]
+    localStorage.setItem(`dm-layout-${campaignId}`, JSON.stringify(oldFormat))
+    const loaded = loadLayout(campaignId)
+    expect(loaded).not.toBeNull()
+    expect(loaded!.windows).toHaveLength(1)
+    expect(loaded!.tabGroups).toEqual([])
+  })
+
+  it('rejects tab groups with out-of-bounds indices', async () => {
+    const { loadLayout } = await getUtils()
+    const campaignId = '00000000-0000-0000-0000-000000000003'
+    const malformed = {
+      windows: [
+        { componentKey: 'chat', x: 0, y: 0, width: 400, height: 500, minimized: false, maximized: false, snappedTo: null },
+      ],
+      tabGroups: [{ windowIndices: [0, 5], activeIndex: 0 }], // index 5 is out of bounds
+    }
+    localStorage.setItem(`dm-layout-${campaignId}`, JSON.stringify(malformed))
+    const loaded = loadLayout(campaignId)
+    expect(loaded).not.toBeNull()
+    // Tab group with out-of-bounds index (5 >= 1) is dropped by isPersistedTabGroup
+    expect(loaded!.tabGroups).toEqual([])
   })
 })

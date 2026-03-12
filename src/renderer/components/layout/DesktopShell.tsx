@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '@/state/appStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import type { PersistedWindow } from '@/state/windowManagerStore'
+import type { PersistedWindow, PersistedTabGroup, LayoutSnapshot } from '@/state/windowManagerStore'
 import { saveLayout, loadLayout, validateBounds } from '@/lib/layout-persistence'
 import { DOCK_WIDTH } from '@/lib/layout-constants'
 import { registerComponents } from './componentRegistry'
@@ -70,13 +70,26 @@ export function DesktopShell() {
     const unsub = useWindowManagerStore.subscribe((state) => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
       saveTimerRef.current = setTimeout(() => {
+        // Don't overwrite the campaign layout with an empty canvas — applying a
+        // Clean profile (or any zero-window state) is a temporary workspace action,
+        // not a campaign layout change. Skipping prevents the cold-start chat
+        // fallback from firing on the next restore.
+        if (state.windows.length === 0) return
         const persisted: PersistedWindow[] = state.windows.map((w) => ({
           componentKey: w.componentKey,
           x: w.x, y: w.y, width: w.width, height: w.height,
           minimized: w.minimized, maximized: w.maximized,
           snappedTo: w.snappedTo, restoreState: w.restoreState,
         }))
-        saveLayout(campaignId, persisted)
+        const persistedGroups: PersistedTabGroup[] = state.tabGroups
+          .map((g) => ({
+            windowIndices: g.windowIds
+              .map((wid) => state.windows.findIndex((w) => w.id === wid))
+              .filter((idx) => idx !== -1),
+            activeIndex: Math.max(0, g.windowIds.indexOf(g.activeId)),
+          }))
+          .filter((pg) => pg.windowIndices.length > 0)
+        saveLayout(campaignId, { windows: persisted, tabGroups: persistedGroups })
       }, 300)
     })
     return () => {
@@ -87,13 +100,23 @@ export function DesktopShell() {
         saveTimerRef.current = null
       }
       const currentState = useWindowManagerStore.getState()
-      const persisted: PersistedWindow[] = currentState.windows.map((w) => ({
-        componentKey: w.componentKey,
-        x: w.x, y: w.y, width: w.width, height: w.height,
-        minimized: w.minimized, maximized: w.maximized,
-        snappedTo: w.snappedTo, restoreState: w.restoreState,
-      }))
-      saveLayout(campaignId, persisted)
+      if (currentState.windows.length > 0) {
+        const persisted: PersistedWindow[] = currentState.windows.map((w) => ({
+          componentKey: w.componentKey,
+          x: w.x, y: w.y, width: w.width, height: w.height,
+          minimized: w.minimized, maximized: w.maximized,
+          snappedTo: w.snappedTo, restoreState: w.restoreState,
+        }))
+        const persistedGroups: PersistedTabGroup[] = currentState.tabGroups
+          .map((g) => ({
+            windowIndices: g.windowIds
+              .map((wid) => currentState.windows.findIndex((w) => w.id === wid))
+              .filter((idx) => idx !== -1),
+            activeIndex: Math.max(0, g.windowIds.indexOf(g.activeId)),
+          }))
+          .filter((pg) => pg.windowIndices.length > 0)
+        saveLayout(campaignId, { windows: persisted, tabGroups: persistedGroups })
+      }
       unsub()
     }
   }, [activeCampaign?.id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -108,17 +131,24 @@ export function DesktopShell() {
     if (!activeCampaign) return
 
     const saved = loadLayout(activeCampaign.id)
-    if (saved && saved.length > 0) {
-      const validated = saved.map(validateBounds)
+    if (saved && saved.windows.length > 0) {
+      const validated: LayoutSnapshot = {
+        windows: saved.windows.map(validateBounds),
+        tabGroups: saved.tabGroups,
+      }
       restoreLayout(validated)
     } else {
-      // Cold desktop: open chat on the right side of the canvas (80px from canvas right edge)
-      const chatWidth = 480
+      // Cold desktop: open chat centered, full canvas height, 1/3 canvas width
       const canvasWidth = window.innerWidth - DOCK_WIDTH
-      const x = canvasWidth - chatWidth - 80
+      const canvasHeight = window.innerHeight - 40 // 40px TopBar
+      const chatWidth = Math.floor(canvasWidth / 3)
+      const x = Math.floor((canvasWidth - chatWidth) / 2)
       useWindowManagerStore.getState().openWindow('chat')
       const opened = useWindowManagerStore.getState().windows.find((w) => w.componentKey === 'chat')
-      if (opened) useWindowManagerStore.getState().moveWindow(opened.id, x, 80)
+      if (opened) {
+        useWindowManagerStore.getState().moveWindow(opened.id, x, 0)
+        useWindowManagerStore.getState().resizeWindow(opened.id, chatWidth, canvasHeight)
+      }
     }
   }, [activeCampaign?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 

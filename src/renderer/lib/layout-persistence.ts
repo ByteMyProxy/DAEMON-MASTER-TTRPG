@@ -1,14 +1,14 @@
-import type { PersistedWindow } from '../state/windowManagerStore'
+import type { PersistedWindow, PersistedTabGroup, LayoutSnapshot } from '../state/windowManagerStore'
 import { COMPONENT_DEFAULTS } from '../state/windowManagerStore'
 import { DOCK_WIDTH } from './layout-constants'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const LAYOUT_KEY = (campaignId: string) => `dm-layout-${campaignId}`
 
-export function saveLayout(campaignId: string, windows: PersistedWindow[]): void {
+export function saveLayout(campaignId: string, snapshot: LayoutSnapshot): void {
   if (!UUID_RE.test(campaignId)) return
   try {
-    localStorage.setItem(LAYOUT_KEY(campaignId), JSON.stringify(windows))
+    localStorage.setItem(LAYOUT_KEY(campaignId), JSON.stringify(snapshot))
   } catch {
     // Quota exceeded or private browsing — fail silently
   }
@@ -32,6 +32,18 @@ function isValidRestoreState(
   )
 }
 
+function isPersistedTabGroup(v: unknown, windowCount: number): v is PersistedTabGroup {
+  if (typeof v !== 'object' || v === null) return false
+  const obj = v as Record<string, unknown>
+  if (!Array.isArray(obj.windowIndices) || obj.windowIndices.length === 0) return false
+  if (!obj.windowIndices.every(
+    (i: unknown) => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < windowCount
+  )) return false
+  if (typeof obj.activeIndex !== 'number' || !Number.isInteger(obj.activeIndex)) return false
+  if (obj.activeIndex < 0 || obj.activeIndex >= (obj.windowIndices as number[]).length) return false
+  return true
+}
+
 /**
  * Type guard: validates a single parsed entry has the correct shape and
  * its componentKey exists in COMPONENT_DEFAULTS. Also serves as the
@@ -52,27 +64,44 @@ function isPersistedWindow(v: unknown): v is PersistedWindow {
   )
 }
 
-export function loadLayout(campaignId: string): PersistedWindow[] | null {
+export function loadLayout(campaignId: string): LayoutSnapshot | null {
   if (!UUID_RE.test(campaignId)) return null
   try {
     const raw = localStorage.getItem(LAYOUT_KEY(campaignId))
     if (!raw) return null
     const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return null
-    const validated = parsed
-      .filter(isPersistedWindow)
-      .map((v) => ({
+
+    // Migration branch A: old format — bare PersistedWindow[]
+    if (Array.isArray(parsed)) {
+      const windows = parsed.filter(isPersistedWindow).map((v) => ({
         componentKey: v.componentKey,
-        x: v.x,
-        y: v.y,
-        width: v.width,
-        height: v.height,
-        minimized: v.minimized,
-        maximized: v.maximized,
+        x: v.x, y: v.y, width: v.width, height: v.height,
+        minimized: v.minimized, maximized: v.maximized,
         snappedTo: isValidSnapZone(v.snappedTo) ? v.snappedTo : null,
         restoreState: isValidRestoreState(v.restoreState) ? (v.restoreState ?? undefined) : undefined,
       }))
-    return validated.length > 0 ? validated : null
+      return windows.length > 0 ? { windows, tabGroups: [] } : null
+    }
+
+    // Migration branch B: new format — LayoutSnapshot object
+    if (typeof parsed === 'object' && parsed !== null && Array.isArray((parsed as Record<string, unknown>).windows)) {
+      const p = parsed as Record<string, unknown>
+      const windows = (p.windows as unknown[]).filter(isPersistedWindow).map((v) => ({
+        componentKey: v.componentKey,
+        x: v.x, y: v.y, width: v.width, height: v.height,
+        minimized: v.minimized, maximized: v.maximized,
+        snappedTo: isValidSnapZone(v.snappedTo) ? v.snappedTo : null,
+        restoreState: isValidRestoreState(v.restoreState) ? (v.restoreState ?? undefined) : undefined,
+      }))
+      if (windows.length === 0) return null
+      const tabGroups = Array.isArray(p.tabGroups)
+        ? (p.tabGroups as unknown[]).filter((g) => isPersistedTabGroup(g, windows.length))
+            .map((g) => g as PersistedTabGroup)
+        : []
+      return { windows, tabGroups }
+    }
+
+    return null
   } catch {
     return null
   }
