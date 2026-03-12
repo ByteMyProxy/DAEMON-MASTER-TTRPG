@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from 'react'
-import { motion, AnimatePresence, useDragControls, useMotionValue } from 'framer-motion'
+import { motion, AnimatePresence, useDragControls, useMotionValue, animate as fmAnimate } from 'framer-motion'
 import type { PanInfo } from 'framer-motion'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { X, Minus, Square, Maximize2, ChevronLeft, ChevronRight } from 'lucide-react'
@@ -8,6 +8,7 @@ import { useWindowManagerStore, type WindowState } from '@/state/windowManagerSt
 import { useSnapPreviewStore } from '@/state/snapPreviewStore'
 import { COMPONENT_REGISTRY } from './componentRegistry'
 import { DOCK_WIDTH } from '@/lib/layout-constants'
+import { getDockIconRect } from '@/lib/dock-refs'
 
 // ---------------------------------------------------------------------------
 // WindowContext — provides bound navigation actions to content components
@@ -224,14 +225,52 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [win.focused, win.id, snapWindow, maximizeWindow])
 
+  // Minimize-to-dock directional animation
+  function getMinimizeTarget(): { x: number; y: number } {
+    const dockRect = getDockIconRect(win.componentKey)
+    if (dockRect) {
+      // Convert dock icon center to an offset from this window's current canvas position.
+      // The canvas starts at x=DOCK_WIDTH, y=40 in viewport coordinates.
+      // motionX/motionY are currently 0 (drag always resets them on dragEnd).
+      const winViewportX = DOCK_WIDTH + win.x
+      const winViewportY = 40 + win.y
+      return {
+        x: (dockRect.left + dockRect.width / 2) - winViewportX - win.width / 2,
+        y: (dockRect.top + dockRect.height / 2) - winViewportY - win.height / 2,
+      }
+    }
+    // Fallback: unpinned/not-in-dock — animate toward left-center of dock strip
+    return {
+      x: (DOCK_WIDTH / 2) - (DOCK_WIDTH + win.x) - win.width / 2,
+      y: (window.innerHeight / 2) - (40 + win.y) - win.height / 2,
+    }
+  }
+
+  useEffect(() => {
+    if (win.minimized) {
+      const target = getMinimizeTarget()
+      fmAnimate(motionX, target.x, { duration: 0.25, ease: [0.4, 0, 0.2, 1] })
+      fmAnimate(motionY, target.y, { duration: 0.25, ease: [0.4, 0, 0.2, 1] })
+    } else {
+      // Restore: fly back to natural position (motionX/Y are offsets; 0 = stored win.x/y)
+      fmAnimate(motionX, 0, { duration: 0.2, ease: [0.4, 0, 0.2, 1] })
+      fmAnimate(motionY, 0, { duration: 0.2, ease: [0.4, 0, 0.2, 1] })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [win.minimized])
+
   function onDrag() {
     const { setZone } = useSnapPreviewStore.getState()
     const canvasW = window.innerWidth - DOCK_WIDTH
     const currentX = win.x + motionX.get()
+    const currentY = win.y + motionY.get()
     const clampedX = Math.max(-win.width + 100, Math.min(canvasW - 100, currentX))
-    if (clampedX < 8) {
+
+    if (currentY < 20) {
+      setZone('full')
+    } else if (clampedX < 20) {
       setZone('left')
-    } else if (clampedX + win.width > canvasW - 8) {
+    } else if (clampedX + win.width > canvasW - 20) {
       setZone('right')
     } else {
       setZone(null)
@@ -275,7 +314,15 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
     const clampedX = Math.max(-win.width + 100, Math.min(canvasW - 100, newX))
     const clampedY = Math.max(0, Math.min(window.innerHeight - 40 - 36, newY)) // keep title bar visible
 
-    if (clampedX < 8) {
+    if (newY < 20) {
+      // Top edge -> full-screen snap
+      snapWindow(win.id, 'full')
+      if (tabGroup) {
+        for (const wid of tabGroup.windowIds) {
+          if (wid !== win.id) snapWindow(wid, 'full')
+        }
+      }
+    } else if (clampedX < 20) {
       snapWindow(win.id, 'left')
       // Sync all group members to the same snap zone
       if (tabGroup) {
@@ -283,7 +330,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
           if (wid !== win.id) snapWindow(wid, 'left')
         }
       }
-    } else if (clampedX + win.width > canvasW - 8) {
+    } else if (clampedX + win.width > canvasW - 20) {
       snapWindow(win.id, 'right')
       if (tabGroup) {
         for (const wid of tabGroup.windowIds) {
@@ -333,10 +380,10 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       onPointerDown={() => focusWindow(win.id)}
       animate={{
         opacity: win.minimized ? 0 : 1,
-        scale: win.minimized ? 0.95 : 1,
+        scale: win.minimized ? 0.15 : 1,
         pointerEvents: win.minimized ? 'none' : 'auto',
       }}
-      transition={{ duration: 0.15 }}
+      transition={{ duration: win.minimized ? 0.25 : 0.2, ease: [0.4, 0, 0.2, 1] }}
     >
       {/* NETWATCH corner bracket markers */}
       <div className={`absolute top-0 left-0 w-3 h-3 border-t border-l pointer-events-none z-10 transition-colors duration-150 ${win.focused ? 'border-amber/50' : 'border-amber/20'}`} />
@@ -439,6 +486,13 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
             >
               Snap Right
             </ContextMenu.Item>
+            <ContextMenu.Item
+              onSelect={() => snapWindow(win.id, 'full')}
+              className="flex cursor-pointer select-none items-center gap-2 px-2 py-1.5 text-xs uppercase tracking-wide text-text-muted outline-none hover:bg-border hover:text-text"
+            >
+              <Maximize2 className="w-4 h-4 shrink-0" />
+              Snap Full
+            </ContextMenu.Item>
             <ContextMenu.Separator className="my-1 h-px bg-amber/15" />
             {tabGroup && (
               <ContextMenu.Item
@@ -497,13 +551,15 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
         </WindowContext.Provider>
       </div>
 
-      {/* Resize handles */}
-      <ResizeHandle
-        win={win}
-        onResize={resizeWindow}
-        onMove={moveWindow}
-        onFocus={() => focusWindow(win.id)}
-      />
+      {/* Resize handles — hidden when maximized (handles are meaningless) */}
+      {!win.maximized && (
+        <ResizeHandle
+          win={win}
+          onResize={resizeWindow}
+          onMove={moveWindow}
+          onFocus={() => focusWindow(win.id)}
+        />
+      )}
     </motion.div>
   )
 }

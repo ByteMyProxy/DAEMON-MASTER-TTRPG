@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { DOCK_WIDTH } from '../lib/layout-constants'
 
-export type SnapZone = 'left' | 'right' | null
+export type SnapZone = 'left' | 'right' | 'full' | null
 
 export interface WindowState {
   id: string
@@ -65,7 +65,7 @@ interface WindowManagerStore {
   minimizeWindow: (id: string) => void
   restoreWindow: (id: string) => void
   maximizeWindow: (id: string) => void
-  snapWindow: (id: string, zone: 'left' | 'right') => void
+  snapWindow: (id: string, zone: 'left' | 'right' | 'full') => void
   restoreLayout: (snapshot: LayoutSnapshot) => void
   pushHistory: (id: string, route: string) => void
   navigateHistory: (id: string, delta: -1 | 1) => void
@@ -73,6 +73,9 @@ interface WindowManagerStore {
   addToTabGroup: (groupId: string, windowId: string) => void
   removeFromTabGroup: (windowId: string) => void
   setActiveTab: (groupId: string, windowId: string) => void
+  minimizeAll: () => void
+  restoreAll: () => void
+  arrangeTile: () => void
 }
 
 // Populated by componentRegistry.ts at module load — kept here to avoid circular imports.
@@ -89,6 +92,21 @@ export const COMPONENT_DEFAULTS: Record<
     allowedProps?: string[]
   }
 > = {}
+
+/** Compute balanced grid dimensions for N items */
+function computeGrid(n: number): { cols: number; rows: number } {
+  if (n <= 0) return { cols: 1, rows: 1 }
+  if (n === 1) return { cols: 1, rows: 1 }
+  if (n === 2) return { cols: 2, rows: 1 }
+  if (n === 3) return { cols: 2, rows: 2 } // 2 top + 1 bottom (last cell empty)
+  if (n === 4) return { cols: 2, rows: 2 }
+  if (n === 5) return { cols: 3, rows: 2 } // 3 top + 2 bottom
+  if (n === 6) return { cols: 3, rows: 2 }
+  // General case: ceil(sqrt(n)) columns
+  const cols = Math.ceil(Math.sqrt(n))
+  const rows = Math.ceil(n / cols)
+  return { cols, rows }
+}
 
 export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   windows: [],
@@ -274,6 +292,14 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
     const vh = window.innerHeight - 40 // 40px for TopBar
     const half = Math.floor(vw / 2)
 
+    let x: number, y: number, width: number, height: number
+    if (zone === 'full') {
+      x = 0; y = 0; width = vw; height = vh
+    } else {
+      x = zone === 'left' ? 0 : half
+      y = 0; width = half; height = vh
+    }
+
     set((s) => ({
       windows: s.windows.map((w) =>
         w.id === id
@@ -281,10 +307,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
               ...w,
               snappedTo: zone,
               maximized: false,
-              x: zone === 'left' ? 0 : half,
-              y: 0,
-              width: half,
-              height: vh,
+              x, y, width, height,
               // Snapshot pre-snap geometry only if not already in a constrained state
               restoreState: w.snappedTo === null && !w.maximized
                 ? { x: w.x, y: w.y, width: w.width, height: w.height }
@@ -471,5 +494,87 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
       ),
     }))
     get().focusWindow(windowId)
+  },
+
+  minimizeAll() {
+    set((s) => ({
+      windows: s.windows.map((w) => ({ ...w, minimized: true, focused: false })),
+    }))
+  },
+
+  restoreAll() {
+    const nextZ = get().maxZIndex + 1
+    set((s) => ({
+      maxZIndex: nextZ + s.windows.length,
+      windows: s.windows.map((w, i) =>
+        w.minimized ? { ...w, minimized: false, zIndex: nextZ + i } : w
+      ),
+    }))
+  },
+
+  arrangeTile() {
+    const { windows } = get()
+    if (windows.length === 0) return
+
+    const vw = window.innerWidth - DOCK_WIDTH
+    const vh = window.innerHeight - 40 // TopBar
+
+    // Step 1: Restore all minimized/maximized windows to "normal" state
+    let restored = windows.map((w) => ({
+      ...w,
+      minimized: false,
+      maximized: false,
+      snappedTo: null as SnapZone,
+      restoreState: undefined,
+    }))
+
+    // Step 2: Determine layout
+    const chatWindow = restored.find((w) => w.componentKey === 'chat')
+    const others = restored.filter((w) => w.componentKey !== 'chat')
+
+    if (chatWindow && others.length > 0) {
+      // Chat gets full-height right column, 1/3 canvas width
+      const chatWidth = Math.floor(vw / 3)
+      const remainingWidth = vw - chatWidth
+      chatWindow.x = remainingWidth
+      chatWindow.y = 0
+      chatWindow.width = chatWidth
+      chatWindow.height = vh
+
+      // Others tile in the remaining left area
+      const { cols, rows } = computeGrid(others.length)
+      const cellW = Math.floor(remainingWidth / cols)
+      const cellH = Math.floor(vh / rows)
+      others.forEach((w, i) => {
+        const col = i % cols
+        const row = Math.floor(i / cols)
+        w.x = col * cellW
+        w.y = row * cellH
+        w.width = cellW
+        w.height = cellH
+      })
+    } else {
+      // No chat (or chat is the only window): balanced grid
+      const all = chatWindow ? [chatWindow, ...others] : others
+      if (all.length === 0) return
+
+      const { cols, rows } = computeGrid(all.length)
+      const cellW = Math.floor(vw / cols)
+      const cellH = Math.floor(vh / rows)
+      all.forEach((w, i) => {
+        const col = i % cols
+        const row = Math.floor(i / cols)
+        w.x = col * cellW
+        w.y = row * cellH
+        w.width = cellW
+        w.height = cellH
+      })
+    }
+
+    // Step 3: Rebuild windows array preserving IDs
+    const nextZ = get().maxZIndex + 1
+    const tiled = restored.map((w, i) => ({ ...w, zIndex: nextZ + i }))
+
+    set({ windows: tiled, maxZIndex: nextZ + tiled.length })
   },
 }))

@@ -1,8 +1,10 @@
+import { useRef, useEffect } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import type { LucideIcon } from 'lucide-react'
 import type { ComponentKey } from './componentRegistry'
 import { useDockStore } from '@/state/dockStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
+import { registerDockIconRef } from '@/lib/dock-refs'
 
 interface DockIconProps {
   id: ComponentKey
@@ -16,6 +18,13 @@ interface DockIconProps {
 export function DockIcon({ id, label, Icon, badge, showLabel, onTogglePin }: DockIconProps) {
   const { openWindow, focusWindow, closeWindow } = useWindowManagerStore()
   const win = useWindowManagerStore((s) => s.windows.find((w) => w.componentKey === id))
+
+  const buttonRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    registerDockIconRef(id, buttonRef.current)
+    return () => registerDockIconRef(id, null)
+  }, [id])
 
   const isRunning = !!win && !win.minimized
   const isMinimized = !!win && win.minimized
@@ -45,6 +54,7 @@ export function DockIcon({ id, label, Icon, badge, showLabel, onTogglePin }: Doc
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <button
+          ref={buttonRef}
           onClick={handleClick}
           className="relative flex flex-col items-center justify-center w-full py-1.5 gap-1 rounded-none hover:bg-amber/5 transition-colors group"
           title={showLabel ? undefined : label}
