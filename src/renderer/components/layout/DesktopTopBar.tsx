@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, Search } from 'lucide-react'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useSessionStore } from '@/state/sessionStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
@@ -60,7 +60,7 @@ function Dropdown({ label, items }: { label: string; items: DropdownItem[] }) {
 // DesktopTopBar
 // ---------------------------------------------------------------------------
 
-export function DesktopTopBar() {
+export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
   const [panelOpen, setPanelOpen] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
   const activeCampaign = useCampaignStore((s) => s.activeCampaign)
@@ -87,6 +87,8 @@ export function DesktopTopBar() {
     { label: 'General', onClick: () => openWindow('settings') },
     { label: 'Sourcebooks', onClick: () => openWindow('sourcebooks') },
     { label: 'Sourcebook Cache', onClick: () => openWindow('sourcebookCache') },
+    { separator: true },
+    { label: 'Keyboard Shortcuts', onClick: () => openWindow('keyboardShortcuts') },
   ]
 
   const contextLabel = activeCampaign
@@ -109,7 +111,15 @@ export function DesktopTopBar() {
         <span className="truncate min-w-0">{contextLabel}</span>
       </span>
 
-      {/* Right: Active Windows badge */}
+      {/* Right: Keyboard shortcuts + Active Windows */}
+      <div className="flex items-center gap-1">
+      <button
+        onClick={onOpenPalette}
+        title="Search (Cmd+K)"
+        className="flex items-center justify-center w-8 h-7 border border-border bg-surface-raised hover:border-neon-cyan/50 hover:bg-surface transition-colors select-none text-text-muted hover:text-text"
+      >
+        <Search className="w-3.5 h-3.5" />
+      </button>
       <div ref={panelRef} className="relative">
         <button
           onClick={() => setPanelOpen((v) => !v)}
@@ -130,6 +140,7 @@ export function DesktopTopBar() {
         </button>
 
         <ActiveWindowsPanel open={panelOpen} onClose={() => setPanelOpen(false)} />
+      </div>
       </div>
     </div>
   )
