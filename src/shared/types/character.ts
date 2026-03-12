@@ -23,6 +23,7 @@ export interface CharacterWeapon {
   damage: string;
   ammo?: number;
   equipped: boolean;
+  quality?: 'poor' | 'standard' | 'excellent';
 }
 
 export interface CharacterCyberware {

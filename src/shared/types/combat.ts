@@ -2,9 +2,17 @@ import type { ActiveCriticalInjury } from './character.js';
 
 export interface AttackResolution {
   hit: boolean;
-  rollResult: number;
+  rollResult: number;   // final total (backwards-compat)
   dv: number;
   critical: boolean;
+  fumble?: boolean;
+  d10Roll?: number;
+  stat?: number;
+  skill?: number;
+  modifier?: number;
+  explodingD10?: number;
+  penaltyD10?: number;
+  weapon_jammed?: boolean;
 }
 
 export interface DamageBreakdown {
@@ -22,6 +30,7 @@ export interface CombatResult {
   hp_after: number;
   critical_injury?: ActiveCriticalInjury;
   death_save_required: boolean;
+  weapon_jammed?: boolean;
 }
 
 export interface DeathSaveResult {

@@ -1,0 +1,385 @@
+import { useState, useMemo } from 'react';
+import { rollRawDice, rollSkillCheck } from '@/lib/diceClient';
+import { useDiceStore } from '@/state/diceStore';
+import { useChatStore } from '@/state/chatStore';
+import { useCharacterStore } from '@/state/characterStore';
+import { apiClient } from '@/lib/api';
+import { extractRollHistory } from '@/lib/rollHistorySelectors';
+import type { PlayerRollBlock } from '@shared/types/chat';
+import type { CharacterStats } from '@shared/types/character';
+
+type Tab = 'roll' | 'history';
+
+export function DiceTrayPanel() {
+  const setPendingRoll = useDiceStore((s) => s.setPendingRoll);
+  const addToHistory = useDiceStore((s) => s.addToHistory);
+  const sessionHistory = useDiceStore((s) => s.sessionHistory);
+  const messages = useChatStore((s) => s.messages);
+  const activeChar = useCharacterStore((s) => s.activeCharacter);
+
+  const [tab, setTab] = useState<Tab>('roll');
+  const [sides, setSides] = useState<6 | 10>(10);
+  const [count, setCount] = useState(1);
+  const [skillMode, setSkillMode] = useState(false);
+  const [selectedSkillName, setSelectedSkillName] = useState('');
+  const [stat, setStat] = useState('');
+  const [skill, setSkill] = useState('');
+  const [modifier, setModifier] = useState('');
+  const [dv, setDv] = useState('');
+  const [label, setLabel] = useState('');
+  const [lastRoll, setLastRoll] = useState<PlayerRollBlock | null>(null);
+  const [sentToChat, setSentToChat] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Session history takes priority (in-memory, current page load).
+  // After reload, falls back to rolls found in chat message fences (SQLite-persisted).
+  const chatHistory = useMemo(() => extractRollHistory(messages), [messages]);
+  const rollHistory = sessionHistory.length > 0 ? sessionHistory : chatHistory;
+
+  async function handleRoll() {
+    setError(null);
+    setSentToChat(false);
+
+    if (skillMode) {
+      const statN = parseInt(stat, 10);
+      const skillN = parseInt(skill, 10);
+      const modN = modifier ? parseInt(modifier, 10) : 0;
+      const dvN = dv ? parseInt(dv, 10) : undefined;
+
+      if (isNaN(statN) || statN < 1 || statN > 10) { setError('Stat must be 1–10'); return; }
+      if (isNaN(skillN) || skillN < 0 || skillN > 10) { setError('Skill must be 0–10'); return; }
+      if (modifier && isNaN(modN)) { setError('Modifier must be a number'); return; }
+
+      const rollLabel = label.trim() || 'Skill Check';
+
+      if (dvN !== undefined) {
+        // Call /api/game/roll to surface the backend route (and use server-side RNG for DV checks)
+        setLoading(true);
+        try {
+          type RollResponse = { d10Roll: number; total: number; critical: boolean; fumble: boolean; explodingD10?: number; penaltyD10?: number; success: boolean };
+          const resp = await apiClient.post<RollResponse>('/api/game/roll', {
+            stat: statN, skill: skillN, modifier: modN, dv: dvN,
+          });
+          const apiExtraPart = resp.explodingD10 !== undefined
+            ? `+crit(${resp.explodingD10}) `
+            : resp.penaltyD10 !== undefined
+            ? `-fumble(${resp.penaltyD10}) `
+            : '';
+          const apiRoll: PlayerRollBlock = {
+            label: rollLabel,
+            expression: `1d10(${resp.d10Roll}) ${apiExtraPart}+ stat(${statN}) + skill(${skillN}) + mod(${modN})`,
+            d10: resp.d10Roll,
+            stat: statN, skill: skillN, modifier: modN,
+            total: resp.total,
+            dv: dvN, hit: resp.success,
+            crit: resp.critical, fumble: resp.fumble,
+            explodingD10: resp.explodingD10, penaltyD10: resp.penaltyD10,
+          };
+          setLastRoll(apiRoll);
+          addToHistory(apiRoll);
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Roll failed');
+        } finally {
+          setLoading(false);
+        }
+      } else {
+        // No DV — client-side roll (API requires DV)
+        const clientRoll = rollSkillCheck(rollLabel, statN, skillN, modN);
+        setLastRoll(clientRoll);
+        addToHistory(clientRoll);
+      }
+    } else {
+      const rollLabel = label.trim() || `${count}d${sides}`;
+      const rawRoll = rollRawDice(rollLabel, count, sides);
+      setLastRoll(rawRoll);
+      addToHistory(rawRoll);
+    }
+  }
+
+  function handleSendToChat() {
+    if (!lastRoll) return;
+    setPendingRoll(lastRoll);
+    setSentToChat(true);
+  }
+
+  return (
+    <div className="h-full flex flex-col font-mono text-xs">
+      {/* Tab bar */}
+      <div className="flex border-b border-neon-green/20 shrink-0">
+        <button
+          onClick={() => setTab('roll')}
+          className={`flex-1 py-2 text-[11px] uppercase tracking-widest transition-colors ${
+            tab === 'roll'
+              ? 'text-neon-green border-b-2 border-neon-green'
+              : 'text-text-muted hover:text-text'
+          }`}
+        >
+          Roll
+        </button>
+        <button
+          onClick={() => setTab('history')}
+          className={`flex-1 py-2 text-[11px] uppercase tracking-widest transition-colors ${
+            tab === 'history'
+              ? 'text-neon-green border-b-2 border-neon-green'
+              : 'text-text-muted hover:text-text'
+          }`}
+        >
+          History {rollHistory.length > 0 && `(${rollHistory.length})`}
+        </button>
+      </div>
+
+      {/* Roll tab */}
+      {tab === 'roll' && (
+        <div className="p-3 space-y-3 overflow-y-auto">
+          {/* Skill check toggle */}
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={skillMode}
+              onChange={(e) => { setSkillMode(e.target.checked); if (!e.target.checked) { setSelectedSkillName(''); setStat(''); setSkill(''); } }}
+              className="accent-neon-green"
+            />
+            <span className="text-text-muted">Skill Check</span>
+          </label>
+
+          {/* Label */}
+          <div>
+            <input
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder={skillMode ? 'Skill name (optional)' : 'Label (optional)'}
+              maxLength={80}
+              className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-neon-green/50"
+            />
+          </div>
+
+          {skillMode ? (
+            /* Skill check fields */
+            <div className="space-y-2">
+              {activeChar?.skills?.length ? (
+                <>
+                  {/* Skill dropdown — auto-fills stat + skill from character sheet */}
+                  <div>
+                    <div className="text-text-muted mb-0.5">Skill</div>
+                    <select
+                      value={selectedSkillName}
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        setSelectedSkillName(name);
+                        if (name) {
+                          const entry = activeChar.skills!.find((s) => s.name === name);
+                          if (entry) {
+                            setSkill(String(entry.level));
+                            const statVal = activeChar.stats?.[entry.stat as keyof CharacterStats];
+                            setStat(statVal !== undefined ? String(statVal) : '');
+                            if (!label.trim()) setLabel(name);
+                          }
+                        } else {
+                          setStat('');
+                          setSkill('');
+                        }
+                      }}
+                      className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
+                    >
+                      <option value="">Select skill…</option>
+                      {[...activeChar.skills]
+                        .sort((a, b) => a.name.localeCompare(b.name))
+                        .map((s) => {
+                          const statVal = activeChar.stats?.[s.stat as keyof CharacterStats];
+                          return (
+                            <option key={s.name} value={s.name}>
+                              {s.name} ({s.stat}: {statVal ?? '?'} / Lvl {s.level})
+                            </option>
+                          );
+                        })}
+                    </select>
+                  </div>
+                  {selectedSkillName && stat && skill && (
+                    <div className="text-[11px] text-text-muted flex gap-4">
+                      <span>Stat: <span className="text-text-primary">{stat}</span></span>
+                      <span>Skill lvl: <span className="text-text-primary">{skill}</span></span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* Manual fallback when no character is loaded */
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <div className="text-text-muted mb-0.5">Stat (1–10)</div>
+                    <input
+                      value={stat}
+                      onChange={(e) => setStat(e.target.value)}
+                      placeholder="6"
+                      className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
+                    />
+                  </div>
+                  <div>
+                    <div className="text-text-muted mb-0.5">Skill (0–10)</div>
+                    <input
+                      value={skill}
+                      onChange={(e) => setSkill(e.target.value)}
+                      placeholder="4"
+                      className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
+                    />
+                  </div>
+                </div>
+              )}
+              {/* Modifier + DV always shown */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <div className="text-text-muted mb-0.5">Modifier</div>
+                  <input
+                    value={modifier}
+                    onChange={(e) => setModifier(e.target.value)}
+                    placeholder="0"
+                    className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
+                  />
+                </div>
+                <div>
+                  <div className="text-text-muted mb-0.5">DV (optional)</div>
+                  <input
+                    value={dv}
+                    onChange={(e) => setDv(e.target.value)}
+                    placeholder="15"
+                    className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Raw dice fields */
+            <div className="space-y-2">
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setSides(10)}
+                  className={`flex-1 py-1 border transition-colors ${
+                    sides === 10
+                      ? 'border-neon-green text-neon-green'
+                      : 'border-border text-text-muted hover:border-neon-green/50'
+                  }`}
+                >
+                  d10
+                </button>
+                <button
+                  onClick={() => setSides(6)}
+                  className={`flex-1 py-1 border transition-colors ${
+                    sides === 6
+                      ? 'border-neon-green text-neon-green'
+                      : 'border-border text-text-muted hover:border-neon-green/50'
+                  }`}
+                >
+                  d6
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-text-muted">Count:</span>
+                <button
+                  onClick={() => setCount(Math.max(1, count - 1))}
+                  className="w-6 h-6 border border-border text-text-muted hover:text-text hover:border-neon-green/50 flex items-center justify-center"
+                >
+                  −
+                </button>
+                <span className="w-6 text-center">{count}</span>
+                <button
+                  onClick={() => setCount(Math.min(10, count + 1))}
+                  className="w-6 h-6 border border-border text-text-muted hover:text-text hover:border-neon-green/50 flex items-center justify-center"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+          )}
+
+          {error && <p className="text-danger text-xs">{error}</p>}
+
+          {/* Roll button */}
+          <button
+            onClick={() => void handleRoll()}
+            disabled={loading}
+            className="w-full py-1.5 border border-neon-green/50 text-neon-green hover:bg-neon-green/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {loading ? 'Rolling…' : skillMode ? 'Roll Skill Check' : `Roll ${count}d${sides}`}
+          </button>
+
+          {/* Result */}
+          {lastRoll && (
+            <div className="border border-neon-green/20 bg-void p-2 space-y-1">
+              <div className="text-neon-green/80">{lastRoll.expression}</div>
+              <div className="text-sm font-semibold text-text-primary">
+                Total: {lastRoll.total}
+              </div>
+              {lastRoll.dv !== undefined && (
+                <div className={lastRoll.hit ? 'text-neon-green' : 'text-danger'}>
+                  vs DV {lastRoll.dv} — {lastRoll.hit ? 'HIT' : 'MISS'}
+                </div>
+              )}
+              {lastRoll.crit && (
+                <div className="text-warning animate-pulse">
+                  [CRITICAL{lastRoll.explodingD10 !== undefined ? ` +${lastRoll.explodingD10}` : ''}]
+                </div>
+              )}
+              {lastRoll.fumble && (
+                <div className="text-danger">
+                  [FUMBLE{lastRoll.penaltyD10 !== undefined ? ` −${lastRoll.penaltyD10}` : ''}]
+                </div>
+              )}
+              <button
+                onClick={handleSendToChat}
+                disabled={sentToChat}
+                className="w-full mt-1 py-1 border border-neon-green/30 text-neon-green/70 hover:bg-neon-green/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                {sentToChat ? '✓ Added to Chat' : 'Send to Chat'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* History tab */}
+      {tab === 'history' && (
+        <div className="p-2 flex-1 overflow-y-auto space-y-1">
+          {rollHistory.length === 0 ? (
+            <p className="text-text-muted text-xs italic p-2">No rolls this session.</p>
+          ) : (
+            [...rollHistory].reverse().map((entry) => (
+              <div
+                key={entry.messageId}
+                className="border border-neon-green/15 bg-void p-2 space-y-0.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-neon-green/80 text-xs">{entry.label}</span>
+                  <span className="text-text-muted text-[10px]">
+                    {new Date(entry.timestamp).toLocaleTimeString(undefined, {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+                <div className="text-text-primary text-sm font-semibold">
+                  {entry.total}
+                  {entry.dv !== undefined && (
+                    <span className={`ml-1 text-xs ${entry.hit ? 'text-neon-green' : 'text-danger'}`}>
+                      {entry.hit ? 'HIT' : 'MISS'}
+                    </span>
+                  )}
+                  {entry.crit && (
+                    <span className="ml-1 text-xs text-warning">
+                      CRIT{entry.explodingD10 !== undefined ? ` +${entry.explodingD10}` : ''}
+                    </span>
+                  )}
+                  {entry.fumble && (
+                    <span className="ml-1 text-xs text-danger">
+                      FUMBLE{entry.penaltyD10 !== undefined ? ` −${entry.penaltyD10}` : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="text-text-muted text-[10px]">{entry.expression}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

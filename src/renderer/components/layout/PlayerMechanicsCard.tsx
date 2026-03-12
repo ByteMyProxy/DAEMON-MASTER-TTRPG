@@ -1,0 +1,69 @@
+import type { PlayerRollBlock } from '@shared/types/chat.js';
+
+interface PlayerMechanicsCardProps {
+  block: PlayerRollBlock;
+  onDismiss?: () => void; // undefined = read-only (history view)
+}
+
+export function PlayerMechanicsCard({ block, onDismiss }: PlayerMechanicsCardProps) {
+  const hasSkill = block.stat !== 0 || block.skill !== 0;
+
+  return (
+    <div className="mt-2 border border-neon-green/30 bg-void p-2 text-xs font-mono text-text-muted relative">
+      <div className="flex items-center justify-between mb-1">
+        <span className="text-neon-green text-xs font-bold tracking-wider">PLAYER ROLL</span>
+        <div className="flex items-center gap-2">
+          {block.crit && (
+            <span className="px-1.5 py-0.5 text-xs border border-warning text-warning animate-pulse">
+              CRIT{block.explodingD10 !== undefined ? ` +${block.explodingD10}` : ''}
+            </span>
+          )}
+          {block.fumble && (
+            <span className="px-1.5 py-0.5 text-xs border border-danger text-danger">
+              FUMBLE{block.penaltyD10 !== undefined ? ` −${block.penaltyD10}` : ''}
+            </span>
+          )}
+          {onDismiss && (
+            <button
+              onClick={onDismiss}
+              className="p-0.5 text-text-muted hover:text-red-400 transition-colors"
+              title="Dismiss roll"
+            >
+              ✕
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mb-0.5">
+        <span className="text-text-muted">Label: </span>
+        <span className="text-neon-green/80">{block.label}</span>
+      </div>
+
+      <div className="mb-0.5">
+        <span className="text-text-muted">Roll: </span>
+        <span className="text-text-primary">{block.expression}</span>
+      </div>
+
+      {hasSkill && (
+        <div className="mb-0.5">
+          <span className="text-text-muted">Breakdown: </span>
+          <span>
+            d10({block.d10})
+            {block.explodingD10 !== undefined && ` +crit(${block.explodingD10})`}
+            {block.penaltyD10 !== undefined && ` -fumble(${block.penaltyD10})`}
+            {` + stat(${block.stat}) + skill(${block.skill})`}
+            {block.modifier !== 0 && ` + mod(${block.modifier})`}
+            {` = ${block.total}`}
+          </span>
+        </div>
+      )}
+
+      {block.dv !== undefined && (
+        <div className={block.hit ? 'text-neon-green' : 'text-danger'}>
+          {block.total} vs DV {block.dv} — {block.hit ? 'HIT' : 'MISS'}
+        </div>
+      )}
+    </div>
+  );
+}
