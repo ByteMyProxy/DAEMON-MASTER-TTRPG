@@ -1,6 +1,3 @@
-import { FUMBLE_TABLE, CRITICAL_SUCCESS_BONUS } from './tables.js';
-import type { FumbleResult } from './tables.js';
-
 export type RngFn = (min: number, max: number) => number;
 
 export interface DiceResult {
@@ -11,10 +8,10 @@ export interface DiceResult {
 export interface PoolResult {
   d10Roll: number;
   total: number;
-  isCriticalSuccess: boolean;
-  isCriticalFail: boolean;
-  explodingTotal?: number;
-  fumbleResult?: FumbleResult;
+  critical: boolean;     // renamed from isCriticalSuccess
+  fumble: boolean;       // renamed from isCriticalFail
+  explodingD10?: number; // renamed from explodingTotal — single extra d10 on crit (CPR: no chain)
+  penaltyD10?: number;   // NEW — d10 subtracted on fumble (CPR: no narrative table)
 }
 
 export interface DamageResult {
@@ -47,20 +44,22 @@ export function rollPool(stat: number, skill: number, modifier: number = 0, rng:
   const result: PoolResult = {
     d10Roll,
     total: stat + skill + d10Roll + modifier,
-    isCriticalSuccess: d10Roll === 10,
-    isCriticalFail: d10Roll === 1
+    critical: d10Roll === 10,
+    fumble: d10Roll === 1,
   };
 
-  if (result.isCriticalSuccess) {
-    const exploding = explodingRoll(rng);
-    result.explodingTotal = exploding;
-    result.total += exploding + CRITICAL_SUCCESS_BONUS;
+  // CPR: critical success = one extra d10 added, no flat bonus, no further chaining
+  if (result.critical) {
+    const extra = rollD10(rng);
+    result.explodingD10 = extra;
+    result.total += extra;
   }
 
-  if (result.isCriticalFail) {
-    result.fumbleResult = applyFumble(d10Roll, rng);
-    const fumblePenalty = rollD10(rng);
-    result.total -= fumblePenalty;
+  // CPR: critical failure = one extra d10 subtracted, no narrative fumble table
+  if (result.fumble) {
+    const penalty = rollD10(rng);
+    result.penaltyD10 = penalty;
+    result.total -= penalty;
   }
 
   return result;
@@ -75,6 +74,8 @@ export function rollDamage(diceCount: number, sides: number = 6, rng: RngFn = de
   return { rolls: result.rolls, total: result.total };
 }
 
+// Standalone utility functions — operate on raw d10 values, NOT PoolResult fields.
+// Kept unchanged; they do not use PoolResult.
 export function isCriticalSuccess(d10Roll: number): boolean {
   return d10Roll === 10;
 }
@@ -83,27 +84,8 @@ export function isCriticalFail(d10Roll: number): boolean {
   return d10Roll === 1;
 }
 
-export function explodingRoll(rng: RngFn = defaultRng, maxDepth: number = 100): number {
-  let total = 0;
-  let depth = 0;
-  let roll: number;
-
-  do {
-    roll = rollD10(rng);
-    total += roll;
-    depth++;
-  } while (roll === 10 && depth < maxDepth);
-
-  return total;
+// CPR: explodingRoll returns a single d10. One extra roll on natural 10, no further chaining.
+// rollPool inlines this; explodingRoll is kept for external callers.
+export function explodingRoll(rng: RngFn = defaultRng): number {
+  return rollD10(rng);
 }
-
-export function applyFumble(d10Roll: number, rng: RngFn = defaultRng): FumbleResult {
-  if (d10Roll !== 1) {
-    return { description: 'No fumble', effect: 'Roll was not a 1' };
-  }
-  const fumbleRoll = rollD6(rng);
-  return FUMBLE_TABLE[String(fumbleRoll)] ?? { description: 'Unknown fumble', effect: 'GM decides' };
-}
-
-export { FUMBLE_TABLE, CRITICAL_SUCCESS_BONUS } from './tables.js';
-export type { FumbleResult } from './tables.js';

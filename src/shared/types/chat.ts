@@ -33,3 +33,27 @@ export interface MechanicsBlock {
   damage?: { amount: number; location: string; armor_remaining: number };
   state_mutations?: StateMutation[];
 }
+
+export interface PlayerRollBlock {
+  label: string;
+  expression: string;
+  d10: number;
+  stat: number;
+  skill: number;
+  modifier: number;
+  total: number;
+  dv?: number;
+  hit?: boolean;
+  crit: boolean;
+  fumble: boolean;
+  explodingD10?: number;
+  penaltyD10?: number;
+}
+
+export interface RollRequestBlock {
+  label: string;
+  dice: string;    // e.g. "1d10"
+  stat?: string;   // stat name (for display only)
+  skill?: string;  // skill name (for display only)
+  dv?: number;
+}

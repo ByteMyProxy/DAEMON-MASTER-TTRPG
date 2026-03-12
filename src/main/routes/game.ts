@@ -77,6 +77,9 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
       if (typeof modifier !== 'number' || !Number.isFinite(modifier)) {
         throw new ValidationError('modifier must be a number');
       }
+      if (modifier < -20 || modifier > 20) {
+        throw new ValidationError('modifier must be between -20 and 20');
+      }
       validModifier = modifier;
     }
 

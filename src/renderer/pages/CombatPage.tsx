@@ -97,9 +97,13 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
         location,
       });
       setLocalResult(result);
+      const atk = result.attack;
+      const breakdown = atk.d10Roll !== undefined
+        ? `1d10(${atk.d10Roll})${atk.explodingD10 ? `+crit(${atk.explodingD10})` : ''}${atk.penaltyD10 ? `-fumble(${atk.penaltyD10})` : ''} + ${atk.stat ?? '?'} + ${atk.skill ?? '?'} = ${atk.rollResult}`
+        : `roll ${atk.rollResult}`;
       setLastResult(
         result,
-        `Attack with ${weapon.name}: ${result.attack.hit ? 'HIT' : 'MISS'} (roll ${result.attack.rollResult} vs DV ${parsedDv})`,
+        `Attack with ${weapon.name}: ${atk.hit ? 'HIT' : 'MISS'} (${breakdown} vs DV ${parsedDv})${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await fetchStatus(campaignId);
     } catch (err) {
@@ -172,12 +176,21 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
         {lastResult && (
           <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30">
             <div className={lastResult.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
-              {lastResult.attack.hit ? '✓ HIT' : '✗ MISS'} — Roll {lastResult.attack.rollResult} vs DV{' '}
+              {lastResult.attack.hit ? '✓ HIT' : '✗ MISS'} — {lastResult.attack.d10Roll !== undefined
+                ? `1d10(${lastResult.attack.d10Roll})${lastResult.attack.explodingD10 ? `+crit(${lastResult.attack.explodingD10})` : ''}${lastResult.attack.penaltyD10 ? `-fumble(${lastResult.attack.penaltyD10})` : ''} + ${lastResult.attack.stat ?? '?'} + ${lastResult.attack.skill ?? '?'} = ${lastResult.attack.rollResult}`
+                : `Roll ${lastResult.attack.rollResult}`
+              } vs DV{' '}
               {lastResult.attack.dv}
               {lastResult.attack.critical && (
                 <span className="ml-2 text-warning">[CRITICAL]</span>
               )}
+              {lastResult.attack.fumble && (
+                <span className="ml-2 text-danger">[FUMBLE]</span>
+              )}
             </div>
+            {lastResult.attack.weapon_jammed && (
+              <div className="text-warning font-semibold">[WEAPON JAMMED]</div>
+            )}
             {lastResult.damage && (
               <>
                 <div>
