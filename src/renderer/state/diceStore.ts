@@ -1,0 +1,27 @@
+import { create } from 'zustand';
+import type { PlayerRollBlock } from '@shared/types/chat.js';
+
+export interface SessionRollEntry extends PlayerRollBlock {
+  timestamp: string;
+  messageId: string;
+}
+
+interface DiceState {
+  pendingRoll: PlayerRollBlock | null;
+  setPendingRoll: (roll: PlayerRollBlock | null) => void;
+  sessionHistory: SessionRollEntry[];
+  addToHistory: (block: PlayerRollBlock) => void;
+}
+
+export const useDiceStore = create<DiceState>((set) => ({
+  pendingRoll: null,
+  setPendingRoll: (roll) => set({ pendingRoll: roll }),
+  sessionHistory: [],
+  addToHistory: (block) =>
+    set((state) => ({
+      sessionHistory: [
+        ...state.sessionHistory,
+        { ...block, timestamp: new Date().toISOString(), messageId: `session-${Date.now()}` },
+      ],
+    })),
+}));

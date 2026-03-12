@@ -1,4 +1,4 @@
-import type { MechanicsBlock, StateMutation } from '@shared/types/chat';
+import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 
 type MutationHandler = (mutations: StateMutation[]) => void;
 const handlers = new Map<string, MutationHandler>();
@@ -74,7 +74,7 @@ export const mechanicsDispatcher = {
 
   /** Parse a mechanics fence from LLM response text. Returns null if not present or malformed. */
   parseFence: (text: string): MechanicsBlock | null => {
-    const match = text.match(/<!--MECHANICS\n([\s\S]*?)\nMECHANICS-->/);
+    const match = text.match(/<!--MECHANICS[\s\n]+([\s\S]*?)[\s\n]+MECHANICS-->/);
     if (!match?.[1]) return null;
     try {
       return JSON.parse(match[1]) as MechanicsBlock;
@@ -85,5 +85,36 @@ export const mechanicsDispatcher = {
 
   /** Strip the mechanics fence from display text. */
   stripFence: (text: string): string =>
-    text.replace(/<!--MECHANICS\n[\s\S]*?\nMECHANICS-->/g, '').trim(),
+    text.replace(/<!--MECHANICS[\s\n]+[\s\S]*?[\s\n]+MECHANICS-->/g, '').trim(),
 };
+
+const PLAYER_ROLL_RE = /<!--PLAYER_ROLL[\s\n]+([\s\S]*?)[\s\n]+PLAYER_ROLL-->/;
+const ROLL_REQUEST_RE = /<!--ROLL_REQUEST[\s\n]+([\s\S]*?)[\s\n]+ROLL_REQUEST-->/;
+
+export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
+  const m = text.match(PLAYER_ROLL_RE);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (hasDangerousKeys(parsed)) return null;
+    return parsed as PlayerRollBlock;
+  } catch { return null; }
+}
+
+export function stripPlayerRollFence(text: string): string {
+  return text.replace(PLAYER_ROLL_RE, '').trim();
+}
+
+export function parseRollRequestFence(text: string): RollRequestBlock | null {
+  const m = text.match(ROLL_REQUEST_RE);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (hasDangerousKeys(parsed)) return null;
+    return parsed as RollRequestBlock;
+  } catch { return null; }
+}
+
+export function stripRollRequestFence(text: string): string {
+  return text.replace(ROLL_REQUEST_RE, '').trim();
+}

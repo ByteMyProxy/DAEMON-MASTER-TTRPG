@@ -46,7 +46,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     content = ChatService.validateContent(body.content);
     // Allowlisted window types — prevents unbounded map and prompt-injection via crafted keys
     const ALLOWED_CONTEXT_KEYS = new Set([
-      'combat', 'character', 'inventory', 'netrunning', 'session',
+      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll',
     ]);
 
     function isContextMap(v: unknown): v is Record<string, Record<string, unknown>> {
@@ -64,6 +64,39 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       // Cap total serialized size to prevent system prompt stuffing
       if (JSON.stringify(filtered).length <= 4096) {
         gmContextSlice = filtered;
+      }
+    }
+
+    // Server-side roll context sanitization — player-controlled field that flows into GM system prompt.
+    // Validates shape, constrains values, and reconstructs from known keys only.
+    if (gmContextSlice['roll']) {
+      const r = gmContextSlice['roll'] as Record<string, unknown>;
+      const LABEL_RE = /^[a-zA-Z0-9 :+\-(),.!?']{1,80}$/;
+      const EXPR_RE = /^[a-zA-Z0-9()+\- */d]{1,120}$/;
+      const labelOk = typeof r['label'] === 'string' && LABEL_RE.test(r['label'] as string);
+      const exprOk = typeof r['expression'] === 'string' && EXPR_RE.test(r['expression'] as string);
+      const numsOk = ['d10', 'total', 'stat', 'skill', 'modifier'].every(
+        (k) => typeof r[k] === 'number' && Number.isFinite(r[k] as number),
+      );
+      const boolsOk = typeof r['crit'] === 'boolean' && typeof r['fumble'] === 'boolean';
+      const dvOk = r['dv'] === undefined || (typeof r['dv'] === 'number' && Number.isFinite(r['dv'] as number));
+      const hitOk = r['hit'] === undefined || typeof r['hit'] === 'boolean';
+      const explOk = r['explodingD10'] === undefined || (typeof r['explodingD10'] === 'number' && Number.isFinite(r['explodingD10'] as number));
+      const penOk = r['penaltyD10'] === undefined || (typeof r['penaltyD10'] === 'number' && Number.isFinite(r['penaltyD10'] as number));
+
+      if (!labelOk || !exprOk || !numsOk || !boolsOk || !dvOk || !hitOk || !explOk || !penOk) {
+        delete gmContextSlice['roll'];
+      } else {
+        // Reconstruct from known keys only — prevents unknown keys reaching the LLM
+        gmContextSlice['roll'] = {
+          label: r['label'], expression: r['expression'],
+          d10: r['d10'], total: r['total'], stat: r['stat'], skill: r['skill'], modifier: r['modifier'],
+          crit: r['crit'], fumble: r['fumble'],
+          ...(r['dv'] !== undefined && { dv: r['dv'] }),
+          ...(r['hit'] !== undefined && { hit: r['hit'] }),
+          ...(r['explodingD10'] !== undefined && { explodingD10: r['explodingD10'] }),
+          ...(r['penaltyD10'] !== undefined && { penaltyD10: r['penaltyD10'] }),
+        };
       }
     }
 

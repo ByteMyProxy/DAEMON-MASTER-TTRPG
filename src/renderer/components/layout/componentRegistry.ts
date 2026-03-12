@@ -18,6 +18,7 @@ import { AssignCharacterWindow } from '@/components/character/AssignCharacterWin
 import { AdjustEBWindow } from '@/components/market/AdjustEBWindow'
 import { KeyboardShortcutsPage } from '@/pages/KeyboardShortcutsPage'
 import { SourcebookAuditPage } from '@/pages/SourcebookAuditPage'
+import { DiceTrayPanel } from '@/components/layout/DiceTrayPanel'
 
 export type ComponentKey =
   | 'chat'
@@ -38,6 +39,7 @@ export type ComponentKey =
   | 'assignCharacter'
   | 'adjustEB'
   | 'keyboardShortcuts'
+  | 'diceTray'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -209,6 +211,14 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: [],
     },
+    diceTray: {
+      title: 'Dice Tray',
+      defaultWidth: 450,
+      defaultHeight: 560,
+      minWidth: 380,
+      minHeight: 400,
+      allowedProps: [],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -235,6 +245,7 @@ export function registerComponents() {
     assignCharacter: AssignCharacterWindow,
     adjustEB: AdjustEBWindow,
     keyboardShortcuts: KeyboardShortcutsPage,
+    diceTray: DiceTrayPanel,
   }
 
   for (const [key, component] of Object.entries(pages)) {

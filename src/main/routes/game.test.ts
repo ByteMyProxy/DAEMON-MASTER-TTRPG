@@ -85,6 +85,20 @@ describe('Game API - dice roll', () => {
       .send({ stat: 5, skill: 5, modifier: 'abc', dv: 10 });
     expect(res.status).toBe(400);
   });
+
+  it('POST /api/game/roll - rejects modifier above 20', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 5, skill: 5, modifier: 999, dv: 10 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/roll - rejects modifier below -20', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 5, skill: 5, modifier: -999, dv: 10 });
+    expect(res.status).toBe(400);
+  });
 });
 
 // ================================================================
