@@ -43,6 +43,16 @@ export interface TabGroup {
   activeId: string
 }
 
+export interface PersistedTabGroup {
+  windowIndices: number[]  // indices into PersistedWindow array
+  activeIndex: number      // index into windowIndices
+}
+
+export interface LayoutSnapshot {
+  windows: PersistedWindow[]
+  tabGroups: PersistedTabGroup[]
+}
+
 interface WindowManagerStore {
   windows: WindowState[]
   maxZIndex: number
@@ -56,7 +66,7 @@ interface WindowManagerStore {
   restoreWindow: (id: string) => void
   maximizeWindow: (id: string) => void
   snapWindow: (id: string, zone: 'left' | 'right') => void
-  restoreLayout: (persisted: PersistedWindow[]) => void
+  restoreLayout: (snapshot: LayoutSnapshot) => void
   pushHistory: (id: string, route: string) => void
   navigateHistory: (id: string, delta: -1 | 1) => void
   createTabGroup: (windowId1: string, windowId2: string) => void
@@ -285,10 +295,11 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
     }))
   },
 
-  restoreLayout(persisted) {
+  restoreLayout(snapshot) {
+    const { windows: persisted, tabGroups: persistedGroups } = snapshot
     if (persisted.length === 0) return
     const baseZ = 100
-    const windows: WindowState[] = persisted.map((pw, i) => {
+    const newWindows: WindowState[] = persisted.map((pw, i) => {
       const defaults = COMPONENT_DEFAULTS[pw.componentKey] ?? {
         title: pw.componentKey, defaultWidth: pw.width, defaultHeight: pw.height,
         minWidth: 400, minHeight: 300,
@@ -314,7 +325,20 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
         tabGroupId: null,
       }
     })
-    set({ windows, maxZIndex: baseZ + persisted.length })
+    const newTabGroups: TabGroup[] = persistedGroups
+      .flatMap((ptg) => {
+        const validIndices = ptg.windowIndices.filter(
+          (idx) => idx >= 0 && idx < newWindows.length
+        )
+        if (validIndices.length === 0) return []
+        const groupId = crypto.randomUUID()
+        const windowIds = validIndices.map((idx) => newWindows[idx].id)
+        const clampedActiveIndex = Math.min(ptg.activeIndex, validIndices.length - 1)
+        const activeId = windowIds[clampedActiveIndex] ?? windowIds[0]
+        validIndices.forEach((idx) => { newWindows[idx].tabGroupId = groupId })
+        return [{ id: groupId as string, windowIds, activeId }]
+      })
+    set({ windows: newWindows, tabGroups: newTabGroups, maxZIndex: baseZ + persisted.length })
   },
 
   pushHistory(id, route) {
