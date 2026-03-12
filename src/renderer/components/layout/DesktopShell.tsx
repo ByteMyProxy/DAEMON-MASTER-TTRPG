@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '@/state/appStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
@@ -9,10 +9,40 @@ import { registerComponents } from './componentRegistry'
 import { DesktopCanvas } from './DesktopCanvas'
 import { DesktopTopBar } from './DesktopTopBar'
 import { Dock } from './Dock'
+import { CommandPalette } from '@/components/CommandPalette'
 
 export function DesktopShell() {
   const checkHealth = useAppStore((s) => s.checkHealth)
   const fetchActiveCampaign = useCampaignStore((s) => s.fetchActiveCampaign)
+  const { openWindow } = useWindowManagerStore()
+  const [paletteOpen, setPaletteOpen] = useState(false)
+
+  // Global keyboard shortcuts:
+  //   Cmd/Ctrl+K — open command palette
+  //   Shift+?    — open keyboard shortcuts window
+  //
+  // B1: Guard Shift+? against input/textarea focus — prevents '?' typed in
+  // the chat input from opening the shortcuts window. Cmd/Ctrl+K does not
+  // need this guard (modifier key is unlikely during normal text entry).
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName
+      const isEditable =
+        tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable
+
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+        return
+      }
+      if (e.shiftKey && e.key === '?' && !isEditable) {
+        e.preventDefault()
+        openWindow('keyboardShortcuts')
+      }
+    }
+    document.addEventListener('keydown', handler)
+    return () => document.removeEventListener('keydown', handler)
+  }, [openWindow])
   // Register window components once on mount (populates COMPONENT_REGISTRY + COMPONENT_DEFAULTS)
   // IMPORTANT: this effect must be declared before the restore effect — registerComponents()
   // must run before restoreLayout() so COMPONENT_DEFAULTS is populated.
@@ -94,12 +124,13 @@ export function DesktopShell() {
 
   return (
     <div className="flex flex-col h-screen bg-void overflow-hidden">
-      <DesktopTopBar />
+      <DesktopTopBar onOpenPalette={() => setPaletteOpen(true)} />
       {/* Dock (left sidebar) + Canvas (flex-1, canvas-relative window positioning) */}
       <div className="flex flex-1 overflow-hidden">
         <Dock />
         <DesktopCanvas />
       </div>
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
   )
 }
