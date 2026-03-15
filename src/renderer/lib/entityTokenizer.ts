@@ -1,5 +1,6 @@
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
+import { useReputationStore } from '@/state/reputationStore'
 import type { ComponentKey } from '@/components/layout/componentRegistry'
 
 export interface EntityCandidate {
@@ -50,6 +51,20 @@ export function getEntityCandidates(): EntityCandidate[] {
     }
   }
 
+  // Add faction names from reputation store (open Reputation dashboard on click)
+  // componentKey: 'reputation' per Advisory A2 — WorldPage does not handle factionName prop
+  const factions = useReputationStore.getState().status?.faction_modifiers ?? {}
+  for (const faction of Object.keys(factions)) {
+    if (faction.length >= 3 && !seen.has(faction.toLowerCase())) {
+      seen.add(faction.toLowerCase())
+      candidates.push({
+        name: faction,
+        componentKey: 'reputation' as ComponentKey,
+        props: { factionName: faction },
+      })
+    }
+  }
+
   // Sort longest-first so alternation regex prioritises longer matches
   return candidates.sort((a, b) => b.name.length - a.name.length)
 }
@@ -62,12 +77,27 @@ export function getEntityCandidates(): EntityCandidate[] {
  * - Empty/short candidates already filtered by getEntityCandidates
  * - Returns [text] unchanged when there are no candidates or no matches
  */
+// Prototype pollution sentinel — keys that must never appear as entity names
+const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 export function tokenizeEntities(text: string, candidates: EntityCandidate[]): Token[] {
   if (!text || candidates.length === 0) return [text]
 
-  // Build a combined alternation regex — order determines priority (longest-first)
-  const pattern = candidates.map((c) => `\\b${escapeRegex(c.name)}\\b`).join('|')
-  const regex = new RegExp(pattern, 'gi')
+  // Defence-in-depth caps: bound the regex complexity.
+  // Faction names are already server-validated to [a-zA-Z0-9 \-'] ≤100 chars, but re-enforce
+  // here so the tokenizer is safe even if called with untrusted candidate lists.
+  const MAX_CANDIDATES = 100
+  const MAX_NAME_LENGTH = 100
+  const safe = candidates
+    .filter((c) => !BLOCKED_KEYS.has(c.name) && c.name.length <= MAX_NAME_LENGTH)
+    .slice(0, MAX_CANDIDATES)
+
+  if (safe.length === 0) return [text]
+
+  // Build a combined alternation regex — order determines priority (longest-first).
+  // escapeRegex() neutralises all special chars so no catastrophic backtracking is possible.
+  const pattern = safe.map((c) => `\\b${escapeRegex(c.name)}\\b`).join('|')
+  const regex = new RegExp(pattern, 'gi') // nosemgrep: detect-non-literal-regexp -- pattern built solely from escapeRegex-escaped, server-validated names (charset [a-zA-Z0-9 \-'], ≤100 chars, ≤100 entries)
 
   const tokens: Token[] = []
   let lastIndex = 0
@@ -79,7 +109,7 @@ export function tokenizeEntities(text: string, candidates: EntityCandidate[]): T
     }
 
     const matchedText = match[0]
-    const candidate = candidates.find((c) => c.name.toLowerCase() === matchedText.toLowerCase())
+    const candidate = safe.find((c) => c.name.toLowerCase() === matchedText.toLowerCase())
     if (candidate) {
       tokens.push({ ...candidate, matchedText })
     } else {
