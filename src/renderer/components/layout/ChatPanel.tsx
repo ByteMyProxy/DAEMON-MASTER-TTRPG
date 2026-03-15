@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState, useCallback, KeyboardEvent } from
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
-import { EntityLink } from '@/components/EntityLink';
 import { getEntityCandidates, tokenizeEntities } from '@/lib/entityTokenizer';
+import { parseRollRequestFence, stripRollRequestFence } from '@/lib/mechanicsDispatcher';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
+import type { ComponentKey } from '@/components/layout/componentRegistry';
 import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
@@ -12,9 +15,58 @@ import { useSessionStore } from '@/state/sessionStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useReputationStore } from '@/state/reputationStore';
+import { apiClient } from '@/lib/api';
 import { mechanicsDispatcher } from '@/lib/mechanicsDispatcher';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
+
+// ── EntityAnchor — handles entity:// links injected by entity tokenizer ────
+
+function EntityAnchor({ href, children }: { href?: string; children?: React.ReactNode }) {
+  const openWindow = useWindowManagerStore((s) => s.openWindow);
+  if (href?.startsWith('entity://')) {
+    const rest = href.slice('entity://'.length);
+    const slash = rest.indexOf('/');
+    const rawKey = slash === -1 ? rest : rest.slice(0, slash);
+    // Validate componentKey against the registry before opening — prevents an LLM-injected
+    // entity:// link from calling openWindow with an arbitrary key.
+    if (!(rawKey in COMPONENT_REGISTRY)) {
+      return <span className="text-text-muted">{children}</span>;
+    }
+    const componentKey = rawKey as ComponentKey;
+    return (
+      <button
+        onClick={() => openWindow(componentKey, {})}
+        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs
+          bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30
+          hover:bg-neon-cyan/20 transition-colors font-mono"
+      >
+        {children}
+      </button>
+    );
+  }
+  return <a href={href} className="text-neon-cyan underline">{children}</a>;
+}
+
+// ── Link URI transform: extend react-markdown v8 default to allow entity:// ─
+// The default uriTransformer only allows http/https/mailto/tel and converts
+// everything else to javascript:void(0). We allow entity:// for entity chips.
+
+const SAFE_PROTOCOLS = ['http', 'https', 'mailto', 'tel', 'entity'];
+
+function gmTransformLinkUri(uri: string): string {
+  const url = (uri || '').trim();
+  if (url.charAt(0) === '#' || url.charAt(0) === '/') return url;
+  const colon = url.indexOf(':');
+  if (colon === -1) return url;
+  for (const protocol of SAFE_PROTOCOLS) {
+    if (colon === protocol.length && url.slice(0, protocol.length).toLowerCase() === protocol) {
+      return url;
+    }
+  }
+  return 'javascript:void(0)';
+}
 
 // ── GM Markdown renderer ────────────────────────────────────────────────────
 
@@ -42,6 +94,7 @@ const GM_MARKDOWN_COMPONENTS: Components = {
   tr:    ({ children }) => <tr className="even:bg-surface/30">{children}</tr>,
   th:    ({ children }) => <th className="border border-border px-2 py-1 text-left font-semibold text-neon-cyan whitespace-nowrap">{children}</th>,
   td:    ({ children }) => <td className="border border-border px-2 py-1 align-top">{children}</td>,
+  a:     EntityAnchor,
 };
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
@@ -125,7 +178,12 @@ function MessageBubble({
   }, [isAnimating, fullContent, onAnimationComplete]);
 
   const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(displayed) : null;
-  const displayText = mechanics ? mechanicsDispatcher.stripFence(displayed) : displayed;
+  const rollRequest = !isPlayer ? parseRollRequestFence(displayed) : null;
+  // Strip ALL fence types before passing to ReactMarkdown — unfenced HTML comments like
+  // <!--ROLL_REQUEST--> are silently dropped by react-markdown (no rehype-raw), producing
+  // invisible blank bubbles when the GM emits only a fence block.
+  let displayText = mechanics ? mechanicsDispatcher.stripFence(displayed) : displayed;
+  if (rollRequest) displayText = stripRollRequestFence(displayText);
 
   // Tokenize entity names into clickable chips — only for finalized GM messages (not streaming)
   const isStreamingMsg = isAnimating;
@@ -146,23 +204,39 @@ function MessageBubble({
   return (
     <div className={`flex ${isPlayer ? 'justify-end' : 'justify-start'} mb-3`}>
       <div className={`${isPlayer ? 'max-w-[85%] items-end' : 'w-full items-start'} flex flex-col`}>
-        <div
-          className={`rounded px-3 py-2 text-sm text-text-primary break-words ${
-            isPlayer
-              ? 'bg-surface border border-neon-cyan/40 text-right whitespace-pre-wrap'
-              : 'bg-void border border-border'
-          }`}
-        >
-          {isPlayer ? (
-            displayText
-          ) : (
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS}>
-              {tokens
-                ? tokens.map((t) => (typeof t === 'string' ? t : t.matchedText)).join('')
-                : displayText}
-            </ReactMarkdown>
-          )}
-        </div>
+        {/* Render text bubble: always for player; for GM only when there's visible text.
+            When the GM emits only fence blocks (mechanics/roll-request) and no narrative,
+            displayText is empty — skip the bubble so it doesn't render as a ghost box.
+            A fallback indicator is shown below if there's also no mechanics or roll card. */}
+        {(isPlayer || displayText) ? (
+          <div
+            className={`rounded px-3 py-2 text-sm text-text-primary break-words ${
+              isPlayer
+                ? 'bg-surface border border-neon-cyan/40 text-right whitespace-pre-wrap'
+                : 'bg-void border border-border'
+            }`}
+          >
+            {isPlayer ? (
+              displayText
+            ) : ( // nosemgrep: typescript.react.security.react-markdown-insecure-html.react-markdown-insecure-html -- gmTransformLinkUri is an explicit allowlist (http/https/mailto/tel/entity), strictly more restrictive than the react-markdown default
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS} transformLinkUri={gmTransformLinkUri}>
+                {tokens
+                  ? tokens.map((t) =>
+                      typeof t === 'string'
+                        ? t
+                        : `[${t.matchedText}](entity://${t.componentKey}/${encodeURIComponent(t.name)})`
+                    ).join('')
+                  : displayText}
+              </ReactMarkdown>
+            )}
+          </div>
+        ) : (!mechanics && !rollRequest) ? (
+          /* Truly empty GM response — no narrative, no mechanics, no roll request.
+             Show a minimal indicator so the user knows the GM responded. */
+          <div className="rounded px-3 py-2 text-xs text-text-muted bg-void border border-border/50 italic">
+            [no response]
+          </div>
+        ) : null}
 
         {citations.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1">
@@ -176,6 +250,19 @@ function MessageBubble({
 
         {mechanics && (
           <MechanicsCard block={mechanics} />
+        )}
+
+        {rollRequest && (
+          <div className="mt-2 border border-neon-cyan/30 bg-void px-3 py-2 text-xs font-mono">
+            <span className="text-neon-cyan/60 tracking-wider uppercase mr-2">Roll</span>
+            <span className="text-text-muted">{rollRequest.label}</span>
+            {rollRequest.dice && (
+              <span className="ml-2 text-neon-cyan">{rollRequest.dice}</span>
+            )}
+            {rollRequest.dv !== undefined && (
+              <span className="ml-2 text-text-muted">DV {rollRequest.dv}</span>
+            )}
+          </div>
         )}
 
         {!isPlayer && (
@@ -390,6 +477,34 @@ export function ChatPanel() {
           void useInventoryStore.getState().adjustBalance(
             libraryCharacterId, m.delta, 'GM: mechanics update', 'gm_grant'
           ).catch(() => { /* silent — GM mutations are best-effort */ });
+        }
+      }
+    });
+    // reputation namespace: persists GM-awarded rep, faction, and heat changes
+    mechanicsDispatcher.register('reputation', (mutations) => {
+      const campaignId = useCampaignStore.getState().activeCampaign?.id;
+      if (!campaignId) return;
+      for (const m of mutations) {
+        if (m.delta === undefined) continue;
+        if (m.field === 'reputation.base') {
+          void apiClient.post('/api/game/reputation', { campaign_id: campaignId, amount: m.delta, reason: 'GM: mechanics update' })
+            .then(() => useReputationStore.getState().fetch(campaignId))
+            .catch(() => { /* best-effort */ });
+        } else if (m.field === 'reputation.heat') {
+          void apiClient.post('/api/game/heat', { campaign_id: campaignId, amount: m.delta, source: 'GM: mechanics update' })
+            .then(() => useReputationStore.getState().fetch(campaignId))
+            .catch(() => { /* best-effort */ });
+        } else if (m.field === 'reputation.heat_decay') {
+          void apiClient.post('/api/game/heat-decay', { campaign_id: campaignId })
+            .then(() => useReputationStore.getState().fetch(campaignId))
+            .catch(() => { /* best-effort */ });
+        } else if (m.field.startsWith('reputation.faction.')) {
+          const faction = m.field.slice('reputation.faction.'.length);
+          if (faction) {
+            void apiClient.post('/api/game/faction-rep', { campaign_id: campaignId, faction, amount: m.delta, reason: 'GM: mechanics update' })
+              .then(() => useReputationStore.getState().fetch(campaignId))
+              .catch(() => { /* best-effort */ });
+          }
         }
       }
     });
