@@ -46,7 +46,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     content = ChatService.validateContent(body.content);
     // Allowlisted window types — prevents unbounded map and prompt-injection via crafted keys
     const ALLOWED_CONTEXT_KEYS = new Set([
-      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll',
+      'combat', 'character', 'inventory', 'netrunning', 'session', 'roll', 'reputation',
     ]);
 
     function isContextMap(v: unknown): v is Record<string, Record<string, unknown>> {
@@ -130,7 +130,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(p.stats ? { stats: p.stats } : {}),
       effect: p.effect,
     }));
-    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId, character, inventory, available_programs });
+    // Reputation/heat is ambient world state — always included server-side so the GM
+    // is aware regardless of which UI windows the player has open.
+    const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
+    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId, character, inventory, available_programs, reputation });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(
       history,

@@ -8,12 +8,9 @@ import { CyberwareTab } from './tabs/CyberwareTab';
 import { StatusTab } from './tabs/StatusTab';
 import { MarketPage } from '@/components/market/MarketPage';
 import type { CyberpunkCharacter } from '@shared/types/character';
-import type { ReputationState, CorpoHeatState } from '@shared/types/session';
 
 interface CharacterSheetProps {
   character: CyberpunkCharacter;
-  reputation: ReputationState | null;
-  corpoHeat: CorpoHeatState | null;
   characterId?: string;
   defaultTab?: string;
 }
@@ -25,7 +22,7 @@ function sanitizeTab(tab: string | undefined): ValidTab {
   return VALID_TABS.includes(tab as ValidTab) ? (tab as ValidTab) : 'overview';
 }
 
-export function CharacterSheet({ character, reputation, corpoHeat, characterId, defaultTab }: CharacterSheetProps) {
+export function CharacterSheet({ character, characterId, defaultTab }: CharacterSheetProps) {
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
 
   useEffect(() => {
@@ -53,7 +50,7 @@ export function CharacterSheet({ character, reputation, corpoHeat, characterId, 
         </TabsList>
 
         <TabsContent value="overview">
-          <OverviewTab character={character} reputation={reputation} corpoHeat={corpoHeat} />
+          <OverviewTab character={character} />
         </TabsContent>
         <TabsContent value="skills">
           <SkillsTab character={character} />

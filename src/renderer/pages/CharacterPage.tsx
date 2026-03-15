@@ -26,7 +26,7 @@ interface CharacterPageProps {
 export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: CharacterPageProps = {}) {
   const [wizardState, setWizardState] = useState<{ mode: 'create' | 'edit'; editId?: string } | null>(null);
 
-  const { activeCharacter, libraryCharacterId, reputation, corpoHeat, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
+  const { activeCharacter, libraryCharacterId, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
   const { campaigns, activeCampaign, fetchCampaigns, activateCampaign } = useCampaignStore();
 
@@ -240,8 +240,6 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
           </div>
           <CharacterSheet
             character={activeCharacter}
-            reputation={reputation}
-            corpoHeat={corpoHeat}
             characterId={libraryCharacterId ?? undefined}
             defaultTab={defaultTab}
           />
@@ -256,8 +254,6 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       {showingLibraryDetail && (
         <CharacterSheet
           character={selectedLibraryChar!.data}
-          reputation={null}
-          corpoHeat={null}
           characterId={selectedLibraryChar!.id}
         />
       )}
