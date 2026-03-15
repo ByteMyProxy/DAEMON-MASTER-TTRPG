@@ -1,11 +1,9 @@
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
-import type { ReputationState, CorpoHeatState } from '@shared/types/session';
+import { useReputationStore } from '@/state/reputationStore';
 
 interface OverviewTabProps {
   character: CyberpunkCharacter;
-  reputation: ReputationState | null;
-  corpoHeat: CorpoHeatState | null;
 }
 
 const STAT_NAMES: (keyof CharacterStats)[] = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'];
@@ -16,7 +14,16 @@ function getHpColor(pct: number): string {
   return 'bg-danger';
 }
 
-export function OverviewTab({ character, reputation, corpoHeat }: OverviewTabProps) {
+function heatColor(level: number | undefined): string {
+  if (level === undefined) return 'text-text-muted';
+  if (level >= 9) return 'text-danger';
+  if (level >= 6) return 'text-warning';
+  if (level >= 3) return 'text-amber-500';
+  return 'text-neon-green';
+}
+
+export function OverviewTab({ character }: OverviewTabProps) {
+  const repStatus = useReputationStore((s) => s.status);
   const stats = character.stats;
   const hp = character.hp;
   const currentHp = hp?.current ?? 0;
@@ -80,62 +87,38 @@ export function OverviewTab({ character, reputation, corpoHeat }: OverviewTabPro
           </CardContent>
         </Card>
 
-        {reputation && (
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm">Reputation</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2">
-              <div className="flex justify-between">
-                <span className="text-sm text-text-muted">Base</span>
-                <span className="text-sm font-bold text-text">{reputation.base}</span>
-              </div>
-              {reputation.faction_modifiers && Object.keys(reputation.faction_modifiers).length > 0 && (
-                <div className="space-y-1">
-                  <span className="text-xs text-text-muted">Faction Modifiers</span>
-                  {Object.entries(reputation.faction_modifiers).map(([faction, mod]) => (
-                    <div key={faction} className="flex justify-between text-xs">
-                      <span className="text-text-muted">{faction}</span>
-                      <span className={mod >= 0 ? 'text-neon-green' : 'text-danger'}>
-                        {mod >= 0 ? '+' : ''}{mod}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <CardContent>
+              <span className="font-mono text-2xl text-text">{repStatus?.base ?? '—'}</span>
             </CardContent>
           </Card>
-        )}
-      </div>
+        </div>
 
-      {/* Corpo Heat */}
-      {corpoHeat && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Corpo Heat</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-1">
-            <div className="flex justify-between text-sm">
-              <span className="text-text-muted">Level</span>
-              <span className="text-text font-bold">{corpoHeat.level}</span>
+      {/* Reputation & Heat Summary — full detail in Reputation dashboard */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm uppercase tracking-wider text-text-muted">
+            Corpo Heat
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="grid grid-cols-2 gap-3 text-sm">
+          <div>
+            <div className="text-xs text-text-muted uppercase tracking-wider mb-1">Heat Level</div>
+            <div className={`font-mono text-2xl ${heatColor(repStatus?.corpo_heat?.level)}`}>
+              {repStatus?.corpo_heat?.level != null ? repStatus.corpo_heat.level.toFixed(1) : '—'}
             </div>
-            <div className="flex justify-between text-sm">
-              <span className="text-text-muted">Decay Rate</span>
-              <span className="text-text">{corpoHeat.decay}</span>
+          </div>
+          <div>
+            <div className="text-xs text-text-muted uppercase tracking-wider mb-1">Tier</div>
+            <div className="font-mono text-sm text-text">
+              {repStatus?.corpo_heat?.consequence_tier ?? '—'}
             </div>
-            {corpoHeat.sources && corpoHeat.sources.length > 0 && (
-              <div className="pt-1">
-                <span className="text-xs text-text-muted">Sources</span>
-                <ul className="text-xs text-text-muted mt-1 space-y-0.5">
-                  {corpoHeat.sources.map((source, i) => (
-                    <li key={i}>• {source}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }
