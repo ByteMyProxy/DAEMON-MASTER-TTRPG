@@ -63,8 +63,14 @@ describe('ReputationService', () => {
 
     it('throws NotFoundError for nonexistent campaign', async () => {
       await expect(
-        service.modifyReputation('nonexistent', 5, 'test')
+        service.modifyReputation('00000000-0000-0000-0000-000000000000', 5, 'test')
       ).rejects.toThrow('not found');
+    });
+
+    it('throws ValidationError for malformed campaign ID', async () => {
+      await expect(
+        service.modifyReputation('nonexistent', 5, 'test')
+      ).rejects.toThrow('Invalid campaign ID format');
     });
 
     it('rejects reason over 500 characters', async () => {
@@ -208,13 +214,23 @@ describe('ReputationService', () => {
 
   describe('campaign validation', () => {
     it('throws NotFoundError for all methods', async () => {
-      const badId = 'nonexistent';
+      const badId = '00000000-0000-0000-0000-000000000000';
       await expect(service.modifyReputation(badId, 1, 'test')).rejects.toThrow('not found');
       await expect(service.modifyFactionRep(badId, 'Corp', 1, 'test')).rejects.toThrow('not found');
       await expect(service.addCorpoHeat(badId, 1, 'test')).rejects.toThrow('not found');
       await expect(service.applyHeatDecay(badId)).rejects.toThrow('not found');
       await expect(service.getReputation(badId)).rejects.toThrow('not found');
       await expect(service.getHeatLevel(badId)).rejects.toThrow('not found');
+    });
+
+    it('throws ValidationError for malformed UUID in all methods', async () => {
+      const malformedId = 'not-a-uuid';
+      await expect(service.modifyReputation(malformedId, 1, 'test')).rejects.toThrow('Invalid campaign ID format');
+      await expect(service.modifyFactionRep(malformedId, 'Corp', 1, 'test')).rejects.toThrow('Invalid campaign ID format');
+      await expect(service.addCorpoHeat(malformedId, 1, 'test')).rejects.toThrow('Invalid campaign ID format');
+      await expect(service.applyHeatDecay(malformedId)).rejects.toThrow('Invalid campaign ID format');
+      await expect(service.getReputation(malformedId)).rejects.toThrow('Invalid campaign ID format');
+      await expect(service.getHeatLevel(malformedId)).rejects.toThrow('Invalid campaign ID format');
     });
   });
 });
