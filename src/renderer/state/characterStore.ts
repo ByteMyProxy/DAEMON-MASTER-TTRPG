@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterSummary, LibraryCharacter } from '@shared/types/character';
-import type { ReputationState, CorpoHeatState } from '@shared/types/session';
 import { useCharacterLibraryStore } from './characterLibraryStore';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -10,8 +9,6 @@ interface CharacterState {
   characters: CharacterSummary[];
   activeCharacter: CyberpunkCharacter | null;
   libraryCharacterId: string | null;
-  reputation: ReputationState | null;
-  corpoHeat: CorpoHeatState | null;
   loading: boolean;
   error: string | null;
   fetchCharacters: () => Promise<void>;
@@ -27,8 +24,6 @@ export const useCharacterStore = create<CharacterState>((set) => ({
   characters: [],
   activeCharacter: null,
   libraryCharacterId: null,
-  reputation: null,
-  corpoHeat: null,
   loading: false,
   error: null,
 
@@ -51,15 +46,11 @@ export const useCharacterStore = create<CharacterState>((set) => ({
     try {
       const data = await apiClient.get<{
         character: CyberpunkCharacter | null;
-        reputation: ReputationState;
-        corpo_heat: CorpoHeatState;
         library_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
       set({
         activeCharacter: data.character,
         libraryCharacterId: data.library_character_id ?? null,
-        reputation: data.reputation,
-        corpoHeat: data.corpo_heat,
         loading: false,
       });
     } catch (err) {
@@ -80,16 +71,12 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       // This fetches the updated world-state.json to show assigned character
       const data = await apiClient.get<{
         character: CyberpunkCharacter | null;
-        reputation: ReputationState;
-        corpo_heat: CorpoHeatState;
         library_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
 
       set({
         activeCharacter: data.character,
         libraryCharacterId: data.library_character_id ?? null,
-        reputation: data.reputation,
-        corpoHeat: data.corpo_heat,
         loading: false,
       });
     } catch (err) {
@@ -111,8 +98,6 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/unassign-character`, {});
       set({
         activeCharacter: null,
-        reputation: null,
-        corpoHeat: null,
         loading: false,
       });
     } catch (err) {
@@ -146,8 +131,6 @@ export const useCharacterStore = create<CharacterState>((set) => ({
   clear: () => set({
     activeCharacter: null,
     libraryCharacterId: null,
-    reputation: null,
-    corpoHeat: null,
     error: null,
   }),
 

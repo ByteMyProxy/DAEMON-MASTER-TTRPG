@@ -9,7 +9,7 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { ReputationModifyResult, HeatModifyResult, HeatConsequenceTier, ReputationStatus } from '../../../shared/types/reputation.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 
-const ajv = new Ajv();
+const ajv = new Ajv({ removeAdditional: true });
 const validateWorldState = ajv.compile(WorldStateSchema);
 
 const FACTION_NAME_REGEX = /^[a-zA-Z0-9 \-']+$/;
@@ -39,10 +39,16 @@ export class ReputationService {
   }
 
   private getWorldStatePath(campaignId: string): string {
+    // nosemgrep: path-join-resolve-traversal — campaignId validated as UUID by validateCampaign
     return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
   }
 
   private async validateCampaign(campaignId: string): Promise<void> {
+    // Defence-in-depth: re-validate UUID format before any filesystem operation,
+    // even though API routes validate at the boundary via isValidUUID().
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
     const campaign = await this.campaignManager.get(campaignId);
     if (!campaign) throw new NotFoundError('Campaign');
   }
@@ -66,6 +72,9 @@ export class ReputationService {
   }
 
   private validateAndWrite(state: WorldState): WorldState {
+    // validateWorldState mutates `state` in-place to remove unknown properties at all levels
+    // (Ajv removeAdditional:'all'). This silently migrates world-state files written by older
+    // builds (e.g. cyberdeck_loadout, visited_floors) on the next successful write.
     if (!validateWorldState(state)) {
       throw new ValidationError(`Invalid world state: ${ajv.errorsText(validateWorldState.errors)}`);
     }

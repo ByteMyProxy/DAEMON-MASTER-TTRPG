@@ -174,9 +174,9 @@ export function registerComponents() {
     reputation: {
       title: 'Reputation',
       defaultWidth: 700,
-      defaultHeight: 550,
+      defaultHeight: 640,
       minWidth: 400,
-      minHeight: 300,
+      minHeight: 640,
       allowedProps: [],
     },
     createCampaign: {
