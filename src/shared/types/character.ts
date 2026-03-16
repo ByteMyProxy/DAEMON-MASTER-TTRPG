@@ -2,6 +2,20 @@ import type { CampaignTone } from './campaign.js';
 
 export type CyberpunkRole = 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy';
 
+/** Per-role ability metadata. Add new roles here to extend role ability support. */
+export const ROLE_ABILITIES: Record<CyberpunkRole, { name: string; stat: string }> = {
+  Solo:      { name: 'Combat Sense',       stat: 'REF'  },
+  Netrunner: { name: 'Interface',          stat: 'INT'  },
+  Tech:      { name: 'Maker',              stat: 'TECH' },
+  Medtech:   { name: 'Medicine',           stat: 'TECH' },
+  Media:     { name: 'Credibility',        stat: 'COOL' },
+  Exec:      { name: 'Teamwork',           stat: 'COOL' },
+  Lawman:    { name: 'Backup',             stat: 'COOL' },
+  Fixer:     { name: 'Operator',           stat: 'COOL' },
+  Nomad:     { name: 'Moto',              stat: 'TECH' },
+  Rockerboy: { name: 'Charismatic Impact', stat: 'COOL' },
+};
+
 export type CharacterOrigin = 'template' | 'exported';
 
 export interface CharacterStats {
@@ -74,6 +88,7 @@ export interface CyberpunkCharacter {
   wounds?: string[];
   conditions?: string[];
   critical_injuries?: ActiveCriticalInjury[];
+  role_ability_rank?: number;
 }
 
 export interface CharacterSummary {

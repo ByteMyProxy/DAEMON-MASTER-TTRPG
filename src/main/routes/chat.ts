@@ -71,7 +71,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     // Validates shape, constrains values, and reconstructs from known keys only.
     if (gmContextSlice['roll']) {
       const r = gmContextSlice['roll'] as Record<string, unknown>;
-      const LABEL_RE = /^[a-zA-Z0-9 :+\-(),.!?']{1,80}$/;
+      const LABEL_RE = /^[a-zA-Z0-9 :+\-(),.!?'\u2014\u2013\[\]]{1,80}$/; // includes em/en dash and brackets used in roll labels
       const EXPR_RE = /^[a-zA-Z0-9()+\- */d]{1,120}$/;
       const labelOk = typeof r['label'] === 'string' && LABEL_RE.test(r['label'] as string);
       const exprOk = typeof r['expression'] === 'string' && EXPR_RE.test(r['expression'] as string);
@@ -118,22 +118,66 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const character = await svc.campaignManager.exportCharacter(campaignId);
     const libraryCharId = await svc.campaignManager.getLibraryCharacterId(campaignId);
     const inventory = libraryCharId ? svc.inventoryService.getInventory(libraryCharId) : [];
-    // Inject compact program list for deterministic grounding — avoids Claude substituting
-    // parametric memory for structured mechanical data.
-    const rawPrograms = svc.gameDataService.getPrograms() as Array<Record<string, unknown>>;
-    const available_programs = rawPrograms.map((p) => ({
-      name: p.name,
-      type: p.type,
-      class: p.class,
-      cost: p.cost,
-      slot_cost: p.slot_cost,
-      ...(p.stats ? { stats: p.stats } : {}),
-      effect: p.effect,
-    }));
     // Reputation/heat is ambient world state — always included server-side so the GM
     // is aware regardless of which UI windows the player has open.
     const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
-    const worldStateJson = JSON.stringify({ campaign_id: campaignId, session_id: sessionId, character, inventory, available_programs, reputation });
+    // Surface the character's role ability rank as a top-level field so the GM
+    // doesn't have to fish for it. Extensible: works for all 10 CPR roles.
+    const roleAbilityRank = character?.role_ability_rank ?? null;
+    const netrunState = await svc.netrunningService.getNetrunStatus(campaignId).catch(() => null);
+    // Compact projection: strip AI flavor text and cap encounter_log to prevent prompt bloat.
+    // available_programs injected here only during active dives — saves ~2800 tokens on non-netrun turns.
+    const netrunCompact = netrunState?.active ? await (async () => {
+      const rawPrograms = svc.gameDataService.getPrograms() as Array<Record<string, unknown>>;
+      const available_programs = rawPrograms.map((p) => ({
+        name: p.name,
+        type: p.type,
+        class: p.class,
+        cost: p.cost,
+        slot_cost: p.slot_cost,
+        ...(p.stats ? { stats: p.stats } : {}),
+        effect: p.effect,
+      }));
+
+      // Dive history from prior visits — injected unconditionally to break the 20-msg history limit
+      const archHistory = netrunState.architecture_name
+        ? await svc.netrunningService.getDiveHistory(campaignId, netrunState.architecture_name)
+            .catch(() => null)
+        : null;
+
+      return {
+      available_programs,
+      active: netrunState.active,
+      current_floor: netrunState.current_floor,
+      floor_count: netrunState.floor_count,
+      terminal_floor_levels: netrunState.terminal_floor_levels,
+      turn_number: netrunState.turn_number,
+      interface_rank: netrunState.interface_rank,
+      net_actions_remaining: netrunState.net_actions_remaining,
+      net_actions_per_turn: netrunState.net_actions_per_turn,
+      brain_damage: netrunState.brain_damage,
+      pursuing_ice: netrunState.pursuing_ice,
+      status_effects: netrunState.status_effects,
+      programs: netrunState.programs.map(({ name, type, status, rez }) => ({ name, type, status, rez })),
+      floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }) => ({
+        level, floor_type,
+        ice: ice.map(({ name, type, status, rez, per, spd, atk, def }) => ({ name, type, status, rez, per, spd, atk, def })),
+        ...(files?.length ? { files: files.length } : {}),
+        ...(controls?.length ? { controls: controls.length } : {}),
+      })),
+      encounter_log: netrunState.encounter_log.slice(-10),
+      ...(archHistory ? { dive_history: archHistory } : {}),
+      };
+    })() : null;
+    const worldStateJson = JSON.stringify({
+      campaign_id: campaignId,
+      session_id: sessionId,
+      character,
+      inventory,
+      reputation,
+      ...(roleAbilityRank !== null ? { role_ability_rank: roleAbilityRank } : {}),
+      ...(netrunCompact ? { netrun_state: netrunCompact } : {}),
+    });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(
       history,

@@ -6,23 +6,31 @@ import { SkillsTab } from './tabs/SkillsTab';
 import { GearTab } from './tabs/GearTab';
 import { CyberwareTab } from './tabs/CyberwareTab';
 import { StatusTab } from './tabs/StatusTab';
+import { CyberDeckTab } from './tabs/CyberDeckTab';
 import { MarketPage } from '@/components/market/MarketPage';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import { getProgramByName } from '@shared/data/GameDataLoader';
 
 interface CharacterSheetProps {
   character: CyberpunkCharacter;
   characterId?: string;
+  campaignId?: string;
   defaultTab?: string;
 }
 
-const VALID_TABS = ['overview', 'skills', 'gear', 'cyberware', 'status', 'market'] as const;
+const VALID_TABS = ['overview', 'skills', 'gear', 'cyberware', 'cyberdeck', 'status', 'market'] as const;
 type ValidTab = typeof VALID_TABS[number];
 
 function sanitizeTab(tab: string | undefined): ValidTab {
   return VALID_TABS.includes(tab as ValidTab) ? (tab as ValidTab) : 'overview';
 }
 
-export function CharacterSheet({ character, characterId, defaultTab }: CharacterSheetProps) {
+export function CharacterSheet({ character, characterId, campaignId, defaultTab }: CharacterSheetProps) {
+  // Show Cyberdeck tab for Netrunners (by role) or any character with a cyberdeck in gear
+  const hasCyberdeck = campaignId && (
+    character.role === 'Netrunner' ||
+    (character.gear ?? []).some((item) => getProgramByName(item)?.type === 'cyberdeck')
+  )
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
 
   useEffect(() => {
@@ -45,6 +53,7 @@ export function CharacterSheet({ character, characterId, defaultTab }: Character
           <TabsTrigger value="skills">Skills</TabsTrigger>
           <TabsTrigger value="gear">Gear</TabsTrigger>
           <TabsTrigger value="cyberware">Cyberware</TabsTrigger>
+          {hasCyberdeck && <TabsTrigger value="cyberdeck">Cyberdeck</TabsTrigger>}
           <TabsTrigger value="status">Status</TabsTrigger>
           {characterId && <TabsTrigger value="market">Market</TabsTrigger>}
         </TabsList>
@@ -61,6 +70,11 @@ export function CharacterSheet({ character, characterId, defaultTab }: Character
         <TabsContent value="cyberware">
           <CyberwareTab character={character} />
         </TabsContent>
+        {hasCyberdeck && (
+          <TabsContent value="cyberdeck">
+            <CyberDeckTab character={character} campaignId={campaignId} characterId={characterId} />
+          </TabsContent>
+        )}
         <TabsContent value="status">
           <StatusTab character={character} characterId={characterId} />
         </TabsContent>

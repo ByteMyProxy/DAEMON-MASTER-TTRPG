@@ -48,6 +48,7 @@ export interface SnapshotEnvelope {
   session: Session | null;
   messages: SnapshotMessage[];
   inventory: SnapshotInventory | null;
+  netrun_state?: NetrunState | null;
 }
 
 // === WorldState Types ===
@@ -103,6 +104,11 @@ export interface CorpoHeatState {
   sources?: string[];
 }
 
+export interface CyberdeckLoadout {
+  deck: string;       // catalog name of the cyberdeck (e.g. "Cyberdeck (Standard Quality)")
+  programs: string[]; // program names slotted into this deck
+}
+
 export interface WorldState {
   character: CyberpunkCharacter | null;
   library_character_id?: string;    // UUID of the library character assigned to this campaign
@@ -112,6 +118,7 @@ export interface WorldState {
   reputation: ReputationState;
   corpo_heat: CorpoHeatState;
   netrun_state?: NetrunState;
+  cyberdeck_loadout?: CyberdeckLoadout[];
   mission_state?: MissionState;
   consequence_state?: ConsequenceState;
   rendering_context?: RenderingContext;

@@ -3,7 +3,7 @@ import { Reorder } from 'framer-motion'
 import * as Popover from '@radix-ui/react-popover'
 import {
   MoreHorizontal, Pin, Dice6,
-  MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star,
+  MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star, BookOpen,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ComponentKey } from './componentRegistry'
@@ -60,7 +60,7 @@ function DiceTrayDockButton({ showLabel }: { showLabel: boolean }) {
   )
 }
 
-// Icon mapping for all 9 dockable components
+// Icon mapping for all dockable components
 const ICON_MAP: Record<string, LucideIcon> = {
   chat: MessageSquare,
   dashboard: LayoutDashboard,
@@ -71,6 +71,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   missions: Map,
   world: Globe,
   reputation: Star,
+  journal: BookOpen,
 }
 
 export function Dock() {

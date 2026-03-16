@@ -40,14 +40,14 @@ interface ResizeHandleProps {
 }
 
 const EDGE_STYLES: Record<ResizeEdge, string> = {
-  right: 'absolute right-0 top-0 h-full w-1.5 cursor-ew-resize',
-  bottom: 'absolute bottom-0 left-0 w-full h-1.5 cursor-ns-resize',
-  left: 'absolute left-0 top-0 h-full w-1.5 cursor-ew-resize',
-  top: 'absolute top-0 left-0 w-full h-1.5 cursor-ns-resize',
-  'bottom-right': 'absolute bottom-0 right-0 w-3 h-3 cursor-nwse-resize',
-  'bottom-left': 'absolute bottom-0 left-0 w-3 h-3 cursor-nesw-resize',
-  'top-right': 'absolute top-0 right-0 w-3 h-3 cursor-nesw-resize',
-  'top-left': 'absolute top-0 left-0 w-3 h-3 cursor-nwse-resize',
+  right: 'absolute right-0 top-0 h-full w-1.5 cursor-ew-resize z-50',
+  bottom: 'absolute bottom-0 left-0 w-full h-1.5 cursor-ns-resize z-50',
+  left: 'absolute left-0 top-0 h-full w-1.5 cursor-ew-resize z-50',
+  top: 'absolute top-0 left-0 w-full h-1.5 cursor-ns-resize z-50',
+  'bottom-right': 'absolute bottom-0 right-0 w-3 h-3 cursor-nwse-resize z-50',
+  'bottom-left': 'absolute bottom-0 left-0 w-3 h-3 cursor-nesw-resize z-50',
+  'top-right': 'absolute top-0 right-0 w-3 h-3 cursor-nesw-resize z-50',
+  'top-left': 'absolute top-0 left-0 w-3 h-3 cursor-nwse-resize z-50',
 }
 
 function ResizeHandle({ win, onResize, onMove, onFocus }: ResizeHandleProps) {

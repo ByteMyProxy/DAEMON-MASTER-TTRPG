@@ -1,12 +1,14 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { rollRawDice, rollSkillCheck } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
 import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { useCampaignStore } from '@/state/campaignStore';
 import { apiClient } from '@/lib/api';
 import { extractRollHistory } from '@/lib/rollHistorySelectors';
 import type { PlayerRollBlock } from '@shared/types/chat';
-import type { CharacterStats } from '@shared/types/character';
+import type { CharacterStats, CharacterSkill, CyberpunkRole } from '@shared/types/character';
+import { ROLE_ABILITIES } from '@shared/types/character';
 
 type Tab = 'roll' | 'history';
 
@@ -16,6 +18,15 @@ export function DiceTrayPanel() {
   const sessionHistory = useDiceStore((s) => s.sessionHistory);
   const messages = useChatStore((s) => s.messages);
   const activeChar = useCharacterStore((s) => s.activeCharacter);
+  const fetchCharacter = useCharacterStore((s) => s.fetchCharacter);
+  const activeCampaign = useCampaignStore((s) => s.activeCampaign);
+
+  // Fetch character if not yet loaded — DiceTray can open before CharacterPage or CombatPage
+  useEffect(() => {
+    if (!activeChar && activeCampaign?.id) {
+      void fetchCharacter(activeCampaign.id);
+    }
+  }, [activeChar, activeCampaign?.id, fetchCharacter]);
 
   const [tab, setTab] = useState<Tab>('roll');
   const [sides, setSides] = useState<6 | 10>(10);
@@ -37,6 +48,22 @@ export function DiceTrayPanel() {
   const chatHistory = useMemo(() => extractRollHistory(messages), [messages]);
   const rollHistory = sessionHistory.length > 0 ? sessionHistory : chatHistory;
 
+  // Build skill list with role ability prepended as a synthetic entry
+  const augmentedSkills = useMemo<CharacterSkill[]>(() => {
+    const base = [...(activeChar?.skills ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    const role = activeChar?.role as CyberpunkRole | undefined;
+    const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
+    if (!roleAbility || activeChar?.role_ability_rank === undefined) return base;
+    // Role abilities roll as 1d10 + Rank only — no stat added.
+    // Use a sentinel stat key so the stat lookup returns undefined → 0.
+    const roleEntry: CharacterSkill = {
+      name: roleAbility.name,
+      stat: '_role',
+      level: activeChar.role_ability_rank,
+    };
+    return [roleEntry, ...base];
+  }, [activeChar]);
+
   async function handleRoll() {
     setError(null);
     setSentToChat(false);
@@ -47,7 +74,7 @@ export function DiceTrayPanel() {
       const modN = modifier ? parseInt(modifier, 10) : 0;
       const dvN = dv ? parseInt(dv, 10) : undefined;
 
-      if (isNaN(statN) || statN < 1 || statN > 10) { setError('Stat must be 1–10'); return; }
+      if (isNaN(statN) || statN < 0 || statN > 10) { setError('Stat must be 1–10'); return; }
       if (isNaN(skillN) || skillN < 0 || skillN > 10) { setError('Skill must be 0–10'); return; }
       if (modifier && isNaN(modN)) { setError('Modifier must be a number'); return; }
 
@@ -157,9 +184,10 @@ export function DiceTrayPanel() {
           {skillMode ? (
             /* Skill check fields */
             <div className="space-y-2">
-              {activeChar?.skills?.length ? (
+              {augmentedSkills.length > 0 ? (
                 <>
-                  {/* Skill dropdown — auto-fills stat + skill from character sheet */}
+                  {/* Skill dropdown — auto-fills stat + skill from character sheet.
+                      Role ability is prepended as the first entry. */}
                   <div>
                     <div className="text-text-muted mb-0.5">Skill</div>
                     <select
@@ -168,12 +196,15 @@ export function DiceTrayPanel() {
                         const name = e.target.value;
                         setSelectedSkillName(name);
                         if (name) {
-                          const entry = activeChar.skills!.find((s) => s.name === name);
+                          const entry = augmentedSkills.find((s) => s.name === name);
                           if (entry) {
                             setSkill(String(entry.level));
-                            const statVal = activeChar.stats?.[entry.stat as keyof CharacterStats];
-                            setStat(statVal !== undefined ? String(statVal) : '');
-                            if (!label.trim()) setLabel(name);
+                            // Role ability entries use sentinel stat '_role' — no stat added to the roll
+                            const statVal = entry.stat === '_role'
+                              ? undefined
+                              : activeChar?.stats?.[entry.stat as keyof CharacterStats];
+                            setStat(statVal !== undefined ? String(statVal) : '0');
+                            if (!label.trim() || label === selectedSkillName) setLabel(name);
                           }
                         } else {
                           setStat('');
@@ -183,22 +214,28 @@ export function DiceTrayPanel() {
                       className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
                     >
                       <option value="">Select skill…</option>
-                      {[...activeChar.skills]
-                        .sort((a, b) => a.name.localeCompare(b.name))
-                        .map((s) => {
-                          const statVal = activeChar.stats?.[s.stat as keyof CharacterStats];
+                      {augmentedSkills.map((s) => {
+                          const isRoleAbility = s.stat === '_role';
+                          const statVal = isRoleAbility
+                            ? undefined
+                            : activeChar?.stats?.[s.stat as keyof CharacterStats];
+                          const label = isRoleAbility
+                            ? `★ ${s.name} (Rank ${s.level})`
+                            : `${s.name} (${s.stat}: ${statVal ?? '?'} / Lvl ${s.level})`;
                           return (
                             <option key={s.name} value={s.name}>
-                              {s.name} ({s.stat}: {statVal ?? '?'} / Lvl {s.level})
+                              {label}
                             </option>
                           );
                         })}
                     </select>
                   </div>
-                  {selectedSkillName && stat && skill && (
+                  {selectedSkillName && skill && (
                     <div className="text-[11px] text-text-muted flex gap-4">
-                      <span>Stat: <span className="text-text-primary">{stat}</span></span>
-                      <span>Skill lvl: <span className="text-text-primary">{skill}</span></span>
+                      {stat !== '0' && (
+                        <span>Stat: <span className="text-text-primary">{stat}</span></span>
+                      )}
+                      <span>{stat !== '0' ? 'Skill lvl' : 'Rank'}: <span className="text-text-primary">{skill}</span></span>
                     </div>
                   )}
                 </>

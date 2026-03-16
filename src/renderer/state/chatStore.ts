@@ -77,15 +77,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
+          let event: { type: string; text?: string; messageId?: string; message?: string } | null = null;
           try {
-            const event = JSON.parse(line.slice(6)) as { type: string; text?: string; messageId?: string };
-            if (event.type === 'chunk' && event.text) {
-              fullContent += event.text;
-              set({ streamingContent: fullContent });
-            } else if (event.type === 'done') {
-              messageId = event.messageId ?? null;
-            }
-          } catch { /* skip malformed event */ }
+            event = JSON.parse(line.slice(6));
+          } catch { continue; } // skip malformed JSON only
+          if (!event) continue;
+          if (event.type === 'chunk' && event.text) {
+            fullContent += event.text;
+            set({ streamingContent: fullContent });
+          } else if (event.type === 'done') {
+            messageId = event.messageId ?? null;
+          } else if (event.type === 'error') {
+            // Server-side stream error — propagate so the outer catch handles it visibly
+            throw new Error(event.message ?? 'GM response failed');
+          }
         }
       }
 
