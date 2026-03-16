@@ -95,7 +95,7 @@ export function GeneralJournalTab({ campaignId }: Props) {
             >
               <span className="text-xs font-mono text-zinc-200 truncate">{name}</span>
               <button
-                className="opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-red-400 text-xs ml-1 shrink-0"
+                className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded-sm text-zinc-500 hover:bg-red-500/20 hover:text-red-400 transition-colors shrink-0"
                 onClick={(e) => { e.stopPropagation(); handleDeletePage(name) }}
                 title="Delete page"
               >
