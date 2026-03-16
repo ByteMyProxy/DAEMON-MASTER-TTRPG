@@ -19,6 +19,9 @@ import { AdjustEBWindow } from '@/components/market/AdjustEBWindow'
 import { KeyboardShortcutsPage } from '@/pages/KeyboardShortcutsPage'
 import { SourcebookAuditPage } from '@/pages/SourcebookAuditPage'
 import { DiceTrayPanel } from '@/components/layout/DiceTrayPanel'
+import { ArchitectureGeneratorWindow } from '@/components/netrunning/ArchitectureGeneratorWindow'
+import { NetrunningWindow } from '@/components/netrunning/NetrunningWindow'
+import { JournalWindow } from '@/components/journal/JournalWindow'
 
 export type ComponentKey =
   | 'chat'
@@ -40,6 +43,9 @@ export type ComponentKey =
   | 'adjustEB'
   | 'keyboardShortcuts'
   | 'diceTray'
+  | 'architectureGenerator'
+  | 'netrunningWindow'
+  | 'journal'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -219,6 +225,30 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: [],
     },
+    architectureGenerator: {
+      title: 'Architecture Generator',
+      defaultWidth: 480,
+      defaultHeight: 580,
+      minWidth: 420,
+      minHeight: 480,
+      allowedProps: [],
+    },
+    netrunningWindow: {
+      title: 'NETWATCH — Active Dive',
+      defaultWidth: 1100,
+      defaultHeight: 700,
+      minWidth: 900,
+      minHeight: 560,
+      allowedProps: [],
+    },
+    journal: {
+      title: 'Journal',
+      defaultWidth: 820,
+      defaultHeight: 620,
+      minWidth: 560,
+      minHeight: 400,
+      allowedProps: [],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -246,6 +276,9 @@ export function registerComponents() {
     adjustEB: AdjustEBWindow,
     keyboardShortcuts: KeyboardShortcutsPage,
     diceTray: DiceTrayPanel,
+    architectureGenerator: ArchitectureGeneratorWindow,
+    netrunningWindow: NetrunningWindow,
+    journal: JournalWindow,
   }
 
   for (const [key, component] of Object.entries(pages)) {

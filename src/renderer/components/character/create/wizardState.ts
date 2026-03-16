@@ -95,7 +95,7 @@ export function getSkillCostMultiplier(skillName: string): number {
 const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
   'name', 'role', 'handle', 'stats', 'hp', 'humanity',
   'death_save', 'skills', 'cyberware', 'gear', 'weapons',
-  'armor', 'money', 'lifepath',
+  'armor', 'money', 'lifepath', 'role_ability_rank',
 ]);
 
 export const STAT_NAMES: (keyof CharacterStats)[] = [
@@ -133,6 +133,7 @@ export const initialWizardState: WizardState = {
     cyberware: [],
     gear: [],
     money: 2550,
+    role_ability_rank: 4,
   },
   locks: {},
   method: 'complete-package',
@@ -410,14 +411,21 @@ export function wizardReducer(
           return { ...state, character: char };
         }
         case 1: {
-          // Stats: reset unlocked stats to minimum (2)
+          // Stats: reset unlocked stats to minimum (2) and clear role ability rank
           const clearedStats = { ...state.character.stats } as CharacterStats;
           for (const statName of STAT_NAMES) {
             if (!state.locks[statName]) {
               clearedStats[statName] = 2;
             }
           }
-          return { ...state, character: { ...state.character, stats: clearedStats } };
+          return {
+            ...state,
+            character: {
+              ...state.character,
+              stats: clearedStats,
+              role_ability_rank: state.locks['role_ability_rank'] ? state.character.role_ability_rank : undefined,
+            },
+          };
         }
         case 2: {
           // Skills: reset unlocked skills to baseline
@@ -481,6 +489,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       hp: character.hp,
       humanity: character.humanity,
       death_save: character.death_save,
+      role_ability_rank: character.role_ability_rank,
     },
     locks: {},
     method: 'complete-package',

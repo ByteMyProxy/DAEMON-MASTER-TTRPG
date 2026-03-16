@@ -1,5 +1,6 @@
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
+import { ROLE_ABILITIES } from '@shared/types/character';
 import { useReputationStore } from '@/state/reputationStore';
 
 interface OverviewTabProps {
@@ -76,7 +77,7 @@ export function OverviewTab({ character }: OverviewTabProps) {
         </CardContent>
       </Card>
 
-      {/* IP & Reputation */}
+      {/* IP, Role Ability & Reputation */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card>
           <CardHeader className="pb-2">
@@ -86,6 +87,26 @@ export function OverviewTab({ character }: OverviewTabProps) {
             <span className="text-2xl font-bold text-text">{character.ip ?? 0}</span>
           </CardContent>
         </Card>
+
+
+        {character.role && ROLE_ABILITIES[character.role] && (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">
+                {ROLE_ABILITIES[character.role].name}
+                <span className="ml-1 text-xs font-normal text-text-muted">
+                  ({ROLE_ABILITIES[character.role].stat})
+                </span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <span className="text-2xl font-bold text-neon-cyan">
+                {character.role_ability_rank ?? '—'}
+              </span>
+            </CardContent>
+          </Card>
+        )}
+
 
           <Card>
             <CardHeader className="pb-2">

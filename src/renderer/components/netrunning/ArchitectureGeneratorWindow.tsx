@@ -1,0 +1,283 @@
+import { useState, useEffect } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { useNetrunningStore } from '@/state/netrunningStore'
+import { useCampaignStore } from '@/state/campaignStore'
+import { useCharacterStore } from '@/state/characterStore'
+import { useWindowManagerStore } from '@/state/windowManagerStore'
+import { getProgramByName } from '@shared/data/GameDataLoader'
+
+const DIFFICULTIES = ['BASIC', 'STANDARD', 'UNCOMMON', 'ADVANCED'] as const
+type Difficulty = typeof DIFFICULTIES[number]
+const DIFFICULTY_MAP: Record<Difficulty, number> = { BASIC: 3, STANDARD: 5, UNCOMMON: 7, ADVANCED: 10 }
+
+export function ArchitectureGeneratorWindow() {
+  const {
+    jackIn, generateArchitecture, fetchArchitectures, deleteArchitecture,
+    architectureList, generatedFloors,
+    loading, error, clearError,
+  } = useNetrunningStore()
+  const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
+  const characterRoleAbilityRank = useCharacterStore((s) => s.activeCharacter?.role_ability_rank ?? 4)
+  const characterGear = useCharacterStore((s) => s.activeCharacter?.gear ?? [])
+  const cyberdecks = characterGear.filter((item) => getProgramByName(item)?.type === 'cyberdeck')
+
+  // Generate form state
+  const [generateName, setGenerateName] = useState('')
+  const [difficulty, setDifficulty] = useState<Difficulty>('STANDARD')
+  const [context, setContext] = useState('')
+
+  // Dive state
+  const [selectedArchitecture, setSelectedArchitecture] = useState('')
+  const [interfaceRank, setInterfaceRank] = useState(characterRoleAbilityRank)
+  const [selectedDeck, setSelectedDeck] = useState<string>('')
+
+  useEffect(() => {
+    if (campaignId) void fetchArchitectures(campaignId)
+  }, [campaignId, fetchArchitectures])
+
+  // Default to first cyberdeck when gear loads
+  useEffect(() => {
+    if (!selectedDeck && cyberdecks.length > 0) {
+      setSelectedDeck(cyberdecks[0])
+    }
+  }, [cyberdecks, selectedDeck])
+
+  // Architecture names must be alphanumeric + hyphens/underscores (backend rule)
+  const sanitizeName = (name: string) => name.trim().replace(/ /g, '_')
+
+  const handleGenerate = async () => {
+    if (!campaignId || !generateName.trim()) return
+    clearError()
+    const sanitized = sanitizeName(generateName)
+    await generateArchitecture(campaignId, sanitized, DIFFICULTY_MAP[difficulty], context.trim() || undefined)
+    // Auto-select the newly generated architecture
+    setSelectedArchitecture(sanitized)
+  }
+
+  const handleStartDive = async () => {
+    if (!campaignId || !selectedArchitecture) return
+    clearError()
+    await jackIn(campaignId, selectedArchitecture, interfaceRank, selectedDeck || undefined)
+    // Only open the window if jack-in succeeded (state.active will be true)
+    if (useNetrunningStore.getState().state?.active) {
+      useWindowManagerStore.getState().openWindow('netrunningWindow')
+    }
+  }
+
+  return (
+    <div className="flex flex-col h-full bg-[#070F1C] font-['JetBrains_Mono',monospace] text-xs">
+      {/* Header */}
+      <div className="px-4 py-3 border-b border-[#1E3D5C]">
+        <span className="font-['Rajdhani',sans-serif] text-[12px] font-semibold tracking-[0.15em] text-[#00BFFF] uppercase">
+          Architecture Generator
+        </span>
+      </div>
+
+      <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+
+        {/* Saved Architectures */}
+        {architectureList.length > 0 && (
+          <div>
+            <div className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase mb-2 font-['Rajdhani',sans-serif] font-semibold">
+              Saved Architectures
+            </div>
+            <div className="flex flex-col gap-1">
+              {architectureList.map((name) => (
+                <div key={name} className="flex items-center gap-1">
+                  <button
+                    onClick={() => setSelectedArchitecture(name)}
+                    className="flex-1 text-left px-2 py-1.5 rounded-sm text-xs transition-colors"
+                    style={{
+                      backgroundColor: selectedArchitecture === name ? 'rgba(0,191,255,0.1)' : 'transparent',
+                      border: `1px solid ${selectedArchitecture === name ? '#00BFFF' : '#152233'}`,
+                      color: selectedArchitecture === name ? '#00BFFF' : '#8BBFD4',
+                    }}
+                  >
+                    {name}
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (selectedArchitecture === name) setSelectedArchitecture('')
+                      void deleteArchitecture(campaignId, name)
+                    }}
+                    title="Delete architecture"
+                    className="px-1.5 py-1.5 rounded-sm text-xs transition-colors"
+                    style={{ color: '#4A7A9A', border: '1px solid #152233', backgroundColor: 'transparent' }}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = '#FF2040'; e.currentTarget.style.borderColor = '#FF2040'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = '#4A7A9A'; e.currentTarget.style.borderColor = '#152233'; }}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {architectureList.length > 0 && (
+          <div className="border-t border-[#152233]" />
+        )}
+
+        {/* Generate New Architecture */}
+        <div>
+          <div className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase mb-2 font-['Rajdhani',sans-serif] font-semibold">
+            Generate New
+          </div>
+
+          <div className="mb-2">
+            <label className="block text-[11px] text-[#4A7A9A] mb-1">Name</label>
+            <input
+              type="text"
+              value={generateName}
+              onChange={(e) => setGenerateName(e.target.value)}
+              placeholder="e.g. Arasaka_Subnet_Alpha"
+              className="w-full bg-[#030810] border border-[#152233] rounded-sm px-2 py-1.5 text-[#D4EEF8] placeholder:text-[#2A4A5C] focus:border-[#1E3D5C] focus:outline-none transition-colors"
+            />
+          </div>
+
+          <div className="mb-2">
+            <label className="block text-[11px] text-[#4A7A9A] mb-1">Difficulty</label>
+            <div className="flex gap-1">
+              {DIFFICULTIES.map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setDifficulty(d)}
+                  className="flex-1 py-1.5 text-[11px] font-semibold tracking-[0.1em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif]"
+                  style={{
+                    color: difficulty === d ? '#030810' : '#8BBFD4',
+                    backgroundColor: difficulty === d ? '#00BFFF' : 'transparent',
+                    border: `1px solid ${difficulty === d ? '#00BFFF' : '#152233'}`,
+                  }}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mb-3">
+            <label className="block text-[11px] text-[#4A7A9A] mb-1">Context (optional)</label>
+            <textarea
+              value={context}
+              onChange={(e) => setContext(e.target.value)}
+              placeholder="Describe the narrative context..."
+              rows={2}
+              className="w-full bg-[#030810] border border-[#152233] rounded-sm px-2 py-1.5 text-[#D4EEF8] placeholder:text-[#2A4A5C] focus:border-[#1E3D5C] focus:outline-none transition-colors resize-none"
+            />
+          </div>
+
+          <button
+            onClick={() => void handleGenerate()}
+            disabled={loading || !generateName.trim() || !campaignId}
+            className="w-full py-1.5 text-xs font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] disabled:opacity-30 disabled:cursor-not-allowed"
+            style={{ color: '#00BFFF', backgroundColor: 'transparent', border: '1px solid #00BFFF' }}
+          >
+            Generate
+          </button>
+        </div>
+
+        {/* Floor Preview */}
+        <AnimatePresence>
+          {generatedFloors && generatedFloors.length > 0 && (
+            <motion.div
+              key="floor-preview"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              style={{ overflow: 'hidden' }}
+            >
+              <div className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase mb-1 font-['Rajdhani',sans-serif] font-semibold">
+                Floor Preview
+              </div>
+              <div className="border border-[#152233] rounded-sm overflow-hidden">
+                {generatedFloors.map((floor, i) => (
+                  <div
+                    key={i}
+                    className="px-2 py-1 border-b border-[#0D1E2E] last:border-b-0 flex items-center justify-between"
+                  >
+                    <span className="text-[#8BBFD4]">
+                      [{String(floor.level).padStart(2, '0')}] {String(floor.floor_type ?? 'empty').toUpperCase()}
+                    </span>
+                    {floor.ice && floor.ice.length > 0 && (
+                      <span className="text-[#FF6B00] text-[11px]">{floor.ice.length} ICE</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Error */}
+        {error && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            className="text-[11px] text-[#FF2040] bg-[#FF2040]/10 border border-[#FF2040]/30 rounded-sm p-2"
+          >
+            {error}
+          </motion.div>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="p-4 border-t border-[#152233] flex flex-col gap-2">
+        {cyberdecks.length > 1 && (
+          <div className="flex flex-col gap-1">
+            <span className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase font-['Rajdhani',sans-serif] font-semibold">
+              Cyberdeck
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {cyberdecks.map((deck) => (
+                <button
+                  key={deck}
+                  onClick={() => setSelectedDeck(deck)}
+                  className="px-2 py-1 text-[11px] rounded-sm border transition-colors font-['Rajdhani',sans-serif]"
+                  style={{
+                    borderColor: selectedDeck === deck ? '#00BFFF' : '#152233',
+                    color: selectedDeck === deck ? '#00BFFF' : '#4A7A9A',
+                    backgroundColor: selectedDeck === deck ? 'rgba(0,191,255,0.08)' : 'transparent',
+                  }}
+                >
+                  {deck}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase font-['Rajdhani',sans-serif] font-semibold">
+            Interface Rank
+          </span>
+          <input
+            type="number"
+            min={1}
+            max={10}
+            value={interfaceRank}
+            onChange={(e) => setInterfaceRank(Math.min(10, Math.max(1, parseInt(e.target.value) || 1)))}
+            className="w-16 bg-[#030810] border border-[#152233] rounded-sm px-2 py-1 text-[#D4EEF8] focus:border-[#1E3D5C] focus:outline-none transition-colors text-center"
+          />
+        </div>
+
+        {selectedArchitecture && (
+          <div className="text-[11px] text-[#00FF94] truncate">
+            ▶ {selectedArchitecture}
+          </div>
+        )}
+
+        <button
+          onClick={() => void handleStartDive()}
+          disabled={loading || !selectedArchitecture || !campaignId}
+          className="w-full py-2 text-xs font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] disabled:opacity-30 disabled:cursor-not-allowed"
+          style={{
+            color: '#030810',
+            backgroundColor: '#00BFFF',
+            border: '1px solid #00BFFF',
+          }}
+        >
+          {loading ? 'Jacking In...' : 'Start Dive'}
+        </button>
+      </div>
+    </div>
+  )
+}

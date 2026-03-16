@@ -8,9 +8,9 @@ import type {
   ClaudeResult,
 } from '../../../shared/types/llm.js';
 
-const DEFAULT_CLI_TIMEOUT = 60000;
+const DEFAULT_CLI_TIMEOUT = 90000;
 const DEFAULT_MAX_RETRIES = 3;
-const DEFAULT_MAX_PROMPT_BYTES = 50 * 1024; // 50KB
+const DEFAULT_MAX_PROMPT_BYTES = 200 * 1024; // 200KB — system prompt can be large with history + RAG + netrun state
 const RATE_LIMIT_WINDOW_MS = 60000;
 const RATE_LIMIT_MAX_REQUESTS = 5;
 

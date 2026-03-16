@@ -116,6 +116,33 @@ docker run --rm \
   -v "${WORKTREE_VOLUME}:/dst" \
   alpine sh -c "cp -a /src/. /dst/"
 
+# --- Seed Claude config volume ---
+#
+# Claude CLI writes debug logs to ~/.claude/debug/ on every invocation. If that directory
+# is missing, the very first write fails with ENOENT, aborting execution before any API
+# call is made. The result event has is_error=false and no text, so the app gets a silent
+# blank response with no error surfaced.
+#
+# appuser inside the container is uid=100, gid=101 (appgroup).
+
+WORKTREE_CLAUDE_VOLUME="${PROJECT_NAME}_claude-config"
+
+echo "==> Seeding Claude config volume (${WORKTREE_CLAUDE_VOLUME})"
+docker run --rm \
+  -v "${WORKTREE_CLAUDE_VOLUME}:/claude" \
+  alpine sh -c "mkdir -p /claude/debug && chown -R 100:101 /claude && chmod 700 /claude && chmod 755 /claude/debug"
+
+if [ -f "${HOME}/.claude/.credentials.json" ]; then
+  docker run --rm \
+    -v "${HOME}/.claude:/hostclaude:ro" \
+    -v "${WORKTREE_CLAUDE_VOLUME}:/claude" \
+    alpine sh -c "cp /hostclaude/.credentials.json /claude/.credentials.json && chmod 600 /claude/.credentials.json && chown 100:101 /claude/.credentials.json"
+  echo "   OAuth credentials copied from host ~/.claude/.credentials.json"
+else
+  echo "   WARNING: ~/.claude/.credentials.json not found on host."
+  echo "   You will need to run 'claude login' in the container after it starts."
+fi
+
 # --- Start worktree container ---
 
 echo "==> Starting container (shares primary chromadb/ollama/docling)"
@@ -136,8 +163,10 @@ echo "  Dir:     ${WORKTREE_DIR}"
 echo "  Branch:  ${BRANCH}"
 echo "  Project: ${PROJECT_NAME}"
 echo ""
-echo "Authenticate Claude CLI in the worktree container (first start only):"
-echo "  docker exec -it ${PROJECT_NAME}-daemon-master-1 claude login"
-echo ""
+if [ ! -f "${HOME}/.claude/.credentials.json" ]; then
+  echo "Authenticate Claude CLI in the worktree container (credentials not found on host):"
+  echo "  docker exec -it ${PROJECT_NAME}-daemon-master-1 claude login"
+  echo ""
+fi
 echo "Open in VS Code:"
 echo "  code ${WORKTREE_DIR}"

@@ -9,6 +9,7 @@ import { CampaignCard } from '@/components/dashboard/CampaignCard';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useWindowContext } from '@/components/layout/WindowFrame';
 import { useGMContextStore } from '@/state/gmContextStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { DeleteConfirmDialog } from '@/components/dashboard/DeleteConfirmDialog';
 import { CharacterEmptyState } from '@/components/character/CharacterEmptyState';
 import { CharacterSheet } from '@/components/character/CharacterSheet';
@@ -42,6 +43,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     return w.history[w.historyIndex] ?? null;
   });
   const { registerContext, unregisterContext } = useGMContextStore();
+  const { items: inventoryItems, fetchInventory } = useInventoryStore();
   const [exporting, setExporting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LibraryCharacter | null>(null);
   const [unassigning, setUnassigning] = useState(false);
@@ -104,12 +106,25 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     pushHistory(char ? `lib:${char.id}` : 'library');
   }, [pushHistory]);
 
+  // Fetch inventory when a campaign character is loaded so GM context includes gear
+  useEffect(() => {
+    if (libraryCharacterId) void fetchInventory(libraryCharacterId);
+  }, [libraryCharacterId, fetchInventory]);
+
   // Register active campaign character in GM context for AI awareness
   useEffect(() => {
     if (!activeCharacter) {
       unregisterContext('character');
       return;
     }
+
+    // Group equipped items by category for the GM
+    const equipped = inventoryItems.filter(i => i.equipped === 1);
+    const equippedByCategory = equipped.reduce<Record<string, string[]>>((acc, item) => {
+      (acc[item.item_category] ??= []).push(item.item_name);
+      return acc;
+    }, {});
+
     registerContext('character', {
       name: activeCharacter.name,
       role: activeCharacter.role,
@@ -117,9 +132,10 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
       stats: activeCharacter.stats,
       hp: activeCharacter.hp,
       money: activeCharacter.money,
+      ...(Object.keys(equippedByCategory).length > 0 && { equipped: equippedByCategory }),
     });
     return () => { unregisterContext('character'); };
-  }, [activeCharacter, registerContext, unregisterContext]);
+  }, [activeCharacter, inventoryItems, registerContext, unregisterContext]);
 
   const displayError = error || libraryError;
   const isLoading = loading || libraryLoading;
@@ -241,6 +257,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
           <CharacterSheet
             character={activeCharacter}
             characterId={libraryCharacterId ?? undefined}
+            campaignId={selectedCampaignId ?? undefined}
             defaultTab={defaultTab}
           />
         </>

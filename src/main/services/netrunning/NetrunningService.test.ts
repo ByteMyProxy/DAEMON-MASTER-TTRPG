@@ -216,7 +216,13 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test-arch', floors);
       const loaded = await service.loadArchitecture(campaign.id, 'test-arch');
 
-      expect(loaded).toEqual(floors);
+      // loadArchitecture normalizes ICE stats AND names from catalog (wisp → 'Wisp', atk→4, def→2, rez.max→15)
+      expect(loaded).toHaveLength(1);
+      expect(loaded![0].level).toBe('0');
+      expect(loaded![0].ice).toHaveLength(1);
+      expect(loaded![0].ice[0].name).toBe('Wisp');
+      expect(loaded![0].ice[0].type).toBe('wisp');
+      expect(loaded![0].ice[0].status).toBe('active');
     });
 
     it('should reject invalid architecture names (SEC-1)', async () => {
@@ -288,8 +294,13 @@ describe('NetrunningService', () => {
       expect(state.active).toBe(true);
       expect(state.architecture_name).toBe('corp-server');
       expect(state.current_floor).toBe(0);
-      expect(state.max_floor).toBe(1);
-      expect(state.floors).toEqual(floors);
+      expect(state.floor_count).toBe(2);
+      // loadArchitecture normalizes ICE stats AND names from catalog (wisp → 'Wisp', atk→4, def→2, rez.max→15)
+      expect(state.floors).toHaveLength(2);
+      expect(state.floors[0].level).toBe('0');
+      expect(state.floors[0].ice).toHaveLength(1);
+      expect(state.floors[0].ice[0].name).toBe('Wisp');
+      expect(state.floors[1].ice).toHaveLength(0);
     });
 
     it('should generate default architecture if none provided', async () => {
@@ -407,14 +418,20 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test', floors);
       await service.initiateDive(campaign.id, 'test');
 
-      // Seeded RNG: roll 10 (critical success)
+      // Attack step: seeded roll 10 → iceRoll=def(2)+10=12, playerTotal=skill(6)+10=16 → HIT
       const rng = createSeededRng([10]);
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, rng);
+      const attackResult = await service.resolveICEEncounter(campaign.id, 'attack', undefined, undefined, rng);
 
-      expect(result.success).toBe(true);
-      expect(result.damage).toBeGreaterThan(0);
-      expect(result.log).toContain('SUCCESS');
-      expect(result.log).toContain('Dealt');
+      expect(attackResult.success).toBe(true);
+      expect(attackResult.log).toContain('SUCCESS');
+      expect(attackResult.log).toContain('HIT');
+
+      // Damage step: player submits roll — damage applied to ICE REZ
+      const damageResult = await service.resolveICEEncounter(campaign.id, 'damage', undefined, 5);
+
+      expect(damageResult.success).toBe(true);
+      expect(damageResult.damage).toBeGreaterThan(0);
+      expect(damageResult.log).toContain('DAMAGE');
     });
 
     it('should derez ICE when HP reaches 0', async () => {
@@ -442,14 +459,19 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test', floors);
       await service.initiateDive(campaign.id, 'test');
 
+      // Attack step: confirm HIT (does not derezz by itself)
       const rng = createSeededRng([10]);
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, rng);
+      const attackResult = await service.resolveICEEncounter(campaign.id, 'attack', undefined, undefined, rng);
+      expect(attackResult.success).toBe(true);
 
-      expect(result.ice_status).toBe('derezzed');
-      expect(result.log).toContain('DEREZZED');
+      // Damage step: 1 damage to ICE with rez.current=1 → DEREZZED
+      const damageResult = await service.resolveICEEncounter(campaign.id, 'damage', undefined, 1);
+
+      expect(damageResult.ice_status).toBe('derezzed');
+      expect(damageResult.log).toContain('DEREZZED');
     });
 
-    it('should allow bypassing ICE', async () => {
+    it('should allow sliding past ICE', async () => {
       const campaign = await createCampaign();
 
       const floors: NetFloor[] = [
@@ -474,29 +496,34 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test', floors);
       await service.initiateDive(campaign.id, 'test');
 
+      // Seeded RNG [10]: player slide roll high (interface_skill=6, d10=10 crit, extra=10 → total=26),
+      // ICE speed roll low (spd=4 + d10=10 cycling → 14). Player 26 >= 14 → ESCAPED.
       const rng = createSeededRng([10]);
-      const result = await service.resolveICEEncounter(campaign.id, 'bypass', undefined, rng);
+      const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, undefined, rng);
 
       expect(result.success).toBe(true);
-      expect(result.log).toContain('Bypassed');
+      expect(result.log).toContain('SLIDE');
+      expect(result.log).toContain('ESCAPED');
     });
 
-    it('should handle failed attack with counterattack', async () => {
+    it('should handle attack miss (no free ICE counterattack — ICE acts on its own turn)', async () => {
       const campaign = await createCampaign();
 
+      // CPR RAW: ICE does NOT get a free counterattack on a missed attack.
+      // ICE acts on its own initiative turn — player uses a Defend chip to resist.
       const floors: NetFloor[] = [
         {
           level: '0',
           floor_type: 'black_ice',
           ice: [
             {
-              name: 'STRONG_ICE',
-              type: 'killer',
+              name: 'GUARD_ICE',
+              type: 'wisp',
               status: 'active',
-              per: 8,
-              spd: 8,
-              atk: 10,
-              def: 9,
+              per: 4,
+              spd: 4,
+              atk: 6,
+              def: 5,
               rez: { current: 20, max: 20 },
             },
           ],
@@ -506,14 +533,13 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test', floors);
       await service.initiateDive(campaign.id, 'test');
 
-      // Seeded RNG: roll 1 (critical fail)
-      const rng = createSeededRng([1, 5]);
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, rng);
+      // playerRoll=1 ensures miss regardless of ICE def roll
+      const rng = createSeededRng([10, 1]);
+      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, 1, rng);
 
       expect(result.success).toBe(false);
-      expect(result.damage).toBeGreaterThan(0);
-      expect(result.log).toContain('FAILED');
-      expect(result.log).toContain('counterattacks');
+      expect(result.damage).toBeUndefined();
+      expect(result.log).toContain('MISS');
     });
   });
 

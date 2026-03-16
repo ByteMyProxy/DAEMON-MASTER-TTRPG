@@ -9,6 +9,9 @@ export interface SessionRollEntry extends PlayerRollBlock {
 interface DiceState {
   pendingRoll: PlayerRollBlock | null;
   setPendingRoll: (roll: PlayerRollBlock | null) => void;
+  pendingIntentText: string | null;
+  appendIntentText: (text: string) => void;
+  clearIntentText: () => void;
   sessionHistory: SessionRollEntry[];
   addToHistory: (block: PlayerRollBlock) => void;
 }
@@ -16,6 +19,11 @@ interface DiceState {
 export const useDiceStore = create<DiceState>((set) => ({
   pendingRoll: null,
   setPendingRoll: (roll) => set({ pendingRoll: roll }),
+  pendingIntentText: null,
+  appendIntentText: (text) => set((s) => ({
+    pendingIntentText: s.pendingIntentText ? `${s.pendingIntentText}\n${text}` : text,
+  })),
+  clearIntentText: () => set({ pendingIntentText: null }),
   sessionHistory: [],
   addToHistory: (block) =>
     set((state) => ({
