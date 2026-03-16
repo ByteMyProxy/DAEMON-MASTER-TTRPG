@@ -1,0 +1,274 @@
+import { useEffect, useState } from 'react'
+import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
+import type { CyberpunkCharacter } from '@shared/types/character'
+import { getProgramByName } from '@shared/data/GameDataLoader'
+import { useNetrunningStore } from '@/state/netrunningStore'
+import { useInventoryStore } from '@/state/inventoryStore'
+import { ProgramTooltip } from '@/components/character/create/ItemTooltip'
+
+interface CyberDeckTabProps {
+  character: CyberpunkCharacter
+  campaignId: string
+  characterId?: string
+}
+
+const TYPE_COLOR: Record<string, string> = {
+  booster: '#00BFFF',
+  defender: '#00FF94',
+  attacker: '#FF2040',
+  hardware: '#FF6B00',
+  black_ice: '#FF2040',
+  demon: '#CC00FF',
+}
+
+const TYPE_LABEL: Record<string, string> = {
+  booster: 'Booster',
+  defender: 'Defender',
+  attacker: 'Attacker',
+  hardware: 'Hardware',
+  black_ice: 'Black ICE',
+  cyberdeck: 'Cyberdeck',
+  demon: 'Demon',
+}
+
+function SlotBar({ used, total }: { used: number; total: number }) {
+  const pct = total > 0 ? Math.min((used / total) * 100, 100) : 0
+  const overloaded = used > total
+  return (
+    <div className="space-y-1">
+      <div className="flex justify-between text-xs text-text-muted">
+        <span>Option Slots</span>
+        <span className={overloaded ? 'text-danger font-bold' : 'text-text'}>
+          {used} / {total}
+          {overloaded && ' — OVERLOADED'}
+        </span>
+      </div>
+      <div className="h-2 w-full rounded-full bg-surface-elevated overflow-hidden">
+        <div
+          className="h-full rounded-full transition-all"
+          style={{
+            width: `${pct}%`,
+            backgroundColor: overloaded ? '#FF2040' : used >= total ? '#FF6B00' : '#00BFFF',
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTabProps) {
+  const { loadout, fetchLoadout, updateLoadout } = useNetrunningStore()
+  const { items: inventoryItems, fetchInventory, setEquipped } = useInventoryStore()
+  const [saving, setSaving] = useState(false)
+  const [selectedDeck, setSelectedDeck] = useState<string | null>(null)
+
+  useEffect(() => {
+    void fetchLoadout(campaignId)
+  }, [campaignId, fetchLoadout])
+
+  useEffect(() => {
+    if (characterId) void fetchInventory(characterId)
+  }, [characterId, fetchInventory])
+
+  // Derive cyberdecks and programs from inventory if characterId available, else fall back to gear
+  const gear = character.gear ?? []
+  const cyberdeckItems = characterId
+    ? inventoryItems.filter(i => getProgramByName(i.item_name)?.type === 'cyberdeck')
+    : gear
+        .filter(item => getProgramByName(item)?.type === 'cyberdeck')
+        .map(name => ({ id: name, item_name: name }))
+
+  const programEntries = characterId
+    ? inventoryItems.filter(i => { const e = getProgramByName(i.item_name); return e && e.type !== 'cyberdeck'; })
+    : gear
+        .filter(item => { const e = getProgramByName(item); return e && e.type !== 'cyberdeck'; })
+        .map(name => ({ id: name, item_name: name }))
+
+  // Build display labels — append " #N" when two decks share the same name
+  const nameCounters: Record<string, number> = {}
+  const deckLabels = cyberdeckItems.map(d => {
+    const hasDup = cyberdeckItems.filter(x => x.item_name === d.item_name).length > 1
+    if (!hasDup) return d.item_name
+    nameCounters[d.item_name] = (nameCounters[d.item_name] ?? 0) + 1
+    return `${d.item_name} #${nameCounters[d.item_name]}`
+  })
+
+  // Default to first deck on load (keyed by item id)
+  useEffect(() => {
+    if (!selectedDeck && cyberdeckItems.length > 0) {
+      setSelectedDeck(cyberdeckItems[0].id)
+    }
+  }, [cyberdeckItems, selectedDeck])
+
+  if (cyberdeckItems.length === 0) {
+    return (
+      <div className="pt-4">
+        <Card>
+          <CardContent className="py-8 text-center">
+            <p className="text-sm text-text-muted">No cyberdeck in inventory. Purchase one from the Market to configure a loadout.</p>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  // Resolve the selected deck's name (for loadout lookup which is keyed by name)
+  const selectedDeckName = cyberdeckItems.find(d => d.id === selectedDeck)?.item_name ?? null
+
+  const deckLoadout = selectedDeckName
+    ? (loadout.find((d) => d.deck === selectedDeckName)?.programs ?? [])
+    : []
+
+  const deckEntry = selectedDeckName ? getProgramByName(selectedDeckName) : null
+  const totalSlots = deckEntry?.slots ?? 7
+  const slotsUsed = deckLoadout.reduce((sum, name) => {
+    const p = getProgramByName(name)
+    return sum + (p?.slot_cost ?? 1)
+  }, 0)
+
+  // Count occurrences of each name in the loadout — supports duplicate program names
+  const loadoutNameCounts: Record<string, number> = {}
+  for (const name of deckLoadout) {
+    loadoutNameCounts[name] = (loadoutNameCounts[name] ?? 0) + 1
+  }
+
+  // Assign a per-name occurrence index (1-based) to each inventory entry
+  const nameSeenCount: Record<string, number> = {}
+  const programsWithOccurrence = programEntries.map(item => {
+    nameSeenCount[item.item_name] = (nameSeenCount[item.item_name] ?? 0) + 1
+    return { ...item, occurrenceIndex: nameSeenCount[item.item_name] }
+  })
+
+  function isOccurrenceSlotted(name: string, occIdx: number): boolean {
+    return (loadoutNameCounts[name] ?? 0) >= occIdx
+  }
+
+  async function handleToggle(itemId: string, itemName: string, occurrenceIndex: number) {
+    if (!selectedDeckName) return
+    setSaving(true)
+    try {
+      const isSlotted = isOccurrenceSlotted(itemName, occurrenceIndex)
+      let nextPrograms: string[]
+      if (isSlotted) {
+        // Remove only one occurrence of the name
+        let removed = false
+        nextPrograms = deckLoadout.filter(p => {
+          if (!removed && p === itemName) { removed = true; return false }
+          return true
+        })
+      } else {
+        nextPrograms = [...deckLoadout, itemName]
+      }
+      await Promise.all([
+        updateLoadout(campaignId, selectedDeckName, nextPrograms),
+        characterId ? setEquipped(characterId, itemId, !isSlotted) : Promise.resolve(),
+      ])
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4 pt-4">
+      {/* Deck selector — only shown when multiple decks exist */}
+      {cyberdeckItems.length > 1 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">Select Cyberdeck</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {cyberdeckItems.map((deck, idx) => (
+                <button
+                  key={deck.id}
+                  onClick={() => setSelectedDeck(deck.id)}
+                  className="px-3 py-1.5 text-xs rounded-sm border transition-colors"
+                  style={{
+                    borderColor: selectedDeck === deck.id ? '#00BFFF' : '#334155',
+                    color: selectedDeck === deck.id ? '#00BFFF' : '#8BBFD4',
+                    backgroundColor: selectedDeck === deck.id ? 'rgba(0,191,255,0.08)' : 'transparent',
+                  }}
+                >
+                  {deckLabels[idx]}
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Active deck + slots */}
+      {selectedDeckName && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm">{selectedDeckName}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <SlotBar used={slotsUsed} total={totalSlots} />
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Program list */}
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">Programs</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {programEntries.length === 0 ? (
+            <p className="text-sm text-text-muted">No programs in inventory.</p>
+          ) : (
+            <div className="space-y-1">
+              {programsWithOccurrence.map((item) => {
+                const entry = getProgramByName(item.item_name)
+                const slotted = isOccurrenceSlotted(item.item_name, item.occurrenceIndex)
+                const slotCost = entry?.slot_cost ?? 1
+                const typeLabel = entry ? TYPE_LABEL[entry.type] ?? entry.type : 'Unknown'
+                const typeColor = entry ? TYPE_COLOR[entry.type] ?? '#8BBFD4' : '#8BBFD4'
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between py-1.5 px-2 rounded-sm border transition-colors"
+                    style={{
+                      borderColor: slotted ? typeColor + '60' : '#1E293B',
+                      backgroundColor: slotted ? typeColor + '0D' : 'transparent',
+                    }}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="text-xs font-medium px-1.5 py-0.5 rounded-sm"
+                        style={{ color: typeColor, backgroundColor: typeColor + '18', border: `1px solid ${typeColor}30` }}
+                      >
+                        {typeLabel}
+                      </span>
+                      {entry ? (
+                        <ProgramTooltip item={entry}>
+                          <span className="text-sm text-text underline decoration-dotted underline-offset-2 cursor-help">{item.item_name}</span>
+                        </ProgramTooltip>
+                      ) : (
+                        <span className="text-sm text-text">{item.item_name}</span>
+                      )}
+                      <span className="text-xs text-text-muted">{slotCost} slot{slotCost !== 1 ? 's' : ''}</span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={slotted ? 'default' : 'outline'}
+                      disabled={saving || !selectedDeckName}
+                      onClick={() => void handleToggle(item.id, item.item_name, item.occurrenceIndex)}
+                      className="h-7 px-3 text-xs"
+                      style={slotted ? { backgroundColor: typeColor + '25', color: typeColor, borderColor: typeColor + '60' } : {}}
+                    >
+                      {slotted ? 'Unslot' : 'Slot'}
+                    </Button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

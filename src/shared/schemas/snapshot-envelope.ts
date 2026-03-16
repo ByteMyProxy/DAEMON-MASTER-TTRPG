@@ -84,6 +84,29 @@ export const SnapshotEnvelopeSchema = {
       },
       required: ['character_id', 'balance', 'items', 'transactions', 'wishlist'],
       additionalProperties: false
+    },
+    netrun_state: {
+      type: ['object', 'null'],
+      properties: {
+        active: { type: 'boolean' },
+        architecture_name: { type: 'string' },
+        current_floor: { type: 'number' },
+        floor_count: { type: 'number' },
+        terminal_floor_levels: { type: 'array' },
+        floors: { type: 'array' },
+        programs: { type: 'array' },
+        interface_skill: { type: 'number' },
+        net_actions_remaining: { type: 'number' },
+        encounter_log: { type: 'array' },
+        brain_damage: { type: 'number' },
+        pursuing_ice: { type: 'array' },
+        scouted_floors: { type: 'array' },
+        visited_floors: { type: 'array' },
+        net_actions_per_turn: { type: 'number' },
+        turn_number: { type: 'number' },
+        status_effects: { type: 'array' },
+        interface_rank: { type: 'number' }
+      }
     }
   },
   additionalProperties: false

@@ -291,6 +291,13 @@ export function getBlackICE(): NetrunnerProgram[] {
   return netrunnerPrograms.filter(p => p.type === 'black_ice');
 }
 
+/** Look up canonical Black ICE stats by ICE type name (case-insensitive). */
+export function getBlackICEByType(type: string): NetrunnerProgram | undefined {
+  return netrunnerPrograms.find(
+    p => p.type === 'black_ice' && p.name.toLowerCase() === type.toLowerCase()
+  );
+}
+
 export function getProgramByName(name: string): NetrunnerProgram | undefined {
   return netrunnerPrograms.find(p => p.name === name);
 }

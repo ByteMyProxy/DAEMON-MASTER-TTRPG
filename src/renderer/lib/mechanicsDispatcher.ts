@@ -118,3 +118,101 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
 export function stripRollRequestFence(text: string): string {
   return text.replace(ROLL_REQUEST_RE, '').trim();
 }
+
+const NETRUN_ACTION_RE = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/;
+const VALID_NETRUN_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'ice_initiative', 'interface_ability'] as const;
+type NetrunActionType = typeof VALID_NETRUN_ACTIONS[number];
+
+export function parseNetrunActionFence(text: string): { action: string; payload: Record<string, unknown> } | null {
+  const m = text.match(NETRUN_ACTION_RE);
+  if (!m) return null;
+  try {
+    const parsed = JSON.parse(m[1]);
+    if (hasDangerousKeys(parsed)) return null;
+    if (typeof parsed.action !== 'string') return null;
+    if (!VALID_NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) return null;
+    return parsed as { action: string; payload: Record<string, unknown> };
+  } catch { return null; }
+}
+
+/** Parse ALL NETRUN_ACTION fences from a GM response — for batched multi-action turns. */
+export function parseAllNetrunActionFences(text: string): Array<{ action: string; payload: Record<string, unknown> }> {
+  const results: Array<{ action: string; payload: Record<string, unknown> }> = [];
+  const re = /<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]);
+      if (hasDangerousKeys(parsed)) continue;
+      if (typeof parsed.action !== 'string') continue;
+      if (!VALID_NETRUN_ACTIONS.includes(parsed.action as NetrunActionType)) continue;
+      results.push(parsed as { action: string; payload: Record<string, unknown> });
+    } catch { /* skip malformed fence */ }
+  }
+  return results;
+}
+
+export function stripNetrunActionFence(text: string): string {
+  return text.replace(/<!--NETRUN_ACTION[\s\n]+([\s\S]*?)[\s\n]+NETRUN_ACTION-->/g, '').trim();
+}
+
+export interface DiveLogFencePayload {
+  type: string;
+  floor: string;
+  turn: number;
+  detail: string;
+  success: boolean;
+  dv?: number;
+}
+
+export function parseAllDiveLogFences(text: string): DiveLogFencePayload[] {
+  const results: DiveLogFencePayload[] = [];
+  const re = /<!--DIVE_LOG[\s\n]+([\s\S]*?)[\s\n]+DIVE_LOG-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (typeof parsed['type'] !== 'string') continue;
+      results.push(parsed as unknown as DiveLogFencePayload);
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripDiveLogFence(text: string): string {
+  return text.replace(/<!--DIVE_LOG[\s\n]+([\s\S]*?)[\s\n]+DIVE_LOG-->/g, '').trim();
+}
+
+export interface LootLogFencePayload {
+  type: string;
+  floor: string;
+  turn: number;
+  target: string;
+  summary: string;
+  value_tier: string | null;
+  hot: boolean;
+}
+
+export function parseAllLootLogFences(text: string): LootLogFencePayload[] {
+  const results: LootLogFencePayload[] = [];
+  const re = /<!--LOOT_LOG\s+([\s\S]*?)\s+LOOT_LOG-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (typeof parsed['type'] !== 'string') continue;
+      if (typeof parsed['target'] !== 'string') continue;
+      results.push(parsed as unknown as LootLogFencePayload);
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripLootLogFence(text: string): string {
+  return text.replace(/<!--LOOT_LOG\s+[\s\S]*?\s+LOOT_LOG-->/g, '').trim();
+}

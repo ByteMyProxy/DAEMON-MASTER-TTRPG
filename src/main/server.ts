@@ -69,6 +69,7 @@ export interface ServiceRequest extends Request {
     inventoryService: InventoryService;
     chatService: ChatService;
     extractionLlmClient: LLMClient;  // high-rate-limit client (60 req/min) for batch LLM operations
+    netrunningService: NetrunningService;
   };
 }
 
@@ -102,9 +103,9 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Content-Security-Policy',
     "default-src 'self'; " +
     "script-src 'self'; " +
-    "style-src 'self' 'unsafe-inline'; " +  // L-3: Required by Tailwind CSS
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +  // L-3: Required by Tailwind CSS + Google Fonts
     "img-src 'self' data:; " +
-    "font-src 'self'; " +
+    "font-src 'self' https://fonts.gstatic.com; " +
     "connect-src 'self'; " +
     "object-src 'none'; " +
     "base-uri 'self'"
@@ -433,7 +434,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService };
   next();
 });
 

@@ -5,10 +5,14 @@ import { ComplianceBadge } from './ComplianceBadge';
 import { STAT_NAMES, isFieldLocked } from './wizardState';
 import { getDerivedValues, STAT_POINTS_TOTAL } from './compliance';
 import type { StepProps } from './WizardShell';
-import type { CharacterStats } from '@shared/types/character';
+import type { CharacterStats, CyberpunkRole } from '@shared/types/character';
+import { ROLE_ABILITIES } from '@shared/types/character';
 
 export function StepStats({ state, dispatch, warnings }: StepProps) {
   const stats = state.character.stats ?? {};
+  const role = state.character.role as CyberpunkRole | undefined;
+  const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
+  const roleAbilityRank = state.character.role_ability_rank ?? 4;
 
   // Calculate points remaining
   const pointsUsed = useMemo(() => {
@@ -132,6 +136,42 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
           </div>
         </div>
       </div>
+
+      {/* Role Ability Rank */}
+      {roleAbility && (
+        <div className="rounded-none border border-border bg-surface p-4">
+          <h4 className="text-lg font-bold text-text mb-4">Role Ability</h4>
+          <div className="flex items-center gap-2">
+            <span className="w-40 text-text font-medium">
+              {roleAbility.name}
+              <span className="ml-1 text-xs text-text-muted">({roleAbility.stat})</span>
+            </span>
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={roleAbilityRank <= 1}
+              onClick={() =>
+                dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank - 1 })
+              }
+            >
+              −
+            </Button>
+            <div className="w-10 text-center text-neon-cyan font-bold text-lg">
+              {roleAbilityRank}
+            </div>
+            <Button
+              variant="outline"
+              size="icon"
+              disabled={roleAbilityRank >= 10}
+              onClick={() =>
+                dispatch({ type: 'SET_FIELD', field: 'role_ability_rank', value: roleAbilityRank + 1 })
+              }
+            >
+              +
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
