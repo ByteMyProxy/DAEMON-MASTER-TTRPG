@@ -157,7 +157,8 @@ export class SessionManager {
       world_state: worldState,
       session: sessionRow ?? null,
       messages: messages as SnapshotEnvelope['messages'],
-      inventory
+      inventory,
+      netrun_state: worldState.netrun_state ?? null
     };
 
     const timestamp = capturedAt.replace(/:/g, '-');

@@ -69,14 +69,32 @@ export const WorldStateSchema = {
       },
       additionalProperties: false
     },
+    cyberdeck_loadout: {
+      type: 'array' as const,
+      maxItems: 10,
+      items: {
+        type: 'object' as const,
+        required: ['deck', 'programs'] as const,
+        properties: {
+          deck: { type: 'string' as const, maxLength: 200 },
+          programs: {
+            type: 'array' as const,
+            maxItems: 20,
+            items: { type: 'string' as const, maxLength: 100 },
+          },
+        },
+        additionalProperties: false,
+      },
+    },
     netrun_state: {
       type: 'object' as const,
-      required: ['active', 'current_floor', 'max_floor', 'floors', 'programs', 'interface_skill', 'net_actions_remaining', 'encounter_log'] as const,
+      required: ['active', 'current_floor', 'floor_count', 'floors', 'programs', 'interface_skill', 'net_actions_remaining', 'encounter_log'] as const,
       properties: {
         active: { type: 'boolean' as const },
         architecture_name: { type: 'string' as const, maxLength: 200 },
         current_floor: { type: 'number' as const, minimum: 0, maximum: 20 },
-        max_floor: { type: 'number' as const, minimum: 0, maximum: 20 },
+        floor_count: { type: 'number' as const, minimum: 1, maximum: 20 },
+        terminal_floor_levels: { type: 'array' as const, items: { type: 'string' as const, maxLength: 10 }, maxItems: 20 },
         floors: {
           type: 'array' as const,
           maxItems: 20,
@@ -96,7 +114,7 @@ export const WorldStateSchema = {
                   properties: {
                     name: { type: 'string' as const, maxLength: 100 },
                     type: { type: 'string' as const, enum: ['raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant', 'sabertooth', 'killer', 'dragon'] },
-                    status: { type: 'string' as const, enum: ['active', 'derezzed', 'destroyed'] },
+                    status: { type: 'string' as const, enum: ['active', 'derezzed', 'destroyed', 'bypassed'] },
                     per: { type: 'number' as const, minimum: 0, maximum: 20 },
                     spd: { type: 'number' as const, minimum: 0, maximum: 20 },
                     atk: { type: 'number' as const, minimum: 0, maximum: 20 },
@@ -153,7 +171,7 @@ export const WorldStateSchema = {
                 additionalProperties: false
               },
               slots: { type: 'number' as const, minimum: 0, maximum: 20 },
-              status: { type: 'string' as const, enum: ['ready', 'rezzed', 'derezzed', 'destroyed'] }
+              status: { type: 'string' as const, enum: ['ready', 'rezzed', 'deactivated', 'derezzed', 'spent', 'destroyed'] }
             },
             additionalProperties: false
           }
@@ -163,13 +181,73 @@ export const WorldStateSchema = {
         encounter_log: {
           type: 'array' as const,
           items: { type: 'string' as const, maxLength: 500 },
-          maxItems: 100
+          maxItems: 1000
         },
         brain_damage: { type: 'number' as const, minimum: 0, maximum: 1000 },
         pursuing_ice: { type: 'array' as const, items: { type: 'string' as const, maxLength: 100 }, maxItems: 20 },
         scouted_floors: { type: 'array' as const, items: { type: 'string' as const, maxLength: 10 }, maxItems: 20 },
+        visited_floors: { type: 'array' as const, items: { type: 'number' as const, minimum: 0, maximum: 100 }, maxItems: 20 },
         net_actions_per_turn: { type: 'number' as const, minimum: 1, maximum: 10 },
-        turn_number: { type: 'number' as const, minimum: 0, maximum: 10000 }
+        turn_number: { type: 'number' as const, minimum: 0, maximum: 10000 },
+        status_effects: {
+          type: 'array' as const,
+          maxItems: 20,
+          items: {
+            type: 'object' as const,
+            required: ['type', 'value', 'source'] as const,
+            properties: {
+              type: { type: 'string' as const, enum: ['cyberdeck_fire', 'movement_locked', 'slide_penalty', 'net_actions_penalty', 'stat_penalty'] },
+              value: { type: 'number' as const },
+              expires_turn: { type: 'number' as const, minimum: 0 },
+              source: { type: 'string' as const, maxLength: 100 }
+            },
+            additionalProperties: false
+          }
+        },
+        interface_rank: { type: 'number' as const, minimum: 1, maximum: 10 },
+        slide_failed_this_turn: { type: 'boolean' as const },
+        current_dive_log: {
+          type: 'array' as const,
+          maxItems: 200,
+          items: {
+            type: 'object' as const,
+            required: ['type', 'floor', 'turn', 'detail', 'success'] as const,
+            properties: {
+              type: {
+                type: 'string' as const,
+                enum: [
+                  'camera_bypass', 'file_copy', 'file_modify', 'control_triggered',
+                  'virus_planted', 'cloak_roll', 'backdoor_created',
+                  'ice_derezzed', 'ice_bypassed', 'eye_dee_used', 'pathfinder_used'
+                ]
+              },
+              floor: { type: 'string' as const, maxLength: 10 },
+              turn: { type: 'number' as const, minimum: 0, maximum: 10000 },
+              detail: { type: 'string' as const, maxLength: 500 },
+              success: { type: 'boolean' as const },
+              dv: { type: 'number' as const, minimum: 0, maximum: 30 }
+            },
+            additionalProperties: false
+          }
+        },
+        current_loot_log: {
+          type: 'array' as const,
+          maxItems: 100,
+          items: {
+            type: 'object' as const,
+            required: ['turn', 'floor', 'type', 'target', 'summary', 'hot'] as const,
+            properties: {
+              turn:       { type: 'number' as const, minimum: 0, maximum: 10000 },
+              floor:      { type: 'string' as const, maxLength: 10 },
+              type:       { type: 'string' as const, enum: ['data_file', 'credentials', 'program', 'access_key'] },
+              target:     { type: 'string' as const, maxLength: 200 },
+              summary:    { type: 'string' as const, maxLength: 500 },
+              value_tier: { type: ['string', 'null'] as const, enum: ['street', 'fixer', 'corpo', 'critical', null] },
+              hot:        { type: 'boolean' as const },
+            },
+            additionalProperties: false
+          }
+        }
       },
       additionalProperties: false
     },

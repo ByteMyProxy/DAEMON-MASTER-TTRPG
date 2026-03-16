@@ -1,6 +1,6 @@
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { Badge } from '@/components/ui/badge';
-import type { Cyberware } from '@shared/types/gamedata';
+import type { Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
 import type { Weapon } from '@shared/types/gamedata';
 
 const INSTALL_LABELS: Record<string, { label: string; color: string }> = {
@@ -32,6 +32,39 @@ export function CyberwareTooltip({
             <span>Slots: {item.slot_cost}</span>
           )}
           {item.paired && <span className="text-neon-cyan">Paired (L+R)</span>}
+        </div>
+        {item.notes && (
+          <p className="text-text-muted/70 italic pt-0.5">{item.notes}</p>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function ProgramTooltip({
+  item,
+  children,
+}: {
+  item: NetrunnerProgram;
+  children: React.ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="top" className="max-w-xs space-y-1.5">
+        <div className="font-semibold text-sm text-text">{item.name}</div>
+        <p className="text-text-muted">{item.effect}</p>
+        {item.stats && (
+          <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 border-t border-border/50 text-xs">
+            {item.stats.atk > 0 && <span>ATK: {item.stats.atk}</span>}
+            {item.stats.def > 0 && <span>DEF: {item.stats.def}</span>}
+            {item.stats.rez > 0 && <span>REZ: {item.stats.rez}</span>}
+          </div>
+        )}
+        <div className="flex flex-wrap gap-x-3 gap-y-1 pt-1 border-t border-border/50 text-xs">
+          <span className="text-neon-green font-medium">{item.cost}eb</span>
+          <span className="text-text-muted">{item.slot_cost} slot{item.slot_cost !== 1 ? 's' : ''}</span>
+          <span className="text-text-muted">{item.class}</span>
         </div>
         {item.notes && (
           <p className="text-text-muted/70 italic pt-0.5">{item.notes}</p>

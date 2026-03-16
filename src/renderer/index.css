@@ -16,6 +16,8 @@
   --color-text-muted: #6b8fa3;
   --color-border: #252b35;
   --color-amber: #d97706;
+  --font-terminal: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-display: 'Rajdhani', 'Orbitron', sans-serif;
 }
 
 /* Base styles */

@@ -10,14 +10,16 @@ import type { SessionManager } from '../campaign/SessionManager.js';
 import type { ChatMessage, MessageMetadata, MessageFeedback } from '../../../shared/types/chat.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// Path to GM persona file, relative to compiled location (dist/main/services/chat/)
+// Paths to GM persona files, relative to compiled location (dist/main/services/chat/)
 const GM_NARRATOR_PATH = path.resolve(__dirname, '../../../../.claude/agents/gm-narrator.md');
+const GM_NETRUNNING_PATH = path.resolve(__dirname, '../../../../.claude/agents/netrunning-narrator.md');
 
 const HISTORY_LIMIT = 20;
 const CONTENT_MAX_CHARS = 8000;
 
 export class ChatService {
   private personaCache: string | null = null;
+  private netrunningPersonaCache: string | null = null;
 
   constructor(
     private db: DatabaseService,
@@ -114,8 +116,22 @@ export class ChatService {
     // 5. Conversation history (wrapped in XML delimiters — Advisory 3)
     // 6. Mechanics fence reminder
 
+    // Strip protocol fences from history before sending to LLM. MECHANICS, NETRUN_ACTION,
+    // PLAYER_ROLL, and ROLL_REQUEST fences are internal dispatcher signals — reflecting them
+    // back into the context causes the CLI to interpret them as pending actions and spend its
+    // multi-turn budget on tool-like behavior instead of generating narrative text.
+    const stripFences = (content: string) =>
+      content
+        .replace(/<!--MECHANICS[\s\S]*?MECHANICS-->/g, '')
+        .replace(/<!--NETRUN_ACTION[\s\S]*?NETRUN_ACTION-->/g, '')
+        .replace(/<!--PLAYER_ROLL[\s\S]*?PLAYER_ROLL-->/g, '')
+        .replace(/<!--ROLL_REQUEST[\s\S]*?ROLL_REQUEST-->/g, '')
+        .replace(/<!--DIVE_LOG[\s\S]*?DIVE_LOG-->/g, '')
+        .replace(/<!--LOOT_LOG[\s\S]*?LOOT_LOG-->/g, '')
+        .trim();
+
     const historyBlock = history
-      .map((m) => (m.role === 'player' ? `Player: ${m.content}` : `GM: ${m.content}`))
+      .map((m) => (m.role === 'player' ? `Player: ${stripFences(m.content)}` : `GM: ${stripFences(m.content)}`))
       .join('\n');
 
     const parts: (string | null)[] = [
@@ -129,7 +145,10 @@ export class ChatService {
       ragContextXml,
       // Advisory 3 (milestone): wrap conversation history in XML delimiters.
       `<conversation_history>\n${historyBlock}\n</conversation_history>`,
-      'When a rule interaction occurs, append a mechanics block at the END of your response:\n<!--MECHANICS\n{"roll":{"skill":"Athletics","base":14,"dv":15,"result":"MISS"},"damage":{"amount":8,"location":"torso","armor_remaining":4},"state_mutations":[{"field":"combat.armorBody.current","delta":-2},{"field":"combat.hp","delta":-6}]}\nMECHANICS-->\nValid state_mutations fields:\n- "combat.hp" (player HP)\n- "combat.armorHead.current" (head SP)\n- "combat.armorBody.current" (body SP)\n- "character.money" (eb balance)\n- "inventory.balance" (eb balance)\n- "reputation.base" (Reputation Level, delta e.g. +1 or -1)\n- "reputation.heat" (corpo heat level, delta — positive only; heat decays naturally)\n- "reputation.faction.<FactionName>" (faction standing modifier, delta e.g. +2 or -3 — use exact faction name as it appears in reputation data)\n- "reputation.heat_decay" (apply end-of-session heat decay — emit when both player and GM agree the session is ending and downtime begins; delta value is ignored)\nUse ONLY these exact field strings. For faction fields, substitute the actual faction name, e.g. "reputation.faction.Maelstrom". Emit "reputation.heat_decay" only once per agreed session end — not mid-session.\n\nWhen you want the player to make a skill check or damage roll, append exactly one roll request fence after your narrative:\n<!--ROLL_REQUEST\n{"label":"Perception Check","dice":"1d10","stat":"INT","skill":"Perception","dv":15}\nROLL_REQUEST-->\nFields: "label" (required, short name), "dice" (required, e.g. "1d10" or "3d6"), "stat" (optional stat name), "skill" (optional skill name), "dv" (optional difficulty number). Never emit a numeric result for a player roll — wait for the player to submit their roll.',
+      'When a player message contains a <!--PLAYER_ROLL ... PLAYER_ROLL--> fence, it carries the result of the player\'s dice roll. Read the JSON payload: "label" names the action being rolled, "total" is the final result, "dv" (if present) is the difficulty, "hit" (if present) is true/false for success. Use these values to narrate the outcome — do NOT ask the player to roll again for the same action.\n\nWhen a rule interaction occurs, append a mechanics block at the END of your response:\n<!--MECHANICS\n{"roll":{"skill":"Athletics","base":14,"dv":15,"result":"MISS"},"damage":{"amount":8,"location":"torso","armor_remaining":4},"state_mutations":[{"field":"combat.armorBody.current","delta":-2},{"field":"combat.hp","delta":-6}]}\nMECHANICS-->\nValid state_mutations fields:\n- "combat.hp" (player HP)\n- "combat.armorHead.current" (head SP)\n- "combat.armorBody.current" (body SP)\n- "character.money" (eb balance)\n- "inventory.balance" (eb balance)\n- "reputation.base" (Reputation Level, delta e.g. +1 or -1)\n- "reputation.heat" (corpo heat level, delta — positive only; heat decays naturally)\n- "reputation.faction.<FactionName>" (faction standing modifier, delta e.g. +2 or -3 — use exact faction name as it appears in reputation data)\n- "reputation.heat_decay" (apply end-of-session heat decay — emit when both player and GM agree the session is ending and downtime begins; delta value is ignored)\nUse ONLY these exact field strings. For faction fields, substitute the actual faction name, e.g. "reputation.faction.Maelstrom". Emit "reputation.heat_decay" only once per agreed session end — not mid-session.\n\nWhen you want the player to make a skill check or damage roll, append exactly one roll request fence after your narrative:\n<!--ROLL_REQUEST\n{"label":"Perception Check","dice":"1d10","stat":"INT","skill":"Perception","dv":15}\nROLL_REQUEST-->\nFields: "label" (required, short name), "dice" (required, e.g. "1d10" or "3d6"), "stat" (optional stat name), "skill" (optional skill name), "dv" (optional difficulty number). Never emit a numeric result for a player roll — wait for the player to submit their roll.',
+      gmContextSlice['netrunning']
+        ? await this.getNetrunningPersona()
+        : null,
     ];
 
     return parts.filter(Boolean).join('\n\n');
@@ -179,6 +198,17 @@ export class ChatService {
     } catch {
       // Fallback if the file doesn't exist yet
       return 'You are a Cyberpunk Red Game Master running a solo session. Be narrative-first, immersive, and mechanically accurate.';
+    }
+  }
+
+  private async getNetrunningPersona(): Promise<string> {
+    if (this.netrunningPersonaCache) return this.netrunningPersonaCache;
+    try {
+      const raw = await readFile(GM_NETRUNNING_PATH, 'utf8');
+      this.netrunningPersonaCache = raw;
+      return raw;
+    } catch {
+      return '';
     }
   }
 

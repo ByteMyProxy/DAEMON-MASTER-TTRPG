@@ -133,10 +133,11 @@ export const LibraryCharacterSchema = {
     ip: { type: 'number' as const, minimum: 0, maximum: 10000 },
     wounds: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     conditions: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
-    critical_injuries: { type: 'array' as const, maxItems: 50, items: criticalInjuryItemSchema }
+    critical_injuries: { type: 'array' as const, maxItems: 50, items: criticalInjuryItemSchema },
+    role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 }
   },
   additionalProperties: false,
-  maxProperties: 20
+  maxProperties: 21
 };
 
 const ajv = new Ajv();

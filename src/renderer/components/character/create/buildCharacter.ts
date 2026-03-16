@@ -55,5 +55,6 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     armor: character.armor,
     money: moneyRemaining,
     lifepath: sanitizeText(character.lifepath, 5000) || undefined,
+    role_ability_rank: character.role_ability_rank,
   };
 }

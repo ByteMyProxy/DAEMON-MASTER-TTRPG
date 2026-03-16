@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useCallback, KeyboardEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import type { Components } from 'react-markdown';
+import { GM_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
 import { getEntityCandidates, tokenizeEntities } from '@/lib/entityTokenizer';
-import { parseRollRequestFence, stripRollRequestFence } from '@/lib/mechanicsDispatcher';
-import { useWindowManagerStore } from '@/state/windowManagerStore';
-import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
-import type { ComponentKey } from '@/components/layout/componentRegistry';
 import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
@@ -17,85 +13,24 @@ import { useCharacterStore } from '@/state/characterStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { apiClient } from '@/lib/api';
-import { mechanicsDispatcher } from '@/lib/mechanicsDispatcher';
+import {
+  mechanicsDispatcher,
+  parsePlayerRollFence,
+  stripPlayerRollFence,
+  parseRollRequestFence,
+  stripRollRequestFence,
+  parseAllNetrunActionFences,
+  stripNetrunActionFence,
+  parseAllDiveLogFences,
+  stripDiveLogFence,
+  parseAllLootLogFences,
+} from '@/lib/mechanicsDispatcher';
+import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
+import { useDiceStore } from '@/state/diceStore';
+import { dispatchNetrunAction } from '@/state/netrunningStore';
+import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
-import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
-
-// ── EntityAnchor — handles entity:// links injected by entity tokenizer ────
-
-function EntityAnchor({ href, children }: { href?: string; children?: React.ReactNode }) {
-  const openWindow = useWindowManagerStore((s) => s.openWindow);
-  if (href?.startsWith('entity://')) {
-    const rest = href.slice('entity://'.length);
-    const slash = rest.indexOf('/');
-    const rawKey = slash === -1 ? rest : rest.slice(0, slash);
-    // Validate componentKey against the registry before opening — prevents an LLM-injected
-    // entity:// link from calling openWindow with an arbitrary key.
-    if (!(rawKey in COMPONENT_REGISTRY)) {
-      return <span className="text-text-muted">{children}</span>;
-    }
-    const componentKey = rawKey as ComponentKey;
-    return (
-      <button
-        onClick={() => openWindow(componentKey, {})}
-        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs
-          bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30
-          hover:bg-neon-cyan/20 transition-colors font-mono"
-      >
-        {children}
-      </button>
-    );
-  }
-  return <a href={href} className="text-neon-cyan underline">{children}</a>;
-}
-
-// ── Link URI transform: extend react-markdown v8 default to allow entity:// ─
-// The default uriTransformer only allows http/https/mailto/tel and converts
-// everything else to javascript:void(0). We allow entity:// for entity chips.
-
-const SAFE_PROTOCOLS = ['http', 'https', 'mailto', 'tel', 'entity'];
-
-function gmTransformLinkUri(uri: string): string {
-  const url = (uri || '').trim();
-  if (url.charAt(0) === '#' || url.charAt(0) === '/') return url;
-  const colon = url.indexOf(':');
-  if (colon === -1) return url;
-  for (const protocol of SAFE_PROTOCOLS) {
-    if (colon === protocol.length && url.slice(0, protocol.length).toLowerCase() === protocol) {
-      return url;
-    }
-  }
-  return 'javascript:void(0)';
-}
-
-// ── GM Markdown renderer ────────────────────────────────────────────────────
-
-const GM_MARKDOWN_COMPONENTS: Components = {
-  p:          ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,
-  strong:     ({ children }) => <strong className="font-semibold text-text-primary">{children}</strong>,
-  em:         ({ children }) => <em className="italic text-text-muted">{children}</em>,
-  h1:         ({ children }) => <h1 className="text-base font-bold text-neon-cyan mt-3 mb-1 tracking-wide">{children}</h1>,
-  h2:         ({ children }) => <h2 className="text-sm font-bold text-neon-cyan mt-2 mb-1 tracking-wide">{children}</h2>,
-  h3:         ({ children }) => <h3 className="text-sm font-semibold text-text-primary mt-2 mb-1">{children}</h3>,
-  ul:         ({ children }) => <ul className="list-disc list-inside mb-2 space-y-0.5">{children}</ul>,
-  ol:         ({ children }) => <ol className="list-decimal list-inside mb-2 space-y-0.5">{children}</ol>,
-  li:         ({ children }) => <li className="text-sm leading-relaxed">{children}</li>,
-  hr:         () => <hr className="border-border my-3" />,
-  blockquote: ({ children }) => <blockquote className="border-l-2 border-neon-cyan/50 pl-3 my-2 text-text-muted italic">{children}</blockquote>,
-  pre:        ({ children }) => <pre className="font-mono text-xs bg-surface p-2 my-2 overflow-x-auto border border-border whitespace-pre-wrap">{children}</pre>,
-  code:       ({ children }) => <code className="font-mono text-xs bg-surface px-1">{children}</code>,
-  table:      ({ children }) => (
-    <div className="overflow-x-auto my-2">
-      <table className="w-full text-xs border-collapse border border-border">{children}</table>
-    </div>
-  ),
-  thead: ({ children }) => <thead className="bg-surface">{children}</thead>,
-  tbody: ({ children }) => <tbody>{children}</tbody>,
-  tr:    ({ children }) => <tr className="even:bg-surface/30">{children}</tr>,
-  th:    ({ children }) => <th className="border border-border px-2 py-1 text-left font-semibold text-neon-cyan whitespace-nowrap">{children}</th>,
-  td:    ({ children }) => <td className="border border-border px-2 py-1 align-top">{children}</td>,
-  a:     EntityAnchor,
-};
+import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
 
@@ -147,12 +82,14 @@ function MessageBubble({
   onFeedback,
   isAnimating,
   onAnimationComplete,
+  onRollRequest,
 }: {
   message: ChatMessage;
   campaignId: string;
   onFeedback: (messageId: string, type: 'up' | 'down' | 'regen') => void;
   isAnimating?: boolean;
   onAnimationComplete?: () => void;
+  onRollRequest?: (request: RollRequestBlock) => void;
 }) {
   const isPlayer = message.role === 'player';
   const fullContent = message.content;
@@ -178,22 +115,25 @@ function MessageBubble({
   }, [isAnimating, fullContent, onAnimationComplete]);
 
   const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(displayed) : null;
-  const rollRequest = !isPlayer ? parseRollRequestFence(displayed) : null;
-  // Strip ALL fence types before passing to ReactMarkdown — unfenced HTML comments like
-  // <!--ROLL_REQUEST--> are silently dropped by react-markdown (no rehype-raw), producing
-  // invisible blank bubbles when the GM emits only a fence block.
+  // Only parse roll fences on finalized messages (not streaming) to prevent flickering
+  const isStreamingNow = isAnimating;
+  const playerRollBlock = isPlayer ? parsePlayerRollFence(displayed) : null;
+  const rollRequest = (!isPlayer && !isStreamingNow) ? parseRollRequestFence(displayed) : null;
+
   let displayText = mechanics ? mechanicsDispatcher.stripFence(displayed) : displayed;
-  if (rollRequest) displayText = stripRollRequestFence(displayText);
+  if (playerRollBlock) displayText = stripPlayerRollFence(displayText);
+  if (!isPlayer) displayText = stripRollRequestFence(displayText);
+  if (!isPlayer) displayText = stripNetrunActionFence(displayText);
+  if (!isPlayer) displayText = stripDiveLogFence(displayText);
 
   // Tokenize entity names into clickable chips — only for finalized GM messages (not streaming)
-  const isStreamingMsg = isAnimating;
   const candidates = useMemo(
-    () => (!isPlayer && !isStreamingMsg ? getEntityCandidates() : []),
-    [isPlayer, isStreamingMsg]
+    () => (!isPlayer && !isStreamingNow ? getEntityCandidates() : []),
+    [isPlayer, isStreamingNow]
   );
   const tokens = useMemo(
-    () => (!isPlayer && !isStreamingMsg ? tokenizeEntities(displayText, candidates) : null),
-    [displayText, isPlayer, isStreamingMsg, candidates]
+    () => (!isPlayer && !isStreamingNow ? tokenizeEntities(displayText, candidates) : null),
+    [displayText, isPlayer, isStreamingNow, candidates]
   );
 
   // Extract RAG citations from metadata
@@ -232,9 +172,11 @@ function MessageBubble({
           </div>
         ) : (!mechanics && !rollRequest) ? (
           /* Truly empty GM response — no narrative, no mechanics, no roll request.
-             Show a minimal indicator so the user knows the GM responded. */
+             When the raw content was all-fence (NETRUN_ACTION only), the fence has
+             already been dispatched; show a dim acknowledgement so the player knows
+             the GM responded and an action was processed. */
           <div className="rounded px-3 py-2 text-xs text-text-muted bg-void border border-border/50 italic">
-            [no response]
+            [action processed]
           </div>
         ) : null}
 
@@ -252,17 +194,19 @@ function MessageBubble({
           <MechanicsCard block={mechanics} />
         )}
 
-        {rollRequest && (
-          <div className="mt-2 border border-neon-cyan/30 bg-void px-3 py-2 text-xs font-mono">
-            <span className="text-neon-cyan/60 tracking-wider uppercase mr-2">Roll</span>
-            <span className="text-text-muted">{rollRequest.label}</span>
-            {rollRequest.dice && (
-              <span className="ml-2 text-neon-cyan">{rollRequest.dice}</span>
-            )}
-            {rollRequest.dv !== undefined && (
-              <span className="ml-2 text-text-muted">DV {rollRequest.dv}</span>
-            )}
-          </div>
+        {playerRollBlock && (
+          <PlayerMechanicsCard block={playerRollBlock} />
+        )}
+
+        {rollRequest && onRollRequest && (
+          <button
+            onClick={() => onRollRequest(rollRequest)}
+            className="mt-2 px-3 py-1.5 text-xs border border-neon-green/50 text-neon-green hover:bg-neon-green/10 transition-colors font-mono"
+          >
+            🎲 Roll Now — {rollRequest.label}
+            {rollRequest.dv !== undefined && ` (DV ${rollRequest.dv})`}
+            {rollRequest.dice && ` [${rollRequest.dice}]`}
+          </button>
         )}
 
         {!isPlayer && (
@@ -407,8 +351,12 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
 
 export function ChatPanel() {
   const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
-  const { contexts: gmContexts } = useGMContextStore();
+  const { contexts: gmContexts, registerContext, unregisterContext } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
+  const pendingRoll = useDiceStore((s) => s.pendingRoll);
+  const setPendingRoll = useDiceStore((s) => s.setPendingRoll);
+  const pendingIntentText = useDiceStore((s) => s.pendingIntentText);
+  const clearIntentText = useDiceStore((s) => s.clearIntentText);
   const {
     currentSession,
     browsingSession,
@@ -518,7 +466,42 @@ export function ChatPanel() {
     if (!last || last.id !== animatingId) return;
     const block = mechanicsDispatcher.parseFence(last.content);
     if (block) mechanicsDispatcher.dispatch(block);
+    // Dispatch all NETRUN_ACTION fences sequentially so multi-action GM responses resolve in order
+    const netrunActions = parseAllNetrunActionFences(last.content);
+    if (netrunActions.length > 0) {
+      void (async () => {
+        for (const action of netrunActions) {
+          await dispatchNetrunAction(action);
+        }
+      })();
+    }
+    // Dispatch all DIVE_LOG fences -- buffered into current_dive_log on NetrunState (best-effort)
+    const campaignId = useCampaignStore.getState().activeCampaign?.id;
+    if (campaignId) {
+      const diveLogEntries = parseAllDiveLogFences(last.content);
+      if (diveLogEntries.length > 0) {
+        for (const entry of diveLogEntries) {
+          void apiClient.post(`/api/netrunning/${campaignId}/dive-log`, entry)
+            .catch(() => { /* non-critical -- dive log is best-effort */ });
+        }
+      }
+      // Dispatch all LOOT_LOG fences -- buffered into current_loot_log on NetrunState (best-effort)
+      const lootLogEntries = parseAllLootLogFences(last.content);
+      if (lootLogEntries.length > 0) {
+        for (const entry of lootLogEntries) {
+          void apiClient.post(`/api/netrunning/${campaignId}/loot-log`, entry)
+            .catch(() => { /* non-critical -- loot log is best-effort */ });
+        }
+      }
+    }
   }, [animatingId, messages]);
+
+  // Append pending intent text (from UI buttons) to the chat input so the player can review and submit
+  useEffect(() => {
+    if (!pendingIntentText) return;
+    setInput((prev) => prev ? `${prev}\n${pendingIntentText}` : pendingIntentText);
+    clearIntentText();
+  }, [pendingIntentText, clearIntentText]);
 
   // Restore active session on page refresh — runs once on mount.
   // Reads store state imperatively so it doesn't depend on reactive state changes.
@@ -558,8 +541,41 @@ export function ChatPanel() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streamingContent]);
 
+  // Called when player clicks "Roll Now" on a GM roll request
+  const handleRollNow = useCallback((request: RollRequestBlock) => {
+    const diceMatch = request.dice?.match(/^(\d+)d(\d+)$/);
+    const count = diceMatch ? Math.min(10, Math.max(1, parseInt(diceMatch[1], 10))) : 1;
+    const rawSides = diceMatch ? parseInt(diceMatch[2], 10) : 10;
+    const sides: 6 | 10 = rawSides === 6 ? 6 : 10;
+
+    // For 1d10 rolls with a named stat/skill, look up the character's actual values
+    if (count === 1 && sides === 10 && (request.stat || request.skill)) {
+      const char = useCharacterStore.getState().activeCharacter;
+      const statValue = request.stat && char?.stats
+        ? (char.stats[request.stat as keyof typeof char.stats] ?? 0)
+        : 0;
+      const skillEntry = request.skill && char?.skills
+        ? char.skills.find((s: { name: string; level: number }) => s.name.toLowerCase() === request.skill!.toLowerCase())
+        : undefined;
+      const skillValue = skillEntry?.level ?? 0;
+      if (statValue > 0 || skillValue > 0) {
+        setPendingRoll(rollSkillCheck(request.label, statValue, skillValue, 0, request.dv));
+        return;
+      }
+    }
+
+    // Fallback: raw dice (damage rolls, or stat/skill not found on character sheet)
+    const block = rollRawDice(request.label, count, sides);
+    setPendingRoll({
+      ...block,
+      dv: request.dv,
+      hit: request.dv !== undefined ? block.total >= request.dv : undefined,
+    });
+  }, [setPendingRoll]);
+
   const handleSend = async () => {
-    if (!input.trim() || isStreaming || !activeCampaign?.id || browsingSession) return;
+    const hasContent = input.trim() || pendingRoll;
+    if (!hasContent || isStreaming || !activeCampaign?.id || browsingSession) return;
     if (isCreatingSessionRef.current) return; // prevent duplicate session creation on rapid clicks
     if (!currentSession?.id) {
       isCreatingSessionRef.current = true;
@@ -575,9 +591,24 @@ export function ChatPanel() {
     }
     const sessionId = useSessionStore.getState().currentSession?.id;
     if (!sessionId) return; // creation failed
-    const text = input.trim();
+
+    // Build content — prepend roll fence when pendingRoll present
+    let text = input.trim();
+    let contextToSend = useGMContextStore.getState().contexts;
+    if (pendingRoll) {
+      // When submitting roll-only (no player text), append a readable label so the GM
+      // always has text to respond to. The fence carries full mechanical data; the label
+      // ensures it survives fence-stripping in conversation history.
+      const rollText = text || `[${pendingRoll.label} — rolled ${pendingRoll.total}]`;
+      text = serializePlayerRoll(pendingRoll) + '\n' + rollText;
+      contextToSend = { ...contextToSend, roll: pendingRoll as unknown as Record<string, unknown> };
+    }
+
     setInput('');
-    await sendMessage(activeCampaign.id, sessionId, text, gmContexts);
+    setPendingRoll(null);
+    await sendMessage(activeCampaign.id, sessionId, text, contextToSend);
+    // Ensure roll context doesn't persist in subsequent messages
+    unregisterContext('roll');
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -714,6 +745,7 @@ export function ChatPanel() {
                 onFeedback={handleFeedback}
                 isAnimating={msg.id === animatingId}
                 onAnimationComplete={msg.id === animatingId ? handleAnimationComplete : undefined}
+                onRollRequest={handleRollNow}
               />
             ))}
             {isStreaming && <StreamingBubble content={streamingContent} />}
@@ -727,7 +759,11 @@ export function ChatPanel() {
 
       {/* Input */}
       <div className="flex-shrink-0 border-t border-border p-2">
-        <div className="flex gap-2 items-end">
+        {/* Pending roll chip — hidden in read-only browsing mode */}
+        {pendingRoll && !isBrowsing && (
+          <PlayerMechanicsCard block={pendingRoll} onDismiss={() => setPendingRoll(null)} />
+        )}
+        <div className="flex gap-2 items-end mt-2">
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -739,7 +775,7 @@ export function ChatPanel() {
           />
           <button
             onClick={() => void handleSend()}
-            disabled={!input.trim() || inputDisabled}
+            disabled={(!input.trim() && !pendingRoll) || inputDisabled}
             className="p-2 bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan hover:bg-neon-cyan/20 disabled:opacity-30 disabled:cursor-not-allowed transition-colors flex-shrink-0"
             title="Send"
           >

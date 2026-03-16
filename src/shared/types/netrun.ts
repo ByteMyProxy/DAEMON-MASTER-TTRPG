@@ -1,11 +1,11 @@
-// ICE Classification (Cyberpunk Red):
-// Anti-Personnel ICE: targets Netrunner's brain/stats (Liche, Hellhound, Killer, Dragon, Kraken, Giant, Sabertooth)
-// Anti-Program ICE: targets cyberdeck programs (Raven, Wisp, Scorpion, Asp, Skunk)
+// ICE Classification (Cyberpunk Red) — RAG/PDF-verified:
+// Anti-Personnel ICE: targets Netrunner's brain/stats (Raven, Wisp, Scorpion, Asp, Skunk, Hellhound, Liche, Kraken, Giant)
+// Anti-Program ICE: targets cyberdeck programs (Dragon, Killer, Sabertooth)
 export type ICEType =
   | 'raven' | 'wisp' | 'scorpion' | 'asp' | 'hellhound' | 'skunk' | 'liche' | 'kraken' | 'giant'
   | 'sabertooth' | 'killer' | 'dragon';
 
-export type ICEStatus = 'active' | 'derezzed' | 'destroyed';
+export type ICEStatus = 'active' | 'derezzed' | 'destroyed' | 'bypassed';
 
 export type ProgramType = 'booster' | 'defender' | 'attacker' | 'anti_program' | 'anti_personnel' | 'hardware';
 
@@ -39,14 +39,15 @@ export interface ActiveProgram {
   rez_cost?: number;          // kept for backwards compat
   rez?: { current: number; max: number } | null;  // Boosters/Defenders track REZ; null for Attackers
   slots?: number;             // 1 for programs, 2 for Black ICE, varies for hardware
-  status?: 'ready' | 'rezzed' | 'derezzed' | 'destroyed';
+  status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';
 }
 
 export interface NetrunState {
   active: boolean;
   architecture_name?: string;
   current_floor: number;
-  max_floor: number;
+  floor_count: number;           // total number of floors (NOT a floor number)
+  terminal_floor_levels: string[]; // level string(s) of the deepest floor(s) — Virus placement target
   floors: NetFloor[];
   programs: ActiveProgram[];
   interface_skill: number;
@@ -56,6 +57,64 @@ export interface NetrunState {
   brain_damage: number;
   pursuing_ice: string[];
   scouted_floors: string[];
+  visited_floors: number[];  // array indices of floors the player has physically been on
   net_actions_per_turn: number;
   turn_number: number;
+  status_effects: NetStatusEffect[]  // active status effects from ICE
+  interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls
+  // Note: interface_skill = skill check base; interface_rank = role rank (1-10) for ability rolls
+  slide_failed_this_turn?: boolean   // true after a failed Slide; grays the button until next turn
+  current_dive_log: KeyAction[];      // buffered in-progress dive; finalized to architecture file on jack-out
+  current_loot_log: LootEntry[];     // buffered intel/loot for this dive; flushed to DiveLogEntry.loot_log on jack-out
+}
+
+export interface NetStatusEffect {
+  type: 'cyberdeck_fire' | 'movement_locked' | 'slide_penalty' | 'net_actions_penalty' | 'stat_penalty'
+  value: number          // dmg per turn, penalty amount, etc.
+  expires_turn?: number  // undefined = condition-cleared (e.g., Hellhound fire)
+  source: string         // ICE/program name
+}
+
+export type KeyActionType =
+  | 'camera_bypass' | 'file_copy' | 'file_modify' | 'control_triggered'
+  | 'virus_planted' | 'cloak_roll' | 'backdoor_created'
+  | 'ice_derezzed' | 'ice_bypassed' | 'eye_dee_used' | 'pathfinder_used';
+
+export interface KeyAction {
+  type: KeyActionType;
+  floor: string;       // level string e.g. '3a'
+  turn: number;
+  detail: string;      // GM narrative text: "Copied 'Financial Transfer Auth' on Floor 2"
+  success: boolean;
+  dv?: number;         // numeric DV for cloak_roll entries (avoids parsing from detail string)
+}
+
+export type LootValueTier = 'street' | 'fixer' | 'corpo' | 'critical';
+export type LootEntryType = 'data_file' | 'credentials' | 'program' | 'access_key';
+
+export interface LootEntry {
+  turn: number;
+  floor: string;
+  type: LootEntryType;
+  target: string;              // file/node identifier, e.g. "File A", "Kestrel_Ops_Log"
+  summary: string;             // ≤400 chars — what's actually in it (intelligence value)
+  value_tier: LootValueTier | null;  // null = unknown/unassessed
+  hot: boolean;                // corp attribution or active heat risk if sold
+}
+
+export interface DiveLogEntry {
+  date: string;              // ISO timestamp of jack-out
+  turn_count: number;
+  outcome: 'safe' | 'unsafe' | 'abandoned';
+  brain_damage_taken: number;
+  key_actions: KeyAction[];
+  loot_log: LootEntry[];     // extracted intelligence / items from this dive
+  active_cloak_dv: number | null; // null = uncloaked; number = last Cloak roll DV
+  raw_log_tail: string[];    // last 20 encounter_log entries for GM context
+}
+
+export interface ArchitectureFile {
+  floors: NetFloor[];
+  dive_logs: DiveLogEntry[];
+  player_notes: string;      // markdown, free-form, per-architecture
 }

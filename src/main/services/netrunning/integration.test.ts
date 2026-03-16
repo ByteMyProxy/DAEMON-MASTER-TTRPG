@@ -93,7 +93,7 @@ describe.skipIf(!HAS_LLM_KEY)('NetrunningService Integration', () => {
       const diveState = await service.initiateDive(campaign.id, 'test-net');
       expect(diveState.active).toBe(true);
       expect(diveState.current_floor).toBe(0);
-      expect(diveState.max_floor).toBe(2);
+      expect(diveState.floor_count).toBe(3);
       expect(diveState.floors).toHaveLength(3);
       console.log('Dive initiated on floor 0');
 
