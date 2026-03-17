@@ -78,6 +78,12 @@ export class DatabaseService {
     if (currentVersion < 16) {
       this.migrateToV16();
     }
+    if (currentVersion < 17) {
+      this.migrateToV17();
+    }
+    if (currentVersion < 18) {
+      this.migrateToV18();
+    }
   }
 
   private migrateToV14(): void {
@@ -562,6 +568,116 @@ export class DatabaseService {
     // on some SQLite builds, so we use two separate transactions here.
     this.db.exec(`ALTER TABLE character_inventory ADD COLUMN equipped INTEGER NOT NULL DEFAULT 0`);
     this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(12);
+  }
+
+  private migrateToV17(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS npcs (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          relationship TEXT NOT NULL CHECK(relationship IN ('friendly','neutral','hostile','allied','enemy')),
+          attitude_score INTEGER NOT NULL DEFAULT 0,
+          organization TEXT,
+          position TEXT,
+          first_met TEXT NOT NULL,
+          last_interaction TEXT,
+          backstory TEXT,
+          personality_traits TEXT NOT NULL DEFAULT '[]',
+          plot_hooks TEXT NOT NULL DEFAULT '[]',
+          favors_owed INTEGER NOT NULL DEFAULT 0,
+          notes TEXT,
+          stats TEXT NOT NULL DEFAULT '{}',
+          skills TEXT NOT NULL DEFAULT '{}',
+          created_by TEXT NOT NULL DEFAULT 'player' CHECK(created_by IN ('ai','player','manual')),
+          ai_generated_at TEXT,
+          tags TEXT NOT NULL DEFAULT '[]',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX idx_npcs_campaign_id ON npcs(campaign_id);
+
+        CREATE TABLE IF NOT EXISTS npc_relations (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          source_npc_id TEXT NOT NULL REFERENCES npcs(id) ON DELETE CASCADE,
+          target_npc_id TEXT,
+          target_label TEXT,
+          relation_type TEXT NOT NULL CHECK(length(relation_type) > 0),
+          attitude_score INTEGER NOT NULL DEFAULT 0,
+          description TEXT,
+          visibility TEXT NOT NULL DEFAULT 'public' CHECK(visibility IN ('public','private')),
+          pinned INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS npc_interactions (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          npc_id TEXT NOT NULL REFERENCES npcs(id) ON DELETE CASCADE,
+          session_id TEXT,
+          summary TEXT NOT NULL,
+          outcome TEXT,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS npcs_fts USING fts5(
+          name,
+          backstory,
+          notes,
+          tags,
+          content='npcs',
+          content_rowid='rowid'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS npcs_fts_insert AFTER INSERT ON npcs BEGIN
+          INSERT INTO npcs_fts(rowid, name, backstory, notes, tags)
+          VALUES (new.rowid, new.name, new.backstory, new.notes, new.tags);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS npcs_fts_update AFTER UPDATE ON npcs BEGIN
+          INSERT INTO npcs_fts(npcs_fts, rowid, name, backstory, notes, tags)
+          VALUES ('delete', old.rowid, old.name, old.backstory, old.notes, old.tags);
+          INSERT INTO npcs_fts(rowid, name, backstory, notes, tags)
+          VALUES (new.rowid, new.name, new.backstory, new.notes, new.tags);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS npcs_fts_delete AFTER DELETE ON npcs BEGIN
+          INSERT INTO npcs_fts(npcs_fts, rowid, name, backstory, notes, tags)
+          VALUES ('delete', old.rowid, old.name, old.backstory, old.notes, old.tags);
+        END;
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(17);
+    })();
+  }
+
+  private migrateToV18(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS campaign_intel (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          source TEXT NOT NULL DEFAULT 'manual' CHECK(source IN ('netrun','mission','manual')),
+          source_ref TEXT CHECK(source_ref IS NULL OR length(source_ref) > 0),
+          description TEXT NOT NULL CHECK(length(description) > 0),
+          estimated_value TEXT CHECK(estimated_value IS NULL OR length(estimated_value) > 0),
+          loot_type TEXT CHECK(loot_type IS NULL OR length(loot_type) > 0),
+          hot INTEGER NOT NULL DEFAULT 0,
+          acquired_at TEXT NOT NULL CHECK(length(acquired_at) > 0),
+          attributed_npc_id TEXT REFERENCES npcs(id) ON DELETE SET NULL,
+          attributed_at TEXT,
+          resolved_at TEXT,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX idx_campaign_intel_campaign ON campaign_intel(campaign_id);
+        CREATE INDEX idx_campaign_intel_npc ON campaign_intel(attributed_npc_id);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(18);
+    })();
   }
 
   getDatabase(): Database.Database {

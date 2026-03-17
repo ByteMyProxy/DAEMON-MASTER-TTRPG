@@ -43,6 +43,10 @@ import inventoryRoutes from './routes/inventory.js';
 import catalogRoutes from './routes/catalog.js';
 import chatRoutes from './routes/chat.js';
 import { ChatService } from './services/chat/ChatService.js';
+import { NpcService } from './services/npc/NpcService.js';
+import { IntelService } from './services/intel/IntelService.js';
+import npcRoutes from './routes/npcs.js';
+import intelRoutes from './routes/intel.js';
 
 dotenv.config();
 
@@ -72,6 +76,8 @@ export interface ServiceRequest extends Request {
     chatService: ChatService;
     extractionLlmClient: LLMClient;  // high-rate-limit client (60 req/min) for batch LLM operations
     netrunningService: NetrunningService;
+    npcService: NpcService;
+    intelService: IntelService;
   };
 }
 
@@ -216,6 +222,8 @@ const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient);
+const npcService = new NpcService(db, llmClient);
+const intelService = new IntelService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const DEFAULT_EXTRACTION_TIMEOUT_MS = 300_000; // 5 min
 const MIN_EXTRACTION_TIMEOUT_MS = 10_000;      // 10 sec floor
@@ -437,7 +445,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService };
   next();
 });
 
@@ -494,6 +502,15 @@ app.post('/api/chat/*/message', llmRateLimit);
 app.get('/api/chat/:campaignId/messages', readRateLimit);
 app.get('/api/chat/:campaignId/export-training-data', writeRateLimit);
 app.patch('/api/chat/*', writeRateLimit);
+// SEC: NPC generate endpoint — must precede wildcard writeRateLimit
+app.post('/api/campaigns/*/npcs/generate', llmRateLimit);
+app.post('/api/campaigns/*/npcs*', writeRateLimit);
+app.get('/api/campaigns/*/npcs*', readRateLimit);
+app.patch('/api/campaigns/*/npcs*', writeRateLimit);
+app.delete('/api/campaigns/*/npcs*', writeRateLimit);
+app.post('/api/campaigns/*/intel', writeRateLimit);
+app.get('/api/campaigns/*/intel*', readRateLimit);
+app.patch('/api/campaigns/*/intel*', writeRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -510,6 +527,8 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/catalog', catalogRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/campaigns', npcRoutes);
+app.use('/api/campaigns', intelRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import path from 'path';
 import fs from 'fs/promises';
 import Ajv from 'ajv';
@@ -1651,6 +1652,30 @@ Return ONLY the JSON array, no markdown fences.`;
         active_cloak_dv,
         raw_log_tail: ended.encounter_log.slice(-20),
       };
+
+      // Seed campaign_intel from data_file and credentials loot entries
+      const intelTypes: ReadonlyArray<string> = ['data_file', 'credentials'];
+      const intelLoot = entry.loot_log.filter(l => intelTypes.includes(l.type));
+      if (intelLoot.length > 0) {
+        const db = this.db.getDatabase();
+        const insertIntel = db.prepare(`
+          INSERT INTO campaign_intel (id, campaign_id, source, description, source_ref, acquired_at, loot_type, created_at)
+          VALUES (?, ?, 'netrun', ?, ?, ?, ?, ?)
+        `);
+        const now = new Date().toISOString();
+        const acquiredAt = new Date().toISOString().split('T')[0];
+        for (const lootEntry of intelLoot) {
+          insertIntel.run(
+            randomUUID(),
+            campaignId,
+            lootEntry.summary,
+            `${ended.architecture_name} — ${lootEntry.target}`,
+            acquiredAt,
+            lootEntry.type,
+            now,
+          );
+        }
+      }
 
       const DIVE_LOG_CAP = 10;
       const dive_logs = [...existing.dive_logs, entry].slice(-DIVE_LOG_CAP);
