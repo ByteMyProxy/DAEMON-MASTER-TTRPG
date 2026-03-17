@@ -576,4 +576,29 @@ describe('DatabaseService - migrations', () => {
     expect(after).toBeUndefined();
     db.close();
   });
+
+  it('V19: adds content_type and tags columns to text_chunks', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const columns = db.getDatabase().prepare(
+      'PRAGMA table_info(text_chunks)'
+    ).all() as Array<{ name: string }>;
+
+    const columnNames = columns.map(c => c.name);
+    expect(columnNames).toContain('content_type');
+    expect(columnNames).toContain('tags');
+
+    db.close();
+  });
+
+  it('V19: creates idx_text_chunks_content_type index', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const row = db.getDatabase().prepare(
+      `SELECT name FROM sqlite_master WHERE type='index' AND name='idx_text_chunks_content_type'`
+    ).get() as { name: string } | undefined;
+
+    expect(row?.name).toBe('idx_text_chunks_content_type');
+    db.close();
+  });
 });

@@ -87,6 +87,9 @@ export class DatabaseService {
     if (currentVersion < 19) {
       this.migrateToV19();
     }
+    if (currentVersion < 20) {
+      this.migrateToV20();
+    }
   }
 
   private migrateToV14(): void {
@@ -715,6 +718,17 @@ export class DatabaseService {
         this.db.exec(`CREATE INDEX idx_corrections_active ON gamedata_corrections(stale, approved_at)`);
       }
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(19);
+    })();
+  }
+
+  private migrateToV20(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        ALTER TABLE text_chunks ADD COLUMN content_type TEXT;
+        ALTER TABLE text_chunks ADD COLUMN tags TEXT;
+        CREATE INDEX idx_text_chunks_content_type ON text_chunks(content_type);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(20);
     })();
   }
 

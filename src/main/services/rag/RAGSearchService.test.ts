@@ -469,7 +469,7 @@ describe('rrfMerge / BM25 integration', () => {
       { chunk_id: 'c2', content: 'vector only', score: 0.5, metadata: { document_id: 'd1', chunk_index: 1, page_start: 2, page_end: 2, filename: 'f.pdf' } },
     ];
     const bm25 = [
-      { chunk_id: 'c1', content: 'shared', document_id: 'd1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'f.pdf' },
+      { chunk_id: 'c1', content: 'shared', document_id: 'd1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'f.pdf', content_type: null, tags: null },
     ];
     const result = rrfMerge(vector, bm25, 8);
 
@@ -495,5 +495,110 @@ describe('rrfMerge / BM25 integration', () => {
     const result = await service.search({ query: 'netrunning', campaign_id: CAMPAIGN_ID });
     expect(result).toHaveProperty('chunks');
     expect(result).toHaveProperty('entities');
+  });
+
+  it('rrfMerge passes content_type and tags from BM25 result to ChunkResult metadata', () => {
+    const bm25 = [
+      {
+        chunk_id: 'c-classified',
+        content: 'rule text',
+        document_id: 'doc-1',
+        chunk_index: 0,
+        page_start: 1,
+        page_end: 1,
+        filename: 'f.pdf',
+        content_type: 'rule',
+        tags: '["combat","skill"]',
+      },
+    ];
+    const result = rrfMerge([], bm25, 8);
+    expect(result[0].metadata.content_type).toBe('rule');
+    expect(result[0].metadata.tags).toBe('["combat","skill"]');
+  });
+});
+
+describe('RAGSearchService - content_type filtering', () => {
+  it('bm25Search filters by content_type when specified', async () => {
+    const now = new Date().toISOString();
+    // Insert a global document and chunk
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('doc-global', 'global.pdf', 'gh', now, 'ready', 'pdf', 'global', 'test-source');
+    db.getDatabase().prepare(
+      `INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('chunk-rule', 'doc-global', 0, 'initiative rule netrunning', 1, 1, 10, 'rule');
+
+    // Query with content_type='lore' — chunk is 'rule' so it should NOT be returned via BM25
+    const result = await service.search({ query: 'netrunning', content_type: 'lore' });
+    const bm25Ids = result.chunks.map(c => c.chunk_id);
+    expect(bm25Ids).not.toContain('chunk-rule');
+  });
+
+  it('bm25Search returns chunk when content_type matches', async () => {
+    const now = new Date().toISOString();
+    db.getDatabase().prepare(
+      `INSERT OR IGNORE INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('doc-global-2', 'global2.pdf', 'gh2', now, 'ready', 'pdf', 'global', 'test-source-2');
+    db.getDatabase().prepare(
+      `INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('chunk-lore', 'doc-global-2', 0, 'night city lore netrunning', 1, 1, 10, 'lore');
+
+    const result = await service.search({ query: 'netrunning', content_type: 'lore' });
+    const bm25Ids = result.chunks.map(c => c.chunk_id);
+    expect(bm25Ids).toContain('chunk-lore');
+  });
+
+  it('search() backfills content_type from SQLite for vector-only hits', async () => {
+    const now = new Date().toISOString();
+    db.getDatabase().prepare(
+      `INSERT OR IGNORE INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('doc-backfill', 'backfill.pdf', 'bfh', now, 'ready', 'pdf', 'global', 'test-backfill');
+    db.getDatabase().prepare(
+      `INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('chunk-vec-only', 'doc-backfill', 0, 'vector only result', 1, 1, 10, 'mechanic', '["netrunning"]');
+
+    // Vector returns chunk-vec-only (not in BM25 results)
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([{
+      chunk_id: 'chunk-vec-only',
+      content: 'vector only result',
+      score: 0.95,
+      metadata: { document_id: 'doc-backfill', chunk_index: 0, page_start: 1, page_end: 1, filename: 'backfill.pdf' },
+    }]);
+
+    const result = await service.search({ query: 'vector', campaign_id: CAMPAIGN_ID });
+    const hit = result.chunks.find(c => c.chunk_id === 'chunk-vec-only');
+    expect(hit).toBeDefined();
+    expect(hit!.metadata.content_type).toBe('mechanic');
+    expect(hit!.metadata.tags).toBe('["netrunning"]');
+  });
+});
+
+describe('RAGSearchService - getGMContext classification attributes', () => {
+  it('includes type attribute in chunk XML when content_type is set', async () => {
+    const mockChunks: ChunkResult[] = [{
+      chunk_id: 'chunk-typed',
+      content: 'Combat rules text',
+      score: 0.85,
+      metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 5, page_end: 5, filename: 'rulebook.pdf', content_type: 'rule' },
+    }];
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(mockChunks);
+
+    const context = await service.getGMContext({ query: 'combat', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('type="rule"');
+  });
+
+  it('includes tags attribute in chunk XML when tags are set', async () => {
+    const mockChunks: ChunkResult[] = [{
+      chunk_id: 'chunk-tagged',
+      content: 'Initiative rules',
+      score: 0.85,
+      metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 5, page_end: 5, filename: 'rulebook.pdf', tags: '["combat","skill"]' },
+    }];
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue(mockChunks);
+
+    const context = await service.getGMContext({ query: 'initiative', campaign_id: CAMPAIGN_ID });
+
+    expect(context).toContain('tags="combat,skill"');
   });
 });
