@@ -78,6 +78,9 @@ export class DatabaseService {
     if (currentVersion < 18) {
       this.migrateToV18();
     }
+    if (currentVersion < 19) {
+      this.migrateToV19();
+    }
   }
 
   private migrateToV14(): void {
@@ -639,6 +642,17 @@ export class DatabaseService {
         CREATE INDEX idx_campaign_intel_npc ON campaign_intel(attributed_npc_id);
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(18);
+    })();
+  }
+
+  private migrateToV19(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        ALTER TABLE text_chunks ADD COLUMN content_type TEXT;
+        ALTER TABLE text_chunks ADD COLUMN tags TEXT;
+        CREATE INDEX idx_text_chunks_content_type ON text_chunks(content_type);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(19);
     })();
   }
 
