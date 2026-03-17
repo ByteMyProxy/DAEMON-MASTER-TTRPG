@@ -318,18 +318,24 @@ router.get('/expansion-metadata/:slug', async (req: Request, res: Response, next
   }
 });
 
+// SEC: UUID v4 format validation — defined locally to avoid circular ESM dependency with server.ts.
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
+
 // POST /api/admin/apply-gamedata-correction
-// Patch a string field on a named item in an expansion file.
-// SEC: field validated against per-category allowlist (A08); atomic write via .tmp + rename.
+// Record a field correction into the DB overlay store (persists across re-imports).
+// Previously wrote to disk; now inserts into gamedata_corrections table.
+// SEC: field validated against per-category allowlist (A08).
 router.post('/apply-gamedata-correction', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { slug, category, item_name, field, value } = req.body as {
+    const { slug, category, item_name, field, value, source } = req.body as {
       slug?: string;
       category?: string;
       item_name?: string;
       field?: string;
       value?: string;
+      source?: string;
     };
 
     if (typeof slug !== 'string' || typeof category !== 'string' ||
@@ -383,15 +389,143 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       return;
     }
 
-    items[idx] = { ...items[idx], [field]: value };
-    const tmpPath = `${filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    const old_value = String((items[idx] as Record<string, unknown>)[field] ?? '');
+    // SEC: source is allowlisted — only 'migrated_from_option_a' is a valid non-manual source.
+    const correctionSource = source === 'migrated_from_option_a' ? 'migrated_from_option_a' : 'manual';
+    const correction = svc.correctionStore.insert({
+      sourcebook_slug: slug,
+      category,
+      item_name,
+      field,
+      old_value,
+      new_value: value,
+      source: correctionSource,
+      approved_at: new Date().toISOString(),
+    });
 
     svc.gameDataService.reloadGameData();
     await svc.vectorService.syncGameData(category);
 
-    res.json({ corrected: true, slug, category, item_name, field });
+    res.json({ corrected: true, slug, category, item_name, field, correction_id: correction.id, old_value, new_value: value });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/admin/corrections
+// List all corrections, optionally filtered by sourcebook_slug and/or category.
+router.get('/corrections', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { sourcebook_slug, category } = req.query;
+    const svc = (req as ServiceRequest).services;
+    const list = svc.correctionStore.list(
+      typeof sourcebook_slug === 'string' ? sourcebook_slug : undefined,
+      typeof category === 'string' ? category : undefined,
+    );
+    res.json({ corrections: list });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// DELETE /api/admin/corrections/:id
+// Remove a correction record by UUID.
+router.delete('/corrections/:id', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params as { id: string };
+    if (!isValidUUID(id)) {
+      res.status(400).json({ error: 'Invalid correction id' });
+      return;
+    }
+    const svc = (req as ServiceRequest).services;
+    const deleted = svc.correctionStore.delete(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Correction not found' });
+      return;
+    }
+    res.json({ deleted: true });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// POST /api/admin/corrections/scan-legacy
+// Diff an expansion JSON against the static base catalog to surface items where a field
+// was manually edited in the expansion (Option A migration path).
+// Returns proposed corrections without writing anything.
+// SEC: slug validated; only CORRECTION_FIELD_ALLOWLIST fields are diffed.
+router.post('/corrections/scan-legacy', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { slug } = req.body as { slug?: string };
+
+    if (typeof slug !== 'string') {
+      res.status(400).json({ error: 'slug is required' });
+      return;
+    }
+
+    const filePath = resolveExpansionPath(slug);
+    if (!filePath) {
+      res.status(400).json({ error: 'Invalid slug' });
+      return;
+    }
+
+    if (!fs.existsSync(filePath)) {
+      res.status(404).json({ error: `Expansion file not found: ${slug}` });
+      return;
+    }
+
+    const raw = readExpansionSafe(filePath, res);
+    if (raw === null) return;
+    const expansion = JSON.parse(raw) as Record<string, unknown>;
+
+    const BASE_DATA_DIR = path.resolve('./src/shared/data/cyberpunk-red');
+    const BASE_CATALOGS: Partial<Record<string, string>> = {
+      weapons:   path.join(BASE_DATA_DIR, 'weapons.json'),
+      armor:     path.join(BASE_DATA_DIR, 'armor.json'),
+      cyberware: path.join(BASE_DATA_DIR, 'cyberware.json'),
+      gear:      path.join(BASE_DATA_DIR, 'gear.json'),
+      fashion:   path.join(BASE_DATA_DIR, 'fashion.json'),
+      programs:  path.join(BASE_DATA_DIR, 'programs.json'),
+      vehicles:  path.join(BASE_DATA_DIR, 'vehicles.json'),
+    };
+
+    type ProposedCorrection = {
+      category: string;
+      item_name: string;
+      field: string;
+      base_value: string;
+      expansion_value: string;
+    };
+    const proposed: ProposedCorrection[] = [];
+
+    for (const [category, catalogPath] of Object.entries(BASE_CATALOGS)) {
+      if (!Array.isArray(expansion[category])) continue;
+      const allowedFields = CORRECTION_FIELD_ALLOWLIST[category as ValidCategory];
+      if (!allowedFields) continue;
+      if (!catalogPath || !fs.existsSync(catalogPath)) continue;
+
+      const baseItems = JSON.parse(fs.readFileSync(catalogPath, 'utf-8')) as Array<Record<string, unknown>>;
+      const expItems = expansion[category] as Array<Record<string, unknown>>;
+
+      for (const expItem of expItems) {
+        if (typeof expItem.name !== 'string') continue;
+        const expName = expItem.name;
+        const baseItem = baseItems.find(
+          b => typeof b.name === 'string' && b.name.toLowerCase() === expName.toLowerCase()
+        );
+        if (!baseItem) continue;
+
+        for (const field of allowedFields) {
+          const baseVal = String(baseItem[field] ?? '');
+          const expVal = String(expItem[field] ?? '');
+          if (baseVal !== expVal && expVal.length > 0) {
+            proposed.push({ category, item_name: expName, field, base_value: baseVal, expansion_value: expVal });
+          }
+        }
+      }
+    }
+
+    res.json({ slug, proposed, total: proposed.length });
   } catch (error) {
     next(error);
   }
@@ -486,12 +620,13 @@ router.post('/replace-gamedata-item', async (req: Request, res: Response, next: 
 router.post('/reextract-dropped-item', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { slug, category, item_name, ajv_errors, target } = req.body as {
+    const { slug, category, item_name, ajv_errors, target, original_item } = req.body as {
       slug?: string;
       category?: string;
       item_name?: string;
       ajv_errors?: string;
       target?: string;
+      original_item?: Record<string, unknown>;
     };
 
     if (typeof slug !== 'string' || typeof category !== 'string' || typeof item_name !== 'string') {
@@ -513,6 +648,16 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
     // Build context hint from available drop metadata
     const errorHint = typeof ajv_errors === 'string' ? ajv_errors.slice(0, 500) : '';
     const targetHint = typeof target === 'string' ? target.slice(0, 50) : '';
+    // SEC: original_item is LLM-extracted data — only include safe string/number fields, strip objects/arrays.
+    // Key names are sanitized to word chars only (prevent prompt-control characters like newlines or colons
+    // that could alter prompt structure). Values are truncated and used as-is (primitive scalars).
+    const originalHint = original_item && typeof original_item === 'object'
+      ? Object.entries(original_item)
+          .filter(([k, v]) => !['__proto__', 'constructor', 'prototype'].includes(k) &&
+            (typeof v === 'string' || typeof v === 'number'))
+          .map(([k, v]) => `  ${k.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 50)}: ${String(v).slice(0, 200)}`)
+          .join('\n')
+      : '';
 
     // Fetch 2 real items from the live game data for this category to use as schema examples.
     // This ensures the LLM uses the exact field set rather than hallucinating extra fields.
@@ -532,20 +677,39 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
         '\nUse ONLY the fields present in these examples. Do not invent new fields.\n'
       : '';
 
+    // CPR Night Market cost→availability tiers (RAG-validated against Core Rulebook p.385).
+    // Included in system prompt so the LLM picks the correct availability for the item's cost.
+    const AVAILABILITY_HINT =
+      `CPR Night Market availability tiers (use EXACTLY these values for the availability field):\n` +
+      `  cost ≤10eb    → "cheap"\n` +
+      `  cost ≤20eb    → "everyday"\n` +
+      `  cost ≤50eb    → "costly"\n` +
+      `  cost ≤100eb   → "premium"\n` +
+      `  cost ≤500eb   → "expensive"\n` +
+      `  cost ≤1000eb  → "very_expensive"\n` +
+      `  cost ≤5000eb  → "luxury"\n` +
+      `  cost >5000eb  → "super_luxury"\n`;
+
     const systemPrompt =
       `You are a Cyberpunk Red game data extractor. Return the named item as a JSON object ` +
       `using the exact schema shown in the examples below. ` +
-      `Respond with ONLY a JSON object — no prose, no markdown, no extra fields.`;
+      `Respond with ONLY a JSON object — no prose, no markdown, no extra fields.\n\n` +
+      AVAILABILITY_HINT;
 
     const userMsg =
-      `Item name: "${item_name.slice(0, 200)}"
+      `Item name: ${JSON.stringify(item_name.slice(0, 200))}
 ` +
       `Category: ${category}
+` +
+      // Authoritative source: expansion filename (slug) is the source of truth for the "source" field.
+      // LLM must use this exact value — do not derive it from item text or hallucinate variants.
+      `Source field value (use EXACTLY this string): "${slug}"
 ` +
       (targetHint ? `Originally routed to: ${targetHint}
 ` : '') +
       (errorHint ? `Previous validation errors: ${errorHint}
 ` : '') +
+      (originalHint ? `Original extracted fields (use as context — correct any missing required fields):\n${originalHint}\n` : '') +
       schemaExample +
       `Return a complete ${category} JSON object for this item.`;
 
@@ -568,13 +732,16 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
     }
 
     // Parse the proposed item — extractionLlmClient.parseJSON strips code fences
-    let proposed: unknown;
+    let proposed: Record<string, unknown>;
     try {
-      proposed = svc.extractionLlmClient.parseJSON(responseText);
+      proposed = svc.extractionLlmClient.parseJSON(responseText) as Record<string, unknown>;
     } catch {
       res.status(422).json({ error: 'LLM response was not valid JSON', raw: responseText.slice(0, 200) });
       return;
     }
+
+    // Enforce correct source regardless of what the LLM returned — slug is the ground truth
+    proposed.source = slug;
 
     res.json({ proposed_item: proposed, slug, category, item_name });
   } catch (error) {
@@ -670,6 +837,18 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
     await svc.vectorService.syncGameData(category);
 
     const itemName = typeof safe.name === 'string' ? safe.name : 'unknown';
+
+    // Record item_upsert overlay so correction survives future re-extracts (non-fatal)
+    try {
+      svc.correctionStore.insertUpsert({
+        sourcebook_slug: slug,
+        category,
+        item_name: itemName,
+        item_json: JSON.stringify(safe),
+        source: 'admin_approve',
+      });
+    } catch { /* correction store failure is non-fatal */ }
+
     res.json({ approved: true, slug, category, item_name: itemName, upserted: existingIdx >= 0 });
   } catch (error) {
     next(error);
@@ -726,7 +905,8 @@ router.post('/resolve-normalization-warning', (req: Request, res: Response, next
 });
 
 // GET /api/admin/find-duplicates/:slug
-// Scans expansion file for items with duplicate names within each category.
+// Scans expansion file for items with duplicate names within each category (space-normalised)
+// and for items whose name appears in more than one category (cross-category duplicates).
 // Returns groups where count > 1 so the admin can remove extras.
 router.get('/find-duplicates/:slug', (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -745,26 +925,67 @@ router.get('/find-duplicates/:slug', (req: Request, res: Response, next: NextFun
     if (rawDup === null) return;
     const parsed = JSON.parse(rawDup) as Record<string, unknown>;
 
-    type DupGroup = { category: string; name: string; count: number; items: Record<string, unknown>[] };
+    type DupGroup = {
+      category: string; name: string; count: number; items: Record<string, unknown>[];
+      cross_category?: boolean; categories?: string[];
+    };
     const duplicates: DupGroup[] = [];
+    const CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'];
 
-    for (const cat of ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles']) {
+    // Pass 1: within-category duplicates (space-normalised match so "MasterMechanic's" ≡ "Master Mechanic's")
+    // Track which normalised keys have already been flagged as within-category dupes to avoid
+    // double-reporting them in the cross-category pass below.
+    const withinCatKeys = new Set<string>(); // "cat:normKey"
+
+    for (const cat of CATS) {
       if (!Array.isArray(parsed[cat])) continue;
       const groups = new Map<string, Record<string, unknown>[]>();
       for (const item of parsed[cat] as unknown[]) {
         if (typeof item !== 'object' || item === null) continue;
         const name = (item as Record<string, unknown>).name;
         if (typeof name !== 'string') continue;
-        const key = name.toLowerCase();
+        const key = name.toLowerCase().replace(/\s+/g, '');
         const group = groups.get(key) ?? [];
         group.push(item as Record<string, unknown>);
         groups.set(key, group);
       }
-      for (const [, group] of groups) {
+      for (const [normKey, group] of groups) {
         if (group.length > 1) {
+          withinCatKeys.add(`${cat}:${normKey}`);
           duplicates.push({ category: cat, name: (group[0].name as string), count: group.length, items: group });
         }
       }
+    }
+
+    // Pass 2: cross-category duplicates — same normalised name appearing in 2+ different categories
+    const nameToCats = new Map<string, { cat: string; item: Record<string, unknown> }[]>();
+    for (const cat of CATS) {
+      if (!Array.isArray(parsed[cat])) continue;
+      for (const item of parsed[cat] as unknown[]) {
+        if (typeof item !== 'object' || item === null) continue;
+        const name = (item as Record<string, unknown>).name;
+        if (typeof name !== 'string') continue;
+        const normKey = name.toLowerCase().replace(/\s+/g, '');
+        const entries = nameToCats.get(normKey) ?? [];
+        entries.push({ cat, item: item as Record<string, unknown> });
+        nameToCats.set(normKey, entries);
+      }
+    }
+    for (const [normKey, entries] of nameToCats) {
+      const cats = [...new Set(entries.map(e => e.cat))];
+      if (cats.length < 2) continue;
+      // Skip if every category instance was already flagged as a within-category dupe
+      // (avoid double-reporting — the admin should fix within-cat dupes first)
+      const alreadyFlagged = cats.every(c => withinCatKeys.has(`${c}:${normKey}`));
+      if (alreadyFlagged) continue;
+      duplicates.push({
+        category: entries[0].cat,
+        name: entries[0].item.name as string,
+        count: entries.length,
+        items: entries.map(e => e.item),
+        cross_category: true,
+        categories: cats,
+      });
     }
 
     res.json({ slug, duplicates, total: duplicates.length });
@@ -779,14 +1000,20 @@ router.get('/find-duplicates/:slug', (req: Request, res: Response, next: NextFun
 router.post('/remove-duplicates', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { slug, category, item_name, keep_copy_index, keep_item } = req.body as {
+    const { slug, category, item_name, keep_copy_index, keep_item, force_remove } = req.body as {
       slug?: string; category?: string; item_name?: string;
       keep_copy_index?: number;
       keep_item?: Record<string, unknown>;
+      force_remove?: boolean; // true = remove even a single instance (cross-category cleanup)
     };
 
     if (typeof slug !== 'string' || typeof category !== 'string' || typeof item_name !== 'string') {
       res.status(400).json({ error: 'slug, category, and item_name are required strings' });
+      return;
+    }
+
+    if (item_name.length > 200) {
+      res.status(400).json({ error: 'item_name exceeds maximum length (200 chars)' });
       return;
     }
 
@@ -812,21 +1039,26 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
       return;
     }
 
-    const nameLower = item_name.toLowerCase();
+    // Space-normalised match so "MasterMechanic's Tool Kit" ≡ "Master Mechanic's Tool Kit"
+    const nameNorm = item_name.toLowerCase().replace(/\s+/g, '');
     const arr = parsed[category] as unknown[];
 
-    // Find all indices that match (case-insensitive)
+    // Find all indices that match (space-normalised, case-insensitive)
     const matchIndices = arr.reduce<number[]>((acc, it, i) => {
       if (typeof it === 'object' && it !== null &&
           typeof (it as Record<string, unknown>).name === 'string' &&
-          ((it as Record<string, unknown>).name as string).toLowerCase() === nameLower) {
+          ((it as Record<string, unknown>).name as string).toLowerCase().replace(/\s+/g, '') === nameNorm) {
         acc.push(i);
       }
       return acc;
     }, []);
 
-    if (matchIndices.length <= 1) {
+    if (matchIndices.length <= 1 && !force_remove) {
       res.json({ removed: 0, slug, category, item_name, message: 'No duplicates found' });
+      return;
+    }
+    if (matchIndices.length === 0) {
+      res.json({ removed: 0, slug, category, item_name, message: 'Item not found' });
       return;
     }
 
@@ -859,7 +1091,7 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
       const keptPos = arr2.findIndex(it =>
         typeof it === 'object' && it !== null &&
         typeof (it as Record<string, unknown>).name === 'string' &&
-        ((it as Record<string, unknown>).name as string).toLowerCase() === nameLower
+        ((it as Record<string, unknown>).name as string).toLowerCase().replace(/\s+/g, '') === nameNorm
       );
       if (keptPos >= 0) arr2[keptPos] = safeKeep;
     }
@@ -880,6 +1112,20 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
 
     svc.gameDataService.reloadGameData();
     await svc.vectorService.syncGameData(category);
+
+    // Record item_remove overlay for each removed duplicate (non-fatal)
+    if (removeSet.size > 0) {
+      try {
+        for (let i = 0; i < removeSet.size; i++) {
+          svc.correctionStore.insertRemove({
+            sourcebook_slug: slug,
+            category,
+            item_name,
+            source: 'admin_dedup',
+          });
+        }
+      } catch { /* correction store failure is non-fatal */ }
+    }
 
     res.json({ removed: removeSet.size, kept_index: keepIdx, slug, category, item_name });
   } catch (error) {

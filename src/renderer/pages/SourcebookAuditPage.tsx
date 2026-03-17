@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, Fragment, useId } from 'react';
 import {
   AlertTriangle, RefreshCw, CheckCircle, XCircle, Circle,
-  BookOpen, Zap, Wand2, ChevronRight, ChevronLeft,
+  BookOpen, Zap, Wand2, ChevronRight, ChevronLeft, Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -39,7 +39,7 @@ type NormWarning = {
   candidate_names?: string[];
 };
 
-type DropRoutingItem = { name: string; target: string; ajv_errors: string };
+type DropRoutingItem = { name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> };
 type DropDedupItem = { name: string; winning_category: string };
 
 type CategoryMetadata = {
@@ -70,6 +70,33 @@ type ProposedItemResponse = {
   item_name: string;
 };
 
+type CorrectionType = 'field_patch' | 'item_upsert' | 'item_remove';
+
+type GameDataCorrection = {
+  id: string;
+  correction_type: CorrectionType;
+  sourcebook_slug: string;
+  category: string;
+  item_name: string;
+  field: string;
+  old_value: string;
+  new_value: string;
+  item_json: string | null;
+  source: string;
+  approved_at: string;
+  applied_at: string | null;
+  stale: number;
+  stale_reason: string | null;
+};
+
+type ProposedLegacyCorrection = {
+  category: string;
+  item_name: string;
+  field: string;
+  base_value: string;
+  expansion_value: string;
+};
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -80,10 +107,14 @@ const TABS = [
   { id: 'audit-flags' as const, label: 'Audit Flags' },
   { id: 'merged-rows' as const, label: 'Merged Rows' },
   { id: 'drop-log' as const, label: 'Drop Log' },
-  { id: 'dedup' as const, label: 'Dedup' },
+  { id: 'dedup' as const, label: 'Duplicates' },
   { id: 're-extract' as const, label: 'Re-extract' },
+  { id: 'corrections' as const, label: 'Corrections' },
 ];
-type TabId = 'audit-flags' | 'merged-rows' | 'drop-log' | 'dedup' | 're-extract';
+type TabId = 'audit-flags' | 'merged-rows' | 'drop-log' | 'dedup' | 're-extract' | 'corrections';
+
+// Only the core rulebook slug has a matching static base catalog to diff against.
+const LEGACY_SCAN_SLUGS = new Set(['cyberpunk-red']);
 
 // ---------------------------------------------------------------------------
 // Shared helpers
@@ -133,12 +164,36 @@ const NUMERIC_FIELDS = new Set([
   'slots_provided', 'max_per_character', 'seats', 'bonus',
 ]);
 
+// All known field names across game data categories — used as datalist suggestions when adding
+// a new field, so admins see "notes" before they type "note", "description" before "desc", etc.
+const KNOWN_FIELD_NAMES = [
+  // Universal
+  'name', 'source', 'cost', 'availability', 'description', 'notes',
+  // Weapons
+  'type', 'damage', 'rof', 'magazine', 'hands', 'concealment',
+  // Armor
+  'sp', 'hp', 'penalty', 'covers',
+  // Cyberware
+  'humanity_loss', 'install', 'effect', 'option_slots', 'requires_humanity', 'limb_type',
+  'slots_provided', 'max_per_character', 'bonus',
+  // Gear / Fashion
+  'category', 'style', 'quality', 'weight',
+  // Programs
+  'slot_cost', 'stats',
+  // Vehicles
+  'seats', 'move', 'bod', 'struct', 'passengers',
+  // Misc
+  'flavor', 'special', 'text', 'requires',
+];
+
 // Static enum values for known constrained fields
 const FIELD_OPTIONS: Record<string, string[]> = {
   availability: ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'],
   install:      ['mall', 'clinic', 'hospital'],
   quality:      ['poor', 'standard', 'excellent'],
   limb_type:    ['arm', 'leg', 'both', 'covering'],
+  // 'category' is the top-level game data bucket (used when a gear item is routed to another category)
+  category: ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'],
   // 'type' is shared across categories — show all enum values as suggestions
   type: [
     'melee', 'ranged', 'exotic',
@@ -156,6 +211,7 @@ interface ItemFieldTableProps {
 
 function ItemFieldTable({ value, onChange, highlightField, sourceSlugs }: ItemFieldTableProps) {
   const tableId = useId();
+  const [newFieldName, setNewFieldName] = useState('');
 
   let parsed: Record<string, unknown> | null = null;
   try {
@@ -167,8 +223,26 @@ function ItemFieldTable({ value, onChange, highlightField, sourceSlugs }: ItemFi
     return <p className="text-[10px] text-red-400 px-1 py-2">Invalid JSON — unable to render as table</p>;
   }
 
-  const set = (key: string, val: unknown) =>
-    onChange(JSON.stringify({ ...parsed!, [key]: val }, null, 2));
+  // RAG-validated CPR Night Market cost→availability tiers (Core Rulebook p.385)
+  const costToAvailability = (cost: number): string => {
+    if (cost <= 10)   return 'cheap';
+    if (cost <= 20)   return 'everyday';
+    if (cost <= 50)   return 'costly';
+    if (cost <= 100)  return 'premium';
+    if (cost <= 500)  return 'expensive';
+    if (cost <= 1000) return 'very_expensive';
+    if (cost <= 5000) return 'luxury';
+    return 'super_luxury';
+  };
+
+  const set = (key: string, val: unknown) => {
+    const next = { ...parsed!, [key]: val };
+    // Auto-sync availability whenever cost changes (CPR Night Market tiers are cost-derived)
+    if (key === 'cost' && typeof val === 'number' && !isNaN(val)) {
+      next.availability = costToAvailability(val);
+    }
+    onChange(JSON.stringify(next, null, 2));
+  };
 
   return (
     <div className="rounded border border-border overflow-hidden">
@@ -228,6 +302,44 @@ function ItemFieldTable({ value, onChange, highlightField, sourceSlugs }: ItemFi
               </tr>
             );
           })}
+          {/* Add field row */}
+          <tr className="border-t border-border/30">
+            <td className="pl-2.5 pr-3 py-1.5 align-middle w-[130px] shrink-0">
+              <input
+                type="text"
+                list={`${tableId}-dl-new-field`}
+                value={newFieldName}
+                onChange={e => setNewFieldName(e.target.value.trim())}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && newFieldName && !(newFieldName in parsed!)) {
+                    onChange(JSON.stringify({ ...parsed!, [newFieldName]: '' }, null, 2));
+                    setNewFieldName('');
+                  }
+                }}
+                placeholder="+ field"
+                className="w-full rounded border border-dashed border-border/40 bg-transparent px-2 py-0.5 text-[10px] text-text-muted placeholder:text-text-muted/30 focus:outline-none focus:border-neon-cyan"
+              />
+              <datalist id={`${tableId}-dl-new-field`}>
+                {KNOWN_FIELD_NAMES.filter(f => !(f in parsed!)).map(f => (
+                  <option key={f} value={f} />
+                ))}
+              </datalist>
+            </td>
+            <td className="pr-2 py-1.5 align-middle">
+              <button
+                onClick={() => {
+                  if (newFieldName && !(newFieldName in parsed!)) {
+                    onChange(JSON.stringify({ ...parsed!, [newFieldName]: '' }, null, 2));
+                    setNewFieldName('');
+                  }
+                }}
+                disabled={!newFieldName || newFieldName in parsed!}
+                className="px-2 py-0.5 rounded text-[10px] border border-border/30 text-text-muted/50 hover:text-text hover:border-neon-cyan/40 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+              >
+                Add
+              </button>
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
@@ -308,6 +420,22 @@ function AuditFlagsTab({ slug, onStatus, sourceSlugs }: AuditFlagsTabProps) {
         item_name: w.item_name,
         item,
       });
+      // Persist all changed fields as overlay corrections so they survive re-extracts.
+      // Diff edited item against original (w.item_data); fire-and-forget per field.
+      // Backend rejects fields not in the allowlist (400) — silently caught.
+      const original = (w.item_data ?? {}) as Record<string, unknown>;
+      const edited = item as Record<string, unknown>;
+      for (const [f, newVal] of Object.entries(edited)) {
+        if (String(original[f] ?? '') !== String(newVal ?? '')) {
+          apiClient.post('/api/admin/apply-gamedata-correction', {
+            slug,
+            category: w.category,
+            item_name: w.item_name,
+            field: f,
+            value: String(newVal),
+          }).catch(() => {/* non-fatal */});
+        }
+      }
       setCorrected(prev => new Set([...prev, key]));
       setCorrecting(null);
     } catch (e) {
@@ -368,7 +496,7 @@ function AuditFlagsTab({ slug, onStatus, sourceSlugs }: AuditFlagsTabProps) {
                 const key = `${w.category}:${w.item_name}:${w.field}`;
                 const done = corrected.has(key);
                 return (
-                  <div key={i} className="rounded border border-amber-400/20 bg-surface-raised p-3 text-xs space-y-1">
+                  <div key={i} className="rounded border border-amber-400/20 bg-surface-raised p-3 text-xs space-y-1 border-l-2 border-l-amber-400/40">
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-0.5">
                         <p className="font-medium text-text">
@@ -414,7 +542,7 @@ function AuditFlagsTab({ slug, onStatus, sourceSlugs }: AuditFlagsTabProps) {
                             className="bg-neon-cyan text-black hover:bg-neon-cyan/90 shadow-sm shadow-neon-cyan/30 border-0"
                             onClick={() => submitFix(w)}
                           >
-                            Save Full Item
+                            Save Correction
                           </Button>
                           <Button size="sm" variant="outline" onClick={() => setCorrecting(null)}>Cancel</Button>
                         </div>
@@ -659,7 +787,7 @@ function MergedRowsTab({ slug, onStatus, sourceSlugs }: MergedRowsTabProps) {
             const allApproved = rows.length > 0 && rows.every(r => r.approved);
 
             return (
-              <div key={warnIdx} className="rounded border border-amber-500/30 bg-amber-950/10 p-3 text-xs space-y-3">
+              <div key={warnIdx} className="rounded border border-amber-500/30 bg-amber-950/10 p-3 text-xs space-y-3 border-l-2 border-l-amber-400/60">
                 {/* Merged line metadata */}
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
@@ -783,7 +911,7 @@ function MergedRowsTab({ slug, onStatus, sourceSlugs }: MergedRowsTabProps) {
                                         className="bg-neon-cyan text-black hover:bg-neon-cyan/90 shadow-sm shadow-neon-cyan/30 border-0"
                                         onClick={() => approveItem(warnIdx, rowIdx, w)}
                                       >
-                                        Approve &amp; Save
+                                        Save Correction
                                       </Button>
                                       <Button
                                         size="sm"
@@ -827,9 +955,10 @@ interface DropLogTabProps {
   slug: string | null;
   sourcebookId: string | null;
   onStatus: (count: number) => void;
+  sourceSlugs: string[];
 }
 
-function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
+function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<ExpansionMetadataResponse | null>(null);
@@ -837,6 +966,7 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
   useEffect(() => { onStatusRef.current = onStatus; }, [onStatus]);
   // Item-level re-extract
   const [proposed, setProposed] = useState<Record<string, ProposedItemResponse>>({});
+  const [editedJsons, setEditedJsons] = useState<Record<string, string>>({});
   const [reextracting, setReextracting] = useState<Set<string>>(new Set());
   const [approved, setApproved] = useState<Set<string>>(new Set());
   const [itemErrors, setItemErrors] = useState<Record<string, string>>({});
@@ -850,6 +980,7 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
     setMetadata(null);
     setError(null);
     setProposed({});
+    setEditedJsons({});
     setApproved(new Set());
     setItemErrors({});
     setMaxItemsOverride({});
@@ -863,10 +994,23 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiClient.get<ExpansionMetadataResponse>(
-        `/api/admin/expansion-metadata/${encodeURIComponent(slug)}`
-      );
+      const [data, correctionsData] = await Promise.all([
+        apiClient.get<ExpansionMetadataResponse>(
+          `/api/admin/expansion-metadata/${encodeURIComponent(slug)}`
+        ),
+        apiClient.get<{ corrections: GameDataCorrection[] }>(
+          `/api/admin/corrections?sourcebook_slug=${encodeURIComponent(slug)}`
+        ).catch(() => ({ corrections: [] as GameDataCorrection[] })),
+      ]);
       setMetadata(data);
+      // Pre-seed approved set from active item_upsert / item_remove corrections so
+      // navigating away and back doesn't re-show already-handled routing drops.
+      const alreadyHandled = new Set<string>(
+        (correctionsData.corrections ?? [])
+          .filter(c => c.stale === 0 && (c.correction_type === 'item_upsert' || c.correction_type === 'item_remove'))
+          .map(c => `${c.category}:${c.item_name}`)
+      );
+      setApproved(alreadyHandled);
       const ext = data.extraction_metadata;
       if (ext) {
         let total = 0;
@@ -904,8 +1048,10 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
         item_name: item.name,
         ajv_errors: item.ajv_errors,
         target: item.target,
+        original_item: item.original_item,
       });
       setProposed(prev => ({ ...prev, [key]: data }));
+      setEditedJsons(prev => ({ ...prev, [key]: JSON.stringify(data.proposed_item, null, 2) }));
     } catch (e) {
       setItemErrors(prev => ({ ...prev, [key]: e instanceof Error ? e.message : 'Re-extract failed' }));
     } finally {
@@ -915,15 +1061,24 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
 
   const approveItem = async (key: string, proposedItem: ProposedItemResponse) => {
     setItemErrors(prev => { const n = { ...prev }; delete n[key]; return n; });
+    let item: unknown;
+    try {
+      item = JSON.parse(editedJsons[key] ?? JSON.stringify(proposedItem.proposed_item));
+    } catch {
+      setItemErrors(prev => ({ ...prev, [key]: 'Invalid JSON — fix before saving' }));
+      return;
+    }
     try {
       await apiClient.post('/api/admin/approve-reextracted-item', {
         slug: proposedItem.slug,
         category: proposedItem.category,
-        item: proposedItem.proposed_item,
+        item,
       });
       setApproved(prev => new Set([...prev, key]));
     } catch (e) {
-      setItemErrors(prev => ({ ...prev, [key]: e instanceof Error ? e.message : 'Approve failed' }));
+      const base = e instanceof Error ? e.message : 'Save failed';
+      const detail = e instanceof ApiError ? (e.data.validation_errors as string[] | undefined) : undefined;
+      setItemErrors(prev => ({ ...prev, [key]: detail?.length ? `${base}\n${detail.join('\n')}` : base }));
     }
   };
 
@@ -1062,7 +1217,7 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
                       const prop = proposed[key];
                       const busy = reextracting.has(key);
                       return (
-                        <div key={i} className="rounded border border-border bg-surface-raised p-3 text-xs space-y-1">
+                        <div key={i} className={`rounded border bg-surface-raised p-3 text-xs space-y-1 border-l-2 ${isApproved ? 'border-border border-l-green-400/40' : 'border-border border-l-amber-400/40'}`}>
                           <div className="flex items-start justify-between gap-2">
                             <div className="space-y-0.5 min-w-0">
                               <p className="font-medium text-text truncate">{item.name}</p>
@@ -1085,7 +1240,7 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
                               >
                                 {busy
                                   ? <RefreshCw className="h-3 w-3 animate-spin" />
-                                  : 'Re-extract'}
+                                  : prop ? <><Wand2 className="h-3 w-3 mr-1" />Re-propose</> : <><Wand2 className="h-3 w-3 mr-1" />Propose Fix</>}
                               </Button>
                             )}
                           </div>
@@ -1095,17 +1250,31 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
                           {prop && !isApproved && (
                             <div className="mt-2 border-t border-border pt-2 space-y-2">
                               <p className="text-[10px] text-text-muted flex items-center gap-1">
-                                <ChevronRight className="h-3 w-3" /> Proposed item
+                                <ChevronRight className="h-3 w-3" />
+                                LLM proposal for{' '}
+                                <span className="text-text font-medium">{item.name}</span>
+                                <span className="ml-auto text-text-muted/40 italic">review fields before saving</span>
                               </p>
-                              <pre className="rounded bg-surface p-2 text-[10px] overflow-auto max-h-48 text-text-muted leading-relaxed">
-                                {JSON.stringify(prop.proposed_item, null, 2)}
-                              </pre>
+                              <ItemFieldTable
+                                value={editedJsons[key] ?? JSON.stringify(prop.proposed_item, null, 2)}
+                                onChange={json => setEditedJsons(prev => ({ ...prev, [key]: json }))}
+                                sourceSlugs={sourceSlugs}
+                              />
                               <div className="flex gap-2">
-                                <Button size="sm" onClick={() => approveItem(key, prop)}>Approve</Button>
+                                <Button
+                                  size="sm"
+                                  className="bg-neon-cyan text-black hover:bg-neon-cyan/90 shadow-sm shadow-neon-cyan/30 border-0"
+                                  onClick={() => approveItem(key, prop)}
+                                >
+                                  Save Correction
+                                </Button>
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => setProposed(prev => { const n = { ...prev }; delete n[key]; return n; })}
+                                  onClick={() => {
+                                    setProposed(prev => { const n = { ...prev }; delete n[key]; return n; });
+                                    setEditedJsons(prev => { const n = { ...prev }; delete n[key]; return n; });
+                                  }}
                                 >
                                   Discard
                                 </Button>
@@ -1149,7 +1318,10 @@ function DropLogTab({ slug, sourcebookId, onStatus }: DropLogTabProps) {
 // Dedup tab
 // ---------------------------------------------------------------------------
 
-type DupGroup = { category: string; name: string; count: number; items: Record<string, unknown>[] };
+type DupGroup = {
+  category: string; name: string; count: number; items: Record<string, unknown>[];
+  cross_category?: boolean; categories?: string[];
+};
 type FindDuplicatesResponse = { slug: string; duplicates: DupGroup[]; total: number };
 
 interface DedupTabProps {
@@ -1226,12 +1398,40 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
       setRemoved(prev => new Set([...prev, key]));
       setSelectedCopies(prev => { const n = { ...prev }; delete n[key]; return n; });
       setEditedJsons(prev => { const n = { ...prev }; delete n[key]; return n; });
-      // Update status count
       setGroups(prev => {
         if (!prev) return prev;
         const remaining = prev.filter(g => `${g.category}:${g.name}` !== key);
         onStatusRef.current(remaining.length);
         return remaining;
+      });
+    } catch (e) {
+      setRemoveErrors(prev => ({ ...prev, [key]: e instanceof Error ? e.message : 'Remove failed' }));
+    } finally {
+      setRemoving(prev => { const s = new Set(prev); s.delete(key); return s; });
+    }
+  };
+
+  // Remove a single instance from one category (cross-category cleanup)
+  const removeFromCategory = async (group: DupGroup, fromCat: string) => {
+    const key = `${group.name}:x-cat:${fromCat}`;
+    setRemoving(prev => new Set([...prev, key]));
+    setRemoveErrors(prev => { const n = { ...prev }; delete n[key]; return n; });
+    try {
+      await apiClient.post('/api/admin/remove-duplicates', {
+        slug,
+        category: fromCat,
+        item_name: group.name,
+        force_remove: true,
+      });
+      setRemoved(prev => new Set([...prev, key]));
+      // If all categories in this group are now removed, remove the group from the list
+      setGroups(prev => {
+        if (!prev) return prev;
+        const groupKey = `${group.category}:${group.name}`;
+        const updatedGroups = prev.filter(g => `${g.category}:${g.name}` !== groupKey);
+        onStatusRef.current(updatedGroups.filter(g => g.cross_category).length +
+          updatedGroups.filter(g => !g.cross_category).length);
+        return updatedGroups;
       });
     } catch (e) {
       setRemoveErrors(prev => ({ ...prev, [key]: e instanceof Error ? e.message : 'Remove failed' }));
@@ -1266,19 +1466,86 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
       )}
 
       {groups !== null && groups.length > 0 && (() => {
-        // Group by category in CATEGORIES order
+        const crossCatGroups = groups.filter(g => g.cross_category);
+        // Within-category: exclude cross-category groups, then bucket by category
         const byCategory = CATEGORIES.reduce<Record<string, DupGroup[]>>((acc, cat) => {
-          const catGroups = groups.filter(g => g.category === cat);
+          const catGroups = groups.filter(g => !g.cross_category && g.category === cat);
           if (catGroups.length > 0) acc[cat] = catGroups;
           return acc;
         }, {});
 
         return (
         <div className="space-y-4">
+          {/* Cross-category duplicates */}
+          {crossCatGroups.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-text tracking-wide">Cross-category</span>
+                <span className="text-[11px] text-text-muted/60">{crossCatGroups.filter(g => !removed.has(`${g.category}:${g.name}`)).length} group{crossCatGroups.length !== 1 ? 's' : ''}</span>
+                <span className="flex-1 border-t border-border/30 ml-1" />
+              </div>
+              <p className="text-[11px] text-text-muted/60">
+                Same item name found in multiple categories. Remove from the incorrect category.
+              </p>
+              {crossCatGroups.map(group => {
+                const groupKey = `${group.category}:${group.name}`;
+                const isDone = (group.categories ?? []).every(cat => removed.has(`${group.name}:x-cat:${cat}`));
+                return (
+                  <div key={groupKey} className={`rounded border bg-surface-raised text-xs border-l-2 ${isDone ? 'border-border border-l-green-400/30' : 'border-border border-l-amber-400/40'}`}>
+                    <div className="flex items-start justify-between gap-2 p-3">
+                      <div className="space-y-1">
+                        <p className="font-medium text-text">{group.name}</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(group.categories ?? []).map(cat => (
+                            <span key={cat} className="px-1.5 py-0.5 rounded text-[10px] bg-amber-400/10 text-amber-400 border border-amber-400/20">{cat}</span>
+                          ))}
+                        </div>
+                      </div>
+                      {isDone ? (
+                        <CheckCircle className="h-4 w-4 text-green-400 mt-0.5 shrink-0" />
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5 shrink-0">
+                          {(group.categories ?? []).map(cat => {
+                            const catKey = `${group.name}:x-cat:${cat}`;
+                            const catDone = removed.has(catKey);
+                            const catBusy = removing.has(catKey);
+                            return catDone ? (
+                              <span key={cat} className="flex items-center gap-1 text-[11px] text-green-400">
+                                <CheckCircle className="h-3 w-3" /> removed from {cat}
+                              </span>
+                            ) : (
+                              <Button
+                                key={cat}
+                                size="sm"
+                                variant="outline"
+                                className="text-[11px] h-6 px-2"
+                                disabled={catBusy}
+                                onClick={() => removeFromCategory(group, cat)}
+                              >
+                                {catBusy ? <RefreshCw className="h-3 w-3 animate-spin" /> : `Remove from ${cat}`}
+                              </Button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                    {removeErrors[`${group.name}:x-cat`] && (
+                      <div className="px-3 pb-2">
+                        <ErrorBanner message={removeErrors[`${group.name}:x-cat`]} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {Object.keys(byCategory).length > 0 && (
           <p className="text-xs text-text-muted/60">
             Each group has multiple copies of the same item name within a category.
             "Keep latest" removes all earlier copies and retains the last-written version.
           </p>
+          )}
           {Object.entries(byCategory).map(([cat, catGroups]) => {
             const isCollapsed = collapsedCategories.has(cat);
             const pendingCount = catGroups.filter(g => !removed.has(`${g.category}:${g.name}`)).length;
@@ -1317,7 +1584,7 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
             const allKeys = [...new Set(group.items.flatMap(it => Object.keys(it)))];
 
             return (
-              <div key={key} className="rounded border border-border bg-surface-raised text-xs">
+              <div key={key} className={`rounded border bg-surface-raised text-xs border-l-2 ${isDone ? 'border-border border-l-green-400/30' : 'border-border border-l-amber-400/40'}`}>
                 {/* Header row */}
                 <div className="flex items-start justify-between gap-2 p-3">
                   <div className="space-y-0.5">
@@ -1479,7 +1746,7 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
                         >
                           {removing.has(key)
                             ? <><RefreshCw className="h-3 w-3 animate-spin mr-1" />Saving…</>
-                            : 'Confirm & Save'}
+                            : 'Save Correction'}
                         </Button>
                         <Button
                           size="sm"
@@ -1674,6 +1941,270 @@ function ReExtractTab({ slug, sourcebookId }: ReExtractTabProps) {
 }
 
 // ---------------------------------------------------------------------------
+// CorrectionsTab
+// ---------------------------------------------------------------------------
+
+function CorrectionsTab({
+  slug,
+  onStatus,
+}: {
+  slug: string | null;
+  onStatus: (count: number) => void;
+}) {
+  const onStatusRef = useRef(onStatus);
+  onStatusRef.current = onStatus;
+
+  const [corrections, setCorrections] = useState<GameDataCorrection[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Legacy scan state
+  const [proposed, setProposed] = useState<ProposedLegacyCorrection[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [showLegacy, setShowLegacy] = useState(false);
+
+  const load = useCallback(async (targetSlug: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiClient.get<{ corrections: GameDataCorrection[] }>(
+        `/api/admin/corrections?sourcebook_slug=${encodeURIComponent(targetSlug)}`
+      );
+      const list = data.corrections ?? [];
+      setCorrections(list);
+      onStatusRef.current(list.filter(c => c.stale === 1).length);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Failed to load corrections');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setCorrections([]);
+    setProposed([]);
+    setScanError(null);
+    setShowLegacy(false);
+    if (slug) load(slug);
+  }, [slug, load]);
+
+  async function handleDelete(id: string) {
+    try {
+      await apiClient.delete(`/api/admin/corrections/${id}`);
+      if (slug) load(slug);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Delete failed');
+    }
+  }
+
+  async function scanLegacy() {
+    if (!slug) return;
+    setScanning(true);
+    setScanError(null);
+    setProposed([]);
+    try {
+      const data = await apiClient.post<{ proposed: ProposedLegacyCorrection[]; total: number }>(
+        '/api/admin/corrections/scan-legacy',
+        { slug }
+      );
+      setProposed(data.proposed ?? []);
+    } catch (err) {
+      setScanError(err instanceof ApiError ? err.message : 'Scan failed');
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  async function approveLegacy() {
+    if (!slug || proposed.length === 0) return;
+    setApproving(true);
+    try {
+      for (const p of proposed) {
+        await apiClient.post('/api/admin/apply-gamedata-correction', {
+          slug,
+          category: p.category,
+          item_name: p.item_name,
+          field: p.field,
+          value: p.expansion_value,
+          source: 'migrated_from_option_a',
+        });
+      }
+      setProposed([]);
+      setShowLegacy(false);
+      if (slug) load(slug);
+    } catch (err) {
+      setScanError(err instanceof ApiError ? err.message : 'Approval failed');
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  if (!slug) return <EmptySlugPrompt verb="inspect corrections for" />;
+  if (loading) return <LoadingRow />;
+
+  const active = corrections.filter(c => c.stale === 0);
+  const stale = corrections.filter(c => c.stale === 1);
+
+  return (
+    <div className="flex flex-col gap-5">
+      {error && <ErrorBanner message={error} />}
+
+      {/* Active corrections */}
+      <div>
+        <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
+          Active Corrections ({active.length})
+        </h3>
+        {active.length === 0 ? (
+          <p className="text-xs text-green-400 flex items-center gap-1">
+            <CheckCircle className="h-4 w-4" /> No active corrections for this sourcebook
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {active.map(c => {
+              const typeLabel = c.correction_type === 'item_upsert' ? 'Upsert'
+                : c.correction_type === 'item_remove' ? 'Remove'
+                : 'Patch';
+              const typeBadgeClass = c.correction_type === 'item_upsert' ? 'text-blue-400'
+                : c.correction_type === 'item_remove' ? 'text-red-400'
+                : 'text-amber-400';
+              return (
+                <div key={c.id} className="flex items-start gap-3 rounded border border-border bg-surface-raised px-3 py-2 text-xs">
+                  <div className="flex-1 min-w-0">
+                    <span className="font-medium text-text">{c.item_name}</span>
+                    <span className="text-text-muted mx-1">·</span>
+                    <span className="text-neon-cyan">{c.category}</span>
+                    <span className="text-text-muted mx-1">·</span>
+                    <span className={typeBadgeClass}>[{typeLabel}]</span>
+                    {c.correction_type === 'field_patch' && c.field && (
+                      <>
+                        <span className="text-text-muted mx-1">·</span>
+                        <span className="text-amber-400">{c.field}</span>
+                        <div className="mt-1 text-text-muted">
+                          <span className="line-through">{c.old_value || '(empty)'}</span>
+                          <span className="mx-1">→</span>
+                          <span className="text-green-400">{c.new_value}</span>
+                        </div>
+                      </>
+                    )}
+                    {c.source !== 'manual' && (
+                      <span className="mt-1 inline-block text-[10px] text-text-muted/60">{c.source}</span>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => handleDelete(c.id)}
+                    className="shrink-0 p-1 rounded text-text-muted hover:text-red-400 hover:bg-red-950/30 transition-colors"
+                    title="Remove correction"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Stale corrections */}
+      {stale.length > 0 && (
+        <div>
+          <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-2">
+            Stale Corrections ({stale.length})
+          </h3>
+          <div className="flex flex-col gap-2">
+            {stale.map(c => {
+              const typeLabel = c.correction_type === 'item_upsert' ? 'Upsert'
+                : c.correction_type === 'item_remove' ? 'Remove'
+                : 'Patch';
+              return (
+                <div key={c.id} className="flex items-start gap-3 rounded border border-border/50 bg-surface-raised/50 px-3 py-2 text-xs opacity-60">
+                  <div className="flex-1 min-w-0">
+                    <span className="font-medium text-text">{c.item_name}</span>
+                    <span className="text-text-muted mx-1">·</span>
+                    <span className="text-text-muted">{c.category}</span>
+                    <span className="text-text-muted mx-1">·</span>
+                    <span className="text-text-muted">[{typeLabel}]</span>
+                    {c.correction_type === 'field_patch' && c.field && (
+                      <>
+                        <span className="text-text-muted mx-1">·</span>
+                        <span className="text-text-muted">{c.field}</span>
+                      </>
+                    )}
+                    {c.stale_reason && (
+                      <span className="ml-2 text-[10px] text-amber-400/70">({c.stale_reason})</span>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => handleDelete(c.id)}
+                    className="shrink-0 p-1 rounded text-text-muted hover:text-red-400 hover:bg-red-950/30 transition-colors"
+                    title="Remove correction"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Legacy migration panel (cyberpunk-red only) */}
+      {slug && LEGACY_SCAN_SLUGS.has(slug) && (
+        <div className="rounded border border-border/50 bg-surface-raised/30">
+          <button
+            onClick={() => setShowLegacy(v => !v)}
+            className="w-full flex items-center gap-2 px-3 py-2 text-xs text-text-muted hover:text-text transition-colors"
+          >
+            <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${showLegacy ? 'rotate-90' : ''}`} />
+            <span className="font-medium">Import Legacy Corrections (Option A)</span>
+          </button>
+          {showLegacy && (
+            <div className="px-3 pb-3 flex flex-col gap-3">
+              <p className="text-xs text-text-muted">
+                Scan the expansion JSON for fields that differ from the base catalog.
+                Proposed corrections will be imported as overlay records.
+              </p>
+              {scanError && <ErrorBanner message={scanError} />}
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={scanLegacy} disabled={scanning}>
+                  {scanning ? <RefreshCw className="h-3 w-3 animate-spin mr-1" /> : <Zap className="h-3 w-3 mr-1" />}
+                  Scan
+                </Button>
+                {proposed.length > 0 && (
+                  <Button size="sm" onClick={approveLegacy} disabled={approving}>
+                    {approving ? <RefreshCw className="h-3 w-3 animate-spin mr-1" /> : <CheckCircle className="h-3 w-3 mr-1" />}
+                    Approve {proposed.length} correction{proposed.length !== 1 ? 's' : ''}
+                  </Button>
+                )}
+              </div>
+              {proposed.length > 0 && (
+                <div className="flex flex-col gap-1.5">
+                  {proposed.map((p, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs rounded border border-border/40 bg-surface px-2 py-1.5">
+                      <span className="text-neon-cyan">{p.category}</span>
+                      <span className="text-text-muted">·</span>
+                      <span className="font-medium text-text">{p.item_name}</span>
+                      <span className="text-text-muted">·</span>
+                      <span className="text-amber-400">{p.field}</span>
+                      <span className="text-text-muted mx-1 flex-1 truncate">
+                        <span className="line-through">{p.base_value || '(empty)'}</span>
+                        <span className="mx-1">→</span>
+                        <span className="text-green-400">{p.expansion_value}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Main page
 // ---------------------------------------------------------------------------
 
@@ -1702,6 +2233,25 @@ export function SourcebookAuditPage() {
     }));
   }, []);
 
+  // Prefetch correction counts for all sourcebooks when on the corrections tab.
+  useEffect(() => {
+    if (activeTab !== 'corrections' || sourcebooks.length === 0) return;
+    sourcebooks.forEach(async s => {
+      if (!s.source_name) return;
+      const slug = s.source_name;
+      try {
+        const data = await apiClient.get<{ corrections: Array<{ stale: number }> }>(
+          `/api/admin/corrections?sourcebook_slug=${encodeURIComponent(slug)}`
+        );
+        const staleCount = (data.corrections ?? []).filter(c => c.stale === 1).length;
+        setStatusCache(prev => ({
+          ...prev,
+          [slug]: { ...(prev[slug] ?? {}), corrections: staleCount },
+        }));
+      } catch { /* non-fatal */ }
+    });
+  }, [activeTab, sourcebooks]);
+
   // Prefetch dedup counts for all sourcebooks when on the dedup tab.
   useEffect(() => {
     if (activeTab !== 'dedup' || sourcebooks.length === 0) return;
@@ -1724,7 +2274,7 @@ export function SourcebookAuditPage() {
   // Audit flags and dedup are excluded — they use different/heavier endpoints and
   // handle their own per-selection loading rather than prefetching all sourcebooks.
   useEffect(() => {
-    if (activeTab === 'audit-flags' || activeTab === 'dedup' || activeTab === 're-extract' || sourcebooks.length === 0) return;
+    if (activeTab === 'audit-flags' || activeTab === 'dedup' || activeTab === 're-extract' || activeTab === 'corrections' || sourcebooks.length === 0) return;
     sourcebooks.forEach(async s => {
       if (!s.source_name) return;
       const slug = s.source_name;
@@ -1825,41 +2375,49 @@ export function SourcebookAuditPage() {
           })}
         </div>
 
-        {/* Tab content */}
+        {/* Tab content — all tabs stay mounted to preserve in-progress state (audit results,
+            proposed fixes, etc.) across tab switches. Only the active tab is visible. */}
         <div className="flex-1 overflow-y-auto p-5">
-          {activeTab === 'audit-flags' && (
+          <div className={activeTab !== 'audit-flags' ? 'hidden' : ''}>
             <AuditFlagsTab
               slug={selectedSlug}
               onStatus={count => { if (selectedSlug) handleStatus(selectedSlug, 'audit-flags', count); }}
               sourceSlugs={sourcebooks.map(s => s.source_name).filter((s): s is string => s !== null)}
             />
-          )}
-          {activeTab === 'merged-rows' && (
+          </div>
+          <div className={activeTab !== 'merged-rows' ? 'hidden' : ''}>
             <MergedRowsTab
               slug={selectedSlug}
               onStatus={count => { if (selectedSlug) handleStatus(selectedSlug, 'merged-rows', count); }}
               sourceSlugs={sourcebooks.map(s => s.source_name).filter((s): s is string => s !== null)}
             />
-          )}
-          {activeTab === 'drop-log' && (
+          </div>
+          <div className={activeTab !== 'drop-log' ? 'hidden' : ''}>
             <DropLogTab
               slug={selectedSlug}
               sourcebookId={selectedBook?.id ?? null}
               onStatus={count => { if (selectedSlug) handleStatus(selectedSlug, 'drop-log', count); }}
+              sourceSlugs={sourcebooks.map(s => s.source_name).filter((s): s is string => s !== null)}
             />
-          )}
-          {activeTab === 'dedup' && (
+          </div>
+          <div className={activeTab !== 'dedup' ? 'hidden' : ''}>
             <DedupTab
               slug={selectedSlug}
               onStatus={count => { if (selectedSlug) handleStatus(selectedSlug, 'dedup', count); }}
             />
-          )}
-          {activeTab === 're-extract' && (
+          </div>
+          <div className={activeTab !== 're-extract' ? 'hidden' : ''}>
             <ReExtractTab
               slug={selectedSlug}
               sourcebookId={selectedBook?.id ?? null}
             />
-          )}
+          </div>
+          <div className={activeTab !== 'corrections' ? 'hidden' : ''}>
+            <CorrectionsTab
+              slug={selectedSlug}
+              onStatus={count => { if (selectedSlug) handleStatus(selectedSlug, 'corrections', count); }}
+            />
+          </div>
         </div>
       </div>
     </div>
