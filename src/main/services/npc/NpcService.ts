@@ -1,0 +1,367 @@
+import { randomUUID } from 'crypto';
+import type { DatabaseService } from '../database/sqlite.js';
+import type { LLMClient } from '../llm/LLMClient.js';
+import { ValidationError, NotFoundError, ServiceUnavailableError } from '../../../shared/errors.js';
+import { validateNpcCreate, validateNpcUpdate, validateNpcRelation, validateNpcRelationUpdate, formatNpcValidationErrors } from './npc-schema.js';
+
+export interface NpcRow {
+  id: string;
+  campaign_id: string;
+  name: string;
+  relationship: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
+  attitude_score: number;
+  organization: string | null;
+  position: string | null;
+  first_met: string;
+  last_interaction: string | null;
+  backstory: string | null;
+  personality_traits: string[];
+  plot_hooks: string[];
+  favors_owed: number;
+  notes: string | null;
+  stats: Record<string, number> | null;
+  skills: Record<string, number> | null;
+  created_by: 'ai' | 'player' | 'manual';
+  ai_generated_at: string | null;
+  tags: string[];
+  pinned: boolean;
+  created_at: string;
+}
+
+export interface NpcRelationRow {
+  id: string;
+  campaign_id: string;
+  source_npc_id: string;
+  target_npc_id: string | null;
+  target_label: string | null;
+  relation_type: string;
+  attitude_score: number;
+  description: string | null;
+  visibility: 'public' | 'private';
+  pinned: boolean;
+  created_at: string;
+}
+
+export interface NpcInteractionRow {
+  id: string;
+  npc_id: string;
+  campaign_id: string;
+  session_id: string | null;
+  summary: string;
+  created_at: string;
+}
+
+export interface NpcGMSummary {
+  name: string;
+  role: string | null;
+  relationship: string;
+  organization: string | null;
+  notes: string | null;
+  favors_owed: number;
+  pending_pipeline_count: number;
+}
+
+function parseJsonField<T>(raw: string | null, fallback: T): T {
+  if (raw == null) return fallback;
+  try { return JSON.parse(raw) as T; } catch { return fallback; }
+}
+
+function rowToNpc(row: Record<string, unknown>): NpcRow {
+  return {
+    ...row,
+    personality_traits: parseJsonField(row.personality_traits as string | null, []),
+    plot_hooks: parseJsonField(row.plot_hooks as string | null, []),
+    tags: parseJsonField(row.tags as string | null, []),
+    stats: parseJsonField(row.stats as string | null, null),
+    skills: parseJsonField(row.skills as string | null, null),
+    pinned: (row.pinned as number) === 1,
+  } as unknown as NpcRow;
+}
+
+function rowToRelation(row: Record<string, unknown>): NpcRelationRow {
+  return { ...row, pinned: (row.pinned as number) === 1 } as NpcRelationRow;
+}
+
+export class NpcService {
+  constructor(
+    private db: DatabaseService,
+    private llmClient?: LLMClient,
+  ) {}
+
+  list(campaignId: string, opts?: {
+    search?: string;
+    relationship?: string;
+    pinned?: boolean;
+    org?: string;
+  }): NpcRow[] {
+    const db = this.db.getDatabase();
+    const { search, relationship, pinned, org } = opts ?? {};
+
+    if (search) {
+      // FTS5 MATCH literal: wrap in double-quotes, escape embedded quotes to prevent FTS5 injection
+      const sanitized = '"' + search.replace(/"/g, '""') + '"*';
+      const rows = db.prepare(`
+        SELECT npcs.* FROM npcs
+        JOIN npcs_fts ON npcs.rowid = npcs_fts.rowid
+        WHERE npcs.campaign_id = ? AND npcs_fts MATCH ?
+        ORDER BY npcs.last_interaction DESC NULLS LAST
+      `).all(campaignId, sanitized) as Record<string, unknown>[];
+      return rows.map(rowToNpc);
+    }
+
+    const conditions: string[] = ['campaign_id = ?'];
+    const params: unknown[] = [campaignId];
+
+    if (relationship) { conditions.push('relationship = ?'); params.push(relationship); }
+    if (pinned !== undefined) { conditions.push('pinned = ?'); params.push(pinned ? 1 : 0); }
+    if (org) { conditions.push('organization = ?'); params.push(org); }
+
+    const rows = db.prepare(
+      `SELECT * FROM npcs WHERE ${conditions.join(' AND ')} ORDER BY last_interaction DESC NULLS LAST, created_at DESC`
+    ).all(...params) as Record<string, unknown>[];
+    return rows.map(rowToNpc);
+  }
+
+  get(campaignId: string, npcId: string): NpcRow {
+    const row = this.db.getDatabase()
+      .prepare('SELECT * FROM npcs WHERE id = ? AND campaign_id = ?')
+      .get(npcId, campaignId) as Record<string, unknown> | undefined;
+    if (!row) throw new NotFoundError('NPC not found');
+    return rowToNpc(row);
+  }
+
+  create(campaignId: string, data: Record<string, unknown>): NpcRow {
+    if (!validateNpcCreate(data)) {
+      throw new ValidationError(formatNpcValidationErrors(validateNpcCreate.errors));
+    }
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const db = this.db.getDatabase();
+    db.prepare(`
+      INSERT INTO npcs (
+        id, campaign_id, name, relationship, attitude_score, organization, position,
+        first_met, last_interaction, backstory, personality_traits, plot_hooks,
+        favors_owed, notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id, campaignId,
+      data.name,
+      data.relationship ?? 'neutral',
+      data.attitude_score ?? 0,
+      data.organization ?? null,
+      data.position ?? null,
+      data.first_met,
+      data.last_interaction ?? null,
+      data.backstory ?? null,
+      JSON.stringify(data.personality_traits ?? []),
+      JSON.stringify(data.plot_hooks ?? []),
+      data.favors_owed ?? 0,
+      data.notes ?? null,
+      JSON.stringify(data.stats ?? {}),
+      JSON.stringify(data.skills ?? {}),
+      data.created_by ?? 'manual',
+      data.created_by === 'ai' ? now : null,
+      JSON.stringify(data.tags ?? []),
+      data.pinned ? 1 : 0,
+      now,
+      now,
+    );
+    return this.get(campaignId, id);
+  }
+
+  update(campaignId: string, npcId: string, data: Record<string, unknown>): NpcRow {
+    this.get(campaignId, npcId); // throws NotFoundError if not found
+    if (!validateNpcUpdate(data)) {
+      throw new ValidationError(formatNpcValidationErrors(validateNpcUpdate.errors));
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    const jsonFields = new Set(['personality_traits', 'plot_hooks', 'tags', 'stats', 'skills']);
+    for (const [key, val] of Object.entries(data)) {
+      if (key === 'pinned') {
+        sets.push('pinned = ?'); params.push(val ? 1 : 0);
+      } else if (jsonFields.has(key)) {
+        sets.push(`${key} = ?`); params.push(JSON.stringify(val));
+      } else {
+        sets.push(`${key} = ?`); params.push(val);
+      }
+    }
+    if (sets.length === 0) return this.get(campaignId, npcId);
+    sets.push('updated_at = ?');
+    params.push(new Date().toISOString(), npcId, campaignId);
+    this.db.getDatabase().prepare(
+      `UPDATE npcs SET ${sets.join(', ')} WHERE id = ? AND campaign_id = ?`
+    ).run(...params);
+    return this.get(campaignId, npcId);
+  }
+
+  delete(campaignId: string, npcId: string): void {
+    this.get(campaignId, npcId); // throws NotFoundError if not found
+    this.db.getDatabase()
+      .prepare('DELETE FROM npcs WHERE id = ? AND campaign_id = ?')
+      .run(npcId, campaignId);
+  }
+
+  listRelations(campaignId: string, npcId: string): NpcRelationRow[] {
+    this.get(campaignId, npcId);
+    const rows = this.db.getDatabase()
+      .prepare('SELECT * FROM npc_relations WHERE source_npc_id = ? AND campaign_id = ? ORDER BY pinned DESC, created_at DESC')
+      .all(npcId, campaignId) as Record<string, unknown>[];
+    return rows.map(rowToRelation);
+  }
+
+  addRelation(campaignId: string, npcId: string, data: Record<string, unknown>): NpcRelationRow {
+    this.get(campaignId, npcId);
+    if (!validateNpcRelation(data)) {
+      throw new ValidationError(formatNpcValidationErrors(validateNpcRelation.errors));
+    }
+    // Cross-campaign validation: verify target_npc_id belongs to same campaign
+    if (data.target_npc_id) {
+      const target = this.db.getDatabase()
+        .prepare('SELECT id FROM npcs WHERE id = ? AND campaign_id = ?')
+        .get(data.target_npc_id as string, campaignId);
+      if (!target) throw new NotFoundError('Target NPC not found in this campaign');
+    }
+    const id = randomUUID();
+    this.db.getDatabase().prepare(`
+      INSERT INTO npc_relations (
+        id, campaign_id, source_npc_id, target_npc_id, target_label,
+        relation_type, attitude_score, description, visibility, pinned, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `).run(
+      id, campaignId, npcId,
+      data.target_npc_id ?? null,
+      data.target_label ?? null,
+      data.relation_type,
+      data.attitude_score ?? 0,
+      data.description ?? null,
+      data.visibility ?? 'public',
+      data.pinned ? 1 : 0,
+    );
+    const row = this.db.getDatabase()
+      .prepare('SELECT * FROM npc_relations WHERE id = ?')
+      .get(id) as Record<string, unknown>;
+    return rowToRelation(row);
+  }
+
+  updateRelation(campaignId: string, npcId: string, rid: string, data: Record<string, unknown>): NpcRelationRow {
+    const existing = this.db.getDatabase()
+      .prepare('SELECT * FROM npc_relations WHERE id = ? AND source_npc_id = ? AND campaign_id = ?')
+      .get(rid, npcId, campaignId);
+    if (!existing) throw new NotFoundError('Relation not found');
+    if (!validateNpcRelationUpdate(data)) {
+      throw new ValidationError(formatNpcValidationErrors(validateNpcRelationUpdate.errors));
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    for (const [key, val] of Object.entries(data)) {
+      if (key === 'pinned') { sets.push('pinned = ?'); params.push(val ? 1 : 0); }
+      else { sets.push(`${key} = ?`); params.push(val); }
+    }
+    if (sets.length > 0) {
+      params.push(rid, npcId, campaignId);
+      this.db.getDatabase().prepare(
+        `UPDATE npc_relations SET ${sets.join(', ')} WHERE id = ? AND source_npc_id = ? AND campaign_id = ?`
+      ).run(...params);
+    }
+    const row = this.db.getDatabase()
+      .prepare('SELECT * FROM npc_relations WHERE id = ?')
+      .get(rid) as Record<string, unknown>;
+    return rowToRelation(row);
+  }
+
+  deleteRelation(campaignId: string, npcId: string, rid: string): void {
+    const existing = this.db.getDatabase()
+      .prepare('SELECT id FROM npc_relations WHERE id = ? AND source_npc_id = ? AND campaign_id = ?')
+      .get(rid, npcId, campaignId);
+    if (!existing) throw new NotFoundError('Relation not found');
+    this.db.getDatabase()
+      .prepare('DELETE FROM npc_relations WHERE id = ?')
+      .run(rid);
+  }
+
+  addInteraction(campaignId: string, npcId: string, data: { summary: string; sessionId?: string }): NpcInteractionRow {
+    this.get(campaignId, npcId);
+    if (!data.summary || data.summary.length > 1000) {
+      throw new ValidationError('summary is required and must be <= 1000 characters');
+    }
+    const id = randomUUID();
+    const db = this.db.getDatabase();
+    db.prepare(`
+      INSERT INTO npc_interactions (id, npc_id, campaign_id, session_id, summary, created_at)
+      VALUES (?, ?, ?, ?, ?, datetime('now'))
+    `).run(id, npcId, campaignId, data.sessionId ?? null, data.summary);
+    // Update last_interaction timestamp
+    db.prepare('UPDATE npcs SET last_interaction = datetime(\'now\') WHERE id = ? AND campaign_id = ?')
+      .run(npcId, campaignId);
+    return db.prepare('SELECT * FROM npc_interactions WHERE id = ?').get(id) as NpcInteractionRow;
+  }
+
+  getNpcNames(campaignId: string): Array<{ id: string; name: string }> {
+    return this.db.getDatabase()
+      .prepare('SELECT id, name FROM npcs WHERE campaign_id = ? ORDER BY name')
+      .all(campaignId) as Array<{ id: string; name: string }>;
+  }
+
+  listForGMContext(campaignId: string): NpcGMSummary[] {
+    const rows = this.db.getDatabase().prepare(`
+      SELECT
+        n.name,
+        n.position AS role,
+        n.relationship,
+        n.organization,
+        n.notes,
+        n.favors_owed,
+        COUNT(CASE WHEN ci.resolved_at IS NULL AND ci.attributed_npc_id = n.id THEN 1 END) AS pending_pipeline_count
+      FROM npcs n
+      LEFT JOIN campaign_intel ci ON ci.attributed_npc_id = n.id AND ci.campaign_id = n.campaign_id
+      WHERE n.campaign_id = ?
+      GROUP BY n.id
+      ORDER BY n.pinned DESC, n.last_interaction DESC NULLS LAST
+    `).all(campaignId) as Array<{
+      name: string; role: string | null; relationship: string;
+      organization: string | null; notes: string | null;
+      favors_owed: number; pending_pipeline_count: number;
+    }>;
+    return rows;
+  }
+
+  async aiCreate(campaignId: string, prompt: string): Promise<NpcRow> {
+    if (!this.llmClient) {
+      throw new ServiceUnavailableError('LLM client not available');
+    }
+    const systemPrompt = [
+      'You are a Cyberpunk Red GM generating an NPC.',
+      'Return ONLY valid JSON with these fields:',
+      '{ name, relationship, organization, position, backstory, personality_traits[], notes, stats? }',
+      'relationship must be one of: friendly, neutral, hostile, allied, enemy',
+      'No prose. No markdown. No code fences.',
+    ].join(' ');
+    let raw: string;
+    try {
+      const response = await this.llmClient.complete(systemPrompt, prompt);
+      raw = response.text;
+    } catch (err) {
+      throw new ValidationError('LLM request failed: ' + (err instanceof Error ? err.message : String(err)));
+    }
+    let parsed: unknown;
+    try {
+      // Strip code fences if LLM wraps output despite instruction
+      const cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/, '$1').trim();
+      parsed = JSON.parse(cleaned);
+    } catch {
+      throw new ValidationError('AI returned invalid JSON');
+    }
+    // CRITICAL: Validate LLM output against same schema as manual create
+    const dataWithDefaults = {
+      first_met: new Date().toISOString().split('T')[0],
+      relationship: 'neutral',
+      ...(parsed as Record<string, unknown>),
+      created_by: 'ai',
+    };
+    if (!validateNpcCreate(dataWithDefaults)) {
+      throw new ValidationError('AI response failed validation: ' + formatNpcValidationErrors(validateNpcCreate.errors));
+    }
+    return this.create(campaignId, dataWithDefaults as unknown as Record<string, unknown>);
+  }
+}
