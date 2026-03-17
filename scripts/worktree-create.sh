@@ -65,9 +65,9 @@ done
 # --- Create worktree ---
 
 echo "==> Creating worktree: ${WORKTREE_DIR} (branch: ${BRANCH})"
-# Attach to existing branch if present, otherwise create it
+# Attach to existing branch if present, otherwise create it from master
 git -C "${PRIMARY_ROOT}" worktree add "${WORKTREE_DIR}" "${BRANCH}" 2>/dev/null || \
-  git -C "${PRIMARY_ROOT}" worktree add -b "${BRANCH}" "${WORKTREE_DIR}"
+  git -C "${PRIMARY_ROOT}" worktree add -b "${BRANCH}" "${WORKTREE_DIR}" master
 
 # --- Install dependencies and build ---
 
