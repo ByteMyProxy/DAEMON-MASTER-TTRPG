@@ -244,8 +244,21 @@ function parseExtractionTimeout(): number {
 }
 
 const GAME_DATA_CLI_TIMEOUT_MS = parseExtractionTimeout();
-
 const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS });
+const vectorService = new VectorizationService(chromadb, db, gameDataService, extractionLlmClient);
+
+// Non-blocking startup sync — runs after ChromaDB is ready
+vectorService.syncGameData().catch(err =>
+  console.warn('[Server] Startup game data sync failed:', err instanceof Error ? err.message : String(err))
+);
+
+const llmClient = new LLMClient();
+const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
+const entityExtractor = new EntityExtractor(llmClient, db);
+const ragSearch = new RAGSearchService(vectorService, db);
+const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
+const netrunningService = new NetrunningService(db, campaignManager, llmClient);
+const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService);
 
 // Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior

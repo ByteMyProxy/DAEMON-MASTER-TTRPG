@@ -112,6 +112,8 @@ export interface TextChunk {
   token_count: number;
   section_title?: string;   // H1/H2 header; "Page N" for PDFs
   section_path?: string;    // "H1 > H2" full breadcrumb; undefined for PDFs
+  content_type?: string;    // 'rule'|'table'|'example'|'lore'|'mechanic'|'other'
+  tags?: string[];          // parsed from JSON; undefined until classified
 }
 
 export interface ChunkMetadata {
@@ -120,6 +122,8 @@ export interface ChunkMetadata {
   page_start: number;
   page_end: number;
   filename: string;
+  content_type?: string;    // null until classified
+  tags?: string;            // raw JSON string from DB
 }
 
 export interface ChunkResult {
@@ -133,6 +137,11 @@ export type EntityType = 'npc' | 'location' | 'corporation' | 'gear';
 
 /** Valid entity types as a Set, for runtime validation in application code */
 export const VALID_ENTITY_TYPES = new Set<EntityType>(['npc', 'location', 'corporation', 'gear']);
+
+export type ContentType = 'rule' | 'table' | 'example' | 'lore' | 'mechanic' | 'other';
+
+/** Valid content_type values as a Set, for runtime validation */
+export const VALID_CONTENT_TYPES = new Set<ContentType>(['rule', 'table', 'example', 'lore', 'mechanic', 'other']);
 
 export interface NPCProperties {
   role?: string;
@@ -190,6 +199,7 @@ export interface SearchQuery {
   max_results?: number;
   entity_types?: EntityType[];
   document_filter?: string;
+  content_type?: string;        // optional pre-filter: 'rule'|'table'|'example'|'lore'|'mechanic'|'other'
 }
 
 export interface EntitySearchResult {

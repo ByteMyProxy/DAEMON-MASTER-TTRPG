@@ -1,5 +1,5 @@
 import { ValidationError } from '../../../shared/errors.js';
-import { VALID_ENTITY_TYPES } from '../../../shared/types/rag.js';
+import { VALID_ENTITY_TYPES, VALID_CONTENT_TYPES, type ContentType } from '../../../shared/types/rag.js';
 import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import type {
@@ -65,6 +65,8 @@ interface BM25Result {
   page_start: number;
   page_end: number;
   filename: string;
+  content_type: string | null;
+  tags: string | null;
 }
 
 export const RRF_K = 60;
@@ -100,6 +102,8 @@ export function rrfMerge(
             page_start: result.page_start,
             page_end: result.page_end,
             filename: result.filename,
+            content_type: result.content_type ?? undefined,
+            tags: result.tags ?? undefined,
           },
         },
       });
@@ -160,6 +164,11 @@ export class RAGSearchService {
       throw new ValidationError('Invalid document_filter format');
     }
 
+    // Validate content_type against allowlist (defense-in-depth; SQL already uses parameterized query)
+    if (query.content_type && !VALID_CONTENT_TYPES.has(query.content_type as ContentType)) {
+      throw new ValidationError('content_type must be one of: rule, table, example, lore, mechanic, other');
+    }
+
     const maxResults = Math.min(Math.max(1, query.max_results ?? 8), 20);
 
     // Discover active global collections from DB — capped to prevent fan-out amplification.
@@ -210,7 +219,31 @@ export class RAGSearchService {
     const bm25Results = this.bm25Search(query, maxResults);
 
     // Reciprocal Rank Fusion merge
-    const chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
+    let chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
+
+    // Backfill content_type/tags for vector-only hits (BM25 hits already carry these from SQL)
+    const missingClassification = chunks.filter(c => c.metadata.content_type == null);
+    if (missingClassification.length > 0) {
+      const ids = missingClassification.map(c => c.chunk_id);
+      const placeholders = ids.map(() => '?').join(', ');
+      const rows = this.db.getDatabase().prepare(
+        `SELECT id, content_type, tags FROM text_chunks WHERE id IN (${placeholders})`
+      ).all(...ids) as Array<{ id: string; content_type: string | null; tags: string | null }>;
+      const classMap = new Map(rows.map(r => [r.id, r]));
+      chunks = chunks.map(c => {
+        if (c.metadata.content_type != null) return c;
+        const row = classMap.get(c.chunk_id);
+        if (!row) return c;
+        return {
+          ...c,
+          metadata: {
+            ...c.metadata,
+            content_type: row.content_type ?? undefined,
+            tags: row.tags ?? undefined,
+          },
+        };
+      });
+    }
 
     // Score and format entity results
     const entities = this.scoreEntities(entityRows, query.query);
@@ -343,18 +376,27 @@ export class RAGSearchService {
       params.push(query.document_filter);
     }
 
+    // Content type filter — inserted before maxResults (milestone note §4: LIMIT is always last param)
+    let contentTypeFilter = '';
+    if (query.content_type) {
+      contentTypeFilter = `AND tc.content_type = ?`;
+      params.push(query.content_type);
+    }
+
     params.push(maxResults);
 
     try {
       return this.db.getDatabase().prepare(`
         SELECT cf.chunk_id, cf.content, cf.document_id,
-               tc.chunk_index, tc.page_start, tc.page_end, d.filename
+               tc.chunk_index, tc.page_start, tc.page_end, d.filename,
+               tc.content_type, tc.tags
         FROM chunks_fts cf
         JOIN text_chunks tc ON cf.chunk_id = tc.id
         JOIN documents d ON tc.document_id = d.id
         WHERE chunks_fts MATCH ?
           AND d.status = 'ready'
           ${scopeFilter}
+          ${contentTypeFilter}
         ORDER BY cf.rank
         LIMIT ?
       `).all(...params) as BM25Result[];
@@ -431,9 +473,21 @@ export class RAGSearchService {
       const pages = chunk.metadata.page_start === chunk.metadata.page_end
         ? `${chunk.metadata.page_start}`
         : `${chunk.metadata.page_start}-${chunk.metadata.page_end}`;
+      const typeAttr = chunk.metadata.content_type
+        ? ` type="${escapeXml(chunk.metadata.content_type)}"`
+        : '';
+      let tagsAttr = '';
+      if (chunk.metadata.tags) {
+        try {
+          const tagArr = JSON.parse(chunk.metadata.tags) as string[];
+          if (Array.isArray(tagArr) && tagArr.length > 0) {
+            tagsAttr = ` tags="${escapeXml(tagArr.join(','))}"`;
+          }
+        } catch { /* skip malformed tags */ }
+      }
       items.push({
         type: 'chunk',
-        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}">\n      ${escapedContent}\n    </chunk>`,
+        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}"${typeAttr}${tagsAttr}>\n      ${escapedContent}\n    </chunk>`,
         relevance: chunk.score,
       });
     }
