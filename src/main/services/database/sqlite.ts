@@ -72,6 +72,12 @@ export class DatabaseService {
     if (currentVersion < 14) {
       this.migrateToV14();
     }
+    if (currentVersion < 15) {
+      this.migrateToV15();
+    }
+    if (currentVersion < 16) {
+      this.migrateToV16();
+    }
   }
 
   private migrateToV14(): void {
@@ -80,6 +86,38 @@ export class DatabaseService {
       this.db.exec(`ALTER TABLE sessions ADD COLUMN name TEXT`);
       this.db.exec(`ALTER TABLE sessions ADD COLUMN name_locked INTEGER NOT NULL DEFAULT 0`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(14);
+    })();
+  }
+
+  private migrateToV15(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS gamedata_corrections (
+          id TEXT PRIMARY KEY,
+          sourcebook_slug TEXT NOT NULL,
+          category TEXT NOT NULL,
+          item_name TEXT NOT NULL,
+          field TEXT NOT NULL,
+          old_value TEXT NOT NULL,
+          new_value TEXT NOT NULL,
+          source TEXT NOT NULL,
+          approved_at TEXT NOT NULL,
+          applied_at TEXT,
+          stale INTEGER NOT NULL DEFAULT 0,
+          stale_reason TEXT
+        );
+        CREATE INDEX idx_corrections_slug_cat ON gamedata_corrections(sourcebook_slug, category);
+        CREATE INDEX idx_corrections_active ON gamedata_corrections(stale, approved_at);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(15);
+    })();
+  }
+
+  private migrateToV16(): void {
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE gamedata_corrections ADD COLUMN correction_type TEXT NOT NULL DEFAULT 'field_patch'`);
+      this.db.exec(`ALTER TABLE gamedata_corrections ADD COLUMN item_json TEXT`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(16);
     })();
   }
 

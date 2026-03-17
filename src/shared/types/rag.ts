@@ -207,3 +207,25 @@ export interface UnifiedSearchResult {
 
 /** Alias for acceptance criteria naming */
 export type SearchResult = UnifiedSearchResult;
+
+// === Game Data Corrections ===
+
+export type StaleReason = 'item_not_found' | 'field_not_found' | 'value_changed';
+export type CorrectionType = 'field_patch' | 'item_upsert' | 'item_remove';
+
+export interface GameDataCorrection {
+  id: string;
+  correction_type: CorrectionType;  // default 'field_patch' for legacy rows
+  sourcebook_slug: string;
+  category: string;
+  item_name: string;
+  field: string;           // empty string for item_upsert / item_remove
+  old_value: string;       // empty string for item_upsert / item_remove
+  new_value: string;       // empty string for item_upsert / item_remove
+  item_json: string | null;// full item JSON for item_upsert; null otherwise
+  source: string;
+  approved_at: string;
+  applied_at: string | null;
+  stale: number;           // 0 = active, 1 = stale
+  stale_reason: StaleReason | null;
+}
