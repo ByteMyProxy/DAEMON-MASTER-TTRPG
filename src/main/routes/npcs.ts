@@ -21,6 +21,18 @@ router.get('/:id/npcs', async (req: Request, res: Response, next: NextFunction) 
   } catch (error) { next(error); }
 });
 
+// POST /:id/npcs/preview - AI-generate NPC data without saving (llmRateLimit applied in server.ts)
+router.post('/:id/npcs/preview', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
+    const { prompt } = req.body as { prompt?: string };
+    if (!prompt || typeof prompt !== 'string') throw new ValidationError('prompt is required');
+    const data = await svc.npcService.aiPreview(prompt);
+    res.json(data);
+  } catch (error) { next(error); }
+});
+
 // POST /:id/npcs/generate - AI-generated NPC (llmRateLimit applied in server.ts)
 router.post('/:id/npcs/generate', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -122,16 +134,31 @@ router.delete('/:id/npcs/:nid/relations/:rid', async (req: Request, res: Respons
   } catch (error) { next(error); }
 });
 
+// GET /:id/npcs/:nid/interactions - List interactions
+router.get('/:id/npcs/:nid/interactions', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
+    if (!isValidUUID(req.params.nid)) throw new ValidationError('Invalid NPC ID format');
+    const interactions = svc.npcService.listInteractions(req.params.id, req.params.nid);
+    res.json(interactions);
+  } catch (error) { next(error); }
+});
+
 // POST /:id/npcs/:nid/interactions - Add interaction
 router.post('/:id/npcs/:nid/interactions', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
     if (!isValidUUID(req.params.nid)) throw new ValidationError('Invalid NPC ID format');
-    const { summary, session_id } = req.body as { summary?: string; session_id?: string };
+    // S5: validate summary is non-empty; A1: accept camelCase sessionId from client
+    const { summary, sessionId } = req.body as { summary?: string; sessionId?: string };
+    if (!summary || typeof summary !== 'string' || !summary.trim()) {
+      throw new ValidationError('summary is required');
+    }
     const interaction = svc.npcService.addInteraction(req.params.id, req.params.nid, {
-      summary: summary ?? '',
-      sessionId: session_id,
+      summary,
+      sessionId,
     });
     res.status(201).json(interaction);
   } catch (error) { next(error); }

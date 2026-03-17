@@ -115,11 +115,39 @@ export function deleteNpc(campaignId: string, npcId: string): Promise<void> {
   return apiClient.delete(`/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}`);
 }
 
+export function listNpcRelations(campaignId: string, npcId: string): Promise<NpcRelationRow[]> {
+  return apiClient.get<NpcRelationRow[]>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/relations`
+  );
+}
+
 export function addNpcRelation(
   campaignId: string, npcId: string, data: Partial<NpcRelationRow>
 ): Promise<NpcRelationRow> {
   return apiClient.post<NpcRelationRow>(
     `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/relations`, data
+  );
+}
+
+export function patchNpcRelation(
+  campaignId: string, npcId: string, relationId: string, data: Partial<NpcRelationRow>
+): Promise<NpcRelationRow> {
+  return apiClient.patch<NpcRelationRow>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/relations/${enc(relationId)}`, data
+  );
+}
+
+export function deleteNpcRelation(
+  campaignId: string, npcId: string, relationId: string
+): Promise<void> {
+  return apiClient.delete(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/relations/${enc(relationId)}`
+  );
+}
+
+export function listNpcInteractions(campaignId: string, npcId: string): Promise<NpcInteractionRow[]> {
+  return apiClient.get<NpcInteractionRow[]>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/interactions`
   );
 }
 
@@ -130,6 +158,14 @@ export function addNpcInteraction(
   return apiClient.post<NpcInteractionRow>(
     `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/interactions`, data
   );
+}
+
+export function aiCreateNpc(campaignId: string, prompt: string): Promise<NpcRow> {
+  return apiClient.post<NpcRow>(`/api/campaigns/${enc(campaignId)}/npcs/generate`, { prompt });
+}
+
+export function aiPreviewNpc(campaignId: string, prompt: string): Promise<Partial<NpcCreatePayload>> {
+  return apiClient.post<Partial<NpcCreatePayload>>(`/api/campaigns/${enc(campaignId)}/npcs/preview`, { prompt });
 }
 
 // --- Intel API ---

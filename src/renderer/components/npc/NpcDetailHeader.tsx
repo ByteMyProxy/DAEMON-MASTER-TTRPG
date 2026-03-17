@@ -1,0 +1,191 @@
+import { useState } from 'react';
+import { Star, Trash2, Edit2, Save, X, ChevronLeft } from 'lucide-react';
+import { useWindowContext } from '@/components/layout/WindowFrame';
+import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
+
+const RELATIONSHIP_OPTIONS = ['friendly', 'neutral', 'hostile', 'allied', 'enemy'] as const;
+
+const RELATIONSHIP_COLORS: Record<NpcRow['relationship'], string> = {
+  friendly: 'text-green-400 border-green-500/30',
+  allied: 'text-green-400 border-green-500/30',
+  neutral: 'text-yellow-400 border-yellow-500/30',
+  hostile: 'text-red-400 border-red-500/30',
+  enemy: 'text-red-400 border-red-500/30',
+};
+
+export function NpcDetailHeader({
+  npc,
+  campaignId: _campaignId,
+  onUpdate,
+  onDelete,
+}: {
+  npc: NpcRow;
+  campaignId: string;
+  onUpdate: (updates: Partial<NpcCreatePayload>) => Promise<void>;
+  onDelete: () => void;
+}) {
+  const { pushHistory } = useWindowContext();
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(npc.name);
+  const [relationship, setRelationship] = useState(npc.relationship);
+  const [org, setOrg] = useState(npc.organization ?? '');
+  const [position, setPosition] = useState(npc.position ?? '');
+  const [saving, setSaving] = useState(false);
+
+  async function handleSave() {
+    setSaving(true);
+    try {
+      await onUpdate({
+        name,
+        relationship,
+        organization: org || null,
+        position: position || null,
+      });
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function cancelEdit() {
+    setName(npc.name);
+    setRelationship(npc.relationship);
+    setOrg(npc.organization ?? '');
+    setPosition(npc.position ?? '');
+    setEditing(false);
+  }
+
+  async function handlePinToggle() {
+    await onUpdate({ pinned: !npc.pinned });
+  }
+
+  return (
+    <div className="flex-shrink-0 border-b border-border bg-void/30">
+      <button
+        className="flex items-center gap-1 px-3 py-1 text-xs text-text-muted/60 hover:text-neon-cyan/80 transition-colors w-full text-left border-b border-border/40"
+        onClick={() => pushHistory('npc-list')}
+        title="Back to contacts"
+      >
+        <ChevronLeft className="w-3 h-3" />
+        Contacts
+      </button>
+      <div className="px-3 py-2.5">
+      {editing ? (
+        <div className="space-y-2">
+          <input
+            className="w-full bg-muted border border-neon-cyan/40 px-2 py-1.5 text-sm font-bold text-text-primary focus:outline-none rounded-sm"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            maxLength={120}
+            placeholder="Name"
+            autoFocus
+          />
+          <div className="flex gap-2">
+            <select
+              className="bg-muted border border-border text-text-muted text-xs px-2 py-1 rounded-sm focus:outline-none"
+              value={relationship}
+              onChange={(e) => setRelationship(e.target.value as NpcRow['relationship'])}
+            >
+              {RELATIONSHIP_OPTIONS.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+            <input
+              className="flex-1 bg-muted border border-border px-2 py-1 text-xs text-text-muted focus:outline-none rounded-sm"
+              value={org}
+              onChange={(e) => setOrg(e.target.value)}
+              maxLength={120}
+              placeholder="Organization"
+            />
+          </div>
+          <input
+            className="w-full bg-muted border border-border px-2 py-1 text-xs text-text-muted focus:outline-none rounded-sm"
+            value={position}
+            onChange={(e) => setPosition(e.target.value)}
+            maxLength={120}
+            placeholder="Role / Position"
+          />
+          <div className="flex gap-2 justify-end">
+            <button
+              className="text-xs text-text-muted hover:text-text px-2 py-1 flex items-center gap-1"
+              onClick={cancelEdit}
+            >
+              <X className="w-3 h-3" /> Cancel
+            </button>
+            <button
+              disabled={saving || !name.trim()}
+              className="text-xs px-3 py-1 border border-neon-cyan/40 text-neon-cyan hover:bg-neon-cyan/10 rounded-sm disabled:opacity-50 flex items-center gap-1"
+              onClick={() => void handleSave()}
+            >
+              <Save className="w-3 h-3" />
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-start gap-2">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-base font-bold text-text truncate">{npc.name}</span>
+              <span
+                className={`text-xs px-1.5 py-0.5 border rounded-sm font-mono capitalize flex-shrink-0 ${RELATIONSHIP_COLORS[npc.relationship]}`}
+              >
+                {npc.relationship}
+              </span>
+              {npc.attitude_score !== 0 && (
+                <span
+                  className={`text-xs font-mono font-bold flex-shrink-0 ${
+                    npc.attitude_score > 0 ? 'text-green-400' : 'text-red-400'
+                  }`}
+                >
+                  {npc.attitude_score > 0 ? `+${npc.attitude_score}` : npc.attitude_score}
+                </span>
+              )}
+            </div>
+            {(npc.position || npc.organization) && (
+              <div className="text-xs text-text-muted mt-0.5">
+                {npc.position && <span>{npc.position}</span>}
+                {npc.position && npc.organization && <span> @ </span>}
+                {npc.organization && (
+                  <span className="text-neon-cyan/60">{npc.organization}</span>
+                )}
+              </div>
+            )}
+            {npc.first_met && (
+              <div className="text-xs text-text-muted/50 mt-0.5">
+                First met: {npc.first_met}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-0.5 flex-shrink-0">
+            <button
+              className={`p-1 rounded transition-colors ${
+                npc.pinned ? 'text-neon-cyan' : 'text-text-muted hover:text-neon-cyan'
+              }`}
+              onClick={() => void handlePinToggle()}
+              title={npc.pinned ? 'Unpin' : 'Pin'}
+            >
+              <Star className="w-3.5 h-3.5" fill={npc.pinned ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              className="p-1 text-text-muted hover:text-neon-cyan rounded transition-colors"
+              onClick={() => setEditing(true)}
+              title="Edit"
+            >
+              <Edit2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              className="p-1 text-text-muted hover:text-red-400 rounded transition-colors"
+              onClick={onDelete}
+              title="Delete NPC"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}

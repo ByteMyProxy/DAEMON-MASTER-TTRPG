@@ -502,8 +502,9 @@ app.post('/api/chat/*/message', llmRateLimit);
 app.get('/api/chat/:campaignId/messages', readRateLimit);
 app.get('/api/chat/:campaignId/export-training-data', writeRateLimit);
 app.patch('/api/chat/*', writeRateLimit);
-// SEC: NPC generate endpoint — must precede wildcard writeRateLimit
+// SEC: NPC generate/preview endpoints — must precede wildcard writeRateLimit
 app.post('/api/campaigns/*/npcs/generate', llmRateLimit);
+app.post('/api/campaigns/*/npcs/preview', llmRateLimit);
 app.post('/api/campaigns/*/npcs*', writeRateLimit);
 app.get('/api/campaigns/*/npcs*', readRateLimit);
 app.patch('/api/campaigns/*/npcs*', writeRateLimit);

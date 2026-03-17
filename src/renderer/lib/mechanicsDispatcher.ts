@@ -216,3 +216,36 @@ export function parseAllLootLogFences(text: string): LootLogFencePayload[] {
 export function stripLootLogFence(text: string): string {
   return text.replace(/<!--LOOT_LOG\s+[\s\S]*?\s+LOOT_LOG-->/g, '').trim();
 }
+
+export interface NpcMentionFencePayload {
+  name: string;
+  role?: string;
+  organization?: string;
+  relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
+}
+
+// S2: allowlist prevents extra keys from leaking through (defense against prototype pollution + unexpected fields)
+const ALLOWED_MENTION_KEYS = new Set(['name', 'role', 'organization', 'relationship']);
+const VALID_MENTION_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
+
+export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[] {
+  const results: NpcMentionFencePayload[] = [];
+  const re = /<!--NPC_MENTION\s+([\s\S]*?)\s+NPC_MENTION-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (Object.keys(parsed).some((k) => !ALLOWED_MENTION_KEYS.has(k))) continue;
+      if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
+      if (parsed['relationship'] && !VALID_MENTION_RELATIONSHIPS.has(parsed['relationship'] as string)) continue;
+      results.push(parsed as unknown as NpcMentionFencePayload);
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripNpcMentionFence(text: string): string {
+  return text.replace(/<!--NPC_MENTION\s+[\s\S]*?\s+NPC_MENTION-->/g, '').trim();
+}
