@@ -56,6 +56,11 @@ function createMockServices(overrides: Record<string, unknown> = {}) {
     gameDataExtractor: {
       validateItem: vi.fn().mockReturnValue({ valid: true, errors: [] }),
     },
+    correctionStore: {
+      insert: vi.fn().mockReturnValue({ id: '00000000-0000-4000-8000-000000000001', stale: 0, applied_at: null }),
+      list: vi.fn().mockReturnValue([]),
+      delete: vi.fn().mockReturnValue(true),
+    },
     ...overrides,
   };
 }
@@ -91,7 +96,8 @@ describe('POST /api/admin/apply-gamedata-correction', () => {
   });
 
   it('applies correction and returns corrected: true', async () => {
-    const app = buildApp();
+    const services = createMockServices();
+    const app = buildApp(services);
 
     const res = await request(app)
       .post('/api/admin/apply-gamedata-correction')
@@ -100,8 +106,9 @@ describe('POST /api/admin/apply-gamedata-correction', () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ corrected: true, slug: SLUG, category: 'weapons', item_name: 'Medium Pistol', field: 'description' });
-    expect(fs.writeFileSync).toHaveBeenCalledOnce();
-    expect(fs.renameSync).toHaveBeenCalledOnce();
+    expect(services.correctionStore.insert).toHaveBeenCalledOnce();
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
+    expect(fs.renameSync).not.toHaveBeenCalled();
   });
 
   it('returns 404 when item not found (no-op — file not written)', async () => {
@@ -117,9 +124,15 @@ describe('POST /api/admin/apply-gamedata-correction', () => {
     expect(fs.writeFileSync).not.toHaveBeenCalled();
   });
 
-  it('returns 500 and does not rename when write fails (rollback path)', async () => {
-    vi.mocked(fs.writeFileSync).mockImplementation(() => { throw new Error('ENOSPC: disk full'); });
-    const app = buildApp();
+  it('returns 500 when correctionStore.insert throws', async () => {
+    const services = createMockServices({
+      correctionStore: {
+        insert: vi.fn().mockImplementation(() => { throw new Error('DB write failed'); }),
+        list: vi.fn().mockReturnValue([]),
+        delete: vi.fn().mockReturnValue(true),
+      },
+    });
+    const app = buildApp(services);
 
     const res = await request(app)
       .post('/api/admin/apply-gamedata-correction')
@@ -127,6 +140,7 @@ describe('POST /api/admin/apply-gamedata-correction', () => {
       .send({ slug: SLUG, category: 'weapons', item_name: 'Medium Pistol', field: 'description', value: 'x' });
 
     expect(res.status).toBe(500);
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
     expect(fs.renameSync).not.toHaveBeenCalled();
   });
 
