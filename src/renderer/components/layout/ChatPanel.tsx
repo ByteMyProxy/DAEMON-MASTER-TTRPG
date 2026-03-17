@@ -12,7 +12,8 @@ import { useCombatStore } from '@/state/combatStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useReputationStore } from '@/state/reputationStore';
-import { apiClient } from '@/lib/api';
+import { useNpcStore } from '@/state/npcStore';
+import { apiClient, createNpc } from '@/lib/api';
 import {
   mechanicsDispatcher,
   parsePlayerRollFence,
@@ -25,6 +26,8 @@ import {
   stripDiveLogFence,
   parseAllLootLogFences,
   stripLootLogFence,
+  parseAllNpcMentionFences,
+  stripNpcMentionFence,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
@@ -32,6 +35,10 @@ import { dispatchNetrunAction } from '@/state/netrunningStore';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
+
+// A3: Module-scope Set deduplicates NPC auto-creates within a session.
+// Clears on page refresh (module reload), matching the correct session boundary.
+const autoCreatedNpcMentions = new Set<string>();
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
 
@@ -127,11 +134,14 @@ function MessageBubble({
   if (!isPlayer) displayText = stripNetrunActionFence(displayText);
   if (!isPlayer) displayText = stripDiveLogFence(displayText);
   if (!isPlayer) displayText = stripLootLogFence(displayText);
+  if (!isPlayer) displayText = stripNpcMentionFence(displayText);
 
+  // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
+  const npcCount = useNpcStore((s) => s.npcs.length);
   // Tokenize entity names into clickable chips — only for finalized GM messages (not streaming)
   const candidates = useMemo(
     () => (!isPlayer && !isStreamingNow ? getEntityCandidates() : []),
-    [isPlayer, isStreamingNow]
+    [isPlayer, isStreamingNow, npcCount]
   );
   const tokens = useMemo(
     () => (!isPlayer && !isStreamingNow ? tokenizeEntities(displayText, candidates) : null),
@@ -495,6 +505,42 @@ export function ChatPanel() {
             .catch(() => { /* non-critical -- loot log is best-effort */ });
         }
       }
+    }
+
+    // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
+    const mentions = parseAllNpcMentionFences(last.content);
+    for (const mention of mentions) {
+      const key = mention.name.toLowerCase();
+      if (autoCreatedNpcMentions.has(key)) continue;
+      const alreadyInStore = useNpcStore.getState().npcs.some(
+        (n) => n.name.toLowerCase() === key
+      );
+      if (alreadyInStore) continue;
+      autoCreatedNpcMentions.add(key);
+      const campaignId = useCampaignStore.getState().activeCampaign?.id;
+      if (!campaignId) continue;
+      const today = new Date().toISOString().slice(0, 10);
+      createNpc(campaignId, {
+        name: mention.name,
+        relationship: mention.relationship ?? 'neutral',
+        position: mention.role ?? null,
+        organization: mention.organization ?? null,
+        first_met: today,
+        attitude_score: 0,
+        favors_owed: 0,
+        last_interaction: null,
+        backstory: null,
+        personality_traits: null,
+        plot_hooks: null,
+        notes: null,
+        stats: null,
+        skills: null,
+        created_by: 'ai',
+        tags: null,
+        pinned: false,
+      }).then((npc) => {
+        useNpcStore.getState().addNpc(npc);
+      }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
     }
   }, [animatingId, messages]);
 

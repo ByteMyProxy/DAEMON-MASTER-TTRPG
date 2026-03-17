@@ -176,8 +176,16 @@ export class NpcService {
     }
     const sets: string[] = [];
     const params: unknown[] = [];
+    // S1: allowlist defense-in-depth — Ajv schema is the primary guard, this prevents
+    // column injection if schema drift ever introduces an unexpected key name
+    const ALLOWED_NPC_COLUMNS = new Set([
+      'name', 'relationship', 'attitude_score', 'organization', 'position',
+      'first_met', 'last_interaction', 'backstory', 'personality_traits',
+      'plot_hooks', 'favors_owed', 'notes', 'stats', 'skills', 'tags', 'pinned',
+    ]);
     const jsonFields = new Set(['personality_traits', 'plot_hooks', 'tags', 'stats', 'skills']);
     for (const [key, val] of Object.entries(data)) {
+      if (!ALLOWED_NPC_COLUMNS.has(key)) continue;
       if (key === 'pinned') {
         sets.push('pinned = ?'); params.push(val ? 1 : 0);
       } else if (jsonFields.has(key)) {
@@ -204,9 +212,26 @@ export class NpcService {
 
   listRelations(campaignId: string, npcId: string): NpcRelationRow[] {
     this.get(campaignId, npcId);
-    const rows = this.db.getDatabase()
-      .prepare('SELECT * FROM npc_relations WHERE source_npc_id = ? AND campaign_id = ? ORDER BY pinned DESC, created_at DESC')
-      .all(npcId, campaignId) as Record<string, unknown>[];
+    // Return both outgoing (source = this NPC) and incoming (target = this NPC) relations.
+    // Incoming rows are reflected: source/target are swapped and target_label is set to the
+    // originating NPC's name so the frontend can render them without any special handling.
+    const rows = this.db.getDatabase().prepare(`
+      SELECT id, campaign_id, source_npc_id, target_npc_id, target_label,
+             relation_type, attitude_score, description, visibility, pinned, created_at
+      FROM npc_relations
+      WHERE source_npc_id = ? AND campaign_id = ?
+
+      UNION ALL
+
+      SELECT r.id, r.campaign_id,
+             r.target_npc_id, r.source_npc_id, n.name,
+             r.relation_type, r.attitude_score, r.description, r.visibility, r.pinned, r.created_at
+      FROM npc_relations r
+      JOIN npcs n ON n.id = r.source_npc_id AND n.campaign_id = r.campaign_id
+      WHERE r.target_npc_id = ? AND r.campaign_id = ?
+
+      ORDER BY pinned DESC, created_at DESC
+    `).all(npcId, campaignId, npcId, campaignId) as Record<string, unknown>[];
     return rows.map(rowToRelation);
   }
 
@@ -246,22 +271,28 @@ export class NpcService {
 
   updateRelation(campaignId: string, npcId: string, rid: string, data: Record<string, unknown>): NpcRelationRow {
     const existing = this.db.getDatabase()
-      .prepare('SELECT * FROM npc_relations WHERE id = ? AND source_npc_id = ? AND campaign_id = ?')
-      .get(rid, npcId, campaignId);
+      .prepare('SELECT * FROM npc_relations WHERE id = ? AND (source_npc_id = ? OR target_npc_id = ?) AND campaign_id = ?')
+      .get(rid, npcId, npcId, campaignId);
     if (!existing) throw new NotFoundError('Relation not found');
     if (!validateNpcRelationUpdate(data)) {
       throw new ValidationError(formatNpcValidationErrors(validateNpcRelationUpdate.errors));
     }
     const sets: string[] = [];
     const params: unknown[] = [];
+    // S1: allowlist defense-in-depth for relation columns
+    const ALLOWED_RELATION_COLUMNS = new Set([
+      'target_npc_id', 'target_label', 'relation_type', 'attitude_score',
+      'description', 'visibility', 'pinned',
+    ]);
     for (const [key, val] of Object.entries(data)) {
+      if (!ALLOWED_RELATION_COLUMNS.has(key)) continue;
       if (key === 'pinned') { sets.push('pinned = ?'); params.push(val ? 1 : 0); }
       else { sets.push(`${key} = ?`); params.push(val); }
     }
     if (sets.length > 0) {
-      params.push(rid, npcId, campaignId);
+      params.push(rid, npcId, npcId, campaignId);
       this.db.getDatabase().prepare(
-        `UPDATE npc_relations SET ${sets.join(', ')} WHERE id = ? AND source_npc_id = ? AND campaign_id = ?`
+        `UPDATE npc_relations SET ${sets.join(', ')} WHERE id = ? AND (source_npc_id = ? OR target_npc_id = ?) AND campaign_id = ?`
       ).run(...params);
     }
     const row = this.db.getDatabase()
@@ -272,8 +303,8 @@ export class NpcService {
 
   deleteRelation(campaignId: string, npcId: string, rid: string): void {
     const existing = this.db.getDatabase()
-      .prepare('SELECT id FROM npc_relations WHERE id = ? AND source_npc_id = ? AND campaign_id = ?')
-      .get(rid, npcId, campaignId);
+      .prepare('SELECT id FROM npc_relations WHERE id = ? AND (source_npc_id = ? OR target_npc_id = ?) AND campaign_id = ?')
+      .get(rid, npcId, npcId, campaignId);
     if (!existing) throw new NotFoundError('Relation not found');
     this.db.getDatabase()
       .prepare('DELETE FROM npc_relations WHERE id = ?')
@@ -295,6 +326,14 @@ export class NpcService {
     db.prepare('UPDATE npcs SET last_interaction = datetime(\'now\') WHERE id = ? AND campaign_id = ?')
       .run(npcId, campaignId);
     return db.prepare('SELECT * FROM npc_interactions WHERE id = ?').get(id) as NpcInteractionRow;
+  }
+
+  listInteractions(campaignId: string, npcId: string): NpcInteractionRow[] {
+    this.get(campaignId, npcId);
+    const rows = this.db.getDatabase()
+      .prepare('SELECT * FROM npc_interactions WHERE npc_id = ? AND campaign_id = ? ORDER BY created_at DESC')
+      .all(npcId, campaignId) as NpcInteractionRow[];
+    return rows;
   }
 
   getNpcNames(campaignId: string): Array<{ id: string; name: string }> {
@@ -334,7 +373,8 @@ export class NpcService {
       'You are a Cyberpunk Red GM generating an NPC.',
       'Return ONLY valid JSON with these fields:',
       '{ name, relationship, organization, position, backstory, personality_traits[], notes, stats? }',
-      'relationship must be one of: friendly, neutral, hostile, allied, enemy',
+      'relationship must be one of: friendly, neutral, hostile, allied, enemy.',
+      'personality_traits: max 3 items, each under 50 characters (short phrases only).',
       'No prose. No markdown. No code fences.',
     ].join(' ');
     let raw: string;
@@ -346,9 +386,21 @@ export class NpcService {
     }
     let parsed: unknown;
     try {
-      // Strip code fences if LLM wraps output despite instruction
-      const cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/, '$1').trim();
-      parsed = JSON.parse(cleaned);
+      // 1. Strip code fences if present
+      let cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, '$1').trim();
+      // 2. Try direct parse first
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch {
+        // 3. Fallback: extract the first {...} block from the text
+        const start = cleaned.indexOf('{');
+        const end = cleaned.lastIndexOf('}');
+        if (start !== -1 && end > start) {
+          parsed = JSON.parse(cleaned.slice(start, end + 1));
+        } else {
+          throw new Error('no JSON object found');
+        }
+      }
     } catch {
       throw new ValidationError('AI returned invalid JSON');
     }
@@ -358,10 +410,133 @@ export class NpcService {
       relationship: 'neutral',
       ...(parsed as Record<string, unknown>),
       created_by: 'ai',
-    };
+    } as Record<string, unknown>;
+
+    // Coerce AI output to fit schema limits before validation.
+    // LLMs routinely generate trait strings longer than the 50-char limit.
+    if (Array.isArray(dataWithDefaults['personality_traits'])) {
+      dataWithDefaults['personality_traits'] = (dataWithDefaults['personality_traits'] as unknown[])
+        .filter((t) => typeof t === 'string')
+        .map((t) => (t as string).slice(0, 50))
+        .slice(0, 10);
+    }
+    if (Array.isArray(dataWithDefaults['plot_hooks'])) {
+      dataWithDefaults['plot_hooks'] = (dataWithDefaults['plot_hooks'] as unknown[])
+        .filter((t) => typeof t === 'string')
+        .map((t) => (t as string).slice(0, 200))
+        .slice(0, 20);
+    }
+    if (Array.isArray(dataWithDefaults['tags'])) {
+      dataWithDefaults['tags'] = (dataWithDefaults['tags'] as unknown[])
+        .filter((t) => typeof t === 'string')
+        .map((t) => (t as string).slice(0, 50))
+        .slice(0, 20);
+    }
+    // LLMs sometimes nest skills inside stats or use non-number values — keep only numeric entries.
+    for (const field of ['stats', 'skills'] as const) {
+      const obj = dataWithDefaults[field];
+      if (obj !== null && typeof obj === 'object' && !Array.isArray(obj)) {
+        const filtered: Record<string, number> = {};
+        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isFinite(v)) filtered[k] = v;
+        }
+        dataWithDefaults[field] = Object.keys(filtered).length > 0 ? filtered : null;
+      } else if (obj !== undefined && obj !== null) {
+        dataWithDefaults[field] = null;
+      }
+    }
+
     if (!validateNpcCreate(dataWithDefaults)) {
       throw new ValidationError('AI response failed validation: ' + formatNpcValidationErrors(validateNpcCreate.errors));
     }
+    // S3: strip HTML tags from text fields before persisting (defense against stored XSS in LLM output)
+    const TEXT_FIELDS = ['name', 'backstory', 'notes', 'organization', 'position'] as const;
+    const sanitizeTarget = dataWithDefaults as unknown as Record<string, unknown>;
+    for (const field of TEXT_FIELDS) {
+      if (typeof sanitizeTarget[field] === 'string') {
+        sanitizeTarget[field] = (sanitizeTarget[field] as string).replace(/<[^>]*>/g, '');
+      }
+    }
     return this.create(campaignId, dataWithDefaults as unknown as Record<string, unknown>);
+  }
+
+  async aiPreview(prompt: string): Promise<Record<string, unknown>> {
+    if (!this.llmClient) {
+      throw new ServiceUnavailableError('LLM client not available');
+    }
+    const systemPrompt = [
+      'You are a Cyberpunk Red GM generating an NPC.',
+      'Return ONLY valid JSON with these fields:',
+      '{ name, relationship, organization, position, backstory, personality_traits[], notes, stats? }',
+      'relationship must be one of: friendly, neutral, hostile, allied, enemy.',
+      'personality_traits: max 3 items, each under 50 characters (short phrases only).',
+      'No prose. No markdown. No code fences.',
+    ].join(' ');
+    let raw: string;
+    try {
+      const response = await this.llmClient.complete(systemPrompt, prompt);
+      raw = response.text;
+    } catch (err) {
+      throw new ValidationError('LLM request failed: ' + (err instanceof Error ? err.message : String(err)));
+    }
+    let parsed: unknown;
+    try {
+      let cleaned = raw.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, '$1').trim();
+      try {
+        parsed = JSON.parse(cleaned);
+      } catch {
+        const start = cleaned.indexOf('{');
+        const end = cleaned.lastIndexOf('}');
+        if (start !== -1 && end > start) {
+          parsed = JSON.parse(cleaned.slice(start, end + 1));
+        } else {
+          throw new Error('no JSON object found');
+        }
+      }
+    } catch {
+      throw new ValidationError('AI returned invalid JSON');
+    }
+    const dataWithDefaults = {
+      first_met: new Date().toISOString().split('T')[0],
+      relationship: 'neutral',
+      ...(parsed as Record<string, unknown>),
+      created_by: 'ai',
+    } as Record<string, unknown>;
+
+    if (Array.isArray(dataWithDefaults['personality_traits'])) {
+      dataWithDefaults['personality_traits'] = (dataWithDefaults['personality_traits'] as unknown[])
+        .filter((t) => typeof t === 'string')
+        .map((t) => (t as string).slice(0, 50))
+        .slice(0, 10);
+    }
+    if (Array.isArray(dataWithDefaults['plot_hooks'])) {
+      dataWithDefaults['plot_hooks'] = (dataWithDefaults['plot_hooks'] as unknown[])
+        .filter((t) => typeof t === 'string')
+        .map((t) => (t as string).slice(0, 200))
+        .slice(0, 20);
+    }
+    for (const field of ['stats', 'skills'] as const) {
+      const obj = dataWithDefaults[field];
+      if (obj !== null && typeof obj === 'object' && !Array.isArray(obj)) {
+        const filtered: Record<string, number> = {};
+        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isFinite(v)) filtered[k] = v;
+        }
+        dataWithDefaults[field] = Object.keys(filtered).length > 0 ? filtered : null;
+      } else if (obj !== undefined && obj !== null) {
+        dataWithDefaults[field] = null;
+      }
+    }
+    if (!validateNpcCreate(dataWithDefaults)) {
+      throw new ValidationError('AI response failed validation: ' + formatNpcValidationErrors(validateNpcCreate.errors));
+    }
+    const TEXT_FIELDS = ['name', 'backstory', 'notes', 'organization', 'position'] as const;
+    const sanitizeTarget = dataWithDefaults as unknown as Record<string, unknown>;
+    for (const field of TEXT_FIELDS) {
+      if (typeof sanitizeTarget[field] === 'string') {
+        sanitizeTarget[field] = (sanitizeTarget[field] as string).replace(/<[^>]*>/g, '');
+      }
+    }
+    return dataWithDefaults;
   }
 }

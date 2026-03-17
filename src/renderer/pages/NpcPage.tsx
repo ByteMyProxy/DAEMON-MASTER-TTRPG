@@ -3,42 +3,14 @@ import { ChevronDown, ChevronRight, ArrowUpDown, Clock, Plus } from 'lucide-reac
 import { useNpcStore } from '@/state/npcStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useWindowContext } from '@/components/layout/WindowFrame';
+import { useCampaignStore } from '@/state/campaignStore';
 import { NpcCard } from '@/components/npc/NpcCard';
 import { NpcFilterSidebar } from '@/components/npc/NpcFilterSidebar';
 import { NpcEmptyState } from '@/components/npc/NpcEmptyState';
-import type { NpcRow } from '@shared/types/npc';
-
-// Phase 3: NpcDetailView and NpcCreateModal will be real components.
-// For now, render a placeholder so the window opens correctly with the npcId prop.
-function NpcDetailPlaceholder({ npcId }: { npcId: string }) {
-  return (
-    <div className="flex items-center justify-center h-full text-text-muted text-sm">
-      <div className="text-center">
-        <div className="font-mono text-neon-cyan/50 mb-2">NPC // {npcId.slice(0, 8)}</div>
-        <div>Detail view available in next update.</div>
-      </div>
-    </div>
-  );
-}
-
-function NpcCreateModal({ archetype, onClose }: { archetype?: string; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-      <div className="bg-surface border border-border rounded-sm p-6 w-96 text-center">
-        <div className="text-text-muted text-sm mb-4">
-          NPC creation form coming in Phase 3.
-          {archetype && <div className="mt-1 text-neon-cyan/70">Archetype: {archetype}</div>}
-        </div>
-        <button
-          className="text-xs border border-border px-3 py-1.5 text-text-muted hover:text-text rounded-sm"
-          onClick={onClose}
-        >
-          Close
-        </button>
-      </div>
-    </div>
-  );
-}
+import { NpcDetailView } from '@/components/npc/NpcDetailView';
+import { NpcCreateModal } from '@/components/npc/NpcCreateModal';
+import { NPC_ARCHETYPES } from '@/data/npcArchetypes';
+import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
 function CollapsibleOrgSection({
   title,
@@ -92,16 +64,17 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // If an NPC is active (via prop or history), render detail view
-  if (activeNpcId) return <NpcDetailPlaceholder npcId={activeNpcId} />;
+  const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
 
+  // All hooks must run unconditionally before any conditional return.
   const { npcs, isLoading } = useNpcStore();
   const [search, setSearch] = useState('');
   const [relationFilter, setRelationFilter] = useState<string | null>(null);
   const [orgFilter, setOrgFilter] = useState<string | null>(null);
+  const [roleFilter, setRoleFilter] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'recent' | 'name'>('recent');
   const [showCreate, setShowCreate] = useState(false);
-  const [createArchetype, setCreateArchetype] = useState<string | undefined>();
+  const [createPrefill, setCreatePrefill] = useState<Partial<NpcCreatePayload> | undefined>();
 
   const filtered = useMemo(() => {
     let r: NpcRow[] = npcs;
@@ -114,6 +87,7 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     }
     if (relationFilter) r = r.filter((n) => n.relationship === relationFilter);
     if (orgFilter) r = r.filter((n) => n.organization === orgFilter);
+    if (roleFilter) r = r.filter((n) => n.position === roleFilter);
     return sortBy === 'recent'
       ? [...r].sort((a, b) => (b.last_interaction ?? '').localeCompare(a.last_interaction ?? ''))
       : [...r].sort((a, b) => a.name.localeCompare(b.name));
@@ -136,8 +110,30 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     [npcs]
   );
 
-  function handleCreateClick(archetype?: string) {
-    setCreateArchetype(archetype);
+  const allRoles = useMemo(
+    () => [...new Set(npcs.map((n) => n.position).filter((p): p is string => p !== null))].sort(),
+    [npcs]
+  );
+
+  // If an NPC is active (via prop or history), render detail view
+  if (activeNpcId) {
+    return <NpcDetailView npcId={activeNpcId} campaignId={campaignId} defaultTab={defaultTab} />;
+  }
+
+  function handleCreateClick(archetypeLabel?: string) {
+    if (archetypeLabel) {
+      const found = NPC_ARCHETYPES.find(
+        (a) => a.label.toLowerCase() === archetypeLabel.toLowerCase()
+      );
+      setCreatePrefill(found ? {
+        relationship: found.defaults.relationship,
+        organization: found.defaults.organization ?? null,
+        position: found.defaults.position ?? null,
+        backstory: found.defaults.backstory ?? null,
+      } : undefined);
+    } else {
+      setCreatePrefill(undefined);
+    }
     setShowCreate(true);
   }
 
@@ -146,7 +142,7 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
       <>
         <NpcEmptyState onCreateClick={handleCreateClick} />
         {showCreate && (
-          <NpcCreateModal archetype={createArchetype} onClose={() => setShowCreate(false)} />
+          <NpcCreateModal prefill={createPrefill} onClose={() => setShowCreate(false)} />
         )}
       </>
     );
@@ -156,10 +152,13 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     <div className="flex h-full overflow-hidden">
       <NpcFilterSidebar
         orgs={allOrgs}
+        roles={allRoles}
         activeRelationship={relationFilter}
         onRelationshipChange={setRelationFilter}
         activeOrg={orgFilter}
         onOrgChange={setOrgFilter}
+        activeRole={roleFilter}
+        onRoleChange={setRoleFilter}
       />
 
       <div className="flex-1 flex flex-col overflow-hidden">
@@ -221,7 +220,7 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
       </div>
 
       {showCreate && (
-        <NpcCreateModal archetype={createArchetype} onClose={() => setShowCreate(false)} />
+        <NpcCreateModal prefill={createPrefill} onClose={() => setShowCreate(false)} />
       )}
     </div>
   );
