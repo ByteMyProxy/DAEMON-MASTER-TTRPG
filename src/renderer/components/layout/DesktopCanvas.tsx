@@ -2,7 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import {
   MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star,
-  Layout, Minus, Maximize2, BookOpen, Dice6,
+  Layout, Minus, Maximize2, BookOpen, Dice6, Users2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
@@ -22,6 +22,7 @@ const CANVAS_APPS: Array<{ key: ComponentKey; label: string; Icon: LucideIcon }>
   { key: 'reputation', label: 'Reputation', Icon: Star },
   { key: 'journal',    label: 'Journal',    Icon: BookOpen },
   { key: 'diceTray',   label: 'Dice Tray',  Icon: Dice6 },
+  { key: 'npc',        label: 'NPCs',        Icon: Users2 },
 ]
 
 export function DesktopCanvas() {

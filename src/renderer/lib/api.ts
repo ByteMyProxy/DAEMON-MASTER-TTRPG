@@ -1,3 +1,5 @@
+import type { NpcRow, NpcCreatePayload, NpcRelationRow, NpcInteractionRow, IntelRow, IntelCreatePayload } from '@shared/types/npc';
+
 export class ApiError extends Error {
   public data: Record<string, unknown>;
 
@@ -72,3 +74,84 @@ export const apiClient = {
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   delete: (path: string) => request<void>('DELETE', path),
 };
+
+const enc = encodeURIComponent;
+
+function toQS(params?: Record<string, string | undefined>): string {
+  if (!params) return '';
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) sp.set(k, v);
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+// --- NPC API ---
+
+export function listNpcs(campaignId: string, params?: {
+  search?: string; relationship?: string;
+}): Promise<NpcRow[]> {
+  return apiClient.get<NpcRow[]>(
+    `/api/campaigns/${enc(campaignId)}/npcs${toQS(params)}`
+  );
+}
+
+export function createNpc(campaignId: string, data: NpcCreatePayload): Promise<NpcRow> {
+  return apiClient.post<NpcRow>(`/api/campaigns/${enc(campaignId)}/npcs`, data);
+}
+
+export function getNpc(campaignId: string, npcId: string): Promise<NpcRow> {
+  return apiClient.get<NpcRow>(`/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}`);
+}
+
+export function updateNpc(campaignId: string, npcId: string, data: Partial<NpcCreatePayload>): Promise<NpcRow> {
+  return apiClient.patch<NpcRow>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}`, data
+  );
+}
+
+export function deleteNpc(campaignId: string, npcId: string): Promise<void> {
+  return apiClient.delete(`/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}`);
+}
+
+export function addNpcRelation(
+  campaignId: string, npcId: string, data: Partial<NpcRelationRow>
+): Promise<NpcRelationRow> {
+  return apiClient.post<NpcRelationRow>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/relations`, data
+  );
+}
+
+export function addNpcInteraction(
+  campaignId: string, npcId: string,
+  data: { summary: string; sessionId?: string }
+): Promise<NpcInteractionRow> {
+  return apiClient.post<NpcInteractionRow>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/interactions`, data
+  );
+}
+
+// --- Intel API ---
+
+export function listIntel(campaignId: string): Promise<IntelRow[]> {
+  return apiClient.get<IntelRow[]>(`/api/campaigns/${enc(campaignId)}/intel`);
+}
+
+export function createIntel(campaignId: string, data: IntelCreatePayload): Promise<IntelRow> {
+  return apiClient.post<IntelRow>(`/api/campaigns/${enc(campaignId)}/intel`, data);
+}
+
+export function attributeIntel(campaignId: string, intelId: string, npcId: string): Promise<IntelRow> {
+  return apiClient.patch<IntelRow>(
+    `/api/campaigns/${enc(campaignId)}/intel/${enc(intelId)}`,
+    { attributed_npc_id: npcId }
+  );
+}
+
+export function resolveIntel(campaignId: string, intelId: string): Promise<IntelRow> {
+  return apiClient.patch<IntelRow>(
+    `/api/campaigns/${enc(campaignId)}/intel/${enc(intelId)}`,
+    { resolved: true }
+  );
+}

@@ -1,6 +1,7 @@
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
 import { useReputationStore } from '@/state/reputationStore'
+import { useNpcStore } from '@/state/npcStore'
 import type { ComponentKey } from '@/components/layout/componentRegistry'
 
 export interface EntityCandidate {
@@ -63,6 +64,18 @@ export function getEntityCandidates(): EntityCandidate[] {
         props: { factionName: faction },
       })
     }
+  }
+
+  // 4th source: managed NPCs from npcStore
+  const npcEntries = useNpcStore.getState().npcs;
+  for (const npc of npcEntries) {
+    if (npc.name.length < 3 || seen.has(npc.name.toLowerCase())) continue;
+    seen.add(npc.name.toLowerCase());
+    candidates.push({
+      name: npc.name,
+      componentKey: 'npc' as ComponentKey,
+      props: { npcId: npc.id },
+    });
   }
 
   // Sort longest-first so alternation regex prioritises longer matches

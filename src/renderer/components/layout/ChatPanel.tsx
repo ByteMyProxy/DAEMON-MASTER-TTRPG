@@ -24,6 +24,7 @@ import {
   parseAllDiveLogFences,
   stripDiveLogFence,
   parseAllLootLogFences,
+  stripLootLogFence,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
@@ -125,6 +126,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripRollRequestFence(displayText);
   if (!isPlayer) displayText = stripNetrunActionFence(displayText);
   if (!isPlayer) displayText = stripDiveLogFence(displayText);
+  if (!isPlayer) displayText = stripLootLogFence(displayText);
 
   // Tokenize entity names into clickable chips — only for finalized GM messages (not streaming)
   const candidates = useMemo(
