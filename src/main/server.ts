@@ -22,6 +22,7 @@ import { ConsequenceService } from './services/consequences/ConsequenceService.j
 import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
+import { CorrectionStoreService } from './services/CorrectionStoreService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
 import type { ValidCategory } from './services/GameDataExtractor.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
@@ -66,6 +67,7 @@ export interface ServiceRequest extends Request {
     characterManager: CharacterManager;
     gameDataService: GameDataService;
     gameDataExtractor: GameDataExtractor;
+    correctionStore: CorrectionStoreService;
     inventoryService: InventoryService;
     chatService: ChatService;
     extractionLlmClient: LLMClient;  // high-rate-limit client (60 req/min) for batch LLM operations
@@ -170,7 +172,8 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 
 // Initialize services
 const db = new DatabaseService();
-const gameDataService = new GameDataService();
+const correctionStore = new CorrectionStoreService(db);
+const gameDataService = new GameDataService(correctionStore);
 gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
 const campaignManager = new CampaignManager(db);
@@ -434,7 +437,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore };
   next();
 });
 

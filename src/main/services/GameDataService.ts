@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import type { CorrectionStoreService } from './CorrectionStoreService.js';
 
 interface GameDataCache {
   weapons: unknown[];
@@ -36,9 +37,10 @@ const EXPANSION_VALIDATORS: Partial<Record<keyof GameDataCache, (item: Record<st
     // SEC: covers is crash-critical — StepArmor.tsx calls covers.includes() without null guard.
     // Allowlist: 'head' and 'body' are the only cover zones in CPR core rules.
     // Update if future sourcebooks introduce new zones.
+    // sp OR hp: standard armor uses sp (Stopping Power); shields (CPR p.195) use hp (Hit Points).
     Array.isArray(item.covers) && (item.covers as unknown[]).length > 0 &&
     (item.covers as unknown[]).every((c: unknown) => c === 'head' || c === 'body') &&
-    typeof item.sp === 'number' &&
+    (typeof item.sp === 'number' || typeof item.hp === 'number') &&
     typeof item.penalty === 'number' &&
     typeof item.cost === 'number',
 
@@ -88,6 +90,8 @@ const BASE_CATALOGS: Record<keyof GameDataCache, string> = {
 
 export class GameDataService {
   private cache: GameDataCache | null = null;
+
+  constructor(private correctionStore?: CorrectionStoreService) {}
 
   init(): void {
     // Create directories if needed
@@ -208,8 +212,95 @@ export class GameDataService {
       }
     }
 
+    // Apply correction overlay: re-apply active admin corrections as final pass.
+    if (this.correctionStore) {
+      this.applyOverlay(base);
+    }
+
     this.cache = base;
     console.log(`[GameDataService] Loaded: weapons=${base.weapons.length}, armor=${base.armor.length}, cyberware=${base.cyberware.length}, gear=${base.gear.length}, fashion=${base.fashion.length}, programs=${base.programs.length}, vehicles=${base.vehicles.length}`);
+  }
+
+  private applyOverlay(data: GameDataCache): void {
+    const corrections = this.correctionStore!.listActive();
+
+    // Phase 1: item_remove — process before upserts/patches so removed items don't get patched
+    for (const c of corrections.filter(x => x.correction_type === 'item_remove')) {
+      if (!VALID_CATEGORIES.has(c.category as keyof GameDataCache)) {
+        this.correctionStore!.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      const items = data[c.category as keyof GameDataCache] as Array<Record<string, unknown>>;
+      const idx = items.findIndex(
+        i => typeof i.name === 'string' && i.name.toLowerCase() === c.item_name.toLowerCase()
+      );
+      if (idx === -1) {
+        // Already gone — idempotent
+        this.correctionStore!.markApplied(c.id);
+        continue;
+      }
+      items.splice(idx, 1);
+      this.correctionStore!.markApplied(c.id);
+    }
+
+    // Phase 2: item_upsert — replace or append by name
+    for (const c of corrections.filter(x => x.correction_type === 'item_upsert')) {
+      if (!VALID_CATEGORIES.has(c.category as keyof GameDataCache)) {
+        this.correctionStore!.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      if (!c.item_json) {
+        this.correctionStore!.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      let upsertItem: Record<string, unknown>;
+      try {
+        upsertItem = JSON.parse(c.item_json) as Record<string, unknown>;
+      } catch {
+        this.correctionStore!.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      const items = data[c.category as keyof GameDataCache] as Array<Record<string, unknown>>;
+      const idx = items.findIndex(
+        i => typeof i.name === 'string' && i.name.toLowerCase() === c.item_name.toLowerCase()
+      );
+      if (idx >= 0) {
+        items[idx] = upsertItem;
+      } else {
+        items.push(upsertItem);
+      }
+      this.correctionStore!.markApplied(c.id);
+    }
+
+    // Phase 3: field_patch — apply per-field corrections to existing items
+    for (const c of corrections.filter(x => x.correction_type === 'field_patch' || !x.correction_type)) {
+      if (!VALID_CATEGORIES.has(c.category as keyof GameDataCache)) {
+        this.correctionStore!.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      const items = data[c.category as keyof GameDataCache] as Array<Record<string, unknown>>;
+      const item = items.find(
+        i => typeof i.name === 'string' && i.name.toLowerCase() === c.item_name.toLowerCase()
+      );
+      if (!item) {
+        this.correctionStore!.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      if (!(c.field in item)) {
+        this.correctionStore!.markStale(c.id, 'field_not_found');
+        continue;
+      }
+      const currentVal = String(item[c.field] ?? '');
+      // Skip if value already matches new_value (idempotent), but don't mark stale.
+      // Mark stale only when source value changed to something unexpected.
+      if (currentVal !== c.old_value && currentVal !== c.new_value) {
+        this.correctionStore!.markStale(c.id, 'value_changed');
+        continue;
+      }
+      // Type-preserving coercion: numeric fields stay numeric
+      item[c.field] = typeof item[c.field] === 'number' ? Number(c.new_value) : c.new_value;
+      this.correctionStore!.markApplied(c.id);
+    }
   }
 
   private readJson(filePath: string): unknown[] {

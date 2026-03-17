@@ -725,11 +725,16 @@ const WEAPON_SCHEMA = {
 
 const ARMOR_SCHEMA = {
   type: 'object',
-  required: ['name', 'sp', 'penalty', 'covers', 'cost', 'availability'],
+  // SEC: sp removed from required — shields (CPR p.195) use hp instead of sp.
+  // Either sp or hp must be present; both are optional at schema level because
+  // AJV doesn't support "one of X/Y required" without oneOf which increases error noise.
+  // EXPANSION_VALIDATORS.armor enforces (sp || hp) at load time.
+  required: ['name', 'penalty', 'covers', 'cost', 'availability'],
   properties: {
     name: { type: 'string', maxLength: 200 },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
-    sp: { type: 'number', minimum: 0 },
+    sp: { type: 'number', minimum: 0 },            // Stopping Power (standard armor)
+    hp: { type: 'number', minimum: 0 },            // Hit Points (shields only)
     penalty: { type: 'number', minimum: -10, maximum: 0 },
     covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
     cost: { type: 'number', minimum: 0 },
@@ -917,7 +922,8 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
 }`,
   armor: `interface Armor {
   name: string;
-  sp: number;            // Stopping Power
+  sp?: number;           // Stopping Power (standard armor — omit for shields)
+  hp?: number;           // Hit Points (shields only — use hp instead of sp for shields)
   penalty: number;       // EV penalty as a negative integer (e.g., -2); use 0 if none
   covers: ('head' | 'body')[];
   cost: number;
@@ -1313,7 +1319,7 @@ export class GameDataExtractor {
         };
 
         const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-        const routingDrops: Array<{ name: string; target: string; ajv_errors: string }> = [];
+        const routingDrops: Array<{ name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> }> = [];
         const remainingGear: unknown[] = [];
         for (const item of catResults.gear.items) {
           const raw = (item as { category?: string }).category ?? '';
@@ -1350,7 +1356,12 @@ export class GameDataExtractor {
                 ? (item as Record<string, unknown>).name as string
                 : 'unknown';
               const ajvErrors = (destValidate.errors ?? []).map(e => `${e.instancePath || '(root)'} ${e.message}`).join('; ');
-              routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500) });
+              // Preserve sanitized original item so the re-extract LLM has context (e.g. original category label)
+              const originalItem: Record<string, unknown> = {};
+              for (const k of Object.keys(item as Record<string, unknown>)) {
+                if (!PROTO_KEYS.has(k)) originalItem[k] = (item as Record<string, unknown>)[k];
+              }
+              routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500), original_item: originalItem });
               console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
             }
           } else {
