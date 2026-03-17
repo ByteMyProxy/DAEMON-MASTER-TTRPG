@@ -90,7 +90,7 @@ set_env() {
   if grep -q "^${key}=" "${file}"; then
     sed -i "s|^${key}=.*|${key}=${val}|" "${file}"
   else
-    echo "${key}=${val}" >> "${file}"
+    printf '\n%s=%s\n' "${key}" "${val}" >> "${file}"
   fi
 }
 
