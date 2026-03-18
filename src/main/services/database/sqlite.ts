@@ -90,6 +90,9 @@ export class DatabaseService {
     if (currentVersion < 20) {
       this.migrateToV20();
     }
+    if (currentVersion < 21) {
+      this.migrateToV21();
+    }
   }
 
   private migrateToV14(): void {
@@ -731,6 +734,30 @@ export class DatabaseService {
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(20);
     })();
   }
+
+  private migrateToV21(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS parent_sections (
+          id             TEXT PRIMARY KEY,
+          document_id    TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+          content        TEXT NOT NULL,
+          section_header TEXT,
+          section_path   TEXT,
+          page_start     INTEGER NOT NULL,
+          page_end       INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_parent_sections_document
+          ON parent_sections(document_id);
+        ALTER TABLE text_chunks
+          ADD COLUMN parent_chunk_id TEXT REFERENCES parent_sections(id) ON DELETE SET NULL;
+        CREATE INDEX IF NOT EXISTS idx_text_chunks_parent
+          ON text_chunks(parent_chunk_id);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(21);
+    })();
+  }
+
 
   getDatabase(): Database.Database {
     return this.db;
