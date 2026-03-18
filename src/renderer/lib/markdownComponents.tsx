@@ -54,7 +54,7 @@ export function gmTransformLinkUri(uri: string): string {
       return url;
     }
   }
-  return 'javascript:void(0)';
+  return '';
 }
 
 // ── Player markdown component map ───────────────────────────────────────────

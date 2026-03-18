@@ -35,7 +35,7 @@ function ManualIntelEntryForm({
       });
       onSave(created);
     } catch (e) {
-      setErr(String(e));
+      setErr(e instanceof Error ? e.message : 'Failed to create intel item');
     } finally {
       setSubmitting(false);
     }

@@ -203,16 +203,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       if (msgSlice.trim() && npcContext.length > 0) {
         // list() is synchronous — no await
         const allNpcs = svc.npcService.list(campaignId);
-        const npcPatterns = allNpcs.map((npc) => ({
-          npc,
-          pattern: new RegExp(
-            `\\b${npc.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
-            'i'
-          ),
-        }));
-        const mentioned = npcPatterns
-          .filter(({ pattern }) => pattern.test(msgSlice))
-          .map(({ npc }) => npc);
+        const mentioned = allNpcs.filter((npc) => {
+          const escaped = npc.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return new RegExp(`\\b${escaped}\\b`, 'i').test(msgSlice); // nosemgrep: detect-non-literal-regexp -- server-side SQLite data, fully escaped, maxLength:100 schema-enforced
+        });
         if (mentioned.length > 0) {
           activeNpcContexts = mentioned.map((npc) => {
             // listInteractions() is synchronous — no await
