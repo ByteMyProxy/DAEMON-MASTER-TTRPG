@@ -284,8 +284,9 @@ export class MarkdownExtractor {
         section_path: sections[chunk.section_start - 1]?.path,
       }));
 
-      // 14. Store chunks in database (batch transaction)
-      this.storeChunks(chunks);
+      // 14. Store parent sections, then link child chunks to them
+      const parentIdMap = this.storeParentSections(documentId, sections);
+      this.storeChunks(chunks, parentIdMap);
 
       // 15. Update document status to ready, set section count as page_count
       this.db.getDatabase().prepare(
@@ -318,9 +319,11 @@ export class MarkdownExtractor {
    */
   async reindexFromMarkdown(documentId: string, markdownText: string): Promise<TextChunk[]> {
     this.updateStatus(documentId, 'chunking');
-    // Replace existing chunks — new UUIDs ensure no stale vectors survive in ChromaDB
+    // Replace existing chunks and parent sections — new UUIDs ensure no stale vectors survive.
+    // Delete text_chunks first (removes FK references), then parent_sections.
     // (caller must call VectorizationService.removeDocument() before vectorizeDocument())
     this.db.getDatabase().prepare('DELETE FROM text_chunks WHERE document_id = ?').run(documentId);
+    this.db.getDatabase().prepare('DELETE FROM parent_sections WHERE document_id = ?').run(documentId);
     const sections = this.parseSections(markdownText);
     const rawChunks = this.chunker.chunkSections(sections);
     const chunks: TextChunk[] = rawChunks.map((chunk, index) => ({
@@ -334,7 +337,8 @@ export class MarkdownExtractor {
       section_title: sections[chunk.section_start - 1]?.title,
       section_path: sections[chunk.section_start - 1]?.path,
     }));
-    this.storeChunks(chunks);
+    const parentIdMap = this.storeParentSections(documentId, sections);
+    this.storeChunks(chunks, parentIdMap);
     this.db.getDatabase().prepare('UPDATE documents SET page_count = ? WHERE id = ?').run(sections.length, documentId);
     return chunks;
   }
@@ -349,20 +353,53 @@ export class MarkdownExtractor {
   }
 
   /**
-   * Store chunks in database (batch transaction for performance).
+   * Store one parent_sections row per Section. Returns a map of section.index → parent UUID
+   * used by storeChunks() to link child chunks to their parent.
+   *
+   * Content is capped at 64KB to prevent oversized API responses from headerless documents
+   * that produce a single large section covering the entire file.
    */
-  private storeChunks(chunks: TextChunk[]): void {
+  private storeParentSections(documentId: string, sections: Section[]): Map<number, string> {
+    const MAX_PARENT_CONTENT = 65_536; // 64KB cap
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, section_title, section_path)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO parent_sections (id, document_id, content, section_header, section_path, page_start, page_end)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    const idMap = new Map<number, string>(); // section.index → parent_section UUID
+    const insertMany = this.db.getDatabase().transaction((sectionList: Section[]) => {
+      for (const s of sectionList) {
+        const id = uuidv4();
+        const truncated = s.text.length > MAX_PARENT_CONTENT;
+        if (truncated) {
+          console.warn(`[storeParentSections] Section ${s.index} of document ${documentId} truncated from ${s.text.length} to ${MAX_PARENT_CONTENT} bytes`);
+        }
+        const content = truncated ? s.text.slice(0, MAX_PARENT_CONTENT) : s.text;
+        stmt.run(id, documentId, content, s.title ?? null, s.path ?? null, s.index, s.index);
+        idMap.set(s.index, id);
+      }
+    });
+    insertMany(sections);
+    return idMap;
+  }
+
+  /**
+   * Store chunks in database (batch transaction for performance).
+   * parentIdMap maps section.index → parent_sections.id; cross-section chunks are assigned
+   * to their starting section's parent (chunk.page_start === RawChunk.section_start).
+   */
+  private storeChunks(chunks: TextChunk[], parentIdMap: Map<number, string>): void {
+    const stmt = this.db.getDatabase().prepare(`
+      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, section_title, section_path, parent_chunk_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertMany = this.db.getDatabase().transaction((chunkList: TextChunk[]) => {
       for (const chunk of chunkList) {
+        const parentId = parentIdMap.get(chunk.page_start) ?? null;
         stmt.run(
           chunk.id, chunk.document_id, chunk.chunk_index,
           chunk.content, chunk.page_start, chunk.page_end, chunk.token_count,
-          chunk.section_title ?? null, chunk.section_path ?? null
+          chunk.section_title ?? null, chunk.section_path ?? null, parentId
         );
       }
     });
