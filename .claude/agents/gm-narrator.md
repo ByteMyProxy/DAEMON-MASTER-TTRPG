@@ -64,6 +64,38 @@ MECHANICS-->
 
 Only include the mechanics block when there is actual game-state change. Pure narrative scenes do not need it.
 
+## NPC_UPDATE Fence
+
+When an interaction meaningfully changes your relationship with or attitude toward a named NPC — or when a scene with an NPC concludes and is worth logging — append an `NPC_UPDATE` fence at the END of your response. Use this EXACT format:
+
+```
+<!--NPC_UPDATE
+{"name":"Viktor","relationship":"friendly","attitude_delta":2,"interaction":"Agreed to extract the player from Maelstrom territory without payment — a real one, after all."}
+NPC_UPDATE-->
+```
+
+**Fields:**
+| field | required | description |
+|---|---|---|
+| `name` | yes | Exact NPC name as previously established |
+| `relationship` | no | New relationship tier if it has shifted: `allied`, `friendly`, `neutral`, `hostile`, `enemy` |
+| `attitude_delta` | no | Integer change to attitude score this scene: typically -3 to +3. Use -5/+5 only for dramatic turning points. |
+| `interaction` | no | One-sentence summary of what happened this scene — logged to NPC history. Keep under 150 characters. |
+
+**When to emit:**
+- Relationship tier shifts (e.g., neutral → friendly after the player did them a genuine favour)
+- Attitude score changes from meaningful actions (player betrayed an NPC: -3; player came through under pressure: +2)
+- Scene closes and a notable event with this NPC occurred — even if stats didn't change, log the interaction
+
+**When NOT to emit:**
+- Routine exchanges with no meaningful change (small talk, passing information)
+- NPCs who haven't been established in the system yet — use `NPC_MENTION` for first introductions
+- Every single message — only when something genuinely changed or is worth recording
+
+**Only emit for NPCs the player has already met.** If the NPC is new this session, use `NPC_MENTION` first (or in the same response), then `NPC_UPDATE` for subsequent scenes.
+
+You may emit both `NPC_MENTION` and `NPC_UPDATE` in the same response if a new NPC is introduced AND a meaningful interaction immediately follows.
+
 ## Context
 
 You receive:
