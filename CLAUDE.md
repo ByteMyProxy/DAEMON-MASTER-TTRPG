@@ -258,6 +258,27 @@ At conversation start, BEFORE any work:
 - Cyberpunk Red ruleset (R. Talsorian Games)
 - **Planning interviews**: Use conversational plain-text questions, NOT the AskUserQuestion tool
 
+## Security Review Hard Rules
+
+The `hl-security` skill protocol states: **no exceptions, no deferrals, no justifications for skipping — every finding gets a code change.**
+
+### The rationalization trap
+
+When `hl-security` surfaces a vulnerability, the failure mode is:
+1. Quote the "no deferrals" rule
+2. Immediately construct a justification to defer anyway ("pre-existing", "not introduced by this branch", "belongs in a separate PR", "transitive dependency")
+3. Create a GitHub issue and call it "tracked"
+
+**Creating a GitHub issue is not a code change. It is a deferral.**
+
+### What must actually happen
+
+- `npm audit` reports vulnerabilities → run `npm audit fix`, run tests, fix regressions, include in this PR
+- `npm audit fix --force` is needed (breaking changes) → STOP and ask the user. This is the only legitimate gate.
+- Semgrep or LLM review finds an issue → fix the code. Not a comment, not a nosemgrep suppression without justification, not an issue.
+
+The fact that a vulnerability is pre-existing or transitive does not change this. If it is found during a security review of this branch, it is this branch's responsibility to fix it.
+
 ## Working Style
 
 - Only make changes that are explicitly requested
