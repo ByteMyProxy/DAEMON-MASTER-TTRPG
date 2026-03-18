@@ -1,5 +1,6 @@
 import type { Components } from 'react-markdown';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { useNpcStore } from '@/state/npcStore';
 import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
 import type { ComponentKey } from '@/components/layout/componentRegistry';
 
@@ -7,6 +8,7 @@ import type { ComponentKey } from '@/components/layout/componentRegistry';
 
 function EntityAnchor({ href, children }: { href?: string; children?: React.ReactNode }) {
   const openWindow = useWindowManagerStore((s) => s.openWindow);
+  const npcs = useNpcStore((s) => s.npcs);
   if (href?.startsWith('entity://')) {
     const rest = href.slice('entity://'.length);
     const slash = rest.indexOf('/');
@@ -17,9 +19,16 @@ function EntityAnchor({ href, children }: { href?: string; children?: React.Reac
       return <span className="text-text-muted">{children}</span>;
     }
     const componentKey = rawKey as ComponentKey;
+    // Resolve entity-specific props so the window opens to the correct record.
+    const props: Record<string, unknown> = {};
+    if (rawKey === 'npc' && slash !== -1) {
+      const name = decodeURIComponent(rest.slice(slash + 1));
+      const npc = npcs.find((n) => n.name.toLowerCase() === name.toLowerCase());
+      if (npc) props.npcId = npc.id;
+    }
     return (
       <button
-        onClick={() => openWindow(componentKey, {})}
+        onClick={() => openWindow(componentKey, props)}
         className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-xs
           bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30
           hover:bg-neon-cyan/20 transition-colors font-mono"
@@ -48,7 +57,33 @@ export function gmTransformLinkUri(uri: string): string {
   return 'javascript:void(0)';
 }
 
-// ── Shared markdown component map ───────────────────────────────────────────
+// ── Player markdown component map ───────────────────────────────────────────
+// Inline-only: allows *italic* and **bold** for RP conventions (actions,
+// inner monologue, emphasis). All structural elements (headers, lists,
+// blockquotes, code, links) are collapsed to plain text so stray characters
+// in player input cannot produce unexpected layout or mislead the GM context.
+
+export const PLAYER_MARKDOWN_COMPONENTS: Components = {
+  p:          ({ children }) => <span className="block">{children}</span>,
+  strong:     ({ children }) => <strong className="font-semibold">{children}</strong>,
+  em:         ({ children }) => <em className="italic">{children}</em>,
+  h1:         ({ children }) => <>{children}</>,
+  h2:         ({ children }) => <>{children}</>,
+  h3:         ({ children }) => <>{children}</>,
+  h4:         ({ children }) => <>{children}</>,
+  h5:         ({ children }) => <>{children}</>,
+  h6:         ({ children }) => <>{children}</>,
+  ul:         ({ children }) => <>{children}</>,
+  ol:         ({ children }) => <>{children}</>,
+  li:         ({ children }) => <span className="block">{children}</span>,
+  hr:         () => null,
+  blockquote: ({ children }) => <>{children}</>,
+  pre:        ({ children }) => <>{children}</>,
+  code:       ({ children }) => <span>{children}</span>,
+  a:          ({ children }) => <>{children}</>,
+};
+
+// ── GM markdown component map ────────────────────────────────────────────────
 
 export const GM_MARKDOWN_COMPONENTS: Components = {
   p:          ({ children }) => <p className="mb-2 last:mb-0 leading-relaxed">{children}</p>,

@@ -36,14 +36,14 @@ router.post('/:id/intel', async (req: Request, res: Response, next: NextFunction
   } catch (error) { next(error); }
 });
 
-// PATCH /:id/intel/:iid - Attribute to NPC or resolve
+// PATCH /:id/intel/:iid - Attribute to NPC, un-attribute, or resolve
 router.patch('/:id/intel/:iid', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
     if (!isValidUUID(req.params.iid)) throw new ValidationError('Invalid intel ID format');
 
-    const body = req.body as { attributed_npc_id?: string; resolved?: boolean };
+    const body = req.body as { attributed_npc_id?: string | null; resolved?: boolean };
     const hasAttribution = 'attributed_npc_id' in body;
     const hasResolved = 'resolved' in body;
 
@@ -56,10 +56,13 @@ router.patch('/:id/intel/:iid', async (req: Request, res: Response, next: NextFu
 
     let item;
     if (hasAttribution) {
-      if (!body.attributed_npc_id || !isValidUUID(body.attributed_npc_id)) {
-        throw new ValidationError('attributed_npc_id must be a valid UUID');
+      if (body.attributed_npc_id === null) {
+        item = svc.intelService.unattribute(req.params.id, req.params.iid);
+      } else if (!body.attributed_npc_id || !isValidUUID(body.attributed_npc_id)) {
+        throw new ValidationError('attributed_npc_id must be a valid UUID or null');
+      } else {
+        item = svc.intelService.attributeToNpc(req.params.id, req.params.iid, body.attributed_npc_id);
       }
-      item = svc.intelService.attributeToNpc(req.params.id, req.params.iid, body.attributed_npc_id);
     } else {
       item = svc.intelService.resolve(req.params.id, req.params.iid);
     }

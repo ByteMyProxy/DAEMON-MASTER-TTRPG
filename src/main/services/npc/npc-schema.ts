@@ -33,7 +33,7 @@ export const npcRelationSchema = {
   required: ['relation_type'],
   additionalProperties: false,
   properties: {
-    target_npc_id:  { type: 'string' },
+    target_npc_id:  { type: 'string', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' },
     target_label:   { type: 'string', maxLength: 100 },
     relation_type:  { type: 'string', minLength: 1, maxLength: 50 },
     attitude_score: { type: 'integer', minimum: -10, maximum: 10 },

@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { attributeIntel, resolveIntel, deleteIntel } from '@/lib/api';
+import { Unlink } from 'lucide-react';
+import { attributeIntel, unattributeIntel, resolveIntel, deleteIntel } from '@/lib/api';
 import { useNpcStore } from '@/state/npcStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import type { IntelRow } from '@shared/types/npc';
@@ -141,7 +142,27 @@ export function IntelQueueCard({
               Mark Resolved ✓
             </button>
           )}
-          {/* Delete */}
+          {/* Unlink + Delete row */}
+          <div className="flex items-center gap-0.5">
+          {item.attributed_npc_id && (
+            <button
+              disabled={loading}
+              title="Remove attribution"
+              onClick={async () => {
+                if (!campaignId) return;
+                setLoading(true);
+                try {
+                  const updated = await unattributeIntel(campaignId, item.id);
+                  onUpdate(updated);
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              className="text-text-muted/40 hover:text-amber-400 transition-colors p-1 disabled:opacity-50"
+            >
+              <Unlink className="w-3.5 h-3.5" />
+            </button>
+          )}
           {confirmDelete ? (
             <div className="flex items-center gap-1">
               <button
@@ -177,6 +198,7 @@ export function IntelQueueCard({
               🗑
             </button>
           )}
+          </div>{/* end Unlink + Delete row */}
         </div>
       </div>
 
@@ -212,7 +234,7 @@ export function IntelQueueCard({
             )}
 
             {dropdownOpen && (
-              <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-popover border border-border rounded shadow-lg max-h-48 overflow-y-auto">
+              <div className="absolute z-50 top-full left-0 right-0 mt-1 bg-surface-raised border border-border rounded shadow-lg max-h-48 overflow-y-auto">
                 {filteredNpcs.length === 0 ? (
                   <div className="px-3 py-2 text-xs text-text-muted/50 italic">
                     {search ? 'No contacts match' : 'No contacts yet'}

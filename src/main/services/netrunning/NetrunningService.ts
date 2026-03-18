@@ -129,7 +129,9 @@ export class NetrunningService {
             spd: canonicalStats.spd,
             atk: canonicalStats.atk,
             def: canonicalStats.def,
-            rez: { max: canonicalStats.rez, current: Math.min(rezRaw.current, canonicalStats.rez) },
+            // If current <= 0 it's an LLM placeholder — initialize to full health.
+            // If current > 0 it's a real value (possibly damaged ICE) — preserve it, clamped to max.
+            rez: { max: canonicalStats.rez, current: rezRaw.current <= 0 ? canonicalStats.rez : Math.min(rezRaw.current, canonicalStats.rez) },
           } : { rez: rezRaw }),
         };
       });
@@ -1622,7 +1624,7 @@ Return ONLY the JSON array, no markdown fences.`;
       last_visit: last.date,
       dive_count: logs.length,
       last_outcome: last.outcome,
-      cumulative_key_actions: [...seen.values()],
+      cumulative_key_actions: [...seen.values()].slice(0, 10),
     };
   }
 

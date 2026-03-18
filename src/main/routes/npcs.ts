@@ -164,4 +164,32 @@ router.post('/:id/npcs/:nid/interactions', async (req: Request, res: Response, n
   } catch (error) { next(error); }
 });
 
+// PATCH /:id/npcs/:nid/interactions/:iid - Edit interaction summary
+router.patch('/:id/npcs/:nid/interactions/:iid', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
+    if (!isValidUUID(req.params.nid)) throw new ValidationError('Invalid NPC ID format');
+    if (!isValidUUID(req.params.iid)) throw new ValidationError('Invalid interaction ID format');
+    const { summary } = req.body as { summary?: string };
+    if (!summary || typeof summary !== 'string' || !summary.trim()) {
+      throw new ValidationError('summary is required');
+    }
+    const interaction = svc.npcService.updateInteraction(req.params.id, req.params.nid, req.params.iid, summary);
+    res.json(interaction);
+  } catch (error) { next(error); }
+});
+
+// DELETE /:id/npcs/:nid/interactions/:iid - Delete interaction
+router.delete('/:id/npcs/:nid/interactions/:iid', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
+    if (!isValidUUID(req.params.nid)) throw new ValidationError('Invalid NPC ID format');
+    if (!isValidUUID(req.params.iid)) throw new ValidationError('Invalid interaction ID format');
+    svc.npcService.deleteInteraction(req.params.id, req.params.nid, req.params.iid);
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
 export default router;

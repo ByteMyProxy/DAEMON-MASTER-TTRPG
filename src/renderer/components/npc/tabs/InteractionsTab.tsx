@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Plus } from 'lucide-react';
-import { listNpcInteractions, addNpcInteraction } from '@/lib/api';
+import { Plus, Pencil, Trash2, Check, X } from 'lucide-react';
+import { listNpcInteractions, addNpcInteraction, patchNpcInteraction, deleteNpcInteraction } from '@/lib/api';
 import type { NpcRow, NpcInteractionRow } from '@shared/types/npc';
 
 function formatDate(ts: string): string {
@@ -9,6 +9,115 @@ function formatDate(ts: string): string {
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+function InteractionRow({
+  ix,
+  campaignId,
+  npcId,
+  onUpdated,
+  onDeleted,
+}: {
+  ix: NpcInteractionRow;
+  campaignId: string;
+  npcId: string;
+  onUpdated: (updated: NpcInteractionRow) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(ix.summary);
+  const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  async function handleSave() {
+    if (!draft.trim() || draft.trim() === ix.summary) { setEditing(false); return; }
+    setSaving(true);
+    try {
+      const updated = await patchNpcInteraction(campaignId, npcId, ix.id, draft.trim());
+      onUpdated(updated);
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete() {
+    await deleteNpcInteraction(campaignId, npcId, ix.id);
+    onDeleted(ix.id);
+  }
+
+  return (
+    <div className="px-2 py-2 rounded-sm bg-surface/50 border border-border/50 group">
+      {editing ? (
+        <div className="space-y-1.5">
+          <textarea
+            className="w-full bg-muted border border-neon-cyan/40 px-2 py-1.5 text-xs text-text focus:outline-none rounded-sm resize-none"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            rows={3}
+            maxLength={1000}
+            autoFocus
+          />
+          <div className="flex gap-1.5 justify-end">
+            <button
+              className="p-1 text-text-muted hover:text-text"
+              onClick={() => { setDraft(ix.summary); setEditing(false); }}
+              title="Cancel"
+            >
+              <X className="w-3 h-3" />
+            </button>
+            <button
+              disabled={saving || !draft.trim()}
+              className="p-1 text-neon-cyan hover:text-neon-cyan/80 disabled:opacity-40"
+              onClick={() => void handleSave()}
+              title="Save"
+            >
+              <Check className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex items-start gap-1 justify-between">
+            <p className="text-sm text-text-primary flex-1 min-w-0">{ix.summary}</p>
+            <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity ml-1">
+              <button
+                className="p-0.5 text-text-muted hover:text-neon-cyan transition-colors"
+                onClick={() => { setDraft(ix.summary); setEditing(true); setConfirmDelete(false); }}
+                title="Edit"
+              >
+                <Pencil className="w-3 h-3" />
+              </button>
+              {confirmDelete ? (
+                <>
+                  <span className="text-xs text-red-400 ml-1">Delete?</span>
+                  <button
+                    className="text-xs px-1 text-red-400 hover:text-red-300"
+                    onClick={() => void handleDelete()}
+                  >Yes</button>
+                  <button
+                    className="text-xs px-1 text-text-muted hover:text-text"
+                    onClick={() => setConfirmDelete(false)}
+                  >No</button>
+                </>
+              ) : (
+                <button
+                  className="p-0.5 text-text-muted hover:text-red-400 transition-colors"
+                  onClick={() => setConfirmDelete(true)}
+                  title="Delete"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+          <span className="text-xs text-text-muted/50 mt-1 block">
+            {formatDate(ix.created_at)}
+          </span>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function InteractionsTab({ npc, campaignId }: { npc: NpcRow; campaignId: string }) {
@@ -63,6 +172,7 @@ export function InteractionsTab({ npc, campaignId }: { npc: NpcRow; campaignId: 
             onChange={(e) => setSummary(e.target.value)}
             rows={3}
             maxLength={1000}
+            autoFocus
           />
           <div className="flex gap-2 justify-end">
             <button
@@ -88,15 +198,18 @@ export function InteractionsTab({ npc, campaignId }: { npc: NpcRow; campaignId: 
 
       <div className="space-y-2">
         {interactions.map((ix) => (
-          <div
+          <InteractionRow
             key={ix.id}
-            className="px-2 py-2 rounded-sm bg-surface/50 border border-border/50"
-          >
-            <p className="text-sm text-text-primary">{ix.summary}</p>
-            <span className="text-xs text-text-muted/50 mt-1 block">
-              {formatDate(ix.created_at)}
-            </span>
-          </div>
+            ix={ix}
+            campaignId={campaignId}
+            npcId={npc.id}
+            onUpdated={(updated) =>
+              setInteractions((prev) => prev.map((i) => i.id === updated.id ? updated : i))
+            }
+            onDeleted={(id) =>
+              setInteractions((prev) => prev.filter((i) => i.id !== id))
+            }
+          />
         ))}
       </div>
     </div>

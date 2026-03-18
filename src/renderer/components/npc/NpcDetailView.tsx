@@ -97,7 +97,7 @@ export function NpcDetailView({
 
       {/* Tab content */}
       <div className="flex-1 overflow-y-auto">
-        {activeTab === 'Overview' && <OverviewTab npc={npc} onUpdate={handleUpdate} />}
+        {activeTab === 'Overview' && <OverviewTab npc={npc} campaignId={campaignId} onUpdate={handleUpdate} />}
         {activeTab === 'Relations' && <RelationsTab npc={npc} campaignId={campaignId} />}
         {activeTab === 'Timeline' && <InteractionsTab npc={npc} campaignId={campaignId} />}
         {activeTab === 'Plot Hooks' && <PlotHooksTab npc={npc} onUpdate={handleUpdate} />}
