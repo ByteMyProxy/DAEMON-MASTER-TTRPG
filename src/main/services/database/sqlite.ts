@@ -84,6 +84,9 @@ export class DatabaseService {
     if (currentVersion < 18) {
       this.migrateToV18();
     }
+    if (currentVersion < 19) {
+      this.migrateToV19();
+    }
   }
 
   private migrateToV14(): void {
@@ -677,6 +680,41 @@ export class DatabaseService {
         CREATE INDEX idx_campaign_intel_npc ON campaign_intel(attributed_npc_id);
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(18);
+    })();
+  }
+
+  // V19: repair migration for databases that migrated V14→V17→V18 before V15/V16 were added
+  // to the chain (issue #54 pre-rebase). Creates gamedata_corrections with full schema
+  // (V15 columns + V16 additions) using IF NOT EXISTS — no-op on properly-migrated DBs.
+  private migrateToV19(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS gamedata_corrections (
+          id TEXT PRIMARY KEY,
+          sourcebook_slug TEXT NOT NULL,
+          category TEXT NOT NULL,
+          item_name TEXT NOT NULL,
+          field TEXT NOT NULL,
+          old_value TEXT NOT NULL,
+          new_value TEXT NOT NULL,
+          source TEXT NOT NULL,
+          approved_at TEXT NOT NULL,
+          applied_at TEXT,
+          stale INTEGER NOT NULL DEFAULT 0,
+          stale_reason TEXT,
+          correction_type TEXT NOT NULL DEFAULT 'field_patch',
+          item_json TEXT
+        );
+      `);
+      // Indexes — IF NOT EXISTS not supported for indexes, use a guard
+      const hasIdx = this.db.prepare(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_corrections_slug_cat'"
+      ).get();
+      if (!hasIdx) {
+        this.db.exec(`CREATE INDEX idx_corrections_slug_cat ON gamedata_corrections(sourcebook_slug, category)`);
+        this.db.exec(`CREATE INDEX idx_corrections_active ON gamedata_corrections(stale, approved_at)`);
+      }
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(19);
     })();
   }
 
