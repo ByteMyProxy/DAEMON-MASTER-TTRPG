@@ -249,3 +249,51 @@ export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[]
 export function stripNpcMentionFence(text: string): string {
   return text.replace(/<!--NPC_MENTION\s+[\s\S]*?\s+NPC_MENTION-->/g, '').trim();
 }
+
+// ── NPC_UPDATE fence ───────────────────────────────────────────────────────
+// GM emits this to update an existing NPC's relationship/attitude and log
+// an interaction summary after a meaningful scene involving that NPC.
+
+export interface NpcUpdateFencePayload {
+  name: string;
+  relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
+  attitude_delta?: number;
+  interaction?: string;
+}
+
+const ALLOWED_UPDATE_KEYS = new Set(['name', 'relationship', 'attitude_delta', 'interaction']);
+const VALID_UPDATE_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
+
+export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
+  const results: NpcUpdateFencePayload[] = [];
+  const re = /<!--NPC_UPDATE\s+([\s\S]*?)\s+NPC_UPDATE-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (Object.keys(parsed).some((k) => !ALLOWED_UPDATE_KEYS.has(k))) continue;
+      if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
+      const payload: NpcUpdateFencePayload = { name: parsed['name'].trim() };
+      if (typeof parsed['relationship'] === 'string' && VALID_UPDATE_RELATIONSHIPS.has(parsed['relationship'])) {
+        payload.relationship = parsed['relationship'] as NpcUpdateFencePayload['relationship'];
+      }
+      if (typeof parsed['attitude_delta'] === 'number' && Number.isInteger(parsed['attitude_delta'])) {
+        payload.attitude_delta = Math.max(-5, Math.min(5, parsed['attitude_delta']));
+      }
+      if (typeof parsed['interaction'] === 'string' && parsed['interaction'].trim()) {
+        payload.interaction = parsed['interaction'].trim().slice(0, 500);
+      }
+      // Only push if there's something to actually update
+      if (payload.relationship || payload.attitude_delta !== undefined || payload.interaction) {
+        results.push(payload);
+      }
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripNpcUpdateFence(text: string): string {
+  return text.replace(/<!--NPC_UPDATE\s+[\s\S]*?\s+NPC_UPDATE-->/g, '').trim();
+}

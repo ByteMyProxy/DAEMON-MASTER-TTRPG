@@ -13,7 +13,7 @@ import { useCharacterStore } from '@/state/characterStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useReputationStore } from '@/state/reputationStore';
 import { useNpcStore } from '@/state/npcStore';
-import { apiClient, createNpc } from '@/lib/api';
+import { apiClient, createNpc, updateNpc, addNpcInteraction } from '@/lib/api';
 import {
   mechanicsDispatcher,
   parsePlayerRollFence,
@@ -28,6 +28,8 @@ import {
   stripLootLogFence,
   parseAllNpcMentionFences,
   stripNpcMentionFence,
+  parseAllNpcUpdateFences,
+  stripNpcUpdateFence,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
@@ -135,6 +137,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripDiveLogFence(displayText);
   if (!isPlayer) displayText = stripLootLogFence(displayText);
   if (!isPlayer) displayText = stripNpcMentionFence(displayText);
+  if (!isPlayer) displayText = stripNpcUpdateFence(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
   const npcCount = useNpcStore((s) => s.npcs.length);
@@ -541,6 +544,37 @@ export function ChatPanel() {
       }).then((npc) => {
         useNpcStore.getState().addNpc(npc);
       }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
+    }
+
+    // A4: NPC_UPDATE fence — GM updates existing NPC relationship/attitude and logs interaction
+    const npcUpdates = parseAllNpcUpdateFences(last.content);
+    for (const update of npcUpdates) {
+      const campaignId = useCampaignStore.getState().activeCampaign?.id;
+      if (!campaignId) continue;
+      const existing = useNpcStore.getState().npcs.find(
+        (n) => n.name.toLowerCase() === update.name.toLowerCase()
+      );
+      if (!existing) continue;
+
+      const patches: Record<string, unknown> = {};
+      if (update.relationship) patches.relationship = update.relationship;
+      if (update.attitude_delta !== undefined) {
+        patches.attitude_score = Math.max(-10, Math.min(10,
+          (existing.attitude_score ?? 0) + update.attitude_delta
+        ));
+      }
+      if (Object.keys(patches).length > 0) {
+        updateNpc(campaignId, existing.id, patches as Parameters<typeof updateNpc>[2])
+          .then((updated) => useNpcStore.getState().updateNpc(existing.id, updated))
+          .catch(() => { /* non-fatal */ });
+      }
+      if (update.interaction) {
+        const sessionId = useSessionStore.getState().currentSession?.id;
+        addNpcInteraction(campaignId, existing.id, {
+          summary: update.interaction,
+          ...(sessionId ? { sessionId } : {}),
+        }).catch(() => { /* non-fatal */ });
+      }
     }
   }, [animatingId, messages]);
 
