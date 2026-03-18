@@ -22,6 +22,7 @@ import { DiceTrayPanel } from '@/components/layout/DiceTrayPanel'
 import { ArchitectureGeneratorWindow } from '@/components/netrunning/ArchitectureGeneratorWindow'
 import { NetrunningWindow } from '@/components/netrunning/NetrunningWindow'
 import { JournalWindow } from '@/components/journal/JournalWindow'
+import { NpcPage } from '@/pages/NpcPage'
 
 export type ComponentKey =
   | 'chat'
@@ -46,6 +47,7 @@ export type ComponentKey =
   | 'architectureGenerator'
   | 'netrunningWindow'
   | 'journal'
+  | 'npc'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -249,6 +251,14 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: [],
     },
+    npc: {
+      title: 'NPCs',
+      defaultWidth: 900,
+      defaultHeight: 650,
+      minWidth: 500,
+      minHeight: 400,
+      allowedProps: ['npcId', 'defaultTab'],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -279,6 +289,7 @@ export function registerComponents() {
     architectureGenerator: ArchitectureGeneratorWindow,
     netrunningWindow: NetrunningWindow,
     journal: JournalWindow,
+    npc: NpcPage,
   }
 
   for (const [key, component] of Object.entries(pages)) {

@@ -1,6 +1,7 @@
 import { useCharacterLibraryStore } from '@/state/characterLibraryStore'
 import { useCombatStore } from '@/state/combatStore'
 import { useReputationStore } from '@/state/reputationStore'
+import { useNpcStore } from '@/state/npcStore'
 import type { ComponentKey } from '@/components/layout/componentRegistry'
 
 export interface EntityCandidate {
@@ -65,6 +66,18 @@ export function getEntityCandidates(): EntityCandidate[] {
     }
   }
 
+  // 4th source: managed NPCs from npcStore
+  const npcEntries = useNpcStore.getState().npcs;
+  for (const npc of npcEntries) {
+    if (npc.name.length < 3 || seen.has(npc.name.toLowerCase())) continue;
+    seen.add(npc.name.toLowerCase());
+    candidates.push({
+      name: npc.name,
+      componentKey: 'npc' as ComponentKey,
+      props: { npcId: npc.id },
+    });
+  }
+
   // Sort longest-first so alternation regex prioritises longer matches
   return candidates.sort((a, b) => b.name.length - a.name.length)
 }
@@ -96,7 +109,15 @@ export function tokenizeEntities(text: string, candidates: EntityCandidate[]): T
 
   // Build a combined alternation regex — order determines priority (longest-first).
   // escapeRegex() neutralises all special chars so no catastrophic backtracking is possible.
-  const pattern = safe.map((c) => `\\b${escapeRegex(c.name)}\\b`).join('|')
+  // \b only works on word characters (\w). For names that start/end with non-word chars
+  // (e.g. "Strand, N." ends with "."), use lookahead/lookbehind instead so the boundary
+  // check doesn't silently fail.
+  const pattern = safe.map((c) => {
+    const escaped = escapeRegex(c.name)
+    const start = /\w/.test(c.name[0]) ? '\\b' : '(?<!\\w)'
+    const end = /\w/.test(c.name[c.name.length - 1]) ? '\\b' : '(?!\\w)'
+    return `${start}${escaped}${end}`
+  }).join('|')
   const regex = new RegExp(pattern, 'gi') // nosemgrep: detect-non-literal-regexp -- pattern built solely from escapeRegex-escaped, server-validated names (charset [a-zA-Z0-9 \-'], ≤100 chars, ≤100 entries)
 
   const tokens: Token[] = []

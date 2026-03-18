@@ -12,7 +12,7 @@ export interface DockItem {
 // Valid dock-able component keys. System/utility keys are excluded.
 export const KNOWN_DOCK_IDS = new Set<ComponentKey>([
   'chat', 'dashboard', 'agent', 'character', 'combat',
-  'netrunning', 'missions', 'world', 'reputation', 'journal',
+  'netrunning', 'missions', 'world', 'reputation', 'journal', 'npc',
 ])
 
 const MAX_ITEMS = 20
@@ -28,6 +28,7 @@ const DEFAULT_ITEMS: DockItem[] = [
   { id: 'world',      label: 'World',      order: 7, pinned: false },
   { id: 'reputation', label: 'Reputation', order: 8, pinned: false },
   { id: 'journal',    label: 'Journal',    order: 9, pinned: false },
+  { id: 'npc',        label: 'NPCs',        order: 10, pinned: false },
 ]
 
 const STORAGE_KEY = 'dm-dock-items'

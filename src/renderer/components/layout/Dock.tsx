@@ -3,7 +3,7 @@ import { Reorder } from 'framer-motion'
 import * as Popover from '@radix-ui/react-popover'
 import {
   MoreHorizontal, Pin, Dice6,
-  MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star, BookOpen,
+  MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star, BookOpen, Users2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { ComponentKey } from './componentRegistry'
@@ -72,6 +72,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   world: Globe,
   reputation: Star,
   journal: BookOpen,
+  npc: Users2,
 }
 
 export function Dock() {

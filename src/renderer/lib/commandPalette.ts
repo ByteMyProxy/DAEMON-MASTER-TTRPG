@@ -20,6 +20,7 @@ const WINDOW_KEYS: ComponentKey[] = [
   'world',
   'reputation',
   'keyboardShortcuts',
+  'npc',
 ]
 
 export type PaletteResult =
