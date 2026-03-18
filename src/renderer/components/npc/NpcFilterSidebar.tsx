@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 
-const RELATIONSHIPS = ['friendly', 'neutral', 'hostile', 'allied', 'enemy'] as const;
+const RELATIONSHIPS = ['allied', 'friendly', 'neutral', 'hostile', 'enemy'] as const;
 
 const REL_COLORS: Record<string, string> = {
   friendly: 'border-green-500/40 text-green-400 bg-green-500/10 hover:bg-green-500/20',

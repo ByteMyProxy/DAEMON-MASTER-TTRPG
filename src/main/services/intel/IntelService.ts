@@ -126,6 +126,16 @@ export class IntelService {
     return rowToIntel(row);
   }
 
+  delete(campaignId: string, intelId: string): void {
+    const intel = this.db.getDatabase()
+      .prepare('SELECT id FROM campaign_intel WHERE id = ? AND campaign_id = ?')
+      .get(intelId, campaignId);
+    if (!intel) throw new NotFoundError('Intel item not found');
+    this.db.getDatabase()
+      .prepare('DELETE FROM campaign_intel WHERE id = ? AND campaign_id = ?')
+      .run(intelId, campaignId);
+  }
+
   resolve(campaignId: string, intelId: string): IntelRow {
     const intel = this.db.getDatabase()
       .prepare('SELECT * FROM campaign_intel WHERE id = ? AND campaign_id = ?')

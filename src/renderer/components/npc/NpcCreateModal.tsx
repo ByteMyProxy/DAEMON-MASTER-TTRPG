@@ -4,11 +4,12 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useNpcStore } from '@/state/npcStore';
 import { createNpc } from '@/lib/api';
 import { NpcAICreateFlow } from './NpcAICreateFlow';
+import { RoleInput } from './RoleInput';
 import { NPC_ARCHETYPES } from '@/data/npcArchetypes';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 
-const RELATIONSHIP_OPTIONS = ['friendly', 'neutral', 'hostile', 'allied', 'enemy'] as const;
+const RELATIONSHIP_OPTIONS = ['allied', 'friendly', 'neutral', 'hostile', 'enemy'] as const;
 
 type CreateMode = 'manual' | 'ai';
 
@@ -108,13 +109,7 @@ function ManualForm({
             maxLength={120}
           />
         </div>
-        <input
-          className="w-full bg-muted border border-border px-3 py-1.5 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm"
-          placeholder="Role / Position"
-          value={position}
-          onChange={(e) => setPosition(e.target.value)}
-          maxLength={120}
-        />
+        <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
         <textarea
           className="w-full bg-muted border border-border px-3 py-2 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm resize-none"
           placeholder="Backstory (optional)"

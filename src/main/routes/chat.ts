@@ -4,6 +4,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
+import type { NpcGMSummary } from '../services/npc/NpcService.js';
 
 const router = Router();
 
@@ -169,14 +170,88 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(archHistory ? { dive_history: archHistory } : {}),
       };
     })() : null;
+    // NPC context injection — inject compact summaries for AI GM awareness
+    let npcContext: NpcGMSummary[] = [];
+    try {
+      npcContext = svc.npcService.listForGMContext(campaignId);
+    } catch {
+      // Non-fatal — GM proceeds without NPC context if query fails
+    }
+
+    // Active NPC detection — elevate mentioned NPCs to full context
+    interface ActiveNpcContext {
+      name: string;
+      relationship: string;
+      attitude_score: number;
+      organization?: string;
+      position?: string;
+      personality_traits?: string[];
+      backstory?: string;
+      notes?: string;
+      favors_owed?: number;
+      recent_interactions?: string[];
+      pending_pipeline?: string[];
+    }
+
+    let activeNpcContexts: ActiveNpcContext[] = [];
+    try {
+      const playerMessage = (req.body as { content?: string }).content ?? '';
+      const msgSlice = playerMessage.slice(0, 2000);
+      if (msgSlice.trim() && npcContext.length > 0) {
+        // list() is synchronous — no await
+        const allNpcs = svc.npcService.list(campaignId);
+        const npcPatterns = allNpcs.map((npc) => ({
+          npc,
+          pattern: new RegExp(
+            `\\b${npc.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+            'i'
+          ),
+        }));
+        const mentioned = npcPatterns
+          .filter(({ pattern }) => pattern.test(msgSlice))
+          .map(({ npc }) => npc);
+        if (mentioned.length > 0) {
+          activeNpcContexts = mentioned.map((npc) => {
+            // listInteractions() is synchronous — no await
+            const interactions = svc.npcService
+              .listInteractions(campaignId, npc.id)
+              .slice(0, 5)
+              .map((i) => i.summary);
+            // Pull unresolved intel attributed to this NPC so the GM knows what deals are open
+            const pendingIntel = svc.intelService
+              .listForNpc(campaignId, npc.id)
+              .map((i) => i.description);
+            // backstory and notes are sanitized at write time by NpcService.create() (Step 1a)
+            return {
+              name: npc.name,
+              relationship: npc.relationship,
+              attitude_score: npc.attitude_score,
+              ...(npc.organization        && { organization: npc.organization }),
+              ...(npc.position            && { position: npc.position }),
+              ...(npc.personality_traits?.length && { personality_traits: npc.personality_traits }),
+              ...(npc.backstory           && { backstory: npc.backstory.slice(0, 400) }),
+              ...(npc.notes               && { notes: npc.notes.slice(0, 300) }),
+              ...(npc.favors_owed !== 0   && { favors_owed: npc.favors_owed }),
+              ...(interactions.length     && { recent_interactions: interactions }),
+              ...(pendingIntel.length     && { pending_pipeline: pendingIntel }),
+            };
+          });
+        }
+      }
+    } catch {
+      // Non-fatal — chat proceeds without active NPC enrichment
+    }
+
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
       character,
       inventory,
       reputation,
-      ...(roleAbilityRank !== null ? { role_ability_rank: roleAbilityRank } : {}),
-      ...(netrunCompact ? { netrun_state: netrunCompact } : {}),
+      ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
+      ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
+      ...(roleAbilityRank !== null      ? { role_ability_rank: roleAbilityRank } : {}),
+      ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(

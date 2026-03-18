@@ -9,7 +9,9 @@ import { NpcFilterSidebar } from '@/components/npc/NpcFilterSidebar';
 import { NpcEmptyState } from '@/components/npc/NpcEmptyState';
 import { NpcDetailView } from '@/components/npc/NpcDetailView';
 import { NpcCreateModal } from '@/components/npc/NpcCreateModal';
+import { CampaignIntelTab } from '@/components/npc/CampaignIntelTab';
 import { NPC_ARCHETYPES } from '@/data/npcArchetypes';
+import { baseRole } from '@/data/npcRoles';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
 function CollapsibleOrgSection({
@@ -75,6 +77,7 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
   const [sortBy, setSortBy] = useState<'recent' | 'name'>('recent');
   const [showCreate, setShowCreate] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<Partial<NpcCreatePayload> | undefined>();
+  const [pageTab, setPageTab] = useState<'Contacts' | 'Intel'>('Contacts');
 
   const filtered = useMemo(() => {
     let r: NpcRow[] = npcs;
@@ -87,11 +90,11 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     }
     if (relationFilter) r = r.filter((n) => n.relationship === relationFilter);
     if (orgFilter) r = r.filter((n) => n.organization === orgFilter);
-    if (roleFilter) r = r.filter((n) => n.position === roleFilter);
+    if (roleFilter) r = r.filter((n) => baseRole(n.position) === roleFilter);
     return sortBy === 'recent'
       ? [...r].sort((a, b) => (b.last_interaction ?? '').localeCompare(a.last_interaction ?? ''))
       : [...r].sort((a, b) => a.name.localeCompare(b.name));
-  }, [npcs, search, relationFilter, orgFilter, sortBy]);
+  }, [npcs, search, relationFilter, orgFilter, roleFilter, sortBy]);
 
   const pinned = filtered.filter((n) => n.pinned);
   const unpinned = filtered.filter((n) => !n.pinned);
@@ -111,7 +114,7 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
   );
 
   const allRoles = useMemo(
-    () => [...new Set(npcs.map((n) => n.position).filter((p): p is string => p !== null))].sort(),
+    () => [...new Set(npcs.map((n) => baseRole(n.position)).filter((p) => p !== ''))].sort(),
     [npcs]
   );
 
@@ -137,9 +140,20 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     setShowCreate(true);
   }
 
-  if (!isLoading && npcs.length === 0) {
+  if (!isLoading && npcs.length === 0 && pageTab === 'Contacts') {
     return (
       <>
+        <div className="flex border-b border-border">
+          {(['Contacts', 'Intel'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setPageTab(tab)}
+              className={`px-4 py-2 text-sm transition-colors ${pageTab === tab ? 'border-b-2 border-cyan-400 text-cyan-400' : 'text-muted-foreground hover:text-text'}`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
         <NpcEmptyState onCreateClick={handleCreateClick} />
         {showCreate && (
           <NpcCreateModal prefill={createPrefill} onClose={() => setShowCreate(false)} />
@@ -148,8 +162,43 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
     );
   }
 
+  if (pageTab === 'Intel') {
+    return (
+      <div className="flex flex-col h-full overflow-hidden">
+        <div className="flex border-b border-border flex-shrink-0">
+          {(['Contacts', 'Intel'] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setPageTab(tab)}
+              className={`px-4 py-2 text-sm transition-colors ${pageTab === tab ? 'border-b-2 border-cyan-400 text-cyan-400' : 'text-muted-foreground hover:text-text'}`}
+            >
+              {tab}
+            </button>
+          ))}
+        </div>
+        <div className="flex-1 overflow-hidden">
+          <CampaignIntelTab />
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="flex flex-col h-full overflow-hidden">
+      {/* Top-level tab strip */}
+      <div className="flex border-b border-border flex-shrink-0">
+        {(['Contacts', 'Intel'] as const).map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setPageTab(tab)}
+            className={`px-4 py-2 text-sm transition-colors ${pageTab === tab ? 'border-b-2 border-cyan-400 text-cyan-400' : 'text-muted-foreground hover:text-text'}`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-1 overflow-hidden">
       <NpcFilterSidebar
         orgs={allOrgs}
         roles={allRoles}
@@ -218,6 +267,8 @@ export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; d
           ))}
         </div>
       </div>
+
+      </div>{/* end flex-1 (filter + list) */}
 
       {showCreate && (
         <NpcCreateModal prefill={createPrefill} onClose={() => setShowCreate(false)} />
