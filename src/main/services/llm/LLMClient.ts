@@ -8,7 +8,7 @@ import type {
   ClaudeResult,
 } from '../../../shared/types/llm.js';
 
-const DEFAULT_CLI_TIMEOUT = 90000;
+const DEFAULT_CLI_TIMEOUT = 180000; // 3 min — netrunning + combat + NPC context can be large
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MAX_PROMPT_BYTES = 200 * 1024; // 200KB — system prompt can be large with history + RAG + netrun state
 const RATE_LIMIT_WINDOW_MS = 60000;
@@ -258,7 +258,8 @@ export class LLMClient {
     const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve, reject) => {
       const args = [
         '--output-format', 'stream-json', '--verbose', '--print',
-        '--model', 'sonnet', '--max-turns', '3',
+        '--include-partial-messages',
+        '--model', 'claude-sonnet-4-6', '--max-turns', '3',
         // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
         // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
         // subprocess) because it cannot render the tool-permission prompt. Risk is
@@ -279,9 +280,17 @@ export class LLMClient {
           const trimmed = line.trim(); if (!trimmed) continue;
           try {
             const event = JSON.parse(trimmed) as ClaudeStreamEvent;
-            if (event.type === 'assistant') {
+            // True token streaming: --include-partial-messages emits stream_event
+            // wrappers containing content_block_delta / text_delta per token.
+            if (event.type === 'stream_event') {
+              const inner = event.event;
+              if (inner?.type === 'content_block_delta' && inner.delta?.type === 'text_delta' && inner.delta.text) {
+                onChunk(inner.delta.text); hasText = true;
+              }
+            } else if (event.type === 'assistant') {
+              // Fallback: complete assistant message (fires after all deltas)
               for (const block of (event as ClaudeAssistantMessage).message.content) {
-                if (block.type === 'text' && block.text) { onChunk(block.text); hasText = true; }
+                if (block.type === 'text' && block.text && !hasText) { onChunk(block.text); hasText = true; }
               }
             } else if (event.type === 'result') {
               const r = event as ClaudeResult;

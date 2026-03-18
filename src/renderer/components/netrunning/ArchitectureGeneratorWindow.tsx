@@ -18,7 +18,7 @@ export function ArchitectureGeneratorWindow() {
   } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const characterRoleAbilityRank = useCharacterStore((s) => s.activeCharacter?.role_ability_rank ?? 4)
-  const characterGear = useCharacterStore((s) => s.activeCharacter?.gear ?? [])
+  const characterGear = useCharacterStore((s) => s.activeCharacter?.gear) ?? []
   const cyberdecks = characterGear.filter((item) => getProgramByName(item)?.type === 'cyberdeck')
 
   // Generate form state

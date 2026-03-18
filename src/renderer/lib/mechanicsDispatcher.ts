@@ -216,3 +216,148 @@ export function parseAllLootLogFences(text: string): LootLogFencePayload[] {
 export function stripLootLogFence(text: string): string {
   return text.replace(/<!--LOOT_LOG\s+[\s\S]*?\s+LOOT_LOG-->/g, '').trim();
 }
+
+export interface NpcMentionFencePayload {
+  name: string;
+  role?: string;
+  organization?: string;
+  relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
+}
+
+// S2: allowlist prevents extra keys from leaking through (defense against prototype pollution + unexpected fields)
+const ALLOWED_MENTION_KEYS = new Set(['name', 'role', 'organization', 'relationship']);
+const VALID_MENTION_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
+
+export function parseAllNpcMentionFences(text: string): NpcMentionFencePayload[] {
+  const results: NpcMentionFencePayload[] = [];
+  const re = /<!--NPC_MENTION\s+([\s\S]*?)\s+NPC_MENTION-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (Object.keys(parsed).some((k) => !ALLOWED_MENTION_KEYS.has(k))) continue;
+      if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
+      if (parsed['relationship'] && !VALID_MENTION_RELATIONSHIPS.has(parsed['relationship'] as string)) continue;
+      results.push(parsed as unknown as NpcMentionFencePayload);
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripNpcMentionFence(text: string): string {
+  return text.replace(/<!--NPC_MENTION\s+[\s\S]*?\s+NPC_MENTION-->/g, '').trim();
+}
+
+// ── NPC_UPDATE fence ───────────────────────────────────────────────────────
+// GM emits this to update an existing NPC's relationship/attitude and log
+// an interaction summary after a meaningful scene involving that NPC.
+
+export interface NpcUpdateFencePayload {
+  name: string;
+  relationship?: 'friendly' | 'neutral' | 'hostile' | 'allied' | 'enemy';
+  attitude_delta?: number;
+  interaction?: string;
+  notes?: string;
+  backstory?: string;
+  add_hooks?: string[];
+  resolve_hooks?: string[];
+  add_relation?: { target_label: string; relation_type: string; description?: string };
+  add_intel?: { description: string; hot?: boolean };
+}
+
+const ALLOWED_UPDATE_KEYS = new Set([
+  'name', 'relationship', 'attitude_delta', 'interaction',
+  'notes', 'backstory', 'add_hooks', 'resolve_hooks', 'add_relation', 'add_intel',
+]);
+const VALID_UPDATE_RELATIONSHIPS = new Set(['friendly', 'neutral', 'hostile', 'allied', 'enemy']);
+
+export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
+  const results: NpcUpdateFencePayload[] = [];
+  const re = /<!--NPC_UPDATE\s+([\s\S]*?)\s+NPC_UPDATE-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (Object.keys(parsed).some((k) => !ALLOWED_UPDATE_KEYS.has(k))) continue;
+      if (typeof parsed['name'] !== 'string' || !parsed['name'].trim()) continue;
+      // Strip markdown entity links: [Name](entity://npc/Name) → Name
+      const rawName = parsed['name'].trim().replace(/^\[([^\]]+)\]\(entity:\/\/[^)]+\)$/, '$1').trim();
+      if (!rawName) continue;
+      const payload: NpcUpdateFencePayload = { name: rawName };
+      if (typeof parsed['relationship'] === 'string' && VALID_UPDATE_RELATIONSHIPS.has(parsed['relationship'])) {
+        payload.relationship = parsed['relationship'] as NpcUpdateFencePayload['relationship'];
+      }
+      if (typeof parsed['attitude_delta'] === 'number' && Number.isInteger(parsed['attitude_delta'])) {
+        payload.attitude_delta = Math.max(-5, Math.min(5, parsed['attitude_delta']));
+      }
+      if (typeof parsed['interaction'] === 'string' && parsed['interaction'].trim()) {
+        payload.interaction = parsed['interaction'].trim().slice(0, 500);
+      }
+      if (typeof parsed['notes'] === 'string' && parsed['notes'].trim()) {
+        payload.notes = parsed['notes'].trim().slice(0, 500);
+      }
+      if (typeof parsed['backstory'] === 'string' && parsed['backstory'].trim()) {
+        payload.backstory = parsed['backstory'].trim().slice(0, 2000);
+      }
+      if (Array.isArray(parsed['add_hooks'])) {
+        const hooks = (parsed['add_hooks'] as unknown[])
+          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .map((h) => h.trim().slice(0, 200))
+          .slice(0, 5);
+        if (hooks.length > 0) payload.add_hooks = hooks;
+      }
+      if (Array.isArray(parsed['resolve_hooks'])) {
+        const hooks = (parsed['resolve_hooks'] as unknown[])
+          .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+          .map((h) => h.trim().slice(0, 200))
+          .slice(0, 5);
+        if (hooks.length > 0) payload.resolve_hooks = hooks;
+      }
+      if (parsed['add_relation'] !== undefined) {
+        const rel = parsed['add_relation'];
+        if (typeof rel === 'object' && rel !== null && !Array.isArray(rel) && !hasDangerousKeys(rel)) {
+          const r = rel as Record<string, unknown>;
+          if (typeof r['target_label'] === 'string' && r['target_label'].trim() &&
+              typeof r['relation_type'] === 'string' && r['relation_type'].trim()) {
+            payload.add_relation = {
+              target_label: r['target_label'].trim().slice(0, 120),
+              relation_type: r['relation_type'].trim().slice(0, 80),
+              ...(typeof r['description'] === 'string' && r['description'].trim()
+                ? { description: r['description'].trim().slice(0, 500) }
+                : {}),
+            };
+          }
+        }
+      }
+      if (parsed['add_intel'] !== undefined) {
+        const intel = parsed['add_intel'];
+        if (typeof intel === 'object' && intel !== null && !Array.isArray(intel) && !hasDangerousKeys(intel)) {
+          const i = intel as Record<string, unknown>;
+          if (typeof i['description'] === 'string' && i['description'].trim()) {
+            payload.add_intel = {
+              description: i['description'].trim().slice(0, 500),
+              ...(typeof i['hot'] === 'boolean' ? { hot: i['hot'] } : {}),
+            };
+          }
+        }
+      }
+      // Only push if there's something to actually update
+      if (
+        payload.relationship || payload.attitude_delta !== undefined || payload.interaction ||
+        payload.notes !== undefined || payload.backstory !== undefined ||
+        payload.add_hooks || payload.resolve_hooks || payload.add_relation || payload.add_intel
+      ) {
+        results.push(payload);
+      }
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripNpcUpdateFence(text: string): string {
+  return text.replace(/<!--NPC_UPDATE\s+[\s\S]*?\s+NPC_UPDATE-->/g, '').trim();
+}

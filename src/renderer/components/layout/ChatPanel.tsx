@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback, KeyboardEvent } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { GM_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
+import { GM_MARKDOWN_COMPONENTS, PLAYER_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
 import { getEntityCandidates, tokenizeEntities } from '@/lib/entityTokenizer';
 import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
@@ -12,7 +12,8 @@ import { useCombatStore } from '@/state/combatStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useReputationStore } from '@/state/reputationStore';
-import { apiClient } from '@/lib/api';
+import { useNpcStore } from '@/state/npcStore';
+import { apiClient, createNpc, updateNpc, addNpcInteraction, addNpcRelation, createIntel, attributeIntel } from '@/lib/api';
 import {
   mechanicsDispatcher,
   parsePlayerRollFence,
@@ -24,6 +25,11 @@ import {
   parseAllDiveLogFences,
   stripDiveLogFence,
   parseAllLootLogFences,
+  stripLootLogFence,
+  parseAllNpcMentionFences,
+  stripNpcMentionFence,
+  parseAllNpcUpdateFences,
+  stripNpcUpdateFence,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
@@ -31,6 +37,10 @@ import { dispatchNetrunAction } from '@/state/netrunningStore';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
+
+// A3: Module-scope Set deduplicates NPC auto-creates within a session.
+// Clears on page refresh (module reload), matching the correct session boundary.
+const autoCreatedNpcMentions = new Set<string>();
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
 
@@ -80,60 +90,38 @@ function MessageBubble({
   message,
   campaignId,
   onFeedback,
-  isAnimating,
-  onAnimationComplete,
   onRollRequest,
 }: {
   message: ChatMessage;
   campaignId: string;
   onFeedback: (messageId: string, type: 'up' | 'down' | 'regen') => void;
-  isAnimating?: boolean;
-  onAnimationComplete?: () => void;
   onRollRequest?: (request: RollRequestBlock) => void;
 }) {
   const isPlayer = message.role === 'player';
   const fullContent = message.content;
 
-  // Typewriter state — only active for newly-arrived assistant messages.
-  // isAnimating is always correct on first mount (computed synchronously in ChatPanel),
-  // so useState initialises to '' for new messages and fullContent for history.
-  const [displayed, setDisplayed] = useState(isAnimating ? '' : fullContent);
+  const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(fullContent) : null;
+  const playerRollBlock = isPlayer ? parsePlayerRollFence(fullContent) : null;
+  const rollRequest = !isPlayer ? parseRollRequestFence(fullContent) : null;
 
-  useEffect(() => {
-    if (!isAnimating || !fullContent) return;
-    const charDelay = Math.max(2, Math.min(10, 1500 / fullContent.length));
-    let i = 0;
-    const timer = setInterval(() => {
-      i++;
-      setDisplayed(fullContent.slice(0, i));
-      if (i >= fullContent.length) {
-        clearInterval(timer);
-        onAnimationComplete?.();
-      }
-    }, charDelay);
-    return () => clearInterval(timer);
-  }, [isAnimating, fullContent, onAnimationComplete]);
-
-  const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(displayed) : null;
-  // Only parse roll fences on finalized messages (not streaming) to prevent flickering
-  const isStreamingNow = isAnimating;
-  const playerRollBlock = isPlayer ? parsePlayerRollFence(displayed) : null;
-  const rollRequest = (!isPlayer && !isStreamingNow) ? parseRollRequestFence(displayed) : null;
-
-  let displayText = mechanics ? mechanicsDispatcher.stripFence(displayed) : displayed;
+  let displayText = mechanics ? mechanicsDispatcher.stripFence(fullContent) : fullContent;
   if (playerRollBlock) displayText = stripPlayerRollFence(displayText);
   if (!isPlayer) displayText = stripRollRequestFence(displayText);
   if (!isPlayer) displayText = stripNetrunActionFence(displayText);
   if (!isPlayer) displayText = stripDiveLogFence(displayText);
+  if (!isPlayer) displayText = stripLootLogFence(displayText);
+  if (!isPlayer) displayText = stripNpcMentionFence(displayText);
+  if (!isPlayer) displayText = stripNpcUpdateFence(displayText);
 
-  // Tokenize entity names into clickable chips — only for finalized GM messages (not streaming)
+  // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
+  const npcCount = useNpcStore((s) => s.npcs.length);
   const candidates = useMemo(
-    () => (!isPlayer && !isStreamingNow ? getEntityCandidates() : []),
-    [isPlayer, isStreamingNow]
+    () => (!isPlayer ? getEntityCandidates() : []),
+    [isPlayer, npcCount]
   );
   const tokens = useMemo(
-    () => (!isPlayer && !isStreamingNow ? tokenizeEntities(displayText, candidates) : null),
-    [displayText, isPlayer, isStreamingNow, candidates]
+    () => (!isPlayer ? tokenizeEntities(displayText, candidates) : null),
+    [displayText, isPlayer, candidates]
   );
 
   // Extract RAG citations from metadata
@@ -152,12 +140,12 @@ function MessageBubble({
           <div
             className={`rounded px-3 py-2 text-sm text-text-primary break-words ${
               isPlayer
-                ? 'bg-surface border border-neon-cyan/40 text-right whitespace-pre-wrap'
+                ? 'bg-surface border border-neon-cyan/40 text-right'
                 : 'bg-void border border-border'
             }`}
           >
             {isPlayer ? (
-              displayText
+              <ReactMarkdown components={PLAYER_MARKDOWN_COMPONENTS}>{displayText}</ReactMarkdown>
             ) : ( // nosemgrep: typescript.react.security.react-markdown-insecure-html.react-markdown-insecure-html -- gmTransformLinkUri is an explicit allowlist (http/https/mailto/tel/entity), strictly more restrictive than the react-markdown default
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS} transformLinkUri={gmTransformLinkUri}>
                 {tokens
@@ -371,10 +359,9 @@ export function ChatPanel() {
 
   const [input, setInput] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
-  // animatingIdRef is written synchronously during render so the new MessageBubble's
-  // first render already sees isAnimating=true — preventing the full-content flash.
+  // animatingIdRef tracks the last committed assistant message for fence dispatch.
+  // Written synchronously during render on the streaming→done transition.
   const animatingIdRef = useRef<string | null>(null);
-  const [, forceRerender] = useState(0);
   const prevStreamingRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const isCreatingSessionRef = useRef(false);
@@ -391,10 +378,6 @@ export function ChatPanel() {
 
   const animatingId = animatingIdRef.current;
 
-  const handleAnimationComplete = useCallback(() => {
-    animatingIdRef.current = null;
-    forceRerender((v) => v + 1);
-  }, []);
 
   // Register store-backed mechanics handlers
   useEffect(() => {
@@ -492,6 +475,114 @@ export function ChatPanel() {
           void apiClient.post(`/api/netrunning/${campaignId}/loot-log`, entry)
             .catch(() => { /* non-critical -- loot log is best-effort */ });
         }
+      }
+    }
+
+    // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
+    const mentions = parseAllNpcMentionFences(last.content);
+    for (const mention of mentions) {
+      const key = mention.name.toLowerCase();
+      if (autoCreatedNpcMentions.has(key)) continue;
+      const alreadyInStore = useNpcStore.getState().npcs.some(
+        (n) => n.name.toLowerCase() === key
+      );
+      if (alreadyInStore) continue;
+      autoCreatedNpcMentions.add(key);
+      const campaignId = useCampaignStore.getState().activeCampaign?.id;
+      if (!campaignId) continue;
+      const today = new Date().toISOString().slice(0, 10);
+      createNpc(campaignId, {
+        name: mention.name,
+        relationship: mention.relationship ?? 'neutral',
+        position: mention.role ?? null,
+        organization: mention.organization ?? null,
+        first_met: today,
+        attitude_score: 0,
+        favors_owed: 0,
+        last_interaction: null,
+        backstory: null,
+        personality_traits: null,
+        plot_hooks: null,
+        notes: null,
+        stats: null,
+        skills: null,
+        created_by: 'ai',
+        tags: null,
+        pinned: false,
+      }).then((npc) => {
+        useNpcStore.getState().addNpc(npc);
+      }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
+    }
+
+    // A4: NPC_UPDATE fence — GM updates existing NPC fields and logs interactions
+    const npcUpdates = parseAllNpcUpdateFences(last.content);
+    for (const update of npcUpdates) {
+      const campaignId = useCampaignStore.getState().activeCampaign?.id;
+      if (!campaignId) continue;
+      const existing = useNpcStore.getState().npcs.find(
+        (n) => n.name.toLowerCase() === update.name.toLowerCase()
+      );
+      if (!existing) continue;
+
+      const patches: Record<string, unknown> = {};
+      if (update.relationship) patches.relationship = update.relationship;
+      if (update.attitude_delta !== undefined) {
+        patches.attitude_score = Math.max(-10, Math.min(10,
+          (existing.attitude_score ?? 0) + update.attitude_delta
+        ));
+      }
+      if (update.notes !== undefined) patches.notes = update.notes;
+      if (update.backstory !== undefined) patches.backstory = update.backstory;
+      // Compute updated plot_hooks for add/resolve operations
+      if (update.add_hooks?.length || update.resolve_hooks?.length) {
+        const DONE_PREFIX = '[x] ';
+        let hooks = existing.plot_hooks ? [...existing.plot_hooks] : [];
+        if (update.add_hooks?.length) {
+          hooks = [...hooks, ...update.add_hooks];
+        }
+        if (update.resolve_hooks?.length) {
+          const resolveSet = new Set(update.resolve_hooks.map((h) => h.toLowerCase()));
+          hooks = hooks.map((h: string) => {
+            const bare = h.startsWith(DONE_PREFIX) ? h.slice(DONE_PREFIX.length) : h;
+            return resolveSet.has(bare.toLowerCase()) ? `${DONE_PREFIX}${bare}` : h;
+          });
+        }
+        patches.plot_hooks = hooks;
+      }
+      if (Object.keys(patches).length > 0) {
+        updateNpc(campaignId, existing.id, patches as Parameters<typeof updateNpc>[2])
+          .then((updated) => useNpcStore.getState().updateNpc(existing.id, updated))
+          .catch(() => { /* non-fatal */ });
+      }
+      if (update.interaction) {
+        const sessionId = useSessionStore.getState().currentSession?.id;
+        addNpcInteraction(campaignId, existing.id, {
+          summary: update.interaction,
+          ...(sessionId ? { sessionId } : {}),
+        }).catch(() => { /* non-fatal */ });
+      }
+      if (update.add_relation) {
+        // Resolve target_label to a known NPC ID if one exists in the store
+        const targetNpc = useNpcStore.getState().npcs.find(
+          (n) => n.name.toLowerCase().trim() === update.add_relation!.target_label.toLowerCase().trim()
+        );
+        addNpcRelation(campaignId, existing.id, {
+          target_npc_id: targetNpc?.id ?? null,
+          target_label: update.add_relation.target_label,
+          relation_type: update.add_relation.relation_type,
+          description: update.add_relation.description ?? null,
+        }).catch(() => { /* non-fatal */ });
+      }
+      if (update.add_intel) {
+        const today = new Date().toISOString().slice(0, 10);
+        createIntel(campaignId, {
+          description: update.add_intel.description,
+          acquired_at: today,
+          source: 'manual',
+          hot: update.add_intel.hot ?? false,
+        }).then((intel: { id: string }) =>
+          attributeIntel(campaignId, intel.id, existing.id)
+        ).catch(() => { /* non-fatal */ });
       }
     }
   }, [animatingId, messages]);
@@ -743,8 +834,6 @@ export function ChatPanel() {
                 message={msg}
                 campaignId={activeCampaign?.id ?? ''}
                 onFeedback={handleFeedback}
-                isAnimating={msg.id === animatingId}
-                onAnimationComplete={msg.id === animatingId ? handleAnimationComplete : undefined}
                 onRollRequest={handleRollNow}
               />
             ))}
