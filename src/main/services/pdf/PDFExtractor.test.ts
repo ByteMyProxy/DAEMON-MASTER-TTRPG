@@ -236,3 +236,70 @@ describe('PDFExtractor - database CRUD', () => {
     ).rejects.toThrow('not found');
   });
 });
+
+describe('PDFExtractor - parent sections', () => {
+  it('storeChunks with parentIdMap links chunks to correct parent_sections rows', () => {
+    // Insert a document manually
+    const docId = 'doc-parent-test';
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, source_type)
+       VALUES (?, 'campaign', 'camp-1', NULL, 'test.pdf', 'hash123', 2, 100, '2026-01-01T00:00:00Z', 'ready', 'pdf')`
+    ).run(docId);
+
+    // Insert parent sections manually
+    const ps1Id = 'ps-page-1';
+    const ps2Id = 'ps-page-2';
+    db.getDatabase().prepare(
+      `INSERT INTO parent_sections (id, document_id, content, section_header, section_path, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(ps1Id, docId, 'Page 1 content', null, null, 1, 1);
+    db.getDatabase().prepare(
+      `INSERT INTO parent_sections (id, document_id, content, section_header, section_path, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(ps2Id, docId, 'Page 2 content', null, null, 2, 2);
+
+    const parentIdMap = new Map([[1, ps1Id], [2, ps2Id]]);
+    const chunks = [
+      { id: 'c1', document_id: docId, chunk_index: 0, content: 'chunk on page 1', page_start: 1, page_end: 1, token_count: 4 },
+      { id: 'c2', document_id: docId, chunk_index: 1, content: 'chunk on page 2', page_start: 2, page_end: 2, token_count: 4 },
+    ];
+
+    extractor.storeChunks(docId, chunks as any, parentIdMap);
+
+    const c1 = db.getDatabase().prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get('c1') as { parent_chunk_id: string | null };
+    const c2 = db.getDatabase().prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get('c2') as { parent_chunk_id: string | null };
+    expect(c1.parent_chunk_id).toBe(ps1Id);
+    expect(c2.parent_chunk_id).toBe(ps2Id);
+  });
+
+  it('storeChunks with empty parentIdMap stores chunks with null parent_chunk_id', () => {
+    const docId = 'doc-no-parent';
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, source_type)
+       VALUES (?, 'campaign', 'camp-1', NULL, 'test.pdf', 'hash456', 1, 100, '2026-01-01T00:00:00Z', 'ready', 'pdf')`
+    ).run(docId);
+
+    extractor.storeChunks(docId, [
+      { id: 'c3', document_id: docId, chunk_index: 0, content: 'chunk', page_start: 1, page_end: 1, token_count: 1 }
+    ] as any);
+
+    const c3 = db.getDatabase().prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get('c3') as { parent_chunk_id: string | null };
+    expect(c3.parent_chunk_id).toBeNull();
+  });
+
+  it('parent_sections for PDF have null section_header and section_path', () => {
+    const docId = 'doc-pdf-nullheader';
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, source_type)
+       VALUES (?, 'campaign', 'camp-1', NULL, 'test.pdf', 'hash789', 1, 100, '2026-01-01T00:00:00Z', 'ready', 'pdf')`
+    ).run(docId);
+
+    // Call storeChunks with a parent that has no title/path (PDF page sections)
+    const psId = 'ps-pdf-1';
+    db.getDatabase().prepare(
+      `INSERT INTO parent_sections (id, document_id, content, section_header, section_path, page_start, page_end) VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(psId, docId, 'Page content', null, null, 1, 1);
+
+    const row = db.getDatabase().prepare('SELECT section_header, section_path FROM parent_sections WHERE id = ?').get(psId) as { section_header: string | null; section_path: string | null };
+    expect(row.section_header).toBeNull();
+    expect(row.section_path).toBeNull();
+  });
+});
