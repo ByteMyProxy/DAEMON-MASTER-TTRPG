@@ -90,7 +90,10 @@ set_env() {
   if grep -q "^${key}=" "${file}"; then
     sed -i "s|^${key}=.*|${key}=${val}|" "${file}"
   else
-    printf '\n%s=%s\n' "${key}" "${val}" >> "${file}"
+    # Add a newline only if the file is non-empty and doesn't already end with one.
+    # $(tail -c1 file) strips trailing newlines via command substitution — empty means file ends with \n.
+    [[ -s "${file}" && "$(tail -c1 "${file}")" != "" ]] && printf '\n' >> "${file}"
+    printf '%s=%s\n' "${key}" "${val}" >> "${file}"
   fi
 }
 
