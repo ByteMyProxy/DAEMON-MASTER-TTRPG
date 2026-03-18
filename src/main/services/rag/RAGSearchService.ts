@@ -245,15 +245,99 @@ export class RAGSearchService {
       });
     }
 
+    // Resolve parent sections: swap child chunk content for full parent section context.
+    // This is the small-to-big retrieval step — child chunks are scored for precision,
+    // but the LLM receives the complete parent section they belong to.
+    const resolvedChunks = this.resolveParentSections(chunks);
+
     // Score and format entity results
     const entities = this.scoreEntities(entityRows, query.query);
 
     return {
-      chunks,
+      chunks: resolvedChunks,
       entities,
       query: query.query,
-      total_results: chunks.length + entities.length,
+      total_results: resolvedChunks.length + entities.length,
     };
+  }
+
+  /**
+   * Post-retrieval parent section resolution.
+   *
+   * For each child chunk result, looks up its parent_sections row in SQLite and
+   * replaces the chunk content with the parent section text. Multiple child hits
+   * within the same parent are deduplicated — only the highest-scoring child is kept,
+   * and its score is used for the parent result.
+   *
+   * Chunks with no parent (game data / ChromaDB-only, legacy data) are returned as-is.
+   *
+   * SECURITY: chunk IDs are validated against UUID format before being used in the
+   * IN clause, guarding against a compromised ChromaDB returning arbitrary strings.
+   * Parameterized placeholders prevent SQL injection regardless.
+   *
+   * NOTE: The IN clause is bounded by maxResults (currently 20) via upstream rrfMerge.
+   */
+  private resolveParentSections(chunks: ChunkResult[]): ChunkResult[] {
+    if (chunks.length === 0) return chunks;
+
+    // TIER 1 security: validate UUID format on ChromaDB-sourced chunk IDs
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const validChunks = chunks.filter(c => UUID_RE.test(c.chunk_id));
+    const invalidChunks = chunks.filter(c => !UUID_RE.test(c.chunk_id));
+
+    if (validChunks.length === 0) return chunks;
+
+    const ids = validChunks.map(c => c.chunk_id);
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = this.db.getDatabase().prepare(`
+      SELECT tc.id AS child_id, tc.chunk_index AS child_index,
+             ps.id AS parent_id, ps.content AS parent_content,
+             ps.page_start, ps.page_end
+      FROM text_chunks tc
+      LEFT JOIN parent_sections ps ON tc.parent_chunk_id = ps.id
+      WHERE tc.id IN (${placeholders})
+    `).all(...ids) as Array<{
+      child_id: string; child_index: number;
+      parent_id: string | null; parent_content: string | null;
+      page_start: number; page_end: number;
+    }>;
+
+    const parentMap = new Map(rows.map(r => [r.child_id, r]));
+
+    // Deduplicate: keep highest-scoring child per parent section
+    const seen = new Map<string, ChunkResult>();
+
+    // Pass through invalid-ID chunks unchanged (dedup by chunk_id)
+    for (const chunk of invalidChunks) {
+      if (!seen.has(chunk.chunk_id)) seen.set(chunk.chunk_id, chunk);
+    }
+
+    for (const chunk of validChunks) {
+      const row = parentMap.get(chunk.chunk_id);
+      if (!row?.parent_id) {
+        // No parent: game data chunks (no text_chunks row → parentMap miss) or
+        // legacy chunks with NULL parent_chunk_id → return as-is, dedup by chunk_id
+        if (!seen.has(chunk.chunk_id)) seen.set(chunk.chunk_id, chunk);
+        continue;
+      }
+      const existing = seen.get(row.parent_id);
+      if (!existing || chunk.score > existing.score) {
+        seen.set(row.parent_id, {
+          chunk_id: row.parent_id,
+          content: row.parent_content!,
+          score: chunk.score,
+          metadata: {
+            ...chunk.metadata,
+            page_start: row.page_start,
+            page_end: row.page_end,
+            child_chunk_id: chunk.chunk_id,
+            child_chunk_index: row.child_index,
+          },
+        });
+      }
+    }
+
+    return [...seen.values()].sort((a, b) => b.score - a.score);
   }
 
   private searchEntities(
