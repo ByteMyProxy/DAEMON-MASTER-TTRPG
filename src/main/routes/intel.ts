@@ -5,12 +5,18 @@ import { isValidUUID } from '../server.js';
 
 const router = Router();
 
+const VALID_INTEL_SOURCES = ['netrun', 'mission', 'manual'] as const;
+type IntelSource = typeof VALID_INTEL_SOURCES[number];
+
 // GET /:id/intel - List intel items
 router.get('/:id/intel', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
     const { source, attributed, resolved } = req.query as Record<string, string | undefined>;
+    if (source !== undefined && !VALID_INTEL_SOURCES.includes(source as IntelSource)) {
+      throw new ValidationError(`Invalid source: must be one of ${VALID_INTEL_SOURCES.join(', ')}`);
+    }
     const items = svc.intelService.list(req.params.id, {
       source,
       attributed: attributed === 'true' ? true : attributed === 'false' ? false : undefined,
@@ -59,6 +65,17 @@ router.patch('/:id/intel/:iid', async (req: Request, res: Response, next: NextFu
     }
 
     res.json(item);
+  } catch (error) { next(error); }
+});
+
+// DELETE /:id/intel/:iid - Delete an intel item
+router.delete('/:id/intel/:iid', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid campaign ID format');
+    if (!isValidUUID(req.params.iid)) throw new ValidationError('Invalid intel ID format');
+    svc.intelService.delete(req.params.id, req.params.iid);
+    res.status(204).end();
   } catch (error) { next(error); }
 });
 

@@ -191,3 +191,7 @@ export function resolveIntel(campaignId: string, intelId: string): Promise<Intel
     { resolved: true }
   );
 }
+
+export function deleteIntel(campaignId: string, intelId: string): Promise<void> {
+  return apiClient.delete(`/api/campaigns/${enc(campaignId)}/intel/${enc(intelId)}`);
+}

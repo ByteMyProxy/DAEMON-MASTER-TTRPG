@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Star, Trash2, Edit2, Save, X, ChevronLeft } from 'lucide-react';
 import { useWindowContext } from '@/components/layout/WindowFrame';
+import { RoleInput } from './RoleInput';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
-const RELATIONSHIP_OPTIONS = ['friendly', 'neutral', 'hostile', 'allied', 'enemy'] as const;
+const RELATIONSHIP_OPTIONS = ['allied', 'friendly', 'neutral', 'hostile', 'enemy'] as const;
 
 const RELATIONSHIP_COLORS: Record<NpcRow['relationship'], string> = {
   friendly: 'text-green-400 border-green-500/30',
@@ -98,13 +99,7 @@ export function NpcDetailHeader({
               placeholder="Organization"
             />
           </div>
-          <input
-            className="w-full bg-muted border border-border px-2 py-1 text-xs text-text-muted focus:outline-none rounded-sm"
-            value={position}
-            onChange={(e) => setPosition(e.target.value)}
-            maxLength={120}
-            placeholder="Role / Position"
-          />
+          <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
           <div className="flex gap-2 justify-end">
             <button
               className="text-xs text-text-muted hover:text-text px-2 py-1 flex items-center gap-1"

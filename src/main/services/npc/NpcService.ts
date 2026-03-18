@@ -130,12 +130,29 @@ export class NpcService {
     return rowToNpc(row);
   }
 
+  private static stripHtml(value: string): string {
+    return value.replace(/<[^>]*>/g, '');
+  }
+
+  private static stripHtmlArray(values: string[]): string[] {
+    return values.map((v) => NpcService.stripHtml(v));
+  }
+
   create(campaignId: string, data: Record<string, unknown>): NpcRow {
     if (!validateNpcCreate(data)) {
       throw new ValidationError(formatNpcValidationErrors(validateNpcCreate.errors));
     }
     const id = randomUUID();
     const now = new Date().toISOString();
+    // Strip HTML from all user-supplied text fields before persisting (defense against stored XSS)
+    if (typeof data['name'] === 'string') data['name'] = NpcService.stripHtml(data['name']);
+    if (typeof data['notes'] === 'string') data['notes'] = NpcService.stripHtml(data['notes']);
+    if (typeof data['backstory'] === 'string') data['backstory'] = NpcService.stripHtml(data['backstory']);
+    if (typeof data['position'] === 'string') data['position'] = NpcService.stripHtml(data['position']);
+    if (typeof data['organization'] === 'string') data['organization'] = NpcService.stripHtml(data['organization']);
+    if (Array.isArray(data['personality_traits'])) {
+      data['personality_traits'] = NpcService.stripHtmlArray(data['personality_traits'] as string[]);
+    }
     const db = this.db.getDatabase();
     db.prepare(`
       INSERT INTO npcs (
@@ -349,7 +366,7 @@ export class NpcService {
         n.position AS role,
         n.relationship,
         n.organization,
-        n.notes,
+        SUBSTR(n.notes, 1, 200) AS notes,
         n.favors_owed,
         COUNT(CASE WHEN ci.resolved_at IS NULL AND ci.attributed_npc_id = n.id THEN 1 END) AS pending_pipeline_count
       FROM npcs n
@@ -357,6 +374,7 @@ export class NpcService {
       WHERE n.campaign_id = ?
       GROUP BY n.id
       ORDER BY n.pinned DESC, n.last_interaction DESC NULLS LAST
+      LIMIT 15
     `).all(campaignId) as Array<{
       name: string; role: string | null; relationship: string;
       organization: string | null; notes: string | null;
@@ -454,8 +472,11 @@ export class NpcService {
     const sanitizeTarget = dataWithDefaults as unknown as Record<string, unknown>;
     for (const field of TEXT_FIELDS) {
       if (typeof sanitizeTarget[field] === 'string') {
-        sanitizeTarget[field] = (sanitizeTarget[field] as string).replace(/<[^>]*>/g, '');
+        sanitizeTarget[field] = NpcService.stripHtml(sanitizeTarget[field] as string);
       }
+    }
+    if (Array.isArray(sanitizeTarget['personality_traits'])) {
+      sanitizeTarget['personality_traits'] = NpcService.stripHtmlArray(sanitizeTarget['personality_traits'] as string[]);
     }
     return this.create(campaignId, dataWithDefaults as unknown as Record<string, unknown>);
   }

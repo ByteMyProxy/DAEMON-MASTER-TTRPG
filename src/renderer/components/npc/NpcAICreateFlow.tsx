@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Sparkles, RotateCcw } from 'lucide-react';
 import { aiPreviewNpc, createNpc } from '@/lib/api';
+import { RoleInput } from './RoleInput';
 import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
 
 type Preview = Partial<NpcCreatePayload>;
@@ -120,7 +121,7 @@ export function NpcAICreateFlow({
               value={relationship}
               onChange={(e) => setRelationship(e.target.value)}
             >
-              {(['friendly', 'neutral', 'hostile', 'allied', 'enemy'] as const).map((r) => (
+              {(['allied', 'friendly', 'neutral', 'hostile', 'enemy'] as const).map((r) => (
                 <option key={r} value={r}>{r}</option>
               ))}
             </select>
@@ -132,13 +133,7 @@ export function NpcAICreateFlow({
               maxLength={120}
             />
           </div>
-          <input
-            className="w-full bg-muted border border-border px-3 py-1.5 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm"
-            placeholder="Role / Position"
-            value={position}
-            onChange={(e) => setPosition(e.target.value)}
-            maxLength={120}
-          />
+          <RoleInput value={position} onChange={(v) => setPosition(v ?? '')} />
           <textarea
             className="w-full bg-muted border border-border px-3 py-2 text-xs text-text-muted focus:outline-none focus:border-neon-cyan/40 rounded-sm"
             style={{ height: 140, resize: 'vertical' }}

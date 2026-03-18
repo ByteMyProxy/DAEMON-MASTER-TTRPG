@@ -11,7 +11,7 @@ export const intelCreateSchema = {
     estimated_value: { type: 'string', maxLength: 100 },
     loot_type:       { type: 'string', maxLength: 100 },
     hot:             { type: 'boolean' },
-    acquired_at:     { type: 'string', minLength: 1, maxLength: 30 },
+    acquired_at:     { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', maxLength: 10 },
   },
 } as const;
 
