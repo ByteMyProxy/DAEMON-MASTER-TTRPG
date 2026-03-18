@@ -124,6 +124,11 @@ export interface ChunkMetadata {
   filename: string;
   content_type?: string;    // null until classified
   tags?: string;            // raw JSON string from DB
+  // Trace fields populated when parent-child swap fires. Intentionally included in API
+  // responses for debugging (e.g. surfacing which child chunk triggered a parent hit).
+  // DAEMON//MASTER is self-hosted; these UUIDs carry no secret value.
+  child_chunk_id?: string;    // child chunk that triggered this result (after parent swap)
+  child_chunk_index?: number; // child chunk_index for tracing
 }
 
 export interface ChunkResult {
