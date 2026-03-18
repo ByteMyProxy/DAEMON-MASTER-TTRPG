@@ -126,6 +126,24 @@ export class IntelService {
     return rowToIntel(row);
   }
 
+  unattribute(campaignId: string, intelId: string): IntelRow {
+    const intel = this.db.getDatabase()
+      .prepare('SELECT * FROM campaign_intel WHERE id = ? AND campaign_id = ?')
+      .get(intelId, campaignId) as Record<string, unknown> | undefined;
+    if (!intel) throw new NotFoundError('Intel item not found');
+
+    this.db.getDatabase().prepare(`
+      UPDATE campaign_intel
+      SET attributed_npc_id = NULL, attributed_at = NULL
+      WHERE id = ? AND campaign_id = ?
+    `).run(intelId, campaignId);
+
+    const row = this.db.getDatabase()
+      .prepare('SELECT * FROM campaign_intel WHERE id = ?')
+      .get(intelId) as Record<string, unknown>;
+    return rowToIntel(row);
+  }
+
   delete(campaignId: string, intelId: string): void {
     const intel = this.db.getDatabase()
       .prepare('SELECT id FROM campaign_intel WHERE id = ? AND campaign_id = ?')

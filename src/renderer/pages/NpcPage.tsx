@@ -47,24 +47,38 @@ function CollapsibleOrgSection({
 export function NpcPage({ npcId: initialNpcId, defaultTab }: { npcId?: string; defaultTab?: string }) {
   const { windowId, pushHistory } = useWindowContext();
 
-  // Derive active npcId: prefer initialProps (entity-chip open), then current history route
-  const historyNpcId = useWindowManagerStore((s) => {
-    const w = s.windows.find((w) => w.id === windowId);
-    if (!w || w.historyIndex < 0) return null;
-    const route = w.history[w.historyIndex];
-    return route?.startsWith('npc:') ? route.slice(4) : null;
-  });
-  const activeNpcId = initialNpcId ?? historyNpcId;
+  // Keep a stable ref to pushHistory so effects don't re-run when the function identity changes
+  const pushHistoryRef = useRef(pushHistory);
+  pushHistoryRef.current = pushHistory;
 
-  // Push a root history entry so the list sits at index 0 and NPC detail at index 1,
-  // making the window back-button active when drilling into a detail view.
+  // History is the single source of truth for which NPC (if any) is active.
+  // initialProps.npcId is only used to seed the first history push — after that,
+  // all navigation (including "< Contacts") is driven by history entries.
+  const historyRoute = useWindowManagerStore((s) => {
+    const w = s.windows.find((w) => w.id === windowId);
+    if (!w || w.historyIndex < 0 || w.history.length === 0) return null;
+    return w.history[w.historyIndex];
+  });
+  const activeNpcId = historyRoute?.startsWith('npc:') ? historyRoute.slice(4) : null;
+
+  // On mount: push the initial route so history is populated from the first render.
   const rootPushed = useRef(false);
   useEffect(() => {
-    if (!initialNpcId && !rootPushed.current) {
-      rootPushed.current = true;
-      pushHistory('npc-list');
-    }
+    if (rootPushed.current) return;
+    rootPushed.current = true;
+    pushHistoryRef.current(initialNpcId ? `npc:${initialNpcId}` : 'npc-list');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // When initialNpcId changes on an already-open window (entity chip for a different NPC),
+  // push the new NPC to history so the window navigates to it.
+  const prevNpcIdRef = useRef(initialNpcId);
+  useEffect(() => {
+    if (!rootPushed.current) return;
+    if (initialNpcId && initialNpcId !== prevNpcIdRef.current) {
+      pushHistoryRef.current(`npc:${initialNpcId}`);
+    }
+    prevNpcIdRef.current = initialNpcId;
+  }, [initialNpcId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
 

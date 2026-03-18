@@ -1,16 +1,32 @@
-import { useState } from 'react';
-import type { NpcRow, NpcCreatePayload } from '@shared/types/npc';
+import { useState, useEffect } from 'react';
+import { listNpcRelations } from '@/lib/api';
+import type { NpcRow, NpcCreatePayload, NpcRelationRow } from '@shared/types/npc';
 
 export function OverviewTab({
   npc,
+  campaignId,
   onUpdate,
 }: {
   npc: NpcRow;
+  campaignId: string;
   onUpdate: (updates: Partial<NpcCreatePayload>) => Promise<void>;
 }) {
   const [notes, setNotes] = useState(npc.notes ?? '');
   const [editingNotes, setEditingNotes] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [pinnedRelations, setPinnedRelations] = useState<NpcRelationRow[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listNpcRelations(campaignId, npc.id)
+      .then((rels) => {
+        if (!controller.signal.aborted) {
+          setPinnedRelations(rels.filter((r) => r.pinned).slice(0, 3));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [campaignId, npc.id]);
 
   async function saveNotes() {
     setSaving(true);
@@ -48,6 +64,24 @@ export function OverviewTab({
               >
                 {trait}
               </span>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Pinned key relations */}
+      {pinnedRelations.length > 0 && (
+        <section>
+          <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wider mb-1.5">
+            Key Relations
+          </h4>
+          <div className="space-y-1">
+            {pinnedRelations.map((rel) => (
+              <div key={rel.id} className="flex items-center gap-2 text-xs">
+                <span className="text-neon-cyan/50 font-mono">★</span>
+                <span className="text-text font-medium">{rel.target_label}</span>
+                <span className="text-text-muted/60 font-mono">({rel.relation_type})</span>
+              </div>
             ))}
           </div>
         </section>

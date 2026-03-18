@@ -27,6 +27,7 @@ export function NpcDetailHeader({
 }) {
   const { pushHistory } = useWindowContext();
   const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [name, setName] = useState(npc.name);
   const [relationship, setRelationship] = useState(npc.relationship);
   const [org, setOrg] = useState(npc.organization ?? '');
@@ -170,13 +171,31 @@ export function NpcDetailHeader({
             >
               <Edit2 className="w-3.5 h-3.5" />
             </button>
-            <button
-              className="p-1 text-text-muted hover:text-red-400 rounded transition-colors"
-              onClick={onDelete}
-              title="Delete NPC"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            {confirmDelete ? (
+              <div className="flex items-center gap-1">
+                <span className="text-xs text-red-400">Delete?</span>
+                <button
+                  className="text-xs px-1.5 py-0.5 border border-red-500/40 text-red-400 hover:bg-red-500/10 rounded-sm"
+                  onClick={onDelete}
+                >
+                  Yes
+                </button>
+                <button
+                  className="text-xs text-text-muted hover:text-text px-1.5 py-0.5"
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  No
+                </button>
+              </div>
+            ) : (
+              <button
+                className="p-1 text-text-muted hover:text-red-400 rounded transition-colors"
+                onClick={() => setConfirmDelete(true)}
+                title="Delete NPC"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
       )}

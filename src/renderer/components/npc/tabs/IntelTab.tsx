@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { listIntel, resolveIntel, deleteIntel } from '@/lib/api';
+import { Unlink } from 'lucide-react';
+import { listIntel, resolveIntel, unattributeIntel, deleteIntel } from '@/lib/api';
+import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import type { NpcRow, IntelRow } from '@shared/types/npc';
 
 const SOURCE_BADGE_CLASSES: Record<IntelRow['source'], string> = {
@@ -19,6 +21,17 @@ function IntelItemRow({
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  async function handleUnlink() {
+    setLoading(true);
+    try {
+      await unattributeIntel(campaignId, item.id);
+      onRemove(item.id);
+      useIntelRevisionStore.getState().bump();
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <div className="border border-border rounded p-3 bg-card/50">
@@ -48,7 +61,10 @@ function IntelItemRow({
               setLoading(true);
               try {
                 const updated = await resolveIntel(campaignId, item.id);
-                if (updated.resolved_at) onRemove(item.id);
+                if (updated.resolved_at) {
+                  onRemove(item.id);
+                  useIntelRevisionStore.getState().bump();
+                }
               } finally {
                 setLoading(false);
               }
@@ -56,40 +72,51 @@ function IntelItemRow({
           >
             Mark Resolved ✓
           </button>
-          {confirmDelete ? (
-            <div className="flex items-center gap-1">
-              <button
-                disabled={loading}
-                onClick={async () => {
-                  setLoading(true);
-                  try {
-                    await deleteIntel(campaignId, item.id);
-                    onRemove(item.id);
-                  } finally {
-                    setLoading(false);
-                    setConfirmDelete(false);
-                  }
-                }}
-                className="text-xs px-2 py-1 rounded border border-red-700/40 text-red-400 hover:bg-red-900/20 transition-colors disabled:opacity-50 whitespace-nowrap"
-              >
-                Confirm
-              </button>
-              <button
-                onClick={() => setConfirmDelete(false)}
-                className="text-xs px-2 py-1 rounded border border-border text-text-muted hover:text-text transition-colors"
-              >
-                ✕
-              </button>
-            </div>
-          ) : (
+          <div className="flex items-center gap-0.5">
             <button
-              title="Delete intel item"
-              onClick={() => setConfirmDelete(true)}
-              className="text-xs text-text-muted/40 hover:text-red-400 transition-colors p-1"
+              disabled={loading}
+              title="Remove attribution"
+              onClick={() => void handleUnlink()}
+              className="text-text-muted/40 hover:text-amber-400 transition-colors p-1 disabled:opacity-50"
             >
-              🗑
+              <Unlink className="w-3.5 h-3.5" />
             </button>
-          )}
+            {confirmDelete ? (
+              <div className="flex items-center gap-1">
+                <button
+                  disabled={loading}
+                  onClick={async () => {
+                    setLoading(true);
+                    try {
+                      await deleteIntel(campaignId, item.id);
+                      onRemove(item.id);
+                      useIntelRevisionStore.getState().bump();
+                    } finally {
+                      setLoading(false);
+                      setConfirmDelete(false);
+                    }
+                  }}
+                  className="text-xs px-2 py-1 rounded border border-red-700/40 text-red-400 hover:bg-red-900/20 transition-colors disabled:opacity-50 whitespace-nowrap"
+                >
+                  Confirm
+                </button>
+                <button
+                  onClick={() => setConfirmDelete(false)}
+                  className="text-xs px-2 py-1 rounded border border-border text-text-muted hover:text-text transition-colors"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : (
+              <button
+                title="Delete intel item"
+                onClick={() => setConfirmDelete(true)}
+                className="text-xs text-text-muted/40 hover:text-red-400 transition-colors p-1"
+              >
+                🗑
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

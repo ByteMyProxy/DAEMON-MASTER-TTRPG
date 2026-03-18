@@ -181,9 +181,11 @@ function ArchetypePicker({ onSelect }: { onSelect: (prefill: Partial<NpcCreatePa
 export function NpcCreateModal({
   onClose,
   prefill,
+  onCreated: onCreatedProp,
 }: {
   onClose: () => void;
   prefill?: Partial<NpcCreatePayload>;
+  onCreated?: (npc: NpcRow) => void;
 }) {
   const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
   const [mode, setMode] = useState<CreateMode>('manual');
@@ -194,7 +196,9 @@ export function NpcCreateModal({
 
   function handleCreated(npc: NpcRow) {
     useNpcStore.getState().addNpc(npc);
-    onClose();
+    // Exclusive dismiss: if caller provided onCreated, let them manage dismissal.
+    // Otherwise fall back to onClose so existing callers (NpcPage, NpcCreateMentionModal) still work.
+    if (onCreatedProp) { onCreatedProp(npc); } else { onClose(); }
   }
 
   return (

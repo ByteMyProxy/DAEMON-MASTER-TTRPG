@@ -122,23 +122,26 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     // Reputation/heat is ambient world state — always included server-side so the GM
     // is aware regardless of which UI windows the player has open.
     const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
-    // Surface the character's role ability rank as a top-level field so the GM
-    // doesn't have to fish for it. Extensible: works for all 10 CPR roles.
-    const roleAbilityRank = character?.role_ability_rank ?? null;
     const netrunState = await svc.netrunningService.getNetrunStatus(campaignId).catch(() => null);
     // Compact projection: strip AI flavor text and cap encounter_log to prevent prompt bloat.
     // available_programs injected here only during active dives — saves ~2800 tokens on non-netrun turns.
     const netrunCompact = netrunState?.active ? await (async () => {
+      // O1: Filter catalog to only programs/ICE relevant to THIS run.
+      // Player programs: what's loaded on their cyberdeck.
+      // Architecture ICE: what's present on the floors of this architecture.
+      // Sending the full ~35-entry catalog every turn was ~2,000 wasted tokens.
       const rawPrograms = svc.gameDataService.getPrograms() as Array<Record<string, unknown>>;
-      const available_programs = rawPrograms.map((p) => ({
-        name: p.name,
-        type: p.type,
-        class: p.class,
-        cost: p.cost,
-        slot_cost: p.slot_cost,
-        ...(p.stats ? { stats: p.stats } : {}),
-        effect: p.effect,
-      }));
+      const playerProgramNames = new Set(netrunState.programs.map((p) => p.name));
+      const archIceNames = new Set(netrunState.floors.flatMap((f) => f.ice.map((i) => i.name)));
+      const available_programs = rawPrograms
+        .filter((p) => playerProgramNames.has(p.name as string) || archIceNames.has(p.name as string))
+        .map((p) => ({
+          name: p.name,
+          type: p.type,
+          class: p.class,
+          ...(p.stats ? { stats: p.stats } : {}),
+          effect: p.effect,
+        }));
 
       // Dive history from prior visits — injected unconditionally to break the 20-msg history limit
       const archHistory = netrunState.architecture_name
@@ -242,15 +245,21 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       // Non-fatal — chat proceeds without active NPC enrichment
     }
 
+    // O2: Project inventory to GM-relevant fields only. item_data is a full
+    // JSON blob (up to 4KB per item) — the GM needs name/category/qty/equipped,
+    // not the raw item definition. Saves ~1,000-1,500 tokens per turn.
+    const inventoryCompact = inventory.map(({ item_name, item_category, quantity, equipped }) => ({
+      item_name, item_category, quantity, equipped: equipped === 1,
+    }));
+
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
       character,
-      inventory,
+      inventory: inventoryCompact,
       reputation,
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
-      ...(roleAbilityRank !== null      ? { role_ability_rank: roleAbilityRank } : {}),
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
     });
 

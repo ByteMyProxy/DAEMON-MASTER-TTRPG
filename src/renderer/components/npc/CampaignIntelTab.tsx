@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { listIntel, createIntel } from '@/lib/api';
 import { useCampaignStore } from '@/state/campaignStore';
+import { useIntelRevisionStore } from '@/state/intelRevisionStore';
 import { IntelQueueCard } from '@/components/npc/IntelQueueCard';
 import type { IntelRow } from '@shared/types/npc';
 
@@ -94,30 +96,32 @@ function ManualIntelEntryForm({
 
 export function CampaignIntelTab() {
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
+  const revision = useIntelRevisionStore((s) => s.revision);
   const [items, setItems] = useState<IntelRow[]>([]);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [unattributedOpen, setUnattributedOpen] = useState(true);
+  const [attributedOpen, setAttributedOpen] = useState(true);
+  const [resolvedOpen, setResolvedOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!campaignId) return;
     listIntel(campaignId)
-      .then((data) => setItems(data.filter((i) => !i.resolved_at)))
+      .then((data) => setItems(data))
       .catch((err) => setError(String(err)));
-  }, [campaignId]);
+  }, [campaignId, revision]);
 
   if (error) {
     return <div className="p-4 text-sm text-red-400">{error}</div>;
   }
 
-  const unattributed = items.filter((i) => !i.attributed_npc_id);
-  const attributed = items.filter((i) => i.attributed_npc_id);
+  const unresolved = items.filter((i) => !i.resolved_at);
+  const unattributed = unresolved.filter((i) => !i.attributed_npc_id);
+  const attributed = unresolved.filter((i) => i.attributed_npc_id);
+  const resolved = items.filter((i) => i.resolved_at);
 
   function handleUpdate(updated: IntelRow) {
-    if (updated.resolved_at) {
-      setItems((prev) => prev.filter((i) => i.id !== updated.id));
-    } else {
-      setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
-    }
+    setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
   }
 
   return (
@@ -125,9 +129,9 @@ export function CampaignIntelTab() {
       <div className="flex items-center justify-between px-3 py-2 border-b border-border flex-shrink-0">
         <span className="text-xs font-semibold text-text-muted uppercase tracking-wide">
           Intel Queue
-          {items.length > 0 && (
+          {unresolved.length > 0 && (
             <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-neon-cyan/10 text-neon-cyan text-xs font-mono">
-              {items.length}
+              {unresolved.length}
             </span>
           )}
         </span>
@@ -153,31 +157,62 @@ export function CampaignIntelTab() {
 
         {unattributed.length > 0 && (
           <section>
-            <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wide mb-2">
+            <button
+              className="flex items-center gap-1.5 w-full text-xs font-semibold text-text-muted uppercase tracking-wide mb-2 hover:text-text transition-colors"
+              onClick={() => setUnattributedOpen((v) => !v)}
+            >
+              {unattributedOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               Unattributed ({unattributed.length})
-            </h3>
-            <div className="space-y-2">
-              {unattributed.map((item) => (
-                <IntelQueueCard key={item.id} item={item} onUpdate={handleUpdate} />
-              ))}
-            </div>
+            </button>
+            {unattributedOpen && (
+              <div className="space-y-2">
+                {unattributed.map((item) => (
+                  <IntelQueueCard key={item.id} item={item} onUpdate={handleUpdate} />
+                ))}
+              </div>
+            )}
           </section>
         )}
 
         {attributed.length > 0 && (
           <section>
-            <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wide mb-2">
+            <button
+              className="flex items-center gap-1.5 w-full text-xs font-semibold text-text-muted uppercase tracking-wide mb-2 hover:text-text transition-colors"
+              onClick={() => setAttributedOpen((v) => !v)}
+            >
+              {attributedOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
               Attributed — Pending Resolution ({attributed.length})
-            </h3>
-            <div className="space-y-2">
-              {attributed.map((item) => (
-                <IntelQueueCard key={item.id} item={item} onUpdate={handleUpdate} />
-              ))}
-            </div>
+            </button>
+            {attributedOpen && (
+              <div className="space-y-2">
+                {attributed.map((item) => (
+                  <IntelQueueCard key={item.id} item={item} onUpdate={handleUpdate} />
+                ))}
+              </div>
+            )}
           </section>
         )}
 
-        {items.length === 0 && !showAddForm && (
+        {resolved.length > 0 && (
+          <section>
+            <button
+              className="flex items-center gap-1.5 w-full text-xs font-semibold text-text-muted/60 uppercase tracking-wide mb-2 hover:text-text-muted transition-colors"
+              onClick={() => setResolvedOpen((v) => !v)}
+            >
+              {resolvedOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+              Resolved ({resolved.length})
+            </button>
+            {resolvedOpen && (
+              <div className="space-y-2">
+                {resolved.map((item) => (
+                  <IntelQueueCard key={item.id} item={item} onUpdate={handleUpdate} />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {unresolved.length === 0 && !showAddForm && (
           <div className="text-center py-8">
             <p className="text-sm text-text-muted/60">No pending intel items</p>
             <p className="text-xs text-text-muted/40 mt-1">

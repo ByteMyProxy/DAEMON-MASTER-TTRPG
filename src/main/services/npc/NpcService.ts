@@ -353,6 +353,27 @@ export class NpcService {
     return rows;
   }
 
+  updateInteraction(campaignId: string, npcId: string, interactionId: string, summary: string): NpcInteractionRow {
+    this.get(campaignId, npcId);
+    if (!summary || summary.trim().length === 0 || summary.length > 1000) {
+      throw new ValidationError('summary is required and must be <= 1000 characters');
+    }
+    const db = this.db.getDatabase();
+    const result = db
+      .prepare('UPDATE npc_interactions SET summary = ? WHERE id = ? AND npc_id = ? AND campaign_id = ?')
+      .run(summary.trim(), interactionId, npcId, campaignId);
+    if (result.changes === 0) throw new NotFoundError('Interaction not found');
+    return db.prepare('SELECT * FROM npc_interactions WHERE id = ?').get(interactionId) as NpcInteractionRow;
+  }
+
+  deleteInteraction(campaignId: string, npcId: string, interactionId: string): void {
+    this.get(campaignId, npcId);
+    const result = this.db.getDatabase()
+      .prepare('DELETE FROM npc_interactions WHERE id = ? AND npc_id = ? AND campaign_id = ?')
+      .run(interactionId, npcId, campaignId);
+    if (result.changes === 0) throw new NotFoundError('Interaction not found');
+  }
+
   getNpcNames(campaignId: string): Array<{ id: string; name: string }> {
     return this.db.getDatabase()
       .prepare('SELECT id, name FROM npcs WHERE campaign_id = ? ORDER BY name')
@@ -374,7 +395,7 @@ export class NpcService {
       WHERE n.campaign_id = ?
       GROUP BY n.id
       ORDER BY n.pinned DESC, n.last_interaction DESC NULLS LAST
-      LIMIT 15
+      LIMIT 25
     `).all(campaignId) as Array<{
       name: string; role: string | null; relationship: string;
       organization: string | null; notes: string | null;

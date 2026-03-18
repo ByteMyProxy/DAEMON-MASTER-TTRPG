@@ -109,7 +109,15 @@ export function tokenizeEntities(text: string, candidates: EntityCandidate[]): T
 
   // Build a combined alternation regex — order determines priority (longest-first).
   // escapeRegex() neutralises all special chars so no catastrophic backtracking is possible.
-  const pattern = safe.map((c) => `\\b${escapeRegex(c.name)}\\b`).join('|')
+  // \b only works on word characters (\w). For names that start/end with non-word chars
+  // (e.g. "Strand, N." ends with "."), use lookahead/lookbehind instead so the boundary
+  // check doesn't silently fail.
+  const pattern = safe.map((c) => {
+    const escaped = escapeRegex(c.name)
+    const start = /\w/.test(c.name[0]) ? '\\b' : '(?<!\\w)'
+    const end = /\w/.test(c.name[c.name.length - 1]) ? '\\b' : '(?!\\w)'
+    return `${start}${escaped}${end}`
+  }).join('|')
   const regex = new RegExp(pattern, 'gi') // nosemgrep: detect-non-literal-regexp -- pattern built solely from escapeRegex-escaped, server-validated names (charset [a-zA-Z0-9 \-'], ≤100 chars, ≤100 entries)
 
   const tokens: Token[] = []

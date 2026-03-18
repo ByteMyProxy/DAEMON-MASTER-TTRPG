@@ -42,7 +42,20 @@ export interface ClaudeResult {
   error?: string;
 }
 
-export type ClaudeStreamEvent = ClaudeSystemInit | ClaudeAssistantMessage | ClaudeResult;
+// Emitted by --include-partial-messages: wraps raw API streaming events (text_delta, etc.)
+export interface ClaudeStreamEventWrapper {
+  type: 'stream_event';
+  event: {
+    type: string;
+    index?: number;
+    delta?: {
+      type: string;
+      text?: string;
+    };
+  };
+}
+
+export type ClaudeStreamEvent = ClaudeSystemInit | ClaudeAssistantMessage | ClaudeResult | ClaudeStreamEventWrapper;
 
 // Provider types
 export type LLMProvider = 'cli';

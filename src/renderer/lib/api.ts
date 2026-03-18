@@ -160,6 +160,23 @@ export function addNpcInteraction(
   );
 }
 
+export function patchNpcInteraction(
+  campaignId: string, npcId: string, interactionId: string, summary: string
+): Promise<NpcInteractionRow> {
+  return apiClient.patch<NpcInteractionRow>(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/interactions/${enc(interactionId)}`,
+    { summary }
+  );
+}
+
+export function deleteNpcInteraction(
+  campaignId: string, npcId: string, interactionId: string
+): Promise<void> {
+  return apiClient.delete(
+    `/api/campaigns/${enc(campaignId)}/npcs/${enc(npcId)}/interactions/${enc(interactionId)}`
+  );
+}
+
 export function aiCreateNpc(campaignId: string, prompt: string): Promise<NpcRow> {
   return apiClient.post<NpcRow>(`/api/campaigns/${enc(campaignId)}/npcs/generate`, { prompt });
 }
@@ -182,6 +199,13 @@ export function attributeIntel(campaignId: string, intelId: string, npcId: strin
   return apiClient.patch<IntelRow>(
     `/api/campaigns/${enc(campaignId)}/intel/${enc(intelId)}`,
     { attributed_npc_id: npcId }
+  );
+}
+
+export function unattributeIntel(campaignId: string, intelId: string): Promise<IntelRow> {
+  return apiClient.patch<IntelRow>(
+    `/api/campaigns/${enc(campaignId)}/intel/${enc(intelId)}`,
+    { attributed_npc_id: null }
   );
 }
 
