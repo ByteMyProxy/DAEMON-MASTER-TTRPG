@@ -60,18 +60,23 @@ function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
 interface CatalogBrowserProps {
   characterId: string;
   initialCategory?: string;
+  initialSearch?: string;
 }
 
-export function CatalogBrowser({ characterId, initialCategory }: CatalogBrowserProps) {
+export function CatalogBrowser({ characterId, initialCategory, initialSearch }: CatalogBrowserProps) {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(initialSearch ?? '');
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory ?? 'all');
 
   useEffect(() => {
     if (initialCategory) setSelectedCategory(initialCategory);
   }, [initialCategory]);
+
+  useEffect(() => {
+    if (initialSearch !== undefined) setSearch(initialSearch);
+  }, [initialSearch]);
 
   useEffect(() => {
     setLoading(true);
