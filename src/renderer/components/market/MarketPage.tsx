@@ -12,9 +12,10 @@ import { CartPanel } from './CartPanel';
 interface MarketPageProps {
   characterId: string;
   initialCategory?: string;
+  initialSearch?: string;
 }
 
-export function MarketPage({ characterId, initialCategory }: MarketPageProps) {
+export function MarketPage({ characterId, initialCategory, initialSearch }: MarketPageProps) {
   const { balance, wishlist, transactions, fetchInventory, fetchTransactions, removeFromWishlist } = useInventoryStore();
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export function MarketPage({ characterId, initialCategory }: MarketPageProps) {
             </TabsList>
 
             <TabsContent value="shop" className="mt-3">
-              <CatalogBrowser characterId={characterId} initialCategory={initialCategory} />
+              <CatalogBrowser characterId={characterId} initialCategory={initialCategory} initialSearch={initialSearch} />
             </TabsContent>
 
             <TabsContent value="wishlist" className="mt-3">
