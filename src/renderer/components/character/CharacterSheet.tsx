@@ -19,7 +19,7 @@ interface CharacterSheetProps {
 }
 
 const VALID_TABS = ['overview', 'skills', 'gear', 'cyberware', 'cyberdeck', 'status', 'market'] as const;
-type ValidTab = typeof VALID_TABS[number];
+export type ValidTab = typeof VALID_TABS[number];
 
 function sanitizeTab(tab: string | undefined): ValidTab {
   return VALID_TABS.includes(tab as ValidTab) ? (tab as ValidTab) : 'overview';
@@ -32,6 +32,12 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
     (character.gear ?? []).some((item) => getProgramByName(item)?.type === 'cyberdeck')
   )
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
+  const [marketCategory, setMarketCategory] = useState<string | undefined>();
+
+  function handleNavigate(tab: ValidTab, filter?: string) {
+    setActiveTab(tab);
+    if (filter !== undefined) setMarketCategory(filter);
+  }
 
   useEffect(() => {
     if (defaultTab) setActiveTab(sanitizeTab(defaultTab));
@@ -68,7 +74,11 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
           <GearTab character={character} characterId={characterId} />
         </TabsContent>
         <TabsContent value="cyberware">
-          <CyberwareTab character={character} />
+          <CyberwareTab
+            character={character}
+            characterId={characterId}
+            onNavigate={handleNavigate}
+          />
         </TabsContent>
         {hasCyberdeck && (
           <TabsContent value="cyberdeck">
@@ -80,7 +90,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
         </TabsContent>
         {characterId && (
           <TabsContent value="market">
-            <MarketPage characterId={characterId} />
+            <MarketPage characterId={characterId} initialCategory={marketCategory} />
           </TabsContent>
         )}
       </Tabs>
