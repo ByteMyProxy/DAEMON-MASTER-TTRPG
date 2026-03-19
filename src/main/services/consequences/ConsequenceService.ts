@@ -58,6 +58,11 @@ export class ConsequenceService {
   }
 
   private getWorldStatePath(campaignId: string): string {
+    // SEC: Validate UUID format before using in path to prevent path traversal
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(campaignId)) {
+      throw new ValidationError('Invalid campaign ID format');
+    }
+    // nosemgrep: path-join-resolve-traversal — campaignId validated as UUID by regex above; throws ValidationError on non-UUID input before reaching this line
     return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
   }
 
@@ -100,31 +105,41 @@ export class ConsequenceService {
       if (current === null || current === undefined || typeof current !== 'object') {
         return undefined;
       }
-      current = (current as Record<string, unknown>)[segment];
+      // SEC: Use hasOwnProperty to avoid prototype pollution via bracket access
+      current = Object.prototype.hasOwnProperty.call(current, segment)
+        ? (current as Record<string, unknown>)[segment]
+        : undefined;
     }
     return current;
   }
 
-  // Evaluate a single trigger condition against the world state
+  // Evaluate a single trigger condition against the world state.
+  // changedField/newValue are provided by evaluateReactiveTriggers so that
+  // numeric comparisons use the incoming value rather than the (not-yet-updated) state.
   private evaluateCondition(
     condition: TriggerCondition,
     state: WorldState,
+    changedField?: string,
     oldValue?: unknown,
     newValue?: unknown,
   ): boolean {
-    const currentValue = this.safeGetValue(state as unknown as Record<string, unknown>, condition.field);
+    const stateValue = this.safeGetValue(state as unknown as Record<string, unknown>, condition.field);
+    const effectiveValue =
+      changedField && condition.field === changedField && newValue !== undefined
+        ? newValue
+        : stateValue;
 
     switch (condition.operator) {
       case 'gt':
-        return typeof currentValue === 'number' && currentValue > (condition.value as number);
+        return typeof effectiveValue === 'number' && effectiveValue > (condition.value as number);
       case 'lt':
-        return typeof currentValue === 'number' && currentValue < (condition.value as number);
+        return typeof effectiveValue === 'number' && effectiveValue < (condition.value as number);
       case 'eq':
-        return currentValue === condition.value;
+        return effectiveValue === condition.value;
       case 'gte':
-        return typeof currentValue === 'number' && currentValue >= (condition.value as number);
+        return typeof effectiveValue === 'number' && effectiveValue >= (condition.value as number);
       case 'lte':
-        return typeof currentValue === 'number' && currentValue <= (condition.value as number);
+        return typeof effectiveValue === 'number' && effectiveValue <= (condition.value as number);
       case 'changed':
         return oldValue !== newValue;
       default:
@@ -203,7 +218,7 @@ export class ConsequenceService {
 
       // Evaluate all conditions (must all pass for the consequence to fire)
       const allConditionsMet = consequence.reactive_conditions.every((cond) =>
-        this.evaluateCondition(cond, state, oldValue, newValue),
+        this.evaluateCondition(cond, state, changedField, oldValue, newValue),
       );
 
       if (allConditionsMet) {
