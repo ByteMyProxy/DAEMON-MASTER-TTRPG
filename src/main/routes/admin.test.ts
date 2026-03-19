@@ -296,6 +296,24 @@ describe('POST /api/admin/remove-duplicates', () => {
     expect(fs.writeFileSync).not.toHaveBeenCalled();
   });
 
+  it('force_remove removes a single instance (cross-category cleanup)', async () => {
+    // Item appears once in weapons — force_remove should remove it even though count=1
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion([
+      { name: 'ChainRipp', damage: '3d6', cost: 500, description: 'Cross-cat item', availability: 'everyday', source: SLUG },
+      { name: 'Heavy Pistol', damage: '3d6', cost: 100, description: 'Unique', availability: 'everyday', source: SLUG },
+    ]));
+    const app = buildApp();
+
+    const res = await request(app)
+      .post('/api/admin/remove-duplicates')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'weapons', item_name: 'ChainRipp', force_remove: true });
+
+    expect(res.status).toBe(200);
+    expect(res.body.removed).toBe(1);
+    expect(fs.writeFileSync).toHaveBeenCalledOnce();
+  });
+
   it('returns 422 when keep_item fails schema validation', async () => {
     vi.mocked(fs.readFileSync).mockReturnValue(dupExpansion);
     const services = createMockServices({

@@ -1071,7 +1071,10 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
         ? keep_copy_index
         : matchIndices.length - 1;
     const keepIdx = matchIndices[copyIdx];
-    const removeSet = new Set(matchIndices.filter((_, i) => i !== copyIdx));
+    // force_remove: remove ALL matches (cross-category cleanup — no copy to keep)
+    const removeSet = force_remove
+      ? new Set(matchIndices)
+      : new Set(matchIndices.filter((_, i) => i !== copyIdx));
     parsed[category] = arr.filter((_, i) => !removeSet.has(i));
 
     // If caller provided an edited version of the kept copy, sanitize + validate before writing.
