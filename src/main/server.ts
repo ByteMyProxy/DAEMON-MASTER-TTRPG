@@ -209,22 +209,6 @@ const markdownExtractor = new MarkdownExtractor(db, {
   maxExtractedTextMB: parseInt(process.env.MAX_EXTRACTED_TEXT_MB || '500', 10)
 });
 
-const vectorService = new VectorizationService(chromadb, db, gameDataService);
-
-// Non-blocking startup sync — runs after ChromaDB is ready
-vectorService.syncGameData().catch(err =>
-  console.warn('[Server] Startup game data sync failed:', err instanceof Error ? err.message : String(err))
-);
-
-const llmClient = new LLMClient();
-const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
-const entityExtractor = new EntityExtractor(llmClient, db);
-const ragSearch = new RAGSearchService(vectorService, db);
-const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
-const netrunningService = new NetrunningService(db, campaignManager, llmClient);
-const npcService = new NpcService(db, llmClient);
-const intelService = new IntelService(db);
-const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const DEFAULT_EXTRACTION_TIMEOUT_MS = 300_000; // 5 min
 const MIN_EXTRACTION_TIMEOUT_MS = 10_000;      // 10 sec floor
 const MAX_EXTRACTION_TIMEOUT_MS = 1_800_000;   // 30 min ceiling
@@ -258,6 +242,8 @@ const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient);
+const npcService = new NpcService(db, llmClient);
+const intelService = new IntelService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService);
 
