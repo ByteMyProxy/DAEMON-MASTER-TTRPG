@@ -1,14 +1,19 @@
-import { useEffect } from 'react';
-import { Shield, ShieldOff, Package } from 'lucide-react';
+import { useEffect, useState, useMemo } from 'react';
+import { Shield, ShieldOff, Search, ChevronDown, ChevronRight } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
+import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
+import type { ValidTab } from '../CharacterSheet';
+import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 
 interface GearTabProps {
   character: CyberpunkCharacter;
   characterId?: string;
+  onNavigate?: (tab: ValidTab, category?: string, search?: string) => void;
 }
 
 // ── Category presentation ──────────────────────────────────────────────────
@@ -21,6 +26,71 @@ const CATEGORY_STYLE: Record<string, { label: string; className: string }> = {
   gear:      { label: 'Gear',      className: 'text-text-muted border-border    bg-surface-elevated' },
 };
 
+// ── Category normalisation ─────────────────────────────────────────────────
+// item_category is inconsistent: seeded items use singular ('weapon', 'armor', 'cyberware')
+// while market-purchased items use plural catalog keys ('weapons', 'armor', 'ammunition', etc.)
+
+function normalizeCategory(cat: string | null | undefined): string {
+  if (!cat) return 'gear';
+  const MAP: Record<string, string> = { weapons: 'weapon', ammunition: 'ammo' };
+  return MAP[cat] ?? cat;
+}
+
+// Reverse: normalized singular → catalog plural key (used for "View in Market" navigation)
+function toCatalogCategory(cat: string): string {
+  const MAP: Record<string, string> = { weapon: 'weapons', ammo: 'ammunition' };
+  return MAP[normalizeCategory(cat)] ?? normalizeCategory(cat);
+}
+
+const FILTER_CATEGORIES = [
+  { label: 'ALL',      value: 'all'      },
+  { label: 'WEAPONS',  value: 'weapon'   },
+  { label: 'ARMOR',    value: 'armor'    },
+  { label: 'AMMO',     value: 'ammo'     },
+  { label: 'CYBERWARE',value: 'cyberware'},
+  { label: 'GEAR',     value: 'gear'     },
+  { label: 'FASHION',  value: 'fashion'  },
+  { label: 'PROGRAMS', value: 'programs' },
+] as const;
+
+// Priority index derived from chip order (skipping 'all')
+const CATEGORY_ORDER: Record<string, number> = Object.fromEntries(
+  FILTER_CATEGORIES.filter(c => c.value !== 'all').map((c, i) => [c.value, i])
+);
+
+// ── Safe item_data parsing ─────────────────────────────────────────────────
+
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function safeParseItemData(raw: string): Record<string, unknown> {
+  try {
+    const result = JSON.parse(raw);
+    if (typeof result !== 'object' || result === null) return {};
+    // Strip prototype-pollution keys (A03 mitigation, consistent with CyberwareTab PROTO_KEYS)
+    for (const key of PROTO_KEYS) delete result[key];
+    return result as Record<string, unknown>;
+  } catch { return {}; }
+}
+
+function isAmmoItem(parsed: Record<string, unknown>): boolean {
+  // compatible_ammo_types exists exclusively on ammunition items (ammunition.json), not on weapons
+  return Array.isArray(parsed.compatible_ammo_types);
+}
+
+function effectiveCategory(item: InventoryItem): string {
+  const parsed = safeParseItemData(item.item_data);
+  return isAmmoItem(parsed) ? 'ammo' : normalizeCategory(item.item_category);
+}
+
+function sortItems(items: InventoryItem[]): InventoryItem[] {
+  return [...items].sort((a, b) => {
+    const orderA = CATEGORY_ORDER[effectiveCategory(a)] ?? 999;
+    const orderB = CATEGORY_ORDER[effectiveCategory(b)] ?? 999;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.item_name.localeCompare(b.item_name);
+  });
+}
+
 function CategoryBadge({ category }: { category: string }) {
   const style = CATEGORY_STYLE[category] ?? { label: category, className: 'text-text-muted border-border bg-surface-elevated' };
   return (
@@ -30,62 +100,227 @@ function CategoryBadge({ category }: { category: string }) {
   );
 }
 
+const INSTALL_STYLE: Record<string, string> = {
+  mall:     'text-[#3a8a9a] border-[#3a8a9a]/30',
+  clinic:   'text-warning  border-warning/30',
+  hospital: 'text-danger   border-danger/30',
+};
+
+function StatChips({ item }: { item: InventoryItem }) {
+  const cat = effectiveCategory(item);
+  const mono = { fontFamily: "'JetBrains Mono', monospace" };
+
+  if (cat === 'weapon') {
+    // Catalog is authoritative; item_data is fallback for market-only items
+    const entry = getWeaponByName(item.item_name);
+    const p = safeParseItemData(item.item_data);
+    const damage = entry?.damage ?? (typeof p.damage === 'string' ? p.damage : null);
+    const rof = entry?.rof ?? (typeof p.rof === 'number' ? p.rof : null);
+    if (!damage && rof === null) return null;
+    return (
+      <div className="flex items-center gap-1.5 shrink-0">
+        {damage && <span className="text-[10px] font-semibold text-danger" style={mono}>{damage}</span>}
+        {rof !== null && <span className="text-[10px] text-text-muted" style={mono}>ROF {rof}</span>}
+      </div>
+    );
+  }
+
+  if (cat === 'armor') {
+    const entry = getArmor().find(a => a.name === item.item_name);
+    const p = safeParseItemData(item.item_data);
+    const sp = entry?.sp ?? (typeof p.sp === 'number' ? p.sp : null);
+    if (sp === null) return null;
+    return (
+      <div className="flex items-center gap-1.5 shrink-0">
+        <span className="text-[10px] font-semibold text-warning" style={mono}>SP {sp}</span>
+      </div>
+    );
+  }
+
+  if (cat === 'cyberware') {
+    const entry = getCyberwareByName(item.item_name);
+    const p = safeParseItemData(item.item_data);
+    const hl = entry?.humanity_loss ?? (typeof p.humanity_loss === 'string' ? p.humanity_loss : null);
+    const install = entry?.install ?? (typeof p.install === 'string' ? p.install : null);
+    const showHl = hl && hl !== '0';
+    if (!showHl && !install) return null;
+    return (
+      <div className="flex items-center gap-1.5 shrink-0">
+        {showHl && <span className="text-[10px] font-semibold text-danger" style={mono}>{hl} HL</span>}
+        {install && (
+          <span className={`text-[9px] px-1 py-0.5 rounded-sm border tracking-wide uppercase ${INSTALL_STYLE[install] ?? 'text-text-muted border-border'}`}>
+            {install}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (cat === 'programs') {
+    const entry = getProgramByName(item.item_name);
+    const p = safeParseItemData(item.item_data);
+    const slotCost = entry?.slot_cost ?? (typeof p.slot_cost === 'number' ? p.slot_cost : null);
+    const stats = entry?.stats ?? (p.stats as { atk?: number; def?: number; rez?: number } | null);
+    if (slotCost === null && !stats) return null;
+    return (
+      <div className="flex items-center gap-1.5 shrink-0">
+        {slotCost !== null && <span className="text-[10px] text-text-muted" style={mono}>{slotCost}sl</span>}
+        {stats?.atk ? <span className="text-[10px] text-danger" style={mono}>ATK {stats.atk}</span> : null}
+        {stats?.def ? <span className="text-[10px] text-neon-green" style={mono}>DEF {stats.def}</span> : null}
+        {stats?.rez ? <span className="text-[10px] text-neon-cyan" style={mono}>REZ {stats.rez}</span> : null}
+      </div>
+    );
+  }
+
+  return null;
+}
+
+// ── Detail panel (expanded row) ────────────────────────────────────────────
+
+function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: GearTabProps['onNavigate'] }) {
+  const cat = effectiveCategory(item);
+  const mono = { fontFamily: "'JetBrains Mono', monospace" };
+  const raj  = { fontFamily: "'Rajdhani', sans-serif" };
+
+  const weapon = cat === 'weapon'    ? getWeaponByName(item.item_name)                    : null;
+  const armor  = cat === 'armor'     ? getArmor().find(a => a.name === item.item_name)     : null;
+  const cw     = cat === 'cyberware' ? getCyberwareByName(item.item_name)                  : null;
+  const prog   = cat === 'programs'  ? getProgramByName(item.item_name)                    : null;
+
+  const p = safeParseItemData(item.item_data);
+  const description =
+    weapon?.description ?? armor?.description ?? cw?.description ??
+    (typeof p.description === 'string' ? p.description : null);
+
+  function StatRow({ label, value }: { label: string; value: React.ReactNode }) {
+    return (
+      <div className="flex items-baseline gap-2">
+        <span className="text-[9px] uppercase tracking-[0.12em] text-[#3a5a6a] w-16 shrink-0" style={raj}>{label}</span>
+        <span className="text-[10px] text-[#8ab4c4]" style={mono}>{value}</span>
+      </div>
+    );
+  }
+
+  const rows: React.ReactNode[] = [];
+  if (weapon) {
+    rows.push(<StatRow key="dmg"  label="Damage"   value={weapon.damage} />);
+    rows.push(<StatRow key="rof"  label="ROF"      value={weapon.rof} />);
+    if (weapon.magazine != null)
+      rows.push(<StatRow key="mag"  label="Magazine" value={weapon.magazine} />);
+    rows.push(<StatRow key="sk"   label="Skill"    value={weapon.skill} />);
+    rows.push(<StatRow key="con"  label="Conceal"  value={weapon.concealable ? 'Yes' : 'No'} />);
+  }
+  if (armor) {
+    rows.push(<StatRow key="sp"  label="SP"     value={armor.sp} />);
+    rows.push(<StatRow key="cov" label="Covers" value={armor.covers.join(' / ')} />);
+    if (armor.penalty)
+      rows.push(<StatRow key="pen" label="Penalty" value={`-${armor.penalty} REF/DEX`} />);
+  }
+  if (cw) {
+    rows.push(<StatRow key="hl"   label="Hum. Loss" value={cw.humanity_loss === '0' ? 'None' : cw.humanity_loss} />);
+    rows.push(<StatRow key="inst" label="Install"   value={cw.install} />);
+    rows.push(<StatRow key="typ"  label="Type"      value={cw.type} />);
+  }
+  if (prog) {
+    rows.push(<StatRow key="sl"  label="Slots" value={prog.slot_cost} />);
+    if (prog.stats?.atk) rows.push(<StatRow key="atk" label="ATK" value={prog.stats.atk} />);
+    if (prog.stats?.def) rows.push(<StatRow key="def" label="DEF" value={prog.stats.def} />);
+    if (prog.stats?.rez) rows.push(<StatRow key="rez" label="REZ" value={prog.stats.rez} />);
+  }
+  if (item.purchase_price != null)
+    rows.push(<StatRow key="val" label="Value" value={`${item.purchase_price}eb`} />);
+
+  return (
+    <div className="mt-0.5 mx-1 px-3 py-2.5 rounded-sm border border-[#00f0ff]/10 bg-[#00f0ff]/3 space-y-2">
+      {rows.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-6 gap-y-0.5">
+          {rows}
+        </div>
+      )}
+      {description && (
+        <p className="text-[10px] text-[#3a5a6a] leading-relaxed line-clamp-3">{description}</p>
+      )}
+      {onNavigate && (
+        <button
+          onClick={() => onNavigate('market', toCatalogCategory(cat), item.item_name)}
+          className="text-[9px] text-[#00f0ff]/50 border border-dashed border-[#00f0ff]/20 px-2 py-0.5 rounded-sm hover:text-[#00f0ff]/80 hover:border-[#00f0ff]/40 transition-colors uppercase tracking-[0.12em]"
+          style={raj}
+        >
+          View in Market
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ── Inventory-driven view (DB source of truth) ─────────────────────────────
 
 interface InventoryRowProps {
   item: InventoryItem;
   onEquip: (id: string, equipped: boolean) => void;
   onSell: (id: string) => void;
+  expanded: boolean;
+  onToggle: () => void;
+  onNavigate?: GearTabProps['onNavigate'];
 }
 
-function InventoryRow({ item, onEquip, onSell }: InventoryRowProps) {
+function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
+  const parsed = safeParseItemData(item.item_data);
+  const isAmmo = isAmmoItem(parsed);
+  const showQty = item.quantity > 1 || isAmmo;
   return (
-    <div className={`flex items-center gap-3 py-2 px-3 rounded-sm border transition-colors ${
-      isEquipped
-        ? 'border-neon-cyan/25 bg-neon-cyan/5'
-        : 'border-border/50 bg-transparent'
-    }`}>
-      <CategoryBadge category={item.item_category} />
-      <span className="flex-1 text-sm text-text truncate">{item.item_name}</span>
-      <div className="flex items-center gap-1 shrink-0">
-        <Button
-          variant="ghost"
-          size="sm"
-          className={`h-7 w-7 p-0 transition-colors ${
-            isEquipped
-              ? 'text-neon-cyan hover:text-neon-cyan/70'
-              : 'text-text-muted hover:text-neon-cyan'
-          }`}
-          title={isEquipped ? 'Unequip' : 'Equip'}
-          onClick={() => onEquip(item.id, !isEquipped)}
-        >
-          {isEquipped ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-text-muted hover:text-neon-cyan"
-          onClick={() => onSell(item.id)}
-        >
-          {item.purchase_price != null ? `${item.purchase_price}eb` : 'Sell'}
-        </Button>
+    <div>
+      <div
+        className={`flex items-center gap-2 py-2 px-3 rounded-sm border transition-colors cursor-pointer ${
+          isEquipped
+            ? 'border-neon-cyan/25 bg-neon-cyan/5'
+            : 'border-border/50 bg-transparent hover:border-border'
+        }`}
+        onClick={onToggle}
+      >
+        <CategoryBadge category={effectiveCategory(item)} />
+        <span className="flex-1 text-sm text-text truncate min-w-0">{item.item_name}</span>
+        <StatChips item={item} />
+        <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>
+          {showQty && (
+            <span
+              className="text-[10px] tabular-nums text-neon-cyan/70 px-1"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              ×{item.quantity}
+            </span>
+          )}
+          {!isAmmo && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={`h-7 w-7 p-0 transition-colors ${
+                isEquipped
+                  ? 'text-neon-cyan hover:text-neon-cyan/70'
+                  : 'text-text-muted hover:text-neon-cyan'
+              }`}
+              title={isEquipped ? 'Unequip' : 'Equip'}
+              onClick={() => onEquip(item.id, !isEquipped)}
+            >
+              {isEquipped ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs text-text-muted hover:text-neon-cyan"
+            onClick={() => onSell(item.id)}
+          >
+            {item.purchase_price != null ? `${item.purchase_price}eb` : 'Sell'}
+          </Button>
+        </div>
+        {expanded
+          ? <ChevronDown className="w-3 h-3 text-[#3a5a6a] shrink-0" />
+          : <ChevronRight className="w-3 h-3 text-[#3a5a6a] shrink-0" />
+        }
       </div>
-    </div>
-  );
-}
-
-function SectionHeader({ icon, label, count, accent }: {
-  icon: React.ReactNode;
-  label: string;
-  count: number;
-  accent: string;
-}) {
-  return (
-    <div className={`flex items-center gap-2 text-xs font-semibold tracking-widest uppercase mb-2 ${accent}`}>
-      {icon}
-      {label}
-      <span className="ml-auto font-normal opacity-60">{count}</span>
+      {expanded && <DetailPanel item={item} onNavigate={onNavigate} />}
     </div>
   );
 }
@@ -109,12 +344,32 @@ function normalizeArmor(armor: CyberpunkCharacter['armor']): {
 
 // ── Main component ─────────────────────────────────────────────────────────
 
-export function GearTab({ character, characterId }: GearTabProps) {
-  const { items: inventoryItems, fetchInventory, sellItem, setEquipped } = useInventoryStore();
+export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
+  const { items: inventoryItems, balance, fetchInventory, sellItem, setEquipped } = useInventoryStore();
+  const [search, setSearch] = useState('');
+  const [activeCategory, setActiveCategory] = useState('all');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId);
   }, [characterId, fetchInventory]);
+
+  useEffect(() => { setExpandedId(null); }, [search, activeCategory]);
+
+  const isFiltering = search.trim() !== '' || activeCategory !== 'all';
+
+  const filteredItems = useMemo(() => {
+    return inventoryItems.filter(item => {
+      const cat = effectiveCategory(item);
+      if (activeCategory !== 'all' && cat !== activeCategory) return false;
+      if (search.trim()) return item.item_name.toLowerCase().includes(search.toLowerCase());
+      return true;
+    });
+  }, [inventoryItems, search, activeCategory]);
+
+  function handleToggle(id: string) {
+    setExpandedId(prev => prev === id ? null : id);
+  }
 
   async function handleEquip(inventoryId: string, equipped: boolean) {
     if (!characterId) return;
@@ -128,49 +383,104 @@ export function GearTab({ character, characterId }: GearTabProps) {
 
   // Use DB inventory when available
   if (characterId && inventoryItems.length > 0) {
-    const equipped = inventoryItems.filter(i => i.equipped === 1);
-    const bag      = inventoryItems.filter(i => i.equipped === 0);
+    const equippedItems = sortItems(
+      isFiltering
+        ? filteredItems.filter(i => i.equipped === 1)
+        // Exclude cyberware + programs from default Equipped view — CyberwareTab and CyberDeckTab own those.
+        // Both still appear in Bag (sell-after-mission use case).
+        : inventoryItems.filter(i => {
+          const cat = effectiveCategory(i);
+          return i.equipped === 1 && cat !== 'cyberware' && cat !== 'programs';
+        })
+    );
+    const bagItems = sortItems(
+      isFiltering
+        ? filteredItems.filter(i => i.equipped === 0)
+        : inventoryItems.filter(i => i.equipped === 0)
+    );
 
     return (
-      <div className="space-y-5 pt-4">
-        {/* Equipped */}
-        <Card>
-          <CardContent className="pt-4 pb-3">
-            <SectionHeader
-              icon={<Shield className="w-3 h-3" />}
-              label="Equipped"
-              count={equipped.length}
-              accent="text-neon-cyan"
-            />
-            {equipped.length === 0 ? (
-              <p className="text-sm text-text-muted pl-1">Nothing equipped — use the toggle to equip items from your bag.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {equipped.map(item => (
-                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} />
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Bag */}
-        {bag.length > 0 && (
-          <Card>
-            <CardContent className="pt-4 pb-3">
-              <SectionHeader
-                icon={<Package className="w-3 h-3" />}
-                label="Bag"
-                count={bag.length}
-                accent="text-text-muted"
+      <div className="space-y-3 pt-3">
+        {/* Top bar: search + filter chips + balance */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-[#3a5a6a] pointer-events-none" />
+              <Input
+                className="pl-8 h-7 text-xs bg-[#0a0e14] border-[#00f0ff]/15 text-[#8ab4c4] placeholder:text-[#2a4a5a] focus-visible:ring-[#00f0ff]/20"
+                placeholder="Search inventory..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
               />
-              <div className="space-y-1.5">
-                {bag.map(item => (
-                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} />
-                ))}
+            </div>
+            <span
+              className="text-xs tabular-nums shrink-0"
+              style={{ color: balance !== null ? '#00f0ff' : '#3a5a6a', fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {balance !== null ? `${balance}eb` : '--'}
+            </span>
+          </div>
+
+          {/* Category filter chips */}
+          <div className="flex flex-wrap gap-1">
+            {FILTER_CATEGORIES.map(({ label, value }) => (
+              <button
+                key={value}
+                onClick={() => setActiveCategory(value)}
+                className={`text-[9px] font-semibold tracking-[0.14em] uppercase px-2 py-0.5 rounded-sm border transition-colors ${
+                  activeCategory === value
+                    ? 'border-[#00f0ff]/50 text-[#00f0ff] bg-[#00f0ff]/8'
+                    : 'border-[#1a3040] text-[#3a5a6a] hover:text-[#5a8a9a] hover:border-[#2a4a5a]'
+                }`}
+                style={{ fontFamily: "'Rajdhani', sans-serif" }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {isFiltering ? (
+          /* Flat filtered list */
+          <ScanPanel>
+            <SectionLabel label="Results" sub={`${filteredItems.length} items`} />
+            <div className="px-2 py-2 space-y-1">
+              {filteredItems.length === 0 ? (
+                <p className="text-xs text-[#2a4a5a] px-1 py-2">No items match</p>
+              ) : (
+                sortItems(filteredItems).map(item => (
+                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                ))
+              )}
+            </div>
+          </ScanPanel>
+        ) : (
+          /* Default: Equipped / Bag split */
+          <>
+            <ScanPanel>
+              <SectionLabel label="Equipped" sub={`${equippedItems.length} items`} />
+              <div className="px-2 py-2 space-y-1">
+                {equippedItems.length === 0 ? (
+                  <p className="text-xs text-[#2a4a5a] px-1 py-2">Nothing equipped</p>
+                ) : (
+                  equippedItems.map(item => (
+                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                  ))
+                )}
               </div>
-            </CardContent>
-          </Card>
+            </ScanPanel>
+
+            {bagItems.length > 0 && (
+              <ScanPanel>
+                <SectionLabel label="Bag" sub={`${bagItems.length} items`} />
+                <div className="px-2 py-2 space-y-1">
+                  {bagItems.map(item => (
+                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
+                  ))}
+                </div>
+              </ScanPanel>
+            )}
+          </>
         )}
       </div>
     );

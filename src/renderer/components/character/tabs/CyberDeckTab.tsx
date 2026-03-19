@@ -13,6 +13,15 @@ interface CyberDeckTabProps {
   characterId?: string
 }
 
+const TYPE_ORDER: Record<string, number> = {
+  booster: 0,
+  defender: 1,
+  attacker: 2,
+  hardware: 3,
+  black_ice: 4,
+  demon: 5,
+}
+
 const TYPE_COLOR: Record<string, string> = {
   booster: '#00BFFF',
   defender: '#00FF94',
@@ -133,9 +142,18 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
     loadoutNameCounts[name] = (loadoutNameCounts[name] ?? 0) + 1
   }
 
+  // Sort programs by type order, then alphabetically within type
+  const sortedProgramEntries = [...programEntries].sort((a, b) => {
+    const typeA = getProgramByName(a.item_name)?.type ?? ''
+    const typeB = getProgramByName(b.item_name)?.type ?? ''
+    const orderDiff = (TYPE_ORDER[typeA] ?? 999) - (TYPE_ORDER[typeB] ?? 999)
+    if (orderDiff !== 0) return orderDiff
+    return a.item_name.localeCompare(b.item_name)
+  })
+
   // Assign a per-name occurrence index (1-based) to each inventory entry
   const nameSeenCount: Record<string, number> = {}
-  const programsWithOccurrence = programEntries.map(item => {
+  const programsWithOccurrence = sortedProgramEntries.map(item => {
     nameSeenCount[item.item_name] = (nameSeenCount[item.item_name] ?? 0) + 1
     return { ...item, occurrenceIndex: nameSeenCount[item.item_name] }
   })
