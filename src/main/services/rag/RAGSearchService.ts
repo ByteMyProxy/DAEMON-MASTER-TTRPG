@@ -1,5 +1,5 @@
 import { ValidationError } from '../../../shared/errors.js';
-import { VALID_ENTITY_TYPES } from '../../../shared/types/rag.js';
+import { VALID_ENTITY_TYPES, VALID_CONTENT_TYPES, type ContentType } from '../../../shared/types/rag.js';
 import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import type {
@@ -65,6 +65,8 @@ interface BM25Result {
   page_start: number;
   page_end: number;
   filename: string;
+  content_type: string | null;
+  tags: string | null;
 }
 
 export const RRF_K = 60;
@@ -100,6 +102,8 @@ export function rrfMerge(
             page_start: result.page_start,
             page_end: result.page_end,
             filename: result.filename,
+            content_type: result.content_type ?? undefined,
+            tags: result.tags ?? undefined,
           },
         },
       });
@@ -160,6 +164,11 @@ export class RAGSearchService {
       throw new ValidationError('Invalid document_filter format');
     }
 
+    // Validate content_type against allowlist (defense-in-depth; SQL already uses parameterized query)
+    if (query.content_type && !VALID_CONTENT_TYPES.has(query.content_type as ContentType)) {
+      throw new ValidationError('content_type must be one of: rule, table, example, lore, mechanic, other');
+    }
+
     const maxResults = Math.min(Math.max(1, query.max_results ?? 8), 20);
 
     // Discover active global collections from DB — capped to prevent fan-out amplification.
@@ -210,17 +219,125 @@ export class RAGSearchService {
     const bm25Results = this.bm25Search(query, maxResults);
 
     // Reciprocal Rank Fusion merge
-    const chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
+    let chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
+
+    // Backfill content_type/tags for vector-only hits (BM25 hits already carry these from SQL)
+    const missingClassification = chunks.filter(c => c.metadata.content_type == null);
+    if (missingClassification.length > 0) {
+      const ids = missingClassification.map(c => c.chunk_id);
+      const placeholders = ids.map(() => '?').join(', ');
+      const rows = this.db.getDatabase().prepare(
+        `SELECT id, content_type, tags FROM text_chunks WHERE id IN (${placeholders})`
+      ).all(...ids) as Array<{ id: string; content_type: string | null; tags: string | null }>;
+      const classMap = new Map(rows.map(r => [r.id, r]));
+      chunks = chunks.map(c => {
+        if (c.metadata.content_type != null) return c;
+        const row = classMap.get(c.chunk_id);
+        if (!row) return c;
+        return {
+          ...c,
+          metadata: {
+            ...c.metadata,
+            content_type: row.content_type ?? undefined,
+            tags: row.tags ?? undefined,
+          },
+        };
+      });
+    }
+
+    // Resolve parent sections: swap child chunk content for full parent section context.
+    // This is the small-to-big retrieval step — child chunks are scored for precision,
+    // but the LLM receives the complete parent section they belong to.
+    const resolvedChunks = this.resolveParentSections(chunks);
 
     // Score and format entity results
     const entities = this.scoreEntities(entityRows, query.query);
 
     return {
-      chunks,
+      chunks: resolvedChunks,
       entities,
       query: query.query,
-      total_results: chunks.length + entities.length,
+      total_results: resolvedChunks.length + entities.length,
     };
+  }
+
+  /**
+   * Post-retrieval parent section resolution.
+   *
+   * For each child chunk result, looks up its parent_sections row in SQLite and
+   * replaces the chunk content with the parent section text. Multiple child hits
+   * within the same parent are deduplicated — only the highest-scoring child is kept,
+   * and its score is used for the parent result.
+   *
+   * Chunks with no parent (game data / ChromaDB-only, legacy data) are returned as-is.
+   *
+   * SECURITY: chunk IDs are validated against UUID format before being used in the
+   * IN clause, guarding against a compromised ChromaDB returning arbitrary strings.
+   * Parameterized placeholders prevent SQL injection regardless.
+   *
+   * NOTE: The IN clause is bounded by maxResults (currently 20) via upstream rrfMerge.
+   */
+  private resolveParentSections(chunks: ChunkResult[]): ChunkResult[] {
+    if (chunks.length === 0) return chunks;
+
+    // TIER 1 security: validate UUID format on ChromaDB-sourced chunk IDs
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const validChunks = chunks.filter(c => UUID_RE.test(c.chunk_id));
+    const invalidChunks = chunks.filter(c => !UUID_RE.test(c.chunk_id));
+
+    if (validChunks.length === 0) return chunks;
+
+    const ids = validChunks.map(c => c.chunk_id);
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = this.db.getDatabase().prepare(`
+      SELECT tc.id AS child_id, tc.chunk_index AS child_index,
+             ps.id AS parent_id, ps.content AS parent_content,
+             ps.page_start, ps.page_end
+      FROM text_chunks tc
+      LEFT JOIN parent_sections ps ON tc.parent_chunk_id = ps.id
+      WHERE tc.id IN (${placeholders})
+    `).all(...ids) as Array<{
+      child_id: string; child_index: number;
+      parent_id: string | null; parent_content: string | null;
+      page_start: number; page_end: number;
+    }>;
+
+    const parentMap = new Map(rows.map(r => [r.child_id, r]));
+
+    // Deduplicate: keep highest-scoring child per parent section
+    const seen = new Map<string, ChunkResult>();
+
+    // Pass through invalid-ID chunks unchanged (dedup by chunk_id)
+    for (const chunk of invalidChunks) {
+      if (!seen.has(chunk.chunk_id)) seen.set(chunk.chunk_id, chunk);
+    }
+
+    for (const chunk of validChunks) {
+      const row = parentMap.get(chunk.chunk_id);
+      if (!row?.parent_id) {
+        // No parent: game data chunks (no text_chunks row → parentMap miss) or
+        // legacy chunks with NULL parent_chunk_id → return as-is, dedup by chunk_id
+        if (!seen.has(chunk.chunk_id)) seen.set(chunk.chunk_id, chunk);
+        continue;
+      }
+      const existing = seen.get(row.parent_id);
+      if (!existing || chunk.score > existing.score) {
+        seen.set(row.parent_id, {
+          chunk_id: row.parent_id,
+          content: row.parent_content!,
+          score: chunk.score,
+          metadata: {
+            ...chunk.metadata,
+            page_start: row.page_start,
+            page_end: row.page_end,
+            child_chunk_id: chunk.chunk_id,
+            child_chunk_index: row.child_index,
+          },
+        });
+      }
+    }
+
+    return [...seen.values()].sort((a, b) => b.score - a.score);
   }
 
   private searchEntities(
@@ -343,18 +460,27 @@ export class RAGSearchService {
       params.push(query.document_filter);
     }
 
+    // Content type filter — inserted before maxResults (milestone note §4: LIMIT is always last param)
+    let contentTypeFilter = '';
+    if (query.content_type) {
+      contentTypeFilter = `AND tc.content_type = ?`;
+      params.push(query.content_type);
+    }
+
     params.push(maxResults);
 
     try {
       return this.db.getDatabase().prepare(`
         SELECT cf.chunk_id, cf.content, cf.document_id,
-               tc.chunk_index, tc.page_start, tc.page_end, d.filename
+               tc.chunk_index, tc.page_start, tc.page_end, d.filename,
+               tc.content_type, tc.tags
         FROM chunks_fts cf
         JOIN text_chunks tc ON cf.chunk_id = tc.id
         JOIN documents d ON tc.document_id = d.id
         WHERE chunks_fts MATCH ?
           AND d.status = 'ready'
           ${scopeFilter}
+          ${contentTypeFilter}
         ORDER BY cf.rank
         LIMIT ?
       `).all(...params) as BM25Result[];
@@ -431,9 +557,21 @@ export class RAGSearchService {
       const pages = chunk.metadata.page_start === chunk.metadata.page_end
         ? `${chunk.metadata.page_start}`
         : `${chunk.metadata.page_start}-${chunk.metadata.page_end}`;
+      const typeAttr = chunk.metadata.content_type
+        ? ` type="${escapeXml(chunk.metadata.content_type)}"`
+        : '';
+      let tagsAttr = '';
+      if (chunk.metadata.tags) {
+        try {
+          const tagArr = JSON.parse(chunk.metadata.tags) as string[];
+          if (Array.isArray(tagArr) && tagArr.length > 0) {
+            tagsAttr = ` tags="${escapeXml(tagArr.join(','))}"`;
+          }
+        } catch { /* skip malformed tags */ }
+      }
       items.push({
         type: 'chunk',
-        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}">\n      ${escapedContent}\n    </chunk>`,
+        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}"${typeAttr}${tagsAttr}>\n      ${escapedContent}\n    </chunk>`,
         relevance: chunk.score,
       });
     }
