@@ -78,6 +78,10 @@ export class VectorizationService {
 
     const collectionName = this.getCollectionName(target);
     const BATCH_SIZE = 100;
+    // Ollama /api/embed is called with at most EMBED_BATCH_SIZE texts per request.
+    // Sending all 100 at once can exceed the 120s timeout for large sourcebooks like
+    // the Core Rulebook. Smaller sub-batches keep each Ollama call well within the limit.
+    const EMBED_BATCH_SIZE = 25;
 
     try {
       for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
@@ -126,8 +130,13 @@ export class VectorizationService {
           return `${prefix}${normalizeForEmbed(c.content)}`;
         });
 
-        // Pre-compute embeddings from enriched text; store original documents clean
-        const embeddings = await this.chromadb.generateEmbeddings(enrichedTexts);
+        // Pre-compute embeddings in sub-batches to avoid Ollama timeout on large documents.
+        const embeddings: number[][] = [];
+        for (let j = 0; j < enrichedTexts.length; j += EMBED_BATCH_SIZE) {
+          const subBatch = enrichedTexts.slice(j, j + EMBED_BATCH_SIZE);
+          const subEmbeddings = await this.chromadb.generateEmbeddings(subBatch);
+          embeddings.push(...subEmbeddings);
+        }
         await this.chromadb.addDocuments(collectionName, documents, metadatas, ids, embeddings);
       }
 
