@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
 import type { TextChunk, ChunkResult, ChunkMetadata } from '../../../shared/types/rag.js';
 import type { GameDataService } from '../GameDataService.js';
+import { LLMClient } from '../llm/LLMClient.js';
 import {
   getSkills, getCriticalInjuries, getAmmunition, getWeaponAttachments
 } from '../../../shared/data/GameDataLoader.js';
@@ -17,15 +18,25 @@ export type CollectionTarget =
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
 export const RESERVED_SOURCE_NAMES = new Set(['null', 'undefined', 'true', 'false']);
 
+const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other']);
+const ALLOWED_TAGS = new Set(['combat', 'skill', 'cyberware', 'weapon', 'armor', 'vehicle', 'netrunning', 'equipment', 'character', 'social', 'economy', 'world']);
+const CLASSIFICATION_SYSTEM_PROMPT = `You are a content classifier for a Cyberpunk Red tabletop RPG sourcebook.
+Classify each chunk of text with a content_type and up to 5 tags.
+content_type must be exactly one of: rule, table, example, lore, mechanic, other
+tags must be from: combat, skill, cyberware, weapon, armor, vehicle, netrunning, equipment, character, social, economy, world
+Return JSON: {"results": [{"id": 0, "content_type": "rule", "tags": ["combat", "skill"]}]}`;
+
 export class VectorizationService {
   private chromadb: ChromaDBService;
   private db: DatabaseService;
   private gameDataService?: GameDataService;
+  private llmClient?: LLMClient;
 
-  constructor(chromadb: ChromaDBService, db: DatabaseService, gameDataService?: GameDataService) {
+  constructor(chromadb: ChromaDBService, db: DatabaseService, gameDataService?: GameDataService, llmClient?: LLMClient) {
     this.chromadb = chromadb;
     this.db = db;
     this.gameDataService = gameDataService;
+    this.llmClient = llmClient;
   }
 
   private getCollectionName(target: CollectionTarget): string {
@@ -120,6 +131,11 @@ export class VectorizationService {
         await this.chromadb.addDocuments(collectionName, documents, metadatas, ids, embeddings);
       }
 
+      // Classify chunks for content_type / tags (graceful: failure never blocks vectorization)
+      if (this.llmClient) {
+        await this.classifyChunks(documentId, chunks);
+      }
+
       // Update status to ready
       this.db.getDatabase().prepare(
         'UPDATE documents SET status = ? WHERE id = ?'
@@ -131,6 +147,55 @@ export class VectorizationService {
         'UPDATE documents SET status = ?, error_message = ? WHERE id = ?'
       ).run('error', sanitizedMessage, documentId);
       throw error;
+    }
+  }
+
+  private async classifyChunks(documentId: string, chunks: TextChunk[]): Promise<void> {
+    if (!this.llmClient) return;
+    const BATCH_SIZE = 50;
+    const stmt = this.db.getDatabase().prepare(
+      'UPDATE text_chunks SET content_type = ?, tags = ? WHERE id = ?'
+    );
+    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+      const batch = chunks.slice(i, i + BATCH_SIZE);
+      const batchItems = batch.map((c, idx) => ({
+        id: idx,
+        content: c.content.slice(0, 2000),
+      }));
+      try {
+        const response = await this.llmClient.complete(
+          CLASSIFICATION_SYSTEM_PROMPT,
+          JSON.stringify(batchItems)
+        );
+        const parsed = this.llmClient.parseJSON(response.text) as {
+          results?: Array<{ id: number; content_type?: string; tags?: string[] }>;
+        };
+        if (!parsed?.results || !Array.isArray(parsed.results)) {
+          console.warn('[VectorizationService] classifyChunks: unexpected LLM response shape, skipping batch');
+          continue;
+        }
+        const updateBatch = this.db.getDatabase().transaction(() => {
+          for (const result of parsed.results!) {
+            const chunk = batch[result.id];
+            if (!chunk) continue;
+            const contentType = ALLOWED_CONTENT_TYPES.has(result.content_type ?? '')
+              ? result.content_type!
+              : 'other';
+            const tags = Array.isArray(result.tags)
+              ? result.tags.filter(t => ALLOWED_TAGS.has(t)).slice(0, 5)
+              : [];
+            stmt.run(contentType, JSON.stringify(tags), chunk.id);
+          }
+        });
+        updateBatch();
+      } catch (err) {
+        console.warn(
+          '[VectorizationService] classifyChunks: batch failed for doc:',
+          documentId,
+          err instanceof Error ? err.message : String(err)
+        );
+        // Graceful degradation: continue to next batch
+      }
     }
   }
 
@@ -508,7 +573,8 @@ export class VectorizationService {
         await syncCategory(catName, items);
       } catch (err) {
         console.warn(
-          `[VectorizationService] syncGameData: ${catName} failed (non-fatal):`,
+          '[VectorizationService] syncGameData: category failed (non-fatal):',
+          catName,
           err instanceof Error ? err.message : String(err)
         );
       }

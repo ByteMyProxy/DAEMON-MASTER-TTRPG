@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(19);
+    expect(version.version).toBe(21);
     db.close();
   });
 
@@ -464,8 +464,45 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(19);
+    expect(version.version).toBe(21);
     db2.close();
+  });
+
+  it('v20 migration: creates parent_sections table and parent_chunk_id column', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    // parent_sections table exists with correct columns
+    const tables = (dbInstance.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as Array<{ name: string }>).map(r => r.name);
+    expect(tables).toContain('parent_sections');
+
+    const psColumns = (dbInstance.prepare('PRAGMA table_info(parent_sections)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(psColumns).toContain('id');
+    expect(psColumns).toContain('document_id');
+    expect(psColumns).toContain('content');
+    expect(psColumns).toContain('section_header');
+    expect(psColumns).toContain('section_path');
+    expect(psColumns).toContain('page_start');
+    expect(psColumns).toContain('page_end');
+
+    // text_chunks has parent_chunk_id column
+    const tcColumns = (dbInstance.prepare('PRAGMA table_info(text_chunks)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(tcColumns).toContain('parent_chunk_id');
+
+    // ON DELETE SET NULL: deleting parent_sections row nulls the FK
+    const docId = 'test-doc-v20-' + Date.now();
+    dbInstance.prepare(`INSERT INTO documents (id, scope, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, source_type) VALUES (?, 'global', 'test-v20', 'test.md', 'hash-v20-' + ?, 0, 0, '2026-01-01T00:00:00Z', 'ready', 'markdown')`).run(docId, Date.now());
+    const psId = 'ps-' + Date.now();
+    dbInstance.prepare(`INSERT INTO parent_sections (id, document_id, content, page_start, page_end) VALUES (?, ?, 'test content', 1, 1)`).run(psId, docId);
+    const chunkId = 'chunk-' + Date.now();
+    dbInstance.prepare(`INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, parent_chunk_id) VALUES (?, ?, 0, 'child content', 1, 1, 5, ?)`).run(chunkId, docId, psId);
+
+    // Delete parent — chunk should have parent_chunk_id set to NULL
+    dbInstance.prepare('DELETE FROM parent_sections WHERE id = ?').run(psId);
+    const chunk = dbInstance.prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get(chunkId) as { parent_chunk_id: string | null };
+    expect(chunk.parent_chunk_id).toBeNull();
+
+    db.close();
   });
 
   it('adds processing_started_at and stage_timings_json columns in v5 migration', () => {
@@ -574,6 +611,31 @@ describe('DatabaseService - migrations', () => {
       `SELECT chunk_id FROM chunks_fts WHERE chunks_fts MATCH '"cyberpunk"'`
     ).get();
     expect(after).toBeUndefined();
+    db.close();
+  });
+
+  it('V19: adds content_type and tags columns to text_chunks', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const columns = db.getDatabase().prepare(
+      'PRAGMA table_info(text_chunks)'
+    ).all() as Array<{ name: string }>;
+
+    const columnNames = columns.map(c => c.name);
+    expect(columnNames).toContain('content_type');
+    expect(columnNames).toContain('tags');
+
+    db.close();
+  });
+
+  it('V19: creates idx_text_chunks_content_type index', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const row = db.getDatabase().prepare(
+      `SELECT name FROM sqlite_master WHERE type='index' AND name='idx_text_chunks_content_type'`
+    ).get() as { name: string } | undefined;
+
+    expect(row?.name).toBe('idx_text_chunks_content_type');
     db.close();
   });
 });

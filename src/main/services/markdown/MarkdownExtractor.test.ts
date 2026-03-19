@@ -329,3 +329,66 @@ describe('parseSections section metadata', () => {
     }
   });
 });
+
+describe('MarkdownExtractor - parent sections', () => {
+  it('stores one parent_sections row per H1/H2 section', async () => {
+    const md = '# Combat\nContent about combat.\n## Initiative\nInitiative rules here.';
+    const tempFile = path.join(TEST_TEMP_DIR, 'parents.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'parents.md', Buffer.byteLength(md));
+
+    const parents = db.getDatabase().prepare(
+      'SELECT * FROM parent_sections WHERE document_id = ? ORDER BY page_start'
+    ).all(result.document.id) as Array<{ id: string; section_header: string | null; section_path: string | null; page_start: number }>;
+
+    // Two H1/H2 sections → two parent_sections rows
+    expect(parents.length).toBe(2);
+    expect(parents[0].section_header).toBe('Combat');
+    expect(parents[1].section_header).toBe('Initiative');
+  });
+
+  it('links each text_chunks row to a valid parent_sections.id', async () => {
+    const md = '# Rules\nContent here.\n## Weapons\nWeapon rules.';
+    const tempFile = path.join(TEST_TEMP_DIR, 'fk.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'fk.md', Buffer.byteLength(md));
+
+    const chunks = db.getDatabase().prepare(
+      'SELECT tc.id, tc.parent_chunk_id, ps.id as ps_id FROM text_chunks tc LEFT JOIN parent_sections ps ON tc.parent_chunk_id = ps.id WHERE tc.document_id = ?'
+    ).all(result.document.id) as Array<{ id: string; parent_chunk_id: string | null; ps_id: string | null }>;
+
+    expect(chunks.length).toBeGreaterThan(0);
+    for (const chunk of chunks) {
+      expect(chunk.parent_chunk_id).not.toBeNull();
+      expect(chunk.ps_id).toBe(chunk.parent_chunk_id); // FK resolves correctly
+    }
+  });
+
+  it('reindexFromMarkdown clears and recreates parent_sections rows', async () => {
+    const md = '# Section A\nOriginal content.';
+    const tempFile = path.join(TEST_TEMP_DIR, 'reindex.md');
+    await fsp.writeFile(tempFile, md);
+
+    const result = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'reindex.md', Buffer.byteLength(md));
+    const docId = result.document.id;
+
+    const before = db.getDatabase().prepare(
+      'SELECT id FROM parent_sections WHERE document_id = ?'
+    ).all(docId) as Array<{ id: string }>;
+    expect(before.length).toBe(1);
+    const originalParentId = before[0].id;
+
+    // Re-index with different content (two sections now)
+    await extractor.reindexFromMarkdown(docId, '# Section B\nNew content.\n## Sub\nMore.');
+
+    const after = db.getDatabase().prepare(
+      'SELECT id FROM parent_sections WHERE document_id = ?'
+    ).all(docId) as Array<{ id: string }>;
+    expect(after.length).toBe(2);
+    // Old parent_sections row must be gone
+    const ids = after.map(r => r.id);
+    expect(ids).not.toContain(originalParentId);
+  });
+});

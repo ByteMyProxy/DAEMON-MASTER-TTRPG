@@ -12,7 +12,7 @@ import {
   NotFoundError
 } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
-import { DocumentChunker } from '../../utils/chunking.js';
+import { DocumentChunker, type Section } from '../../utils/chunking.js';
 
 export interface PDFExtractorConfig {
   pdfDir: string;
@@ -220,19 +220,49 @@ export class PDFExtractor {
     return document;
   }
 
-  // Store chunks in database (batch insert)
-  storeChunks(documentId: string, chunks: TextChunk[]): void {
+  // Store one parent_sections row per page. Returns a map of page number → parent UUID.
+  // Content is capped at 64KB to prevent oversized API responses.
+  // PDF sections have no title/path (page-level containers); both store as NULL.
+  private storeParentSections(documentId: string, sections: Section[]): Map<number, string> {
+    const MAX_PARENT_CONTENT = 65_536; // 64KB cap
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, section_title, section_path)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO parent_sections (id, document_id, content, section_header, section_path, page_start, page_end)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    const idMap = new Map<number, string>(); // section.index → parent_section UUID
+    const insertMany = this.db.getDatabase().transaction((sectionList: Section[]) => {
+      for (const s of sectionList) {
+        const id = uuidv4();
+        const truncated = s.text.length > MAX_PARENT_CONTENT;
+        if (truncated) {
+          console.warn(`[storeParentSections] Section ${s.index} of document ${documentId} truncated from ${s.text.length} to ${MAX_PARENT_CONTENT} bytes`);
+        }
+        const content = truncated ? s.text.slice(0, MAX_PARENT_CONTENT) : s.text;
+        stmt.run(id, documentId, content, s.title ?? null, s.path ?? null, s.index, s.index);
+        idMap.set(s.index, id);
+      }
+    });
+    insertMany(sections);
+    return idMap;
+  }
+
+  // Store chunks in database (batch insert).
+  // parentIdMap maps page number → parent_sections.id; cross-page chunks are assigned
+  // to their starting page's parent (chunk.page_start === RawChunk.section_start).
+  // Default empty map preserves backward compatibility for any external callers.
+  storeChunks(documentId: string, chunks: TextChunk[], parentIdMap: Map<number, string> = new Map()): void {
+    const stmt = this.db.getDatabase().prepare(`
+      INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, section_title, section_path, parent_chunk_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const insertMany = this.db.getDatabase().transaction((chunkList: TextChunk[]) => {
       for (const chunk of chunkList) {
+        const parentId = parentIdMap.get(chunk.page_start) ?? null;
         stmt.run(
           chunk.id, chunk.document_id, chunk.chunk_index,
           chunk.content, chunk.page_start, chunk.page_end, chunk.token_count,
-          chunk.section_title ?? null, chunk.section_path ?? null
+          chunk.section_title ?? null, chunk.section_path ?? null, parentId
         );
       }
     });
@@ -240,7 +270,7 @@ export class PDFExtractor {
     insertMany(chunks);
   }
 
-  // Full pipeline: store -> extract -> chunk -> store chunks
+  // Full pipeline: store -> extract -> chunk -> store parent sections + chunks
   async processUpload(
     scope: DocumentScope,
     campaignId: string | null,
@@ -266,8 +296,11 @@ export class PDFExtractor {
       this.updateStatus(document.id, 'chunking');
       const chunks = this.chunkText(document.id, pages);
 
-      // Store chunks
-      this.storeChunks(document.id, chunks);
+      // Store parent sections (one per page), then link child chunks to them.
+      // Rebuild sections array from pages (same shape used inside chunkText).
+      const sections: Section[] = pages.map(p => ({ index: p.page, text: p.text }));
+      const parentIdMap = this.storeParentSections(document.id, sections);
+      this.storeChunks(document.id, chunks, parentIdMap);
       this.updateStatus(document.id, 'ready');
 
       return { document: { ...document, page_count: pages.length, status: 'ready' }, chunks };

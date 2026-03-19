@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { VectorizationService } from './VectorizationService.js';
 import { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
+import { LLMClient } from '../llm/LLMClient.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -280,7 +281,7 @@ describe('VectorizationService - syncGameData', () => {
       .mockResolvedValue(undefined);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await syncVectorService.syncGameData(); // sync all
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('non-fatal'), expect.any(String));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('non-fatal'), expect.any(String), expect.any(String));
     expect(mockChromadbSync.upsertDocuments).toHaveBeenCalled();
     warnSpy.mockRestore();
   });
@@ -295,5 +296,172 @@ describe('VectorizationService - syncGameData', () => {
     const itemName: string = metadatas[0].item_name;
     expect(itemName).not.toMatch(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/);
     expect(itemName.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('VectorizationService - classifyChunks', () => {
+  const DOC_ID = 'doc-classify-1';
+  const CAMPAIGN_UUID = '00000000-0000-4000-8000-000000000002';
+
+  let mockLlmClient: LLMClient;
+  let vectorServiceWithLlm: VectorizationService;
+
+  function insertDoc() {
+    const now = new Date().toISOString();
+    db.getDatabase().prepare(
+      'INSERT OR IGNORE INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(CAMPAIGN_UUID, 'ClassifyTest', now, 'gritty', 0.1, 0);
+    db.getDatabase().prepare(
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(DOC_ID, CAMPAIGN_UUID, 'classify.pdf', 'classhash', now, 'chunking', 'pdf');
+  }
+
+  function insertChunks(ids: string[]) {
+    for (let i = 0; i < ids.length; i++) {
+      db.getDatabase().prepare(
+        'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      ).run(ids[i], DOC_ID, i, `content for chunk ${i}`, i + 1, i + 1, 10);
+    }
+  }
+
+  beforeEach(() => {
+    insertDoc();
+
+    mockLlmClient = {
+      complete: vi.fn().mockResolvedValue({
+        text: '{"results":[{"id":0,"content_type":"rule","tags":["combat","skill"]}]}',
+        provider: 'test',
+        usage: {},
+      }),
+      parseJSON: (text: string) => JSON.parse(text),
+    } as unknown as LLMClient;
+
+    vectorServiceWithLlm = new VectorizationService(mockChromadb, db, undefined, mockLlmClient);
+  });
+
+  it('skips classification when no llmClient is provided', async () => {
+    insertChunks(['c-no-llm-1']);
+    await vectorService.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-no-llm-1', document_id: DOC_ID, chunk_index: 0, content: 'test content', page_start: 1, page_end: 1, token_count: 2 }],
+      'classify.pdf'
+    );
+    const row = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('c-no-llm-1') as { content_type: string | null };
+    expect(row.content_type).toBeNull();
+  });
+
+  it('calls LLM complete once per 50-chunk batch', async () => {
+    const ids = Array.from({ length: 2 }, (_, i) => `c-batch-${i}`);
+    insertChunks(ids);
+    const chunks = ids.map((id, i) => ({ id, document_id: DOC_ID, chunk_index: i, content: `content ${i}`, page_start: 1, page_end: 1, token_count: 5 }));
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: `{"results":${JSON.stringify(ids.map((_, i) => ({ id: i, content_type: 'rule', tags: [] })))}}`,
+      provider: 'test', usage: {},
+    });
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID }, DOC_ID, chunks, 'classify.pdf'
+    );
+    expect(mockLlmClient.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes content_type and tags to text_chunks rows', async () => {
+    insertChunks(['c-write-1']);
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: '{"results":[{"id":0,"content_type":"table","tags":["weapon","armor"]}]}',
+      provider: 'test', usage: {},
+    });
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-write-1', document_id: DOC_ID, chunk_index: 0, content: 'A table of weapons', page_start: 1, page_end: 1, token_count: 5 }],
+      'classify.pdf'
+    );
+    const row = db.getDatabase().prepare('SELECT content_type, tags FROM text_chunks WHERE id = ?').get('c-write-1') as { content_type: string; tags: string };
+    expect(row.content_type).toBe('table');
+    expect(JSON.parse(row.tags)).toEqual(['weapon', 'armor']);
+  });
+
+  it('falls back to "other" when LLM returns invalid content_type', async () => {
+    insertChunks(['c-invalid-type']);
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: '{"results":[{"id":0,"content_type":"unknown_type","tags":[]}]}',
+      provider: 'test', usage: {},
+    });
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-invalid-type', document_id: DOC_ID, chunk_index: 0, content: 'text', page_start: 1, page_end: 1, token_count: 2 }],
+      'classify.pdf'
+    );
+    const row = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('c-invalid-type') as { content_type: string };
+    expect(row.content_type).toBe('other');
+  });
+
+  it('filters out invalid tags and keeps only allowed values', async () => {
+    insertChunks(['c-bad-tags']);
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: '{"results":[{"id":0,"content_type":"rule","tags":["combat","INVALID","totally_wrong"]}]}',
+      provider: 'test', usage: {},
+    });
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-bad-tags', document_id: DOC_ID, chunk_index: 0, content: 'text', page_start: 1, page_end: 1, token_count: 2 }],
+      'classify.pdf'
+    );
+    const row = db.getDatabase().prepare('SELECT tags FROM text_chunks WHERE id = ?').get('c-bad-tags') as { tags: string };
+    expect(JSON.parse(row.tags)).toEqual(['combat']);
+  });
+
+  it('caps tags at 5 even when LLM returns more', async () => {
+    insertChunks(['c-too-many-tags']);
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: '{"results":[{"id":0,"content_type":"rule","tags":["combat","skill","cyberware","weapon","armor","vehicle"]}]}',
+      provider: 'test', usage: {},
+    });
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-too-many-tags', document_id: DOC_ID, chunk_index: 0, content: 'text', page_start: 1, page_end: 1, token_count: 2 }],
+      'classify.pdf'
+    );
+    const row = db.getDatabase().prepare('SELECT tags FROM text_chunks WHERE id = ?').get('c-too-many-tags') as { tags: string };
+    expect(JSON.parse(row.tags)).toHaveLength(5);
+  });
+
+  it('document status becomes ready even when LLM throws', async () => {
+    insertChunks(['c-llm-fail']);
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('LLM service unavailable'));
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-llm-fail', document_id: DOC_ID, chunk_index: 0, content: 'text', page_start: 1, page_end: 1, token_count: 2 }],
+      'classify.pdf'
+    );
+    const doc = db.getDatabase().prepare('SELECT status FROM documents WHERE id = ?').get(DOC_ID) as { status: string };
+    expect(doc.status).toBe('ready');
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('classifyChunks'), expect.any(String), expect.any(String));
+    warnSpy.mockRestore();
+  });
+
+  it('skips batch gracefully when LLM returns malformed JSON (no results array)', async () => {
+    insertChunks(['c-malformed']);
+    (mockLlmClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      text: '{"not_results": true}',
+      provider: 'test', usage: {},
+    });
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await vectorServiceWithLlm.vectorizeDocument(
+      { scope: 'campaign', campaignId: CAMPAIGN_UUID },
+      DOC_ID,
+      [{ id: 'c-malformed', document_id: DOC_ID, chunk_index: 0, content: 'text', page_start: 1, page_end: 1, token_count: 2 }],
+      'classify.pdf'
+    );
+    const row = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('c-malformed') as { content_type: string | null };
+    expect(row.content_type).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unexpected LLM response shape'));
+    warnSpy.mockRestore();
   });
 });

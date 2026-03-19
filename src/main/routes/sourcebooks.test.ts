@@ -55,7 +55,8 @@ function createMockServices(overrides = {}) {
       })
     },
     vectorService: {
-      vectorizeDocument: vi.fn().mockResolvedValue(undefined)
+      vectorizeDocument: vi.fn().mockResolvedValue(undefined),
+      syncGameData: vi.fn().mockResolvedValue(undefined)
     },
     gameDataService: {
       getWeapons: vi.fn().mockReturnValue([{ name: 'Pistol' }]),
