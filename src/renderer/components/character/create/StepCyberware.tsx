@@ -17,6 +17,7 @@ import { useSourcebookStore } from '@/state/sourcebookStore';
 import type { StepProps } from './WizardShell';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware, CyberwareCategory } from '@shared/types/gamedata';
+import { countUsedSlots, countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 
 /* ─── CATEGORY METADATA ─── */
 
@@ -35,8 +36,6 @@ const CATEGORIES: Array<{
   { type: 'fashionware', label: 'Fashionware', foundational: false, bodySlots: true },
   { type: 'borgware', label: 'Borgware', foundational: false },
 ];
-
-const BODY_SLOT_LIMIT = 7;
 
 /* ─── HELPER FUNCTIONS ─── */
 
@@ -73,23 +72,8 @@ function hasFoundation(
   );
 }
 
-function countUsedSlots(children: CharacterCyberware[], catalog: Cyberware[]): number {
-  return children.reduce((sum, child) => {
-    const cat = catalog.find((c) => c.name === child.name);
-    return sum + (cat?.slot_cost ?? 1);
-  }, 0);
-}
-
 function installedInKey(foundationName: string, location?: 'left' | 'right'): string {
   return location ? `${foundationName}:${location}` : foundationName;
-}
-
-function countBodySlots(cyberware: (string | CharacterCyberware)[]): number {
-  // Count items with body slot cost (internal, external, fashionware)
-  return cyberware.filter((c) =>
-    typeof c !== 'string' &&
-    ['internal', 'external', 'fashionware'].includes(c.type)
-  ).length;
 }
 
 /* ─── SLOT BAR COMPONENT ─── */
