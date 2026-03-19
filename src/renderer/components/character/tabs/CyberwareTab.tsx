@@ -3,6 +3,7 @@ import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ValidTab } from '../CharacterSheet';
+import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 
 /* ── Local types ────────────────────────────────────────────────────────────── */
 
@@ -30,10 +31,7 @@ interface AugItem {
 
 /* ── Design constants ───────────────────────────────────────────────────────── */
 
-const SCAN_LINES =
-  'repeating-linear-gradient(' +
-  '0deg,transparent,transparent 2px,' +
-  'rgba(0,240,255,0.018) 2px,rgba(0,240,255,0.018) 4px)';
+// SCAN_LINES, ScanPanel, SectionLabel imported from @/components/ui/scan-panel
 
 const HUMANITY_ZONES = [
   { min: 41, label: 'NOMINAL',        color: '#00f0ff' },
@@ -70,7 +68,12 @@ const VENUE_STYLE: Record<InstallVenue, string> = {
 function normalizeCyberwareItem(inv: InventoryItem): AugItem {
   let parsed: Record<string, unknown> = {};
   try {
-    parsed = JSON.parse(inv.item_data) as Record<string, unknown>;
+    const result = JSON.parse(inv.item_data);
+    if (typeof result === 'object' && result !== null) {
+      // Strip prototype-pollution keys (A03 mitigation, consistent with PROTO_KEYS usage at line 54)
+      for (const key of PROTO_KEYS) delete result[key];
+      parsed = result as Record<string, unknown>;
+    }
   } catch {
     /* ignore malformed JSON — use safe defaults */
   }
@@ -118,37 +121,7 @@ function hasInstalledChildren(foundation: AugItem, allItems: AugItem[]): boolean
 
 /* ── Primitive components ───────────────────────────────────────────────────── */
 
-function ScanPanel({ children, className = '' }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div
-      className={`relative border border-[#00f0ff]/12 bg-[#0a0e14] rounded-sm overflow-hidden ${className}`}
-      style={{ backgroundImage: SCAN_LINES }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function SectionLabel({ label, sub }: { label: string; sub?: string }) {
-  return (
-    <div className="flex items-baseline gap-2 px-3 py-1.5 border-b border-[#00f0ff]/8">
-      <span
-        className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
-        style={{ fontFamily: "'Rajdhani', sans-serif" }}
-      >
-        {label}
-      </span>
-      {sub && (
-        <span
-          className="text-[9px] tracking-[0.1em] uppercase text-[#2a4a5a]"
-          style={{ fontFamily: "'Rajdhani', sans-serif" }}
-        >
-          {sub}
-        </span>
-      )}
-    </div>
-  );
-}
+// ScanPanel + SectionLabel imported from @/components/ui/scan-panel
 
 function VenueBadge({ venue }: { venue: InstallVenue }) {
   return (
@@ -494,7 +467,7 @@ function BodySlotPanel({ used, limit }: { used: number; limit: number }) {
 interface CyberwareTabProps {
   character: CyberpunkCharacter;
   characterId?: string;
-  onNavigate?: (tab: ValidTab, filter?: string) => void;
+  onNavigate?: (tab: ValidTab, category?: string, search?: string) => void;
 }
 
 export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTabProps) {

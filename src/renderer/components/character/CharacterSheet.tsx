@@ -33,10 +33,12 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
   )
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
   const [marketCategory, setMarketCategory] = useState<string | undefined>();
+  const [marketSearch, setMarketSearch] = useState<string | undefined>();
 
-  function handleNavigate(tab: ValidTab, filter?: string) {
+  function handleNavigate(tab: ValidTab, category?: string, search?: string) {
     setActiveTab(tab);
-    if (filter !== undefined) setMarketCategory(filter);
+    if (category !== undefined) setMarketCategory(category);
+    if (search !== undefined) setMarketSearch(search);
   }
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
           <SkillsTab character={character} />
         </TabsContent>
         <TabsContent value="gear">
-          <GearTab character={character} characterId={characterId} />
+          <GearTab character={character} characterId={characterId} onNavigate={handleNavigate} />
         </TabsContent>
         <TabsContent value="cyberware">
           <CyberwareTab
@@ -90,7 +92,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
         </TabsContent>
         {characterId && (
           <TabsContent value="market">
-            <MarketPage characterId={characterId} initialCategory={marketCategory} />
+            <MarketPage characterId={characterId} initialCategory={marketCategory} initialSearch={marketSearch} />
           </TabsContent>
         )}
       </Tabs>
