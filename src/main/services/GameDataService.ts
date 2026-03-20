@@ -286,7 +286,8 @@ export class GameDataService {
         this.correctionStore!.markStale(c.id, 'item_not_found');
         continue;
       }
-      if (!(c.field in item)) {
+      // Allow adding new optional fields (old_value = '' signals "field did not exist")
+      if (!(c.field in item) && c.old_value !== '') {
         this.correctionStore!.markStale(c.id, 'field_not_found');
         continue;
       }
@@ -297,8 +298,15 @@ export class GameDataService {
         this.correctionStore!.markStale(c.id, 'value_changed');
         continue;
       }
-      // Type-preserving coercion: numeric fields stay numeric
-      item[c.field] = typeof item[c.field] === 'number' ? Number(c.new_value) : c.new_value;
+      // Type-preserving coercion: numeric → Number, boolean string → boolean, else string
+      const existingType = typeof item[c.field];
+      if (existingType === 'number') {
+        item[c.field] = Number(c.new_value);
+      } else if (existingType === 'boolean' || c.new_value === 'true' || c.new_value === 'false') {
+        item[c.field] = c.new_value === 'true';
+      } else {
+        item[c.field] = c.new_value;
+      }
       this.correctionStore!.markApplied(c.id);
     }
   }

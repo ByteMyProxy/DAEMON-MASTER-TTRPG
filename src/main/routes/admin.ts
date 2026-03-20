@@ -261,7 +261,7 @@ const CORRECTION_FIELD_ALLOWLIST: Partial<Record<ValidCategory, string[]>> = {
   weapons:   ['name', 'damage', 'description', 'notes', 'availability'],
   cyberware: ['name', 'description', 'notes', 'type', 'install', 'humanity_loss', 'availability'],
   gear:      ['name', 'description', 'notes', 'category', 'availability'],
-  armor:     ['name', 'description', 'notes', 'availability'],
+  armor:     ['name', 'description', 'notes', 'availability', 'is_set'],
   fashion:   ['name', 'description', 'notes', 'category', 'style', 'availability'],
   programs:  ['name', 'description', 'notes', 'type', 'availability'],
   vehicles:  ['name', 'description', 'notes', 'availability'],
@@ -329,21 +329,24 @@ function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 router.post('/apply-gamedata-correction', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { slug, category, item_name, field, value, source } = req.body as {
+    const { slug, category, item_name, field, value: rawValue, source } = req.body as {
       slug?: string;
       category?: string;
       item_name?: string;
       field?: string;
-      value?: string;
+      value?: string | boolean | number;
       source?: string;
     };
 
     if (typeof slug !== 'string' || typeof category !== 'string' ||
         typeof item_name !== 'string' || typeof field !== 'string' ||
-        typeof value !== 'string') {
-      res.status(400).json({ error: 'slug, category, item_name, field, and value are required strings' });
+        rawValue === undefined || rawValue === null) {
+      res.status(400).json({ error: 'slug, category, item_name, field, and value are required' });
       return;
     }
+
+    // Serialize boolean/number values to string for storage; stored as 'true'/'false'/numeric string.
+    const value = String(rawValue);
 
     if (value.length > 5000) {
       res.status(400).json({ error: 'value exceeds maximum length (5000 chars)' });

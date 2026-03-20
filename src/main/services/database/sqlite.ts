@@ -93,6 +93,9 @@ export class DatabaseService {
     if (currentVersion < 21) {
       this.migrateToV21();
     }
+    if (currentVersion < 22) {
+      this.migrateToV22();
+    }
   }
 
   private migrateToV14(): void {
@@ -755,6 +758,13 @@ export class DatabaseService {
           ON text_chunks(parent_chunk_id);
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(21);
+    })();
+  }
+
+  private migrateToV22(): void {
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE character_inventory ADD COLUMN slot TEXT;`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(22);
     })();
   }
 

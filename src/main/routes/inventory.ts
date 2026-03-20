@@ -88,10 +88,10 @@ router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, n
     if (!validateEquip(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateEquip.errors));
     }
-    const { equipped } = req.body as { equipped: boolean };
+    const { equipped, slot } = req.body as { equipped: boolean; slot?: 'head' | 'body' | 'set' };
     const svc = (req as ServiceRequest).services;
-    const item = svc.inventoryService.setEquipped(req.params.characterId, req.params.inventoryId, equipped);
-    res.json(item);
+    const result = svc.inventoryService.setEquipped(req.params.characterId, req.params.inventoryId, equipped, slot);
+    res.json(result);
   } catch (error) { next(error); }
 });
 

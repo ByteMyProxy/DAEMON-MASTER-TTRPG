@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(21);
+    expect(version.version).toBe(22);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(21);
+    expect(version.version).toBe(22);
     db2.close();
   });
 
@@ -502,6 +502,13 @@ describe('DatabaseService - migrations', () => {
     const chunk = dbInstance.prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get(chunkId) as { parent_chunk_id: string | null };
     expect(chunk.parent_chunk_id).toBeNull();
 
+    db.close();
+  });
+
+  it('V22 migration: adds slot column to character_inventory', () => {
+    const db = new DatabaseService(TEST_DB);
+    const columns = (db.getDatabase().prepare('PRAGMA table_info(character_inventory)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(columns).toContain('slot');
     db.close();
   });
 

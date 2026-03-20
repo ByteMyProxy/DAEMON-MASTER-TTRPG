@@ -12,19 +12,9 @@ import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
 
-function isFullArmor(armor: CyberpunkCharacter['armor']): armor is CharacterArmor {
-  return !!armor && 'head_sp' in armor;
-}
-
-function getArmorSP(armor: CyberpunkCharacter['armor']) {
+function getArmorSP(armor: CharacterArmor | undefined) {
   if (!armor) return { head: null, body: null };
-  if (isFullArmor(armor)) {
-    return { head: armor.head_sp, body: armor.body_sp };
-  }
-  return {
-    head: armor.head !== undefined ? { current: armor.head, max: armor.head } : null,
-    body: armor.body !== undefined ? { current: armor.body, max: armor.body } : null,
-  };
+  return { head: armor.head_sp, body: armor.body_sp };
 }
 
 function CharacterSnapshot({ character, characterId }: { character: CyberpunkCharacter; characterId?: string }) {

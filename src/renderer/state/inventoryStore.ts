@@ -12,6 +12,7 @@ export interface InventoryItem {
   purchase_price: number | null;
   acquired_at: string;
   equipped: 0 | 1;
+  slot?: string | null;
 }
 
 export interface WishlistItem {
@@ -48,7 +49,7 @@ interface InventoryState {
   fetchInventory: (characterId: string) => Promise<void>;
   checkout: (characterId: string, lineItems: CheckoutLineItem[]) => Promise<void>;
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
-  setEquipped: (characterId: string, inventoryId: string, equipped: boolean) => Promise<void>;
+  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => Promise<void>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   refreshBalance: (characterId: string) => Promise<void>;
@@ -152,14 +153,22 @@ export const useInventoryStore = create<InventoryState>((set) => ({
     }
   },
 
-  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean) => {
+  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => {
     try {
-      const updated = await apiClient.patch<InventoryItem>(
+      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' } = { equipped };
+      if (slot) body.slot = slot;
+      const result = await apiClient.patch<{ equipped: InventoryItem; unequipped: InventoryItem[] }>(
         `/api/inventory/${encodeURIComponent(characterId)}/items/${encodeURIComponent(inventoryId)}`,
-        { equipped }
+        body
       );
+      const { equipped: equippedItem, unequipped } = result;
+      const unequippedIds = new Set(unequipped.map((i) => i.id));
       set((state) => ({
-        items: state.items.map((i) => i.id === inventoryId ? updated : i),
+        items: state.items.map((i) => {
+          if (i.id === equippedItem.id) return equippedItem;
+          if (unequippedIds.has(i.id)) return unequipped.find((u) => u.id === i.id) ?? i;
+          return i;
+        }),
       }));
     } catch (err) {
       console.error('[inventoryStore] setEquipped:', err);
