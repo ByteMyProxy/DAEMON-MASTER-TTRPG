@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(22);
+    expect(version.version).toBe(23);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(22);
+    expect(version.version).toBe(23);
     db2.close();
   });
 
@@ -509,6 +509,16 @@ describe('DatabaseService - migrations', () => {
     const db = new DatabaseService(TEST_DB);
     const columns = (db.getDatabase().prepare('PRAGMA table_info(character_inventory)').all() as Array<{ name: string }>).map(c => c.name);
     expect(columns).toContain('slot');
+    db.close();
+  });
+
+  it('V23 migration: adds campaign_id column to characters and creates unique index', () => {
+    const db = new DatabaseService(TEST_DB);
+    const columns = (db.getDatabase().prepare('PRAGMA table_info(characters)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(columns).toContain('campaign_id');
+    const indexes = (db.getDatabase().prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='characters'").all() as Array<{ name: string }>).map(i => i.name);
+    expect(indexes).toContain('idx_characters_campaign_unique');
+    expect(indexes).toContain('idx_characters_campaign');
     db.close();
   });
 

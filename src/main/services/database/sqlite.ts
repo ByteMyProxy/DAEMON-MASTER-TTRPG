@@ -96,6 +96,9 @@ export class DatabaseService {
     if (currentVersion < 22) {
       this.migrateToV22();
     }
+    if (currentVersion < 23) {
+      this.migrateToV23();
+    }
   }
 
   private migrateToV14(): void {
@@ -768,6 +771,19 @@ export class DatabaseService {
     })();
   }
 
+  private migrateToV23(): void {
+    this.db.transaction(() => {
+      // Add campaign_id discriminator to characters table.
+      // NULL = library character. Non-null = campaign-scoped copy.
+      // Campaign copies use origin=NULL; identified by campaign_id IS NOT NULL.
+      // (Existing CHECK constraint only allows origin IN (NULL, 'template', 'exported').)
+      this.db.exec(`ALTER TABLE characters ADD COLUMN campaign_id TEXT`);
+      this.db.exec(`CREATE INDEX idx_characters_campaign ON characters(campaign_id)`);
+      // Enforce one campaign copy per campaign — prevents duplicate rows from concurrent lazy migrations.
+      this.db.exec(`CREATE UNIQUE INDEX idx_characters_campaign_unique ON characters(campaign_id) WHERE campaign_id IS NOT NULL`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(23);
+    })();
+  }
 
   getDatabase(): Database.Database {
     return this.db;

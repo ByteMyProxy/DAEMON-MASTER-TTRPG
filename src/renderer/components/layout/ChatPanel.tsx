@@ -389,10 +389,11 @@ export function ChatPanel() {
     });
     mechanicsDispatcher.register('character', (mutations) => {
       const charState = useCharacterStore.getState();
+      const characterIdForInventory = charState.campaignCharacterId ?? charState.libraryCharacterId;
       for (const m of mutations) {
-        if (m.field === 'character.money' && m.delta !== undefined && charState.libraryCharacterId) {
+        if (m.field === 'character.money' && m.delta !== undefined && characterIdForInventory) {
           void useInventoryStore.getState().adjustBalance(
-            charState.libraryCharacterId, m.delta, 'GM: mechanics update', 'gm_grant'
+            characterIdForInventory, m.delta, 'GM: mechanics update', 'gm_grant'
           ).catch(() => { /* silent — GM mutations are best-effort */ });
         } else if (m.delta !== undefined) {
           charState.applyCharacterFieldDelta(m.field, m.delta);
@@ -401,12 +402,13 @@ export function ChatPanel() {
     });
     // inventory namespace: handles LLM mutations that use `inventory.balance` field
     mechanicsDispatcher.register('inventory', (mutations) => {
-      const { libraryCharacterId } = useCharacterStore.getState();
-      if (!libraryCharacterId) return;
+      const charState = useCharacterStore.getState();
+      const characterIdForInventory = charState.campaignCharacterId ?? charState.libraryCharacterId;
+      if (!characterIdForInventory) return;
       for (const m of mutations) {
         if (m.field === 'inventory.balance' && m.delta !== undefined) {
           void useInventoryStore.getState().adjustBalance(
-            libraryCharacterId, m.delta, 'GM: mechanics update', 'gm_grant'
+            characterIdForInventory, m.delta, 'GM: mechanics update', 'gm_grant'
           ).catch(() => { /* silent — GM mutations are best-effort */ });
         }
       }

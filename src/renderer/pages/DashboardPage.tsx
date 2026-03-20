@@ -96,6 +96,7 @@ export function DashboardPage() {
   const { currentSession } = useSessionStore();
   const [snapshotCharacter, setSnapshotCharacter] = useState<CyberpunkCharacter | null>(null);
   const [libraryCharacterId, setLibraryCharacterId] = useState<string | null>(null);
+  const [campaignCharacterId, setCampaignCharacterId] = useState<string | null>(null);
   useEffect(() => {
     fetchCampaigns();
     fetchActiveCampaign();
@@ -103,16 +104,18 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (activeCampaign?.id) {
-      apiClient.get<{ character: CyberpunkCharacter | null; library_character_id: string | null }>(
+      apiClient.get<{ character: CyberpunkCharacter | null; library_character_id: string | null; campaign_character_id: string | null }>(
         `/api/game/character/${encodeURIComponent(activeCampaign.id)}`
       )
         .then(data => {
           setSnapshotCharacter(data.character);
           setLibraryCharacterId(data.library_character_id);
+          setCampaignCharacterId(data.campaign_character_id);
         })
         .catch(() => {
           setSnapshotCharacter(null);
           setLibraryCharacterId(null);
+          setCampaignCharacterId(null);
         });
     } else {
       setSnapshotCharacter(null);
@@ -141,11 +144,11 @@ export function DashboardPage() {
         <div className="space-y-4">
           <ActiveCampaignHero />
           {snapshotCharacter && (
-            <CharacterSnapshot character={snapshotCharacter} characterId={libraryCharacterId ?? undefined} />
+            <CharacterSnapshot character={snapshotCharacter} characterId={(campaignCharacterId ?? libraryCharacterId) ?? undefined} />
           )}
-          {libraryCharacterId && (
+          {(campaignCharacterId ?? libraryCharacterId) && (
             <div className="flex gap-2">
-              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: libraryCharacterId })}>
+              <Button size="sm" variant="outline" onClick={() => openWindow('adjustEB', { characterId: campaignCharacterId ?? libraryCharacterId })}>
                 Adjust EB
               </Button>
               <Button
