@@ -29,7 +29,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
   // Show Cyberdeck tab for Netrunners (by role) or any character with a cyberdeck in gear
   const hasCyberdeck = campaignId && (
     character.role === 'Netrunner' ||
-    (character.gear ?? []).some((item) => getProgramByName(item)?.type === 'cyberdeck')
+    (character.gear ?? []).some((item) => getProgramByName(typeof item === 'string' ? item : item.name)?.type === 'cyberdeck')
   )
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
   const [marketCategory, setMarketCategory] = useState<string | undefined>();

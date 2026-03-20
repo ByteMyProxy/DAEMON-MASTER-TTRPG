@@ -489,7 +489,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
   // ── Legacy fallback for library-only characters ────────────────────────
   const weapons = character.weapons;
   const armor = normalizeArmor(character.armor);
-  const gear = character.gear;
+  const gear = (character.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
 
   return (
     <div className="space-y-6 pt-4">
@@ -557,7 +557,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
       <Card>
         <CardHeader className="pb-2"><CardTitle className="text-sm">Gear</CardTitle></CardHeader>
         <CardContent>
-          {!gear || gear.length === 0 ? (
+          {gear.length === 0 ? (
             <p className="text-sm text-text-muted">No gear</p>
           ) : (
             <ul className="space-y-1">

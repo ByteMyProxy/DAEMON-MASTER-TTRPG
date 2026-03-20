@@ -5,7 +5,9 @@ import type {
   CharacterWeapon,
   CharacterCyberware,
   CharacterArmor,
+  GearItem,
 } from '@shared/types/character';
+import { getNetrunnerPrograms } from '@shared/data/GameDataLoader';
 
 export interface FashionItem {
   name: string;
@@ -45,7 +47,7 @@ export type WizardAction =
   | { type: 'REMOVE_CYBERWARE'; index: number }
   | { type: 'REMOVE_CYBERWARE_CASCADE'; foundationName: string; location?: 'left' | 'right' }
   | { type: 'REMOVE_CYBERWARE_PAIRED'; name: string; foundationName: string }
-  | { type: 'ADD_GEAR'; item: string }
+  | { type: 'ADD_GEAR'; item: GearItem }
   | { type: 'REMOVE_GEAR'; index: number }
   | { type: 'ADD_FASHION'; item: FashionItem }
   | { type: 'REMOVE_FASHION'; index: number }
@@ -483,7 +485,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       skills: character.skills && character.skills.length > 0 ? character.skills : [...BASIC_SKILLS],
       weapons: character.weapons || [],
       cyberware: character.cyberware || [],
-      gear: character.gear || [],
+      gear: (character.gear || []).filter(g => typeof g === 'string' || g.category !== 'Program'),
       armor: character.armor,
       money: character.money,
       hp: character.hp,
@@ -495,8 +497,14 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
     method: 'complete-package',
     equipmentBudget: { spent: 0, fashionSpent: 0 },
     armorSelections: {},
-    fashionItems: [],
-    programSelections: [],
+    fashionItems: (character.fashion || []),
+    programSelections: (character.gear || [])
+      .filter((g): g is GearItem => typeof g !== 'string' && g.category === 'Program')
+      .map(g => {
+        const cat = getNetrunnerPrograms().find(p => p.name === g.name);
+        return cat ? { name: cat.name, cost: cat.cost, type: cat.type as string, slot_cost: cat.slot_cost ?? 1 } : null;
+      })
+      .filter((p): p is ProgramSelection => p !== null),
     sourcebookFilter: 'all',
   };
 }

@@ -1278,7 +1278,7 @@ Return ONLY the JSON array, no markdown fences.`;
         } else if (inventoryFallbackNames !== null) {
           programNames = inventoryFallbackNames;
         } else {
-          programNames = state.character?.gear ?? [];
+          programNames = (state.character?.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
         }
         const netrun: NetrunState = {
           active: true,

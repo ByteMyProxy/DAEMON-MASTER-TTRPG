@@ -10,8 +10,15 @@ interface CatalogCardProps {
   onAdd?: () => void;
   onRemove?: () => void;
   notes?: string;
+  costVariant?: 'default' | 'warning' | 'danger';
   children: React.ReactNode;
 }
+
+const COST_VARIANT_CLASS: Record<'default' | 'warning' | 'danger', string> = {
+  default: 'text-neon-green border-neon-green/50',
+  warning: 'text-warning border-warning/50',
+  danger: 'text-danger border-danger/50',
+};
 
 export function CatalogCard({
   name,
@@ -21,6 +28,7 @@ export function CatalogCard({
   onAdd,
   onRemove,
   notes,
+  costVariant = 'default',
   children,
 }: CatalogCardProps) {
   return (
@@ -35,7 +43,7 @@ export function CatalogCard({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm font-semibold truncate">{name}</span>
-            <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
+            <Badge variant="outline" className={`text-xs ${COST_VARIANT_CLASS[costVariant]}`}>
               {cost}eb
             </Badge>
           </div>

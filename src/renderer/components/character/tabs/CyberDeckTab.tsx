@@ -81,7 +81,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   }, [characterId, fetchInventory])
 
   // Derive cyberdecks and programs from inventory if characterId available, else fall back to gear
-  const gear = character.gear ?? []
+  const gear = (character.gear ?? []).map(g => typeof g === 'string' ? g : g.name)
   const cyberdeckItems = characterId
     ? inventoryItems.filter(i => getProgramByName(i.item_name)?.type === 'cyberdeck')
     : gear
