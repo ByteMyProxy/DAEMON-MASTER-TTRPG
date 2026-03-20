@@ -69,6 +69,12 @@ export interface ActiveCriticalInjury {
   treated: boolean;
 }
 
+export interface GearItem {
+  name: string;
+  cost: number;
+  category: string;
+}
+
 export interface CyberpunkCharacter {
   name: string;
   role: CyberpunkRole;
@@ -79,7 +85,8 @@ export interface CyberpunkCharacter {
   death_save?: number;
   skills?: CharacterSkill[];
   cyberware?: (string | CharacterCyberware)[];
-  gear?: string[];
+  gear?: (string | GearItem)[];
+  fashion?: { name: string; cost: number }[];
   weapons?: (string | CharacterWeapon)[];
   armor?: { head?: number; body?: number } | CharacterArmor;
   money?: number;

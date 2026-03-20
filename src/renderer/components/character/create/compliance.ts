@@ -78,6 +78,11 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
     spent += p.cost;
   }
 
+  // Gear catalog items (GearItem shape, skip legacy strings AND programs)
+  for (const g of state.character.gear || []) {
+    if (typeof g !== 'string' && g.category !== 'Program') spent += g.cost;
+  }
+
   return { spent, fashionSpent };
 }
 
@@ -213,4 +218,10 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   }
 
   return warnings;
+}
+
+export function getAffordabilityVariant(cost: number, remaining: number): 'default' | 'warning' | 'danger' {
+  if (cost > remaining) return 'danger';           // can't afford — always red
+  if (cost >= remaining * 0.75) return 'warning';  // affordable but uses ≥75% of what's left
+  return 'default';
 }
