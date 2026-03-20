@@ -1,5 +1,5 @@
 import type { WizardState } from './wizardState';
-import type { CyberpunkCharacter } from '@shared/types/character';
+import type { CyberpunkCharacter, GearItem } from '@shared/types/character';
 import { getDerivedValues, computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
 
 /** Trim whitespace and enforce max length on freeform text before API submission. */
@@ -48,9 +48,16 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     skills: (character.skills ?? []).filter((s) => s.level > 0),
     cyberware: character.cyberware,
     gear: [
-      ...(character.gear ?? []).map((g) => typeof g === 'string' ? g.trim().slice(0, 200) : g),
-      ...state.programSelections.map((p) => p.name),
+      ...(character.gear ?? [])
+        .filter(g => typeof g === 'string' || g.category !== 'Program')
+        .map(g => typeof g === 'string'
+          ? g.trim().slice(0, 200)
+          : ({ name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100) } satisfies GearItem)),
+      ...state.programSelections.map(p => ({ name: p.name.trim().slice(0, 200), cost: p.cost, category: 'Program' }) satisfies GearItem),
     ],
+    fashion: state.fashionItems.length > 0
+      ? state.fashionItems.map(f => ({ name: f.name.trim().slice(0, 200), cost: f.cost }))
+      : undefined,
     weapons: character.weapons,
     armor: character.armor,
     money: moneyRemaining,

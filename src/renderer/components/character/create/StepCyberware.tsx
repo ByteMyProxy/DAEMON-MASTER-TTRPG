@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { X, Brain, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { BudgetTracker } from './BudgetTracker';
 import { ComplianceBadge } from './ComplianceBadge';
 import {
@@ -9,6 +10,7 @@ import {
   getDerivedValues,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
+  getAffordabilityVariant,
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
 import { CyberwareTooltip } from './ItemTooltip';
@@ -26,9 +28,13 @@ const CATEGORIES: Array<{
   label: string;
   foundational: boolean;
   bodySlots?: boolean;
+  // True when the foundational item installs as a left/right pair (e.g. eyes).
+  // This is a code-level assertion so L/R rendering is never dependent on
+  // API data quality (max_per_character may be absent from extraction output).
+  twoFoundations?: boolean;
 }> = [
   { type: 'neuralware', label: 'Neuralware', foundational: true },
-  { type: 'cyberoptics', label: 'Cyberoptics', foundational: true },
+  { type: 'cyberoptics', label: 'Cyberoptics', foundational: true, twoFoundations: true },
   { type: 'cyberaudio', label: 'Cyberaudio', foundational: true },
   { type: 'cyberlimbs', label: 'Cyberlimbs', foundational: true },
   { type: 'internal', label: 'Internal', foundational: false, bodySlots: true },
@@ -74,6 +80,20 @@ function hasFoundation(
 
 function installedInKey(foundationName: string, location?: 'left' | 'right'): string {
   return location ? `${foundationName}:${location}` : foundationName;
+}
+
+/* ─── INSTALL BADGE ─── */
+
+function InstallBadge({ install }: { install: string }) {
+  const cls =
+    install === 'hospital' ? 'border-danger/50 text-danger' :
+    install === 'clinic'   ? 'border-warning/50 text-warning' :
+                             'border-neon-green/50 text-neon-green';
+  return (
+    <Badge variant="outline" className={`text-[10px] h-4 ${cls}`}>
+      {install}
+    </Badge>
+  );
 }
 
 /* ─── SLOT BAR COMPONENT ─── */
@@ -144,6 +164,107 @@ function CategoryButton({
   );
 }
 
+/* ─── OPTION ROW (shared for available items) ─── */
+
+function OptionRow({
+  opt,
+  remaining,
+  isExpanded,
+  pairedBlocked,
+  foundation,
+  installedInValue,
+  onAdd,
+  onToggleExpand,
+}: {
+  opt: Cyberware;
+  remaining: number;
+  isExpanded: boolean;
+  pairedBlocked: boolean;
+  foundation?: Cyberware;
+  installedInValue: string;
+  onAdd: (item: Cyberware, installedIn: string) => void;
+  onToggleExpand: () => void;
+}) {
+  const dice = parseDiceExpression(opt.humanity_loss);
+  const affordVariant = getAffordabilityVariant(opt.cost, remaining);
+  const isPaired = !!opt.paired;
+
+  return (
+    <div>
+      <div
+        className={`grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 items-center px-2 py-1.5 border rounded-none text-xs cursor-pointer transition-colors ${
+          pairedBlocked
+            ? 'border-danger/30 opacity-60 bg-background'
+            : isExpanded
+              ? 'bg-neon-cyan/5 border-neon-cyan/30'
+              : 'bg-background border-border hover:border-neon-cyan/30'
+        }`}
+        onClick={() => !pairedBlocked && onToggleExpand()}
+      >
+        <div className="flex items-center gap-1 min-w-0">
+          <span className="font-medium truncate">{opt.name}</span>
+          {isPaired && (
+            <Badge variant="outline" className="text-[10px] h-4 text-neon-cyan border-neon-cyan/50 flex-shrink-0">
+              paired
+            </Badge>
+          )}
+        </div>
+        <span className={`text-right font-mono text-[10px] ${
+          dice.display !== '0' ? 'text-danger' : 'text-text-muted'
+        }`}>
+          {dice.display !== '0' ? dice.display : '—'}
+        </span>
+        <span className="text-right text-[10px] text-text-muted">{opt.cost}eb</span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={(e) => { e.stopPropagation(); onAdd(opt, installedInValue); }}
+          disabled={pairedBlocked}
+          className={`h-6 px-2 text-xs ${
+            affordVariant === 'warning'
+              ? 'border-warning text-warning hover:border-warning hover:text-warning'
+              : affordVariant === 'danger'
+                ? 'border-danger text-danger hover:border-danger hover:text-danger'
+                : ''
+          }`}
+        >
+          <Plus className="w-3 h-3" />
+        </Button>
+      </div>
+
+      {isExpanded && (
+        <div className="px-3 py-2 border border-t-0 border-neon-cyan/30 bg-neon-cyan/5 text-[10px] space-y-1.5 rounded-none">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="text-text-muted">
+              Category: <span className="text-text-primary">{opt.type}</span>
+            </span>
+            {dice.display !== '0' && (
+              <span className="text-text-muted">
+                HL Formula: <span className="text-danger">{opt.humanity_loss}</span>
+              </span>
+            )}
+            <InstallBadge install={opt.install} />
+            {(opt.slot_cost ?? 1) > 1 && (
+              <span className="text-text-muted">{opt.slot_cost} slots</span>
+            )}
+          </div>
+          {opt.requires && (
+            <p className="text-text-muted">
+              Requires: <span className="text-warning">{opt.requires}</span>
+            </p>
+          )}
+          {pairedBlocked && foundation && (
+            <p className="text-danger">Requires both {foundation.name}s installed</p>
+          )}
+          {opt.description && (
+            <p className="text-text-muted/80 leading-relaxed">{opt.description}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ─── FOUNDATION BLOCK ─── */
 
 function FoundationBlock({
@@ -153,6 +274,7 @@ function FoundationBlock({
   children,
   catalog,
   otherSideInstalled,
+  remaining,
   onAdd,
   onRemove,
   onRemoveFoundation,
@@ -163,17 +285,32 @@ function FoundationBlock({
   children: CharacterCyberware[];
   catalog: Cyberware[];
   otherSideInstalled?: boolean;
+  remaining: number;
   onAdd: (item: Cyberware, installedIn: string) => void;
   onRemove: (item: CharacterCyberware) => void;
   onRemoveFoundation: () => void;
 }) {
+  const [expandedOptionName, setExpandedOptionName] = useState<string | null>(null);
+
   const totalSlots = foundation.slots_provided ?? 0;
   const usedSlots = countUsedSlots(children, catalog);
   const hasSpace = usedSlots < totalSlots;
-  const locationLabel = location ? ` (${location.charAt(0).toUpperCase() + location.slice(1)})` : '';
   const installedInValue = installedInKey(foundation.name, location);
 
-  // Get available options for this foundation
+  // Build a human-readable install button label for L/R foundations
+  const simpleName = foundation.name.startsWith('Cyber')
+    ? foundation.name.slice(5).replace(/^\w/, (c) => c.toUpperCase())
+    : foundation.name;
+  const installLabel = location
+    ? `Install ${location.charAt(0).toUpperCase() + location.slice(1)} ${simpleName}`
+    : 'Install';
+
+  const locationLabel = location
+    ? ` (${location.charAt(0).toUpperCase() + location.slice(1)})`
+    : '';
+
+  const foundationDice = parseDiceExpression(foundation.humanity_loss);
+
   const availableOptions = catalog.filter((c) => {
     const matchesRequires = c.requires === foundation.name;
     const notInstalled = !children.some((child) => child.name === c.name);
@@ -182,8 +319,9 @@ function FoundationBlock({
   });
 
   return (
-    <div className="border border-border rounded-none p-3 bg-surface/50 space-y-2">
-      <div className="flex items-center justify-between">
+    <div className="border border-border rounded-none bg-surface/50">
+      {/* Foundation header */}
+      <div className="flex items-center justify-between px-3 py-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-semibold">
             {foundation.name}{locationLabel}
@@ -192,32 +330,42 @@ function FoundationBlock({
             <Badge variant="outline" className="text-[10px] h-4">paired</Badge>
           )}
         </div>
-        {installed ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onRemoveFoundation}
-            className="h-6 px-2 text-xs text-danger hover:text-danger"
-          >
-            Remove
-          </Button>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onAdd(foundation, location ?? '')}
-            className="h-6 px-2 text-xs"
-          >
-            Install
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          {!installed && (
+            <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
+              <span>{foundation.cost}eb</span>
+              {foundationDice.display !== '0' && (
+                <span>· HL {foundationDice.display}</span>
+              )}
+            </div>
+          )}
+          {installed ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onRemoveFoundation}
+              className="h-6 px-2 text-xs text-danger hover:text-danger"
+            >
+              Remove
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onAdd(foundation, location ?? '')}
+              className="h-6 px-2 text-xs"
+            >
+              {installLabel}
+            </Button>
+          )}
+        </div>
       </div>
 
       {installed && totalSlots > 0 && (
-        <>
+        <div className="px-3 pb-3 space-y-2">
           <SlotBar used={usedSlots} total={totalSlots} />
 
-          {/* Installed options */}
+          {/* Installed options — 4-col grid */}
           {children.length > 0 && (
             <div className="space-y-1">
               {children.map((child, i) => {
@@ -225,32 +373,34 @@ function FoundationBlock({
                 return (
                   <div
                     key={i}
-                    className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
+                    className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 items-center px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
                   >
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-1 min-w-0">
                       {childCat ? (
                         <CyberwareTooltip item={childCat}>
-                          <span className="cursor-help border-b border-dotted border-text-muted/30">{child.name}</span>
+                          <span className="cursor-help border-b border-dotted border-text-muted/30 truncate">
+                            {child.name}
+                          </span>
                         </CyberwareTooltip>
                       ) : (
-                        <span>{child.name}</span>
+                        <span className="truncate">{child.name}</span>
                       )}
                       {childCat?.paired && (
-                        <Badge variant="outline" className="text-[10px] h-4 text-neon-cyan border-neon-cyan/50">
+                        <Badge variant="outline" className="text-[10px] h-4 text-neon-cyan border-neon-cyan/50 flex-shrink-0">
                           paired
                         </Badge>
                       )}
-                      {child.humanity_cost > 0 && (
-                        <Badge variant="outline" className="text-[10px] text-danger border-danger/50">
-                          HL {child.humanity_cost}
-                        </Badge>
-                      )}
-                      {childCat && (
-                        <Badge variant="outline" className="text-[10px] text-neon-green border-neon-green/50">
-                          {childCat.cost}eb
-                        </Badge>
-                      )}
                     </div>
+                    <span className={`text-right font-mono text-[10px] ${
+                      child.humanity_cost > 0 ? 'text-danger' : 'text-text-muted'
+                    }`}>
+                      {child.humanity_cost > 0 ? child.humanity_cost : '—'}
+                    </span>
+                    {childCat ? (
+                      <span className="text-right text-[10px] text-text-muted">{childCat.cost}eb</span>
+                    ) : (
+                      <span />
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -265,62 +415,37 @@ function FoundationBlock({
             </div>
           )}
 
-          {/* Available options */}
+          {/* Available options — 4-col grid with inline expansion */}
           {hasSpace && availableOptions.length > 0 && (
-            <div className="space-y-1">
-              <span className="text-[10px] text-text-muted uppercase tracking-wider">
-                Available Options
-              </span>
-              <div className="space-y-1">
-                {availableOptions.map((opt) => {
-                  const dice = parseDiceExpression(opt.humanity_loss);
-                  const isPaired = !!opt.paired;
-                  const pairedBlocked = isPaired && location && !otherSideInstalled;
-                  return (
-                    <div
-                      key={opt.name}
-                      className={`flex items-center justify-between px-2 py-1.5 bg-background border rounded-none text-xs ${
-                        pairedBlocked ? 'border-danger/30 opacity-60' : 'border-border'
-                      }`}
-                    >
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-1">
-                          <CyberwareTooltip item={opt}>
-                            <span className="font-medium cursor-help border-b border-dotted border-text-muted/30">{opt.name}</span>
-                          </CyberwareTooltip>
-                          {isPaired && (
-                            <Badge variant="outline" className="text-[10px] h-4 text-neon-cyan border-neon-cyan/50">
-                              paired
-                            </Badge>
-                          )}
-                        </div>
-                        <span className="text-[10px] text-text-muted">
-                          HL: {dice.display} • {opt.cost}eb
-                          {(opt.slot_cost ?? 1) > 1 && ` • ${opt.slot_cost} slots`}
-                          {isPaired && ' • syncs to both'}
-                        </span>
-                        {pairedBlocked && (
-                          <span className="text-[10px] text-danger">
-                            Requires both {foundation.name}s installed
-                          </span>
-                        )}
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onAdd(opt, installedInValue)}
-                        disabled={!!pairedBlocked}
-                        className="h-6 px-2 text-xs"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </Button>
-                    </div>
-                  );
-                })}
+            <div className="space-y-0.5">
+              <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
+                <span>Name</span>
+                <span className="text-right">HL</span>
+                <span className="text-right">Cost</span>
+                <span />
               </div>
+              {availableOptions.map((opt) => {
+                const isPaired = !!opt.paired;
+                const pairedBlocked = !!(isPaired && location && !otherSideInstalled);
+                return (
+                  <OptionRow
+                    key={opt.name}
+                    opt={opt}
+                    remaining={remaining}
+                    isExpanded={expandedOptionName === opt.name}
+                    pairedBlocked={pairedBlocked}
+                    foundation={foundation}
+                    installedInValue={installedInValue}
+                    onAdd={onAdd}
+                    onToggleExpand={() =>
+                      setExpandedOptionName(expandedOptionName === opt.name ? null : opt.name)
+                    }
+                  />
+                );
+              })}
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );
@@ -333,6 +458,8 @@ function CategoryPanel({
   catalog,
   installed,
   allCyberware,
+  remaining,
+  fashionRemaining,
   onAdd,
   onRemove,
   onRemoveFoundation,
@@ -341,11 +468,18 @@ function CategoryPanel({
   catalog: Cyberware[];
   installed: CharacterCyberware[];
   allCyberware: (string | CharacterCyberware)[];
+  remaining: number;
+  fashionRemaining: number;
   onAdd: (item: Cyberware, installedIn: string) => void;
   onRemove: (item: CharacterCyberware) => void;
   onRemoveFoundation: (foundationName: string, location?: 'left' | 'right') => void;
 }) {
+  // Shared expansion state for body-slot, borgware, and cyberlimb covering sections
+  const [expandedItemName, setExpandedItemName] = useState<string | null>(null);
+  const [expandedCoveringName, setExpandedCoveringName] = useState<string | null>(null);
+
   const categoryCatalog = catalog.filter((c) => c.type === category.type);
+  const itemRemaining = category.type === 'fashionware' ? fashionRemaining : remaining;
 
   /* ─── NEURALWARE SPECIAL CASE ─── */
   if (category.type === 'neuralware') {
@@ -370,6 +504,7 @@ function CategoryPanel({
             installed={hasNL}
             children={nlChildren}
             catalog={categoryCatalog}
+            remaining={remaining}
             onAdd={onAdd}
             onRemove={onRemove}
             onRemoveFoundation={() => onRemoveFoundation('Neural Link')}
@@ -377,8 +512,8 @@ function CategoryPanel({
         )}
 
         {chipwareSocket && (
-          <div className="border border-border rounded-none p-3 bg-surface/50 space-y-2">
-            <div className="flex items-center justify-between">
+          <div className="border border-border rounded-none bg-surface/50">
+            <div className="flex items-center justify-between px-3 py-2">
               <span className="text-sm font-semibold">{chipwareSocket.name}</span>
               {hasCS ? (
                 <Button
@@ -403,11 +538,11 @@ function CategoryPanel({
             </div>
 
             {!hasNL && (
-              <p className="text-[10px] text-warning">Requires Neural Link</p>
+              <p className="text-[10px] text-warning px-3 pb-2">Requires Neural Link</p>
             )}
 
             {hasCS && (
-              <>
+              <div className="px-3 pb-3 space-y-2">
                 {csChildren.length > 0 && (
                   <div className="space-y-1">
                     {csChildren.map((child, i) => {
@@ -415,14 +550,28 @@ function CategoryPanel({
                       return (
                         <div
                           key={i}
-                          className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
+                          className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 items-center px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
                         >
+                          <div className="min-w-0">
+                            {childCat ? (
+                              <CyberwareTooltip item={childCat}>
+                                <span className="cursor-help border-b border-dotted border-text-muted/30 truncate">
+                                  {child.name}
+                                </span>
+                              </CyberwareTooltip>
+                            ) : (
+                              <span className="truncate">{child.name}</span>
+                            )}
+                          </div>
+                          <span className={`text-right font-mono text-[10px] ${
+                            child.humanity_cost > 0 ? 'text-danger' : 'text-text-muted'
+                          }`}>
+                            {child.humanity_cost > 0 ? child.humanity_cost : '—'}
+                          </span>
                           {childCat ? (
-                            <CyberwareTooltip item={childCat}>
-                              <span className="cursor-help border-b border-dotted border-text-muted/30">{child.name}</span>
-                            </CyberwareTooltip>
+                            <span className="text-right text-[10px] text-text-muted">{childCat.cost}eb</span>
                           ) : (
-                            <span>{child.name}</span>
+                            <span />
                           )}
                           <Button
                             variant="ghost"
@@ -439,41 +588,54 @@ function CategoryPanel({
                 )}
 
                 {csChildren.length === 0 && chipwareOptions.length > 0 && (
-                  <div className="space-y-1">
-                    <span className="text-[10px] text-text-muted uppercase tracking-wider">
-                      Available Chipware (1 at a time)
-                    </span>
-                    <div className="space-y-1">
-                      {chipwareOptions.map((opt) => {
-                        const dice = parseDiceExpression(opt.humanity_loss);
-                        return (
-                          <div
-                            key={opt.name}
-                            className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                          >
-                            <div className="flex flex-col gap-0.5">
-                              <CyberwareTooltip item={opt}>
-                                <span className="font-medium cursor-help border-b border-dotted border-text-muted/30">{opt.name}</span>
-                              </CyberwareTooltip>
-                              <span className="text-[10px] text-text-muted">
-                                HL: {dice.display} • {opt.cost}eb
-                              </span>
-                            </div>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => onAdd(opt, chipwareSocket.name)}
-                              className="h-6 px-2 text-xs"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </Button>
-                          </div>
-                        );
-                      })}
+                  <div className="space-y-0.5">
+                    <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
+                      <span>Chipware (1 at a time)</span>
+                      <span className="text-right">HL</span>
+                      <span className="text-right">Cost</span>
+                      <span />
                     </div>
+                    {chipwareOptions.map((opt) => {
+                      const dice = parseDiceExpression(opt.humanity_loss);
+                      const affordVariant = getAffordabilityVariant(opt.cost, remaining);
+                      return (
+                        <div
+                          key={opt.name}
+                          className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 items-center px-2 py-1.5 bg-background border border-border rounded-none text-xs"
+                        >
+                          <div className="min-w-0">
+                            <CyberwareTooltip item={opt}>
+                              <span className="font-medium cursor-help border-b border-dotted border-text-muted/30 truncate">
+                                {opt.name}
+                              </span>
+                            </CyberwareTooltip>
+                          </div>
+                          <span className={`text-right font-mono text-[10px] ${
+                            dice.display !== '0' ? 'text-danger' : 'text-text-muted'
+                          }`}>
+                            {dice.display !== '0' ? dice.display : '—'}
+                          </span>
+                          <span className="text-right text-[10px] text-text-muted">{opt.cost}eb</span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onAdd(opt, chipwareSocket.name)}
+                            className={`h-6 px-2 text-xs ${
+                              affordVariant === 'warning'
+                                ? 'border-warning text-warning hover:border-warning hover:text-warning'
+                                : affordVariant === 'danger'
+                                  ? 'border-danger text-danger hover:border-danger hover:text-danger'
+                                  : ''
+                            }`}
+                          >
+                            <Plus className="w-3 h-3" />
+                          </Button>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
-              </>
+              </div>
             )}
           </div>
         )}
@@ -508,6 +670,7 @@ function CategoryPanel({
                   children={getOptionsIn(allCyberware, 'Cyberarm', loc)}
                   catalog={armOptions}
                   otherSideInstalled={hasFoundation(allCyberware, 'Cyberarm', loc === 'left' ? 'right' : 'left')}
+                  remaining={remaining}
                   onAdd={onAdd}
                   onRemove={onRemove}
                   onRemoveFoundation={() => onRemoveFoundation('Cyberarm', loc)}
@@ -533,6 +696,7 @@ function CategoryPanel({
                   children={getOptionsIn(allCyberware, 'Cyberleg', loc)}
                   catalog={legOptions}
                   otherSideInstalled={hasFoundation(allCyberware, 'Cyberleg', loc === 'left' ? 'right' : 'left')}
+                  remaining={remaining}
                   onAdd={onAdd}
                   onRemove={onRemove}
                   onRemoveFoundation={() => onRemoveFoundation('Cyberleg', loc)}
@@ -542,39 +706,33 @@ function CategoryPanel({
           </div>
         )}
 
-        {/* Coverings */}
+        {/* Coverings — OptionRow for consistent click-to-expand */}
         {coverings.length > 0 && (
           <div className="space-y-2">
             <h5 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
               Cyberlimb Coverings
             </h5>
-            <div className="space-y-1">
-              {coverings.map((opt) => {
-                const dice = parseDiceExpression(opt.humanity_loss);
-                return (
-                  <div
-                    key={opt.name}
-                    className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <CyberwareTooltip item={opt}>
-                        <span className="font-medium cursor-help border-b border-dotted border-text-muted/30">{opt.name}</span>
-                      </CyberwareTooltip>
-                      <span className="text-[10px] text-text-muted">
-                        HL: {dice.display} • {opt.cost}eb
-                      </span>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onAdd(opt, '')}
-                      className="h-6 px-2 text-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </Button>
-                  </div>
-                );
-              })}
+            <div className="space-y-0.5">
+              <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
+                <span>Name</span>
+                <span className="text-right">HL</span>
+                <span className="text-right">Cost</span>
+                <span />
+              </div>
+              {coverings.map((opt) => (
+                <OptionRow
+                  key={opt.name}
+                  opt={opt}
+                  remaining={remaining}
+                  isExpanded={expandedCoveringName === opt.name}
+                  pairedBlocked={false}
+                  installedInValue=""
+                  onAdd={onAdd}
+                  onToggleExpand={() =>
+                    setExpandedCoveringName(expandedCoveringName === opt.name ? null : opt.name)
+                  }
+                />
+              ))}
             </div>
           </div>
         )}
@@ -582,9 +740,11 @@ function CategoryPanel({
     );
   }
 
-  /* ─── FOUNDATIONS WITH LEFT/RIGHT (Cyberoptics: max_per_character >= 2) ─── */
+  /* ─── FOUNDATIONS WITH LEFT/RIGHT ─── */
+  // Uses category.twoFoundations (code-level assertion) as the primary check so
+  // this never silently degrades when the extraction pipeline omits max_per_character.
   const foundation = categoryCatalog.find((c) => c.foundational);
-  if (foundation && foundation.max_per_character && foundation.max_per_character >= 2) {
+  if (foundation && (category.twoFoundations || (foundation.max_per_character && foundation.max_per_character >= 2))) {
     return (
       <div className="grid grid-cols-2 gap-2">
         {(['left', 'right'] as const).map((loc) => (
@@ -596,6 +756,7 @@ function CategoryPanel({
             children={getOptionsIn(allCyberware, foundation.name, loc)}
             catalog={categoryCatalog}
             otherSideInstalled={hasFoundation(allCyberware, foundation.name, loc === 'left' ? 'right' : 'left')}
+            remaining={remaining}
             onAdd={onAdd}
             onRemove={onRemove}
             onRemoveFoundation={() => onRemoveFoundation(foundation.name, loc)}
@@ -613,6 +774,7 @@ function CategoryPanel({
         installed={hasFoundation(allCyberware, foundation.name)}
         children={getOptionsIn(allCyberware, foundation.name)}
         catalog={categoryCatalog}
+        remaining={remaining}
         onAdd={onAdd}
         onRemove={onRemove}
         onRemoveFoundation={() => onRemoveFoundation(foundation.name)}
@@ -682,42 +844,32 @@ function CategoryPanel({
           </div>
         )}
 
-        {/* Available */}
+        {/* Available — OptionRow for consistent click-to-expand */}
         {hasSpace && categoryCatalog.length > 0 && (
-          <div className="space-y-1">
-            <span className="text-xs text-text-muted font-semibold">
-              Available ({categoryCatalog.length})
-            </span>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              {categoryCatalog.map((item) => {
-                const dice = parseDiceExpression(item.humanity_loss);
-                const alreadyInstalled = installed.some((c) => c.name === item.name);
-                return (
-                  <div
-                    key={item.name}
-                    className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                  >
-                    <div className="flex flex-col gap-0.5">
-                      <CyberwareTooltip item={item}>
-                        <span className="font-medium cursor-help border-b border-dotted border-text-muted/30">{item.name}</span>
-                      </CyberwareTooltip>
-                      <span className="text-[10px] text-text-muted">
-                        HL: {dice.display} • {item.cost}eb
-                      </span>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onAdd(item, '')}
-                      disabled={alreadyInstalled}
-                      className="h-6 px-2 text-xs"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </Button>
-                  </div>
-                );
-              })}
+          <div className="space-y-0.5">
+            <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
+              <span>Available ({categoryCatalog.length})</span>
+              <span className="text-right">HL</span>
+              <span className="text-right">Cost</span>
+              <span />
             </div>
+            {categoryCatalog.map((item) => {
+              const alreadyInstalled = installed.some((c) => c.name === item.name);
+              return (
+                <OptionRow
+                  key={item.name}
+                  opt={item}
+                  remaining={itemRemaining}
+                  isExpanded={expandedItemName === item.name}
+                  pairedBlocked={alreadyInstalled}
+                  installedInValue=""
+                  onAdd={onAdd}
+                  onToggleExpand={() =>
+                    setExpandedItemName(expandedItemName === item.name ? null : item.name)
+                  }
+                />
+              );
+            })}
           </div>
         )}
       </div>
@@ -772,41 +924,32 @@ function CategoryPanel({
         </div>
       )}
 
+      {/* Available — OptionRow for consistent click-to-expand */}
       {categoryCatalog.length > 0 && (
-        <div className="space-y-1">
-          <span className="text-xs text-text-muted font-semibold">
-            Available ({categoryCatalog.length})
-          </span>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-            {categoryCatalog.map((item) => {
-              const dice = parseDiceExpression(item.humanity_loss);
-              const alreadyInstalled = installed.some((c) => c.name === item.name);
-              return (
-                <div
-                  key={item.name}
-                  className="flex items-center justify-between px-2 py-1.5 bg-background border border-border rounded-none text-xs"
-                >
-                  <div className="flex flex-col gap-0.5">
-                    <CyberwareTooltip item={item}>
-                      <span className="font-medium cursor-help border-b border-dotted border-text-muted/30">{item.name}</span>
-                    </CyberwareTooltip>
-                    <span className="text-[10px] text-text-muted">
-                      HL: {dice.display} • {item.cost}eb
-                    </span>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onAdd(item, '')}
-                    disabled={alreadyInstalled}
-                    className="h-6 px-2 text-xs"
-                  >
-                    <Plus className="w-3 h-3" />
-                  </Button>
-                </div>
-              );
-            })}
+        <div className="space-y-0.5">
+          <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
+            <span>Available ({categoryCatalog.length})</span>
+            <span className="text-right">HL</span>
+            <span className="text-right">Cost</span>
+            <span />
           </div>
+          {categoryCatalog.map((item) => {
+            const alreadyInstalled = installed.some((c) => c.name === item.name);
+            return (
+              <OptionRow
+                key={item.name}
+                opt={item}
+                remaining={remaining}
+                isExpanded={expandedItemName === item.name}
+                pairedBlocked={alreadyInstalled}
+                installedInValue=""
+                onAdd={onAdd}
+                onToggleExpand={() =>
+                  setExpandedItemName(expandedItemName === item.name ? null : item.name)
+                }
+              />
+            );
+          })}
         </div>
       )}
     </div>
@@ -817,7 +960,8 @@ function CategoryPanel({
 
 export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   const catalogVersion = useSourcebookStore(s => s.catalogVersion);
-  const [selectedCategory, setSelectedCategory] = useState<CyberwareCategory | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<CyberwareCategory | null>('neuralware');
+  const [installFilter, setInstallFilter] = useState<'all' | 'mall' | 'clinic' | 'hospital'>('all');
 
   const [cyberwareCatalog, setCyberwareCatalog] = useState<Cyberware[]>([]);
   useEffect(() => {
@@ -827,11 +971,21 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       .catch((err) => { console.warn('[StepCyberware] catalog fetch failed:', err); });
     return () => { cancelled = true; };
   }, [catalogVersion]);
+
   const filteredCyberware = useMemo(() => {
-    if (state.sourcebookFilter === 'all') return cyberwareCatalog;
-    return cyberwareCatalog.filter((c) => c.source === state.sourcebookFilter);
-  }, [cyberwareCatalog, state.sourcebookFilter]);
+    let result = cyberwareCatalog;
+    if (state.sourcebookFilter !== 'all') {
+      result = result.filter((c) => c.source === state.sourcebookFilter);
+    }
+    if (installFilter !== 'all') {
+      result = result.filter((c) => c.install === installFilter);
+    }
+    return result;
+  }, [cyberwareCatalog, state.sourcebookFilter, installFilter]);
+
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+  const remaining = EQUIPMENT_BUDGET - budget.spent;
+  const fashionRemaining = FASHION_BUDGET - budget.fashionSpent;
 
   const allCyberware = state.character.cyberware || [];
   const installedByCategory = useMemo(() => {
@@ -987,60 +1141,73 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
         )}
       </div>
 
-      {/* Category grid */}
-      <div className="grid grid-cols-4 gap-2">
-        {CATEGORIES.map((cat) => (
-          <CategoryButton
-            key={cat.type}
-            label={cat.label}
-            count={installedByCategory[cat.type].length}
-            isSelected={selectedCategory === cat.type}
-            isFashion={cat.type === 'fashionware'}
-            onClick={() => toggleCategory(cat.type)}
-          />
-        ))}
-      </div>
-
-      {/* Detail panel */}
-      {selectedCategoryData && (
-        <div className="rounded-none border border-neon-cyan/30 bg-surface p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="text-sm font-semibold flex items-center gap-2">
-              {selectedCategoryData.label}
-              {selectedCategoryData.type === 'fashionware' && (
-                <Badge variant="outline" className="text-xs text-warning border-warning/50">
-                  Fashion budget
-                </Badge>
-              )}
-            </h4>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setSelectedCategory(null)}
-              className="h-6 w-6 p-0 text-text-muted"
-            >
-              <X className="w-3 h-3" />
-            </Button>
-          </div>
-
-          <CategoryPanel
-            category={selectedCategoryData}
-            catalog={filteredCyberware}
-            installed={installedByCategory[selectedCategoryData.type]}
-            allCyberware={allCyberware}
-            onAdd={handleAdd}
-            onRemove={handleRemove}
-            onRemoveFoundation={handleRemoveFoundation}
-          />
+      {/* Sidebar + detail panel */}
+      <div className="grid grid-cols-[180px_1fr] gap-3 items-start">
+        {/* Category sidebar */}
+        <div className="flex flex-col gap-1">
+          {CATEGORIES.map((cat) => (
+            <CategoryButton
+              key={cat.type}
+              label={cat.label}
+              count={installedByCategory[cat.type].length}
+              isSelected={selectedCategory === cat.type}
+              isFashion={cat.type === 'fashionware'}
+              onClick={() => toggleCategory(cat.type)}
+            />
+          ))}
         </div>
-      )}
 
-      {/* Prompt when nothing selected */}
-      {!selectedCategory && (
-        <p className="text-center text-sm text-text-muted py-2">
-          Select a category above to browse and install cyberware
-        </p>
-      )}
+        {/* Detail panel */}
+        <div className="rounded-none border border-neon-cyan/30 bg-surface p-4 space-y-3 min-h-[300px]">
+          {selectedCategoryData ? (
+            <>
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-semibold flex items-center gap-2">
+                  {selectedCategoryData.label}
+                  {selectedCategoryData.type === 'fashionware' && (
+                    <Badge variant="outline" className="text-xs text-warning border-warning/50">
+                      Fashion budget
+                    </Badge>
+                  )}
+                </h4>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-text-muted">Install:</span>
+                  <Select
+                    value={installFilter}
+                    onValueChange={(v) => setInstallFilter(v as typeof installFilter)}
+                  >
+                    <SelectTrigger className="h-7 w-28 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All</SelectItem>
+                      <SelectItem value="mall">Mall</SelectItem>
+                      <SelectItem value="clinic">Clinic</SelectItem>
+                      <SelectItem value="hospital">Hospital</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              <CategoryPanel
+                category={selectedCategoryData}
+                catalog={filteredCyberware}
+                installed={installedByCategory[selectedCategoryData.type]}
+                allCyberware={allCyberware}
+                remaining={remaining}
+                fashionRemaining={fashionRemaining}
+                onAdd={handleAdd}
+                onRemove={handleRemove}
+                onRemoveFoundation={handleRemoveFoundation}
+              />
+            </>
+          ) : (
+            <p className="text-center text-sm text-text-muted py-8">
+              Select a category to browse and install cyberware
+            </p>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
