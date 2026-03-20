@@ -445,6 +445,69 @@ export class InventoryService {
     })();
   }
 
+  /**
+   * Clone all inventory data from one character to another atomically.
+   * Deletes existing data for `toId` first, then copies all rows from `fromId`.
+   * Used when assigning a library character to a campaign (deep copy).
+   */
+  cloneInventory(fromId: string, toId: string): void {
+    this.db.getDatabase().transaction(() => {
+      const now = new Date().toISOString();
+
+      // Clear existing data for target character
+      this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE character_id = ?').run(toId);
+      this.db.getDatabase().prepare('DELETE FROM character_money WHERE character_id = ?').run(toId);
+      this.db.getDatabase().prepare('DELETE FROM character_transactions WHERE character_id = ?').run(toId);
+      this.db.getDatabase().prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(toId);
+
+      // Copy inventory items (including equipped/slot state)
+      const items = this.db.getDatabase()
+        .prepare('SELECT item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at FROM character_inventory WHERE character_id = ?')
+        .all(fromId) as Array<{ item_key: string; item_name: string; item_category: string; item_data: string | null; quantity: number; purchase_price: number | null; slot: string | null; equipped: 0 | 1; acquired_at: string }>;
+      const insertItem = this.db.getDatabase().prepare(
+        'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const item of items) {
+        insertItem.run(uuidv4(), toId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price, item.slot, item.equipped, item.acquired_at);
+      }
+
+      // Copy balance
+      const money = this.db.getDatabase()
+        .prepare('SELECT balance FROM character_money WHERE character_id = ?')
+        .get(fromId) as { balance: number } | undefined;
+      if (money !== undefined) {
+        this.db.getDatabase().prepare(
+          'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
+        ).run(toId, money.balance, now);
+      }
+
+      // Copy transactions — normalize any type not in the CHECK constraint to 'adjustment'
+      // (e.g. 'gm_grant' written by the ChatPanel mechanics dispatcher)
+      const VALID_TXN_TYPES = new Set(['purchase', 'sell', 'adjustment', 'seed']);
+      const txns = this.db.getDatabase()
+        .prepare('SELECT type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC')
+        .all(fromId) as Array<{ type: string; amount: number; balance_after: number; description: string | null; item_ids: string | null; created_at: string }>;
+      const insertTxn = this.db.getDatabase().prepare(
+        'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const txn of txns) {
+        const safeType = VALID_TXN_TYPES.has(txn.type) ? txn.type : 'adjustment';
+        insertTxn.run(uuidv4(), toId, safeType, txn.amount, txn.balance_after, txn.description, txn.item_ids, txn.created_at);
+      }
+
+      // Copy wishlist
+      const wishlist = this.db.getDatabase()
+        .prepare('SELECT item_key, item_name, item_data, added_at FROM character_wishlist WHERE character_id = ?')
+        .all(fromId) as Array<{ item_key: string; item_name: string; item_data: string | null; added_at: string }>;
+      const insertWish = this.db.getDatabase().prepare(
+        'INSERT INTO character_wishlist (id, character_id, item_key, item_name, item_data, added_at) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      for (const wish of wishlist) {
+        insertWish.run(uuidv4(), toId, wish.item_key, wish.item_name, wish.item_data, wish.added_at);
+      }
+    })();
+  }
+
   // ── Internal helpers ───────────────────────────────────────────────────────
 
   /**

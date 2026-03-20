@@ -98,7 +98,7 @@ beforeEach(() => {
   gameDataService = new GameDataService();
   gameDataService.init();
   inventoryService = new InventoryService(db, gameDataService);
-  campaignManager = new CampaignManager(db, TEST_DIR);
+  campaignManager = new CampaignManager(db, TEST_DIR, inventoryService);
   characterManager = new CharacterManager(db, inventoryService);
 });
 
@@ -492,6 +492,125 @@ describe('Character-Campaign Integration E2E', () => {
       // Delete
       const deleteRes = await request(app).delete(`/api/campaigns/${campaignId}`);
       expect(deleteRes.status).toBe(204);
+    });
+  });
+
+  describe('Campaign Inventory Isolation', () => {
+    it('should create a campaign character row in characters table on assignment', async () => {
+      const char = await createTestCharacter({ name: 'Iso Test' });
+      const campaign = await createTestCampaign();
+
+      await campaignManager.assignCharacter(campaign.id, char.data, char.id);
+
+      // campaign_character_id should be written to world-state.json
+      const ws = readWorldState(campaign.id);
+      expect(ws.campaign_character_id).toBeDefined();
+      expect(typeof ws.campaign_character_id).toBe('string');
+
+      // A characters row with campaign_id = campaign.id should exist
+      const row = db.getDatabase()
+        .prepare('SELECT id, campaign_id FROM characters WHERE campaign_id = ?')
+        .get(campaign.id) as { id: string; campaign_id: string } | undefined;
+      expect(row).toBeDefined();
+      expect(row!.id).toBe(ws.campaign_character_id);
+    });
+
+    it('should isolate inventory between two campaigns sharing the same library character', async () => {
+      const char = await createTestCharacter({ name: 'Shared Char' });
+      const campaign1 = await createTestCampaign('Camp A');
+      const campaign2 = await createTestCampaign('Camp B');
+
+      // Assign same library char to both campaigns
+      await campaignManager.assignCharacter(campaign1.id, char.data, char.id);
+      await campaignManager.assignCharacter(campaign2.id, char.data, char.id);
+
+      const ws1 = readWorldState(campaign1.id);
+      const ws2 = readWorldState(campaign2.id);
+
+      // Each campaign gets its own campaign_character_id
+      expect(ws1.campaign_character_id).toBeDefined();
+      expect(ws2.campaign_character_id).toBeDefined();
+      expect(ws1.campaign_character_id).not.toBe(ws2.campaign_character_id);
+
+      // Give money only to campaign1's copy
+      inventoryService.adjustBalance(ws1.campaign_character_id!, 500, 'Test grant', 'adjustment');
+
+      const bal1 = inventoryService.getBalance(ws1.campaign_character_id!);
+      const bal2 = inventoryService.getBalance(ws2.campaign_character_id!);
+
+      // Campaign2 balance should be unaffected
+      expect(bal1).toBeGreaterThan(bal2);
+    });
+
+    it('should not expose campaign character copies in library list', async () => {
+      const char = await createTestCharacter({ name: 'Library Char' });
+      const campaign = await createTestCampaign();
+
+      await campaignManager.assignCharacter(campaign.id, char.data, char.id);
+
+      // Library list should only show library characters (campaign_id IS NULL)
+      const libraryChars = await characterManager.list();
+      const campaignCopies = libraryChars.filter(c => c.name === 'Library Char');
+      // Only the original (campaign_id=NULL) should appear
+      expect(campaignCopies).toHaveLength(1);
+
+      // Total characters in DB: 1 library + 1 campaign copy
+      const allRows = db.getDatabase()
+        .prepare('SELECT id, campaign_id FROM characters WHERE name = ?')
+        .all('Library Char') as Array<{ id: string; campaign_id: string | null }>;
+      expect(allRows).toHaveLength(2);
+      expect(allRows.filter(r => r.campaign_id === null)).toHaveLength(1);
+      expect(allRows.filter(r => r.campaign_id === campaign.id)).toHaveLength(1);
+    });
+
+    it('should delete campaign character row on unassign', async () => {
+      const char = await createTestCharacter({ name: 'Unassign Test' });
+      const campaign = await createTestCampaign();
+
+      await campaignManager.assignCharacter(campaign.id, char.data, char.id);
+
+      // Verify campaign copy exists
+      const rowBefore = db.getDatabase()
+        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+        .get(campaign.id);
+      expect(rowBefore).toBeDefined();
+
+      await campaignManager.unassignCharacter(campaign.id);
+
+      // Campaign copy should be deleted
+      const rowAfter = db.getDatabase()
+        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+        .get(campaign.id);
+      expect(rowAfter).toBeUndefined();
+
+      // Library character should be untouched
+      const libChar = await characterManager.get(char.id);
+      expect(libChar).not.toBeNull();
+    });
+
+    it('should delete campaign character rows when campaign is deleted', async () => {
+      const char = await createTestCharacter({ name: 'Delete Campaign Test' });
+      const campaign = await createTestCampaign();
+
+      await campaignManager.assignCharacter(campaign.id, char.data, char.id);
+
+      // Verify campaign copy exists before delete
+      const rowBefore = db.getDatabase()
+        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+        .get(campaign.id);
+      expect(rowBefore).toBeDefined();
+
+      await campaignManager.delete(campaign.id);
+
+      // Campaign copy should be gone
+      const rowAfter = db.getDatabase()
+        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+        .get(campaign.id);
+      expect(rowAfter).toBeUndefined();
+
+      // Library character remains
+      const libChar = await characterManager.get(char.id);
+      expect(libChar).not.toBeNull();
     });
   });
 

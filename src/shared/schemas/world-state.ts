@@ -3,6 +3,7 @@ export const WorldStateSchema = {
   properties: {
     character: { type: ['object', 'null'] as const, maxProperties: 100, additionalProperties: true },
     library_character_id: { type: 'string' as const, maxLength: 36, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' },
+    campaign_character_id: { type: 'string' as const, maxLength: 36, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' },
     npcs: {
       type: 'array' as const,
       maxItems: 10000,

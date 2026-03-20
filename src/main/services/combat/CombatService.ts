@@ -464,6 +464,7 @@ export class CombatService {
     reputation: import('../../../shared/types/session.js').ReputationState;
     corpo_heat: import('../../../shared/types/session.js').CorpoHeatState;
     library_character_id: string | null;
+    campaign_character_id: string | null;
   }> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -473,6 +474,7 @@ export class CombatService {
       reputation: state.reputation,
       corpo_heat: state.corpo_heat,
       library_character_id: state.library_character_id ?? null,
+      campaign_character_id: state.campaign_character_id ?? null,
     };
   }
 

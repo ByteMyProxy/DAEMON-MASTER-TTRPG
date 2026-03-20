@@ -177,15 +177,31 @@ router.post(
         origin: 'exported',
       });
 
+      // Clone campaign inventory to new library character so exported copy reflects campaign state.
+      // Prefer the campaign-scoped character row (isolated inventory); fall back to the DB lookup
+      // for campaigns whose world-state.json predates the campaign_character_id field, then fall
+      // back to the library character as a last resort.
+      let inventorySourceId = await svc.campaignManager.getCampaignCharacterId(campaignId);
+      if (!inventorySourceId) {
+        const dbRow = svc.db.getDatabase()
+          .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+          .get(campaignId) as { id: string } | undefined;
+        inventorySourceId = dbRow?.id ?? await svc.campaignManager.getLibraryCharacterId(campaignId);
+      }
+      if (inventorySourceId) {
+        svc.inventoryService.cloneInventory(inventorySourceId, libraryCharacter.id);
+      }
+
       const duration = Date.now() - startTime;
 
-      // Audit logging for security
-      console.info({
+      // Audit logging — strip control characters to prevent log injection (CWE-117)
+      const sanitizeLog = (s: string) => String(s).replace(/[\r\n\t\x00-\x1f]/g, ' ').slice(0, 200);
+      console.info({ // nosemgrep: console-log-express -- user fields sanitized via sanitizeLog() above
         action: 'character_exported',
         campaignId,
-        campaignName: campaign.name,
+        campaignName: sanitizeLog(campaign.name),
         newCharacterId: libraryCharacter.id,
-        characterName: character.name,
+        characterName: sanitizeLog(character.name),
         timestamp: new Date().toISOString(),
         duration,
       });
