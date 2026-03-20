@@ -5,6 +5,26 @@ import { validateCharacterData, formatValidationErrors } from '../../../shared/s
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
 
+function normalizeArmorShape(data: Record<string, unknown>): void {
+  const armor = data.armor;
+  if (!armor || typeof armor !== 'object') return;
+  // Flat legacy shape: { head?: number, body?: number } — no head_sp key
+  if (!('head_sp' in (armor as object))) {
+    const flat = armor as { head?: number; body?: number };
+    data.armor = {
+      head_sp: { current: flat.head ?? 0, max: flat.head ?? 0 },
+      body_sp: { current: flat.body ?? 0, max: flat.body ?? 0 },
+    };
+  }
+  // Migrate legacy `name` field to head_name/body_name
+  const armorObj = data.armor as Record<string, unknown>;
+  if ('name' in armorObj && !('head_name' in armorObj) && !('body_name' in armorObj)) {
+    armorObj.head_name = armorObj.name;
+    armorObj.body_name = armorObj.name;
+    delete armorObj.name;
+  }
+}
+
 export class CharacterManager {
   private db: DatabaseService;
 
@@ -13,6 +33,8 @@ export class CharacterManager {
   }
 
   async create(input: CreateCharacterInput): Promise<LibraryCharacter> {
+    // Normalize legacy armor shapes before validation
+    normalizeArmorShape(input.data as unknown as Record<string, unknown>);
     // Validate character data with Ajv
     if (!validateCharacterData(input.data)) {
       throw new ValidationError(
@@ -74,6 +96,8 @@ export class CharacterManager {
   }
 
   async update(id: string, input: UpdateCharacterInput): Promise<LibraryCharacter> {
+    // Normalize legacy armor shapes before validation
+    normalizeArmorShape(input.data as unknown as Record<string, unknown>);
     if (!validateCharacterData(input.data)) {
       throw new ValidationError(
         `Invalid character data: ${formatValidationErrors(validateCharacterData.errors)}`

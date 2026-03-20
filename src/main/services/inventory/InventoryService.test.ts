@@ -288,5 +288,110 @@ describe('InventoryService', () => {
       const txns = inventoryService.getTransactions(id);
       expect(txns.some(t => t.type === 'seed')).toBe(true);
     });
+
+    it('seeds two inventory rows when head and body are different items', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      const char = makeChar({
+        armor: {
+          head_sp: { current: 7, max: 7 },
+          body_sp: { current: 4, max: 4 },
+          head_name: 'Light Helmet',
+          body_name: 'Leathers',
+        },
+      });
+      inventoryService.seedFromCreation(id, char);
+      const inv = inventoryService.getInventory(id);
+      const armorRows = inv.filter(i => i.item_category === 'armor');
+      expect(armorRows).toHaveLength(2);
+      expect(armorRows.map(r => r.slot).sort()).toEqual(['body', 'head']);
+      expect(armorRows.find(r => r.slot === 'head')?.item_name).toBe('Light Helmet');
+      expect(armorRows.find(r => r.slot === 'body')?.item_name).toBe('Leathers');
+    });
+
+    it('seeds one inventory row with slot=set for full-body armor', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      const char = makeChar({
+        armor: {
+          head_sp: { current: 11, max: 11 },
+          body_sp: { current: 11, max: 11 },
+          head_name: 'Bodyweight Suit',
+          body_name: 'Bodyweight Suit',
+        },
+      });
+      inventoryService.seedFromCreation(id, char);
+      const inv = inventoryService.getInventory(id);
+      const armorRows = inv.filter(i => i.item_category === 'armor');
+      expect(armorRows).toHaveLength(1);
+      expect(armorRows[0].slot).toBe('set');
+      expect(armorRows[0].item_name).toBe('Bodyweight Suit');
+    });
+  });
+
+  describe('setEquipped — armor slot enforcement', () => {
+    // Helper to insert an armor row with a covers field in item_data
+    function insertArmorItem(characterId: string, name: string, covers: ('head' | 'body')[], equipped: 0 | 1 = 0): string {
+      const id = uuidv4();
+      const now = new Date().toISOString();
+      db.getDatabase().prepare(`
+        INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped)
+        VALUES (?, ?, ?, ?, 'armor', ?, 1, null, ?, ?)
+      `).run(id, characterId, `armor:${name.toLowerCase()}`, name, JSON.stringify({ name, covers }), now, equipped);
+      return id;
+    }
+
+    it('equipping body armor auto-unequips existing body armor', () => {
+      const charId = uuidv4();
+      insertCharacter(charId);
+      const leathersId = insertArmorItem(charId, 'Leathers', ['body'], 1);
+      const kevlarId = insertArmorItem(charId, 'Kevlar', ['body'], 0);
+
+      const result = inventoryService.setEquipped(charId, kevlarId, true);
+
+      expect(result.equipped.id).toBe(kevlarId);
+      expect(result.equipped.equipped).toBe(1);
+      expect(result.unequipped).toHaveLength(1);
+      expect(result.unequipped[0].id).toBe(leathersId);
+      expect(result.unequipped[0].equipped).toBe(0);
+
+      const inv = inventoryService.getInventory(charId);
+      expect(inv.find(i => i.id === leathersId)?.equipped).toBe(0);
+      expect(inv.find(i => i.id === kevlarId)?.equipped).toBe(1);
+    });
+
+    it('equipping Bodyweight Suit (covers both) clears both head and body slots', () => {
+      const charId = uuidv4();
+      insertCharacter(charId);
+      const helmId = insertArmorItem(charId, 'Light Helmet', ['head'], 1);
+      const leathersId = insertArmorItem(charId, 'Leathers', ['body'], 1);
+      const suitId = insertArmorItem(charId, 'Bodyweight Suit', ['head', 'body'], 0);
+
+      const result = inventoryService.setEquipped(charId, suitId, true);
+
+      expect(result.equipped.id).toBe(suitId);
+      expect(result.unequipped.map(u => u.id).sort()).toEqual([helmId, leathersId].sort());
+
+      const inv = inventoryService.getInventory(charId);
+      expect(inv.find(i => i.id === helmId)?.equipped).toBe(0);
+      expect(inv.find(i => i.id === leathersId)?.equipped).toBe(0);
+      expect(inv.find(i => i.id === suitId)?.equipped).toBe(1);
+    });
+
+    it('equipping head armor leaves body armor unaffected', () => {
+      const charId = uuidv4();
+      insertCharacter(charId);
+      const leathersId = insertArmorItem(charId, 'Leathers', ['body'], 1);
+      const helmId = insertArmorItem(charId, 'Light Helmet', ['head'], 0);
+
+      const result = inventoryService.setEquipped(charId, helmId, true);
+
+      expect(result.equipped.id).toBe(helmId);
+      expect(result.unequipped).toHaveLength(0);
+
+      const inv = inventoryService.getInventory(charId);
+      expect(inv.find(i => i.id === leathersId)?.equipped).toBe(1);
+      expect(inv.find(i => i.id === helmId)?.equipped).toBe(1);
+    });
   });
 });

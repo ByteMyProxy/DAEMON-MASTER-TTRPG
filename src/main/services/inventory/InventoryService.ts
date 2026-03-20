@@ -7,6 +7,19 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 // Matches the wizard constant in compliance.ts
 const EQUIPMENT_BUDGET = 2550;
 
+function safeParseCovers(itemData: string): ('head' | 'body')[] {
+  try {
+    const parsed = JSON.parse(itemData);
+    if (!Array.isArray(parsed?.covers)) {
+      return [];
+    }
+    return parsed.covers.filter((v: unknown) => v === 'head' || v === 'body');
+  } catch {
+    console.warn('[InventoryService] safeParseCovers: malformed item_data');
+    return [];
+  }
+}
+
 // SEC: 4KB cap on item_data JSON snapshot per item (T4 from milestone)
 const MAX_ITEM_DATA_BYTES = 4096;
 
@@ -21,6 +34,7 @@ export interface InventoryItem {
   purchase_price: number | null;
   acquired_at: string;
   equipped: 0 | 1;
+  slot?: string | null;
 }
 
 export interface Transaction {
@@ -209,19 +223,70 @@ export class InventoryService {
   /**
    * Toggle equipped state for an inventory item.
    * SEC: Filters by BOTH id AND character_id to prevent cross-character access.
+   * When equipping armor, auto-unequips any existing armor that covers the same slot.
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean): InventoryItem {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set'): { equipped: InventoryItem; unequipped: InventoryItem[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!item) throw new NotFoundError('Inventory item');
 
-    this.db.getDatabase()
-      .prepare('UPDATE character_inventory SET equipped = ? WHERE id = ? AND character_id = ?')
-      .run(equipped ? 1 : 0, inventoryId, characterId);
+    const unequipped: InventoryItem[] = [];
 
-    return { ...item, equipped: equipped ? 1 : 0 };
+    // Determine the slot to assign when equipping armor
+    let newSlot: string | null = item.slot ?? null;
+    if (equipped && item.item_category === 'armor') {
+      try {
+        const parsed = JSON.parse(item.item_data) as Record<string, unknown>;
+        const isSet = parsed.is_set === true;
+        const covers = safeParseCovers(item.item_data);
+        if (forcedSlot) newSlot = forcedSlot;
+        else if (isSet) newSlot = 'set';
+        else if (covers.length === 1) newSlot = covers[0];
+        // covers has both and !is_set and no forcedSlot → leave null
+      } catch { /* keep existing slot */ }
+    }
+
+    const result = this.db.getDatabase().transaction(() => {
+      if (equipped && item.item_category === 'armor') {
+        const incomingCovers = safeParseCovers(item.item_data);
+        // Determine which slots the incoming armor will occupy (for conflict eviction)
+        const slotsToEvict: ('head' | 'body')[] = forcedSlot === 'set'
+          ? ['head', 'body']
+          : forcedSlot
+            ? [forcedSlot]
+            : incomingCovers;
+        const equippedArmor = this.db.getDatabase()
+          .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
+          .all(characterId, inventoryId) as InventoryItem[];
+        for (const existing of equippedArmor) {
+          const existingCovers = safeParseCovers(existing.item_data);
+          const existingSlot = existing.slot as string | null;
+          // A "set" in the existing slot covers both head and body — always conflicts
+          const shouldEvict = existingSlot === 'set'
+            ? slotsToEvict.length > 0
+            : existingSlot
+              ? slotsToEvict.includes(existingSlot as 'head' | 'body')
+              : existingCovers.some(c => slotsToEvict.includes(c));
+          if (shouldEvict) {
+            this.db.getDatabase()
+              .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ?')
+              .run(existing.id);
+            unequipped.push({ ...existing, equipped: 0, slot: null });
+          }
+        }
+      }
+      this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET equipped = ?, slot = ? WHERE id = ? AND character_id = ?')
+        .run(equipped ? 1 : 0, equipped ? newSlot : null, inventoryId, characterId);
+      return {
+        equipped: { ...item, equipped: (equipped ? 1 : 0) as 0 | 1, slot: equipped ? newSlot : null },
+        unequipped,
+      };
+    })();
+
+    return result;
   }
 
   getTransactions(characterId: string): Transaction[] {
@@ -313,19 +378,45 @@ export class InventoryService {
         `).run(uuidv4(), characterId, weaponKey, weapon.name, itemJson, purchasePrice, now);
       }
 
-      // Seed armor (skip string-only items)
+      // Seed armor — one row per slot (head and body may be different items)
       if (data.armor && typeof data.armor === 'object') {
-        const armorJson = JSON.stringify(data.armor);
-        if (armorJson.length <= MAX_ITEM_DATA_BYTES) {
-          const armorName = (data.armor as { name?: string }).name;
-          const armorItemKey = armorName ? `armor:${armorName}` : 'armor:equipped';
-          const armorDisplayName = armorName ?? 'Armor';
-          const armorCatalogEntry = armorName ? this.gameDataService.getItemByKey(armorItemKey) : undefined;
-          const armorPurchasePrice = armorCatalogEntry ? (armorCatalogEntry.item.cost as number | undefined) ?? null : null;
+        const armorData = data.armor as import('../../../shared/types/character.js').CharacterArmor;
+        const headName = armorData.head_name;
+        const bodyName = armorData.body_name;
+
+        type SeedEntry = { slot: string; name: string };
+        let armorEntries: SeedEntry[];
+
+        // Determine set status via catalog lookup (is_set: true means covers both slots simultaneously).
+        // Fallback: if catalog has no entry (e.g. expansion not loaded in test env), same name in
+        // both slots is assumed to be a set item (legacy heuristic).
+        const isSet = (() => {
+          if (!headName || headName !== bodyName) return false;
+          const catalogEntry = this.gameDataService.getItemByKey(`armor:${headName}`);
+          if (!catalogEntry) return true; // No catalog entry — treat same-name pair as set
+          return (catalogEntry.item as Record<string, unknown>)?.is_set === true;
+        })();
+
+        if (isSet && headName) {
+          // Full-body set (e.g. Bodyweight Suit) — one row, slot='set'
+          armorEntries = [{ slot: 'set', name: headName }];
+        } else {
+          armorEntries = [
+            headName ? { slot: 'head', name: headName } : null,
+            bodyName ? { slot: 'body', name: bodyName } : null,
+          ].filter((e): e is SeedEntry => e !== null);
+        }
+
+        for (const entry of armorEntries) {
+          const armorItemKey = `armor:${entry.name}`;
+          const catalogEntry = this.gameDataService.getItemByKey(armorItemKey);
+          const purchasePrice = catalogEntry ? (catalogEntry.item.cost as number | undefined) ?? null : null;
+          const entryJson = JSON.stringify({ ...armorData, slot: entry.slot });
+          if (entryJson.length > MAX_ITEM_DATA_BYTES) continue;
           this.db.getDatabase().prepare(`
-            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?)
-          `).run(uuidv4(), characterId, armorItemKey, armorDisplayName, armorJson, armorPurchasePrice, now);
+            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, slot)
+            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?, ?)
+          `).run(uuidv4(), characterId, armorItemKey, entry.name, entryJson, purchasePrice, now, entry.slot);
         }
       }
 

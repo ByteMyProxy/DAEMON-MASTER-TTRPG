@@ -181,18 +181,11 @@ export class CombatService {
         const newSp = safeNumber(Math.max(0, currentSp - 1)); // SP ablation
         const penetrating = safeNumber(Math.max(0, damageRoll.total - currentSp));
 
-        // Update armor SP - upgrade flat format to structured to preserve max
+        // Update armor SP
         if (!state.character.armor || typeof state.character.armor !== 'object') {
           state.character.armor = {
             head_sp: { current: 0, max: 0 },
             body_sp: { current: 0, max: 0 },
-          };
-        }
-        if (!('head_sp' in state.character.armor)) {
-          const flat = state.character.armor as { head?: number; body?: number };
-          state.character.armor = {
-            head_sp: { current: flat.head ?? 0, max: flat.head ?? 0 },
-            body_sp: { current: flat.body ?? 0, max: flat.body ?? 0 },
           };
         }
         const structured = state.character.armor as {
@@ -410,18 +403,11 @@ export class CombatService {
         const spBefore = locationArmor.current;
         const newSp = safeNumber(Math.min(locationArmor.max, spBefore + amount));
 
-        // Upgrade flat format to structured to preserve max
+        // Update armor SP
         if (!state.character.armor || typeof state.character.armor !== 'object') {
           state.character.armor = {
             head_sp: { current: 0, max: 0 },
             body_sp: { current: 0, max: 0 },
-          };
-        }
-        if (!('head_sp' in state.character.armor)) {
-          const flat = state.character.armor as { head?: number; body?: number };
-          state.character.armor = {
-            head_sp: { current: flat.head ?? 0, max: flat.head ?? 0 },
-            body_sp: { current: flat.body ?? 0, max: flat.body ?? 0 },
           };
         }
         const repairStructured = state.character.armor as {

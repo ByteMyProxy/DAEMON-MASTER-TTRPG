@@ -74,25 +74,14 @@ const spValueSchema = {
 };
 
 const armorSchema = {
-  oneOf: [
-    {
-      type: 'object' as const,
-      properties: {
-        head: { type: 'number' as const, minimum: 0, maximum: 50 },
-        body: { type: 'number' as const, minimum: 0, maximum: 50 }
-      },
-      additionalProperties: false
-    },
-    {
-      type: 'object' as const,
-      properties: {
-        head_sp: spValueSchema,
-        body_sp: spValueSchema,
-        name: { type: 'string' as const, maxLength: 100 }
-      },
-      additionalProperties: false
-    }
-  ]
+  type: 'object' as const,
+  properties: {
+    head_sp: spValueSchema,
+    body_sp: spValueSchema,
+    head_name: { type: 'string' as const, maxLength: 100 },
+    body_name: { type: 'string' as const, maxLength: 100 },
+  },
+  additionalProperties: false
 };
 
 export const LibraryCharacterSchema = {
