@@ -12,10 +12,18 @@ interface ItemCardProps {
   cost: number;
   category: string;
   availability?: string;
+  covers?: ('head' | 'body')[];
+  is_set?: boolean;
   characterId: string;
 }
 
-export function ItemCard({ itemKey, name, cost, category, availability, characterId }: ItemCardProps) {
+function armorSlotLabel(covers: ('head' | 'body')[], is_set?: boolean): string {
+  if (is_set) return 'Set';
+  if (covers.length === 1) return covers[0] === 'head' ? 'Head' : 'Body';
+  return 'Head or Body';
+}
+
+export function ItemCard({ itemKey, name, cost, category, availability, covers, is_set, characterId }: ItemCardProps) {
   const { wishlist, addToWishlist, removeFromWishlist } = useInventoryStore();
   const openWindow = useWindowManagerStore((s) => s.openWindow)
 
@@ -42,6 +50,9 @@ export function ItemCard({ itemKey, name, cost, category, availability, characte
             <p className="text-sm font-medium text-text truncate">{name}</p>
             <div className="flex items-center gap-1 mt-1">
               <Badge variant="default" className="text-xs">{category}</Badge>
+              {covers && covers.length > 0 && (
+                <Badge variant="outline" className="text-xs">{armorSlotLabel(covers, is_set)}</Badge>
+              )}
               {availability && (
                 <span className="text-xs text-text-muted">{availability}</span>
               )}

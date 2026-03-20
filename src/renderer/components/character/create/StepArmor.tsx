@@ -49,8 +49,9 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
     ? armorCatalog.find((a) => a.name === selectedBody)
     : undefined;
 
-  const isFullBodyArmor = (armor: Armor) =>
-    armor.covers?.includes('head') && armor.covers?.includes('body');
+  // A "set" is armor that simultaneously covers BOTH head and body (e.g. Bodyweight Suit).
+  // Items with covers: ["head","body"] but is_set absent/false fit in EITHER slot (player's choice).
+  const isFullBodyArmor = (armor: Armor) => armor.is_set === true;
 
   const handleSelect = (_slot: 'head' | 'body', armor: Armor) => {
     if (isFullBodyArmor(armor)) {

@@ -10,6 +10,8 @@ interface CatalogEntry {
   cost: number;
   category: string;
   availability?: string;
+  covers?: ('head' | 'body')[];
+  is_set?: boolean;
 }
 
 interface CatalogData {
@@ -45,12 +47,18 @@ function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
       const itemKey = `${category}:${name.toLowerCase()}`;
       if (seen.has(itemKey)) continue;
       seen.add(itemKey);
+      const covers = category === 'armor' && Array.isArray(item.covers)
+        ? (item.covers as unknown[]).filter((v): v is 'head' | 'body' => v === 'head' || v === 'body')
+        : undefined;
+      const is_set = category === 'armor' && item.is_set === true ? true : undefined;
       entries.push({
         itemKey,
         name,
         cost,
         category,
         availability: normalizeAvailability(item),
+        covers,
+        is_set,
       });
     }
   }
@@ -145,23 +153,56 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
       {/* Results count */}
       <p className="text-xs text-text-muted">{filtered.length} item{filtered.length !== 1 ? 's' : ''}</p>
 
-      {/* Item grid */}
-      <div className="grid grid-cols-1 gap-2">
-        {filtered.map((entry) => (
-          <ItemCard
-            key={entry.itemKey}
-            itemKey={entry.itemKey}
-            name={entry.name}
-            cost={entry.cost}
-            category={entry.category}
-            availability={entry.availability}
-            characterId={characterId}
-          />
-        ))}
-        {filtered.length === 0 && (
-          <p className="text-sm text-text-muted text-center py-8">No items found</p>
-        )}
-      </div>
+      {/* Item grid — armor splits into Head / Body subsections */}
+      {selectedCategory === 'armor' && filtered.length > 0 ? (
+        <div className="space-y-4">
+          {(['head', 'body'] as const).map((slot) => {
+            const slotItems = filtered.filter((e) => e.covers?.includes(slot));
+            if (slotItems.length === 0) return null;
+            return (
+              <div key={slot}>
+                <p className="text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">
+                  {slot === 'head' ? 'Head Armor' : 'Body Armor'}
+                </p>
+                <div className="grid grid-cols-1 gap-2">
+                  {slotItems.map((entry) => (
+                    <ItemCard
+                      key={entry.itemKey}
+                      itemKey={entry.itemKey}
+                      name={entry.name}
+                      cost={entry.cost}
+                      category={entry.category}
+                      availability={entry.availability}
+                      covers={entry.covers}
+                      is_set={entry.is_set}
+                      characterId={characterId}
+                    />
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-2">
+          {filtered.map((entry) => (
+            <ItemCard
+              key={entry.itemKey}
+              itemKey={entry.itemKey}
+              name={entry.name}
+              cost={entry.cost}
+              category={entry.category}
+              availability={entry.availability}
+              covers={entry.covers}
+              is_set={entry.is_set}
+              characterId={characterId}
+            />
+          ))}
+          {filtered.length === 0 && (
+            <p className="text-sm text-text-muted text-center py-8">No items found</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

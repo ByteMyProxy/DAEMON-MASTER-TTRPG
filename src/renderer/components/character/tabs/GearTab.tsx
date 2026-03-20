@@ -130,9 +130,29 @@ function StatChips({ item }: { item: InventoryItem }) {
     const p = safeParseItemData(item.item_data);
     const sp = entry?.sp ?? (typeof p.sp === 'number' ? p.sp : null);
     if (sp === null) return null;
+
+    // Slot label: use stored slot column, or infer from covers/is_set
+    let slotLabel: string | null = null;
+    if (item.slot === 'set') slotLabel = 'SET';
+    else if (item.slot === 'head') slotLabel = 'HEAD';
+    else if (item.slot === 'body') slotLabel = 'BODY';
+    else {
+      // Infer from catalog or item_data when slot column is null (market purchases)
+      const isSet = (entry as Record<string, unknown> | undefined)?.is_set === true || p.is_set === true;
+      const covers = entry?.covers ?? (Array.isArray(p.covers) ? p.covers as string[] : []);
+      if (isSet) slotLabel = 'SET';
+      else if (covers.length === 1 && covers[0] === 'head') slotLabel = 'HEAD';
+      else if (covers.length === 1 && covers[0] === 'body') slotLabel = 'BODY';
+    }
+
     return (
       <div className="flex items-center gap-1.5 shrink-0">
         <span className="text-[10px] font-semibold text-warning" style={mono}>SP {sp}</span>
+        {slotLabel && (
+          <span className="text-[9px] font-semibold px-1 py-0.5 rounded-sm border border-warning/30 text-warning/70 tracking-wide uppercase">
+            {slotLabel}
+          </span>
+        )}
       </div>
     );
   }
@@ -257,7 +277,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 
 interface InventoryRowProps {
   item: InventoryItem;
-  onEquip: (id: string, equipped: boolean) => void;
+  onEquip: (id: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => void;
   onSell: (id: string) => void;
   expanded: boolean;
   onToggle: () => void;
@@ -269,6 +289,12 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
   const showQty = item.quantity > 1 || isAmmo;
+  // "Either-slot" armor: covers both head and body but is not a set (player picks the slot)
+  const isEitherSlotArmor = item.item_category === 'armor'
+    && parsed.is_set !== true
+    && Array.isArray(parsed.covers)
+    && (parsed.covers as string[]).includes('head')
+    && (parsed.covers as string[]).includes('body');
   return (
     <div>
       <div
@@ -292,19 +318,43 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
             </span>
           )}
           {!isAmmo && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className={`h-7 w-7 p-0 transition-colors ${
-                isEquipped
-                  ? 'text-neon-cyan hover:text-neon-cyan/70'
-                  : 'text-text-muted hover:text-neon-cyan'
-              }`}
-              title={isEquipped ? 'Unequip' : 'Equip'}
-              onClick={() => onEquip(item.id, !isEquipped)}
-            >
-              {isEquipped ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
-            </Button>
+            isEitherSlotArmor && !isEquipped ? (
+              // Either-slot armor: show HEAD / BODY slot picker instead of generic equip
+              <div className="flex gap-0.5">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-1.5 text-[10px] font-semibold text-text-muted hover:text-warning transition-colors"
+                  title="Equip to head slot"
+                  onClick={() => onEquip(item.id, true, 'head')}
+                >
+                  H
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-1.5 text-[10px] font-semibold text-text-muted hover:text-warning transition-colors"
+                  title="Equip to body slot"
+                  onClick={() => onEquip(item.id, true, 'body')}
+                >
+                  B
+                </Button>
+              </div>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`h-7 w-7 p-0 transition-colors ${
+                  isEquipped
+                    ? 'text-neon-cyan hover:text-neon-cyan/70'
+                    : 'text-text-muted hover:text-neon-cyan'
+                }`}
+                title={isEquipped ? 'Unequip' : 'Equip'}
+                onClick={() => onEquip(item.id, !isEquipped)}
+              >
+                {isEquipped ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
+              </Button>
+            )
           )}
           <Button
             variant="ghost"
@@ -336,10 +386,7 @@ function normalizeArmor(armor: CyberpunkCharacter['armor']): {
   body: { current: number; max: number };
 } | null {
   if (!armor) return null;
-  if ('head_sp' in armor) return { head: armor.head_sp, body: armor.body_sp };
-  const flat = armor as { head?: number; body?: number };
-  const h = flat.head ?? 0, b = flat.body ?? 0;
-  return { head: { current: h, max: h }, body: { current: b, max: b } };
+  return { head: armor.head_sp, body: armor.body_sp };
 }
 
 // ── Main component ─────────────────────────────────────────────────────────
@@ -371,9 +418,9 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
     setExpandedId(prev => prev === id ? null : id);
   }
 
-  async function handleEquip(inventoryId: string, equipped: boolean) {
+  async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') {
     if (!characterId) return;
-    await setEquipped(characterId, inventoryId, equipped);
+    await setEquipped(characterId, inventoryId, equipped, slot);
   }
 
   async function handleSell(inventoryId: string) {
