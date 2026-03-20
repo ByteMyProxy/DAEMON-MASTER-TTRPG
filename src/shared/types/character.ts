@@ -52,7 +52,8 @@ export interface CharacterCyberware {
 export interface CharacterArmor {
   head_sp: { current: number; max: number };
   body_sp: { current: number; max: number };
-  name?: string;  // Display name of the selected armor type (e.g., "Bodyweight Suit")
+  head_name?: string;
+  body_name?: string;
 }
 
 export interface CharacterSkill {
@@ -88,7 +89,7 @@ export interface CyberpunkCharacter {
   gear?: (string | GearItem)[];
   fashion?: { name: string; cost: number }[];
   weapons?: (string | CharacterWeapon)[];
-  armor?: { head?: number; body?: number } | CharacterArmor;
+  armor?: CharacterArmor;
   money?: number;
   lifepath?: string;
   ip?: number;

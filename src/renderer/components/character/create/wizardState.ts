@@ -235,10 +235,7 @@ export function wizardReducer(
         delete newSelections[action.slot];
       }
 
-      const currentArmor =
-        state.character.armor && 'head_sp' in state.character.armor
-          ? (state.character.armor as CharacterArmor)
-          : undefined;
+      const currentArmor = state.character.armor as CharacterArmor | undefined;
 
       let headSp = currentArmor?.head_sp ?? { current: 0, max: 0 };
       let bodySp = currentArmor?.body_sp ?? { current: 0, max: 0 };
@@ -254,15 +251,18 @@ export function wizardReducer(
       }
 
       const hasArmor = newSelections.head || newSelections.body;
-      // Prefer body slot name (most characters select body armor); fall back to head
-      const armorName = newSelections.body || newSelections.head;
 
       return {
         ...state,
         armorSelections: newSelections,
         character: {
           ...state.character,
-          armor: hasArmor ? { head_sp: headSp, body_sp: bodySp, name: armorName } : undefined,
+          armor: hasArmor ? {
+            head_sp: headSp,
+            body_sp: bodySp,
+            head_name: newSelections.head,
+            body_name: newSelections.body,
+          } : undefined,
         },
       };
     }
@@ -496,7 +496,10 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
     locks: {},
     method: 'complete-package',
     equipmentBudget: { spent: 0, fashionSpent: 0 },
-    armorSelections: {},
+    armorSelections: character.armor ? {
+      head: character.armor.head_name,
+      body: character.armor.body_name,
+    } : {},
     fashionItems: (character.fashion || []),
     programSelections: (character.gear || [])
       .filter((g): g is GearItem => typeof g !== 'string' && g.category === 'Program')

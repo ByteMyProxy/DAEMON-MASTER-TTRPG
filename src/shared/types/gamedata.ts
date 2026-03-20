@@ -56,6 +56,9 @@ export interface Armor {
   sp: number;           // Stopping Power
   penalty: number;      // REF/DEX penalty (0 for light armor)
   covers: ('head' | 'body')[];
+  /** True only for "set" armor (e.g. Bodyweight Suit) that simultaneously covers head AND body.
+   *  Items with covers: ["head","body"] but is_set absent/false fit in EITHER slot (player's choice). */
+  is_set?: boolean;
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   notes?: string;
