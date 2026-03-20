@@ -46,7 +46,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
   const cyberware = (state.character.cyberware ?? []).filter(
     (c): c is CharacterCyberware => typeof c !== 'string'
   );
-  const gear = state.character.gear ?? [];
+  const gear = (state.character.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
 
   const armorData =
     state.character.armor && 'head_sp' in state.character.armor

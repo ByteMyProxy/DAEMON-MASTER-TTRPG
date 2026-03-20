@@ -123,7 +123,28 @@ export const LibraryCharacterSchema = {
     },
     skills: { type: 'array' as const, maxItems: 100, items: skillItemSchema },
     cyberware: { type: 'array' as const, maxItems: 100, items: cyberwareItemSchema },
-    gear: { type: 'array' as const, maxItems: 100, items: { type: 'string' as const, maxLength: 200 } },
+    gear: { type: 'array' as const, maxItems: 100, items: { oneOf: [
+      { type: 'string' as const, maxLength: 200 },
+      {
+        type: 'object' as const,
+        required: ['name', 'cost', 'category'] as const,
+        properties: {
+          name: { type: 'string' as const, maxLength: 200 },
+          cost: { type: 'number' as const, minimum: 0, maximum: 1000000 },
+          category: { type: 'string' as const, maxLength: 100 }
+        },
+        additionalProperties: false
+      }
+    ] } },
+    fashion: { type: 'array' as const, maxItems: 100, items: {
+      type: 'object' as const,
+      required: ['name', 'cost'] as const,
+      properties: {
+        name: { type: 'string' as const, maxLength: 200 },
+        cost: { type: 'number' as const, minimum: 0, maximum: 100000 }
+      },
+      additionalProperties: false
+    } },
     weapons: { type: 'array' as const, maxItems: 50, items: weaponItemSchema },
     armor: armorSchema,
     money: { type: 'number' as const, minimum: 0, maximum: 100000000 },
@@ -137,7 +158,7 @@ export const LibraryCharacterSchema = {
     role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 }
   },
   additionalProperties: false,
-  maxProperties: 21
+  maxProperties: 22
 };
 
 const ajv = new Ajv();

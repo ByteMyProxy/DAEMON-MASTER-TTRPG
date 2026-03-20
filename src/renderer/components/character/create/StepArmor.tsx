@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
-import { computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
+import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
 import { apiClient } from '@/lib/api';
 import { useSourcebookStore } from '@/state/sourcebookStore';
 import type { StepProps } from './WizardShell';
@@ -26,6 +26,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
     return armorCatalog.filter((a) => a.source === state.sourcebookFilter);
   }, [armorCatalog, state.sourcebookFilter]);
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+  const remaining = EQUIPMENT_BUDGET - budget.spent;
 
   const headArmors = useMemo(
     () => filteredArmor.filter((a) => a.covers?.includes('head')),
@@ -121,6 +122,9 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {items.map((a) => {
           const isSelected = a.name === selectedName;
+          const costAffordability = isSelected
+            ? 'default'
+            : getAffordabilityVariant(a.cost, remaining);
           return (
             <CatalogCard
               key={a.name}
@@ -130,12 +134,11 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
               onAdd={isSelected ? undefined : () => handleSelect(slot, a)}
               onRemove={isSelected ? () => handleDeselect(slot) : undefined}
               notes={a.notes}
+              costVariant={costAffordability}
             >
               <p>
                 SP {a.sp}
                 {a.penalty !== 0 ? ` \u00b7 Penalty ${a.penalty}` : ''}
-                {' \u00b7 '}
-                {(a.covers ?? []).join(', ')}
               </p>
             </CatalogCard>
           );
