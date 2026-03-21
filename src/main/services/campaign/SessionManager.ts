@@ -132,10 +132,11 @@ export class SessionManager {
       ? db.prepare('SELECT id, role, content, metadata_json, feedback_json, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC').all(sessionRow.id) as unknown[]
       : [];
 
-    // Capture inventory if a library character is assigned
+    // Capture inventory if a campaign-scoped character copy exists
     let inventory: SnapshotInventory | null = null;
-    if (worldState.library_character_id) {
-      const charId = worldState.library_character_id;
+    const campCharRow = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string } | undefined;
+    if (campCharRow) {
+      const charId = campCharRow.id;
       const moneyRow = db.prepare('SELECT balance FROM character_money WHERE character_id = ?').get(charId) as { balance: number } | undefined;
       const balance = moneyRow?.balance ?? 0;
       const items = db.prepare(
