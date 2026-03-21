@@ -67,7 +67,7 @@ export class CharacterManager {
 
   async list(): Promise<LibraryCharacter[]> {
     const stmt = this.db.getDatabase().prepare(
-      'SELECT id, name, role, data, origin, created_at, updated_at FROM characters ORDER BY updated_at DESC LIMIT 200'
+      'SELECT id, name, role, data, origin, created_at, updated_at FROM characters WHERE campaign_id IS NULL ORDER BY updated_at DESC LIMIT 200'
     );
     const rows = stmt.all() as Array<{ id: string; name: string; role: CyberpunkRole; data: string; origin: string | null; created_at: string; updated_at: string }>;
     const results: LibraryCharacter[] = [];
@@ -131,7 +131,7 @@ export class CharacterManager {
     const cutoff = new Date(Date.now() - windowSeconds * 1000).toISOString();
     const stmt = this.db.getDatabase().prepare(
       `SELECT id, name, role, data, origin, created_at, updated_at FROM characters
-       WHERE name = ? AND origin = 'exported' AND created_at > ?
+       WHERE name = ? AND origin = 'exported' AND campaign_id IS NULL AND created_at > ?
        ORDER BY created_at DESC LIMIT 1`
     );
     const row = stmt.get(characterName, cutoff) as { id: string; name: string; role: CyberpunkRole; data: string; origin: string | null; created_at: string; updated_at: string } | undefined;

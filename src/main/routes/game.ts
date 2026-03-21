@@ -269,13 +269,22 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
     if (!isValidUUID(req.params.campaignId)) {
       throw new ValidationError('Invalid campaign_id format');
     }
-    const data = await svc.combatService.getCharacterData(req.params.campaignId);
+    const campaignId = req.params.campaignId;
+    const data = await svc.combatService.getCharacterData(campaignId);
+
+    // Safety-net: V24 migration creates DB rows for all existing campaigns.
+    // If a row is missing here it is a post-migration anomaly — log and continue.
+    if (data.character && !data.campaign_character_id) {
+      console.warn(`[lazy-migrate] No campaign character row found for campaign ${campaignId} after V24 migration`);
+    }
+
     res.set('Cache-Control', 'no-store');
     res.json({
       character: data.character,
       reputation: data.reputation,
       corpo_heat: data.corpo_heat,
-      library_character_id: data.library_character_id,
+      source_character_id: data.source_character_id,
+      campaign_character_id: data.campaign_character_id,
     });
   } catch (error) { next(error); }
 });

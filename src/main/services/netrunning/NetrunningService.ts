@@ -1252,7 +1252,10 @@ Return ONLY the JSON array, no markdown fences.`;
 
     let inventoryFallbackNames: string[] | null = null;
     if (!preDeckEntry) {
-      const charId = preState?.library_character_id;
+      const campCharRow = this.db.getDatabase()
+        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+        .get(campaignId) as { id: string } | undefined;
+      const charId = campCharRow?.id;
       if (charId) {
         const rows = this.db.getDatabase()
           .prepare('SELECT item_name FROM character_inventory WHERE character_id = ? AND equipped = 1')
