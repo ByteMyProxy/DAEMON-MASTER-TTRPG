@@ -502,17 +502,13 @@ describe('Character-Campaign Integration E2E', () => {
 
       await campaignManager.assignCharacter(campaign.id, char.data, char.id);
 
-      // campaign_character_id should be written to world-state.json
-      const ws = readWorldState(campaign.id);
-      expect(ws.campaign_character_id).toBeDefined();
-      expect(typeof ws.campaign_character_id).toBe('string');
-
       // A characters row with campaign_id = campaign.id should exist
       const row = db.getDatabase()
-        .prepare('SELECT id, campaign_id FROM characters WHERE campaign_id = ?')
-        .get(campaign.id) as { id: string; campaign_id: string } | undefined;
+        .prepare('SELECT id, campaign_id, source_character_id FROM characters WHERE campaign_id = ?')
+        .get(campaign.id) as { id: string; campaign_id: string; source_character_id: string | null } | undefined;
       expect(row).toBeDefined();
-      expect(row!.id).toBe(ws.campaign_character_id);
+      expect(row!.campaign_id).toBe(campaign.id);
+      expect(row!.source_character_id).toBe(char.id);
     });
 
     it('should isolate inventory between two campaigns sharing the same library character', async () => {
@@ -524,19 +520,18 @@ describe('Character-Campaign Integration E2E', () => {
       await campaignManager.assignCharacter(campaign1.id, char.data, char.id);
       await campaignManager.assignCharacter(campaign2.id, char.data, char.id);
 
-      const ws1 = readWorldState(campaign1.id);
-      const ws2 = readWorldState(campaign2.id);
-
-      // Each campaign gets its own campaign_character_id
-      expect(ws1.campaign_character_id).toBeDefined();
-      expect(ws2.campaign_character_id).toBeDefined();
-      expect(ws1.campaign_character_id).not.toBe(ws2.campaign_character_id);
+      // Each campaign gets its own campaign character row
+      const row1 = db.getDatabase().prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaign1.id) as { id: string } | undefined;
+      const row2 = db.getDatabase().prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaign2.id) as { id: string } | undefined;
+      expect(row1).toBeDefined();
+      expect(row2).toBeDefined();
+      expect(row1!.id).not.toBe(row2!.id);
 
       // Give money only to campaign1's copy
-      inventoryService.adjustBalance(ws1.campaign_character_id!, 500, 'Test grant', 'adjustment');
+      inventoryService.adjustBalance(row1!.id, 500, 'Test grant', 'adjustment');
 
-      const bal1 = inventoryService.getBalance(ws1.campaign_character_id!);
-      const bal2 = inventoryService.getBalance(ws2.campaign_character_id!);
+      const bal1 = inventoryService.getBalance(row1!.id);
+      const bal2 = inventoryService.getBalance(row2!.id);
 
       // Campaign2 balance should be unaffected
       expect(bal1).toBeGreaterThan(bal2);

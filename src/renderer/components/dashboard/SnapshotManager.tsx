@@ -25,7 +25,7 @@ export function SnapshotManager() {
   const { snapshots, fetchSnapshots, saveSnapshot, restoreSnapshot, fetchActiveSession, deleteSnapshot } = useSessionStore();
   const loadHistory = useChatStore((s) => s.loadHistory);
   const fetchInventory = useInventoryStore((s) => s.fetchInventory);
-  const libraryCharacterId = useCharacterStore((s) => s.libraryCharacterId);
+  const sourceCharacterId = useCharacterStore((s) => s.sourceCharacterId);
   const campaignCharacterId = useCharacterStore((s) => s.campaignCharacterId);
 
   const [snapshotName, setSnapshotName] = useState('');
@@ -77,7 +77,7 @@ export function SnapshotManager() {
           await loadHistory(freshCampaign.id, freshSession.id);
         }
       }
-      const characterIdForInventory = campaignCharacterId ?? libraryCharacterId;
+      const characterIdForInventory = campaignCharacterId ?? sourceCharacterId;
       if (characterIdForInventory) {
         await fetchInventory(characterIdForInventory);
       }

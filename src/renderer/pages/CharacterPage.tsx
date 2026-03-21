@@ -27,7 +27,7 @@ interface CharacterPageProps {
 export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: CharacterPageProps = {}) {
   const [wizardState, setWizardState] = useState<{ mode: 'create' | 'edit'; editId?: string } | null>(null);
 
-  const { activeCharacter, libraryCharacterId, campaignCharacterId, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
+  const { activeCharacter, sourceCharacterId, campaignCharacterId, loading, error, fetchCharacter, clear, exportCharacter, unassignCharacter } = useCharacterStore();
   const { libraryCharacters, loading: libraryLoading, error: libraryError, fetchLibraryCharacters } = useCharacterLibraryStore();
   const { campaigns, activeCampaign, fetchCampaigns, activateCampaign } = useCampaignStore();
 
@@ -107,7 +107,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
   }, [pushHistory]);
 
   // Fetch inventory when a campaign character is loaded so GM context includes gear
-  const characterIdForInventory = campaignCharacterId ?? libraryCharacterId;
+  const characterIdForInventory = campaignCharacterId ?? sourceCharacterId;
   useEffect(() => {
     if (characterIdForInventory) void fetchInventory(characterIdForInventory);
   }, [characterIdForInventory, fetchInventory]);

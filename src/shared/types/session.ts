@@ -111,8 +111,6 @@ export interface CyberdeckLoadout {
 
 export interface WorldState {
   character: CyberpunkCharacter | null;
-  library_character_id?: string;    // UUID of the library character assigned to this campaign
-  campaign_character_id?: string;   // UUID of the campaign-scoped character copy (isolates inventory)
   npcs: WorldStateNPC[];
   locations: WorldStateLocation[];
   facts: WorldStateFact[];

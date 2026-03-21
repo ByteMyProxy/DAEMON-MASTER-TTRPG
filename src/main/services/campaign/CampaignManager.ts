@@ -231,15 +231,20 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = character;
-          if (libraryCharacterId) state.library_character_id = libraryCharacterId;
-          state.campaign_character_id = campaignCharacterId;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
         this.dataDir
       );
 
-      // Step 4: Synchronize campaign.character_name with world-state.json
+      // Step 4: Write source_character_id to the campaign character row in DB
+      if (libraryCharacterId) {
+        this.db.getDatabase()
+          .prepare('UPDATE characters SET source_character_id = ? WHERE id = ?')
+          .run(libraryCharacterId, campaignCharacterId);
+      }
+
+      // Step 5: Synchronize campaign.character_name with world-state.json
       // Defense-in-depth: DOMPurify strips HTML tags from name before storage.
       // The parameterized query below already prevents SQL injection; this guards
       // against stored XSS if the name is later rendered as HTML.
@@ -262,7 +267,6 @@ export class CampaignManager {
           wsPath,
           (state) => {
             state.character = null;
-            delete state.campaign_character_id;
             return state;
           },
           CampaignManager.DEFAULT_WORLD_STATE,
@@ -310,8 +314,6 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = null;
-          delete state.library_character_id;
-          delete state.campaign_character_id;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -367,43 +369,4 @@ export class CampaignManager {
     return state.character || null;
   }
 
-  /**
-   * Returns the library character UUID assigned to this campaign, or null if none.
-   * Used to look up runtime inventory (character_inventory table) for GM world state.
-   */
-  async getLibraryCharacterId(campaignId: string): Promise<string | null> {
-    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
-    validatePath(wsPath, this.dataDir);
-    const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
-    return state.library_character_id ?? null;
-  }
-
-  /**
-   * Returns the campaign-scoped character UUID for this campaign, or null if none.
-   * This is the row whose inventory is isolated to this campaign.
-   */
-  async getCampaignCharacterId(campaignId: string): Promise<string | null> {
-    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
-    validatePath(wsPath, this.dataDir);
-    const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
-    return state.campaign_character_id ?? null;
-  }
-
-  /**
-   * Writes the campaign_character_id to world-state.json.
-   * Used by lazy migration to backfill the field for pre-fix campaigns.
-   */
-  async assignCampaignCharacterId(campaignId: string, campaignCharacterId: string): Promise<void> {
-    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
-    validatePath(wsPath, this.dataDir);
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        state.campaign_character_id = campaignCharacterId;
-        return state;
-      },
-      CampaignManager.DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-  }
 }

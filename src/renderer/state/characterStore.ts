@@ -8,7 +8,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 interface CharacterState {
   characters: CharacterSummary[];
   activeCharacter: CyberpunkCharacter | null;
-  libraryCharacterId: string | null;
+  sourceCharacterId: string | null;
   campaignCharacterId: string | null;
   loading: boolean;
   error: string | null;
@@ -24,7 +24,7 @@ interface CharacterState {
 export const useCharacterStore = create<CharacterState>((set) => ({
   characters: [],
   activeCharacter: null,
-  libraryCharacterId: null,
+  sourceCharacterId: null,
   campaignCharacterId: null,
   loading: false,
   error: null,
@@ -48,12 +48,12 @@ export const useCharacterStore = create<CharacterState>((set) => ({
     try {
       const data = await apiClient.get<{
         character: CyberpunkCharacter | null;
-        library_character_id: string | null;
+        source_character_id: string | null;
         campaign_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
       set({
         activeCharacter: data.character,
-        libraryCharacterId: data.library_character_id ?? null,
+        sourceCharacterId: data.source_character_id ?? null,
         campaignCharacterId: data.campaign_character_id ?? null,
         loading: false,
       });
@@ -75,13 +75,13 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       // This fetches the updated world-state.json to show assigned character
       const data = await apiClient.get<{
         character: CyberpunkCharacter | null;
-        library_character_id: string | null;
+        source_character_id: string | null;
         campaign_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
 
       set({
         activeCharacter: data.character,
-        libraryCharacterId: data.library_character_id ?? null,
+        sourceCharacterId: data.source_character_id ?? null,
         campaignCharacterId: data.campaign_character_id ?? null,
         loading: false,
       });
@@ -104,7 +104,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/unassign-character`, {});
       set({
         activeCharacter: null,
-        libraryCharacterId: null,
+        sourceCharacterId: null,
         campaignCharacterId: null,
         loading: false,
       });
@@ -138,7 +138,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
 
   clear: () => set({
     activeCharacter: null,
-    libraryCharacterId: null,
+    sourceCharacterId: null,
     campaignCharacterId: null,
     error: null,
   }),

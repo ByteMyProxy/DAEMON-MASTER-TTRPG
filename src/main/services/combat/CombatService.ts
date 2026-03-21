@@ -463,18 +463,21 @@ export class CombatService {
     character: import('../../../shared/types/character.js').CyberpunkCharacter | null;
     reputation: import('../../../shared/types/session.js').ReputationState;
     corpo_heat: import('../../../shared/types/session.js').CorpoHeatState;
-    library_character_id: string | null;
+    source_character_id: string | null;
     campaign_character_id: string | null;
   }> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
     const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
+    const campChar = this.db.getDatabase()
+      .prepare('SELECT id, source_character_id FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string; source_character_id: string | null } | undefined;
     return {
       character: state.character,
       reputation: state.reputation,
       corpo_heat: state.corpo_heat,
-      library_character_id: state.library_character_id ?? null,
-      campaign_character_id: state.campaign_character_id ?? null,
+      source_character_id: campChar?.source_character_id ?? null,
+      campaign_character_id: campChar?.id ?? null,
     };
   }
 
