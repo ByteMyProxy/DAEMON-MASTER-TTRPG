@@ -389,7 +389,7 @@ export function ChatPanel() {
     });
     mechanicsDispatcher.register('character', (mutations) => {
       const charState = useCharacterStore.getState();
-      const characterIdForInventory = charState.campaignCharacterId ?? charState.libraryCharacterId;
+      const characterIdForInventory = charState.campaignCharacterId ?? charState.sourceCharacterId;
       for (const m of mutations) {
         if (m.field === 'character.money' && m.delta !== undefined && characterIdForInventory) {
           void useInventoryStore.getState().adjustBalance(
@@ -403,7 +403,7 @@ export function ChatPanel() {
     // inventory namespace: handles LLM mutations that use `inventory.balance` field
     mechanicsDispatcher.register('inventory', (mutations) => {
       const charState = useCharacterStore.getState();
-      const characterIdForInventory = charState.campaignCharacterId ?? charState.libraryCharacterId;
+      const characterIdForInventory = charState.campaignCharacterId ?? charState.sourceCharacterId;
       if (!characterIdForInventory) return;
       for (const m of mutations) {
         if (m.field === 'inventory.balance' && m.delta !== undefined) {

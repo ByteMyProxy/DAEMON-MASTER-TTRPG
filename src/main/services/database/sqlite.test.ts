@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(23);
+    expect(version.version).toBe(25);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(23);
+    expect(version.version).toBe(25);
     db2.close();
   });
 
@@ -519,6 +519,20 @@ describe('DatabaseService - migrations', () => {
     const indexes = (db.getDatabase().prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='characters'").all() as Array<{ name: string }>).map(i => i.name);
     expect(indexes).toContain('idx_characters_campaign_unique');
     expect(indexes).toContain('idx_characters_campaign');
+    db.close();
+  });
+
+  it('V24 migration: adds source_character_id column to characters', () => {
+    const db = new DatabaseService(TEST_DB);
+    const columns = (db.getDatabase().prepare('PRAGMA table_info(characters)').all() as Array<{ name: string }>).map(c => c.name);
+    expect(columns).toContain('source_character_id');
+    db.close();
+  });
+
+  it('V25 migration: schema version is 25 and migration runs without error', () => {
+    const db = new DatabaseService(TEST_DB);
+    const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
+    expect(ver.version).toBe(25);
     db.close();
   });
 

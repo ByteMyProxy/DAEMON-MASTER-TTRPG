@@ -117,9 +117,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     }
     ragContext = await svc.ragSearch.getGMContext({ query: ragQuery });
     const character = await svc.campaignManager.exportCharacter(campaignId);
-    const campaignCharId = await svc.campaignManager.getCampaignCharacterId(campaignId);
-    const libraryCharId = await svc.campaignManager.getLibraryCharacterId(campaignId);
-    const inventoryCharId = campaignCharId ?? libraryCharId;
+    const campaignCharRow = svc.db.getDatabase()
+      .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string } | undefined;
+    const inventoryCharId = campaignCharRow?.id ?? null;
     const inventory = inventoryCharId ? svc.inventoryService.getInventory(inventoryCharId) : [];
     // Reputation/heat is ambient world state — always included server-side so the GM
     // is aware regardless of which UI windows the player has open.

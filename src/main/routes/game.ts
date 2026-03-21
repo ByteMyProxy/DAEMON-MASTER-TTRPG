@@ -272,43 +272,10 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
     const campaignId = req.params.campaignId;
     const data = await svc.combatService.getCharacterData(campaignId);
 
-    // Lazy migration: pre-fix campaigns have a character but no campaign_character_id.
-    // Transparently create the campaign copy on first load so inventory is isolated.
-    let campaignCharacterId = data.campaign_character_id;
-    if (data.character && !campaignCharacterId && data.library_character_id) {
-      try {
-        const db = svc.db.getDatabase();
-        const now = new Date().toISOString();
-        const newId = (await import('uuid')).v4();
-        db.prepare(
-          `INSERT INTO characters (id, name, role, data, origin, campaign_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`
-        ).run(newId, data.character.name, data.character.role, JSON.stringify(data.character), campaignId, now, now);
-        svc.inventoryService.cloneInventory(data.library_character_id, newId);
-        await svc.campaignManager.assignCampaignCharacterId(campaignId, newId);
-        campaignCharacterId = newId;
-      } catch (lazyErr: unknown) {
-        // UNIQUE constraint: concurrent request beat us — re-read and use existing id.
-        // Also fires when a previous attempt created the row but failed before writing
-        // campaign_character_id to world-state.json (e.g. cloneInventory threw).
-        // Either way: read the existing row and persist its ID to world-state.json now.
-        if (lazyErr instanceof Error && lazyErr.message.includes('SQLITE_CONSTRAINT_UNIQUE')) {
-          const existing = svc.db.getDatabase()
-            .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-            .get(campaignId) as { id: string } | undefined;
-          if (existing) {
-            campaignCharacterId = existing.id;
-            // Persist to world-state.json so future loads skip lazy-migrate entirely
-            try {
-              await svc.campaignManager.assignCampaignCharacterId(campaignId, existing.id);
-            } catch (persistErr) {
-              console.warn(`[lazy-migrate] Failed to persist campaign_character_id for campaign ${campaignId}:`, persistErr instanceof Error ? persistErr.message : String(persistErr));
-            }
-          }
-        } else {
-          console.warn(`[lazy-migrate] Failed for campaign ${campaignId}:`, lazyErr instanceof Error ? lazyErr.message : String(lazyErr));
-        }
-      }
+    // Safety-net: V24 migration creates DB rows for all existing campaigns.
+    // If a row is missing here it is a post-migration anomaly — log and continue.
+    if (data.character && !data.campaign_character_id) {
+      console.warn(`[lazy-migrate] No campaign character row found for campaign ${campaignId} after V24 migration`);
     }
 
     res.set('Cache-Control', 'no-store');
@@ -316,8 +283,8 @@ router.get('/character/:campaignId', async (req: Request, res: Response, next: N
       character: data.character,
       reputation: data.reputation,
       corpo_heat: data.corpo_heat,
-      library_character_id: data.library_character_id,
-      campaign_character_id: campaignCharacterId,
+      source_character_id: data.source_character_id,
+      campaign_character_id: data.campaign_character_id,
     });
   } catch (error) { next(error); }
 });

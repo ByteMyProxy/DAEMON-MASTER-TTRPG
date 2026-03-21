@@ -178,18 +178,11 @@ router.post(
       });
 
       // Clone campaign inventory to new library character so exported copy reflects campaign state.
-      // Prefer the campaign-scoped character row (isolated inventory); fall back to the DB lookup
-      // for campaigns whose world-state.json predates the campaign_character_id field, then fall
-      // back to the library character as a last resort.
-      let inventorySourceId = await svc.campaignManager.getCampaignCharacterId(campaignId);
-      if (!inventorySourceId) {
-        const dbRow = svc.db.getDatabase()
-          .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-          .get(campaignId) as { id: string } | undefined;
-        inventorySourceId = dbRow?.id ?? await svc.campaignManager.getLibraryCharacterId(campaignId);
-      }
-      if (inventorySourceId) {
-        svc.inventoryService.cloneInventory(inventorySourceId, libraryCharacter.id);
+      const campaignCharRow = svc.db.getDatabase()
+        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+        .get(campaignId) as { id: string } | undefined;
+      if (campaignCharRow) {
+        svc.inventoryService.cloneInventory(campaignCharRow.id, libraryCharacter.id);
       }
 
       const duration = Date.now() - startTime;
