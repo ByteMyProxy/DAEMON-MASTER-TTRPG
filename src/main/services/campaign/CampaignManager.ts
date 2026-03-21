@@ -8,12 +8,10 @@ import type { Campaign, CreateCampaignInput, CampaignMetadata } from '../../../s
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import DOMPurify from 'isomorphic-dompurify';
-import type { InventoryService } from '../inventory/InventoryService.js';
 
 export class CampaignManager {
   private db: DatabaseService;
   private dataDir: string;
-  private inventoryService?: InventoryService;
   private static readonly VALID_TONES: readonly string[] = ['gritty', 'heroic', 'neon-noir', 'survival'];
   private static readonly DEFAULT_WORLD_STATE: WorldState = {
     character: null,
@@ -24,10 +22,9 @@ export class CampaignManager {
     corpo_heat: { level: 0, decay: 0.1, sources: [] },
   };
 
-  constructor(db: DatabaseService, dataDir: string = './data', inventoryService?: InventoryService) {
+  constructor(db: DatabaseService, dataDir: string = './data') {
     this.db = db;
     this.dataDir = dataDir;
-    this.inventoryService = inventoryService;
   }
 
   private validateCampaignName(name: string): void {
@@ -133,11 +130,6 @@ export class CampaignManager {
     const campaignDir = path.join(this.dataDir, 'campaigns', id); // nosemgrep: path-join-resolve-traversal -- id is a UUID validated upstream; validatePath() call on next line enforces path confinement
     validatePath(campaignDir, this.dataDir);
 
-    // Delete campaign-scoped character copies before the campaign row.
-    // SQLite ALTER TABLE cannot add FK constraints, so this explicit cleanup
-    // prevents orphaned rows when the campaign is deleted.
-    this.db.getDatabase().prepare('DELETE FROM characters WHERE campaign_id = ?').run(id);
-
     const stmt = this.db.getDatabase().prepare(
       'DELETE FROM campaigns WHERE id = ?'
     );
@@ -193,58 +185,21 @@ export class CampaignManager {
     // SECURITY FIX #3: Prevent path traversal attacks
     validatePath(wsPath, this.dataDir);
 
-    // Step 1: Create campaign-scoped character copy in the DB.
-    // This row isolates inventory, balance, and transactions from the library character.
-    // If a previous campaign copy exists (re-assign), delete it first so the UNIQUE index allows the new insert.
-    this.db.getDatabase()
-      .prepare('DELETE FROM characters WHERE campaign_id = ?')
-      .run(campaignId);
-
-    const campaignCharacterId = uuidv4();
-    const now = new Date().toISOString();
-    try {
-      this.db.getDatabase().prepare(
-        `INSERT INTO characters (id, name, role, data, origin, campaign_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`
-      ).run(campaignCharacterId, character.name, character.role, JSON.stringify(character), campaignId, now, now);
-    } catch (err: unknown) {
-      // UNIQUE constraint on (campaign_id) — concurrent request already created the row
-      if (err instanceof Error && err.message.includes('SQLITE_CONSTRAINT_UNIQUE')) {
-        const existing = this.db.getDatabase()
-          .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-          .get(campaignId) as { id: string } | undefined;
-        if (!existing) throw err;
-        return;
-      }
-      throw err;
-    }
-
-    // Step 2: Clone inventory from library character to campaign copy.
-    if (libraryCharacterId && this.inventoryService) {
-      this.inventoryService.cloneInventory(libraryCharacterId, campaignCharacterId);
-    }
-
     // SECURITY FIX #5: Transaction-style error handling with rollback
     try {
-      // Step 3: Update world-state.json atomically (single callback — no partial-write window)
+      // Step 1: Update world-state.json (atomic write with file locking via updateJson)
       await updateJson<WorldState>(
         wsPath,
         (state) => {
           state.character = character;
+          if (libraryCharacterId) state.library_character_id = libraryCharacterId;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
         this.dataDir
       );
 
-      // Step 4: Write source_character_id to the campaign character row in DB
-      if (libraryCharacterId) {
-        this.db.getDatabase()
-          .prepare('UPDATE characters SET source_character_id = ? WHERE id = ?')
-          .run(libraryCharacterId, campaignCharacterId);
-      }
-
-      // Step 5: Synchronize campaign.character_name with world-state.json
+      // Step 2: Synchronize campaign.character_name with world-state.json
       // Defense-in-depth: DOMPurify strips HTML tags from name before storage.
       // The parameterized query below already prevents SQL injection; this guards
       // against stored XSS if the name is later rendered as HTML.
@@ -261,7 +216,7 @@ export class CampaignManager {
         stmt.run(sanitizedName, campaignId);
       }
     } catch (err) {
-      // Rollback: Clear character from world-state.json and best-effort delete campaign row
+      // Rollback: Clear character from world-state.json if SQL update failed
       try {
         await updateJson<WorldState>(
           wsPath,
@@ -280,12 +235,6 @@ export class CampaignManager {
           rollbackError: rollbackErr
         });
       }
-      // Best-effort cleanup of the campaign character row
-      try {
-        this.db.getDatabase()
-          .prepare('DELETE FROM characters WHERE id = ? AND campaign_id = ?')
-          .run(campaignCharacterId, campaignId);
-      } catch { /* ignore cleanup errors */ }
       throw err;
     }
   }
@@ -314,19 +263,14 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = null;
+          delete state.library_character_id;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
         this.dataDir
       );
 
-      // Step 2: Delete the campaign-scoped character copy from the DB (WHERE double predicate).
-      // Inventory/transactions cascade via the character_id FK on those tables.
-      this.db.getDatabase()
-        .prepare('DELETE FROM characters WHERE campaign_id = ?')
-        .run(campaignId);
-
-      // Step 3: Clear character_name in campaigns table
+      // Step 2: Clear character_name in campaigns table
       const stmt = this.db.getDatabase().prepare(
         'UPDATE campaigns SET character_name = NULL WHERE id = ?'
       );
@@ -369,4 +313,14 @@ export class CampaignManager {
     return state.character || null;
   }
 
+  /**
+   * Returns the library character UUID assigned to this campaign, or null if none.
+   * Used to look up runtime inventory (character_inventory table) for GM world state.
+   */
+  async getLibraryCharacterId(campaignId: string): Promise<string | null> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
+    validatePath(wsPath, this.dataDir);
+    const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
+    return state.library_character_id ?? null;
+  }
 }
