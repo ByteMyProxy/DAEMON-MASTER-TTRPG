@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { SessionManager } from './SessionManager.js';
 import { CampaignManager } from './CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
-import { writeJsonAtomic } from '../../utils/json.js';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
@@ -72,10 +71,8 @@ describe('Snapshot fidelity', () => {
     insertCharacter(db, charId);
     seedInventory(db, charId);
 
-    // Write world-state with library_character_id so saveSnapshot captures inventory
-    const worldState: WorldState = { ...BLANK_WORLD_STATE, library_character_id: charId };
-    const campaignDir = path.join(TEST_DIR, 'campaigns', campaignId);
-    await writeJsonAtomic(path.join(campaignDir, 'world-state.json'), worldState, TEST_DIR);
+    // Associate charId with campaignId so saveSnapshot finds it via DB query
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = ? WHERE id = ?').run(campaignId, charId);
 
     // Start a session and insert two messages
     const session = await sessionManager.startSession(campaignId);
@@ -167,9 +164,9 @@ describe('Snapshot fidelity', () => {
     expect(removed).toBeUndefined();
   });
 
-  // Test 4: Null library_character_id — no inventory captured or restored
-  it('skips inventory when library_character_id is null', async () => {
-    // world-state.json has no library_character_id (default campaign creation)
+  // Test 4: No campaign character row — no inventory captured or restored
+  it('skips inventory when no campaign character row exists', async () => {
+    // DB has no characters row with campaign_id = campaignId (default campaign creation)
     const snapshot = await sessionManager.saveSnapshot(campaignId, 'no-inventory');
 
     // Should not throw — just restores world-state.json with no inventory operations
