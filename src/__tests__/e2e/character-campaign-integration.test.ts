@@ -70,14 +70,14 @@ async function createTestCampaign(name: string = 'Test Campaign'): Promise<Campa
 
 // Helper: Read world-state.json for a campaign
 function readWorldState(campaignId: string): WorldState {
-  const wsPath = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json');
+  const wsPath = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- test helper; campaignId is a UUID returned by the API under our control
   expect(fs.existsSync(wsPath)).toBe(true);
   return JSON.parse(fs.readFileSync(wsPath, 'utf-8')) as WorldState;
 }
 
 // Helper: Update world-state.json character directly (simulates in-game mutations)
 function modifyWorldStateCharacter(campaignId: string, updates: Partial<CyberpunkCharacter>): void {
-  const wsPath = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json');
+  const wsPath = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- test helper; campaignId is a UUID returned by the API under our control
   const worldState = readWorldState(campaignId);
 
   if (!worldState.character) {
@@ -321,7 +321,7 @@ describe('Character-Campaign Integration E2E', () => {
       const campaign = await createTestCampaign();
 
       // Manually add world state data
-      const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
+      const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- test helper; campaign.id is a UUID returned by the API under our control
       const initialState: WorldState = {
         character: null,
         npcs: [{ name: 'Rogue', role: 'Fixer', faction: 'Afterlife', attitude: 'friendly' }],
@@ -390,7 +390,7 @@ describe('Character-Campaign Integration E2E', () => {
       }
 
       // Verify campaign directory removed
-      const campaignDir = path.join(TEST_DIR, 'campaigns', campaign.id);
+      const campaignDir = path.join(TEST_DIR, 'campaigns', campaign.id); // nosemgrep: path-join-resolve-traversal -- test helper; campaign.id is a UUID returned by the API under our control
       expect(fs.existsSync(campaignDir)).toBe(false);
     });
 
