@@ -12,7 +12,7 @@ const DEFAULT_CLI_TIMEOUT = 180000; // 3 min — netrunning + combat + NPC conte
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MAX_PROMPT_BYTES = 200 * 1024; // 200KB — system prompt can be large with history + RAG + netrun state
 const RATE_LIMIT_WINDOW_MS = 60000;
-const RATE_LIMIT_MAX_REQUESTS = 5;
+const RATE_LIMIT_MAX_REQUESTS = 10;
 
 /**
  * Sanitize prompt content: strip null bytes, enforce size limit.

@@ -15,6 +15,12 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // Run test files sequentially to prevent SQLite contention across files
+    // that share the app singleton. RAGSearchService.search() now has an async
+    // HyDE await before Promise.all, which adds an extra yield point that
+    // changes concurrency interleaving and triggers intermittent SQLITE_BUSY.
+    pool: 'forks',
+    poolOptions: { forks: { singleFork: true } },
     env: {
       RATE_LIMIT_MAX: '10000',
       RATE_LIMIT_WRITE_MAX: '10000',
