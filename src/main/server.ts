@@ -182,7 +182,7 @@ const correctionStore = new CorrectionStoreService(db);
 const gameDataService = new GameDataService(correctionStore);
 gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
-const campaignManager = new CampaignManager(db);
+const campaignManager = new CampaignManager(db, './data', inventoryService);
 const characterManager = new CharacterManager(db, inventoryService);
 const combatService = new CombatService(db, campaignManager);
 const reputationService = new ReputationService(db, campaignManager);
