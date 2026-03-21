@@ -1,14 +1,11 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
-import { v4 as uuidv4 } from 'uuid';
 
 export class DatabaseService {
   private db: Database.Database;
-  private dbPath: string;
 
   constructor(dbPath: string = './data/database.sqlite') {
-    this.dbPath = dbPath;
     const dir = path.dirname(dbPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -98,15 +95,6 @@ export class DatabaseService {
     }
     if (currentVersion < 22) {
       this.migrateToV22();
-    }
-    if (currentVersion < 23) {
-      this.migrateToV23();
-    }
-    if (currentVersion < 24) {
-      this.migrateToV24();
-    }
-    if (currentVersion < 25) {
-      this.migrateToV25();
     }
   }
 
@@ -780,203 +768,6 @@ export class DatabaseService {
     })();
   }
 
-  private migrateToV23(): void {
-    this.db.transaction(() => {
-      // Add campaign_id discriminator to characters table.
-      // NULL = library character. Non-null = campaign-scoped copy.
-      // Campaign copies use origin=NULL; identified by campaign_id IS NOT NULL.
-      // (Existing CHECK constraint only allows origin IN (NULL, 'template', 'exported').)
-      this.db.exec(`ALTER TABLE characters ADD COLUMN campaign_id TEXT`);
-      this.db.exec(`CREATE INDEX idx_characters_campaign ON characters(campaign_id)`);
-      // Enforce one campaign copy per campaign — prevents duplicate rows from concurrent lazy migrations.
-      this.db.exec(`CREATE UNIQUE INDEX idx_characters_campaign_unique ON characters(campaign_id) WHERE campaign_id IS NOT NULL`);
-      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(23);
-    })();
-  }
-
-  private migrateToV24(): void {
-    this.db.transaction(() => {
-      // Add column with UUID length CHECK constraint
-      this.db.exec(
-        `ALTER TABLE characters ADD COLUMN source_character_id TEXT CHECK(source_character_id IS NULL OR length(source_character_id) = 36)`
-      );
-
-      // dataDir derived from dbPath (convention: <dataDir>/database.sqlite).
-      const dataDir = path.dirname(this.dbPath);
-      const resolvedDataDir = path.resolve(dataDir);
-
-      // --- Case 1: Campaigns that already have a DB row ---
-      const existingRows = this.db.prepare(
-        'SELECT id, campaign_id FROM characters WHERE campaign_id IS NOT NULL'
-      ).all() as { id: string; campaign_id: string }[];
-
-      const updateStmt = this.db.prepare(
-        'UPDATE characters SET source_character_id = ? WHERE id = ?'
-      );
-
-      const processedCampaignIds = new Set<string>();
-
-      for (const row of existingRows) {
-        processedCampaignIds.add(row.campaign_id);
-        try {
-          const wsPath = path.join(dataDir, 'campaigns', row.campaign_id, 'world-state.json');
-          const resolvedWsPath = path.resolve(wsPath);
-          // Path traversal protection: ensure resolved path is within dataDir
-          if (!resolvedWsPath.startsWith(resolvedDataDir + path.sep)) continue;
-
-          const content = fs.readFileSync(wsPath, 'utf8');
-          const state = JSON.parse(content) as {
-            library_character_id?: string;
-            campaign_character_id?: string;
-            [key: string]: unknown;
-          };
-
-          // Backfill source_character_id
-          if (state.library_character_id) {
-            updateStmt.run(state.library_character_id, row.id);
-          }
-
-          // Strip legacy fields from world-state.json (atomic write)
-          if (state.library_character_id !== undefined || state.campaign_character_id !== undefined) {
-            delete state.library_character_id;
-            delete state.campaign_character_id;
-            const tmpPath = `${wsPath}.tmp.${process.pid}`;
-            fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-            fs.renameSync(tmpPath, wsPath);
-          }
-        } catch { /* file missing or unreadable -- leave source_character_id NULL */ }
-      }
-
-      // --- Case 2: Campaigns with world-state.json but NO DB row (pre-#206) ---
-      const campaignsDir = path.join(dataDir, 'campaigns');
-      const resolvedCampaignsDir = path.resolve(campaignsDir);
-      if (fs.existsSync(campaignsDir)) {
-        const campaignDirs = fs.readdirSync(campaignsDir, { withFileTypes: true });
-        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        for (const dir of campaignDirs) {
-          if (!dir.isDirectory()) continue;
-          if (!UUID_RE.test(dir.name)) continue;
-          if (processedCampaignIds.has(dir.name)) continue;
-
-          try {
-            const wsPath = path.join(campaignsDir, dir.name, 'world-state.json');
-            const resolvedWsPath = path.resolve(wsPath);
-            if (!resolvedWsPath.startsWith(resolvedCampaignsDir + path.sep)) continue;
-            if (!fs.existsSync(wsPath)) continue;
-
-            const content = fs.readFileSync(wsPath, 'utf8');
-            const state = JSON.parse(content) as {
-              character?: { name?: string; role?: string } | null;
-              library_character_id?: string;
-              campaign_character_id?: string;
-              [key: string]: unknown;
-            };
-
-            // Only create a row if there's an actual character assigned
-            if (state.character && state.library_character_id) {
-              const now = new Date().toISOString();
-              const newId = uuidv4();
-              this.db.prepare(
-                `INSERT INTO characters (id, name, role, data, origin, campaign_id, source_character_id, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`
-              ).run(
-                newId,
-                state.character.name ?? 'Unknown',
-                state.character.role ?? 'Solo',
-                JSON.stringify(state.character),
-                dir.name,
-                state.library_character_id,
-                now, now
-              );
-            }
-
-            // Strip legacy fields from world-state.json (atomic write)
-            if (state.library_character_id !== undefined || state.campaign_character_id !== undefined) {
-              delete state.library_character_id;
-              delete state.campaign_character_id;
-              const tmpPath = `${wsPath}.tmp.${process.pid}`;
-              fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-              fs.renameSync(tmpPath, wsPath);
-            }
-          } catch { /* skip unreadable directories */ }
-        }
-      }
-
-      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(24);
-    })();
-  }
-
-  /**
-   * V25: Back-fill campaign character inventory for rows created by V24 Case 2.
-   *
-   * V24 created campaign_id rows for pre-V23 campaigns but did not clone
-   * inventory from the library source character. Those campaign chars have
-   * zero items, zero balance, and zero transactions. On export the clone from
-   * campaign char → new library char was wiping the wizard-seeded gear and
-   * replacing it with nothing.
-   *
-   * This migration finds those "bare" campaign chars and copies inventory,
-   * balance, and transactions from their source (library) character so that:
-   *   - In-game market purchases continue to land on the campaign char (correct)
-   *   - Export produces a character that includes both wizard gear and new purchases
-   */
-  private migrateToV25(): void {
-    this.db.transaction(() => {
-      const bareRows = this.db.prepare(`
-        SELECT c.id AS campaign_char_id, c.source_character_id
-        FROM characters c
-        WHERE c.campaign_id IS NOT NULL
-          AND c.source_character_id IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM character_inventory   WHERE character_id = c.id)
-          AND NOT EXISTS (SELECT 1 FROM character_money        WHERE character_id = c.id)
-          AND NOT EXISTS (SELECT 1 FROM character_transactions WHERE character_id = c.id)
-      `).all() as { campaign_char_id: string; source_character_id: string }[];
-
-      const now = new Date().toISOString();
-
-      for (const row of bareRows) {
-        const fromId = row.source_character_id;
-        const toId = row.campaign_char_id;
-
-        // Copy inventory items
-        const items = this.db.prepare(
-          'SELECT item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at FROM character_inventory WHERE character_id = ?'
-        ).all(fromId) as Array<{ item_key: string; item_name: string; item_category: string; item_data: string | null; quantity: number; purchase_price: number | null; slot: string | null; equipped: 0 | 1; acquired_at: string }>;
-
-        const insertItem = this.db.prepare(
-          'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        for (const item of items) {
-          insertItem.run(uuidv4(), toId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price, item.slot, item.equipped, item.acquired_at);
-        }
-
-        // Copy balance
-        const money = this.db.prepare(
-          'SELECT balance FROM character_money WHERE character_id = ?'
-        ).get(fromId) as { balance: number } | undefined;
-        if (money !== undefined) {
-          this.db.prepare(
-            'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
-          ).run(toId, money.balance, now);
-        }
-
-        // Copy transactions
-        const txns = this.db.prepare(
-          'SELECT type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC'
-        ).all(fromId) as Array<{ type: string; amount: number; balance_after: number; description: string | null; item_ids: string | null; created_at: string }>;
-        const VALID_TXN_TYPES = new Set(['purchase', 'sell', 'adjustment', 'seed']);
-        const insertTxn = this.db.prepare(
-          'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        for (const txn of txns) {
-          const txnType = VALID_TXN_TYPES.has(txn.type) ? txn.type : 'adjustment';
-          insertTxn.run(uuidv4(), toId, txnType, txn.amount, txn.balance_after, txn.description, txn.item_ids, txn.created_at);
-        }
-      }
-
-      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(25);
-    })();
-  }
 
   getDatabase(): Database.Database {
     return this.db;

@@ -27,7 +27,7 @@ function sanitizeTab(tab: string | undefined): ValidTab {
 
 export function CharacterSheet({ character, characterId, campaignId, defaultTab }: CharacterSheetProps) {
   // Show Cyberdeck tab for Netrunners (by role) or any character with a cyberdeck in gear
-  const hasCyberdeck = (
+  const hasCyberdeck = campaignId && (
     character.role === 'Netrunner' ||
     (character.gear ?? []).some((item) => getProgramByName(typeof item === 'string' ? item : item.name)?.type === 'cyberdeck')
   )

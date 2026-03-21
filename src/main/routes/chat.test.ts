@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { randomUUID } from 'crypto';
 import request from 'supertest';
-import { app, db, llmClient, chatService, campaignManager, inventoryService } from '../server.js';
+import { app, llmClient, chatService, campaignManager, inventoryService } from '../server.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -270,14 +269,9 @@ describe('Chat API - worldState character injection', () => {
   });
 
   it('includes inventory in worldStateJson when character has items', async () => {
-    const campaignId = await createCampaign();
-    const charId = randomUUID();
-    const now = new Date().toISOString();
-    db.getDatabase().prepare(
-      'INSERT INTO characters (id, name, role, data, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(charId, 'Test', 'Solo', '{}', campaignId, now, now);
+    vi.spyOn(campaignManager, 'getLibraryCharacterId').mockResolvedValue('lib-char-uuid-1');
     vi.spyOn(inventoryService, 'getInventory').mockReturnValue(
-      [{ id: 'item-1', item_name: 'Breacher', item_key: 'cyberware:Breacher', item_category: 'cyberware', item_data: '{}', quantity: 1, purchase_price: 500, character_id: charId, acquired_at: '2026-01-01T00:00:00Z', equipped: 0 }]
+      [{ id: 'item-1', item_name: 'Breacher', item_key: 'cyberware:Breacher', item_category: 'cyberware', item_data: '{}', quantity: 1, purchase_price: 500, character_id: 'lib-char-uuid-1', acquired_at: '2026-01-01T00:00:00Z', equipped: 0 }]
     );
 
     let capturedSystem = '';
@@ -286,6 +280,7 @@ describe('Chat API - worldState character injection', () => {
     );
     mockCompleteStream(['ok']);
 
+    const campaignId = await createCampaign();
     const sessionId = await startSession(campaignId);
     await request(app)
       .post(`/api/chat/${campaignId}/message`)

@@ -177,24 +177,15 @@ router.post(
         origin: 'exported',
       });
 
-      // Clone campaign inventory to new library character so exported copy reflects campaign state.
-      const campaignCharRow = svc.db.getDatabase()
-        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-        .get(campaignId) as { id: string } | undefined;
-      if (campaignCharRow) {
-        svc.inventoryService.cloneInventory(campaignCharRow.id, libraryCharacter.id);
-      }
-
       const duration = Date.now() - startTime;
 
-      // Audit logging — strip control characters to prevent log injection (CWE-117)
-      const sanitizeLog = (s: string) => String(s).replace(/[\r\n\t\x00-\x1f]/g, ' ').slice(0, 200);
-      console.info({ // nosemgrep: console-log-express -- user fields sanitized via sanitizeLog() above
+      // Audit logging for security
+      console.info({
         action: 'character_exported',
         campaignId,
-        campaignName: sanitizeLog(campaign.name),
+        campaignName: campaign.name,
         newCharacterId: libraryCharacter.id,
-        characterName: sanitizeLog(character.name),
+        characterName: character.name,
         timestamp: new Date().toISOString(),
         duration,
       });
