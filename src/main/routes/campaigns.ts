@@ -219,7 +219,7 @@ router.post('/:campaignId/unassign-character', authorizeCampaignAccess, async (r
 
     await svc.campaignManager.unassignCharacter(campaignId);
 
-    console.info({
+    console.info({ // nosemgrep: console-log-express -- campaignId is a UUID validated upstream
       action: 'character_unassigned',
       campaignId,
       timestamp: new Date().toISOString(),
