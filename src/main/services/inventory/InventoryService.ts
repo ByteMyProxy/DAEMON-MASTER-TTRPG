@@ -199,8 +199,8 @@ export class InventoryService {
         .get(inventoryId, characterId) as InventoryItem | undefined;
       if (!item) throw new NotFoundError('Inventory item');
 
-      // CP:R RAW: sell at full purchase price. NULL purchase_price defaults to 0.
-      sellPrice = item.purchase_price ?? 0;
+      // CP:R RAW: sell at full purchase price × quantity. NULL purchase_price defaults to 0.
+      sellPrice = (item.purchase_price ?? 0) * item.quantity;
 
       const balance = this.getBalanceForUpdate(characterId);
       newBalance = balance + sellPrice;
@@ -211,10 +211,11 @@ export class InventoryService {
       ).run(characterId, newBalance, now);
       this.db.getDatabase().prepare('DELETE FROM character_inventory WHERE id = ? AND character_id = ?')
         .run(inventoryId, characterId);
+      const sellDesc = item.quantity > 1 ? `Sold ${item.quantity}× ${item.item_name}` : `Sold ${item.item_name}`;
       this.db.getDatabase().prepare(`
         INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
         VALUES (?, ?, 'sell', ?, ?, ?, ?, ?)
-      `).run(uuidv4(), characterId, sellPrice, newBalance, `Sold ${item.item_name}`, JSON.stringify([inventoryId]), now);
+      `).run(uuidv4(), characterId, sellPrice, newBalance, sellDesc, JSON.stringify([inventoryId]), now);
     })();
 
     return { sellPrice: sellPrice!, newBalance: newBalance! };
