@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMerge, RRF_K } from './RAGSearchService.js';
 import { VectorizationService } from './VectorizationService.js';
+import type { HyDEService } from './HyDEService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import fs from 'fs';
 import path from 'path';
@@ -719,5 +720,47 @@ describe('RAGSearchService - resolveParentSections', () => {
     (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([]);
     const result = await service.search({ query: 'zzznomatch', campaign_id: CAMPAIGN_ID });
     expect(result.chunks).toHaveLength(0);
+  });
+});
+
+describe('RAGSearchService - HyDE integration (A4)', () => {
+  let db: DatabaseService;
+
+  beforeEach(() => {
+    db = new DatabaseService(':memory:');
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  it('calls hydeService.expand() with the raw query for vector search', async () => {
+    const mockHyDE = { expand: vi.fn().mockResolvedValue('hypothetical passage') } as unknown as HyDEService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, db, mockHyDE);
+
+    await svc.search({ query: 'describe Night City factions' });
+
+    expect(mockHyDE.expand).toHaveBeenCalledWith('describe Night City factions');
+    expect(mockVec.search).toHaveBeenCalledWith(
+      expect.anything(),
+      'hypothetical passage',
+      expect.any(Number),
+      undefined
+    );
+  });
+
+  it('uses raw query for vector search when hydeService is not injected (no-HyDE path)', async () => {
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, db); // no hydeService
+
+    await svc.search({ query: 'describe Night City factions' });
+
+    expect(mockVec.search).toHaveBeenCalledWith(
+      expect.anything(),
+      'describe Night City factions',
+      expect.any(Number),
+      undefined
+    );
   });
 });

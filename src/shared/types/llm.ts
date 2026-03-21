@@ -74,5 +74,5 @@ export interface LLMClientConfig {
   cliTimeout?: number;
   maxRetries?: number;
   maxPromptBytes?: number;
-  rateLimitMaxRequests?: number;  // default: 5; GameDataExtractor uses 10
+  rateLimitMaxRequests?: number;  // default: 10; hydeLlmClient uses 10; extractionLlmClient uses 60
 }
