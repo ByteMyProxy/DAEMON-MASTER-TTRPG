@@ -15,6 +15,7 @@ import { VectorizationService } from './services/rag/VectorizationService.js';
 import { LLMClient } from './services/llm/LLMClient.js';
 import { EntityExtractor } from './services/rag/EntityExtractor.js';
 import { RAGSearchService } from './services/rag/RAGSearchService.js';
+import { HyDEService } from './services/rag/HyDEService.js';
 import { CombatService } from './services/combat/CombatService.js';
 import { ReputationService } from './services/reputation/ReputationService.js';
 import { CognitiveRenderingService } from './services/rendering/CognitiveRenderingService.js';
@@ -237,9 +238,11 @@ vectorService.syncGameData().catch(err =>
 );
 
 const llmClient = new LLMClient();
+const hydeLlmClient = new LLMClient({ rateLimitMaxRequests: 10 });
+const hydeService = new HyDEService(hydeLlmClient);
 const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
 const entityExtractor = new EntityExtractor(llmClient, db);
-const ragSearch = new RAGSearchService(vectorService, db);
+const ragSearch = new RAGSearchService(vectorService, db, hydeService);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const npcService = new NpcService(db, llmClient);
