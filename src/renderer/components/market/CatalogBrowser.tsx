@@ -1,8 +1,15 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search } from 'lucide-react';
+import { Heart, ExternalLink, Search, ShoppingCart } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { apiClient } from '@/lib/api';
-import { ItemCard } from './ItemCard';
+import { useInventoryStore } from '@/state/inventoryStore';
+import { useCartStore } from '@/state/cartStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
+
+/* ── Interfaces ─────────────────────────────────────────────────────────────── */
 
 interface CatalogEntry {
   itemKey: string;
@@ -12,14 +19,54 @@ interface CatalogEntry {
   availability?: string;
   covers?: ('head' | 'body')[];
   is_set?: boolean;
+  // stat fields (category-dependent)
+  description?: string;
+  damage?: string;
+  rof?: number;
+  sp?: number;
+  humanity_loss?: string;
+  install?: string;
+  cyberware_type?: string;
+  foundational?: boolean;
+  slots_provided?: number;
+  slot_cost?: number;
+  requires?: string;
+  max_per_character?: number;
 }
 
 interface CatalogData {
   [category: string]: Array<Record<string, unknown>>;
 }
 
+interface CatalogBrowserProps {
+  characterId: string;
+  initialCategory?: string;
+  initialSearch?: string;
+}
+
+/* ── Constants ──────────────────────────────────────────────────────────────── */
+
 // Catalog categories that have a cost field and are purchaseable
-const PURCHASEABLE_CATEGORIES = ['weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion', 'weapon_attachments', 'ammunition'];
+const PURCHASEABLE_CATEGORIES = [
+  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion', 'weapon_attachments', 'ammunition',
+];
+
+const SIDEBAR_LABELS: Record<string, string> = {
+  all: 'ALL',
+  weapons: 'WEAPONS',
+  armor: 'ARMOR',
+  gear: 'GEAR',
+  cyberware: 'CYBERWARE',
+  programs: 'PROGRAMS',
+  fashion: 'FASHION',
+  weapon_attachments: 'ATTACHMENTS',
+  ammunition: 'AMMO',
+};
+
+// T1-3: Prototype-pollution key stripping
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/* ── Data utilities ─────────────────────────────────────────────────────────── */
 
 function normalizeCost(item: Record<string, unknown>): number {
   const cost = item.cost;
@@ -31,6 +78,18 @@ function normalizeAvailability(item: Record<string, unknown>): string | undefine
   const av = item.availability;
   if (typeof av === 'string') return av.replace(/_/g, ' ');
   return undefined;
+}
+
+/** T1-3: Safe JSON.parse that strips prototype-pollution keys */
+function safeParseItemData(raw: string): Record<string, unknown> {
+  try {
+    const result = JSON.parse(raw);
+    if (typeof result === 'object' && result !== null) {
+      for (const key of PROTO_KEYS) delete (result as Record<string, unknown>)[key];
+      return result as Record<string, unknown>;
+    }
+  } catch { /* ignore malformed JSON */ }
+  return {};
 }
 
 function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
@@ -51,6 +110,7 @@ function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
         ? (item.covers as unknown[]).filter((v): v is 'head' | 'body' => v === 'head' || v === 'body')
         : undefined;
       const is_set = category === 'armor' && item.is_set === true ? true : undefined;
+      const description = typeof item.description === 'string' ? item.description : undefined;
       entries.push({
         itemKey,
         name,
@@ -59,17 +119,265 @@ function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
         availability: normalizeAvailability(item),
         covers,
         is_set,
+        description,
+        // weapons
+        ...(category === 'weapons' && {
+          damage: typeof item.damage === 'string' ? item.damage : undefined,
+          rof: typeof item.rof === 'number' ? item.rof : undefined,
+        }),
+        // armor
+        ...(category === 'armor' && {
+          sp: typeof item.sp === 'number' ? item.sp : undefined,
+        }),
+        // cyberware
+        ...(category === 'cyberware' && {
+          humanity_loss: typeof item.humanity_loss === 'string' ? item.humanity_loss : undefined,
+          install: typeof item.install === 'string' ? item.install : undefined,
+          cyberware_type: typeof item.type === 'string' ? item.type : undefined,
+          foundational: item.foundational === true ? true : undefined,
+          slots_provided: typeof item.slots_provided === 'number' ? item.slots_provided : undefined,
+          slot_cost: typeof item.slot_cost === 'number' ? item.slot_cost : undefined,
+          requires: typeof item.requires === 'string' ? item.requires : undefined,
+          max_per_character: typeof item.max_per_character === 'number' ? item.max_per_character : undefined,
+        }),
       });
     }
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-interface CatalogBrowserProps {
-  characterId: string;
-  initialCategory?: string;
-  initialSearch?: string;
+/** Per-item affordability helper (mirrors getAffordabilityVariant in compliance.ts) */
+function affordVariant(cost: number, remaining: number | null): 'default' | 'warning' | 'danger' {
+  if (remaining === null) return 'default';
+  if (cost > remaining) return 'danger';
+  if (cost >= remaining * 0.75) return 'warning';
+  return 'default';
 }
+
+/* ── Sub-components ─────────────────────────────────────────────────────────── */
+
+/** Sidebar category button — adapted from StepCyberware.tsx CategoryButton */
+function CategoryButton({ label, count, isSelected, onClick }: {
+  label: string; count?: number; isSelected: boolean; onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full flex items-center justify-between gap-1 px-2 py-1.5 text-xs
+        border transition-colors text-left rounded-none
+        ${isSelected
+          ? 'border-neon-cyan bg-neon-cyan/10 text-neon-cyan'
+          : 'border-border/60 bg-surface/80 text-text-muted hover:border-neon-cyan/40 hover:text-text'
+        }`}
+    >
+      <span className="truncate font-mono tracking-wide">{label}</span>
+      {count !== undefined && (
+        <span className={`text-[10px] font-mono shrink-0 ${isSelected ? 'text-neon-cyan/70' : 'text-text-muted/60'}`}>
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/** Cyberware foundation sub-item in sidebar */
+function FoundationSubItem({ name, usedSlots, totalSlots, isOwned, isSelected, onClick }: {
+  name: string; usedSlots: number; totalSlots: number;
+  isOwned: boolean; isSelected: boolean; onClick: () => void;
+}) {
+  const slotColor = usedSlots >= totalSlots
+    ? 'text-danger'
+    : usedSlots >= totalSlots * 0.75
+      ? 'text-warning'
+      : 'text-neon-cyan/70';
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full flex items-center justify-between gap-1 pl-5 pr-2 py-1 text-[10px]
+        border-l border-b border-r transition-colors text-left rounded-none
+        ${isSelected
+          ? 'border-neon-cyan/40 bg-neon-cyan/5 text-neon-cyan'
+          : 'border-border/40 bg-surface/60 text-text-muted hover:border-neon-cyan/20 hover:text-text'
+        }`}
+    >
+      <span className="truncate font-mono">▸ {name}</span>
+      {isOwned ? (
+        <span className={`text-[9px] font-mono shrink-0 tabular-nums ${slotColor}`}>
+          {usedSlots}/{totalSlots}
+        </span>
+      ) : (
+        <span className="text-[9px] font-mono shrink-0 text-text-muted/50">—</span>
+      )}
+    </button>
+  );
+}
+
+/** Column header strip for the labeled-row layout */
+function ColumnHeader({ statLabel }: { statLabel: string }) {
+  return (
+    <div className="grid grid-cols-[1fr_4rem_5rem_8rem] gap-2 px-2 py-1
+         text-[10px] text-text-muted uppercase tracking-wider border-b border-border">
+      <span>Name</span>
+      <span className="text-right">{statLabel}</span>
+      <span className="text-right">Cost</span>
+      <span />
+    </div>
+  );
+}
+
+const VENUE_COLOR: Record<string, string> = {
+  mall:     'text-neon-green border-neon-green/50',
+  clinic:   'text-warning border-warning/50',
+  hospital: 'text-danger border-danger/50',
+};
+
+/** One item row with click-to-expand detail panel */
+function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onToggle }: {
+  entry: CatalogEntry;
+  characterId: string;
+  statLabel: string;
+  remaining: number | null;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const { wishlist, addToWishlist, removeFromWishlist, items: inventoryItems } = useInventoryStore();
+  const openWindow = useWindowManagerStore((s) => s.openWindow);
+
+  const wishlistEntry = wishlist.find((w) => w.item_key === entry.itemKey);
+  const isWishlisted = !!wishlistEntry;
+
+  // A4: respect max_per_character for paired items (e.g. Cybereye max=2).
+  // Only items with an explicit limit become INSTALLED; others always allow CART.
+  const ownedCount = inventoryItems.filter((i) => i.item_key === entry.itemKey).length;
+  const isOwned = entry.max_per_character !== undefined && ownedCount >= entry.max_per_character;
+
+  const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
+
+  function handleAddToCart(e: React.MouseEvent) {
+    e.stopPropagation();
+    useCartStore.getState().addItem({ itemKey: entry.itemKey, name: entry.name, cost: entry.cost, category: entry.category });
+  }
+
+  async function handleToggleWishlist(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (isWishlisted && wishlistEntry) {
+      await removeFromWishlist(characterId, wishlistEntry.id);
+    } else {
+      await addToWishlist(characterId, entry.itemKey);
+    }
+  }
+
+  function handleOpenWindow(e: React.MouseEvent) {
+    e.stopPropagation();
+    openWindow('sourcebookCatalog', { itemKey: entry.itemKey, itemName: entry.name });
+  }
+
+  let statValue = '—';
+  if (statLabel === 'Damage' && entry.damage) statValue = entry.damage;
+  else if (statLabel === 'SP' && entry.sp !== undefined) statValue = String(entry.sp);
+  else if (statLabel === 'HL' && entry.humanity_loss) statValue = entry.humanity_loss;
+
+  return (
+    <div className={`border-b border-border last:border-b-0 ${isExpanded ? 'bg-neon-cyan/5' : 'bg-surface hover:bg-surface/80'}`}>
+      {/* Collapsed row — click anywhere to expand */}
+      <div
+        className="grid grid-cols-[1fr_4rem_5rem_8rem] gap-2 items-center px-2 py-2 cursor-pointer"
+        onClick={onToggle}
+      >
+        <span className={`font-medium truncate text-xs ${isExpanded ? 'text-neon-cyan' : 'text-text'}`}>{entry.name}</span>
+        <span className="text-right text-danger font-mono text-[10px]">{statValue}</span>
+        <span className="text-right font-mono text-neon-cyan text-[11px]">{entry.cost}eb</span>
+        <div className="flex gap-1 items-center shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleToggleWishlist}
+            className={`h-6 w-6 p-0 ${isWishlisted ? 'text-neon-magenta' : 'text-text-muted hover:text-neon-magenta'}`}
+            title={isWishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+          >
+            <Heart className="w-3 h-3" fill={isWishlisted ? 'currentColor' : 'none'} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleOpenWindow}
+            className="h-6 w-6 p-0 text-text-muted hover:text-neon-cyan"
+            title="Open in window"
+          >
+            <ExternalLink className="w-3 h-3" />
+          </Button>
+          {isOwned ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled
+              className="h-6 px-2 text-[10px] font-mono text-text-muted border-border/40 cursor-default"
+              onClick={(e) => e.stopPropagation()}
+            >
+              INSTALLED
+            </Button>
+          ) : (
+            <Button
+              variant={variant === 'default' ? 'ghost' : 'outline'}
+              size="sm"
+              onClick={handleAddToCart}
+              className={`h-6 px-2 text-[10px] font-mono
+                ${variant === 'warning' ? 'border-warning text-warning hover:border-warning hover:text-warning' : ''}
+                ${variant === 'danger' ? 'border-danger text-danger hover:border-danger hover:text-danger' : ''}
+                ${variant === 'default' ? 'text-text-muted hover:text-neon-cyan' : ''}
+              `}
+              title="Add to cart"
+            >
+              <ShoppingCart className="w-3 h-3 mr-1" />
+              CART
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Expanded detail panel */}
+      {isExpanded && (
+        <div className="px-3 pb-3 pt-1 space-y-1.5 border-t border-neon-cyan/20">
+          <div className="flex flex-wrap items-center gap-2 text-[10px]">
+            {entry.category && (
+              <span className="text-text-muted font-mono">{entry.category}</span>
+            )}
+            {entry.install && (
+              <span className={`border px-1.5 py-0.5 rounded-sm text-[9px] font-semibold uppercase tracking-wider ${VENUE_COLOR[entry.install] ?? 'text-text-muted border-border'}`}>
+                {entry.install}
+              </span>
+            )}
+            {entry.damage && statLabel !== 'Damage' && (
+              <span className="text-text-muted">DMG: <span className="text-danger font-mono">{entry.damage}</span></span>
+            )}
+            {entry.rof !== undefined && (
+              <span className="text-text-muted">ROF: <span className="text-text font-mono">{entry.rof}</span></span>
+            )}
+            {entry.sp !== undefined && statLabel !== 'SP' && (
+              <span className="text-text-muted">SP: <span className="text-text font-mono">{entry.sp}</span></span>
+            )}
+            {entry.humanity_loss && statLabel !== 'HL' && (
+              <span className="text-text-muted">HL: <span className="text-danger font-mono">{entry.humanity_loss}</span></span>
+            )}
+            {entry.availability && (
+              <span className="text-text-muted/70">{entry.availability}</span>
+            )}
+          </div>
+          {entry.requires && (
+            <p className="text-[10px] text-text-muted">
+              Requires: <span className="text-neon-cyan">{entry.requires}</span>
+            </p>
+          )}
+          {entry.description && (
+            <p className="text-[10px] text-text-muted/80 leading-relaxed">{entry.description}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Main component ─────────────────────────────────────────────────────────── */
 
 export function CatalogBrowser({ characterId, initialCategory, initialSearch }: CatalogBrowserProps) {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -77,9 +385,20 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState(initialSearch ?? '');
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory ?? 'all');
+  const [cyberwareExpanded, setCyberwareExpanded] = useState(initialCategory === 'cyberware');
+  const [selectedFoundation, setSelectedFoundation] = useState<string | null>(null);
+  const [installFilter, setInstallFilter] = useState<'all' | 'mall' | 'clinic' | 'hospital'>('all');
+  const [selectedBorgware, setSelectedBorgware] = useState(false);
+  const [expandedItemKey, setExpandedItemKey] = useState<string | null>(null);
+
+  const { balance, items: inventoryItems } = useInventoryStore();
+  const cartTotal = useCartStore((s) => s.total);
 
   useEffect(() => {
-    if (initialCategory) setSelectedCategory(initialCategory);
+    if (initialCategory) {
+      setSelectedCategory(initialCategory);
+      if (initialCategory === 'cyberware') setCyberwareExpanded(true);
+    }
   }, [initialCategory]);
 
   useEffect(() => {
@@ -99,12 +418,56 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
       });
   }, []);
 
-  const categories = useMemo(() => {
+  // T1-4: Parse all cyberware inventory items once, reuse in slot math
+  const parsedCyberwareInventory = useMemo(() =>
+    inventoryItems
+      .filter((i) => i.item_category === 'cyberware')
+      .map((i) => ({ ...i, parsed: safeParseItemData(i.item_data) })),
+    [inventoryItems]
+  );
+
+  // Distinct foundation names from catalog — restricted to FOUNDATION_SLOTS keys to
+  // exclude borgware items that happen to have foundational:true in the data
+  const foundations = useMemo(() => {
     const seen = new Set<string>();
-    for (const e of catalog) seen.add(e.category);
-    return ['all', ...Array.from(seen).sort()];
+    const result: string[] = [];
+    for (const e of catalog) {
+      if (e.category === 'cyberware' && e.foundational && e.name in FOUNDATION_SLOTS && !seen.has(e.name)) {
+        seen.add(e.name);
+        result.push(e.name);
+      }
+    }
+    return result;
   }, [catalog]);
 
+  // T1-1 + T1-2: Slot usage for a foundation, aggregating across L+R pairs
+  function getFoundationSlotInfo(foundationName: string): { usedSlots: number; totalSlots: number } {
+    const totalSlots =
+      catalog.find((e) => e.name === foundationName && e.foundational)?.slots_provided
+      ?? FOUNDATION_SLOTS[foundationName]
+      ?? 0;
+    const usedSlots = parsedCyberwareInventory
+      .filter((p) => {
+        // T1-1: market items use `requires`, wizard-seeded items use `installed_in` (may be compound "Name:left")
+        const parentRef =
+          (p.parsed.requires as string | undefined) ??
+          (p.parsed.installed_in as string | undefined)?.split(':')[0];
+        return parentRef === foundationName;
+      })
+      .reduce((sum, p) => sum + ((p.parsed.slot_cost as number | undefined) ?? 1), 0);
+    return { usedSlots, totalSlots };
+  }
+
+  // Category item counts for sidebar badges
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const e of catalog) {
+      counts[e.category] = (counts[e.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [catalog]);
+
+  // Filtered items for right panel (non-foundation mode)
   const filtered = useMemo(() => {
     return catalog.filter((e) => {
       if (selectedCategory !== 'all' && e.category !== selectedCategory) return false;
@@ -116,6 +479,56 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
     });
   }, [catalog, selectedCategory, search]);
 
+  // Foundation detail panel items (Phase 4)
+  const foundationItems = useMemo(() => {
+    if (!selectedFoundation) return [];
+    return catalog.filter((e) =>
+      e.category === 'cyberware'
+      && e.requires === selectedFoundation
+      && (installFilter === 'all' || e.install === installFilter)
+      && (search.trim() === '' || e.name.toLowerCase().includes(search.toLowerCase()))
+    );
+  }, [catalog, selectedFoundation, installFilter, search]);
+
+  // Effective balance after existing cart (affordability)
+  const remaining = balance !== null ? balance - cartTotal : null;
+
+  // Stat label for column header
+  const statLabel = selectedCategory === 'weapons' ? 'Damage'
+    : selectedCategory === 'armor' ? 'SP'
+    : selectedCategory === 'cyberware' ? 'HL'
+    : '—';
+
+  // Category change handler (A1: reset selectedFoundation)
+  function handleCategoryChange(cat: string) {
+    setSelectedCategory(cat);
+    setSelectedFoundation(null);
+    setSelectedBorgware(false);
+    setInstallFilter('all');
+    if (cat === 'cyberware') {
+      setCyberwareExpanded(true);
+    } else {
+      setCyberwareExpanded(false);
+    }
+  }
+
+  // Foundation selection handler
+  function handleFoundationSelect(foundationName: string) {
+    setSelectedFoundation(foundationName);
+    setSelectedBorgware(false);
+    setSelectedCategory('cyberware');
+    setCyberwareExpanded(true);
+    setInstallFilter('all');
+  }
+
+  // Borgware selection handler
+  function handleBorgwareSelect() {
+    setSelectedBorgware(true);
+    setSelectedFoundation(null);
+    setSelectedCategory('cyberware');
+    setCyberwareExpanded(true);
+  }
+
   if (loading) {
     return <p className="text-sm text-text-muted py-4">Loading catalog...</p>;
   }
@@ -124,11 +537,69 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
     return <p className="text-sm text-danger py-4">{error}</p>;
   }
 
+  // Foundation detail panel state
+  const foundationSlotInfo = selectedFoundation ? getFoundationSlotInfo(selectedFoundation) : null;
+  const foundationOwnedCount = selectedFoundation
+    ? inventoryItems.filter((i) => i.item_category === 'cyberware' && i.item_name === selectedFoundation).length
+    : 0;
+  const isFoundationOwned = foundationOwnedCount > 0;
+  const foundationCatalogEntry = selectedFoundation
+    ? catalog.find((e) => e.category === 'cyberware' && e.name === selectedFoundation && e.foundational)
+    : undefined;
+
   return (
-    <div className="space-y-3">
-      {/* Search + Filter */}
-      <div className="flex gap-2">
-        <div className="relative flex-1">
+    <div className="flex gap-3 items-start">
+      {/* Left-rail sidebar */}
+      <div className="flex flex-col gap-0.5 w-[200px] shrink-0">
+        {['all', ...PURCHASEABLE_CATEGORIES].map((cat) => (
+          <div key={cat}>
+            <CategoryButton
+              label={SIDEBAR_LABELS[cat] ?? cat.toUpperCase()}
+              count={cat === 'all' ? undefined : categoryCounts[cat]}
+              isSelected={selectedCategory === cat && !selectedFoundation && !selectedBorgware}
+              onClick={() => handleCategoryChange(cat)}
+            />
+            {/* Cyberware foundation sub-items (inline expansion) */}
+            {cat === 'cyberware' && cyberwareExpanded && (
+              <>
+                {foundations.map((foundationName) => {
+                  const { usedSlots, totalSlots } = getFoundationSlotInfo(foundationName);
+                  const ownedCount = inventoryItems.filter(
+                    (i) => i.item_category === 'cyberware' && i.item_name === foundationName
+                  ).length;
+                  return (
+                    <FoundationSubItem
+                      key={foundationName}
+                      name={foundationName}
+                      usedSlots={usedSlots}
+                      totalSlots={totalSlots}
+                      isOwned={ownedCount > 0}
+                      isSelected={selectedFoundation === foundationName}
+                      onClick={() => handleFoundationSelect(foundationName)}
+                    />
+                  );
+                })}
+                <button
+                  onClick={handleBorgwareSelect}
+                  className={`w-full flex items-center gap-1 pl-5 pr-2 py-1 text-[10px]
+                    border-l border-b border-r transition-colors text-left rounded-none
+                    ${selectedBorgware
+                      ? 'border-neon-cyan/40 bg-neon-cyan/5 text-neon-cyan'
+                      : 'border-border/40 bg-surface/60 text-text-muted hover:border-neon-cyan/20 hover:text-text'
+                    }`}
+                >
+                  <span className="font-mono">▸ BORGWARE</span>
+                </button>
+              </>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* Right panel */}
+      <div className="flex-1 min-w-0 space-y-2">
+        {/* Search bar */}
+        <div className="relative">
           <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-text-muted pointer-events-none" />
           <Input
             className="pl-8 h-8 text-sm"
@@ -137,72 +608,156 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
-        <select
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs text-text focus:outline-none"
-          value={selectedCategory}
-          onChange={(e) => setSelectedCategory(e.target.value)}
-        >
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c === 'all' ? 'All categories' : c}
-            </option>
-          ))}
-        </select>
-      </div>
 
-      {/* Results count */}
-      <p className="text-xs text-text-muted">{filtered.length} item{filtered.length !== 1 ? 's' : ''}</p>
-
-      {/* Item grid — armor splits into Head / Body subsections */}
-      {selectedCategory === 'armor' && filtered.length > 0 ? (
-        <div className="space-y-4">
-          {(['head', 'body'] as const).map((slot) => {
-            const slotItems = filtered.filter((e) => e.covers?.includes(slot));
-            if (slotItems.length === 0) return null;
-            return (
-              <div key={slot}>
-                <p className="text-xs font-semibold uppercase tracking-wider text-text-muted mb-2">
-                  {slot === 'head' ? 'Head Armor' : 'Body Armor'}
-                </p>
-                <div className="grid grid-cols-1 gap-2">
-                  {slotItems.map((entry) => (
-                    <ItemCard
-                      key={entry.itemKey}
-                      itemKey={entry.itemKey}
-                      name={entry.name}
-                      cost={entry.cost}
-                      category={entry.category}
-                      availability={entry.availability}
-                      covers={entry.covers}
-                      is_set={entry.is_set}
-                      characterId={characterId}
-                    />
-                  ))}
-                </div>
+        {/* Borgware panel */}
+        {selectedBorgware ? (
+          <div>
+            <p className="text-xs text-text-muted mb-1 font-mono uppercase tracking-wider">Borgware</p>
+            <ColumnHeader statLabel="HL" />
+            {catalog
+              .filter((e) =>
+                e.category === 'cyberware'
+                && e.cyberware_type === 'borgware'
+                && (search.trim() === '' || e.name.toLowerCase().includes(search.toLowerCase()))
+              )
+              .map((entry) => (
+                <CatalogRow
+                  key={entry.itemKey}
+                  entry={entry}
+                  characterId={characterId}
+                  statLabel="HL"
+                  remaining={remaining}
+                  isExpanded={expandedItemKey === entry.itemKey}
+                  onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                />
+              ))}
+          </div>
+        ) : selectedFoundation ? (
+          <div>
+            {/* Foundation header with slot count + install filter */}
+            <div className="flex items-center justify-between mb-2 pb-2 border-b border-border">
+              <h4 className="text-sm font-semibold text-text font-mono">
+                {selectedFoundation}
+                {foundationSlotInfo && (
+                  <span className="ml-2 text-xs text-text-muted font-mono">
+                    {foundationSlotInfo.usedSlots} / {foundationSlotInfo.totalSlots} Slots
+                  </span>
+                )}
+              </h4>
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] text-text-muted">Install:</span>
+                <Select value={installFilter} onValueChange={(v) => setInstallFilter(v as typeof installFilter)}>
+                  <SelectTrigger className="h-7 w-28 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All</SelectItem>
+                    <SelectItem value="mall">Mall</SelectItem>
+                    <SelectItem value="clinic">Clinic</SelectItem>
+                    <SelectItem value="hospital">Hospital</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-2">
-          {filtered.map((entry) => (
-            <ItemCard
-              key={entry.itemKey}
-              itemKey={entry.itemKey}
-              name={entry.name}
-              cost={entry.cost}
-              category={entry.category}
-              availability={entry.availability}
-              covers={entry.covers}
-              is_set={entry.is_set}
-              characterId={characterId}
-            />
-          ))}
-          {filtered.length === 0 && (
-            <p className="text-sm text-text-muted text-center py-8">No items found</p>
-          )}
-        </div>
-      )}
+            </div>
+
+            {!isFoundationOwned ? (
+              /* Foundation not owned: purchase prompt + foundation row */
+              <div>
+                <p className="text-sm text-text-muted py-2">
+                  Purchase <span className="text-neon-cyan">{selectedFoundation}</span> to unlock options.
+                </p>
+                {foundationCatalogEntry && (
+                  <div>
+                    <ColumnHeader statLabel="HL" />
+                    <CatalogRow
+                      entry={foundationCatalogEntry}
+                      characterId={characterId}
+                      statLabel="HL"
+                      remaining={remaining}
+                      isExpanded={expandedItemKey === foundationCatalogEntry.itemKey}
+                      onToggle={() => setExpandedItemKey(expandedItemKey === foundationCatalogEntry.itemKey ? null : foundationCatalogEntry.itemKey)}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Foundation owned: show options */
+              <div>
+                <ColumnHeader statLabel="HL" />
+                {foundationItems.length === 0 ? (
+                  <p className="text-sm text-text-muted text-center py-6">No options match current filter</p>
+                ) : (
+                  foundationItems.map((entry) => (
+                    <CatalogRow
+                      key={entry.itemKey}
+                      entry={entry}
+                      characterId={characterId}
+                      statLabel="HL"
+                      remaining={remaining}
+                      isExpanded={expandedItemKey === entry.itemKey}
+                      onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                    />
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          /* Standard right panel — all items for selected category */
+          <div>
+            <p className="text-xs text-text-muted mb-1">
+              {filtered.length} item{filtered.length !== 1 ? 's' : ''}
+            </p>
+
+            {/* A3: Preserve armor head/body subsection split */}
+            {selectedCategory === 'armor' && filtered.length > 0 ? (
+              <div className="space-y-4">
+                {(['head', 'body'] as const).map((slot) => {
+                  const slotItems = filtered.filter((e) => e.covers?.includes(slot));
+                  if (slotItems.length === 0) return null;
+                  return (
+                    <div key={slot}>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-text-muted mb-1">
+                        {slot === 'head' ? 'Head Armor' : 'Body Armor'}
+                      </p>
+                      <ColumnHeader statLabel="SP" />
+                      {slotItems.map((entry) => (
+                        <CatalogRow
+                          key={entry.itemKey}
+                          entry={entry}
+                          characterId={characterId}
+                          statLabel="SP"
+                          remaining={remaining}
+                          isExpanded={expandedItemKey === entry.itemKey}
+                          onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                        />
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div>
+                <ColumnHeader statLabel={statLabel} />
+                {filtered.map((entry) => (
+                  <CatalogRow
+                    key={entry.itemKey}
+                    entry={entry}
+                    characterId={characterId}
+                    statLabel={statLabel}
+                    remaining={remaining}
+                    isExpanded={expandedItemKey === entry.itemKey}
+                    onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                  />
+                ))}
+                {filtered.length === 0 && (
+                  <p className="text-sm text-text-muted text-center py-8">No items found</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

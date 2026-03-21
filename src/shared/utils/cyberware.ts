@@ -18,3 +18,12 @@ export function countBodySlots(cyberware: (string | CharacterCyberware)[]): numb
     (c) => typeof c !== 'string' && BODY_SLOT_TYPES.has(c.type)
   ).length;
 }
+
+/** Foundation slots_provided per named foundation (fallback when item_data lacks the field) */
+export const FOUNDATION_SLOTS: Record<string, number> = {
+  'Neural Link':      5,
+  'Cybereye':         3,
+  'Cyberaudio Suite': 3,
+  'Cyberarm':         4,
+  'Cyberleg':         3,
+};
