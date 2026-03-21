@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
-import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
+import { countBodySlots, BODY_SLOT_LIMIT, FOUNDATION_SLOTS } from '@shared/utils/cyberware';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
@@ -40,14 +40,7 @@ const HUMANITY_ZONES = [
   { min:  0, label: 'CYBERPSYCHOSIS', color: '#f03a47' },
 ] as const;
 
-/** Foundation slots_provided per named foundation (fallback when item_data lacks the field) */
-const FOUNDATION_SLOTS: Record<string, number> = {
-  'Neural Link':      5,
-  'Cybereye':         3,
-  'Cyberaudio Suite': 3,
-  'Cyberarm':         4,
-  'Cyberleg':         3,
-};
+// FOUNDATION_SLOTS imported from @shared/utils/cyberware
 
 const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
