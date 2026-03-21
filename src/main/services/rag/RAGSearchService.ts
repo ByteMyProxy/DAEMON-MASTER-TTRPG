@@ -1,6 +1,7 @@
 import { ValidationError } from '../../../shared/errors.js';
 import { VALID_ENTITY_TYPES, VALID_CONTENT_TYPES, type ContentType } from '../../../shared/types/rag.js';
 import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
+import type { HyDEService } from './HyDEService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import type {
   SearchQuery,
@@ -119,10 +120,12 @@ export function rrfMerge(
 export class RAGSearchService {
   private vectorService: VectorizationService;
   private db: DatabaseService;
+  private hydeService?: HyDEService;
 
-  constructor(vectorService: VectorizationService, db: DatabaseService) {
+  constructor(vectorService: VectorizationService, db: DatabaseService, hydeService?: HyDEService) {
     this.vectorService = vectorService;
     this.db = db;
+    this.hydeService = hydeService;
   }
 
   async search(query: SearchQuery): Promise<UnifiedSearchResult> {
@@ -189,11 +192,14 @@ export class RAGSearchService {
       targets.push({ scope: 'campaign', campaignId: query.campaign_id });
     }
 
+    // HyDE: expand conceptual queries before vector search; BM25 always uses raw query
+    const vectorQuery = this.hydeService ? await this.hydeService.expand(query.query) : query.query;
+
     // Fire all vector searches + entity query in parallel
     const [chunkArrays, entityRows] = await Promise.all([
       Promise.all(
         targets.map(target =>
-          this.vectorService.search(target, query.query, maxResults, query.document_filter)
+          this.vectorService.search(target, vectorQuery, maxResults, query.document_filter)
             .catch((): ChunkResult[] => [])
         )
       ),

@@ -196,12 +196,12 @@ describe('LLMClient - Auto-detection', () => {
 });
 
 describe('LLMClient - Rate Limiting', () => {
-  it('rejects 6th request within window with rate limit error', async () => {
+  it('rejects 11th request within window with rate limit error', async () => {
     mockExecSync.mockReturnValue(Buffer.from('/usr/bin/claude'));
 
     const client = new LLMClient();
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 10; i++) {
       const proc = createMockProcess();
       mockSpawn.mockReturnValue(proc as never);
 
