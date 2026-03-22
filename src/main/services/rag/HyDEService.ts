@@ -2,12 +2,12 @@ import type { LLMClient } from '../llm/LLMClient.js';
 
 const LORE_KEYWORDS = [
   'describe', 'explain', 'how does', 'what is', 'tell me about',
-  'who is', 'where is', 'what are', 'background', 'history', 'lore',
+  'who is', 'where is', 'what are', 'what does', 'background', 'history', 'lore',
 ];
 
 const MECHANICAL_TERMS = [
   'roll', ' dv ', 'skill check', 'damage', 'initiative',
-  'armor sp', 'attack', 'critical', 'wound', 'penalty',
+  'armor sp', 'attack', 'critical', 'wound', 'penalty', 'rules',
 ];
 
 const MAX_HYPOTHETICAL_LENGTH = 500;
@@ -19,10 +19,9 @@ export class HyDEService {
 
   isConceptualQuery(query: string): boolean {
     const lower = query.toLowerCase();
-    const wordCount = query.trim().split(/\s+/).length;
     const hasLoreKeyword = LORE_KEYWORDS.some(kw => lower.includes(kw));
     const hasMechanicalTerm = MECHANICAL_TERMS.some(t => lower.includes(t));
-    return (wordCount > 6 || hasLoreKeyword) && !hasMechanicalTerm;
+    return hasLoreKeyword && !hasMechanicalTerm;
   }
 
   async expand(query: string): Promise<string> {
