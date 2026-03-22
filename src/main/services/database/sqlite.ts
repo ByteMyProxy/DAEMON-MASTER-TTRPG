@@ -111,6 +111,9 @@ export class DatabaseService {
     if (currentVersion < 26) {
       this.migrateToV26();
     }
+    if (currentVersion < 27) {
+      this.migrateToV27();
+    }
   }
 
   private migrateToV14(): void {
@@ -1007,6 +1010,18 @@ export class DatabaseService {
       `);
 
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(26);
+    })();
+  }
+
+  private migrateToV27(): void {
+    this.db.transaction(() => {
+      // Clear wrong parent_chunk_id assignments caused by chunking.ts offset map desync (issue #213).
+      // resolveParentSections() skips the content swap for NULL parents, returning correct raw
+      // chunk content from ChromaDB/FTS5. Re-index individual sourcebooks via POST /:id/re-index
+      // to restore enriched parent-section context after upgrading.
+      console.warn('[V27] Clearing all parent_chunk_id values to fix offset-map desync (issue #213). Re-index sourcebooks to restore parent-section enrichment.');
+      this.db.exec(`UPDATE text_chunks SET parent_chunk_id = NULL`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(27);
     })();
   }
 

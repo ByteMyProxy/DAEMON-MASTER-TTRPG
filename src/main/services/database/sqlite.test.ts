@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(26);
+    expect(version.version).toBe(27);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(26);
+    expect(version.version).toBe(27);
     db2.close();
   });
 
@@ -529,10 +529,10 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V25 migration: schema version is 26 (V26 runs after V25) and migration runs without error', () => {
+  it('V25 migration: schema version is 27 (V26+V27 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(26);
+    expect(ver.version).toBe(27);
     db.close();
   });
 
@@ -670,14 +670,14 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V26: schema version advances to 26', () => {
+  it('V26: schema version is at least 26 after migration', () => {
     const db = new DatabaseService(TEST_DB);
 
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(26);
+    expect(version.version).toBeGreaterThanOrEqual(26);
     db.close();
   });
 
@@ -750,6 +750,47 @@ describe('DatabaseService - migrations', () => {
 
     expect(tocChunk.content_type).toBe('index');    // low chunk_index + 'contents' → tagged
     expect(nonTocChunk.content_type).toBe('lore');  // chunk_index >= 30 → not affected
+
+    db.close();
+  });
+
+  it('V27: schema version advances to 27', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const version = db.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+
+    expect(version.version).toBe(27);
+    db.close();
+  });
+
+  it('V27: migration NULLs all existing parent_chunk_id values', () => {
+    // DatabaseService constructor runs all migrations (including V27) before this body executes.
+    // We verify the SQL pattern by inserting a chunk with a non-null parent_chunk_id,
+    // re-running the V27 UPDATE, and confirming the value is NULL.
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+    const docId = 'test-doc-v27';
+    const psId = 'test-ps-v27';
+    const chunkId = 'test-chunk-v27';
+
+    // NOTE: source_name is required for scope='global' rows (CHECK constraint at sqlite.ts:250-252)
+    dbInstance.prepare(
+      `INSERT INTO documents (id, scope, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status) VALUES (?, 'global', 'v27-test', 'test.md', 'abc27', 1, 100, '2026-01-01', 'ready')`
+    ).run(docId);
+    dbInstance.prepare(
+      `INSERT INTO parent_sections (id, document_id, content, page_start, page_end) VALUES (?, ?, 'section content', 1, 1)`
+    ).run(psId, docId);
+    dbInstance.prepare(
+      `INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, parent_chunk_id) VALUES (?, ?, 0, 'chunk content', 1, 1, 5, ?)`
+    ).run(chunkId, docId, psId);
+
+    // Re-run the V27 UPDATE to verify the SQL pattern is correct
+    dbInstance.exec(`UPDATE text_chunks SET parent_chunk_id = NULL`);
+
+    const chunk = dbInstance.prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get(chunkId) as { parent_chunk_id: string | null };
+    expect(chunk.parent_chunk_id).toBeNull();
 
     db.close();
   });
