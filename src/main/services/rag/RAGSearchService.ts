@@ -73,6 +73,16 @@ interface BM25Result {
 
 export const RRF_K = 60;
 
+/**
+ * Per-source score multipliers applied after RRF merge.
+ * Secondary sources (FAQ, errata) are demoted relative to primary rulebooks.
+ * Sources not listed here use DEFAULT_SOURCE_WEIGHT (1.0 — no adjustment).
+ */
+const SOURCE_WEIGHTS: Record<string, number> = {
+  'core-rulebook-faq': 0.85,
+};
+const DEFAULT_SOURCE_WEIGHT = 1.0;
+
 export function rrfMerge(
   vectorResults: ChunkResult[],
   bm25Results: BM25Result[],
@@ -261,6 +271,7 @@ export class RAGSearchService {
         // Multi-list RRF across sub-queries (intentional double-RRF: each input already merged)
         let chunks = rrfMergeMulti(subQueryChunks, maxResults);
         chunks = this.backfillClassification(chunks);
+        chunks = this.applySourceWeights(chunks);
         const resolvedChunks = this.resolveParentSections(chunks);
         const entities = this.scoreEntities(entityRows, query.query);
         return {
@@ -314,6 +325,7 @@ export class RAGSearchService {
 
     // Backfill content_type/tags for vector-only hits (BM25 hits already carry these from SQL)
     chunks = this.backfillClassification(chunks);
+    chunks = this.applySourceWeights(chunks);
 
     // Resolve parent sections: swap child chunk content for full parent section context.
     // This is the small-to-big retrieval step — child chunks are scored for precision,
@@ -358,6 +370,27 @@ export class RAGSearchService {
         },
       };
     });
+  }
+
+  /**
+   * Applies per-source score multipliers after RRF merge.
+   * Demotes secondary sources (FAQ, errata) so primary rulebook chunks rank higher
+   * when both cover the same mechanic.
+   */
+  private applySourceWeights(chunks: ChunkResult[]): ChunkResult[] {
+    if (chunks.length === 0) return chunks;
+    const ids = [...new Set(chunks.map(c => c.metadata.document_id))];
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = this.db.getDatabase().prepare(
+      `SELECT id, source_name FROM documents WHERE id IN (${placeholders})`
+    ).all(...ids) as Array<{ id: string; source_name: string | null }>;
+    const sourceMap = new Map(rows.map(r => [r.id, r.source_name]));
+    const weighted = chunks.map(c => {
+      const sourceName = sourceMap.get(c.metadata.document_id) ?? null;
+      const weight = sourceName !== null ? (SOURCE_WEIGHTS[sourceName] ?? DEFAULT_SOURCE_WEIGHT) : DEFAULT_SOURCE_WEIGHT;
+      return weight === DEFAULT_SOURCE_WEIGHT ? c : { ...c, score: c.score * weight };
+    });
+    return weighted.sort((a, b) => b.score - a.score);
   }
 
   /**

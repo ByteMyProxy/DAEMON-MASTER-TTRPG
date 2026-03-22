@@ -945,3 +945,106 @@ describe('RAGSearchService - decomposed path (issue #65)', () => {
     expect(mockDecomp.decompose).toHaveBeenCalledWith('test', CAMPAIGN_ID);
   });
 });
+
+describe('RAGSearchService - source weighting (issue #65)', () => {
+  let weightDb: DatabaseService;
+
+  beforeEach(() => {
+    weightDb = new DatabaseService(':memory:');
+  });
+
+  afterEach(() => {
+    weightDb.close();
+  });
+
+  it('demotes chunks from core-rulebook-faq by 0.85 multiplier', async () => {
+    const now = new Date().toISOString();
+    weightDb.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('faq-doc-1', 'faq.pdf', 'hash-faq', now, 'ready', 'pdf', 'core-rulebook-faq', 'global');
+
+    const faqChunk: ChunkResult = {
+      chunk_id: '11111111-1111-4111-8111-111111111111',
+      content: 'FAQ content',
+      score: 0.05,
+      metadata: { document_id: 'faq-doc-1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'faq.pdf' },
+    };
+    const mockVec = { search: vi.fn().mockResolvedValue([faqChunk]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, weightDb);
+
+    const result = await svc.search({ query: 'damage rules' });
+
+    // rrfMerge assigns rank-based scores (1/(RRF_K+rank+1)); weight is applied on top
+    const rrfScore = 1 / (RRF_K + 0 + 1);
+    const returned = result.chunks.find(c => c.metadata.filename === 'faq.pdf');
+    expect(returned).toBeDefined();
+    expect(returned!.score).toBeCloseTo(rrfScore * 0.85, 5);
+  });
+
+  it('does not adjust score for primary sourcebooks (no entry in SOURCE_WEIGHTS)', async () => {
+    const now = new Date().toISOString();
+    weightDb.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('core-doc-1', 'core.pdf', 'hash-core', now, 'ready', 'pdf', 'cyberpunk-red', 'global');
+
+    const coreChunk: ChunkResult = {
+      chunk_id: '22222222-2222-4222-8222-222222222222',
+      content: 'Core rulebook content',
+      score: 0.04,
+      metadata: { document_id: 'core-doc-1', chunk_index: 0, page_start: 5, page_end: 5, filename: 'core.pdf' },
+    };
+    const mockVec = { search: vi.fn().mockResolvedValue([coreChunk]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, weightDb);
+
+    const result = await svc.search({ query: 'damage rules' });
+
+    const rrfScore = 1 / (RRF_K + 0 + 1);
+    const returned = result.chunks.find(c => c.metadata.filename === 'core.pdf');
+    expect(returned).toBeDefined();
+    expect(returned!.score).toBeCloseTo(rrfScore, 5);
+  });
+
+  it('ranks primary sourcebook above demoted FAQ chunk with equal raw scores', async () => {
+    const now = new Date().toISOString();
+    weightDb.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('faq-doc-2', 'faq.pdf', 'hash-faq2', now, 'ready', 'pdf', 'core-rulebook-faq', 'global');
+    weightDb.getDatabase().prepare(
+      `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run('core-doc-2', 'core.pdf', 'hash-core2', now, 'ready', 'pdf', 'cyberpunk-red', 'global');
+
+    // FAQ chunk ranks higher in vector results (score 0.06) but should fall below core after weighting
+    const faqChunk: ChunkResult = {
+      chunk_id: '33333333-3333-4333-8333-333333333333',
+      content: 'FAQ content',
+      score: 0.06,
+      metadata: { document_id: 'faq-doc-2', chunk_index: 0, page_start: 1, page_end: 1, filename: 'faq.pdf' },
+    };
+    const coreChunk: ChunkResult = {
+      chunk_id: '44444444-4444-4444-8444-444444444444',
+      content: 'Core rulebook content',
+      score: 0.06,
+      metadata: { document_id: 'core-doc-2', chunk_index: 0, page_start: 5, page_end: 5, filename: 'core.pdf' },
+    };
+    const mockVec = {
+      search: vi.fn().mockResolvedValue([faqChunk, coreChunk]),
+      healthCheck: vi.fn(),
+    } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, weightDb);
+
+    const result = await svc.search({ query: 'damage rules' });
+
+    const indices = { faq: -1, core: -1 };
+    result.chunks.forEach((c, i) => {
+      if (c.metadata.filename === 'faq.pdf') indices.faq = i;
+      if (c.metadata.filename === 'core.pdf') indices.core = i;
+    });
+    expect(indices.core).toBeGreaterThanOrEqual(0);
+    expect(indices.faq).toBeGreaterThanOrEqual(0);
+    expect(indices.core).toBeLessThan(indices.faq);
+  });
+});
