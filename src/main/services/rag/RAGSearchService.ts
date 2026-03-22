@@ -169,7 +169,7 @@ export class RAGSearchService {
 
     // Validate content_type against allowlist (defense-in-depth; SQL already uses parameterized query)
     if (query.content_type && !VALID_CONTENT_TYPES.has(query.content_type as ContentType)) {
-      throw new ValidationError('content_type must be one of: rule, table, example, lore, mechanic, other');
+      throw new ValidationError('content_type must be one of: rule, table, example, lore, mechanic, other, index');
     }
 
     const maxResults = Math.min(Math.max(1, query.max_results ?? 8), 20);
@@ -221,8 +221,13 @@ export class RAGSearchService {
     // Sort by cosine similarity score so RRF ranks reflect actual relevance
     vectorChunks.sort((a, b) => b.score - a.score);
 
-    // BM25 keyword search via FTS5 (degrades gracefully if FTS5 unavailable)
-    const bm25Results = this.bm25Search(query, maxResults);
+    // BM25 keyword search via FTS5 — skipped for conceptual/lore queries where
+    // term-frequency matching adds noise rather than precision (broad-token table
+    // and TOC chunks dominate BM25 for semantic queries). When hydeService is
+    // unavailable, falls back to always running BM25.
+    const bm25Results = this.hydeService?.isConceptualQuery(query.query)
+      ? []
+      : this.bm25Search(query, maxResults);
 
     // Reciprocal Rank Fusion merge
     let chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
@@ -473,6 +478,12 @@ export class RAGSearchService {
       params.push(query.content_type);
     }
 
+    // SECURITY: indexExcludeFilter is a hardcoded SQL fragment with no user input —
+    // consistent with the scopeFilter pattern above. Index chunks are navigational
+    // (TOC, glossary, separators) and match every query broadly without containing
+    // rule content. Permanently excluded from BM25 regardless of caller.
+    const indexExcludeFilter = `AND (tc.content_type IS NULL OR tc.content_type != 'index')`;
+
     params.push(maxResults);
 
     try {
@@ -487,6 +498,7 @@ export class RAGSearchService {
           AND d.status = 'ready'
           ${scopeFilter}
           ${contentTypeFilter}
+          ${indexExcludeFilter}
         ORDER BY cf.rank
         LIMIT ?
       `).all(...params) as BM25Result[];

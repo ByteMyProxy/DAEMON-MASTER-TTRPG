@@ -18,11 +18,12 @@ export type CollectionTarget =
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
 export const RESERVED_SOURCE_NAMES = new Set(['null', 'undefined', 'true', 'false']);
 
-const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other']);
+const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
 const ALLOWED_TAGS = new Set(['combat', 'skill', 'cyberware', 'weapon', 'armor', 'vehicle', 'netrunning', 'equipment', 'character', 'social', 'economy', 'world']);
 const CLASSIFICATION_SYSTEM_PROMPT = `You are a content classifier for a Cyberpunk Red tabletop RPG sourcebook.
 Classify each chunk of text with a content_type and up to 5 tags.
-content_type must be exactly one of: rule, table, example, lore, mechanic, other
+content_type must be exactly one of: rule, table, example, lore, mechanic, other, index
+Use 'index' for table-of-contents, glossary, separator, and navigational chunks that contain no rule content.
 tags must be from: combat, skill, cyberware, weapon, armor, vehicle, netrunning, equipment, character, social, economy, world
 Return JSON: {"results": [{"id": 0, "content_type": "rule", "tags": ["combat", "skill"]}]}`;
 

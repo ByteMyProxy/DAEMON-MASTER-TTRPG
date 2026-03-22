@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(25);
+    expect(version.version).toBe(26);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(25);
+    expect(version.version).toBe(26);
     db2.close();
   });
 
@@ -529,10 +529,10 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V25 migration: schema version is 25 and migration runs without error', () => {
+  it('V25 migration: schema version is 26 (V26 runs after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(25);
+    expect(ver.version).toBe(26);
     db.close();
   });
 
@@ -667,6 +667,90 @@ describe('DatabaseService - migrations', () => {
     ).get() as { name: string } | undefined;
 
     expect(row?.name).toBe('idx_text_chunks_content_type');
+    db.close();
+  });
+
+  it('V26: schema version advances to 26', () => {
+    const db = new DatabaseService(TEST_DB);
+
+    const version = db.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+
+    expect(version.version).toBe(26);
+    db.close();
+  });
+
+  it('V26: pipe-table backfill SQL correctly identifies markdown table rows', () => {
+    // Verify the V26 UPDATE pattern works correctly against live schema.
+    // (Migration runs at construction on an empty DB; here we test the SQL logic directly.)
+    const db = new DatabaseService(TEST_DB);
+    const docId = '00000000-0000-4000-8000-000000000099';
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(docId, 'test.pdf', 'hash-v26', now, 'ready', 'pdf', 'global', 'v26-test');
+
+    // Insert as 'lore' to simulate the pre-migration misclassification
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('v26-pipe-table', docId, 0, '| Name | Class | ATK | DEF |', 1, 2, 10, 'lore');
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('v26-prose', docId, 1, 'Night City is a dangerous place full of chrome and despair.', 1, 2, 10, 'lore');
+
+    // Run the V26 pipe-table UPDATE directly to verify the SQL pattern
+    db.getDatabase().exec(`
+      UPDATE text_chunks
+      SET content_type = 'table'
+      WHERE content_type IN ('lore', 'other')
+        AND content LIKE '%|%|%'
+    `);
+
+    const pipeChunk = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('v26-pipe-table') as { content_type: string };
+    const proseChunk = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('v26-prose') as { content_type: string };
+
+    expect(pipeChunk.content_type).toBe('table');   // pipe-table pattern matched
+    expect(proseChunk.content_type).toBe('lore');    // prose not affected
+
+    db.close();
+  });
+
+  it('V26: TOC backfill SQL correctly identifies table-of-contents chunks', () => {
+    const db = new DatabaseService(TEST_DB);
+    const docId = '00000000-0000-4000-8000-000000000098';
+    const now = new Date().toISOString();
+
+    db.getDatabase().prepare(
+      'INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(docId, 'toc.pdf', 'hash-toc', now, 'ready', 'pdf', 'global', 'toc-test');
+
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('v26-toc', docId, 5, '## contents | NeverFadeAway......5 | Introduction......8', 1, 2, 20, 'lore');
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('v26-non-toc', docId, 40, 'Night City contains many valuable contents for scavengers.', 1, 2, 10, 'lore');
+
+    // Run the V26 TOC UPDATE directly
+    db.getDatabase().exec(`
+      UPDATE text_chunks
+      SET content_type = 'index'
+      WHERE (content_type IS NULL OR content_type IN ('lore', 'other', 'table'))
+        AND (
+          (chunk_index < 30 AND LOWER(content) LIKE '%contents%')
+          OR LOWER(COALESCE(section_title, '')) LIKE '%contents%'
+          OR LOWER(COALESCE(section_title, '')) LIKE '%index%'
+        )
+    `);
+
+    const tocChunk = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('v26-toc') as { content_type: string };
+    const nonTocChunk = db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE id = ?').get('v26-non-toc') as { content_type: string };
+
+    expect(tocChunk.content_type).toBe('index');    // low chunk_index + 'contents' → tagged
+    expect(nonTocChunk.content_type).toBe('lore');  // chunk_index >= 30 → not affected
+
     db.close();
   });
 });

@@ -28,8 +28,12 @@ describe('HyDEService', () => {
       expect(svc.isConceptualQuery('what is Night City')).toBe(true);
     });
 
-    it('returns true for a long query without mechanical terms', () => {
+    it('returns true for a query with lore keyword and no mechanical terms', () => {
       expect(svc.isConceptualQuery('how does the black market operate in night city districts')).toBe(true);
+    });
+
+    it('returns true for a "what does" role query', () => {
+      expect(svc.isConceptualQuery('what does the Corporate role do in Cyberpunk Red')).toBe(true);
     });
 
     it('returns false for a short mechanical query', () => {
@@ -40,7 +44,11 @@ describe('HyDEService', () => {
       expect(svc.isConceptualQuery('how does damage work when rolling')).toBe(false);
     });
 
-    it('returns false for a short query with no lore keywords', () => {
+    it('returns false for a rules query (armor equipping)', () => {
+      expect(svc.isConceptualQuery('What are the rules for equipping armor')).toBe(false);
+    });
+
+    it('returns false for a query with no lore keywords regardless of length', () => {
       expect(svc.isConceptualQuery('Maelstrom gang')).toBe(false);
     });
   });

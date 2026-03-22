@@ -108,6 +108,9 @@ export class DatabaseService {
     if (currentVersion < 25) {
       this.migrateToV25();
     }
+    if (currentVersion < 26) {
+      this.migrateToV26();
+    }
   }
 
   private migrateToV14(): void {
@@ -975,6 +978,35 @@ export class DatabaseService {
       }
 
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(25);
+    })();
+  }
+
+  private migrateToV26(): void {
+    this.db.transaction(() => {
+      // Option A: reclassify pipe-table chunks misclassified as lore/other → table.
+      // Pattern '%|%|%' reliably identifies markdown table rows (at least two pipe chars).
+      this.db.exec(`
+        UPDATE text_chunks
+        SET content_type = 'table'
+        WHERE content_type IN ('lore', 'other')
+          AND content LIKE '%|%|%'
+      `);
+
+      // Option D: tag TOC/index/navigational chunks → index.
+      // Targets low-indexed chunks with table-of-contents patterns, or section_title signals.
+      // These chunks match every query broadly but contain no rule content.
+      this.db.exec(`
+        UPDATE text_chunks
+        SET content_type = 'index'
+        WHERE (content_type IS NULL OR content_type IN ('lore', 'other', 'table'))
+          AND (
+            (chunk_index < 30 AND LOWER(content) LIKE '%contents%')
+            OR LOWER(COALESCE(section_title, '')) LIKE '%contents%'
+            OR LOWER(COALESCE(section_title, '')) LIKE '%index%'
+          )
+      `);
+
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(26);
     })();
   }
 
