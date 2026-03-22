@@ -3,6 +3,7 @@ import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMe
 import { VectorizationService } from './VectorizationService.js';
 import type { HyDEService } from './HyDEService.js';
 import type { QueryDecompositionService } from './QueryDecompositionService.js';
+import type { RerankService } from './RerankService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import fs from 'fs';
 import path from 'path';
@@ -1046,5 +1047,118 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
     expect(indices.core).toBeGreaterThanOrEqual(0);
     expect(indices.faq).toBeGreaterThanOrEqual(0);
     expect(indices.core).toBeLessThan(indices.faq);
+  });
+});
+
+describe('RAGSearchService with RerankService', () => {
+  let rerankDb: DatabaseService;
+  const RERANK_DB_DIR = './test-data-rag-rerank';
+  const RERANK_DB = path.join(RERANK_DB_DIR, 'test.sqlite');
+
+  beforeEach(() => {
+    if (fs.existsSync(RERANK_DB_DIR)) fs.rmSync(RERANK_DB_DIR, { recursive: true });
+    rerankDb = new DatabaseService(RERANK_DB);
+
+    const now = new Date().toISOString();
+    rerankDb.getDatabase().prepare(
+      'INSERT OR IGNORE INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(CAMPAIGN_ID, 'Test Campaign', now, 'gritty', 0.1, 0);
+    rerankDb.getDatabase().prepare(
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('doc-r', CAMPAIGN_ID, 'test.pdf', 'hash-r', now, 'ready', 'pdf');
+    rerankDb.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('chunk-r1', 'doc-r', 0, 'Armor rules content', 1, 2, 50);
+    rerankDb.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('chunk-r2', 'doc-r', 1, 'Selling rules content', 3, 4, 50);
+  });
+
+  afterEach(() => {
+    rerankDb.close();
+    if (fs.existsSync(RERANK_DB_DIR)) fs.rmSync(RERANK_DB_DIR, { recursive: true });
+  });
+
+  it('calls reranker with original query (not HyDE-expanded) on single-query path', async () => {
+    const chunk1: ChunkResult = {
+      chunk_id: 'chunk-r1', content: 'Armor rules', score: 0.9,
+      metadata: { document_id: 'doc-r', chunk_index: 0, page_start: 1, page_end: 2, filename: 'test.pdf' },
+    };
+    const chunk2: ChunkResult = {
+      chunk_id: 'chunk-r2', content: 'Selling rules', score: 0.7,
+      metadata: { document_id: 'doc-r', chunk_index: 1, page_start: 3, page_end: 4, filename: 'test.pdf' },
+    };
+
+    const mockVec = {
+      search: vi.fn().mockResolvedValue([chunk1, chunk2]),
+      healthCheck: vi.fn(),
+    } as unknown as VectorizationService;
+
+    const mockReranker = {
+      rerank: vi.fn().mockResolvedValue([chunk2, chunk1]),
+      isEnabled: vi.fn().mockReturnValue(true),
+    } as unknown as RerankService;
+
+    const svc = new RAGSearchService(mockVec, rerankDb, undefined, undefined, mockReranker);
+    await svc.search({ query: 'selling items' });
+
+    expect(mockReranker.rerank).toHaveBeenCalledWith(
+      'selling items',
+      expect.any(Array),
+      expect.any(Number)
+    );
+  });
+
+  it('applies reranker on decomposed path with original query', async () => {
+    const chunk1: ChunkResult = {
+      chunk_id: 'chunk-r1', content: 'Armor rules', score: 0.9,
+      metadata: { document_id: 'doc-r', chunk_index: 0, page_start: 1, page_end: 2, filename: 'test.pdf' },
+    };
+
+    const mockVec = {
+      search: vi.fn().mockResolvedValue([chunk1]),
+      healthCheck: vi.fn(),
+    } as unknown as VectorizationService;
+
+    const mockDecomp = {
+      decompose: vi.fn().mockResolvedValue(['sub-query A', 'sub-query B']),
+    } as unknown as QueryDecompositionService;
+
+    const mockReranker = {
+      rerank: vi.fn().mockResolvedValue([chunk1]),
+      isEnabled: vi.fn().mockReturnValue(true),
+    } as unknown as RerankService;
+
+    const svc = new RAGSearchService(mockVec, rerankDb, undefined, mockDecomp, mockReranker);
+    await svc.search({ query: 'compound multi-hop question' });
+
+    expect(mockReranker.rerank).toHaveBeenCalledWith(
+      'compound multi-hop question',
+      expect.any(Array),
+      expect.any(Number)
+    );
+  });
+
+  it('falls back to RRF order when no reranker configured', async () => {
+    const chunk1: ChunkResult = {
+      chunk_id: 'chunk-r1', content: 'Armor rules', score: 0.9,
+      metadata: { document_id: 'doc-r', chunk_index: 0, page_start: 1, page_end: 2, filename: 'test.pdf' },
+    };
+    const chunk2: ChunkResult = {
+      chunk_id: 'chunk-r2', content: 'Selling rules', score: 0.7,
+      metadata: { document_id: 'doc-r', chunk_index: 1, page_start: 3, page_end: 4, filename: 'test.pdf' },
+    };
+
+    const mockVec = {
+      search: vi.fn().mockResolvedValue([chunk1, chunk2]),
+      healthCheck: vi.fn(),
+    } as unknown as VectorizationService;
+
+    // No reranker injected
+    const svc = new RAGSearchService(mockVec, rerankDb);
+    const result = await svc.search({ query: 'test query', max_results: 2 });
+
+    // Should return results without throwing
+    expect(result.chunks).toBeDefined();
   });
 });

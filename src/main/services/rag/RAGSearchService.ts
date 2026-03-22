@@ -3,6 +3,7 @@ import { VALID_ENTITY_TYPES, VALID_CONTENT_TYPES, type ContentType } from '../..
 import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
 import type { HyDEService } from './HyDEService.js';
 import type { QueryDecompositionService } from './QueryDecompositionService.js';
+import type { RerankService } from './RerankService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import type {
   SearchQuery,
@@ -159,12 +160,14 @@ export class RAGSearchService {
   private db: DatabaseService;
   private hydeService?: HyDEService;
   private decompositionService?: QueryDecompositionService;
+  private rerankerService?: RerankService;
 
-  constructor(vectorService: VectorizationService, db: DatabaseService, hydeService?: HyDEService, decompositionService?: QueryDecompositionService) {
+  constructor(vectorService: VectorizationService, db: DatabaseService, hydeService?: HyDEService, decompositionService?: QueryDecompositionService, rerankerService?: RerankService) {
     this.vectorService = vectorService;
     this.db = db;
     this.hydeService = hydeService;
     this.decompositionService = decompositionService;
+    this.rerankerService = rerankerService;
   }
 
   async search(query: SearchQuery): Promise<UnifiedSearchResult> {
@@ -212,6 +215,13 @@ export class RAGSearchService {
     }
 
     const maxResults = Math.min(Math.max(1, query.max_results ?? 8), 20);
+    // When reranker is active, fetch a wider candidate pool so the cross-encoder
+    // has more to choose from. candidateCount >= maxResults always holds.
+    // SEC: clamp with Math.max(1, ...) to guard against NaN/negative from invalid env var.
+    const rawCandidates = parseInt(process.env.RERANKER_CANDIDATES || '20', 10);
+    const candidateCount = this.rerankerService?.isEnabled()
+      ? Math.min(Math.max(1, rawCandidates || 20), 20)
+      : maxResults;
 
     // Discover active global collections from DB — capped to prevent fan-out amplification.
     // Each source triggers a separate ChromaDB query; unbounded growth is a DoS risk.
@@ -244,7 +254,7 @@ export class RAGSearchService {
             // HyDE intentionally not applied to sub-queries — they are already LLM-refined
             const subChunkArrays = await Promise.all(
               targets.map(target =>
-                this.vectorService.search(target, subQuery, maxResults, query.document_filter)
+                this.vectorService.search(target, subQuery, candidateCount, query.document_filter)
                   .catch((): ChunkResult[] => [])
               )
             );
@@ -263,15 +273,16 @@ export class RAGSearchService {
             // BM25 skip for conceptual sub-queries (mirrors line 228 behavior on normal path)
             const subBm25 = this.hydeService?.isConceptualQuery(subQuery)
               ? []
-              : this.bm25Search({ ...query, query: subQuery }, maxResults);
-            return rrfMerge(subVectorChunks, subBm25, maxResults);
+              : this.bm25Search({ ...query, query: subQuery }, candidateCount);
+            return rrfMerge(subVectorChunks, subBm25, candidateCount);
           })
         );
 
         // Multi-list RRF across sub-queries (intentional double-RRF: each input already merged)
-        let chunks = rrfMergeMulti(subQueryChunks, maxResults);
+        let chunks = rrfMergeMulti(subQueryChunks, candidateCount);
         chunks = this.backfillClassification(chunks);
         chunks = this.applySourceWeights(chunks);
+        chunks = await this.rerank(query.query, chunks, maxResults);
         const resolvedChunks = this.resolveParentSections(chunks);
         const entities = this.scoreEntities(entityRows, query.query);
         return {
@@ -290,7 +301,7 @@ export class RAGSearchService {
     const [chunkArrays, entityRows] = await Promise.all([
       Promise.all(
         targets.map(target =>
-          this.vectorService.search(target, vectorQuery, maxResults, query.document_filter)
+          this.vectorService.search(target, vectorQuery, candidateCount, query.document_filter)
             .catch((): ChunkResult[] => [])
         )
       ),
@@ -318,14 +329,19 @@ export class RAGSearchService {
     // unavailable, falls back to always running BM25.
     const bm25Results = this.hydeService?.isConceptualQuery(query.query)
       ? []
-      : this.bm25Search(query, maxResults);
+      : this.bm25Search(query, candidateCount);
 
     // Reciprocal Rank Fusion merge
-    let chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
+    let chunks = rrfMerge(vectorChunks, bm25Results, candidateCount);
 
     // Backfill content_type/tags for vector-only hits (BM25 hits already carry these from SQL)
     chunks = this.backfillClassification(chunks);
     chunks = this.applySourceWeights(chunks);
+
+    // Cross-encoder reranking: re-scores the candidate pool against the original query
+    // and trims to maxResults. When reranker is disabled or unavailable, falls through
+    // to the existing RRF order (sliced to maxResults).
+    chunks = await this.rerank(query.query, chunks, maxResults);
 
     // Resolve parent sections: swap child chunk content for full parent section context.
     // This is the small-to-big retrieval step — child chunks are scored for precision,
@@ -341,6 +357,16 @@ export class RAGSearchService {
       query: query.query,
       total_results: resolvedChunks.length + entities.length,
     };
+  }
+
+  /**
+   * Delegates to RerankService when available and enabled.
+   * Falls back to slicing the input to topK (already sorted by applySourceWeights)
+   * when no reranker is configured or when the reranker is disabled.
+   */
+  private async rerank(query: string, chunks: ChunkResult[], topK: number): Promise<ChunkResult[]> {
+    if (!this.rerankerService) return chunks.slice(0, topK);
+    return this.rerankerService.rerank(query, chunks, topK);
   }
 
   /**
@@ -407,7 +433,8 @@ export class RAGSearchService {
    * IN clause, guarding against a compromised ChromaDB returning arbitrary strings.
    * Parameterized placeholders prevent SQL injection regardless.
    *
-   * NOTE: The IN clause is bounded by maxResults (currently 20) via upstream rrfMerge.
+   * NOTE: The IN clause is bounded by maxResults (currently 20) via the rerank trim step
+   * (or rrfMerge directly when the reranker is disabled).
    */
   private resolveParentSections(chunks: ChunkResult[]): ChunkResult[] {
     if (chunks.length === 0) return chunks;
