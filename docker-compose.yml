@@ -89,7 +89,7 @@ services:
 
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   ollama:
-    image: ollama/ollama:0.6.2  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
+    image: ollama/ollama:0.18.2@sha256:5a5d014aa774f78ebe1340c0d4afc2e35afc12a2c3b34c84e71f78ea20af4ba3  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
     # ACCEPTED RISK: Ollama upstream image runs as root (required for GPU access; writes to /root/.ollama).
     # Non-root variant unavailable. read_only removed: NVIDIA container runtime (libnvidia-container)
     # writes device hooks to paths outside /root/.ollama and /tmp since Ollama 0.5.x.
