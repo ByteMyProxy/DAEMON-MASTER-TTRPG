@@ -1,4 +1,5 @@
 import type { LLMClient } from '../llm/LLMClient.js';
+import { escapeXml } from './RAGSearchService.js';
 
 const LORE_KEYWORDS = [
   'describe', 'explain', 'how does', 'what is', 'tell me about',
@@ -42,8 +43,8 @@ export class HyDEService {
 
     console.log(`[HyDE] expanding conceptual query: "${query}"`);
     try {
-      // S1: XML fence to resist prompt injection
-      const fencedQuery = `<user_query>${query}</user_query>`;
+      // S1: XML fence with escapeXml to prevent </user_query> breakout injection
+      const fencedQuery = `<user_query>${escapeXml(query)}</user_query>`;
       const response = await this.llmClient.complete(SYSTEM_PROMPT, fencedQuery);
       const hypothetical = response.text.trim();
 

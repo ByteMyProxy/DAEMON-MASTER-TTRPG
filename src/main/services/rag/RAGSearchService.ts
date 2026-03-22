@@ -2,6 +2,7 @@ import { ValidationError } from '../../../shared/errors.js';
 import { VALID_ENTITY_TYPES, VALID_CONTENT_TYPES, type ContentType } from '../../../shared/types/rag.js';
 import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
 import type { HyDEService } from './HyDEService.js';
+import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import type {
   SearchQuery,
@@ -117,15 +118,43 @@ export function rrfMerge(
     .map(({ score, chunk }) => ({ ...chunk, score }));
 }
 
+/**
+ * N-way RRF merge: merges results from multiple sub-query RRF-merged lists.
+ * Each input list is already an rrfMerge output (vector+BM25 combined).
+ * The double-RRF is intentional — the first pass merges within each sub-query,
+ * this pass merges across sub-queries by rank position.
+ */
+export function rrfMergeMulti(lists: ChunkResult[][], maxResults: number): ChunkResult[] {
+  const scores = new Map<string, { score: number; chunk: ChunkResult }>();
+
+  for (const list of lists) {
+    list.forEach((chunk, i) => {
+      const rrf = 1 / (RRF_K + i + 1);
+      if (scores.has(chunk.chunk_id)) {
+        scores.get(chunk.chunk_id)!.score += rrf;
+      } else {
+        scores.set(chunk.chunk_id, { score: rrf, chunk });
+      }
+    });
+  }
+
+  return [...scores.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxResults)
+    .map(({ score, chunk }) => ({ ...chunk, score }));
+}
+
 export class RAGSearchService {
   private vectorService: VectorizationService;
   private db: DatabaseService;
   private hydeService?: HyDEService;
+  private decompositionService?: QueryDecompositionService;
 
-  constructor(vectorService: VectorizationService, db: DatabaseService, hydeService?: HyDEService) {
+  constructor(vectorService: VectorizationService, db: DatabaseService, hydeService?: HyDEService, decompositionService?: QueryDecompositionService) {
     this.vectorService = vectorService;
     this.db = db;
     this.hydeService = hydeService;
+    this.decompositionService = decompositionService;
   }
 
   async search(query: SearchQuery): Promise<UnifiedSearchResult> {
@@ -192,6 +221,57 @@ export class RAGSearchService {
       targets.push({ scope: 'campaign', campaignId: query.campaign_id });
     }
 
+    // Decomposed path: compound multi-mechanic queries fan out into per-sub-query retrievals.
+    // Checked before HyDE expansion — if we take the decomposed early-return, vectorQuery is unused.
+    if (this.decompositionService) {
+      const subQueries = await this.decompositionService.decompose(query.query, query.campaign_id ?? undefined);
+      if (subQueries.length > 1) {
+        // Entity search always runs on the original query — campaign session state, not rulebook mechanics
+        const entityRows = this.searchEntities(query);
+
+        const subQueryChunks = await Promise.all(
+          subQueries.map(async (subQuery) => {
+            // HyDE intentionally not applied to sub-queries — they are already LLM-refined
+            const subChunkArrays = await Promise.all(
+              targets.map(target =>
+                this.vectorService.search(target, subQuery, maxResults, query.document_filter)
+                  .catch((): ChunkResult[] => [])
+              )
+            );
+            // Deduplicate vector results per sub-query
+            const seenSubIds = new Set<string>();
+            const subVectorChunks: ChunkResult[] = [];
+            for (const arr of subChunkArrays) {
+              for (const chunk of arr) {
+                if (!seenSubIds.has(chunk.chunk_id)) {
+                  seenSubIds.add(chunk.chunk_id);
+                  subVectorChunks.push(chunk);
+                }
+              }
+            }
+            subVectorChunks.sort((a, b) => b.score - a.score);
+            // BM25 skip for conceptual sub-queries (mirrors line 228 behavior on normal path)
+            const subBm25 = this.hydeService?.isConceptualQuery(subQuery)
+              ? []
+              : this.bm25Search({ ...query, query: subQuery }, maxResults);
+            return rrfMerge(subVectorChunks, subBm25, maxResults);
+          })
+        );
+
+        // Multi-list RRF across sub-queries (intentional double-RRF: each input already merged)
+        let chunks = rrfMergeMulti(subQueryChunks, maxResults);
+        chunks = this.backfillClassification(chunks);
+        const resolvedChunks = this.resolveParentSections(chunks);
+        const entities = this.scoreEntities(entityRows, query.query);
+        return {
+          chunks: resolvedChunks,
+          entities,
+          query: query.query,
+          total_results: resolvedChunks.length + entities.length,
+        };
+      }
+    }
+
     // HyDE: expand conceptual queries before vector search; BM25 always uses raw query
     const vectorQuery = this.hydeService ? await this.hydeService.expand(query.query) : query.query;
 
@@ -233,28 +313,7 @@ export class RAGSearchService {
     let chunks = rrfMerge(vectorChunks, bm25Results, maxResults);
 
     // Backfill content_type/tags for vector-only hits (BM25 hits already carry these from SQL)
-    const missingClassification = chunks.filter(c => c.metadata.content_type == null);
-    if (missingClassification.length > 0) {
-      const ids = missingClassification.map(c => c.chunk_id);
-      const placeholders = ids.map(() => '?').join(', ');
-      const rows = this.db.getDatabase().prepare(
-        `SELECT id, content_type, tags FROM text_chunks WHERE id IN (${placeholders})`
-      ).all(...ids) as Array<{ id: string; content_type: string | null; tags: string | null }>;
-      const classMap = new Map(rows.map(r => [r.id, r]));
-      chunks = chunks.map(c => {
-        if (c.metadata.content_type != null) return c;
-        const row = classMap.get(c.chunk_id);
-        if (!row) return c;
-        return {
-          ...c,
-          metadata: {
-            ...c.metadata,
-            content_type: row.content_type ?? undefined,
-            tags: row.tags ?? undefined,
-          },
-        };
-      });
-    }
+    chunks = this.backfillClassification(chunks);
 
     // Resolve parent sections: swap child chunk content for full parent section context.
     // This is the small-to-big retrieval step — child chunks are scored for precision,
@@ -270,6 +329,35 @@ export class RAGSearchService {
       query: query.query,
       total_results: resolvedChunks.length + entities.length,
     };
+  }
+
+  /**
+   * Backfills content_type and tags for vector-only hits.
+   * BM25 hits already carry these fields from SQL; vector hits need a second lookup.
+   */
+  private backfillClassification(chunks: ChunkResult[]): ChunkResult[] {
+    const missingClassification = chunks.filter(c => c.metadata.content_type == null);
+    if (missingClassification.length === 0) return chunks;
+
+    const ids = missingClassification.map(c => c.chunk_id);
+    const placeholders = ids.map(() => '?').join(', ');
+    const rows = this.db.getDatabase().prepare(
+      `SELECT id, content_type, tags FROM text_chunks WHERE id IN (${placeholders})`
+    ).all(...ids) as Array<{ id: string; content_type: string | null; tags: string | null }>;
+    const classMap = new Map(rows.map(r => [r.id, r]));
+    return chunks.map(c => {
+      if (c.metadata.content_type != null) return c;
+      const row = classMap.get(c.chunk_id);
+      if (!row) return c;
+      return {
+        ...c,
+        metadata: {
+          ...c.metadata,
+          content_type: row.content_type ?? undefined,
+          tags: row.tags ?? undefined,
+        },
+      };
+    });
   }
 
   /**

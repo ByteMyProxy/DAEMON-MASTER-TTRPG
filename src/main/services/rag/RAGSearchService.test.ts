@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMerge, RRF_K } from './RAGSearchService.js';
+import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMerge, rrfMergeMulti, RRF_K } from './RAGSearchService.js';
 import { VectorizationService } from './VectorizationService.js';
 import type { HyDEService } from './HyDEService.js';
+import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import fs from 'fs';
 import path from 'path';
@@ -836,5 +837,111 @@ describe('RAGSearchService - BM25 conceptual query skip (issue #211)', () => {
 
     const chunkIds = result.chunks.map(c => c.chunk_id);
     expect(chunkIds).not.toContain('chunk-index');
+  });
+});
+
+describe('rrfMergeMulti', () => {
+  const chunk = (id: string, score: number): ChunkResult => ({
+    chunk_id: id,
+    content: 'text',
+    score,
+    metadata: { document_id: 'd1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'f.pdf' },
+  });
+
+  it('returns empty array for empty input', () => {
+    expect(rrfMergeMulti([], 8)).toEqual([]);
+  });
+
+  it('returns empty array for list of empty lists', () => {
+    expect(rrfMergeMulti([[], []], 8)).toEqual([]);
+  });
+
+  it('merges a single list correctly using RRF scores', () => {
+    const list = [chunk('c1', 0.9), chunk('c2', 0.7)];
+    const result = rrfMergeMulti([list], 8);
+    expect(result).toHaveLength(2);
+    expect(result[0].chunk_id).toBe('c1');
+    expect(result[0].score).toBeCloseTo(1 / (RRF_K + 1), 6);
+  });
+
+  it('boosts a chunk that appears in multiple sub-query lists', () => {
+    const list1 = [chunk('shared', 0.9), chunk('only-in-1', 0.5)];
+    const list2 = [chunk('shared', 0.8), chunk('only-in-2', 0.5)];
+    const result = rrfMergeMulti([list1, list2], 8);
+
+    const shared = result.find(r => r.chunk_id === 'shared')!;
+    const only1 = result.find(r => r.chunk_id === 'only-in-1')!;
+
+    // shared gets rank-0 contribution from both lists
+    expect(shared.score).toBeCloseTo(2 / (RRF_K + 1), 6);
+    // only-in-1 gets rank-1 contribution from list1 only
+    expect(shared.score).toBeGreaterThan(only1.score);
+  });
+
+  it('respects maxResults limit', () => {
+    const list = Array.from({ length: 10 }, (_, i) => chunk(`c${i}`, 1 - i * 0.05));
+    expect(rrfMergeMulti([list], 5)).toHaveLength(5);
+  });
+});
+
+describe('RAGSearchService - decomposed path (issue #65)', () => {
+  let decompositionDb: DatabaseService;
+
+  beforeEach(() => {
+    decompositionDb = new DatabaseService(':memory:');
+  });
+
+  afterEach(() => {
+    decompositionDb.close();
+  });
+
+  it('fans out per sub-query and merges results via rrfMergeMulti', async () => {
+    const mockDecomp = {
+      decompose: vi.fn().mockResolvedValue(['How is damage calculated?', 'How does initiative work?']),
+    } as unknown as QueryDecompositionService;
+    const mockHyDE = {
+      expand: vi.fn().mockResolvedValue('should not be called'),
+      isConceptualQuery: vi.fn().mockReturnValue(false),
+    } as unknown as HyDEService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, decompositionDb, mockHyDE, mockDecomp);
+
+    const result = await svc.search({ query: 'how do damage and initiative work' });
+
+    expect(mockDecomp.decompose).toHaveBeenCalledWith('how do damage and initiative work', undefined);
+    // HyDE must NOT be called on sub-queries — they are already LLM-refined
+    expect(mockHyDE.expand).not.toHaveBeenCalled();
+    expect(result).toHaveProperty('chunks');
+    expect(result).toHaveProperty('entities');
+    expect(result.query).toBe('how do damage and initiative work');
+  });
+
+  it('falls through to normal path when decompose returns a single query', async () => {
+    const mockDecomp = {
+      decompose: vi.fn().mockResolvedValue(['how do damage and initiative work']),
+    } as unknown as QueryDecompositionService;
+    const mockHyDE = {
+      expand: vi.fn().mockResolvedValue('hypothetical passage'),
+      isConceptualQuery: vi.fn().mockReturnValue(false),
+    } as unknown as HyDEService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, decompositionDb, mockHyDE, mockDecomp);
+
+    await svc.search({ query: 'how do damage and initiative work' });
+
+    // Normal path: HyDE expand() called for vector query
+    expect(mockHyDE.expand).toHaveBeenCalledWith('how do damage and initiative work');
+  });
+
+  it('passes campaign_id to decompose()', async () => {
+    const mockDecomp = {
+      decompose: vi.fn().mockResolvedValue(['Sub A']),
+    } as unknown as QueryDecompositionService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, decompositionDb, undefined, mockDecomp);
+
+    await svc.search({ query: 'test', campaign_id: CAMPAIGN_ID });
+
+    expect(mockDecomp.decompose).toHaveBeenCalledWith('test', CAMPAIGN_ID);
   });
 });
