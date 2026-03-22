@@ -103,4 +103,49 @@ describe('DocumentChunker', () => {
     expect(chunks[0].content).toContain('Normal text with single spaces.');
     expect(chunks[0].content).toContain('Second section.');
   });
+
+  it('assigns correct section_start when earlier sections contain heavy whitespace (issue #213)', () => {
+    // Regression test for offset map desync: section offsets were computed from original
+    // text lengths, but fullText uses normalizeTableWhitespace output (shorter for table-heavy
+    // sections). Cumulative drift caused chunks from later sections to get wrong section_start
+    // values (defaulting to section 1), producing wrong parent_chunk_id assignments.
+    //
+    // fullText (after fix):
+    //   section 1 normalized = 'A A' (3 chars, was 82 raw)
+    //   '\n'
+    //   section 2 = 'B'.repeat(100)  (100 chars)
+    //   '\n'
+    //   section 3 = 'C'.repeat(100)  (100 chars)
+    //   Total = 205 chars
+    // Chunks (chunkSize=50, advance=50): [0,50) mixed, [50,100) all-B, [100,150) mixed,
+    //   [150,200) all-C, [200,205) all-C.
+    // WITHOUT fix: offset map uses raw length 82, so all-B chunk [50,100) maps to section 1 (drift).
+    const chunker = new DocumentChunker({ chunkSize: 50, chunkOverlap: 0 });
+
+    // Section 1: heavy Docling table padding — 82 chars raw, 3 chars after normalization ('A A')
+    const paddedSection = 'A' + '  '.repeat(40) + 'A';
+    // Sections 2 and 3 must be long enough (100 chars each) to produce at least one
+    // chunk that is exclusively B or C — ensuring a clean assertion on section_start.
+    const sections = [
+      { index: 1, text: paddedSection },
+      { index: 2, text: 'B'.repeat(100) },
+      { index: 3, text: 'C'.repeat(100) },
+    ];
+
+    const chunks = chunker.chunkSections(sections);
+
+    // All chunks whose content is exclusively B characters must have section_start=2
+    const section2Chunks = chunks.filter(c => /^B+$/.test(c.content));
+    expect(section2Chunks.length).toBeGreaterThan(0);
+    section2Chunks.forEach(c => {
+      expect(c.section_start).toBe(2);
+    });
+
+    // All chunks whose content is exclusively C characters must have section_start=3
+    const section3Chunks = chunks.filter(c => /^C+$/.test(c.content));
+    expect(section3Chunks.length).toBeGreaterThan(0);
+    section3Chunks.forEach(c => {
+      expect(c.section_start).toBe(3);
+    });
+  });
 });
