@@ -177,11 +177,11 @@ services:
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   tei-rerank:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
-    # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.5 && docker inspect --format='{{index .RepoDigests 0}}' <image>
-    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.5 for RTX 2000, :89-1.5 for RTX 4000.
-    # NOTE: 86-1.5 used here (not 1.9) — 1.9 requires CUDA >=12.9 (driver 570+); host has CUDA 12.2 (driver 535).
+    # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.6 && docker inspect --format='{{index .RepoDigests 0}}' <image>
+    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.6 for RTX 2000, :89-1.6 for RTX 4000.
+    # NOTE: 86-1.6 used here (not 1.9) — 1.9 requires CUDA >=12.9 (driver 570+); host has CUDA 12.2 (driver 535).
     # Upgrade path: update driver to 570+, then bump to :86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
-    image: ghcr.io/huggingface/text-embeddings-inference:86-1.5@sha256:0c0cb4be2faf05b419bba967e1d3a9cf244db1e4e7ad1e8f3a86a5de6c220448
+    image: ghcr.io/huggingface/text-embeddings-inference:86-1.6@sha256:d3f8895927924550914900fd19c0e0b60d0c649b754e683f658d542b4e06863a
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
     command: --model-id BAAI/bge-reranker-v2-m3 --max-client-batch-size 32
