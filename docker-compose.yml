@@ -185,6 +185,8 @@ services:
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
     command: --model-id BAAI/bge-reranker-v2-m3 --max-client-batch-size 32
+    # PERF: Measured latency — 20 candidates, RTX 3060 12GB: avg 29.7ms, max 31.4ms (10x faster
+    # than the 300ms original target which assumed CPU ONNX inference). Issue #66 baseline 2026-03-22.
     volumes:
       - tei-rerank-cache:/data  # HuggingFace model cache — persists across restarts to avoid re-download
     networks:
