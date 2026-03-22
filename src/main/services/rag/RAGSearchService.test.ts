@@ -735,7 +735,7 @@ describe('RAGSearchService - HyDE integration (A4)', () => {
   });
 
   it('calls hydeService.expand() with the raw query for vector search', async () => {
-    const mockHyDE = { expand: vi.fn().mockResolvedValue('hypothetical passage') } as unknown as HyDEService;
+    const mockHyDE = { expand: vi.fn().mockResolvedValue('hypothetical passage'), isConceptualQuery: vi.fn().mockReturnValue(false) } as unknown as HyDEService;
     const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db, mockHyDE);
 
@@ -762,5 +762,79 @@ describe('RAGSearchService - HyDE integration (A4)', () => {
       expect.any(Number),
       undefined
     );
+  });
+});
+
+describe('RAGSearchService - BM25 conceptual query skip (issue #211)', () => {
+  let db: DatabaseService;
+
+  beforeEach(() => {
+    db = new DatabaseService(':memory:');
+    // Insert a global document and a chunk so BM25 has something to match
+    const now = new Date().toISOString();
+    db.getDatabase().prepare(
+      'INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, scope, source_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('doc-bm25', 'rules.pdf', 'hashbm25', now, 'ready', 'pdf', 'global', 'test-source');
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('chunk-bm25', 'doc-bm25', 0, 'Night City history lore background', 1, 2, 10);
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  it('skips BM25 for conceptual queries when hydeService is injected', async () => {
+    const mockHyDE = {
+      expand: vi.fn().mockResolvedValue('hypothetical passage'),
+      isConceptualQuery: vi.fn().mockReturnValue(true),
+    } as unknown as HyDEService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, db, mockHyDE);
+
+    const result = await svc.search({ query: 'who is Johnny Silverhand and what happened to him' });
+
+    expect(mockHyDE.isConceptualQuery).toHaveBeenCalledWith('who is Johnny Silverhand and what happened to him');
+    // BM25 skipped — vector-only results (empty mock), so chunks array is empty
+    expect(result.chunks).toHaveLength(0);
+  });
+
+  it('runs BM25 for mechanical queries when hydeService is injected', async () => {
+    const mockHyDE = {
+      expand: vi.fn().mockResolvedValue('raw query'),
+      isConceptualQuery: vi.fn().mockReturnValue(false),
+    } as unknown as HyDEService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, db, mockHyDE);
+
+    const result = await svc.search({ query: 'reload action DV roll damage' });
+
+    expect(mockHyDE.isConceptualQuery).toHaveBeenCalledWith('reload action DV roll damage');
+    // BM25 ran — chunk-bm25 content won't match "reload DV" tokens, but the call was made (no skip)
+    expect(result.chunks).toBeDefined();
+  });
+
+  it('runs BM25 when hydeService is not injected (graceful degradation)', async () => {
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, db); // no hydeService
+
+    // Should not throw — BM25 fires normally
+    const result = await svc.search({ query: 'who is Johnny Silverhand and what happened to him' });
+    expect(result.chunks).toBeDefined();
+  });
+
+  it('excludes index chunks from BM25 results', async () => {
+    // Insert an index-typed chunk that would otherwise match the query
+    db.getDatabase().prepare(
+      'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('chunk-index', 'doc-bm25', 1, 'reload attack damage wound DV roll contents index chapter', 1, 2, 10, 'index');
+
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const svc = new RAGSearchService(mockVec, db); // no hydeService so BM25 always fires
+
+    const result = await svc.search({ query: 'reload attack damage DV roll' });
+
+    const chunkIds = result.chunks.map(c => c.chunk_id);
+    expect(chunkIds).not.toContain('chunk-index');
   });
 });

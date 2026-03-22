@@ -112,7 +112,7 @@ export interface TextChunk {
   token_count: number;
   section_title?: string;   // H1/H2 header; "Page N" for PDFs
   section_path?: string;    // "H1 > H2" full breadcrumb; undefined for PDFs
-  content_type?: string;    // 'rule'|'table'|'example'|'lore'|'mechanic'|'other'
+  content_type?: string;    // 'rule'|'table'|'example'|'lore'|'mechanic'|'other'|'index'
   tags?: string[];          // parsed from JSON; undefined until classified
 }
 
@@ -143,10 +143,10 @@ export type EntityType = 'npc' | 'location' | 'corporation' | 'gear';
 /** Valid entity types as a Set, for runtime validation in application code */
 export const VALID_ENTITY_TYPES = new Set<EntityType>(['npc', 'location', 'corporation', 'gear']);
 
-export type ContentType = 'rule' | 'table' | 'example' | 'lore' | 'mechanic' | 'other';
+export type ContentType = 'rule' | 'table' | 'example' | 'lore' | 'mechanic' | 'other' | 'index';
 
 /** Valid content_type values as a Set, for runtime validation */
-export const VALID_CONTENT_TYPES = new Set<ContentType>(['rule', 'table', 'example', 'lore', 'mechanic', 'other']);
+export const VALID_CONTENT_TYPES = new Set<ContentType>(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
 
 export interface NPCProperties {
   role?: string;
