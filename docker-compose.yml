@@ -17,6 +17,10 @@ services:
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
       - OLLAMA_PULL_TIMEOUT_MS=${OLLAMA_PULL_TIMEOUT_MS:-900000}
       - OLLAMA_EMBED_TIMEOUT_MS=${OLLAMA_EMBED_TIMEOUT_MS:-120000}
+      - RERANKER_ENABLED=${RERANKER_ENABLED:-true}
+      - RERANKER_CANDIDATES=${RERANKER_CANDIDATES:-20}
+      - RERANKER_TIMEOUT_MS=${RERANKER_TIMEOUT_MS:-30000}
+      - TEI_RERANK_URL=http://tei-rerank:80
       - UV_CACHE_DIR=/app/.uv-cache
       - ADMIN_TOKEN=${ADMIN_TOKEN}
       - PDF_CONVERTER=docling-http
@@ -40,6 +44,8 @@ services:
         condition: service_healthy
       ollama:
         condition: service_started  # Not service_healthy: model pull can take minutes; ensureOllamaModel() handles readiness
+      tei-rerank:
+        condition: service_healthy
       docling:
         condition: service_healthy
     deploy:
@@ -85,7 +91,7 @@ services:
 
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   ollama:
-    image: ollama/ollama:0.6.2  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
+    image: ollama/ollama:0.18.2@sha256:5a5d014aa774f78ebe1340c0d4afc2e35afc12a2c3b34c84e71f78ea20af4ba3  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
     # ACCEPTED RISK: Ollama upstream image runs as root (required for GPU access; writes to /root/.ollama).
     # Non-root variant unavailable. read_only removed: NVIDIA container runtime (libnvidia-container)
     # writes device hooks to paths outside /root/.ollama and /tmp since Ollama 0.5.x.
@@ -168,6 +174,44 @@ services:
       retries: 5
       start_period: 60s  # model load on first start
 
+  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
+  tei-rerank:
+    # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
+    # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.6 && docker inspect --format='{{index .RepoDigests 0}}' <image>
+    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.6 for RTX 2000, :89-1.6 for RTX 4000.
+    # NOTE: 86-1.6 used here (not 1.9) — 1.9 requires CUDA >=12.9 (driver 570+); host has CUDA 12.2 (driver 535).
+    # Upgrade path: update driver to 570+, then bump to :86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
+    image: ghcr.io/huggingface/text-embeddings-inference:86-1.6@sha256:d3f8895927924550914900fd19c0e0b60d0c649b754e683f658d542b4e06863a
+    # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
+    # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
+    command: --model-id BAAI/bge-reranker-v2-m3 --max-client-batch-size 32
+    # PERF: Measured latency — 20 candidates, RTX 3060 12GB: avg 29.7ms, max 31.4ms (10x faster
+    # than the 300ms original target which assumed CPU ONNX inference). Issue #66 baseline 2026-03-22.
+    volumes:
+      - tei-rerank-cache:/data  # HuggingFace model cache — persists across restarts to avoid re-download
+    networks:
+      - internal
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    deploy:
+      resources:
+        limits:
+          memory: 2G   # bge-reranker-v2-m3 is ~570MB; 2G provides headroom for batched inference
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s  # model download on first start (~570MB); subsequent starts load from cache
+
 networks:
   internal:
     driver: bridge
@@ -177,6 +221,6 @@ volumes:
   pdfs:
   chroma-data:
   ollama-data:
+  tei-rerank-cache:  # Persists bge-reranker-v2-m3 weights across container restarts
   uv-cache:
   claude-config:  # Claude CLI OAuth session — seeded from image on first use; run `claude login` once
-  # hf-cache removed — embedding model now managed by Ollama service
