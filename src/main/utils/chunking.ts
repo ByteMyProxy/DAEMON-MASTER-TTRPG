@@ -59,15 +59,20 @@ export class DocumentChunker {
    */
   public chunkSections(sections: Section[]): RawChunk[] {
     // Build full text with section boundary tracking
-    const fullText = sections.map(s => normalizeTableWhitespace(s.text)).join('\n');
+    const normalizedTexts = sections.map(s => normalizeTableWhitespace(s.text));
+    const fullText = normalizedTexts.join('\n');
     if (fullText.trim().length === 0) return [];
 
-    // Build section offset map for tracking section numbers per character position
+    // Build section offset map for tracking section numbers per character position.
+    // Use normalizedTexts[i].length (not s.text.length) so offsets stay in sync with
+    // fullText, which is built from normalized text. Mismatching lengths cause chunks
+    // from table-heavy sections to be assigned wrong section_start values (issue #213).
     const sectionOffsets: Array<{ start: number; end: number; section: number }> = [];
     let offset = 0;
-    for (const s of sections) {
-      sectionOffsets.push({ start: offset, end: offset + s.text.length, section: s.index });
-      offset += s.text.length + 1; // +1 for newline
+    for (let i = 0; i < sections.length; i++) {
+      const len = normalizedTexts[i].length;
+      sectionOffsets.push({ start: offset, end: offset + len, section: sections[i].index });
+      offset += len + 1; // +1 for newline
     }
 
     const chunks: RawChunk[] = [];
