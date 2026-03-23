@@ -361,3 +361,70 @@ export function parseAllNpcUpdateFences(text: string): NpcUpdateFencePayload[] {
 export function stripNpcUpdateFence(text: string): string {
   return text.replace(/<!--NPC_UPDATE\s+[\s\S]*?\s+NPC_UPDATE-->/g, '').trim();
 }
+
+// --- GENERATE_ARCHITECTURE fence ---
+export interface GenerateArchitectureFencePayload {
+  name: string;
+  difficulty: number;
+  context?: string;
+  floor_count?: number;
+}
+
+export function parseAllGenerateArchitectureFences(
+  text: string,
+): GenerateArchitectureFencePayload[] {
+  const results: GenerateArchitectureFencePayload[] = [];
+  const re = /<!--GENERATE_ARCHITECTURE\s+([\s\S]*?)\s+GENERATE_ARCHITECTURE-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      // Accept canonical fields or common GM aliases (node_name, security_tier).
+      // Only canonical fields are forwarded to generateArchitecture(); extra keys are ignored.
+      const rawName = parsed['name'] ?? parsed['node_name'];
+      const rawDifficulty = parsed['difficulty'] ?? parsed['security_tier'];
+      if (typeof rawName !== 'string' || !rawName.trim()) continue;
+      // Sanitize name: spaces → underscores, strip chars invalid for architecture names
+      const sanitizedName = rawName.trim().replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!sanitizedName || sanitizedName.length > 100) continue;
+      if (
+        typeof rawDifficulty !== 'number' ||
+        !Number.isInteger(rawDifficulty) ||
+        rawDifficulty < 1 ||
+        rawDifficulty > 10
+      ) continue;
+      // Fold owner into context (prepended) so the LLM generator knows the ICE fingerprint
+      const rawOwner = typeof parsed['owner'] === 'string' ? parsed['owner'].slice(0, 200) : null;
+      const rawContext = parsed['context'];
+      const baseContext = typeof rawContext === 'string' ? rawContext.slice(0, 800) : null;
+      const contextParts = [rawOwner, baseContext].filter(Boolean);
+      const context = contextParts.length > 0 ? contextParts.join('. ') : undefined;
+
+      // floor_count: explicit GM-authored floor count override (1-20)
+      const rawFloorCount = parsed['floor_count'];
+      const floor_count =
+        typeof rawFloorCount === 'number' &&
+        Number.isInteger(rawFloorCount) &&
+        rawFloorCount >= 1 &&
+        rawFloorCount <= 20
+          ? rawFloorCount
+          : undefined;
+
+      results.push({
+        name: sanitizedName,
+        difficulty: rawDifficulty,
+        ...(context !== undefined ? { context } : {}),
+        ...(floor_count !== undefined ? { floor_count } : {}),
+      });
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripGenerateArchitectureFence(text: string): string {
+  return text
+    .replace(/<!--GENERATE_ARCHITECTURE\s+[\s\S]*?\s+GENERATE_ARCHITECTURE-->/g, '')
+    .trim();
+}
