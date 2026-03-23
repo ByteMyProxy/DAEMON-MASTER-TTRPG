@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
-import type { KeyActionType, LootEntryType, LootValueTier } from '../../shared/types/netrun.js';
+import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta } from '../../shared/types/netrun.js';
 
 export function createNetrunningRouter(service: NetrunningService): Router {
   const router = Router();
@@ -250,6 +250,52 @@ export function createNetrunningRouter(service: NetrunningService): Router {
 
       // deepcode ignore PT: campaignId is UUID-validated; name string-validated; validatePath() enforces directory containment in service
       await service.deleteArchitecture(campaignId, name);
+      res.json({ success: true });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // POST /import/:campaignId - Import GM-authored architecture (floors + optional meta)
+  router.post('/import/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { campaignId } = req.params;
+      validateCampaignId(campaignId);
+
+      const { name, floors, arch_meta } = req.body;
+
+      // B6: name must be a non-empty string
+      if (typeof name !== 'string' || name.trim().length === 0) {
+        throw new ValidationError('Architecture name must be a non-empty string');
+      }
+      validateString(name, 'Name', 100);
+
+      if (!Array.isArray(floors) || floors.length === 0) {
+        throw new ValidationError('floors must be a non-empty array');
+      }
+
+      // Validate optional arch_meta fields
+      let validatedMeta: ArchitectureMeta | undefined;
+      if (arch_meta !== undefined) {
+        if (typeof arch_meta !== 'object' || arch_meta === null || Array.isArray(arch_meta)) {
+          throw new ValidationError('arch_meta must be an object');
+        }
+        validatedMeta = {};
+        if (arch_meta.node_name !== undefined) {
+          validateString(arch_meta.node_name, 'node_name', 100);
+          validatedMeta.node_name = arch_meta.node_name;
+        }
+        if (arch_meta.associated_npc !== undefined) {
+          validateString(arch_meta.associated_npc, 'associated_npc', 100);
+          validatedMeta.associated_npc = arch_meta.associated_npc;
+        }
+        if (arch_meta.location !== undefined) {
+          validateString(arch_meta.location, 'location', 200);
+          validatedMeta.location = arch_meta.location;
+        }
+      }
+
+      await service.importArchitecture(campaignId, name.trim(), floors, validatedMeta);
       res.json({ success: true });
     } catch (error) {
       next(error);

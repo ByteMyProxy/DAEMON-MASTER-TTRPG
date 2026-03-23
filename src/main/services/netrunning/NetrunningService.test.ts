@@ -609,4 +609,82 @@ describe('NetrunningService', () => {
       expect(list).toEqual([]);
     });
   });
+
+  describe('importArchitecture', () => {
+    // parseGMFloors uses GM fence format: { type: 'password'|'file'|'control_node'|'empty' }
+    // or { type: 'ice', name: '<ice-type>' } for black ice floors.
+    const validFloor = { type: 'password' };
+    const iceFloor = { type: 'ice', name: 'raven' };
+
+    it('should import a valid GM-authored architecture and persist it', async () => {
+      const campaign = await createCampaign();
+      await service.importArchitecture(campaign.id, 'Test_Arch', [validFloor, iceFloor]);
+
+      const loaded = await service.loadArchitectureFile(campaign.id, 'Test_Arch');
+      expect(loaded).not.toBeNull();
+      expect(loaded!.floors).toHaveLength(2);
+      expect(loaded!.floors[0].floor_type).toBe('password');
+      expect(loaded!.floors[1].floor_type).toBe('black_ice');
+      expect(loaded!.floors[1].ice[0].type).toBe('raven');
+    });
+
+    it('should persist arch_meta when provided', async () => {
+      const campaign = await createCampaign();
+      const meta = { node_name: 'Arasaka Subnet Alpha', associated_npc: 'Agent Lyra', location: 'Sub-basement server room' };
+      await service.importArchitecture(campaign.id, 'Meta_Arch', [validFloor], meta);
+
+      const loaded = await service.loadArchitectureFile(campaign.id, 'Meta_Arch');
+      expect(loaded!.meta?.node_name).toBe('Arasaka Subnet Alpha');
+      expect(loaded!.meta?.associated_npc).toBe('Agent Lyra');
+      expect(loaded!.meta?.location).toBe('Sub-basement server room');
+    });
+
+    it('should reject unknown ICE types', async () => {
+      const campaign = await createCampaign();
+      await expect(
+        service.importArchitecture(campaign.id, 'Bad_Arch', [{ type: 'ice', name: 'unknown_ice' }])
+      ).rejects.toThrow();
+    });
+
+    it('should reject invalid floor types', async () => {
+      const campaign = await createCampaign();
+      await expect(
+        service.importArchitecture(campaign.id, 'Bad_Arch2', [{ type: 'turret' }])
+      ).rejects.toThrow();
+    });
+
+    it('should reject floors exceeding 20 elements', async () => {
+      const campaign = await createCampaign();
+      const manyFloors = Array.from({ length: 21 }, () => ({ type: 'empty' }));
+      await expect(service.importArchitecture(campaign.id, 'Bad_Arch3', manyFloors)).rejects.toThrow();
+    });
+  });
+
+  describe('listArchitecturesWithMeta', () => {
+    it('should include meta fields when set', async () => {
+      const campaign = await createCampaign();
+      await service.importArchitecture(campaign.id, 'Enriched_Arch', [{ type: 'empty' }], {
+        node_name: 'My Node', associated_npc: 'Smasher', location: 'Night City',
+      });
+
+      const list = await service.listArchitecturesWithMeta(campaign.id);
+      const entry = list.find((a) => a.name === 'Enriched_Arch');
+      expect(entry).toBeDefined();
+      expect(entry!.display).toBe('My Node');
+      expect(entry!.associated_npc).toBe('Smasher');
+      expect(entry!.location).toBe('Night City');
+    });
+
+    it('should return entries without meta fields when not set', async () => {
+      const campaign = await createCampaign();
+      const floor: NetFloor = { level: '1', floor_type: 'empty', ice: [] };
+      await service.saveArchitecture(campaign.id, 'Plain_Arch', [floor]);
+
+      const list = await service.listArchitecturesWithMeta(campaign.id);
+      const entry = list.find((a) => a.name === 'Plain_Arch');
+      expect(entry).toBeDefined();
+      expect(entry!.display).toBeUndefined();
+      expect(entry!.associated_npc).toBeUndefined();
+    });
+  });
 });

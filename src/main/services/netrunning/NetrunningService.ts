@@ -9,7 +9,8 @@ import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import type { NetFloor, NetrunState, NetStatusEffect, ICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, NetStatusEffect, ICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
+import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6 } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -103,44 +104,119 @@ export class NetrunningService {
 
   private normalizeFloors(raw: Array<Record<string, unknown>>): NetFloor[] {
     return raw.map((floor) => {
-      const ice = (floor.ice as Array<Record<string, unknown>> ?? []).map((iceNode) => {
-        const { hp, ...rest } = iceNode as Record<string, unknown> & { hp?: object };
-        const rezRaw = (iceNode.rez as { current: number; max: number } | undefined)
-          ?? (hp as { current: number; max: number } | undefined)
-          ?? { current: 10, max: 10 };
-        // Clamp LLM-generated type to valid enum; fall back to 'skunk' to prevent schema rejection
-        const rawType = String(iceNode.type ?? '').toLowerCase();
-        const iceType: ICEType = (VALID_ICE_TYPES as string[]).includes(rawType) ? rawType as ICEType : 'skunk';
-        // Stamp canonical stats from programs.json — prevents LLM-invented stat drift
-        const canonical = getBlackICEByType(iceType);
-        const canonicalStats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
-        // Name must start with canonical ICE name; strip any prefix that doesn't match
-        const rawName = String(rest.name ?? '');
-        const canonicalName = canonical?.name ?? iceType;
-        const iceName = rawName.toLowerCase().startsWith(canonicalName.toLowerCase())
-          ? canonicalName + rawName.slice(canonicalName.length)
-          : canonicalName;
-        return {
-          ...rest,
-          type: iceType,
-          name: iceName,
-          ...(canonicalStats ? {
-            per: canonicalStats.per,
-            spd: canonicalStats.spd,
-            atk: canonicalStats.atk,
-            def: canonicalStats.def,
-            // If current <= 0 it's an LLM placeholder — initialize to full health.
-            // If current > 0 it's a real value (possibly damaged ICE) — preserve it, clamped to max.
-            rez: { max: canonicalStats.rez, current: rezRaw.current <= 0 ? canonicalStats.rez : Math.min(rezRaw.current, canonicalStats.rez) },
-          } : { rez: rezRaw }),
-        };
-      });
+      // Skip floors with prototype-pollution keys — return safe empty floor
+      if (hasDangerousKeys(floor)) {
+        return { level: '0', floor_type: 'empty' as FloorType, ice: [], files: [], controls: [] };
+      }
+      const ice = (floor.ice as Array<Record<string, unknown>> ?? [])
+        .filter(iceNode => !hasDangerousKeys(iceNode))
+        .map((iceNode) => {
+          const rezRaw = (iceNode.rez as { current: number; max: number } | undefined)
+            ?? (iceNode.hp as { current: number; max: number } | undefined)
+            ?? { current: 10, max: 10 };
+          // Clamp LLM-generated type to valid enum; fall back to 'skunk' to prevent schema rejection
+          const rawType = String(iceNode.type ?? '').toLowerCase();
+          const iceType: ICEType = (VALID_ICE_TYPES as string[]).includes(rawType) ? rawType as ICEType : 'skunk';
+          // Stamp canonical stats from programs.json — prevents LLM-invented stat drift
+          const canonical = getBlackICEByType(iceType);
+          const canonicalStats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
+          // Name must start with canonical ICE name; strip any prefix that doesn't match
+          const rawName = String(iceNode.name ?? '');
+          const canonicalName = canonical?.name ?? iceType;
+          const iceName = rawName.toLowerCase().startsWith(canonicalName.toLowerCase())
+            ? canonicalName + rawName.slice(canonicalName.length)
+            : canonicalName;
+          // Explicit allowlisted construction — no spreads to prevent prototype pollution
+          return {
+            type: iceType,
+            name: iceName,
+            status: (typeof iceNode.status === 'string' ? iceNode.status : 'active') as ICEStatus,
+            ...(canonicalStats ? {
+              per: canonicalStats.per,
+              spd: canonicalStats.spd,
+              atk: canonicalStats.atk,
+              def: canonicalStats.def,
+              // If current <= 0 it's an LLM placeholder — initialize to full health.
+              // If current > 0 it's a real value (possibly damaged ICE) — preserve it, clamped to max.
+              rez: { max: canonicalStats.rez, current: rezRaw.current <= 0 ? canonicalStats.rez : Math.min(rezRaw.current, canonicalStats.rez) },
+            } : { rez: rezRaw }),
+            effects: Array.isArray(iceNode.effects) ? (iceNode.effects as unknown[]).filter((e): e is string => typeof e === 'string') : [],
+          } as ICENode;
+        });
+      // Explicit allowlisted floor construction — no spreads to prevent prototype pollution
       return {
-        ...floor,
         level: String(floor.level ?? '0'),
-        floor_type: floor.floor_type ?? 'empty',
+        floor_type: (floor.floor_type ?? 'empty') as FloorType,
+        ...(typeof floor.description === 'string' && floor.description ? { description: floor.description } : {}),
         ice,
-      } as NetFloor;
+        files: Array.isArray(floor.files) ? (floor.files as unknown[]).filter((f): f is string => typeof f === 'string') : [],
+        controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
+      };
+    });
+  }
+
+  /**
+   * Strict GM-floor parser for the import path. Unlike normalizeFloors (which coerces LLM output),
+   * this rejects unknown ICE types and invalid floor types — the GM authors these intentionally.
+   */
+  private parseGMFloors(raw: unknown[]): NetFloor[] {
+    if (raw.length > 20) throw new ValidationError('floors: max 20 elements');
+    return raw.map((f, i) => {
+      if (hasDangerousKeys(f)) throw new ValidationError(`floors[${i}]: dangerous keys detected`);
+      const floor = f as Record<string, unknown>;
+      const type = String(floor.type ?? '').toLowerCase();
+      const name = typeof floor.name === 'string' ? floor.name.trim().slice(0, 100) : '';
+      if (type === 'ice') {
+        // GM fence uses { type: "ice", name: "Skunk" } — lowercase name to match VALID_ICE_TYPES
+        const resolved = name.toLowerCase() as ICEType;
+        if (!(VALID_ICE_TYPES as string[]).includes(resolved)) {
+          throw new ValidationError(
+            `floors[${i}]: unknown ICE type "${name}" — must be one of: ${VALID_ICE_TYPES.join(', ')}`
+          );
+        }
+        const canonical = getBlackICEByType(resolved);
+        const stats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
+        const iceNode: ICENode = {
+          type: resolved,
+          name: canonical?.name ?? name,
+          status: 'active',
+          per: stats?.per ?? 6,
+          spd: stats?.spd ?? 6,
+          atk: stats?.atk ?? 6,
+          def: stats?.def ?? 6,
+          rez: { current: stats?.rez ?? 10, max: stats?.rez ?? 10 },
+          effects: [],
+        };
+        return { level: String(i + 1), floor_type: 'black_ice' as FloorType, ice: [iceNode], files: [], controls: [] };
+      }
+      if (type === 'file') {
+        if (!name) throw new ValidationError(`floors[${i}]: file floor requires a name`);
+        return { level: String(i + 1), floor_type: 'file' as FloorType, ice: [], files: [name], controls: [] };
+      }
+      if (type === 'control_node') {
+        return { level: String(i + 1), floor_type: 'control_node' as FloorType, ice: [], files: [], controls: [] };
+      }
+      if (type === 'password') {
+        return { level: String(i + 1), floor_type: 'password' as FloorType, ice: [], files: [], controls: [] };
+      }
+      if (type === 'empty') {
+        return { level: String(i + 1), floor_type: 'empty' as FloorType, ice: [], files: [], controls: [] };
+      }
+      throw new ValidationError(
+        `floors[${i}]: unknown floor type "${type}" — must be ice, file, control_node, password, or empty`
+      );
+    });
+  }
+
+  async importArchitecture(
+    campaignId: string,
+    name: string,
+    rawFloors: unknown[],
+    archMeta?: ArchitectureMeta
+  ): Promise<void> {
+    const floors = this.parseGMFloors(rawFloors);
+    await this.saveArchitecture(campaignId, name, floors, {
+      ...(archMeta !== undefined ? { arch_meta: archMeta } : {}),
     });
   }
 
@@ -322,26 +398,30 @@ Return ONLY the JSON array, no markdown fences.`;
     campaignId: string,
     name: string,
     floors: NetFloor[],
-    meta?: { dive_logs?: DiveLogEntry[]; player_notes?: string }
+    meta?: { dive_logs?: DiveLogEntry[]; player_notes?: string; arch_meta?: ArchitectureMeta }
   ): Promise<void> {
     await this.validateCampaign(campaignId);
     name = this.validateArchitectureName(name);
 
     const archPath = this.getArchitecturePath(campaignId, name);
 
-    // When meta is not provided, read existing file to preserve dive_logs/player_notes
+    // Always read existing file to preserve fields not explicitly provided by caller.
+    // arch_meta is preserved unless caller explicitly provides a new one — this prevents
+    // finalizeDiveLog/updateArchitectureNotes/generateArchitecture from silently dropping metadata.
+    const raw = await readJson<unknown>(archPath, null, this.dataDir);
     let existingDiveLogs: DiveLogEntry[] = [];
     let existingNotes = '';
-    if (meta === undefined) {
-      const raw = await readJson<unknown>(archPath, null, this.dataDir);
-      if (raw && !Array.isArray(raw)) {
-        const existing = raw as ArchitectureFile;
-        existingDiveLogs = existing.dive_logs ?? [];
-        existingNotes = existing.player_notes ?? '';
-      }
+    let existingArchMeta: ArchitectureMeta | undefined;
+    if (raw && !Array.isArray(raw)) {
+      const existing = raw as ArchitectureFile;
+      existingDiveLogs = existing.dive_logs ?? [];
+      existingNotes = existing.player_notes ?? '';
+      existingArchMeta = existing.meta;
     }
 
+    const resolvedArchMeta = meta?.arch_meta ?? existingArchMeta;
     const archFile: ArchitectureFile = {
+      ...(resolvedArchMeta !== undefined ? { meta: resolvedArchMeta } : {}),
       floors,
       dive_logs: meta?.dive_logs ?? existingDiveLogs,
       player_notes: meta?.player_notes ?? existingNotes,
@@ -367,6 +447,7 @@ Return ONLY the JSON array, no markdown fences.`;
     }
     const archFile = raw as ArchitectureFile;
     return {
+      ...(archFile.meta !== undefined ? { meta: archFile.meta } : {}),
       floors: this.normalizeFloors((archFile.floors ?? []) as unknown as Array<Record<string, unknown>>),
       dive_logs: (archFile.dive_logs ?? []).map(entry => ({
         ...entry,
@@ -1706,15 +1787,10 @@ Return ONLY the JSON array, no markdown fences.`;
     });
   }
 
-  async listArchitecturesWithMeta(campaignId: string): Promise<Array<{
-    name: string;
-    dive_count: number;
-    last_visit: string | null;
-    last_outcome: 'safe' | 'unsafe' | 'abandoned' | null;
-  }>> {
+  async listArchitecturesWithMeta(campaignId: string): Promise<ArchitectureListEntry[]> {
     await this.validateCampaign(campaignId);
     const names = await this.listArchitectures(campaignId);
-    const results = [];
+    const results: ArchitectureListEntry[] = [];
     for (const name of names) {
       if (!NetrunningService.ARCH_NAME_REGEX.test(name)) continue;
       try {
@@ -1723,6 +1799,9 @@ Return ONLY the JSON array, no markdown fences.`;
         const last = logs.at(-1);
         results.push({
           name,
+          ...(archFile?.meta?.node_name       ? { display: archFile.meta.node_name }             : {}),
+          ...(archFile?.meta?.associated_npc  ? { associated_npc: archFile.meta.associated_npc } : {}),
+          ...(archFile?.meta?.location        ? { location: archFile.meta.location }              : {}),
           dive_count: logs.length,
           last_visit: last?.date ?? null,
           last_outcome: last?.outcome ?? null,

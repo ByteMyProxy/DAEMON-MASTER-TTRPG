@@ -393,8 +393,14 @@ GENERATE_ARCHITECTURE-->
 - `context` *(optional)* — brief narrative description passed to the architecture generator
 - `floor_count` *(optional)* — integer 1-20, explicit number of floors. Use when the narrative implies a specific architecture size (e.g. a relay node = 2-3 floors, a major corp server = 8-10 floors). Omit to let difficulty determine floor count automatically.
 - `owner` *(optional)* — faction, corp, or NPC that controls this NET (e.g. `"Maelstrom-adjacent ICE fingerprint"`, `"Arasaka corporate security"`). Folded into generation context to influence ICE selection.
+- `node_name` *(optional)* — human-readable display label shown in the player's Architecture list (max 100 chars). E.g. `"Arasaka R&D Tower"`.
+- `associated_npc` *(optional)* — plain NPC name, no entity link syntax (max 100 chars). Links this architecture to an NPC for GM tracking. E.g. `"Kang Tao Agent Lyra"`.
+- `location` *(optional)* — narrative location description (max 200 chars). E.g. `"Sub-basement server room, Arasaka Tower Night City"`.
+- `floors` *(optional)* — GM-authored floor array. When present, floors are imported as-is (no LLM generation). See **GM-Authored Import** below.
 
-**Do NOT include:** `node_id`, `node_name`, `security_tier`, `floors`, `location`, `associated_npc`, or any other fields not listed above.
+**Do NOT include:** `node_id`, `security_tier`, or any other fields not listed above.
+
+**GM-Authored Import** — When `floors` is provided, the system saves the architecture exactly as specified — the LLM generator is not invoked. Each floor object must include `level` (string), `floor_type` (`password`|`file`|`control_node`|`black_ice`|`demon`|`empty`), and `ice` (array). Valid ICE types: `raven`, `wisp`, `scorpion`, `asp`, `hellhound`, `skunk`, `liche`, `kraken`, `giant`, `sabertooth`, `killer`, `dragon`. Unknown ICE types are rejected by the system.
 
 **Difficulty selection by location/corp tier:**
 
