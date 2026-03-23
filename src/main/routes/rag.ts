@@ -297,7 +297,7 @@ router.post('/search',
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const svc = (req as ServiceRequest).services;
-      const { query, campaign_id, max_results } = req.body;
+      const { query, campaign_id, max_results, mmr_lambda } = req.body;
 
       if (!query || typeof query !== 'string') {
         throw new ValidationError('query required');
@@ -314,11 +314,15 @@ router.post('/search',
       const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
         ? Math.min(Math.max(1, max_results), 20)
         : undefined;
+      const safeMmrLambda = typeof mmr_lambda === 'number' && Number.isFinite(mmr_lambda)
+        ? Math.min(Math.max(0, mmr_lambda), 1)
+        : undefined;
 
       const results = await svc.ragSearch.search({
         query,
         campaign_id: campaign_id ?? undefined,
         max_results: safeMaxResults,
+        mmr_lambda: safeMmrLambda,
       });
 
       res.json({ chunks: results.chunks });
@@ -334,7 +338,7 @@ router.post('/search/unified',
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const svc = (req as ServiceRequest).services;
-      const { query, campaign_id, max_results, entity_types, document_filter } = req.body;
+      const { query, campaign_id, max_results, entity_types, document_filter, mmr_lambda } = req.body;
 
       if (!query || typeof query !== 'string') {
         throw new ValidationError('Search query required');
@@ -364,6 +368,9 @@ router.post('/search/unified',
       const safeMaxResults = typeof max_results === 'number' && Number.isFinite(max_results)
         ? Math.min(Math.max(1, max_results), 20)
         : undefined;
+      const safeMmrLambda = typeof mmr_lambda === 'number' && Number.isFinite(mmr_lambda)
+        ? Math.min(Math.max(0, mmr_lambda), 1)
+        : undefined;
 
       const results = await svc.ragSearch.search({
         query,
@@ -371,6 +378,7 @@ router.post('/search/unified',
         max_results: safeMaxResults,
         entity_types,
         document_filter,
+        mmr_lambda: safeMmrLambda,
       });
 
       res.json(results);
