@@ -75,9 +75,7 @@ DAEMON//MASTER includes a repeatable pipeline for extracting game data (weapons,
 
 - Docker and Docker Compose
 - Node.js 22+ (for local development)
-- [Ollama](https://ollama.com/download) (for local development)
-  - Run once after install: `ollama pull mxbai-embed-large`
-  - In Docker: pulled automatically on first startup
+- NVIDIA GPU with CUDA 12.9+ and driver 570+ (for Docker — runs tei-embed and tei-rerank)
 - Claude CLI authenticated (`claude login`) — primary LLM provider in Docker
 - Claude API key or OpenRouter API key — fallbacks for non-Docker environments
 

@@ -1,4 +1,4 @@
-import { ChromaClient, Collection, OllamaEmbeddingFunction } from 'chromadb';
+import { ChromaClient, Collection, IEmbeddingFunction } from 'chromadb';
 import { ValidationError } from '../../../shared/errors.js';
 
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
@@ -10,18 +10,66 @@ export interface ChromaQueryResult {
   distances: number[][] | null;
 }
 
-// The embedding model used for all RAG vector operations.
-// mxbai-embed-large has a 512 BERT-token context window (architectural hard limit).
-const OLLAMA_EMBED_MODEL = 'mxbai-embed-large';
+// TEI embed endpoint wrapping ChromaDB's IEmbeddingFunction interface.
+// Used as the collection's fallback embedding function (ChromaDB design intent)
+// and as the implementation backing generateEmbeddings() — single source of truth.
+class TEIEmbeddingFunction implements IEmbeddingFunction {
+  readonly name = 'tei-embed';
+
+  constructor(private url: string, private timeoutMs: number) {}
+
+  getConfig(): Record<string, unknown> {
+    return { url: this.url, timeoutMs: this.timeoutMs };
+  }
+
+  async generate(texts: string[]): Promise<number[][]> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const res = await fetch(`${this.url}/embed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ inputs: texts, truncate: true }),
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`TEI /embed HTTP ${res.status}: ${errText.slice(0, 200)}`);
+      }
+      // SEC: streaming size guard before JSON.parse — rejects oversized responses
+      // without buffering the full body into memory first (defense-in-depth against
+      // a malicious/misbehaving TEI sidecar on the internal network).
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        if (text.length > 1_048_576) {
+          reader.cancel().catch(() => {});
+          throw new Error('TEI /embed response too large');
+        }
+      }
+      text += decoder.decode(); // flush remaining bytes
+      const body = JSON.parse(text) as number[][];
+      if (!Array.isArray(body) || body.length !== texts.length) {
+        throw new Error('TEI /embed returned unexpected response shape');
+      }
+      return body;
+    } catch (err) {
+      clearTimeout(timeout);
+      throw err;
+    }
+  }
+}
 
 export class ChromaDBService {
   private client: ChromaClient;
   private collections: Map<string, Collection> = new Map();
-  private embeddingFunction: OllamaEmbeddingFunction;
-  private ollamaUrl: string;
-  private pullTimeoutMs: number;
+  private embeddingFunction: TEIEmbeddingFunction;
   private embeddingTimeoutMs: number;
-  private modelPullPromise: Promise<void> | null = null;
 
   constructor(serverUrl: string = 'http://localhost:8000') {
     try {
@@ -30,24 +78,18 @@ export class ChromaDBService {
       throw new ValidationError('ChromaDB server URL must be a valid URL');
     }
 
-    this.ollamaUrl = process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434';
+    const teiEmbedUrl = process.env.TEI_EMBED_URL ?? 'http://localhost:8080';
     try {
-      const parsed = new URL(this.ollamaUrl);
+      const parsed = new URL(teiEmbedUrl);
       if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('unsupported protocol');
     } catch {
-      throw new ValidationError('OLLAMA_BASE_URL must be a valid HTTP(S) URL');
+      throw new ValidationError('TEI_EMBED_URL must be a valid HTTP(S) URL');
     }
 
-    const rawPullTimeout = parseInt(process.env.OLLAMA_PULL_TIMEOUT_MS || '', 10);
-    this.pullTimeoutMs = (rawPullTimeout && rawPullTimeout >= 30_000) ? rawPullTimeout : 900_000;
-
-    const rawEmbedTimeout = parseInt(process.env.OLLAMA_EMBED_TIMEOUT_MS || '', 10);
+    const rawEmbedTimeout = parseInt(process.env.TEI_EMBED_TIMEOUT_MS || '', 10);
     this.embeddingTimeoutMs = (rawEmbedTimeout && rawEmbedTimeout >= 1_000) ? rawEmbedTimeout : 120_000;
 
-    this.embeddingFunction = new OllamaEmbeddingFunction({
-      url: this.ollamaUrl,
-      model: OLLAMA_EMBED_MODEL,
-    });
+    this.embeddingFunction = new TEIEmbeddingFunction(teiEmbedUrl, this.embeddingTimeoutMs);
 
     this.client = new ChromaClient({
       path: serverUrl,
@@ -63,11 +105,7 @@ export class ChromaDBService {
 
   async initialize(): Promise<void> {
     await this.client.heartbeat();
-    // Fire model pull in background — does not block server startup or health check
-    this.ensureOllamaModel().catch(err =>
-      console.warn('[ChromaDB] Background Ollama model pull failed:',
-        err instanceof Error ? err.message : String(err))
-    );
+    // TEI loads model at container startup — no pull needed
   }
 
   private validateCollectionName(name: string): void {
@@ -144,95 +182,8 @@ export class ChromaDBService {
     await collection.delete({ where: chromaWhere as never });
   }
 
-  private async ensureOllamaModel(): Promise<void> {
-    if (this.modelPullPromise) return this.modelPullPromise;
-    this.modelPullPromise = this._pullIfNeeded().catch(err => {
-      this.modelPullPromise = null; // allow retry on next call
-      throw err;
-    });
-    return this.modelPullPromise;
-  }
-
-  private async _pullIfNeeded(): Promise<void> {
-    // Check if model is already available
-    let modelExists = false;
-    try {
-      const tagsRes = await fetch(`${this.ollamaUrl}/api/tags`);
-      if (tagsRes.ok) {
-        const text = await tagsRes.text();
-        if (text.length > 1_048_576) throw new Error('Ollama /api/tags response too large');
-        const body = JSON.parse(text) as { models?: unknown[] };
-        const models = Array.isArray(body?.models) ? body.models : [];
-        modelExists = (models as { name?: string }[]).some(
-          m => typeof m.name === 'string' && m.name.split(':')[0] === OLLAMA_EMBED_MODEL
-        );
-      }
-    } catch {
-      // Ollama may not be reachable yet (cold start) — proceed to pull attempt
-    }
-
-    if (modelExists) {
-      console.log('[ChromaDB] Ollama model mxbai-embed-large already available');
-      return;
-    }
-
-    console.log('[ChromaDB] Pulling Ollama model mxbai-embed-large...');
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.pullTimeoutMs);
-    try {
-      const res = await fetch(`${this.ollamaUrl}/api/pull`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: OLLAMA_EMBED_MODEL, stream: false }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-      if (!res.ok) throw new Error(`Ollama pull failed with HTTP ${res.status}`);
-      console.log('[ChromaDB] Ollama model mxbai-embed-large ready');
-    } catch (err) {
-      clearTimeout(timeout);
-      throw err;
-    }
-  }
-
   async generateEmbeddings(texts: string[]): Promise<number[][]> {
-    await this.ensureOllamaModel();
-
-    // Call Ollama's /api/embed directly with truncate:true.
-    // The OllamaEmbeddingFunction from the chromadb package does not pass this option,
-    // causing hard failures when any input exceeds the model's 512 BERT-token context.
-    // With truncate:true, Ollama truncates at actual token boundaries (no char-count
-    // heuristics needed in application code). The embedding reflects the first 512 tokens
-    // of each input — sufficient for semantic similarity on short-to-medium chunks.
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.embeddingTimeoutMs);
-    try {
-      const res = await fetch(`${this.ollamaUrl}/api/embed`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: OLLAMA_EMBED_MODEL,
-          input: texts,
-          truncate: true,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeout);
-
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`Ollama /api/embed HTTP ${res.status}: ${errText.slice(0, 200)}`);
-      }
-
-      const body = await res.json() as { embeddings?: number[][] };
-      if (!Array.isArray(body.embeddings) || body.embeddings.length !== texts.length) {
-        throw new Error('Ollama /api/embed returned unexpected response shape');
-      }
-      return body.embeddings;
-    } catch (err) {
-      clearTimeout(timeout);
-      throw err;
-    }
+    return this.embeddingFunction.generate(texts);
   }
 
   async query(
