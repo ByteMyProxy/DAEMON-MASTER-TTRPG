@@ -113,8 +113,25 @@ export interface DiveLogEntry {
   raw_log_tail: string[];    // last 20 encounter_log entries for GM context
 }
 
+export interface ArchitectureMeta {
+  node_name?: string;       // display label (≤100 chars)
+  associated_npc?: string;  // plain NPC name, entity link stripped (≤100 chars)
+  location?: string;        // narrative location (≤200 chars)
+}
+
 export interface ArchitectureFile {
+  meta?: ArchitectureMeta;
   floors: NetFloor[];
   dive_logs: DiveLogEntry[];
   player_notes: string;      // markdown, free-form, per-architecture
+}
+
+export interface ArchitectureListEntry {
+  name: string;             // slug/filename key
+  display?: string;         // node_name if set
+  associated_npc?: string;
+  location?: string;
+  dive_count: number;
+  last_visit: string | null;
+  last_outcome: 'safe' | 'unsafe' | 'abandoned' | null;
 }

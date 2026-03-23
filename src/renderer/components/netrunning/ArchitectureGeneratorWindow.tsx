@@ -92,34 +92,51 @@ export function ArchitectureGeneratorWindow() {
               Saved Architectures
             </div>
             <div className="flex flex-col gap-1">
-              {architectureList.map((name) => (
-                <div key={name} className="flex items-center gap-1">
-                  <button
-                    onClick={() => setSelectedArchitecture(name)}
-                    className="flex-1 text-left px-2 py-1.5 rounded-sm text-xs transition-colors"
-                    style={{
-                      backgroundColor: selectedArchitecture === name ? 'rgba(0,191,255,0.1)' : 'transparent',
-                      border: `1px solid ${selectedArchitecture === name ? '#00BFFF' : '#152233'}`,
-                      color: selectedArchitecture === name ? '#00BFFF' : '#8BBFD4',
-                    }}
-                  >
-                    {name}
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (selectedArchitecture === name) setSelectedArchitecture('')
-                      void deleteArchitecture(campaignId, name)
-                    }}
-                    title="Delete architecture"
-                    className="px-1.5 py-1.5 rounded-sm text-xs transition-colors"
-                    style={{ color: '#4A7A9A', border: '1px solid #152233', backgroundColor: 'transparent' }}
-                    onMouseEnter={(e) => { e.currentTarget.style.color = '#FF2040'; e.currentTarget.style.borderColor = '#FF2040'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.color = '#4A7A9A'; e.currentTarget.style.borderColor = '#152233'; }}
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
+              {architectureList.map((arch) => {
+                const isSelected = selectedArchitecture === arch.name
+                const outcomeDot = arch.last_outcome === 'safe' ? '#00FF94'
+                  : arch.last_outcome === 'unsafe' ? '#FF2040'
+                  : arch.last_outcome === 'abandoned' ? '#FF8C00'
+                  : null
+                return (
+                  <div key={arch.name} className="flex items-center gap-1">
+                    <button
+                      onClick={() => setSelectedArchitecture(arch.name)}
+                      className="flex-1 text-left px-2 py-1.5 rounded-sm text-xs transition-colors"
+                      style={{
+                        backgroundColor: isSelected ? 'rgba(0,191,255,0.1)' : 'transparent',
+                        border: `1px solid ${isSelected ? '#00BFFF' : '#152233'}`,
+                        color: isSelected ? '#00BFFF' : '#8BBFD4',
+                      }}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {outcomeDot && (
+                          <span style={{ width: 6, height: 6, borderRadius: '50%', backgroundColor: outcomeDot, flexShrink: 0, display: 'inline-block' }} />
+                        )}
+                        <span className="truncate">{arch.display ?? arch.name}</span>
+                        {arch.dive_count > 0 && (
+                          <span className="ml-auto shrink-0 text-[10px] px-1 rounded-sm" style={{ backgroundColor: 'rgba(0,191,255,0.08)', color: '#4A7A9A' }}>
+                            {arch.dive_count}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (selectedArchitecture === arch.name) setSelectedArchitecture('')
+                        void deleteArchitecture(campaignId, arch.name)
+                      }}
+                      title="Delete architecture"
+                      className="px-1.5 py-1.5 rounded-sm text-xs transition-colors"
+                      style={{ color: '#4A7A9A', border: '1px solid #152233', backgroundColor: 'transparent' }}
+                      onMouseEnter={(e) => { e.currentTarget.style.color = '#FF2040'; e.currentTarget.style.borderColor = '#FF2040'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = '#4A7A9A'; e.currentTarget.style.borderColor = '#152233'; }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}
