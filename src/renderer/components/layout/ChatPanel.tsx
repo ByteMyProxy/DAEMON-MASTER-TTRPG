@@ -30,10 +30,13 @@ import {
   stripNpcMentionFence,
   parseAllNpcUpdateFences,
   stripNpcUpdateFence,
+  parseAllGenerateArchitectureFences,
+  stripGenerateArchitectureFence,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
-import { dispatchNetrunAction } from '@/state/netrunningStore';
+import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
+import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
@@ -103,6 +106,8 @@ function MessageBubble({
   const mechanics = !isPlayer ? mechanicsDispatcher.parseFence(fullContent) : null;
   const playerRollBlock = isPlayer ? parsePlayerRollFence(fullContent) : null;
   const rollRequest = !isPlayer ? parseRollRequestFence(fullContent) : null;
+  const hasGenArchFence = !isPlayer && /<!--GENERATE_ARCHITECTURE/.test(fullContent);
+  const genArchPayload = hasGenArchFence ? (parseAllGenerateArchitectureFences(fullContent)[0] ?? null) : null;
 
   let displayText = mechanics ? mechanicsDispatcher.stripFence(fullContent) : fullContent;
   if (playerRollBlock) displayText = stripPlayerRollFence(displayText);
@@ -112,6 +117,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripLootLogFence(displayText);
   if (!isPlayer) displayText = stripNpcMentionFence(displayText);
   if (!isPlayer) displayText = stripNpcUpdateFence(displayText);
+  if (!isPlayer) displayText = stripGenerateArchitectureFence(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
   const npcCount = useNpcStore((s) => s.npcs.length);
@@ -197,6 +203,20 @@ function MessageBubble({
           </button>
         )}
 
+        {genArchPayload && (
+          <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-neon-cyan/50 text-neon-cyan font-mono bg-void">
+            <span className="text-neon-cyan/60">NET</span>
+            <span>{genArchPayload.name}</span>
+            <span className="text-text-muted">difficulty {genArchPayload.difficulty}</span>
+          </div>
+        )}
+        {hasGenArchFence && !genArchPayload && (
+          <div className="mt-2 flex items-center gap-2 px-3 py-1.5 text-xs border border-amber-500/50 text-amber-400 font-mono bg-void">
+            <span>⚠</span>
+            <span>NET generation — invalid spec</span>
+          </div>
+        )}
+
         {!isPlayer && (
           <div className="flex gap-1 mt-1 opacity-0 hover:opacity-100 transition-opacity group-hover:opacity-100">
             <button
@@ -248,7 +268,7 @@ function StreamingBubble({ content }: { content: string }) {
     <div className="flex justify-start mb-3">
       <div className="w-full bg-void border border-border rounded px-3 py-2 text-sm text-text-primary break-words">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={GM_MARKDOWN_COMPONENTS}>
-          {content}
+          {stripGenerateArchitectureFence(content)}
         </ReactMarkdown>
         <span className="inline-block w-1.5 h-3.5 bg-neon-cyan ml-0.5 animate-pulse align-middle" />
       </div>
@@ -587,6 +607,25 @@ export function ChatPanel() {
         ).catch(() => { /* non-fatal */ });
       }
     }
+
+    // GENERATE_ARCHITECTURE fence — GM-initiated NET architecture generation
+    const genArchFences = parseAllGenerateArchitectureFences(last.content);
+    if (genArchFences.length > 0 && !campaignId) {
+      console.error('[NET:GENERATE] fence detected but no active campaignId — skipping');
+    }
+    if (genArchFences.length > 0 && campaignId) {
+      for (const fence of genArchFences) {
+        console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
+        void useNetrunningStore.getState()
+          .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
+          .then(() => {
+            console.log('[NET:GENERATE] complete, selecting:', fence.name);
+            useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+            useWindowManagerStore.getState().openWindow('netrunning');
+          })
+          .catch((err: unknown) => { console.error('[NET:GENERATE] generation failed:', err); });
+      }
+    }
   }, [animatingId, messages]);
 
   // Append pending intent text (from UI buttons) to the chat input so the player can review and submit
@@ -695,6 +734,15 @@ export function ChatPanel() {
       const rollText = text || `[${pendingRoll.label} — rolled ${pendingRoll.total}]`;
       text = serializePlayerRoll(pendingRoll) + '\n' + rollText;
       contextToSend = { ...contextToSend, roll: pendingRoll as unknown as Record<string, unknown> };
+    }
+
+    // Proactively inject netrunning narrator when player hints at hacking/scanning,
+    // so the GM has the GENERATE_ARCHITECTURE spec before it needs to respond
+    if (!contextToSend['netrunning']) {
+      const NETRUN_KEYWORDS = /\b(net\b|jack.?in|netrun|node|cyberdeck|deck\b|ice\b|architecture|scan|hack|port\b|daemon|firewall|intrusion)/i;
+      if (NETRUN_KEYWORDS.test(text)) {
+        contextToSend = { ...contextToSend, netrunning: { active: false } };
+      }
     }
 
     setInput('');

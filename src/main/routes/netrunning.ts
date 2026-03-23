@@ -45,7 +45,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
-      const { difficulty, name, context } = req.body;
+      const { difficulty, name, context, floor_count } = req.body;
       validateDifficulty(difficulty);
 
       if (name !== undefined) {
@@ -56,8 +56,14 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         validateString(context, 'Context', 1000);
       }
 
+      if (floor_count !== undefined) {
+        if (typeof floor_count !== 'number' || !Number.isInteger(floor_count) || floor_count < 1 || floor_count > 20) {
+          throw new ValidationError('floor_count must be an integer between 1 and 20');
+        }
+      }
+
       // deepcode ignore PT: campaignId is UUID-validated (line 45), name/context string-validated; validatePath() enforces directory containment in service
-      const floors = await service.generateArchitecture(campaignId, difficulty, name, context);
+      const floors = await service.generateArchitecture(campaignId, difficulty, name, context, floor_count);
       res.json({ floors });
     } catch (error) {
       next(error);
@@ -240,8 +246,9 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId, name } = req.params;
       validateCampaignId(campaignId);
+      validateString(name, 'Name', 100);
 
-      // deepcode ignore PT: campaignId is UUID-validated; validatePath() enforces directory containment in service
+      // deepcode ignore PT: campaignId is UUID-validated; name string-validated; validatePath() enforces directory containment in service
       await service.deleteArchitecture(campaignId, name);
       res.json({ success: true });
     } catch (error) {

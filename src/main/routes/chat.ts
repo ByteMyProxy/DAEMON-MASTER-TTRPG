@@ -127,6 +127,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     // is aware regardless of which UI windows the player has open.
     const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
     const netrunState = await svc.netrunningService.getNetrunStatus(campaignId).catch(() => null);
+    const architectureList: string[] = await svc.netrunningService.listArchitectures(campaignId).catch(() => []);
     // Compact projection: strip AI flavor text and cap encounter_log to prevent prompt bloat.
     // available_programs injected here only during active dives — saves ~2800 tokens on non-netrun turns.
     const netrunCompact = netrunState?.active ? await (async () => {
@@ -258,6 +259,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       reputation,
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
+      ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
     });
 

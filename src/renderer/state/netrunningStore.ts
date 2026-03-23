@@ -13,11 +13,12 @@ interface NetrunningState {
   error: string | null;
   architectureList: string[];
   generatedFloors: NetFloor[] | null;
+  pendingArchitectureName: string | null;
   loadout: CyberdeckLoadout[];
 
   fetchState: (campaignId: string) => Promise<void>;
   fetchArchitectures: (campaignId: string) => Promise<void>;
-  generateArchitecture: (campaignId: string, name: string, difficulty: number, context?: string) => Promise<void>;
+  generateArchitecture: (campaignId: string, name: string, difficulty: number, context?: string, floor_count?: number) => Promise<void>;
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
   jackIn: (campaignId: string, architectureId: string, interfaceRank: number, deckName?: string) => Promise<void>;
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
@@ -31,6 +32,7 @@ interface NetrunningState {
   extinguishFire: (campaignId: string) => Promise<void>;
   setLastRoll: (block: PlayerRollBlock | null) => void;
   clearError: () => void;
+  setPendingArchitectureName: (name: string | null) => void;
   fetchLoadout: (campaignId: string) => Promise<void>;
   updateLoadout: (campaignId: string, deck: string, programs: string[]) => Promise<void>;
 }
@@ -54,27 +56,42 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   error: null,
   architectureList: [],
   generatedFloors: null,
+  pendingArchitectureName: null,
   loadout: [],
 
   fetchArchitectures: async (campaignId) => {
     try {
       const data = await apiClient.get<{ architectures: string[] }>(`/api/netrunning/architectures/${campaignId}`);
       set({ architectureList: data.architectures });
+      // Pre-load narrator so GM knows GENERATE_ARCHITECTURE spec before any dive starts
+      if (data.architectures.length > 0) {
+        useGMContextStore.getState().registerContext('netrunning', { active: false });
+      }
     } catch {
       // non-critical — silently ignore
     }
   },
 
-  generateArchitecture: async (campaignId, name, difficulty, context) => {
+  generateArchitecture: async (campaignId, name, difficulty, context, floor_count) => {
+    console.log('[NET:GENERATE] store: starting generation', { campaignId, name, difficulty, floor_count });
     set({ loading: true, error: null });
     try {
       const data = await apiClient.post<{ floors: NetFloor[] }>(
         `/api/netrunning/generate/${campaignId}`,
-        { difficulty, name, ...(context ? { context } : {}) }
+        {
+          difficulty,
+          name,
+          ...(context ? { context } : {}),
+          ...(floor_count !== undefined ? { floor_count } : {}),
+        }
       );
       const listData = await apiClient.get<{ architectures: string[] }>(`/api/netrunning/architectures/${campaignId}`);
+      console.log('[NET:GENERATE] store: success — floors:', data.floors.length, '| architectures:', listData.architectures);
       set({ generatedFloors: data.floors, architectureList: listData.architectures, loading: false });
+      // Ensure narrator is loaded so GM knows GENERATE_ARCHITECTURE spec in follow-up turns
+      useGMContextStore.getState().registerContext('netrunning', { active: false });
     } catch (err) {
+      console.error('[NET:GENERATE] store: generation error:', err);
       set({ error: String(err), loading: false });
     }
   },
@@ -273,6 +290,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
 
   setLastRoll: (block) => set({ lastRoll: block }),
   clearError: () => set({ error: null }),
+  setPendingArchitectureName: (name) => set({ pendingArchitectureName: name }),
 
   fetchLoadout: async (campaignId) => {
     try {
