@@ -52,9 +52,10 @@ export const mechanicsBlockSchema = {
 
 export const validateMechanicsBlock = ajv.compile(mechanicsBlockSchema);
 
-/** Returns true if the object contains prototype-poisoning keys (shallow check). */
+/** Returns true if the object (or any nested object) contains prototype-poisoning keys. */
 export function hasDangerousKeys(obj: unknown): boolean {
   if (typeof obj !== 'object' || obj === null) return false;
   const keys = Object.keys(obj);
-  return keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype');
+  if (keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype')) return true;
+  return Object.values(obj as Record<string, unknown>).some(v => hasDangerousKeys(v));
 }

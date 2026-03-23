@@ -615,15 +615,32 @@ export function ChatPanel() {
     }
     if (genArchFences.length > 0 && campaignId) {
       for (const fence of genArchFences) {
-        console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
-        void useNetrunningStore.getState()
-          .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
-          .then(() => {
-            console.log('[NET:GENERATE] complete, selecting:', fence.name);
-            useNetrunningStore.getState().setPendingArchitectureName(fence.name);
-            useWindowManagerStore.getState().openWindow('netrunning');
-          })
-          .catch((err: unknown) => { console.error('[NET:GENERATE] generation failed:', err); });
+        if (fence.floors && fence.floors.length > 0) {
+          // GM-authored import: floors provided inline — skip LLM generation
+          const archMeta = (fence.node_name || fence.associated_npc || fence.location)
+            ? { node_name: fence.node_name, associated_npc: fence.associated_npc, location: fence.location }
+            : undefined;
+          console.log('[NET:IMPORT] dispatching import:', { name: fence.name, floors: fence.floors.length, archMeta, campaignId });
+          void useNetrunningStore.getState()
+            .importArchitecture(campaignId, fence.name, fence.floors, archMeta)
+            .then(() => {
+              console.log('[NET:IMPORT] complete, selecting:', fence.name);
+              useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+              useWindowManagerStore.getState().openWindow('netrunning');
+            })
+            .catch((err: unknown) => { console.error('[NET:IMPORT] import failed:', err); });
+        } else {
+          // LLM-generated architecture
+          console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
+          void useNetrunningStore.getState()
+            .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
+            .then(() => {
+              console.log('[NET:GENERATE] complete, selecting:', fence.name);
+              useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+              useWindowManagerStore.getState().openWindow('netrunning');
+            })
+            .catch((err: unknown) => { console.error('[NET:GENERATE] generation failed:', err); });
+        }
       }
     }
   }, [animatingId, messages]);

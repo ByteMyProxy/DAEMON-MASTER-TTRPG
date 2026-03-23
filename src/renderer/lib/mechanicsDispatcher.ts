@@ -3,11 +3,14 @@ import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock }
 type MutationHandler = (mutations: StateMutation[]) => void;
 const handlers = new Map<string, MutationHandler>();
 
-// Browser-safe prototype-pollution check (no Ajv / new Function required)
+// Browser-safe prototype-pollution check (no Ajv / new Function required).
+// Recursive — catches nested __proto__ inside rez, effects, or other nested objects.
+// Must stay local: cannot import from shared/schemas/chat due to CSP (no new Function).
 function hasDangerousKeys(obj: unknown): boolean {
   if (typeof obj !== 'object' || obj === null) return false;
   const keys = Object.keys(obj);
-  return keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype');
+  if (keys.includes('__proto__') || keys.includes('constructor') || keys.includes('prototype')) return true;
+  return Object.values(obj as Record<string, unknown>).some(v => hasDangerousKeys(v));
 }
 
 // Browser-safe MechanicsBlock validator.
@@ -368,6 +371,14 @@ export interface GenerateArchitectureFencePayload {
   difficulty: number;
   context?: string;
   floor_count?: number;
+  /** Display label separate from the slug — shown in UI, stored in file meta */
+  node_name?: string;
+  /** NPC owner, entity link stripped to plain name — GM world-state only, not shown to player */
+  associated_npc?: string;
+  /** Narrative location — stored passively in file meta */
+  location?: string;
+  /** GM-authored floors — if present, triggers import path (skips LLM generation) */
+  floors?: unknown[];
 }
 
 export function parseAllGenerateArchitectureFences(
@@ -412,11 +423,41 @@ export function parseAllGenerateArchitectureFences(
           ? rawFloorCount
           : undefined;
 
+      // node_name: display label (kept separate from sanitizedName slug)
+      // A fence with only node_name (no name) uses node_name as both slug and display label.
+      const node_name = typeof parsed['node_name'] === 'string'
+        ? parsed['node_name'].trim().slice(0, 100) || undefined
+        : undefined;
+
+      // associated_npc: strip entity link [Name](entity://npc/Name) → plain name
+      const rawNpc = typeof parsed['associated_npc'] === 'string' ? parsed['associated_npc'] : null;
+      const associated_npc = rawNpc
+        ? rawNpc.replace(/\[([^\]]+)\]\(entity:\/\/[^)]+\)/g, '$1').trim().slice(0, 100) || undefined
+        : undefined;
+
+      // location: narrative location — passive storage only
+      const location = typeof parsed['location'] === 'string'
+        ? parsed['location'].trim().slice(0, 200) || undefined
+        : undefined;
+
+      // floors: GM-authored layout — validate structure (deep validation happens in service)
+      const rawFloors = parsed['floors'];
+      const floors = Array.isArray(rawFloors) &&
+        rawFloors.length > 0 &&
+        rawFloors.length <= 20 &&
+        !(rawFloors as unknown[]).some(f => hasDangerousKeys(f))
+        ? rawFloors
+        : undefined;
+
       results.push({
         name: sanitizedName,
         difficulty: rawDifficulty,
         ...(context !== undefined ? { context } : {}),
         ...(floor_count !== undefined ? { floor_count } : {}),
+        ...(node_name !== undefined ? { node_name } : {}),
+        ...(associated_npc !== undefined ? { associated_npc } : {}),
+        ...(location !== undefined ? { location } : {}),
+        ...(floors !== undefined ? { floors } : {}),
       });
     } catch { /* skip malformed */ }
   }
