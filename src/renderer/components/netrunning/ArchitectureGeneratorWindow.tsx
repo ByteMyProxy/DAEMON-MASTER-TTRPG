@@ -14,6 +14,7 @@ export function ArchitectureGeneratorWindow() {
   const {
     jackIn, generateArchitecture, fetchArchitectures, deleteArchitecture,
     architectureList, generatedFloors,
+    pendingArchitectureName, setPendingArchitectureName,
     loading, error, clearError,
   } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
@@ -41,6 +42,15 @@ export function ArchitectureGeneratorWindow() {
       setSelectedDeck(cyberdecks[0])
     }
   }, [cyberdecks, selectedDeck])
+
+  // Auto-select architecture when GM generates one via GENERATE_ARCHITECTURE fence
+  useEffect(() => {
+    if (pendingArchitectureName) {
+      console.log('[NET:GENERATE] window: auto-selecting architecture:', pendingArchitectureName, '| available:', architectureList);
+      setSelectedArchitecture(pendingArchitectureName)
+      setPendingArchitectureName(null)
+    }
+  }, [pendingArchitectureName, setPendingArchitectureName, architectureList])
 
   // Architecture names must be alphanumeric + hyphens/underscores (backend rule)
   const sanitizeName = (name: string) => name.trim().replace(/ /g, '_')
