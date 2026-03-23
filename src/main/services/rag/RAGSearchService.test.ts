@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMerge, rrfMergeMulti, RRF_K } from './RAGSearchService.js';
+import { RAGSearchService, escapeLikePattern, escapeXml, sanitizeFtsQuery, rrfMerge, rrfMergeMulti, RRF_K, mmrSelect, MMR_LAMBDA_DEFAULT } from './RAGSearchService.js';
 import { VectorizationService } from './VectorizationService.js';
 import type { HyDEService } from './HyDEService.js';
 import type { QueryDecompositionService } from './QueryDecompositionService.js';
@@ -51,6 +51,7 @@ beforeEach(() => {
     vectorizeDocument: vi.fn(),
     removeDocument: vi.fn(),
     healthCheck: vi.fn(),
+    generateEmbeddings: vi.fn().mockResolvedValue([]),
   } as unknown as VectorizationService;
 
   service = new RAGSearchService(mockVectorService, db);
@@ -738,7 +739,7 @@ describe('RAGSearchService - HyDE integration (A4)', () => {
 
   it('calls hydeService.expand() with the raw query for vector search', async () => {
     const mockHyDE = { expand: vi.fn().mockResolvedValue('hypothetical passage'), isConceptualQuery: vi.fn().mockReturnValue(false) } as unknown as HyDEService;
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db, mockHyDE);
 
     await svc.search({ query: 'describe Night City factions' });
@@ -753,7 +754,7 @@ describe('RAGSearchService - HyDE integration (A4)', () => {
   });
 
   it('uses raw query for vector search when hydeService is not injected (no-HyDE path)', async () => {
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db); // no hydeService
 
     await svc.search({ query: 'describe Night City factions' });
@@ -791,7 +792,7 @@ describe('RAGSearchService - BM25 conceptual query skip (issue #211)', () => {
       expand: vi.fn().mockResolvedValue('hypothetical passage'),
       isConceptualQuery: vi.fn().mockReturnValue(true),
     } as unknown as HyDEService;
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db, mockHyDE);
 
     const result = await svc.search({ query: 'who is Johnny Silverhand and what happened to him' });
@@ -806,7 +807,7 @@ describe('RAGSearchService - BM25 conceptual query skip (issue #211)', () => {
       expand: vi.fn().mockResolvedValue('raw query'),
       isConceptualQuery: vi.fn().mockReturnValue(false),
     } as unknown as HyDEService;
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db, mockHyDE);
 
     const result = await svc.search({ query: 'reload action DV roll damage' });
@@ -817,7 +818,7 @@ describe('RAGSearchService - BM25 conceptual query skip (issue #211)', () => {
   });
 
   it('runs BM25 when hydeService is not injected (graceful degradation)', async () => {
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db); // no hydeService
 
     // Should not throw — BM25 fires normally
@@ -831,7 +832,7 @@ describe('RAGSearchService - BM25 conceptual query skip (issue #211)', () => {
       'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count, content_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     ).run('chunk-index', 'doc-bm25', 1, 'reload attack damage wound DV roll contents index chapter', 1, 2, 10, 'index');
 
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, db); // no hydeService so BM25 always fires
 
     const result = await svc.search({ query: 'reload attack damage DV roll' });
@@ -904,7 +905,7 @@ describe('RAGSearchService - decomposed path (issue #65)', () => {
       expand: vi.fn().mockResolvedValue('should not be called'),
       isConceptualQuery: vi.fn().mockReturnValue(false),
     } as unknown as HyDEService;
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, decompositionDb, mockHyDE, mockDecomp);
 
     const result = await svc.search({ query: 'how do damage and initiative work' });
@@ -925,7 +926,7 @@ describe('RAGSearchService - decomposed path (issue #65)', () => {
       expand: vi.fn().mockResolvedValue('hypothetical passage'),
       isConceptualQuery: vi.fn().mockReturnValue(false),
     } as unknown as HyDEService;
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, decompositionDb, mockHyDE, mockDecomp);
 
     await svc.search({ query: 'how do damage and initiative work' });
@@ -938,7 +939,7 @@ describe('RAGSearchService - decomposed path (issue #65)', () => {
     const mockDecomp = {
       decompose: vi.fn().mockResolvedValue(['Sub A']),
     } as unknown as QueryDecompositionService;
-    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, decompositionDb, undefined, mockDecomp);
 
     await svc.search({ query: 'test', campaign_id: CAMPAIGN_ID });
@@ -971,7 +972,7 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
       score: 0.05,
       metadata: { document_id: 'faq-doc-1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'faq.pdf' },
     };
-    const mockVec = { search: vi.fn().mockResolvedValue([faqChunk]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([faqChunk]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, weightDb);
 
     const result = await svc.search({ query: 'damage rules' });
@@ -996,7 +997,7 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
       score: 0.04,
       metadata: { document_id: 'core-doc-1', chunk_index: 0, page_start: 5, page_end: 5, filename: 'core.pdf' },
     };
-    const mockVec = { search: vi.fn().mockResolvedValue([coreChunk]), healthCheck: vi.fn() } as unknown as VectorizationService;
+    const mockVec = { search: vi.fn().mockResolvedValue([coreChunk]), healthCheck: vi.fn(), generateEmbeddings: vi.fn().mockResolvedValue([]) } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, weightDb);
 
     const result = await svc.search({ query: 'damage rules' });
@@ -1034,6 +1035,7 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
     const mockVec = {
       search: vi.fn().mockResolvedValue([faqChunk, coreChunk]),
       healthCheck: vi.fn(),
+      generateEmbeddings: vi.fn().mockResolvedValue([]),
     } as unknown as VectorizationService;
     const svc = new RAGSearchService(mockVec, weightDb);
 
@@ -1092,6 +1094,7 @@ describe('RAGSearchService with RerankService', () => {
     const mockVec = {
       search: vi.fn().mockResolvedValue([chunk1, chunk2]),
       healthCheck: vi.fn(),
+      generateEmbeddings: vi.fn().mockResolvedValue([]),
     } as unknown as VectorizationService;
 
     const mockReranker = {
@@ -1118,6 +1121,7 @@ describe('RAGSearchService with RerankService', () => {
     const mockVec = {
       search: vi.fn().mockResolvedValue([chunk1]),
       healthCheck: vi.fn(),
+      generateEmbeddings: vi.fn().mockResolvedValue([]),
     } as unknown as VectorizationService;
 
     const mockDecomp = {
@@ -1152,6 +1156,7 @@ describe('RAGSearchService with RerankService', () => {
     const mockVec = {
       search: vi.fn().mockResolvedValue([chunk1, chunk2]),
       healthCheck: vi.fn(),
+      generateEmbeddings: vi.fn().mockResolvedValue([]),
     } as unknown as VectorizationService;
 
     // No reranker injected
@@ -1160,5 +1165,104 @@ describe('RAGSearchService with RerankService', () => {
 
     // Should return results without throwing
     expect(result.chunks).toBeDefined();
+  });
+});
+
+// Helper to build a minimal ChunkResult for mmrSelect tests
+function makeChunk(id: string, score = 1.0): ChunkResult {
+  return {
+    chunk_id: id,
+    content: `content of ${id}`,
+    score,
+    metadata: { document_id: 'doc1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'test.pdf' },
+  };
+}
+
+describe('mmrSelect', () => {
+  it('returns empty array for empty candidates', () => {
+    expect(mmrSelect([], [1, 0], [], 3)).toEqual([]);
+  });
+
+  it('k > candidates.length: returns all candidates without error', () => {
+    const chunks = [makeChunk('a'), makeChunk('b')];
+    const qEmbed = [1, 0, 0];
+    const cEmbeds = [[1, 0, 0], [0, 1, 0]];
+    const result = mmrSelect(chunks, qEmbed, cEmbeds, 5);
+    expect(result).toHaveLength(2);
+  });
+
+  it('lambda=1.0: selects by pure relevance (highest cosine to query first)', () => {
+    const chunks = [makeChunk('low'), makeChunk('high')];
+    const qEmbed = [0, 1, 0];
+    // high: perfect match, low: no match
+    const cEmbeds = [[1, 0, 0], [0, 1, 0]];
+    const result = mmrSelect(chunks, qEmbed, cEmbeds, 2, 1.0);
+    expect(result[0].chunk_id).toBe('high');
+    expect(result[1].chunk_id).toBe('low');
+  });
+
+  it('lambda=0.0: avoids selecting near-duplicate chunks', () => {
+    // chunk A and B are near-duplicates; C is different
+    const chunks = [makeChunk('a'), makeChunk('b'), makeChunk('c')];
+    const qEmbed = [1, 0, 0];
+    const cEmbeds = [
+      [1, 0, 0],   // a: identical to query
+      [0.99, 0.14, 0],  // b: near-duplicate of a
+      [0, 1, 0],   // c: different direction
+    ];
+    const result = mmrSelect(chunks, qEmbed, cEmbeds, 2, 0.0);
+    // With lambda=0, diversity dominates. After first selection, b should score low (near-dupe of a)
+    const ids = result.map(r => r.chunk_id);
+    expect(ids).not.toEqual(['a', 'b']);
+  });
+
+  it('lambda=0.7 (default): relevance dominates over diversity', () => {
+    // At lambda=0.7: a selected first (relevance=1.0, score=0.7).
+    // b: 0.7*1.0 - 0.3*1.0 = 0.4 (penalised but still beats c: 0.7*0.0 - 0.3*0.0 = 0.0).
+    // Confirms default lambda favours relevant results over maximum diversity.
+    const chunks = [makeChunk('a'), makeChunk('b'), makeChunk('c')];
+    const qEmbed = [1, 0, 0];
+    const cEmbeds = [
+      [1, 0, 0],  // a: highly relevant
+      [1, 0, 0],  // b: near-duplicate of a
+      [0, 1, 0],  // c: different topic, zero relevance
+    ];
+    const result = mmrSelect(chunks, qEmbed, cEmbeds, 2, MMR_LAMBDA_DEFAULT);
+    const ids = result.map(r => r.chunk_id);
+    expect(ids[0]).toBe('a');
+    expect(ids[1]).toBe('b'); // relevance wins at lambda=0.7
+    expect(result).toHaveLength(2);
+  });
+
+  it('lambda=0.3: diversity dominates, avoids near-duplicate', () => {
+    // At lambda=0.3: a selected first.
+    // b: 0.3*1.0 - 0.7*1.0 = -0.4 vs c: 0.3*0.0 - 0.7*0.0 = 0.0 → c wins.
+    const chunks = [makeChunk('a'), makeChunk('b'), makeChunk('c')];
+    const qEmbed = [1, 0, 0];
+    const cEmbeds = [
+      [1, 0, 0],  // a: highly relevant
+      [1, 0, 0],  // b: near-duplicate of a
+      [0, 1, 0],  // c: different topic
+    ];
+    const result = mmrSelect(chunks, qEmbed, cEmbeds, 2, 0.3);
+    const ids = result.map(r => r.chunk_id);
+    expect(ids[0]).toBe('a');
+    expect(ids[1]).toBe('c'); // diversity wins at lambda=0.3
+  });
+
+  it('zero-norm embedding: denom=0 returns similarity=0, no crash', () => {
+    const chunks = [makeChunk('a'), makeChunk('b')];
+    const qEmbed = [0, 0, 0]; // zero-norm query
+    const cEmbeds = [[1, 0, 0], [0, 1, 0]];
+    expect(() => mmrSelect(chunks, qEmbed, cEmbeds, 2)).not.toThrow();
+    expect(mmrSelect(chunks, qEmbed, cEmbeds, 2)).toHaveLength(2);
+  });
+
+  it('dimension mismatch: vectors of different lengths return similarity=0, no crash', () => {
+    const chunks = [makeChunk('a'), makeChunk('b')];
+    const qEmbed = [1, 0]; // 2-d
+    const cEmbeds = [[1, 0, 0], [0, 1, 0]]; // 3-d — mismatch
+    expect(() => mmrSelect(chunks, qEmbed, cEmbeds, 2)).not.toThrow();
+    expect(mmrSelect(chunks, qEmbed, cEmbeds, 2)).toHaveLength(2);
   });
 });

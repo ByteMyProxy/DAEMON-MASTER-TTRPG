@@ -205,6 +205,7 @@ export interface SearchQuery {
   entity_types?: EntityType[];
   document_filter?: string;
   content_type?: string;        // optional pre-filter: 'rule'|'table'|'example'|'lore'|'mechanic'|'other'
+  mmr_lambda?: number;          // 0=max diversity, 1=pure relevance; MMR only applied when explicitly provided
 }
 
 export interface EntitySearchResult {
