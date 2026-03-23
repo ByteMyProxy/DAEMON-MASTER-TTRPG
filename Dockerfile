@@ -39,7 +39,7 @@ COPY --chown=appuser:appgroup .claude/agents/ ./.claude/agents/
 RUN mkdir -p /app/data /app/pdfs /app/temp-uploads /app/.uv-cache \
     && chown appuser:appgroup /app/data /app/pdfs /app/temp-uploads /app/.uv-cache
 
-# Embedding model managed by Ollama sidecar service (see docker-compose.yml)
+# Embedding model managed by TEI sidecar service (see docker-compose.yml tei-embed)
 
 USER appuser
 

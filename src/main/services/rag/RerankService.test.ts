@@ -1,6 +1,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { RerankService } from './RerankService.js';
+import { ValidationError } from '../../../shared/errors.js';
 import type { ChunkResult } from '../../../shared/types/rag.js';
+
+// Helper: create a mock ReadableStream body from a string (one chunk delivery)
+function makeBody(str: string) {
+  const data = new TextEncoder().encode(str);
+  return {
+    getReader() {
+      let sent = false;
+      return {
+        read: () => sent
+          ? Promise.resolve({ done: true as const, value: undefined })
+          : (sent = true, Promise.resolve({ done: false as const, value: data })),
+        cancel: () => Promise.resolve(),
+      };
+    },
+  };
+}
 
 function makeChunk(id: string, score: number, content = 'test content'): ChunkResult {
   return {
@@ -71,10 +88,10 @@ describe('RerankService', () => {
     it('sends TEI-format request body with texts and truncate flag', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify([
+        body: makeBody(JSON.stringify([
           { index: 0, score: 0.5 },
           { index: 1, score: 0.9 },
-        ]),
+        ])),
       });
 
       const svc = new RerankService();
@@ -93,11 +110,11 @@ describe('RerankService', () => {
     it('replaces scores and re-sorts by cross-encoder relevance', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify([
+        body: makeBody(JSON.stringify([
           { index: 0, score: 0.3 },
           { index: 1, score: 0.95 },
           { index: 2, score: 0.6 },
-        ]),
+        ])),
       });
 
       const svc = new RerankService();
@@ -115,11 +132,11 @@ describe('RerankService', () => {
     it('trims result to topK after reranking', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify([
+        body: makeBody(JSON.stringify([
           { index: 0, score: 0.5 },
           { index: 1, score: 0.9 },
           { index: 2, score: 0.7 },
-        ]),
+        ])),
       });
 
       const svc = new RerankService();
@@ -157,10 +174,10 @@ describe('RerankService', () => {
     it('skips results with out-of-bounds index (SEC: input validation)', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify([
+        body: makeBody(JSON.stringify([
           { index: 99, score: 0.99 },  // out of bounds
           { index: 0, score: 0.5 },
-        ]),
+        ])),
       });
 
       const svc = new RerankService();
@@ -173,10 +190,10 @@ describe('RerankService', () => {
     it('skips results with non-finite score (SEC: input validation)', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify([
+        body: makeBody(JSON.stringify([
           { index: 0, score: NaN },
           { index: 1, score: Infinity },
-        ]),
+        ])),
       });
 
       const svc = new RerankService();
@@ -190,7 +207,7 @@ describe('RerankService', () => {
     it('returns input unchanged when response body exceeds 1MB (SEC: size guard)', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => 'x'.repeat(1_048_577),
+        body: makeBody('x'.repeat(1_048_577)),
       });
 
       const svc = new RerankService();
@@ -203,7 +220,7 @@ describe('RerankService', () => {
     it('returns input unchanged when response is not an array', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify({ results: [{ index: 0, score: 0.9 }] }),
+        body: makeBody(JSON.stringify({ results: [{ index: 0, score: 0.9 }] })),
       });
 
       const svc = new RerankService();
@@ -217,7 +234,7 @@ describe('RerankService', () => {
       process.env.TEI_RERANK_URL = 'http://custom-tei:9000';
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
-        text: async () => JSON.stringify([{ index: 0, score: 0.8 }]),
+        body: makeBody(JSON.stringify([{ index: 0, score: 0.8 }])),
       });
 
       const svc = new RerankService();
@@ -225,6 +242,28 @@ describe('RerankService', () => {
 
       const [url] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(url).toBe('http://custom-tei:9000/rerank');
+    });
+  });
+
+  describe('constructor — TEI_RERANK_URL validation', () => {
+    it('defaults to http://localhost:8081 when env var is unset', () => {
+      delete process.env.TEI_RERANK_URL;
+      expect(() => new RerankService()).not.toThrow();
+    });
+
+    it('accepts a custom valid TEI_RERANK_URL', () => {
+      process.env.TEI_RERANK_URL = 'http://tei-rerank:80';
+      expect(() => new RerankService()).not.toThrow();
+    });
+
+    it('throws ValidationError for an invalid TEI_RERANK_URL', () => {
+      process.env.TEI_RERANK_URL = 'not-a-url';
+      expect(() => new RerankService()).toThrow(ValidationError);
+    });
+
+    it('throws ValidationError for a non-HTTP(S) TEI_RERANK_URL (file:// protocol)', () => {
+      process.env.TEI_RERANK_URL = 'file:///etc/passwd';
+      expect(() => new RerankService()).toThrow(ValidationError);
     });
   });
 });
