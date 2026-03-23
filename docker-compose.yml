@@ -11,16 +11,15 @@ services:
       - CHROMADB_URL=http://chromadb:8000
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
-      - OLLAMA_BASE_URL=http://ollama:11434
       - CLAUDE_API_KEY=${CLAUDE_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
-      - OLLAMA_PULL_TIMEOUT_MS=${OLLAMA_PULL_TIMEOUT_MS:-900000}
-      - OLLAMA_EMBED_TIMEOUT_MS=${OLLAMA_EMBED_TIMEOUT_MS:-120000}
       - RERANKER_ENABLED=${RERANKER_ENABLED:-true}
       - RERANKER_CANDIDATES=${RERANKER_CANDIDATES:-20}
       - RERANKER_TIMEOUT_MS=${RERANKER_TIMEOUT_MS:-30000}
       - TEI_RERANK_URL=http://tei-rerank:80
+      - TEI_EMBED_URL=http://tei-embed:80
+      - TEI_EMBED_TIMEOUT_MS=${TEI_EMBED_TIMEOUT_MS:-120000}
       - UV_CACHE_DIR=/app/.uv-cache
       - ADMIN_TOKEN=${ADMIN_TOKEN}
       - PDF_CONVERTER=docling-http
@@ -42,8 +41,8 @@ services:
     depends_on:
       chromadb:
         condition: service_healthy
-      ollama:
-        condition: service_started  # Not service_healthy: model pull can take minutes; ensureOllamaModel() handles readiness
+      tei-embed:
+        condition: service_healthy
       tei-rerank:
         condition: service_healthy
       docling:
@@ -63,7 +62,9 @@ services:
 
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   chromadb:
-    image: chromadb/chroma:1.4.1
+    # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
+    # To update: docker pull chromadb/chroma:<new-tag> && docker inspect --format='{{index .RepoDigests 0}}' chromadb/chroma:<new-tag>
+    image: chromadb/chroma:1.4.1@sha256:ded4839c74b589de70c98ad5722df3be49fcc0a1e4d8120e046b5a139ffa67ac
     # ACCEPTED RISK: ChromaDB 1.4.x Rust frontend writes a config file outside the data volume
     # at startup, incompatible with read_only: true. Compensating controls: no-new-privileges,
     # internal-only bridge network (no host port binding), token auth enforced.
@@ -90,17 +91,17 @@ services:
       start_period: 30s
 
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
-  ollama:
-    image: ollama/ollama:0.18.2@sha256:5a5d014aa774f78ebe1340c0d4afc2e35afc12a2c3b34c84e71f78ea20af4ba3  # Pin to specific version; update periodically. See https://hub.docker.com/r/ollama/ollama/tags
-    # ACCEPTED RISK: Ollama upstream image runs as root (required for GPU access; writes to /root/.ollama).
-    # Non-root variant unavailable. read_only removed: NVIDIA container runtime (libnvidia-container)
-    # writes device hooks to paths outside /root/.ollama and /tmp since Ollama 0.5.x.
-    # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding),
-    # pinned image. Revisit when upstream adds non-root support.
+  tei-embed:
+    # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
+    # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.9 && docker inspect --format='{{index .RepoDigests 0}}' <image>
+    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.9 for RTX 2000, :89-1.9 for RTX 4000.
+    # Upgraded from 1.6 → 1.9: driver updated to 580 (≥570 required for CUDA 12.9+).
+    image: ghcr.io/huggingface/text-embeddings-inference:86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
+    # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
+    # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
+    command: --model-id mixedbread-ai/mxbai-embed-large-v1 --max-client-batch-size 32
     volumes:
-      - ${OLLAMA_DATA_PATH:-ollama-data}:/root/.ollama
-    environment:
-      - OLLAMA_HOST=0.0.0.0
+      - tei-embed-cache:/data  # HuggingFace model cache — persists across restarts to avoid re-download
     networks:
       - internal
     restart: unless-stopped
@@ -108,25 +109,27 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
     deploy:
       resources:
+        limits:
+          memory: 2G   # mxbai-embed-large-v1 is ~670MB; 2G provides headroom for batched inference
         reservations:
           devices:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s  # mxbai-embed-large-v1 ~670MB; longer than reranker (~570MB) on cold start
 
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   docling:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
     # To update: docker pull ghcr.io/docling-project/docling-serve-cu128:<new-tag> && docker inspect --format='{{index .RepoDigests 0}}' <image>
-    # TODO: Apply digest pinning to chromadb and ollama images for consistency.
+    # TODO: Apply digest pinning to chromadb image for consistency.
     image: ghcr.io/docling-project/docling-serve-cu128:v1.13.0@sha256:c18adbccc4646de8bdf9cda9c33e09565438223c21d5bf50ddd065885811f76d  # CUDA 12.8; CPU-only: ghcr.io/docling-project/docling-serve:v1.13.0
     # PDF conversion sidecar — receives multipart uploads from daemon-master, returns markdown JSON.
     # PyTorch + all ML deps pre-installed in image. No host volume mounts needed.
@@ -177,11 +180,10 @@ services:
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   tei-rerank:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
-    # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.6 && docker inspect --format='{{index .RepoDigests 0}}' <image>
-    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.6 for RTX 2000, :89-1.6 for RTX 4000.
-    # NOTE: 86-1.6 used here (not 1.9) — 1.9 requires CUDA >=12.9 (driver 570+); host has CUDA 12.2 (driver 535).
-    # Upgrade path: update driver to 570+, then bump to :86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
-    image: ghcr.io/huggingface/text-embeddings-inference:86-1.6@sha256:d3f8895927924550914900fd19c0e0b60d0c649b754e683f658d542b4e06863a
+    # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.9 && docker inspect --format='{{index .RepoDigests 0}}' <image>
+    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.9 for RTX 2000, :89-1.9 for RTX 4000.
+    # Upgraded from 1.6 → 1.9: driver updated to 580 (≥570 required for CUDA 12.9+).
+    image: ghcr.io/huggingface/text-embeddings-inference:86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
     command: --model-id BAAI/bge-reranker-v2-m3 --max-client-batch-size 32
@@ -220,7 +222,7 @@ volumes:
   data:
   pdfs:
   chroma-data:
-  ollama-data:
+  tei-embed-cache:  # Persists mxbai-embed-large-v1 weights across container restarts
   tei-rerank-cache:  # Persists bge-reranker-v2-m3 weights across container restarts
   uv-cache:
   claude-config:  # Claude CLI OAuth session — seeded from image on first use; run `claude login` once

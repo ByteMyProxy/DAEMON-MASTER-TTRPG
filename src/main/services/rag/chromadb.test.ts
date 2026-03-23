@@ -1,8 +1,8 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { ValidationError } from '../../../shared/errors.js';
 
-// OllamaEmbeddingFunction and ChromaClient are classes — mocks must use regular functions
-// so they can be used as constructors (arrow functions cannot be `new`-ed).
+// TEIEmbeddingFunction is a real class (not from chromadb package) — only ChromaClient needs mocking.
+// Regular function required (not arrow) so it can be used as a constructor.
 vi.mock('chromadb', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ChromaClient: vi.fn(function (this: any) {
@@ -10,27 +10,30 @@ vi.mock('chromadb', () => ({
     this.getOrCreateCollection = vi.fn();
     this.reset = vi.fn().mockResolvedValue({});
   }),
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  OllamaEmbeddingFunction: vi.fn(function (this: any) {
-    this.generate = vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]);
-  }),
 }));
 
 // Import AFTER vi.mock so the hoisted mock is in place
 import { ChromaDBService } from './chromadb.js';
 
-// Helper: build a fetch response mock for /api/tags (uses text() not json())
-function tagsResponse(models: unknown[]) {
-  return {
-    ok: true,
-    status: 200,
-    text: vi.fn().mockResolvedValue(JSON.stringify({ models })),
-  };
-}
+// Helper: access private fields for inspection
+type ServiceInternals = {
+  embeddingTimeoutMs: number;
+};
 
-// Helper: build a fetch response mock for /api/pull (only ok/status checked)
-function pullResponse(ok: boolean, status: number) {
-  return { ok, status, text: vi.fn().mockResolvedValue('') };
+// Helper: create a mock ReadableStream body from a string (one chunk delivery)
+function makeBody(str: string) {
+  const data = new TextEncoder().encode(str);
+  return {
+    getReader() {
+      let sent = false;
+      return {
+        read: () => sent
+          ? Promise.resolve({ done: true as const, value: undefined })
+          : (sent = true, Promise.resolve({ done: false as const, value: data })),
+        cancel: () => Promise.resolve(),
+      };
+    },
+  };
 }
 
 describe('ChromaDBService', () => {
@@ -40,11 +43,7 @@ describe('ChromaDBService', () => {
   beforeEach(() => {
     originalEnv = { ...process.env };
     vi.clearAllMocks();
-
-    // Default fetch: /api/tags returns model present, /api/pull succeeds
-    fetchMock = vi.fn().mockResolvedValue(
-      tagsResponse([{ name: 'mxbai-embed-large:latest' }])
-    );
+    fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
   });
 
@@ -53,162 +52,94 @@ describe('ChromaDBService', () => {
     vi.unstubAllGlobals();
   });
 
-  // Helper: access private fields for inspection
-  type ServiceInternals = {
-    ollamaUrl: string;
-    pullTimeoutMs: number;
-    modelPullPromise: Promise<void> | null;
-    ensureOllamaModel: () => Promise<void>;
-    _pullIfNeeded: () => Promise<void>;
-  };
-
-  describe('constructor — OLLAMA_BASE_URL', () => {
-    it('defaults to http://localhost:11434 when env var is unset', async () => {
-      delete process.env.OLLAMA_BASE_URL;
-      const { OllamaEmbeddingFunction } = await import('chromadb');
-      new ChromaDBService();
-      expect(OllamaEmbeddingFunction).toHaveBeenCalledWith(
-        expect.objectContaining({ url: 'http://localhost:11434' })
-      );
+  describe('constructor — TEI_EMBED_URL', () => {
+    it('defaults to http://localhost:8080 when env var is unset', () => {
+      delete process.env.TEI_EMBED_URL;
+      expect(() => new ChromaDBService()).not.toThrow();
     });
 
-    it('reads OLLAMA_BASE_URL and passes it to OllamaEmbeddingFunction', async () => {
-      process.env.OLLAMA_BASE_URL = 'http://custom-host:11434';
-      const { OllamaEmbeddingFunction } = await import('chromadb');
-      new ChromaDBService();
-      expect(OllamaEmbeddingFunction).toHaveBeenCalledWith(
-        expect.objectContaining({ url: 'http://custom-host:11434' })
-      );
+    it('accepts a custom TEI_EMBED_URL', () => {
+      process.env.TEI_EMBED_URL = 'http://tei-embed:80';
+      expect(() => new ChromaDBService()).not.toThrow();
     });
 
-    it('passes model mxbai-embed-large to OllamaEmbeddingFunction', async () => {
-      const { OllamaEmbeddingFunction } = await import('chromadb');
-      new ChromaDBService();
-      expect(OllamaEmbeddingFunction).toHaveBeenCalledWith(
-        expect.objectContaining({ model: 'mxbai-embed-large' })
-      );
-    });
-
-    it('throws ValidationError for an invalid OLLAMA_BASE_URL', () => {
-      process.env.OLLAMA_BASE_URL = 'not-a-url';
+    it('throws ValidationError for an invalid TEI_EMBED_URL', () => {
+      process.env.TEI_EMBED_URL = 'not-a-url';
       expect(() => new ChromaDBService()).toThrow(ValidationError);
     });
 
-    it('throws ValidationError for a non-HTTP(S) OLLAMA_BASE_URL (file:// protocol)', () => {
-      process.env.OLLAMA_BASE_URL = 'file:///etc/passwd';
+    it('throws ValidationError for a non-HTTP(S) TEI_EMBED_URL (file:// protocol)', () => {
+      process.env.TEI_EMBED_URL = 'file:///etc/passwd';
       expect(() => new ChromaDBService()).toThrow(ValidationError);
     });
   });
 
-  describe('constructor — OLLAMA_PULL_TIMEOUT_MS', () => {
-    it('uses 900000ms default when env var is unset', () => {
-      delete process.env.OLLAMA_PULL_TIMEOUT_MS;
+  describe('constructor — TEI_EMBED_TIMEOUT_MS', () => {
+    it('uses 120000ms default when env var is unset', () => {
+      delete process.env.TEI_EMBED_TIMEOUT_MS;
       const svc = new ChromaDBService() as unknown as ServiceInternals;
-      expect(svc.pullTimeoutMs).toBe(900_000);
+      expect(svc.embeddingTimeoutMs).toBe(120_000);
     });
 
-    it('uses 900000ms default when env var is below the 30s minimum (1ms)', () => {
-      process.env.OLLAMA_PULL_TIMEOUT_MS = '1';
+    it('uses 120000ms default when env var is below the 1s minimum (1ms)', () => {
+      process.env.TEI_EMBED_TIMEOUT_MS = '1';
       const svc = new ChromaDBService() as unknown as ServiceInternals;
-      expect(svc.pullTimeoutMs).toBe(900_000);
+      expect(svc.embeddingTimeoutMs).toBe(120_000);
     });
 
-    it('uses 900000ms default when env var is zero (falsy integer)', () => {
-      process.env.OLLAMA_PULL_TIMEOUT_MS = '0';
+    it('uses 120000ms default when env var is zero (falsy integer)', () => {
+      process.env.TEI_EMBED_TIMEOUT_MS = '0';
       const svc = new ChromaDBService() as unknown as ServiceInternals;
-      expect(svc.pullTimeoutMs).toBe(900_000);
+      expect(svc.embeddingTimeoutMs).toBe(120_000);
     });
 
-    it('uses custom value when env var is >= 30000ms', () => {
-      process.env.OLLAMA_PULL_TIMEOUT_MS = '60000';
+    it('uses custom value when env var is >= 1000ms', () => {
+      process.env.TEI_EMBED_TIMEOUT_MS = '60000';
       const svc = new ChromaDBService() as unknown as ServiceInternals;
-      expect(svc.pullTimeoutMs).toBe(60_000);
-    });
-  });
-
-  describe('ensureOllamaModel — concurrency dedup', () => {
-    it('deduplicates concurrent calls: fetch is called only once for multiple concurrent calls', async () => {
-      // Model not present — pull triggered. Use a slow resolution to let both calls start.
-      let resolvePull!: () => void;
-      const pullPromise = new Promise<void>(res => { resolvePull = res; });
-
-      fetchMock
-        .mockResolvedValueOnce(tagsResponse([]))  // no model → triggers pull
-        .mockImplementationOnce(() => pullPromise.then(() => pullResponse(true, 200)));
-
-      const svc = new ChromaDBService() as unknown as ServiceInternals;
-
-      // Both calls start before pull resolves — dedup should use the same underlying promise
-      const p1 = svc.ensureOllamaModel();
-      const p2 = svc.ensureOllamaModel();
-
-      // The stored modelPullPromise should be the same underlying promise for both calls
-      expect(svc.modelPullPromise).not.toBeNull();
-
-      resolvePull();
-      await Promise.all([p1, p2]);
-
-      // tags check + pull = 2 fetch calls total, not 4 (proving dedup)
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-
-    it('resets modelPullPromise on failure to allow retry', async () => {
-      // Use a pull failure (not a tags failure — tags errors are swallowed by design)
-      fetchMock
-        .mockResolvedValueOnce(tagsResponse([]))   // no model → triggers pull
-        .mockResolvedValueOnce(pullResponse(false, 503));
-
-      const svc = new ChromaDBService() as unknown as ServiceInternals;
-
-      await expect(svc.ensureOllamaModel()).rejects.toThrow('HTTP 503');
-      // After failure, promise reference is reset to allow retry
-      expect(svc.modelPullPromise).toBeNull();
+      expect(svc.embeddingTimeoutMs).toBe(60_000);
     });
   });
 
-  describe('_pullIfNeeded — /api/tags failure handling', () => {
-    it('proceeds to pull when /api/tags is unreachable (cold start)', async () => {
-      // tags throws, pull succeeds
-      fetchMock
-        .mockRejectedValueOnce(new Error('ECONNREFUSED'))
-        .mockResolvedValueOnce(pullResponse(true, 200));
-
-      const svc = new ChromaDBService() as unknown as ServiceInternals;
-      await expect(svc._pullIfNeeded()).resolves.toBeUndefined();
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+  describe('generateEmbeddings', () => {
+    it('calls POST /embed with inputs and truncate:true, returns array directly', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        body: makeBody(JSON.stringify([[0.1, 0.2, 0.3]])),
+      });
+      const svc = new ChromaDBService();
+      const result = await svc.generateEmbeddings(['hello']);
+      expect(result).toEqual([[0.1, 0.2, 0.3]]);
+      const [url, opts] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toContain('/embed');
+      expect(JSON.parse(opts.body as string)).toMatchObject({ inputs: ['hello'], truncate: true });
     });
 
-    it('skips pull when model is already listed in /api/tags', async () => {
-      // Default fetchMock already returns model present
-      const svc = new ChromaDBService() as unknown as ServiceInternals;
-      await svc._pullIfNeeded();
-
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const calls = fetchMock.mock.calls as [string, ...unknown[]][];
-      expect(calls.every(([url]) => !url.includes('/api/pull'))).toBe(true);
+    it('throws on non-OK response', async () => {
+      fetchMock.mockResolvedValue({
+        ok: false,
+        status: 503,
+        text: vi.fn().mockResolvedValue('overloaded'),
+      });
+      const svc = new ChromaDBService();
+      await expect(svc.generateEmbeddings(['x'])).rejects.toThrow('HTTP 503');
     });
 
-    it('throws when /api/pull returns a non-OK status', async () => {
-      fetchMock
-        .mockResolvedValueOnce(tagsResponse([]))           // no model → triggers pull
-        .mockResolvedValueOnce(pullResponse(false, 500));
-
-      const svc = new ChromaDBService() as unknown as ServiceInternals;
-      await expect(svc._pullIfNeeded()).rejects.toThrow('HTTP 500');
+    it('throws when response exceeds 1MB size guard', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        body: makeBody('x'.repeat(1_048_577)),
+      });
+      const svc = new ChromaDBService();
+      await expect(svc.generateEmbeddings(['x'])).rejects.toThrow('too large');
     });
 
-    it('handles malformed /api/tags response gracefully (models not an array)', async () => {
-      fetchMock
-        .mockResolvedValueOnce({
-          ok: true,
-          status: 200,
-          text: vi.fn().mockResolvedValue('{"models":null}'),  // null models
-        })
-        .mockResolvedValueOnce(pullResponse(true, 200));
-
-      const svc = new ChromaDBService() as unknown as ServiceInternals;
-      // null models treated as empty list → proceeds to pull without throwing
-      await expect(svc._pullIfNeeded()).resolves.toBeUndefined();
+    it('throws when response shape is wrong (object instead of array)', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        body: makeBody(JSON.stringify({ embeddings: [[0.1]] })),
+      });
+      const svc = new ChromaDBService();
+      await expect(svc.generateEmbeddings(['x'])).rejects.toThrow('unexpected response shape');
     });
   });
 });

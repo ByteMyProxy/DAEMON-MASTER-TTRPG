@@ -1,7 +1,7 @@
 # docker-compose.worktree.yml
 #
 # Use this file when running daemon-master from a git worktree.
-# Shares ChromaDB, Ollama, and Docling from the primary stack's internal network
+# Shares ChromaDB, TEI embed, TEI rerank, and Docling from the primary stack's internal network
 # instead of spinning up new instances (avoids re-downloading PyTorch, model weights, etc.)
 #
 # Prerequisites:
@@ -28,12 +28,15 @@ services:
       - CHROMADB_URL=http://chromadb:8000
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}  # Set by worktree-create.sh to match PORT
-      - OLLAMA_BASE_URL=http://ollama:11434
       - CLAUDE_API_KEY=${CLAUDE_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
-      - OLLAMA_PULL_TIMEOUT_MS=${OLLAMA_PULL_TIMEOUT_MS:-900000}
-      - OLLAMA_EMBED_TIMEOUT_MS=${OLLAMA_EMBED_TIMEOUT_MS:-120000}
+      - TEI_EMBED_URL=http://tei-embed:80
+      - TEI_EMBED_TIMEOUT_MS=${TEI_EMBED_TIMEOUT_MS:-120000}
+      - RERANKER_ENABLED=${RERANKER_ENABLED:-true}
+      - RERANKER_CANDIDATES=${RERANKER_CANDIDATES:-20}
+      - RERANKER_TIMEOUT_MS=${RERANKER_TIMEOUT_MS:-30000}
+      - TEI_RERANK_URL=http://tei-rerank:80
       - UV_CACHE_DIR=/app/.uv-cache
       - ADMIN_TOKEN=${ADMIN_TOKEN}
       - PDF_CONVERTER=docling-http
@@ -49,7 +52,7 @@ services:
           size: 268435456  # 256M
           mode: 0777
     networks:
-      - primary_internal  # Join primary stack's network for chromadb/ollama/docling access
+      - primary_internal  # Join primary stack's network for chromadb/tei-embed/tei-rerank/docling access
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
