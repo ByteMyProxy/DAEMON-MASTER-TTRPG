@@ -590,4 +590,8 @@ export class VectorizationService {
       }
     }
   }
+
+  async generateEmbeddings(texts: string[]): Promise<number[][]> {
+    return this.chromadb.generateEmbeddings(texts);
+  }
 }

@@ -155,6 +155,57 @@ export function rrfMergeMulti(lists: ChunkResult[][], maxResults: number): Chunk
     .map(({ score, chunk }) => ({ ...chunk, score }));
 }
 
+export const MMR_CANDIDATE_POOL = 20;
+export const MMR_LAMBDA_DEFAULT = 0.7;
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length !== b.length || a.length === 0) return 0;
+  let dot = 0, normA = 0, normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom === 0 ? 0 : dot / denom;
+}
+
+/**
+ * Maximal Marginal Relevance selection.
+ * candidates[i] corresponds to chunkEmbeddings[i].
+ * Returns up to k chunks balancing relevance and diversity.
+ */
+export function mmrSelect(
+  candidates: ChunkResult[],
+  queryEmbedding: number[],
+  chunkEmbeddings: number[][],
+  k: number,
+  lambda: number = MMR_LAMBDA_DEFAULT
+): ChunkResult[] {
+  if (candidates.length === 0) return [];
+  const selected: number[] = [];
+  const remaining = new Set(candidates.map((_, i) => i));
+
+  while (selected.length < k && remaining.size > 0) {
+    let bestIdx = -1;
+    let bestScore = -Infinity;
+
+    for (const i of remaining) {
+      const relevance = cosineSimilarity(chunkEmbeddings[i], queryEmbedding);
+      const maxSim = selected.length === 0
+        ? 0
+        : Math.max(...selected.map(j => cosineSimilarity(chunkEmbeddings[i], chunkEmbeddings[j])));
+      const mmrScore = lambda * relevance - (1 - lambda) * maxSim;
+      if (mmrScore > bestScore) { bestScore = mmrScore; bestIdx = i; }
+    }
+
+    remaining.delete(bestIdx);
+    selected.push(bestIdx);
+  }
+
+  return selected.map(i => candidates[i]);
+}
+
 export class RAGSearchService {
   private vectorService: VectorizationService;
   private db: DatabaseService;
@@ -219,9 +270,15 @@ export class RAGSearchService {
     // has more to choose from. candidateCount >= maxResults always holds.
     // SEC: clamp with Math.max(1, ...) to guard against NaN/negative from invalid env var.
     const rawCandidates = parseInt(process.env.RERANKER_CANDIDATES || '20', 10);
-    const candidateCount = this.rerankerService?.isEnabled()
+    const naturalCandidateCount = this.rerankerService?.isEnabled()
       ? Math.min(Math.max(1, rawCandidates || 20), 20)
       : maxResults;
+    // Widen upstream retrieval pool when MMR is requested so diversity selection has headroom.
+    // Trade-off: when mmr_lambda is provided and naturalCandidateCount < MMR_CANDIDATE_POOL,
+    // upstream fetches more candidates than it otherwise would (e.g., 20 instead of 6).
+    const candidateCount = query.mmr_lambda !== undefined
+      ? Math.max(naturalCandidateCount, MMR_CANDIDATE_POOL)
+      : naturalCandidateCount;
 
     // Discover active global collections from DB — capped to prevent fan-out amplification.
     // Each source triggers a separate ChromaDB query; unbounded growth is a DoS risk.
@@ -282,7 +339,13 @@ export class RAGSearchService {
         let chunks = rrfMergeMulti(subQueryChunks, candidateCount);
         chunks = this.backfillClassification(chunks);
         chunks = this.applySourceWeights(chunks);
-        chunks = await this.rerank(query.query, chunks, maxResults);
+        chunks = await this.rerank(query.query, chunks, candidateCount);
+        // Only apply MMR when explicitly requested
+        if (query.mmr_lambda !== undefined) {
+          chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda);
+        } else {
+          chunks = chunks.slice(0, maxResults);
+        }
         const resolvedChunks = this.resolveParentSections(chunks);
         const entities = this.scoreEntities(entityRows, query.query);
         return {
@@ -338,10 +401,16 @@ export class RAGSearchService {
     chunks = this.backfillClassification(chunks);
     chunks = this.applySourceWeights(chunks);
 
-    // Cross-encoder reranking: re-scores the candidate pool against the original query
-    // and trims to maxResults. When reranker is disabled or unavailable, falls through
-    // to the existing RRF order (sliced to maxResults).
-    chunks = await this.rerank(query.query, chunks, maxResults);
+    // Cross-encoder reranking: re-scores the candidate pool against the original query.
+    // Passes candidateCount so MMR has a full pool to select from when requested.
+    // When reranker is disabled or unavailable, falls through to the existing RRF order.
+    chunks = await this.rerank(query.query, chunks, candidateCount);
+    // Only apply MMR when explicitly requested
+    if (query.mmr_lambda !== undefined) {
+      chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda);
+    } else {
+      chunks = chunks.slice(0, maxResults);
+    }
 
     // Resolve parent sections: swap child chunk content for full parent section context.
     // This is the small-to-big retrieval step — child chunks are scored for precision,
@@ -367,6 +436,26 @@ export class RAGSearchService {
   private async rerank(query: string, chunks: ChunkResult[], topK: number): Promise<ChunkResult[]> {
     if (!this.rerankerService) return chunks.slice(0, topK);
     return this.rerankerService.rerank(query, chunks, topK);
+  }
+
+  private async applyMmr(
+    query: string,
+    chunks: ChunkResult[],
+    k: number,
+    lambda?: number
+  ): Promise<ChunkResult[]> {
+    if (chunks.length === 0) return [];
+    try {
+      const texts = [query, ...chunks.map(c => c.content)];
+      const embeddings = await this.vectorService.generateEmbeddings(texts);
+      const queryEmbedding = embeddings[0];
+      const chunkEmbeddings = embeddings.slice(1);
+      return mmrSelect(chunks, queryEmbedding, chunkEmbeddings, k,
+        lambda !== undefined ? Math.min(Math.max(0, lambda), 1) : MMR_LAMBDA_DEFAULT);
+    } catch (err) {
+      console.warn('[RAGSearchService] applyMmr: embedding failed, falling back to relevance order:', (err as Error).message);
+      return chunks.slice(0, k);
+    }
   }
 
   /**

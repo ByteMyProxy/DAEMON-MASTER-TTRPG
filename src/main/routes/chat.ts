@@ -3,6 +3,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
+import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
 
@@ -115,7 +116,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ).catch(() => ({ text: content.slice(0, 1000) }));
       ragQuery = text.trim().slice(0, 1000);
     }
-    ragContext = await svc.ragSearch.getGMContext({ query: ragQuery });
+    ragContext = await svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT });
     const character = await svc.campaignManager.exportCharacter(campaignId);
     const campaignCharRow = svc.db.getDatabase()
       .prepare('SELECT id FROM characters WHERE campaign_id = ?')
