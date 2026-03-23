@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import { useGMContextStore } from '@/state/gmContextStore';
-import type { NetrunState, NetFloor } from '@shared/types/netrun';
+import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { useDiceStore } from '@/state/diceStore';
@@ -11,7 +11,7 @@ interface NetrunningState {
   lastRoll: PlayerRollBlock | null;
   loading: boolean;
   error: string | null;
-  architectureList: string[];
+  architectureList: ArchitectureListEntry[];
   generatedFloors: NetFloor[] | null;
   pendingArchitectureName: string | null;
   loadout: CyberdeckLoadout[];
@@ -35,6 +35,7 @@ interface NetrunningState {
   setPendingArchitectureName: (name: string | null) => void;
   fetchLoadout: (campaignId: string) => Promise<void>;
   updateLoadout: (campaignId: string, deck: string, programs: string[]) => Promise<void>;
+  importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta) => Promise<void>;
 }
 
 function syncGMContext(state: NetrunState | null): void {
@@ -61,7 +62,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
 
   fetchArchitectures: async (campaignId) => {
     try {
-      const data = await apiClient.get<{ architectures: string[] }>(`/api/netrunning/architectures/${campaignId}`);
+      const data = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
       set({ architectureList: data.architectures });
       // Pre-load narrator so GM knows GENERATE_ARCHITECTURE spec before any dive starts
       if (data.architectures.length > 0) {
@@ -85,8 +86,8 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
           ...(floor_count !== undefined ? { floor_count } : {}),
         }
       );
-      const listData = await apiClient.get<{ architectures: string[] }>(`/api/netrunning/architectures/${campaignId}`);
-      console.log('[NET:GENERATE] store: success — floors:', data.floors.length, '| architectures:', listData.architectures);
+      const listData = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
+      console.log('[NET:GENERATE] store: success — floors:', data.floors.length, '| architectures:', listData.architectures.length);
       set({ generatedFloors: data.floors, architectureList: listData.architectures, loading: false });
       // Ensure narrator is loaded so GM knows GENERATE_ARCHITECTURE spec in follow-up turns
       useGMContextStore.getState().registerContext('netrunning', { active: false });
@@ -99,7 +100,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   deleteArchitecture: async (campaignId, name) => {
     try {
       await apiClient.delete(`/api/netrunning/architectures/${campaignId}/${encodeURIComponent(name)}`);
-      set((s) => ({ architectureList: s.architectureList.filter((n) => n !== name) }));
+      set((s) => ({ architectureList: s.architectureList.filter((a) => a.name !== name) }));
     } catch (err) {
       set({ error: String(err) });
     }
@@ -310,6 +311,21 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       set({ loadout: data.loadout });
     } catch (err) {
       set({ error: String(err) });
+    }
+  },
+
+  importArchitecture: async (campaignId, name, floors, archMeta) => {
+    set({ loading: true, error: null });
+    try {
+      await apiClient.post(
+        `/api/netrunning/import/${campaignId}`,
+        { name, floors, ...(archMeta ? { arch_meta: archMeta } : {}) }
+      );
+      const listData = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
+      set({ architectureList: listData.architectures, loading: false });
+      useGMContextStore.getState().registerContext('netrunning', { active: false });
+    } catch (err) {
+      set({ error: String(err), loading: false });
     }
   },
 }));

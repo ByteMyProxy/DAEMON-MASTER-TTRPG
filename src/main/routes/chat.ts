@@ -11,6 +11,11 @@ const router = Router();
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+/** Strip HTML tags from a string before injecting into AI prompts (B5). */
+function stripHtml(s: string): string {
+  return s.replace(/<[^>]*>/g, '');
+}
+
 function validateCampaignId(id: string): void {
   if (!isValidUUID(id)) throw new ValidationError('Invalid campaign ID format');
 }
@@ -127,7 +132,13 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     // is aware regardless of which UI windows the player has open.
     const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
     const netrunState = await svc.netrunningService.getNetrunStatus(campaignId).catch(() => null);
-    const architectureList: string[] = await svc.netrunningService.listArchitectures(campaignId).catch(() => []);
+    const rawArchList = await svc.netrunningService.listArchitecturesWithMeta(campaignId).catch(() => []);
+    const architectureList = rawArchList.map((a) => ({
+      ...a,
+      ...(a.display        ? { display:        stripHtml(a.display)        } : {}),
+      ...(a.associated_npc ? { associated_npc: stripHtml(a.associated_npc) } : {}),
+      ...(a.location       ? { location:       stripHtml(a.location)       } : {}),
+    }));
     // Compact projection: strip AI flavor text and cap encounter_log to prevent prompt bloat.
     // available_programs injected here only during active dives — saves ~2800 tokens on non-netrun turns.
     const netrunCompact = netrunState?.active ? await (async () => {
