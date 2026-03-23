@@ -1,11 +1,19 @@
 import type { ChunkResult } from '../../../shared/types/rag.js';
+import { ValidationError } from '../../../shared/errors.js';
 
 export class RerankService {
   private teiUrl: string;
   private rerankTimeoutMs: number;
 
   constructor() {
-    this.teiUrl = process.env.TEI_RERANK_URL ?? 'http://localhost:8081';
+    const teiRerankUrl = process.env.TEI_RERANK_URL ?? 'http://localhost:8081';
+    try {
+      const parsed = new URL(teiRerankUrl);
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('unsupported protocol');
+    } catch {
+      throw new ValidationError('TEI_RERANK_URL must be a valid HTTP(S) URL');
+    }
+    this.teiUrl = teiRerankUrl;
     const rawRerankTimeout = parseInt(process.env.RERANKER_TIMEOUT_MS || '', 10);
     this.rerankTimeoutMs = (rawRerankTimeout && rawRerankTimeout >= 1_000) ? rawRerankTimeout : 30_000;
   }
@@ -59,11 +67,22 @@ export class RerankService {
           throw new Error(`TEI /rerank HTTP ${res.status}: ${errText.slice(0, 200)}`);
         }
 
-        // SEC: size guard before JSON.parse — matches chromadb.ts pattern
-        const text = await res.text();
-        if (text.length > 1_048_576) {
-          throw new Error('TEI /rerank response too large');
+        // SEC: streaming size guard before JSON.parse — rejects oversized responses
+        // without buffering the full body into memory first (defense-in-depth against
+        // a malicious/misbehaving TEI sidecar on the internal network).
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let text = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          text += decoder.decode(value, { stream: true });
+          if (text.length > 1_048_576) {
+            reader.cancel().catch(() => {});
+            throw new Error('TEI /rerank response too large');
+          }
         }
+        text += decoder.decode(); // flush remaining bytes
         const body = JSON.parse(text) as unknown[];
 
         if (!Array.isArray(body)) {
