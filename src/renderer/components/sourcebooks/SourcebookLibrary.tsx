@@ -1,10 +1,10 @@
+import { useEffect, useState } from 'react';
 import { AlertTriangle, BarChart2, BookOpen, Database, RefreshCw, Trash2 } from 'lucide-react';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { useSourcebookStore, type UploadedSourcebook } from '@/state/sourcebookStore';
-import { SourcebookUpload } from './SourcebookUpload';
+import { useSourcebookStore, fetchSourcebookOverlap, type UploadedSourcebook, type SourcebookOverlapEntry, type SourcebookOverlap } from '@/state/sourcebookStore';
 import { BatchSourcebookUpload } from './BatchSourcebookUpload';
 import { ImportProgressCard } from './ImportProgressCard';
 import { ImportProgressPanel } from './ImportProgressPanel';
@@ -23,6 +23,12 @@ function isImportInProgress(s: UploadedSourcebook): boolean {
   return true;
 }
 
+interface CardItem {
+  key: string;
+  entry: SourcebookRegistryEntry | null;
+  uploaded: UploadedSourcebook | undefined;
+}
+
 export function SourcebookLibrary() {
   const { openWindow } = useWindowManagerStore();
   const { sourcebooks, error, loading, fetchSourcebooks } = useSourcebookStore();
@@ -31,6 +37,27 @@ export function SourcebookLibrary() {
   const enabledSlugs = new Set(
     sourcebooks.filter(s => s.enabled).map(s => s.source_name).filter(Boolean) as string[]
   );
+
+  // Core Rulebook always shown first, keyed by slug (is_baseline is intentionally false in registry)
+  const CORE_SLUG = 'cyberpunk-red';
+  const coreEntry = registry.find(e => e.slug === CORE_SLUG);
+  const coreUploaded = sourcebooks.find(s => s.source_name === CORE_SLUG);
+
+  // All other uploaded sourcebooks sorted by import date
+  const otherCards: CardItem[] = sourcebooks
+    .filter(s => s.source_name !== CORE_SLUG)
+    .slice()
+    .sort((a, b) => a.uploaded_at.localeCompare(b.uploaded_at))
+    .map(s => ({
+      key: s.source_name ?? s.id,
+      entry: registry.find(e => e.slug === s.source_name) ?? null,
+      uploaded: s,
+    }));
+
+  const cards: CardItem[] = [
+    ...(coreEntry ? [{ key: CORE_SLUG, entry: coreEntry, uploaded: coreUploaded }] : []),
+    ...otherCards,
+  ];
 
   return (
     <div className="space-y-4">
@@ -44,42 +71,40 @@ export function SourcebookLibrary() {
         <div className="flex-1 min-w-0">
           <BatchSourcebookUpload />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {registry.map(entry => {
-          const uploaded = sourcebooks.find(s => s.source_name === entry.slug);
+            {cards.map(({ key, entry, uploaded }) => {
+              const slug = entry?.slug ?? uploaded?.source_name ?? key;
 
-          // Conflict detection: DLC entry enabled alongside its parent Interface RED volume
-          const hasConflictAsDlc =
-            !!entry.consolidated_in &&
-            enabledSlugs.has(entry.consolidated_in) &&
-            enabledSlugs.has(entry.slug);
+              // Conflict detection (only meaningful for registry entries with consolidated_in)
+              const hasConflictAsDlc =
+                !!entry?.consolidated_in &&
+                enabledSlugs.has(entry.consolidated_in) &&
+                enabledSlugs.has(slug);
 
-          // Interface RED entry: check if any enabled DLC consolidates into this volume
-          const conflictingDlcs = registry.filter(
-            e => e.consolidated_in === entry.slug && enabledSlugs.has(e.slug)
-          );
-          const hasConflictAsParent = conflictingDlcs.length > 0;
-          const hasConflict = hasConflictAsDlc || hasConflictAsParent;
+              const conflictingDlcs = entry
+                ? registry.filter(e => e.consolidated_in === slug && enabledSlugs.has(e.slug))
+                : [];
+              const hasConflictAsParent = conflictingDlcs.length > 0;
+              const hasConflict = hasConflictAsDlc || hasConflictAsParent;
 
-          // Tooltip text for conflict
-          let conflictTooltip = '';
-          if (hasConflictAsDlc && entry.consolidated_in) {
-            const parent = registry.find(e => e.slug === entry.consolidated_in);
-            conflictTooltip = `Duplicate items likely -- both ${entry.display_name} and ${parent?.display_name ?? entry.consolidated_in} are active. Consider disabling one.`;
-          } else if (hasConflictAsParent) {
-            const names = conflictingDlcs.map(e => e.display_name).join(', ');
-            conflictTooltip = `Duplicate items likely -- both ${entry.display_name} and ${names} are active. Consider disabling one.`;
-          }
+              let conflictTooltip = '';
+              if (hasConflictAsDlc && entry?.consolidated_in) {
+                const parent = registry.find(e => e.slug === entry.consolidated_in);
+                conflictTooltip = `Duplicate items likely -- both ${entry.display_name} and ${parent?.display_name ?? entry.consolidated_in} are active. Consider disabling one.`;
+              } else if (hasConflictAsParent) {
+                const names = conflictingDlcs.map(e => e.display_name).join(', ');
+                conflictTooltip = `Duplicate items likely -- both ${entry!.display_name} and ${names} are active. Consider disabling one.`;
+              }
 
-          return (
-            <SourcebookCard
-              key={entry.slug}
-              entry={entry}
-              uploaded={uploaded}
-              hasConflict={hasConflict}
-              conflictTooltip={conflictTooltip}
-            />
-          );
-        })}
+              return (
+                <SourcebookCard
+                  key={key}
+                  entry={entry}
+                  uploaded={uploaded}
+                  hasConflict={hasConflict}
+                  conflictTooltip={conflictTooltip}
+                />
+              );
+            })}
           </div>
         </div>
         <div className="shrink-0 flex flex-col gap-2">
@@ -103,25 +128,41 @@ export function SourcebookLibrary() {
 }
 
 interface SourcebookCardProps {
-  entry: SourcebookRegistryEntry;
+  entry: SourcebookRegistryEntry | null;
   uploaded: UploadedSourcebook | undefined;
   hasConflict: boolean;
   conflictTooltip: string;
 }
 
+const OVERLAP_WARN_PCT = 15;
+
 function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: SourcebookCardProps) {
   const { toggleEnabled, deleteSourcebook } = useSourcebookStore();
+  const [overlapEntries, setOverlapEntries] = useState<SourcebookOverlapEntry[]>([]);
 
+  const isBaseline = entry?.slug === 'cyberpunk-red';
+  const displayName = entry?.display_name ?? uploaded?.source_name ?? 'Unknown';
   const isReady = uploaded?.status === 'ready' && uploaded?.game_data_status === 'extraction_complete';
+
+  useEffect(() => {
+    if (!uploaded || !isReady || isBaseline) return;
+    let cancelled = false;
+    fetchSourcebookOverlap(uploaded.id).then((data: SourcebookOverlap | null) => {
+      if (!cancelled && data) {
+        setOverlapEntries(data.overlaps.filter((o: SourcebookOverlapEntry) => o.overlap_pct >= OVERLAP_WARN_PCT));
+      }
+    });
+    return () => { cancelled = true; };
+  }, [uploaded?.id, isReady, isBaseline]);
   const isExtractionFailed = uploaded?.status === 'ready' && uploaded?.game_data_status === 'extraction_failed';
-  const showActions = uploaded && !entry.is_baseline && isReady;
-  const showDelete = !!uploaded && !entry.is_baseline;
+  const showActions = uploaded && !isBaseline && isReady;
+  const showDelete = !!uploaded && !isBaseline;
 
   function handleDelete() {
     const inProgress = uploaded && isImportInProgress(uploaded);
     const msg = inProgress
-      ? `Remove "${entry.display_name}"? The import is currently in progress — deleting now will remove all import data. Any in-progress jobs will be abandoned and wind down naturally.`
-      : `Remove "${entry.display_name}"? This will delete the import data and game catalog entries.`;
+      ? `Remove "${displayName}"? The import is currently in progress — deleting now will remove all import data. Any in-progress jobs will be abandoned and wind down naturally.`
+      : `Remove "${displayName}"? This will delete the import data and game catalog entries.`;
     if (window.confirm(msg)) {
       deleteSourcebook(uploaded!.id);
     }
@@ -133,13 +174,13 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <BookOpen className="w-4 h-4 text-neon-cyan shrink-0" />
-            <CardTitle className="text-sm leading-tight">{entry.display_name}</CardTitle>
+            <CardTitle className="text-sm leading-tight">{displayName}</CardTitle>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            {entry.is_baseline && (
+            {isBaseline && (
               <Badge variant="inactive" className="text-xs">Core</Badge>
             )}
-            {entry.consolidated_in && (
+            {entry?.consolidated_in && (
               <Badge variant="outline" className="text-xs">DLC</Badge>
             )}
             {hasConflict && (
@@ -158,25 +199,20 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
             )}
           </div>
         </div>
-        <p className="text-xs text-text-muted">{entry.publisher}</p>
+        {entry?.publisher && <p className="text-xs text-text-muted">{entry.publisher}</p>}
       </CardHeader>
       <CardContent>
         {/* Hide registry category chips once extraction data is available — the table shows actual counts */}
-        {!(isReady || isExtractionFailed) && (
+        {!(isReady || isExtractionFailed) && entry?.categories && entry.categories.length > 0 && (
           <div className="flex flex-wrap gap-1 mb-3">
-            {entry.categories.map(cat => (
+            {entry.categories.map((cat: string) => (
               <Badge key={cat} variant="outline" className="text-xs capitalize">{cat}</Badge>
             ))}
           </div>
         )}
 
-        {/* Not yet imported */}
-        {!uploaded && !entry.is_baseline && (
-          <SourcebookUpload slug={entry.slug} displayName={entry.display_name} />
-        )}
-
-        {!uploaded && entry.is_baseline && (
-          <p className="text-xs text-text-muted italic">Bundled with application</p>
+        {!uploaded && isBaseline && (
+          <p className="text-xs text-text-muted italic">Not yet imported — use the batch uploader above</p>
         )}
 
         {/* Import in progress */}
@@ -196,6 +232,27 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
             {uploaded.error_message && (
               <p className="text-xs text-danger">{uploaded.error_message}</p>
             )}
+          </div>
+        )}
+
+        {/* Chunk overlap detection — only shown for ready non-baseline with significant overlap */}
+        {overlapEntries.length > 0 && (
+          <div className="mt-2 space-y-1">
+            <p className="text-xs text-text-muted font-medium">Content overlap detected:</p>
+            {overlapEntries.map((o: SourcebookOverlapEntry) => (
+              <div
+                key={o.document_id}
+                className={`flex items-center justify-between text-xs px-2 py-1 rounded border ${
+                  o.overlap_pct >= 50
+                    ? 'bg-amber-500/10 border-amber-500/40 text-amber-400'
+                    : 'bg-amber-500/5 border-amber-500/20 text-amber-500/80'
+                }`}
+                title={`${o.shared_chunks} shared chunks with ${o.source_name}`}
+              >
+                <span className="truncate">{o.source_name}</span>
+                <span className="shrink-0 ml-2 font-mono">{o.overlap_pct}%</span>
+              </div>
+            ))}
           </div>
         )}
 

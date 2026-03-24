@@ -8,6 +8,8 @@ import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry'
 
 const registry = registryData as SourcebookRegistryEntry[];
 
+const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
+
 type FileState = 'pending' | 'uploading' | 'done' | 'error';
 
 interface StagedFile {
@@ -90,7 +92,7 @@ export function BatchSourcebookUpload() {
 
   const pendingCount = staged.filter(s => s.state === 'pending').length;
   const hasUnsluggedPending = staged.some(
-    s => s.state === 'pending' && (!s.slug || s.slug === '__custom')
+    s => s.state === 'pending' && (!s.slug || s.slug === '__custom' || !SOURCE_NAME_REGEX.test(s.slug))
   );
 
   if (staged.length === 0) {
