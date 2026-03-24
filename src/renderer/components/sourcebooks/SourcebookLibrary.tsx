@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { useSourcebookStore, type UploadedSourcebook } from '@/state/sourcebookStore';
 import { SourcebookUpload } from './SourcebookUpload';
+import { BatchSourcebookUpload } from './BatchSourcebookUpload';
 import { ImportProgressCard } from './ImportProgressCard';
 import { ImportProgressPanel } from './ImportProgressPanel';
 import { ExtractionReviewCard } from './ExtractionReviewCard';
@@ -41,6 +42,7 @@ export function SourcebookLibrary() {
 
       <div className="flex gap-4 items-start">
         <div className="flex-1 min-w-0">
+          <BatchSourcebookUpload />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {registry.map(entry => {
           const uploaded = sourcebooks.find(s => s.source_name === entry.slug);

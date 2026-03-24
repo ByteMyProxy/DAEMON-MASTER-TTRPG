@@ -123,7 +123,7 @@ function importAuthMiddleware(req: Request, res: Response, next: NextFunction): 
 
 const importRateLimit = rateLimit({
   windowMs: 60000,
-  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '5', 10),
+  max: parseInt(process.env.RATE_LIMIT_IMPORT_MAX || '15', 10),
   message: { error: 'Sourcebook import rate limit exceeded. Try again later.' }
 });
 
