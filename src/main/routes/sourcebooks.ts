@@ -123,7 +123,7 @@ function importAuthMiddleware(req: Request, res: Response, next: NextFunction): 
 
 const importRateLimit = rateLimit({
   windowMs: 60000,
-  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '5', 10),
+  max: parseInt(process.env.RATE_LIMIT_IMPORT_MAX || '15', 10),
   message: { error: 'Sourcebook import rate limit exceeded. Try again later.' }
 });
 
@@ -748,6 +748,54 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
       elapsed_seconds,
       stage_timings: stageTimings,
       extraction_metadata: extractionMetadata,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/sourcebooks/:id/overlap
+// Returns chunk-level content overlap between this sourcebook and all others.
+// Only considers chunks that have been hashed (vectorized after V28 migration).
+router.get('/:id/overlap', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
+    const svc = (req as ServiceRequest).services;
+    const db = svc.db.getDatabase();
+
+    const doc = db.prepare(
+      "SELECT id, source_name FROM documents WHERE id = ? AND scope = 'global'"
+    ).get(id) as { id: string; source_name: string } | undefined;
+    if (!doc) throw new NotFoundError('Sourcebook');
+
+    const { total } = db.prepare(
+      'SELECT COUNT(*) as total FROM text_chunks WHERE document_id = ? AND content_hash IS NOT NULL'
+    ).get(id) as { total: number };
+
+    if (total === 0) {
+      return res.json({ total_chunks: 0, overlaps: [] });
+    }
+
+    const rows = db.prepare(`
+      SELECT d2.id AS document_id, d2.source_name, COUNT(*) AS shared_chunks
+      FROM text_chunks t1
+      JOIN text_chunks t2 ON t1.content_hash = t2.content_hash AND t2.document_id != t1.document_id
+      JOIN documents d2 ON t2.document_id = d2.id AND d2.scope = 'global'
+      WHERE t1.document_id = ? AND t1.content_hash IS NOT NULL
+      GROUP BY d2.id, d2.source_name
+      ORDER BY shared_chunks DESC
+      LIMIT 50
+    `).all(id) as Array<{ document_id: string; source_name: string; shared_chunks: number }>;
+
+    res.json({
+      total_chunks: total,
+      overlaps: rows.map(r => ({
+        document_id: r.document_id,
+        source_name: r.source_name,
+        shared_chunks: r.shared_chunks,
+        overlap_pct: Math.round((r.shared_chunks / total) * 100),
+      })),
     });
   } catch (error) {
     next(error);

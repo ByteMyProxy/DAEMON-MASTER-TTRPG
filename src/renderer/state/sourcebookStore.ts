@@ -2,6 +2,27 @@ import { create } from 'zustand';
 import { apiClient, resolvedBaseUrl, getAuthHeaders } from '@/lib/api';
 import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
 
+export interface SourcebookOverlapEntry {
+  document_id: string;
+  source_name: string;
+  shared_chunks: number;
+  overlap_pct: number;
+}
+
+export interface SourcebookOverlap {
+  total_chunks: number;
+  overlaps: SourcebookOverlapEntry[];
+}
+
+/** Fetch chunk-level overlap data for a sourcebook. Returns null on error. */
+export async function fetchSourcebookOverlap(id: string): Promise<SourcebookOverlap | null> {
+  try {
+    return await apiClient.get<SourcebookOverlap>(`/api/sourcebooks/${encodeURIComponent(id)}/overlap`);
+  } catch {
+    return null;
+  }
+}
+
 export interface UploadedSourcebook {
   id: string;
   source_name: string | null;
@@ -103,17 +124,31 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
       }
 
       const data = await res.json() as { id: string };
-      await get().fetchSourcebooks();
-      // If the item is already in error state by the time the first fetch resolves
-      // (e.g. duplicate conflict detected synchronously), surface the error banner
-      // immediately rather than waiting for the first poll tick (3 s delay).
-      const uploaded = get().sourcebooks.find(s => s.id === data.id);
-      if (uploaded && (uploaded.status === 'error' || uploaded.game_data_status === 'error')) {
-        const detail = uploaded.error_message ?? 'Processing failed';
-        set({ error: `Import failed for "${uploaded.source_name ?? 'Unknown'}": ${detail}`, loading: false });
-        return data.id;
-      }
-      set({ loading: false });
+      // Optimistic insert: show card immediately without waiting for fetchSourcebooks().
+      // 'uploaded' is the earliest valid DocumentStatus that keeps isImportInProgress()
+      // returning true, rendering the card in an in-progress state until polling syncs
+      // authoritative data from the server.
+      // NOTE: fetchSourcebooks() is intentionally NOT called here — it does a full array
+      // replacement which would erase this placeholder (the backend 202 returns before the
+      // DB INSERT runs). The polling loop started by the caller handles authoritative sync.
+      const now = new Date().toISOString();
+      set(state => ({
+        sourcebooks: [
+          ...state.sourcebooks,
+          {
+            id: data.id,
+            source_name: sourceName,
+            status: 'uploaded' as const,
+            game_data_status: 'pending' as const,
+            enabled: false,
+            error_message: null,
+            uploaded_at: now,
+            extraction_categories_done: null,
+            extraction_categories_total: null,
+          },
+        ],
+        loading: false,
+      }));
       return data.id;
     } catch (err) {
       console.error('[sourcebookStore] uploadSourcebook:', err);

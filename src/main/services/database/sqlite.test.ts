@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(27);
+    expect(version.version).toBe(28);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(27);
+    expect(version.version).toBe(28);
     db2.close();
   });
 
@@ -529,10 +529,10 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V25 migration: schema version is 27 (V26+V27 run after V25) and migration runs without error', () => {
+  it('V25 migration: schema version is 28 (V26+V27+V28 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(27);
+    expect(ver.version).toBe(28);
     db.close();
   });
 
@@ -754,14 +754,32 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V27: schema version advances to 27', () => {
+  it('V27: schema version advances (V28 now latest)', () => {
     const db = new DatabaseService(TEST_DB);
 
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(27);
+    expect(version.version).toBe(28);
+    db.close();
+  });
+
+  it('V28: text_chunks has content_hash column with index', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    const columns = dbInstance.prepare(
+      "SELECT name FROM pragma_table_info('text_chunks')"
+    ).all() as Array<{ name: string }>;
+    expect(columns.map(c => c.name)).toContain('content_hash');
+
+    // Index exists
+    const indexes = dbInstance.prepare(
+      "SELECT name FROM pragma_index_list('text_chunks')"
+    ).all() as Array<{ name: string }>;
+    expect(indexes.map(i => i.name)).toContain('idx_text_chunks_hash');
+
     db.close();
   });
 

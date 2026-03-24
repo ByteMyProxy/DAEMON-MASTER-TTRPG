@@ -117,16 +117,6 @@ Static JSON catalogs in `src/shared/data/cyberpunk-red/`:
 
 ### Game Data Extraction Pipeline
 
-> **Dev/troubleshooting only** — this pipeline runs locally and requires Claude CLI + uvx.
-> It is not part of the production Docker workflow (PDF conversion uses the Docling sidecar).
-
-To extract or enrich game data from sourcebook PDFs, use `/extract-gamedata <category>`:
-
-```
-/extract-gamedata weapons              # Extract from Core Rulebook (default)
-/extract-gamedata armor black-chrome   # Extract from Black Chrome
-```
-
 Pipeline: cache check → Docling/web extraction → reference doc → human validation → JSON output.
 
 - **Reference docs**: `.omc/reference/{category}-reference.md` (intermediate, human-validated)
