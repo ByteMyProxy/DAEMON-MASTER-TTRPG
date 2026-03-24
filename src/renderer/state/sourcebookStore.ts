@@ -2,6 +2,27 @@ import { create } from 'zustand';
 import { apiClient, resolvedBaseUrl, getAuthHeaders } from '@/lib/api';
 import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
 
+export interface SourcebookOverlapEntry {
+  document_id: string;
+  source_name: string;
+  shared_chunks: number;
+  overlap_pct: number;
+}
+
+export interface SourcebookOverlap {
+  total_chunks: number;
+  overlaps: SourcebookOverlapEntry[];
+}
+
+/** Fetch chunk-level overlap data for a sourcebook. Returns null on error. */
+export async function fetchSourcebookOverlap(id: string): Promise<SourcebookOverlap | null> {
+  try {
+    return await apiClient.get<SourcebookOverlap>(`/api/sourcebooks/${encodeURIComponent(id)}/overlap`);
+  } catch {
+    return null;
+  }
+}
+
 export interface UploadedSourcebook {
   id: string;
   source_name: string | null;

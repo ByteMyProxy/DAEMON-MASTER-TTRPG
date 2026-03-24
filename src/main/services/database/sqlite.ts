@@ -114,6 +114,9 @@ export class DatabaseService {
     if (currentVersion < 27) {
       this.migrateToV27();
     }
+    if (currentVersion < 28) {
+      this.migrateToV28();
+    }
   }
 
   private migrateToV14(): void {
@@ -1022,6 +1025,14 @@ export class DatabaseService {
       console.warn('[V27] Clearing all parent_chunk_id values to fix offset-map desync (issue #213). Re-index sourcebooks to restore parent-section enrichment.');
       this.db.exec(`UPDATE text_chunks SET parent_chunk_id = NULL`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(27);
+    })();
+  }
+
+  private migrateToV28(): void {
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE text_chunks ADD COLUMN content_hash TEXT`);
+      this.db.exec(`CREATE INDEX idx_text_chunks_hash ON text_chunks(content_hash) WHERE content_hash IS NOT NULL`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(28);
     })();
   }
 

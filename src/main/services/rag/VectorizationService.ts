@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { ChromaDBService, ChromaQueryResult } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
@@ -139,6 +140,17 @@ export class VectorizationService {
           embeddings.push(...subEmbeddings);
         }
         await this.chromadb.addDocuments(collectionName, documents, metadatas, ids, embeddings);
+
+        // Compute and store content hashes for overlap detection
+        const hashStmt = this.db.getDatabase().prepare(
+          'UPDATE text_chunks SET content_hash = ? WHERE id = ?'
+        );
+        this.db.getDatabase().transaction(() => {
+          for (const chunk of batch) {
+            const hash = createHash('sha256').update(chunk.content).digest('hex');
+            hashStmt.run(hash, chunk.id);
+          }
+        })();
       }
 
       // Classify chunks for content_type / tags (graceful: failure never blocks vectorization)
@@ -317,6 +329,9 @@ export class VectorizationService {
     const collectionName = this.getCollectionName({ scope: 'global', sourceName: 'gamedata' });
     const BATCH_SIZE = 50;
 
+    // TEI /embed hard limit: 32 items per request. Keep sub-batches well below that.
+    const EMBED_BATCH_SIZE_GAMEDATA = 25;
+
     const syncCategory = async (
       catName: string,
       items: Array<{ id: string; text: string; name: string }>
@@ -340,7 +355,13 @@ export class VectorizationService {
           // the trustworthiness of the data.
           filename: `Cyberpunk Red Core Rulebook — ${catName}`,
         }));
-        const embeddings = await this.chromadb.generateEmbeddings(documents);
+        // Sub-batch embeddings to stay within TEI's max batch size of 32
+        const embeddings: number[][] = [];
+        for (let j = 0; j < documents.length; j += EMBED_BATCH_SIZE_GAMEDATA) {
+          const subBatch = documents.slice(j, j + EMBED_BATCH_SIZE_GAMEDATA);
+          const subEmbeddings = await this.chromadb.generateEmbeddings(subBatch);
+          embeddings.push(...subEmbeddings);
+        }
         await this.chromadb.upsertDocuments(collectionName, documents, metadatas, ids, embeddings);
       }
       console.log(`[VectorizationService] syncGameData: ${catName} complete (${items.length} items)`);
