@@ -47,7 +47,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   cyberware: 'cyberware implant neural interface chrome installation humanity',
   gear:      'gear equipment electronics agent medscanner tool survival',
   fashion:   'fashion clothing style jacket boots hat legwear',
-  programs:  'program software ICE black ice booster defender attacker netrunning cyberspace',
+  programs:  'program software ICE black ice booster defender attacker netrunning cyberspace cyberdeck hardware deck slots',
   vehicles:  'vehicle car motorcycle AV aerodyne truck van nomad transport',
 };
 
@@ -847,10 +847,11 @@ const PROGRAMS_SCHEMA = {
   properties: {
     name: { type: 'string', maxLength: 200 },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
-    type: { type: 'string', enum: ['booster', 'defender', 'attacker', 'black_ice', 'utility'], maxLength: 100 },
+    type: { type: 'string', enum: ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'], maxLength: 100 },
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
     slot_cost: { type: 'number', minimum: 0 },
+    slots: { type: 'number', minimum: 0 },
     effect: { type: 'string', maxLength: 2000 },
     description: { type: 'string', maxLength: 2000 },
     notes: { type: 'string', maxLength: 1000 },
@@ -997,11 +998,13 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
 }`,
   programs: `interface Program {
   name: string;
-  type?: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'utility';
+  type?: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware' | 'demon' | 'utility';
+  // Use 'cyberdeck' for Cyberdeck items, 'hardware' for Cyberdeck Hardware option items, 'demon' for Demon programs
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  slot_cost?: number;    // MU cost to run
-  effect?: string;       // What the program does in netrunning
+  slot_cost?: number;    // Hardware/Program Option Slots consumed; 0 for Demons
+  slots?: number;        // Total option slots provided (Cyberdecks only)
+  effect?: string;       // What the program or hardware does
   description?: string;
   notes?: string;
 }`,
@@ -1301,12 +1304,15 @@ export class GameDataExtractor {
           'fashion':     'fashion',
           'clothing':    'fashion',
           'apparel':     'fashion',
-          // Programs (actual software types only — 'netrunning' is hardware gear)
-          'program':     'programs',
-          'programs':    'programs',
-          'software':    'programs',
-          'ice':         'programs',
-          'black ice':   'programs',
+          // Programs — includes software, ICE, and Cyberdeck Hardware/Deck items
+          'program':          'programs',
+          'programs':         'programs',
+          'software':         'programs',
+          'ice':              'programs',
+          'black ice':        'programs',
+          'cyberdeck':          'programs',
+          'cyberdeck hardware': 'programs',
+          'demon':              'programs',
           // Vehicles
           'vehicle':     'vehicles',
           'vehicles':    'vehicles',
