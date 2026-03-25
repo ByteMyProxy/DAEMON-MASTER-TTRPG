@@ -23,6 +23,7 @@ import { ArchitectureGeneratorWindow } from '@/components/netrunning/Architectur
 import { NetrunningWindow } from '@/components/netrunning/NetrunningWindow'
 import { JournalWindow } from '@/components/journal/JournalWindow'
 import { NpcPage } from '@/pages/NpcPage'
+import { PlayerIpWindow } from '@/components/ip/PlayerIpWindow'
 
 export type ComponentKey =
   | 'chat'
@@ -48,6 +49,7 @@ export type ComponentKey =
   | 'netrunningWindow'
   | 'journal'
   | 'npc'
+  | 'playerIp'
 
 // Populated by registerComponents() — imported by WindowFrame
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -259,6 +261,14 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: ['npcId', 'defaultTab'],
     },
+    playerIp: {
+      title: 'Player IP',
+      defaultWidth: 520,
+      defaultHeight: 560,
+      minWidth: 380,
+      minHeight: 400,
+      allowedProps: [],
+    },
   }
 
   // Populate COMPONENT_DEFAULTS (shared object in windowManagerStore)
@@ -290,6 +300,7 @@ export function registerComponents() {
     netrunningWindow: NetrunningWindow,
     journal: JournalWindow,
     npc: NpcPage,
+    playerIp: PlayerIpWindow,
   }
 
   for (const [key, component] of Object.entries(pages)) {

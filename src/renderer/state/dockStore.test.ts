@@ -16,7 +16,7 @@ Object.defineProperty(global, 'localStorage', { value: localStorageMock })
 // Import after mock is defined
 const { useDockStore, KNOWN_DOCK_IDS } = await import('./dockStore')
 
-const DEFAULT_IDS = ['chat', 'dashboard', 'agent', 'character', 'combat', 'netrunning', 'missions', 'world', 'reputation', 'journal', 'npc']
+const DEFAULT_IDS = ['chat', 'dashboard', 'agent', 'character', 'combat', 'netrunning', 'missions', 'world', 'reputation', 'journal', 'npc', 'playerIp']
 
 describe('dockStore', () => {
   beforeEach(() => {
@@ -40,7 +40,7 @@ describe('dockStore', () => {
     localStorageMock.clear()
     const { useDockStore: freshStore } = await import('./dockStore')
     const items = freshStore.getState().items
-    expect(items).toHaveLength(11)
+    expect(items).toHaveLength(12)
     expect(items[0].id).toBe('chat')
     expect(items[0].pinned).toBe(true)
     expect(items[7].id).toBe('world')
@@ -49,6 +49,8 @@ describe('dockStore', () => {
     expect(items[9].pinned).toBe(false)
     expect(items[10].id).toBe('npc')
     expect(items[10].pinned).toBe(false)
+    expect(items[11].id).toBe('playerIp')
+    expect(items[11].pinned).toBe(false)
   })
 
   it('loadItems merges persisted items with new defaults', async () => {
