@@ -48,8 +48,10 @@ import chatRoutes from './routes/chat.js';
 import { ChatService } from './services/chat/ChatService.js';
 import { NpcService } from './services/npc/NpcService.js';
 import { IntelService } from './services/intel/IntelService.js';
+import { IpService } from './services/IpService.js';
 import npcRoutes from './routes/npcs.js';
 import intelRoutes from './routes/intel.js';
+import ipRoutes from './routes/ip.js';
 
 dotenv.config();
 
@@ -81,6 +83,7 @@ export interface ServiceRequest extends Request {
     netrunningService: NetrunningService;
     npcService: NpcService;
     intelService: IntelService;
+    ipService: IpService;
   };
 }
 
@@ -253,6 +256,7 @@ const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const npcService = new NpcService(db, llmClient);
 const intelService = new IntelService(db);
+const ipService = new IpService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService);
 
@@ -453,7 +457,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService };
   next();
 });
 
@@ -521,6 +525,10 @@ app.delete('/api/campaigns/*/npcs*', writeRateLimit);
 app.post('/api/campaigns/*/intel', writeRateLimit);
 app.get('/api/campaigns/*/intel*', readRateLimit);
 app.patch('/api/campaigns/*/intel*', writeRateLimit);
+app.post('/api/campaigns/*/ip/moments', writeRateLimit);
+app.post('/api/campaigns/*/ip/award', writeRateLimit);
+app.post('/api/campaigns/*/ip/spend', writeRateLimit);
+app.get('/api/campaigns/*/ip*', readRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -539,6 +547,7 @@ app.use('/api/catalog', catalogRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/campaigns', npcRoutes);
 app.use('/api/campaigns', intelRoutes);
+app.use('/api/campaigns', ipRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {
@@ -660,5 +669,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService };
+export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService };
 export default app;

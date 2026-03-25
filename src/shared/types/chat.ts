@@ -57,3 +57,9 @@ export interface RollRequestBlock {
   skill?: string;  // skill name (for display only)
   dv?: number;
 }
+
+export interface IpMomentFencePayload {
+  playstyle: 'warrior' | 'socializer' | 'explorer' | 'roleplayer';
+  tier: 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80;
+  note: string;
+}

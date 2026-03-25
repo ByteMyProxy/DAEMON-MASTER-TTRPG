@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(28);
+    expect(version.version).toBe(29);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(28);
+    expect(version.version).toBe(29);
     db2.close();
   });
 
@@ -529,10 +529,10 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V25 migration: schema version is 28 (V26+V27+V28 run after V25) and migration runs without error', () => {
+  it('V25 migration: schema version is 29 (V26+V27+V28+V29 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(28);
+    expect(ver.version).toBe(29);
     db.close();
   });
 
@@ -754,14 +754,14 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V27: schema version advances (V28 now latest)', () => {
+  it('V27: schema version advances (V29 now latest)', () => {
     const db = new DatabaseService(TEST_DB);
 
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(28);
+    expect(version.version).toBe(29);
     db.close();
   });
 
@@ -810,6 +810,71 @@ describe('DatabaseService - migrations', () => {
     const chunk = dbInstance.prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').get(chunkId) as { parent_chunk_id: string | null };
     expect(chunk.parent_chunk_id).toBeNull();
 
+    db.close();
+  });
+
+  it('V29: ip_session_moments table exists with correct columns and index', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    const columns = dbInstance.prepare(
+      "SELECT name FROM pragma_table_info('ip_session_moments')"
+    ).all() as Array<{ name: string }>;
+    const colNames = columns.map(c => c.name);
+    expect(colNames).toContain('id');
+    expect(colNames).toContain('campaign_id');
+    expect(colNames).toContain('session_id');
+    expect(colNames).toContain('playstyle');
+    expect(colNames).toContain('tier');
+    expect(colNames).toContain('note');
+    expect(colNames).toContain('created_at');
+
+    const indexes = dbInstance.prepare(
+      "SELECT name FROM pragma_index_list('ip_session_moments')"
+    ).all() as Array<{ name: string }>;
+    expect(indexes.map(i => i.name)).toContain('idx_ip_moments_session');
+
+    db.close();
+  });
+
+  it('V29: ip_history table exists with correct columns and index', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    const columns = dbInstance.prepare(
+      "SELECT name FROM pragma_table_info('ip_history')"
+    ).all() as Array<{ name: string }>;
+    const colNames = columns.map(c => c.name);
+    expect(colNames).toContain('id');
+    expect(colNames).toContain('campaign_id');
+    expect(colNames).toContain('session_id');
+    expect(colNames).toContain('type');
+    expect(colNames).toContain('warrior_ip');
+    expect(colNames).toContain('socializer_ip');
+    expect(colNames).toContain('explorer_ip');
+    expect(colNames).toContain('roleplayer_ip');
+    expect(colNames).toContain('group_ip');
+    expect(colNames).toContain('total_ip');
+    expect(colNames).toContain('skill_name');
+    expect(colNames).toContain('skill_level_from');
+    expect(colNames).toContain('skill_level_to');
+    expect(colNames).toContain('notes');
+    expect(colNames).toContain('created_at');
+
+    const indexes = dbInstance.prepare(
+      "SELECT name FROM pragma_index_list('ip_history')"
+    ).all() as Array<{ name: string }>;
+    expect(indexes.map(i => i.name)).toContain('idx_ip_history_campaign');
+
+    db.close();
+  });
+
+  it('V29: schema version is 29', () => {
+    const db = new DatabaseService(TEST_DB);
+    const version = db.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+    expect(version.version).toBe(29);
     db.close();
   });
 });
