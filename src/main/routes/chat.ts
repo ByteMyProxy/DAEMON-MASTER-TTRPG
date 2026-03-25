@@ -128,6 +128,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       .get(campaignId) as { id: string } | undefined;
     const inventoryCharId = campaignCharRow?.id ?? null;
     const inventory = inventoryCharId ? svc.inventoryService.getInventory(inventoryCharId) : [];
+    // Inject live balance from character_money table so the GM always sees the current
+    // eurobuck value after any prior mutations this session have been applied.
+    const liveBalance = inventoryCharId ? svc.inventoryService.getBalance(inventoryCharId) : null;
     // Reputation/heat is ambient world state — always included server-side so the GM
     // is aware regardless of which UI windows the player has open.
     const reputation = await svc.reputationService.getReputation(campaignId).catch(() => null);
@@ -262,16 +265,29 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       item_name, item_category, quantity, equipped: equipped === 1,
     }));
 
+    // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
+    // regardless of the 20-message context window.
+    let sessionMoments: Array<{ playstyle: string; tier: number; note: string }> = [];
+    if (sessionId) {
+      try {
+        sessionMoments = svc.ipService.getMoments(campaignId, sessionId)
+          .map(m => ({ playstyle: m.playstyle, tier: m.tier, note: m.note }));
+      } catch {
+        // non-fatal
+      }
+    }
+
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
-      character,
+      character: character && liveBalance !== null ? { ...character, money: liveBalance } : character,
       inventory: inventoryCompact,
       reputation,
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
+      ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(

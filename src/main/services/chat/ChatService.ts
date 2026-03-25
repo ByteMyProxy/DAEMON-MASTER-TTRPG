@@ -129,6 +129,10 @@ export class ChatService {
         .replace(/<!--DIVE_LOG[\s\S]*?DIVE_LOG-->/g, '')
         .replace(/<!--LOOT_LOG[\s\S]*?LOOT_LOG-->/g, '')
         .replace(/<!--NPC_MENTION[\s\S]*?NPC_MENTION-->/g, '')
+        .replace(/<!--IP_MOMENT[\s\S]*?IP_MOMENT-->/g, '')
+        .replace(/<!--NPC_UPDATE[\s\S]*?NPC_UPDATE-->/g, '')
+        .replace(/<!--GENERATE_ARCHITECTURE[\s\S]*?GENERATE_ARCHITECTURE-->/g, '')
+        .replace(/<!--SESSION_OUTCOME[\s\S]*?SESSION_OUTCOME-->/g, '')
         .trim();
 
     const historyBlock = history
@@ -148,6 +152,31 @@ export class ChatService {
       `<conversation_history>\n${historyBlock}\n</conversation_history>`,
       'When a player message contains a <!--PLAYER_ROLL ... PLAYER_ROLL--> fence, it carries the result of the player\'s dice roll. Read the JSON payload: "label" names the action being rolled, "total" is the final result, "dv" (if present) is the difficulty, "hit" (if present) is true/false for success. Use these values to narrate the outcome — do NOT ask the player to roll again for the same action.\n\nWhen a rule interaction occurs, append a mechanics block at the END of your response:\n<!--MECHANICS\n{"roll":{"skill":"Athletics","base":14,"dv":15,"result":"MISS"},"damage":{"amount":8,"location":"torso","armor_remaining":4},"state_mutations":[{"field":"combat.armorBody.current","delta":-2},{"field":"combat.hp","delta":-6}]}\nMECHANICS-->\nValid state_mutations fields:\n- "combat.hp" (player HP)\n- "combat.armorHead.current" (head SP)\n- "combat.armorBody.current" (body SP)\n- "character.money" (eb balance)\n- "inventory.balance" (eb balance)\n- "reputation.base" (Reputation Level, delta e.g. +1 or -1)\n- "reputation.heat" (corpo heat level, delta — positive only; heat decays naturally)\n- "reputation.faction.<FactionName>" (faction standing modifier, delta e.g. +2 or -3 — use exact faction name as it appears in reputation data)\n- "reputation.heat_decay" (apply end-of-session heat decay — emit when both player and GM agree the session is ending and downtime begins; delta value is ignored)\nUse ONLY these exact field strings. For faction fields, substitute the actual faction name, e.g. "reputation.faction.Maelstrom". Emit "reputation.heat_decay" only once per agreed session end — not mid-session.\n\nWhen you want the player to make a skill check or damage roll, append exactly one roll request fence after your narrative:\n<!--ROLL_REQUEST\n{"label":"Perception Check","dice":"1d10","stat":"INT","skill":"Perception","dv":15}\nROLL_REQUEST-->\nFields: "label" (required, short name), "dice" (required, e.g. "1d10" or "3d6"), "stat" (optional stat name), "skill" (optional skill name), "dv" (optional difficulty number). Never emit a numeric result for a player roll — wait for the player to submit their roll.',
       'When you introduce a named character for the FIRST time in the current conversation, append an NPC_MENTION fence immediately after your response:\n<!--NPC_MENTION\n{"name":"Character Name","role":"their role","organization":"org if known","relationship":"neutral"}\nNPC_MENTION-->\nOnly emit this fence the first time a new name appears. Do not emit it for characters already established in the conversation history. relationship must be one of: friendly, neutral, hostile, allied, enemy.',
+      'When the player does something notable in combat, exploration, social interaction, or ' +
+      'roleplaying, append one or more IP_MOMENT fences immediately after your response.\n' +
+      '<!--IP_MOMENT\n{"playstyle":"warrior","tier":30,"note":"brief reason"}\nIP_MOMENT-->\n' +
+      'playstyle: warrior|socializer|explorer|roleplayer. ' +
+      'tier: 10(attempted) 20(effective) 30(frequent/effective) 40(out of ordinary) ' +
+      '50(very clever) 60(critical to character) 70(critical to party) 80(incredible). ' +
+      'Emit multiple fences if multiple playstyles were notable in a single response. ' +
+      'Strip the fence from rendered prose -- it is invisible infrastructure. ' +
+      'This is write-only logging -- do not tally, total, or present IP counts to the player.',
+      'When the player signals they want to end the session (e.g. "let\'s wrap up", "end here", "that\'s a good stopping point"), ' +
+      'assess the session outcome using the session_moments log in [WORLD STATE] (full session arc, regardless of context window) ' +
+      'and emit a SESSION_OUTCOME fence after your closing narrative:\n' +
+      '<!--SESSION_OUTCOME\n{"tier":30,"rationale":"one sentence explaining why"}\nSESSION_OUTCOME-->\n' +
+      'tier scale (solo session outcome): ' +
+      '10=attempted (engaged but objective not met) ' +
+      '20=partial (meaningful progress, incomplete) ' +
+      '30=success (primary objective achieved) ' +
+      '40=clean (objective achieved, no major complications) ' +
+      '50=exceptional (exceeded the brief or unexpected gain) ' +
+      '60=pivotal (changed the campaign trajectory) ' +
+      '70=legendary (reserve for truly defining sessions) ' +
+      '80=incredible (once-in-a-campaign moment). ' +
+      'Base your assessment on the moment log arc and what you know of the session outcome. ' +
+      'If the objective was abandoned or the session had no clear goal, omit the fence. ' +
+      'This fence is invisible infrastructure — do not mention IP or the tier to the player in narrative.',
       'The [WORLD STATE] block may contain the following NPC context fields:\n\nnpcs: Array of campaign contacts the player has met. Each entry:\n- name: contact\'s name\n- role: their position/role (if known)\n- relationship: your relationship (friendly/neutral/hostile/allied/enemy)\n- organization: their organization (if known)\n- notes: relevant context (up to 200 chars)\n- favors_owed: favors this person owes you (positive) or you owe them (negative)\n- pending_pipeline_count: count of unresolved intel/deals with this contact (if > 0, they may proactively follow up)\n\nUse this roster to maintain consistent characterization across the session. Do not re-introduce contacts already known.\n\nactive_npcs (optional): Contacts the player is directly addressing or interacting with in this message. Each entry carries full context:\n- personality_traits: speak in this voice\n- relationship + attitude_score: calibrate warmth, hostility, or professionalism\n- notes: prior agreements, secrets, running storylines\n- recent_interactions: what happened last time the player dealt with them\n- favors_owed: positive means this contact owes the player; negative means player owes them\n\nWhen active_npcs is present, give those characters dialogue and reactions consistent with their profile. You are the GM narrator — you speak FOR them, not as a separate entity. Stay in the scene; do not announce that you are using NPC data.',
       gmContextSlice['netrunning']
         ? await this.getNetrunningPersona()

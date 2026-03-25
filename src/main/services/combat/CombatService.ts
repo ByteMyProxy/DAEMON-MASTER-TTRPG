@@ -470,8 +470,20 @@ export class CombatService {
     const wsPath = this.getWorldStatePath(campaignId);
     const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
     const campChar = this.db.getDatabase()
-      .prepare('SELECT id, source_character_id FROM characters WHERE campaign_id = ?')
-      .get(campaignId) as { id: string; source_character_id: string | null } | undefined;
+      .prepare('SELECT id, source_character_id, data FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string; source_character_id: string | null; data: string | null } | undefined;
+
+    // IpService writes ip/skills/role_ability_rank to characters.data (authoritative for IP-managed fields).
+    // Overlay those fields onto the world-state character so stale world-state.json values never win.
+    if (state.character && campChar?.data) {
+      try {
+        const snap = JSON.parse(campChar.data) as import('../../../shared/types/character.js').CyberpunkCharacter;
+        if (snap.ip !== undefined) state.character.ip = snap.ip;
+        if (snap.skills !== undefined) state.character.skills = snap.skills;
+        if (snap.role_ability_rank !== undefined) state.character.role_ability_rank = snap.role_ability_rank;
+      } catch { /* non-fatal: malformed snapshot, fall through to world-state values */ }
+    }
+
     return {
       character: state.character,
       reputation: state.reputation,

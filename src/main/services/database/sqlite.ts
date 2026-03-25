@@ -117,6 +117,9 @@ export class DatabaseService {
     if (currentVersion < 28) {
       this.migrateToV28();
     }
+    if (currentVersion < 29) {
+      this.migrateToV29();
+    }
   }
 
   private migrateToV14(): void {
@@ -1033,6 +1036,44 @@ export class DatabaseService {
       this.db.exec(`ALTER TABLE text_chunks ADD COLUMN content_hash TEXT`);
       this.db.exec(`CREATE INDEX idx_text_chunks_hash ON text_chunks(content_hash) WHERE content_hash IS NOT NULL`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(28);
+    })();
+  }
+
+  private migrateToV29(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE ip_session_moments (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          playstyle TEXT NOT NULL CHECK (playstyle IN ('warrior','socializer','explorer','roleplayer')),
+          tier INTEGER NOT NULL CHECK (tier IN (10,20,30,40,50,60,70,80)),
+          note TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_ip_moments_session ON ip_session_moments(campaign_id, session_id);
+        CREATE TABLE ip_history (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL,
+          session_id TEXT,
+          type TEXT NOT NULL CHECK (type IN ('earn','spend')),
+          warrior_ip INTEGER,
+          socializer_ip INTEGER,
+          explorer_ip INTEGER,
+          roleplayer_ip INTEGER,
+          group_ip INTEGER,
+          total_ip INTEGER NOT NULL,
+          skill_name TEXT,
+          skill_level_from INTEGER,
+          skill_level_to INTEGER,
+          notes TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_ip_history_campaign ON ip_history(campaign_id, created_at DESC);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(29);
     })();
   }
 
