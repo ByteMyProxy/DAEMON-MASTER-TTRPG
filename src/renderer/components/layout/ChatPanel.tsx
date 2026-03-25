@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { GM_MARKDOWN_COMPONENTS, PLAYER_MARKDOWN_COMPONENTS, gmTransformLinkUri } from '@/lib/markdownComponents';
 import { getEntityCandidates, tokenizeEntities } from '@/lib/entityTokenizer';
-import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft } from 'lucide-react';
+import { MessageSquare, ThumbsUp, ThumbsDown, RotateCcw, Send, Plus, History, Pencil, Check, X, CornerDownLeft, TrendingUp } from 'lucide-react';
 import { useChatStore } from '@/state/chatStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -32,6 +32,10 @@ import {
   stripNpcUpdateFence,
   parseAllGenerateArchitectureFences,
   stripGenerateArchitectureFence,
+  parseAllIpMomentFences,
+  stripIpMomentFences,
+  parseSessionOutcomeFence,
+  stripSessionOutcomeFence,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
@@ -40,6 +44,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
+import { usePlayerIpStore } from '@/state/playerIpStore';
 
 // A3: Module-scope Set deduplicates NPC auto-creates within a session.
 // Clears on page refresh (module reload), matching the correct session boundary.
@@ -118,6 +123,8 @@ function MessageBubble({
   if (!isPlayer) displayText = stripNpcMentionFence(displayText);
   if (!isPlayer) displayText = stripNpcUpdateFence(displayText);
   if (!isPlayer) displayText = stripGenerateArchitectureFence(displayText);
+  if (!isPlayer) displayText = stripIpMomentFences(displayText);
+  if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
   const npcCount = useNpcStore((s) => s.npcs.length);
@@ -608,6 +615,23 @@ export function ChatPanel() {
       }
     }
 
+    // IP_MOMENT fence -- auto-log session moments
+    const ipMoments = parseAllIpMomentFences(last.content);
+    for (const moment of ipMoments) {
+      void apiClient.post(`/api/campaigns/${campaignId}/ip/moments`, {
+        session_id: currentSession?.id,
+        ...moment,
+      }).then(() => {
+        usePlayerIpStore.getState().addMoment({ ...moment, created_at: new Date().toISOString() });
+      }).catch(() => { /* best-effort */ });
+    }
+
+    // SESSION_OUTCOME fence — GM session outcome suggestion
+    const sessionOutcome = parseSessionOutcomeFence(last.content);
+    if (sessionOutcome) {
+      usePlayerIpStore.getState().setSessionOutcome(sessionOutcome);
+    }
+
     // GENERATE_ARCHITECTURE fence — GM-initiated NET architecture generation
     const genArchFences = parseAllGenerateArchitectureFences(last.content);
     if (genArchFences.length > 0 && !campaignId) {
@@ -846,6 +870,13 @@ export function ChatPanel() {
                     startedAt={currentSession.started_at}
                   />
                   <button
+                    onClick={() => useWindowManagerStore.getState().openWindow('playerIp')}
+                    className="p-1 text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
+                    title="Player IP"
+                  >
+                    <TrendingUp className="w-4.5 h-4.5" />
+                  </button>
+                  <button
                     onClick={() => void handleNewChat()}
                     className="p-1 text-text-muted hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors shrink-0"
                     title="New chat"
@@ -939,6 +970,7 @@ export function ChatPanel() {
           </button>
         </div>
       </div>
+
 
       {/* Session history drawer */}
       {activeCampaign && (

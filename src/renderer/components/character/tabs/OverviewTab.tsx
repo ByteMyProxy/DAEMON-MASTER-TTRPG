@@ -1,7 +1,13 @@
+import { useState } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { useReputationStore } from '@/state/reputationStore';
+import { usePlayerIpStore } from '@/state/playerIpStore';
+import { getSkillCostMultiplier } from '@/components/character/create/wizardState';
+import { apiClient } from '@/lib/api';
+import { useCharacterStore } from '@/state/characterStore';
+import { useCampaignStore } from '@/state/campaignStore';
 
 interface OverviewTabProps {
   character: CyberpunkCharacter;
@@ -25,6 +31,43 @@ function heatColor(level: number | undefined): string {
 
 export function OverviewTab({ character }: OverviewTabProps) {
   const repStatus = useReputationStore((s) => s.status);
+  const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
+  const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
+  const [roleUpgrading, setRoleUpgrading] = useState(false);
+  const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);
+
+  async function handleUpgradeRoleAbility() {
+    const currentRank = character.role_ability_rank ?? 0;
+    if (!campaignId || currentRank >= 10) return;
+    const cost = (currentRank + 1) * 60;
+    setRoleUpgrading(true);
+    setRoleUpgradeError(null);
+    try {
+      await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/spend`, {
+        role_ability_rank_to: currentRank + 1,
+        cost,
+        notes: `Role ability rank ${currentRank}→${currentRank + 1}`,
+      });
+      await useCharacterStore.getState().fetchCharacter(campaignId);
+      await usePlayerIpStore.getState().fetchHistory(campaignId);
+    } catch (err) {
+      setRoleUpgradeError(err instanceof Error ? err.message : 'Failed to upgrade role ability');
+    } finally {
+      setRoleUpgrading(false);
+    }
+  }
+
+  const currentIp = character.ip ?? 0;
+  const skills = character.skills ?? [];
+  const upgradeOptions = skills
+    .filter((sk) => sk.level < 10)
+    .map((sk) => ({
+      label: `${sk.name} (${sk.level}→${sk.level + 1})`,
+      cost: (sk.level + 1) * 10 * getSkillCostMultiplier(sk.name),
+    }))
+    .sort((a, b) => a.cost - b.cost);
+  const canUpgrade = upgradeOptions.some((u: { label: string; cost: number }) => u.cost <= currentIp);
+  const nextUpgrade = upgradeOptions[0] ?? null;
   const stats = character.stats;
   const hp = character.hp;
   const currentHp = hp?.current ?? 0;
@@ -84,28 +127,65 @@ export function OverviewTab({ character }: OverviewTabProps) {
             <CardTitle className="text-sm">Improvement Points</CardTitle>
           </CardHeader>
           <CardContent>
-            <span className="text-2xl font-bold text-text">{character.ip ?? 0}</span>
+            <div className="space-y-1">
+              <div className="flex justify-between items-start">
+                <div className="flex flex-col">
+                  <span className={`text-2xl font-bold ${canUpgrade ? 'text-neon-green' : 'text-text'}`}>
+                    {currentIp}
+                  </span>
+                  <span className="text-xs text-text-muted">available</span>
+                </div>
+                <span className="text-xs text-text-muted">/ {lifetimeEarned} earned</span>
+              </div>
+              {nextUpgrade && (
+                <p className="text-xs text-text-muted">
+                  {nextUpgrade.cost - currentIp > 0
+                    ? `${nextUpgrade.cost - currentIp} IP away from ${nextUpgrade.label}`
+                    : `${nextUpgrade.label} — ready to upgrade`}
+                </p>
+              )}
+            </div>
           </CardContent>
         </Card>
 
 
-        {character.role && ROLE_ABILITIES[character.role] && (
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">
-                {ROLE_ABILITIES[character.role].name}
-                <span className="ml-1 text-xs font-normal text-text-muted">
-                  ({ROLE_ABILITIES[character.role].stat})
-                </span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <span className="text-2xl font-bold text-neon-cyan">
-                {character.role_ability_rank ?? '—'}
-              </span>
-            </CardContent>
-          </Card>
-        )}
+        {character.role && ROLE_ABILITIES[character.role] && (() => {
+          const currentRank = character.role_ability_rank ?? 0;
+          const atMaxRank = currentRank >= 10;
+          const upgradeCost = (currentRank + 1) * 60;
+          const canAffordRank = currentIp >= upgradeCost;
+          return (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm">
+                  {ROLE_ABILITIES[character.role!].name}
+                  <span className="ml-1 text-xs font-normal text-text-muted">
+                    ({ROLE_ABILITIES[character.role!].stat})
+                  </span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-1">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-2xl font-bold text-neon-cyan">{currentRank || '—'}</span>
+                    {!atMaxRank && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-text-muted font-mono">{upgradeCost} IP</span>
+                        <button
+                          disabled={!canAffordRank || roleUpgrading || !campaignId}
+                          onClick={() => void handleUpgradeRoleAbility()}
+                          className="text-xs px-1.5 py-0.5 rounded border border-neon-cyan/40 text-neon-cyan disabled:opacity-30 disabled:cursor-not-allowed hover:bg-neon-cyan/10"
+                          title={!canAffordRank ? `Need ${upgradeCost} IP` : `Upgrade to rank ${currentRank + 1}`}
+                        >{roleUpgrading ? '…' : '^'}</button>
+                      </div>
+                    )}
+                  </div>
+                  {roleUpgradeError && <p className="text-xs text-red-400">{roleUpgradeError}</p>}
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })()}
 
 
           <Card>
