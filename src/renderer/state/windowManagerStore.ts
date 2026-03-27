@@ -35,6 +35,8 @@ export interface PersistedWindow {
   maximized: boolean
   snappedTo: SnapZone
   restoreState?: { x: number; y: number; width: number; height: number }
+  history?: string[]
+  historyIndex?: number
 }
 
 export interface TabGroup {
@@ -350,8 +352,12 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
         focused: false,
         snappedTo: pw.snappedTo,
         restoreState: pw.restoreState,
-        history: [],
-        historyIndex: -1,
+        history: Array.isArray(pw.history)
+          ? pw.history.filter((r): r is string => typeof r === 'string')
+          : [],
+        historyIndex: typeof pw.historyIndex === 'number' && pw.historyIndex >= -1
+          ? pw.historyIndex
+          : -1,
         tabGroupId: null,
       }
     })

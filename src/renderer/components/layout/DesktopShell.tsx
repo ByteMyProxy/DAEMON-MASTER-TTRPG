@@ -80,6 +80,8 @@ export function DesktopShell() {
           x: w.x, y: w.y, width: w.width, height: w.height,
           minimized: w.minimized, maximized: w.maximized,
           snappedTo: w.snappedTo, restoreState: w.restoreState,
+          history: w.history,
+          historyIndex: w.historyIndex,
         }))
         const persistedGroups: PersistedTabGroup[] = state.tabGroups
           .map((g) => ({
@@ -106,6 +108,8 @@ export function DesktopShell() {
           x: w.x, y: w.y, width: w.width, height: w.height,
           minimized: w.minimized, maximized: w.maximized,
           snappedTo: w.snappedTo, restoreState: w.restoreState,
+          history: w.history,
+          historyIndex: w.historyIndex,
         }))
         const persistedGroups: PersistedTabGroup[] = currentState.tabGroups
           .map((g) => ({
