@@ -132,9 +132,9 @@ function SlotBar({ used, total }: { used: number; total: number }) {
   const color = pct >= 1 ? '#f03a47' : pct >= 0.75 ? '#ffb627' : '#00f0ff';
   return (
     <div className="flex items-center gap-1.5 flex-shrink-0">
-      <div className="w-14 h-[3px] bg-[#1a2030] rounded-full overflow-hidden">
+      <div className="w-14 h-[3px] bg-[#1a2030] rounded-none overflow-hidden">
         <div
-          className="h-full rounded-full transition-all duration-300"
+          className="h-full rounded-none transition-all duration-300"
           style={{ width: `${pct * 100}%`, backgroundColor: color, boxShadow: `0 0 4px ${color}60` }}
         />
       </div>
@@ -154,23 +154,26 @@ function HumanityPanel({
   humanity,
   maxHumanity,
   totalHlCost,
+  baseEmp,
 }: {
   humanity?: number;
   maxHumanity: number;
   totalHlCost: number;
+  baseEmp: number;
 }) {
   const current = humanity ?? maxHumanity;
   const pct = Math.max(0, Math.min(current / maxHumanity, 1));
   const zone = HUMANITY_ZONES.find((z) => current > z.min) ?? HUMANITY_ZONES[3];
+  const effectiveEmp = Math.floor(current / 10);
 
   return (
     <ScanPanel>
       <SectionLabel label="Humanity Status" />
       <div className="px-3 py-2.5 space-y-2">
         <div className="flex items-center gap-3">
-          <div className="flex-1 h-1.5 bg-[#0f1620] rounded-full overflow-hidden">
+          <div className="flex-1 h-1.5 bg-[#0f1620] rounded-none overflow-hidden">
             <div
-              className="h-full rounded-full transition-all duration-500"
+              className="h-full rounded-none transition-all duration-500"
               style={{
                 width: `${pct * 100}%`,
                 backgroundColor: zone.color,
@@ -182,7 +185,7 @@ function HumanityPanel({
             className="text-sm font-bold tabular-nums min-w-[2.5ch] text-right"
             style={{ color: zone.color, fontFamily: "'JetBrains Mono', monospace" }}
           >
-            {current}
+            {current}/{maxHumanity}
           </span>
         </div>
 
@@ -214,6 +217,20 @@ function HumanityPanel({
                 style={{ color: zone.color, fontFamily: "'JetBrains Mono', monospace" }}
               >
                 {current}
+              </span>
+            </div>
+            <div>
+              <span
+                className="text-[10px] tracking-[0.12em] uppercase text-[#5a8a9a] block"
+                style={{ fontFamily: "'Rajdhani', sans-serif" }}
+              >
+                EMP
+              </span>
+              <span
+                className="text-xs tabular-nums text-[#a8c4d4]"
+                style={{ fontFamily: "'JetBrains Mono', monospace" }}
+              >
+                {effectiveEmp}/{baseEmp}
               </span>
             </div>
           </div>
@@ -434,9 +451,9 @@ function BodySlotPanel({ used, limit }: { used: number; limit: number }) {
         >
           Body Slots
         </span>
-        <div className="flex-1 h-[3px] bg-[#0f1620] rounded-full overflow-hidden">
+        <div className="flex-1 h-[3px] bg-[#0f1620] rounded-none overflow-hidden">
           <div
-            className="h-full rounded-full transition-all"
+            className="h-full rounded-none transition-all"
             style={{
               width: `${Math.min(pct, 1) * 100}%`,
               backgroundColor: color,
@@ -465,6 +482,8 @@ interface CyberwareTabProps {
 
 export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTabProps) {
   const { items, fetchInventory, sellItem } = useInventoryStore();
+  const [activeFilter, setActiveFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId);
@@ -498,8 +517,45 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
     });
   }, [characterId, items, character.cyberware]);
 
+  // Dynamic filter categories derived from actual augItem types
+  const filterCategories = useMemo(() => [
+    { label: 'All', value: 'all' },
+    ...Array.from(new Set(augItems.map((a) => (a.type || 'other').toLowerCase())))
+      .sort()
+      .map((t) => ({ label: t.charAt(0).toUpperCase() + t.slice(1), value: t })),
+  ], [augItems]);
+
+  // Filter augItems by active type filter and search query.
+  // When a child matches search, its foundation parent is also included to avoid orphaned tree connectors.
+  const filteredItems = useMemo(() => {
+    let result = augItems;
+
+    if (activeFilter !== 'all') {
+      result = result.filter((a) => (a.type || 'other').toLowerCase() === activeFilter);
+    }
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      const matchingNames = new Set(result.filter((a) => a.name.toLowerCase().includes(q)).map((a) => a.name));
+      // Include foundation parents of any matched child
+      for (const item of result) {
+        if (item.installedIn && matchingNames.has(item.name)) {
+          const parentName = item.installedIn.split(':')[0];
+          const parent = augItems.find((p) => p.name === parentName);
+          if (parent) matchingNames.add(parent.name);
+        }
+      }
+      result = result.filter((a) => matchingNames.has(a.name));
+    }
+
+    return result;
+  }, [augItems, activeFilter, searchQuery]);
+
+  // Base EMP (never mutated by cyberware); effective EMP derived in HumanityPanel
+  const baseEmp = character.stats?.EMP ?? 4;
+
   // Max humanity derived from character's EMP stat; fallback 40 (EMP 4 default)
-  const maxHumanity = (character.stats?.EMP ?? 4) * 10;
+  const maxHumanity = baseEmp * 10;
 
   // Total HL cost (only numeric values; dice strings excluded until #201)
   const totalHlCost = augItems.reduce((sum, c) => {
@@ -516,7 +572,7 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
     await sellItem(characterId, inventoryId);
   }
 
-  /* Empty state */
+  /* Empty state — no augmentations at all */
   if (augItems.length === 0) {
     return (
       <div className="pt-8 flex flex-col items-center gap-3">
@@ -539,9 +595,9 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
     );
   }
 
-  /* Group by type (null-prototype prevents prototype pollution) */
+  /* Group filtered items by type (null-prototype prevents prototype pollution) */
   const byType: Record<string, AugItem[]> = Object.create(null);
-  for (const item of augItems) {
+  for (const item of filteredItems) {
     const t = item.type || 'Other';
     if (PROTO_KEYS.has(t)) continue;
     if (!byType[t]) byType[t] = [];
@@ -556,7 +612,48 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
         humanity={character.humanity}
         maxHumanity={maxHumanity}
         totalHlCost={totalHlCost}
+        baseEmp={baseEmp}
       />
+
+      {/* Filter chips + search */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap gap-1">
+          {filterCategories.map((cat) => (
+            <button
+              key={cat.value}
+              onClick={() => setActiveFilter(cat.value)}
+              className={`text-[9px] tracking-[0.12em] uppercase px-2 py-0.5 border transition-colors ${
+                activeFilter === cat.value
+                  ? 'border-[#00f0ff]/60 text-[#00f0ff] bg-[#00f0ff]/10'
+                  : 'border-[#2a4a5a] text-[#3a6a80] hover:border-[#00f0ff]/30 hover:text-[#00f0ff]/70'
+              }`}
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search augmentations…"
+          className="w-full bg-[#0a1018] border border-[#1a2a3a] text-[10px] text-[#5a8a9a] placeholder-[#2a4a5a] px-2 py-1 outline-none focus:border-[#00f0ff]/30 transition-colors"
+          style={{ fontFamily: "'JetBrains Mono', monospace" }}
+        />
+      </div>
+
+      {/* No-results state when filter/search yields nothing */}
+      {sortedTypes.length === 0 && (
+        <div className="pt-4 text-center">
+          <span
+            className="text-[10px] tracking-[0.16em] uppercase text-[#2a4a5a]"
+            style={{ fontFamily: "'Rajdhani', sans-serif" }}
+          >
+            No results
+          </span>
+        </div>
+      )}
 
       {/* Cyberware sections by type */}
       {sortedTypes.map((type) => {
