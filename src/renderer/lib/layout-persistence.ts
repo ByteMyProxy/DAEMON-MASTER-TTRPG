@@ -79,6 +79,8 @@ export function loadLayout(campaignId: string): LayoutSnapshot | null {
         minimized: v.minimized, maximized: v.maximized,
         snappedTo: isValidSnapZone(v.snappedTo) ? v.snappedTo : null,
         restoreState: isValidRestoreState(v.restoreState) ? (v.restoreState ?? undefined) : undefined,
+        history: Array.isArray(v.history) ? v.history.filter((r: unknown): r is string => typeof r === 'string') : undefined,
+        historyIndex: typeof v.historyIndex === 'number' && Number.isInteger(v.historyIndex) && v.historyIndex >= -1 ? v.historyIndex : undefined,
       }))
       return windows.length > 0 ? { windows, tabGroups: [] } : null
     }
@@ -92,6 +94,8 @@ export function loadLayout(campaignId: string): LayoutSnapshot | null {
         minimized: v.minimized, maximized: v.maximized,
         snappedTo: isValidSnapZone(v.snappedTo) ? v.snappedTo : null,
         restoreState: isValidRestoreState(v.restoreState) ? (v.restoreState ?? undefined) : undefined,
+        history: Array.isArray(v.history) ? v.history.filter((r: unknown): r is string => typeof r === 'string') : undefined,
+        historyIndex: typeof v.historyIndex === 'number' && Number.isInteger(v.historyIndex) && v.historyIndex >= -1 ? v.historyIndex : undefined,
       }))
       if (windows.length === 0) return null
       const tabGroups = Array.isArray(p.tabGroups)
