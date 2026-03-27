@@ -270,4 +270,31 @@ describe('SessionManager - snapshots', () => {
       sessionManager.restoreSnapshot('nonexistent', campaignId)
     ).rejects.toThrow('not found');
   });
+
+  it('round-trips beat_chart through save and restore', async () => {
+    const session = await sessionManager.startSession(campaignId);
+    const chart = JSON.stringify({
+      beats: [{ type: 'hook', subtype: 'ambush', summary: 'Gang hits the crew.', completed: false }],
+      current_index: 0,
+      session_start_iso: '2026-03-27T00:00:00.000Z',
+    });
+
+    // Write beat_chart directly to the session row
+    const rawDb = db.getDatabase();
+    rawDb.prepare('UPDATE sessions SET beat_chart = ? WHERE id = ?').run(chart, session.id);
+
+    // Save snapshot (captures active session including beat_chart)
+    const snapshot = await sessionManager.saveSnapshot(campaignId, 'with-chart');
+
+    // Clear the beat_chart
+    rawDb.prepare('UPDATE sessions SET beat_chart = NULL WHERE id = ?').run(session.id);
+    const cleared = rawDb.prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(session.id) as { beat_chart: string | null };
+    expect(cleared.beat_chart).toBeNull();
+
+    // Restore snapshot — beat_chart must be recovered
+    await sessionManager.restoreSnapshot(snapshot.id, campaignId);
+
+    const restored = rawDb.prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(session.id) as { beat_chart: string | null };
+    expect(restored.beat_chart).toBe(chart);
+  });
 });

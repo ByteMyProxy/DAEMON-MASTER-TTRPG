@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(31);
+    expect(version.version).toBe(32);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(31);
+    expect(version.version).toBe(32);
     db2.close();
   });
 
@@ -532,7 +532,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(31);
+    expect(ver.version).toBe(32);
     db.close();
   });
 
@@ -761,7 +761,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(31);
+    expect(version.version).toBe(32);
     db.close();
   });
 
@@ -907,7 +907,47 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(31);
+    expect(version.version).toBe(32);
+    db.close();
+  });
+
+  it('V32: sessions table has beat_chart column (nullable)', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    const columns = dbInstance.prepare(
+      "SELECT name FROM pragma_table_info('sessions')"
+    ).all() as Array<{ name: string }>;
+    const colNames = columns.map(c => c.name);
+    expect(colNames).toContain('beat_chart');
+
+    db.close();
+  });
+
+  it('V32: schema version is 32', () => {
+    const db = new DatabaseService(TEST_DB);
+    const version = db.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+    expect(version.version).toBe(32);
+    db.close();
+  });
+
+  it('V32: new sessions have beat_chart = NULL by default', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    dbInstance.prepare(
+      "INSERT INTO campaigns (id, name, tone, created_at, last_played, session_count) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run('test-campaign-id', 'Test Campaign', 'gritty', new Date().toISOString(), new Date().toISOString(), 0);
+
+    dbInstance.prepare(
+      "INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).run('test-session-id', 'test-campaign-id', new Date().toISOString(), null, null, null, null, 0, null);
+
+    const row = dbInstance.prepare('SELECT beat_chart FROM sessions WHERE id = ?').get('test-session-id') as { beat_chart: string | null };
+    expect(row.beat_chart).toBeNull();
+
     db.close();
   });
 });
