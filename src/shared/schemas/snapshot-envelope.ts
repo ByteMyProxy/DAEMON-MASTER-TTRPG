@@ -2,7 +2,7 @@ export const SnapshotEnvelopeSchema = {
   type: 'object',
   required: ['snapshot_version', 'captured_at', 'world_state', 'messages'],
   properties: {
-    snapshot_version: { type: 'number', const: 2 },
+    snapshot_version: { type: 'number', enum: [2, 3] },
     captured_at: { type: 'string' },
     world_state: { type: 'object' },
     session: { type: ['object', 'null'] },
@@ -107,6 +107,17 @@ export const SnapshotEnvelopeSchema = {
         status_effects: { type: 'array' },
         interface_rank: { type: 'number' }
       }
+    },
+    npc_state: {
+      type: ['object', 'null'],
+      properties: {
+        npcs:             { type: 'array', items: { type: 'object' } },
+        npc_relations:    { type: 'array', items: { type: 'object' } },
+        npc_interactions: { type: 'array', items: { type: 'object' } },
+        campaign_intel:   { type: 'array', items: { type: 'object' } }
+      },
+      required: ['npcs', 'npc_relations', 'npc_interactions', 'campaign_intel'],
+      additionalProperties: false
     }
   },
   additionalProperties: false
