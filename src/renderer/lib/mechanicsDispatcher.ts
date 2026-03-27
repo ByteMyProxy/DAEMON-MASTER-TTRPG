@@ -511,6 +511,46 @@ export function stripIpMomentFences(text: string): string {
   return text.replace(/<!--IP_MOMENT\s+[\s\S]*?\s+IP_MOMENT-->/g, '').trim();
 }
 
+// -- SESSION_BEAT fence -----------------------------------------------------
+
+export interface SessionBeatFencePayload {
+  type: 'goal_set' | 'goal_shift' | 'beat_resolved';
+  description: string;
+  outcome?: 'success' | 'partial' | 'failure';
+}
+
+const VALID_BEAT_TYPES = new Set(['goal_set', 'goal_shift', 'beat_resolved']);
+const VALID_BEAT_OUTCOMES = new Set(['success', 'partial', 'failure']);
+const ALLOWED_BEAT_KEYS = new Set(['type', 'description', 'outcome']);
+
+export function parseAllSessionBeatFences(text: string): SessionBeatFencePayload[] {
+  const results: SessionBeatFencePayload[] = [];
+  const re = /<!--SESSION_BEAT\s+([\s\S]*?)\s+SESSION_BEAT-->/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (!m[1]) continue;
+    try {
+      const parsed = JSON.parse(m[1]) as Record<string, unknown>;
+      if (hasDangerousKeys(parsed)) continue;
+      if (Object.keys(parsed).some(k => !ALLOWED_BEAT_KEYS.has(k))) continue;
+      if (!VALID_BEAT_TYPES.has(parsed.type as string)) continue;
+      if (typeof parsed.description !== 'string' || !parsed.description.trim()) continue;
+      const description = (parsed.description as string).trim().slice(0, 200);
+      const payload: SessionBeatFencePayload = { type: parsed.type as SessionBeatFencePayload['type'], description };
+      if (parsed.outcome !== undefined) {
+        if (!VALID_BEAT_OUTCOMES.has(parsed.outcome as string)) continue;
+        payload.outcome = parsed.outcome as SessionBeatFencePayload['outcome'];
+      }
+      results.push(payload);
+    } catch { /* skip malformed */ }
+  }
+  return results;
+}
+
+export function stripSessionBeatFences(text: string): string {
+  return text.replace(/<!--SESSION_BEAT\s+[\s\S]*?\s+SESSION_BEAT-->/g, '').trim();
+}
+
 // -- SESSION_OUTCOME fence --------------------------------------------------
 
 export interface SessionOutcomePayload {

@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(29);
+    expect(version.version).toBe(30);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(29);
+    expect(version.version).toBe(30);
     db2.close();
   });
 
@@ -529,10 +529,10 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V25 migration: schema version is 29 (V26+V27+V28+V29 run after V25) and migration runs without error', () => {
+  it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(29);
+    expect(ver.version).toBe(30);
     db.close();
   });
 
@@ -754,14 +754,14 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V27: schema version advances (V29 now latest)', () => {
+  it('V27: schema version advances (V30 now latest)', () => {
     const db = new DatabaseService(TEST_DB);
 
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(29);
+    expect(version.version).toBe(30);
     db.close();
   });
 
@@ -869,12 +869,45 @@ describe('DatabaseService - migrations', () => {
     db.close();
   });
 
-  it('V29: schema version is 29', () => {
+  it('V29: schema version is at least 29', () => {
     const db = new DatabaseService(TEST_DB);
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(29);
+    expect(version.version).toBeGreaterThanOrEqual(29);
+    db.close();
+  });
+
+  it('V30: session_beats table exists with correct columns and index', () => {
+    const db = new DatabaseService(TEST_DB);
+    const dbInstance = db.getDatabase();
+
+    const columns = dbInstance.prepare(
+      "SELECT name FROM pragma_table_info('session_beats')"
+    ).all() as Array<{ name: string }>;
+    const colNames = columns.map(c => c.name);
+    expect(colNames).toContain('id');
+    expect(colNames).toContain('campaign_id');
+    expect(colNames).toContain('session_id');
+    expect(colNames).toContain('type');
+    expect(colNames).toContain('description');
+    expect(colNames).toContain('outcome');
+    expect(colNames).toContain('created_at');
+
+    const indexes = dbInstance.prepare(
+      "SELECT name FROM pragma_index_list('session_beats')"
+    ).all() as Array<{ name: string }>;
+    expect(indexes.map(i => i.name)).toContain('idx_session_beats_session');
+
+    db.close();
+  });
+
+  it('V30: schema version is 30', () => {
+    const db = new DatabaseService(TEST_DB);
+    const version = db.getDatabase().prepare(
+      'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
+    ).get() as { version: number };
+    expect(version.version).toBe(30);
     db.close();
   });
 });
