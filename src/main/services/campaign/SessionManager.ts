@@ -248,6 +248,18 @@ export class SessionManager {
           'DELETE FROM sessions WHERE campaign_id = ? AND started_at > ?'
         ).run(snapshot.campaign_id, envelope.captured_at);
 
+        // Trim IP moments, IP history, and session beats logged after the snapshot point.
+        // Sessions table has no CASCADE on these tables, so they must be cleaned explicitly.
+        db.prepare(
+          'DELETE FROM ip_session_moments WHERE campaign_id = ? AND created_at > ?'
+        ).run(snapshot.campaign_id, envelope.captured_at);
+        db.prepare(
+          'DELETE FROM ip_history WHERE campaign_id = ? AND created_at > ?'
+        ).run(snapshot.campaign_id, envelope.captured_at);
+        db.prepare(
+          'DELETE FROM session_beats WHERE campaign_id = ? AND created_at > ?'
+        ).run(snapshot.campaign_id, envelope.captured_at);
+
         if (envelope.session) {
           // Check if the session from the snapshot still exists (it may have been clobbered above if it started after captured_at, but snapshot sessions should predate captured_at)
           const existingSession = db.prepare('SELECT id FROM sessions WHERE id = ?').get(envelope.session.id) as { id: string } | undefined;
