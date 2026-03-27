@@ -117,7 +117,7 @@ export function StatusTab({ character, characterId }: StatusTabProps) {
               </div>
             </CardHeader>
             <CardContent>
-              <span className="text-2xl font-bold text-neon-green">
+              <span className="text-2xl font-bold text-amber">
                 {(characterId ? (balance ?? character.money ?? 0) : character.money ?? 0).toLocaleString()} eb
               </span>
             </CardContent>
