@@ -133,6 +133,7 @@ export class ChatService {
         .replace(/<!--NPC_UPDATE[\s\S]*?NPC_UPDATE-->/g, '')
         .replace(/<!--GENERATE_ARCHITECTURE[\s\S]*?GENERATE_ARCHITECTURE-->/g, '')
         .replace(/<!--SESSION_OUTCOME[\s\S]*?SESSION_OUTCOME-->/g, '')
+        .replace(/<!--SESSION_BEAT[\s\S]*?SESSION_BEAT-->/g, '')
         .trim();
 
     const historyBlock = history
@@ -161,8 +162,16 @@ export class ChatService {
       'Emit multiple fences if multiple playstyles were notable in a single response. ' +
       'Strip the fence from rendered prose -- it is invisible infrastructure. ' +
       'This is write-only logging -- do not tally, total, or present IP counts to the player.',
+      'At each meaningful narrative inflection — goal established, goal redirected, beat resolved — append a SESSION_BEAT fence after your response.\n' +
+      '<!--SESSION_BEAT\n{"type":"goal_set","description":"Deliver the chip to Kowalski before dawn."}\nSESSION_BEAT-->\n' +
+      'type: goal_set (new objective), goal_shift (pivot mid-session), beat_resolved (arc beat concluded). ' +
+      'For beat_resolved, add outcome: "success"|"partial"|"failure".\n' +
+      '<!--SESSION_BEAT\n{"type":"beat_resolved","description":"Escaped MaxTac pursuit via tunnels.","outcome":"success"}\nSESSION_BEAT-->\n' +
+      'Emit only when the arc genuinely shifts — not for every message. ' +
+      'Check session_beats in [WORLD STATE] to avoid re-emitting beats already logged this session. ' +
+      'This fence is invisible infrastructure — never mention beats or arc tracking to the player.',
       'When the player signals they want to end the session (e.g. "let\'s wrap up", "end here", "that\'s a good stopping point"), ' +
-      'assess the session outcome using the session_moments log in [WORLD STATE] (full session arc, regardless of context window) ' +
+      'assess the session outcome using session_beats (primary) and session_moments in [WORLD STATE] ' +
       'and emit a SESSION_OUTCOME fence after your closing narrative:\n' +
       '<!--SESSION_OUTCOME\n{"tier":30,"rationale":"one sentence explaining why"}\nSESSION_OUTCOME-->\n' +
       'tier scale (solo session outcome): ' +

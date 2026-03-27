@@ -277,6 +277,22 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       }
     }
 
+    // Inject session beats so the GM has the full narrative arc for SESSION_OUTCOME and
+    // to avoid re-emitting beats already logged this session.
+    let sessionBeats: Array<{ type: string; description: string; outcome?: string }> = [];
+    if (sessionId) {
+      try {
+        sessionBeats = svc.sessionBeatService.getBeats(campaignId, sessionId)
+          .map(b => ({
+            type: b.type,
+            description: b.description,
+            ...(b.outcome ? { outcome: b.outcome } : {}),
+          }));
+      } catch {
+        // non-fatal
+      }
+    }
+
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
@@ -288,6 +304,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
+      ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(
