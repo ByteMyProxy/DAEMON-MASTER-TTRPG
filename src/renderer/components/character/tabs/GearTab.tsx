@@ -462,7 +462,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
             </div>
             <span
               className="text-xs tabular-nums shrink-0"
-              style={{ color: balance !== null ? '#00f0ff' : '#3a5a6a', fontFamily: "'JetBrains Mono', monospace" }}
+              style={{ color: balance !== null ? 'var(--color-amber)' : '#3a5a6a', fontFamily: "'JetBrains Mono', monospace" }}
             >
               {balance !== null ? `${balance}eb` : '--'}
             </span>

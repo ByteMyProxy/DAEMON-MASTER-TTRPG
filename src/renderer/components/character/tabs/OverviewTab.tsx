@@ -25,7 +25,7 @@ function heatColor(level: number | undefined): string {
   if (level === undefined) return 'text-text-muted';
   if (level >= 9) return 'text-danger';
   if (level >= 6) return 'text-warning';
-  if (level >= 3) return 'text-amber-500';
+  if (level >= 3) return 'text-amber';
   return 'text-neon-green';
 }
 
@@ -84,7 +84,7 @@ export function OverviewTab({ character }: OverviewTabProps) {
         <CardContent>
           <div className="grid grid-cols-5 gap-2">
             {STAT_NAMES.map((stat) => (
-              <div key={stat} className="flex flex-col items-center rounded-md border border-border/50 p-2">
+              <div key={stat} className="flex flex-col items-center rounded-none border border-border/50 p-2">
                 <span className="text-xs text-text-muted">{stat}</span>
                 <span className="text-lg font-bold text-text">
                   {stats?.[stat] ?? '—'}
@@ -107,9 +107,9 @@ export function OverviewTab({ character }: OverviewTabProps) {
                 <span className="text-text-muted">HP</span>
                 <span className="text-text">{currentHp} / {maxHp}</span>
               </div>
-              <div className="h-3 w-full rounded-full bg-surface-elevated overflow-hidden">
+              <div className="h-1.5 w-full rounded-none bg-surface-elevated overflow-hidden">
                 <div
-                  className={`h-full rounded-full transition-all ${getHpColor(hpPct)}`}
+                  className={`h-full rounded-none transition-all ${getHpColor(hpPct)}`}
                   style={{ width: `${Math.min(100, hpPct)}%` }}
                 />
               </div>
@@ -174,13 +174,13 @@ export function OverviewTab({ character }: OverviewTabProps) {
                         <button
                           disabled={!canAffordRank || roleUpgrading || !campaignId}
                           onClick={() => void handleUpgradeRoleAbility()}
-                          className="text-xs px-1.5 py-0.5 rounded border border-neon-cyan/40 text-neon-cyan disabled:opacity-30 disabled:cursor-not-allowed hover:bg-neon-cyan/10"
+                          className="text-xs px-1.5 py-0.5 rounded-none border border-neon-cyan/40 text-neon-cyan disabled:opacity-30 disabled:cursor-not-allowed hover:bg-neon-cyan/10"
                           title={!canAffordRank ? `Need ${upgradeCost} IP` : `Upgrade to rank ${currentRank + 1}`}
                         >{roleUpgrading ? '…' : '^'}</button>
                       </div>
                     )}
                   </div>
-                  {roleUpgradeError && <p className="text-xs text-red-400">{roleUpgradeError}</p>}
+                  {roleUpgradeError && <p className="text-xs text-danger">{roleUpgradeError}</p>}
                 </div>
               </CardContent>
             </Card>
