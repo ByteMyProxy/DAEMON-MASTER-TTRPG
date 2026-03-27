@@ -49,9 +49,11 @@ import { ChatService } from './services/chat/ChatService.js';
 import { NpcService } from './services/npc/NpcService.js';
 import { IntelService } from './services/intel/IntelService.js';
 import { IpService } from './services/IpService.js';
+import { SessionBeatService } from './services/SessionBeatService.js';
 import npcRoutes from './routes/npcs.js';
 import intelRoutes from './routes/intel.js';
 import ipRoutes from './routes/ip.js';
+import beatsRoutes from './routes/beats.js';
 
 dotenv.config();
 
@@ -84,6 +86,7 @@ export interface ServiceRequest extends Request {
     npcService: NpcService;
     intelService: IntelService;
     ipService: IpService;
+    sessionBeatService: SessionBeatService;
   };
 }
 
@@ -257,6 +260,7 @@ const netrunningService = new NetrunningService(db, campaignManager, llmClient);
 const npcService = new NpcService(db, llmClient);
 const intelService = new IntelService(db);
 const ipService = new IpService(db);
+const sessionBeatService = new SessionBeatService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService);
 
@@ -457,7 +461,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // Attach services to request (I-4: properly typed middleware)
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService };
   next();
 });
 
@@ -529,6 +533,8 @@ app.post('/api/campaigns/*/ip/moments', writeRateLimit);
 app.post('/api/campaigns/*/ip/award', writeRateLimit);
 app.post('/api/campaigns/*/ip/spend', writeRateLimit);
 app.get('/api/campaigns/*/ip*', readRateLimit);
+app.post('/api/campaigns/*/beats', writeRateLimit);
+app.get('/api/campaigns/*/beats', readRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
@@ -548,6 +554,7 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/campaigns', npcRoutes);
 app.use('/api/campaigns', intelRoutes);
 app.use('/api/campaigns', ipRoutes);
+app.use('/api/campaigns', beatsRoutes);
 
 // Health check
 app.get('/health', (_req: Request, res: Response) => {

@@ -120,6 +120,12 @@ export class DatabaseService {
     if (currentVersion < 29) {
       this.migrateToV29();
     }
+    if (currentVersion < 30) {
+      this.migrateToV30();
+    }
+    if (currentVersion < 31) {
+      this.migrateToV31();
+    }
   }
 
   private migrateToV14(): void {
@@ -1074,6 +1080,52 @@ export class DatabaseService {
         CREATE INDEX idx_ip_history_campaign ON ip_history(campaign_id, created_at DESC);
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(29);
+    })();
+  }
+
+  private migrateToV31(): void {
+    // Add session_id FK to session_beats (SQLite requires full table recreation to add FKs).
+    this.db.pragma('foreign_keys = OFF');
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE session_beats_v31 (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('goal_set','goal_shift','beat_resolved')),
+          description TEXT NOT NULL,
+          outcome TEXT CHECK (outcome IN ('success','partial','failure')),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
+          FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        INSERT INTO session_beats_v31 SELECT * FROM session_beats;
+        DROP TABLE session_beats;
+        ALTER TABLE session_beats_v31 RENAME TO session_beats;
+        CREATE INDEX idx_session_beats_session ON session_beats(campaign_id, session_id);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(31);
+    })();
+    this.db.pragma('foreign_keys = ON');
+  }
+
+  private migrateToV30(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE session_beats (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('goal_set','goal_shift','beat_resolved')),
+          description TEXT NOT NULL,
+          outcome TEXT CHECK (outcome IN ('success','partial','failure')),
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE,
+          FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_session_beats_session ON session_beats(campaign_id, session_id);
+      `);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(30);
     })();
   }
 

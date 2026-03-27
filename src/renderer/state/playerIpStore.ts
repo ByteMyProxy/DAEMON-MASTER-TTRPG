@@ -11,6 +11,14 @@ function fetchMomentsIfReady() {
   }
 }
 
+function fetchBeatsIfReady() {
+  const campaignId = useCampaignStore.getState().activeCampaign?.id;
+  const sessionId = useSessionStore.getState().currentSession?.id;
+  if (campaignId && sessionId) {
+    void usePlayerIpStore.getState().fetchBeats(campaignId, sessionId);
+  }
+}
+
 export interface IpMomentEntry {
   playstyle: 'warrior' | 'socializer' | 'explorer' | 'roleplayer';
   tier: 10 | 20 | 30 | 40 | 50 | 60 | 70 | 80;
@@ -41,15 +49,25 @@ export interface SessionOutcome {
   rationale: string;
 }
 
+export interface SessionBeatEntry {
+  type: 'goal_set' | 'goal_shift' | 'beat_resolved';
+  description: string;
+  outcome: 'success' | 'partial' | 'failure' | null;
+  created_at: string;
+}
+
 interface PlayerIpStore {
   moments: IpMomentEntry[];
   history: IpHistoryEntry[];
   lifetimeEarned: number;
   sessionOutcome: SessionOutcome | null;
+  beats: SessionBeatEntry[];
   addMoment: (m: IpMomentEntry) => void;
   setSessionOutcome: (outcome: SessionOutcome | null) => void;
   fetchMoments: (campaignId: string, sessionId: string) => Promise<void>;
   fetchHistory: (campaignId: string) => Promise<void>;
+  addBeat: (b: SessionBeatEntry) => void;
+  fetchBeats: (campaignId: string, sessionId: string) => Promise<void>;
   clear: () => void;
 }
 
@@ -58,9 +76,11 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
   history: [],
   lifetimeEarned: 0,
   sessionOutcome: null,
+  beats: [],
 
   addMoment: (m) => set((s) => ({ moments: [...s.moments, m] })),
   setSessionOutcome: (outcome) => set({ sessionOutcome: outcome }),
+  addBeat: (b) => set((s) => ({ beats: [...s.beats, b] })),
 
   fetchMoments: async (campaignId, sessionId) => {
     try {
@@ -84,7 +104,18 @@ export const usePlayerIpStore = create<PlayerIpStore>((set) => ({
     }
   },
 
-  clear: () => set({ moments: [], history: [], lifetimeEarned: 0, sessionOutcome: null }),
+  fetchBeats: async (campaignId, sessionId) => {
+    try {
+      const data = await apiClient.get<SessionBeatEntry[]>(
+        `/api/campaigns/${campaignId}/beats?session_id=${sessionId}`
+      );
+      set({ beats: data });
+    } catch {
+      // non-fatal — live feed starts from next fence
+    }
+  },
+
+  clear: () => set({ moments: [], history: [], lifetimeEarned: 0, sessionOutcome: null, beats: [] }),
 }));
 
 // Campaign-reactive subscription — same pattern as npcStore
@@ -96,6 +127,7 @@ useCampaignStore.subscribe((state) => {
     if (campaignId) {
       void usePlayerIpStore.getState().fetchHistory(campaignId);
       fetchMomentsIfReady();
+      fetchBeatsIfReady();
     } else {
       usePlayerIpStore.getState().clear();
     }
@@ -108,7 +140,7 @@ useSessionStore.subscribe((state) => {
   const sessionId = state.currentSession?.id;
   if (sessionId !== prevSessionId) {
     prevSessionId = sessionId;
-    if (sessionId) fetchMomentsIfReady();
+    if (sessionId) { fetchMomentsIfReady(); fetchBeatsIfReady(); }
   }
 });
 
@@ -116,4 +148,5 @@ const initialId = useCampaignStore.getState().activeCampaign?.id;
 if (initialId) {
   void usePlayerIpStore.getState().fetchHistory(initialId);
   fetchMomentsIfReady();
+  fetchBeatsIfReady();
 }
