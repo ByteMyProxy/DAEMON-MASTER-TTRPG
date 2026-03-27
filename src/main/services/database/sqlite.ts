@@ -126,6 +126,9 @@ export class DatabaseService {
     if (currentVersion < 31) {
       this.migrateToV31();
     }
+    if (currentVersion < 32) {
+      this.migrateToV32();
+    }
   }
 
   private migrateToV14(): void {
@@ -1080,6 +1083,13 @@ export class DatabaseService {
         CREATE INDEX idx_ip_history_campaign ON ip_history(campaign_id, created_at DESC);
       `);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(29);
+    })();
+  }
+
+  private migrateToV32(): void {
+    this.db.transaction(() => {
+      this.db.exec(`ALTER TABLE sessions ADD COLUMN beat_chart TEXT`);
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(32);
     })();
   }
 

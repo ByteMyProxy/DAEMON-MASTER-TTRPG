@@ -54,6 +54,7 @@ import npcRoutes from './routes/npcs.js';
 import intelRoutes from './routes/intel.js';
 import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
+import beatChartRoutes from './routes/beat-chart.js';
 
 dotenv.config();
 
@@ -470,6 +471,7 @@ app.post('/api/campaigns', writeRateLimit);
 app.delete('/api/campaigns/:id', writeRateLimit);
 app.post('/api/campaigns/:id/activate', writeRateLimit);
 app.post('/api/sessions/*', writeRateLimit);
+app.put('/api/sessions/*', writeRateLimit);
 app.patch('/api/sessions/*', writeRateLimit);
 app.delete('/api/sessions/*', writeRateLimit);
 app.get('/api/sessions/*', readRateLimit);
@@ -538,6 +540,7 @@ app.get('/api/campaigns/*/beats', readRateLimit);
 
 // Routes
 app.use('/api/campaigns', campaignRoutes);
+app.use('/api/sessions', beatChartRoutes);
 app.use('/api/sessions', sessionRoutes);
 app.use('/api/rag', ragRoutes);
 app.use('/api/game', gameRoutes);
