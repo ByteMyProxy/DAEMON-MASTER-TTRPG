@@ -36,6 +36,8 @@ import {
   stripIpMomentFences,
   parseSessionOutcomeFence,
   stripSessionOutcomeFence,
+  parseAllSessionBeatFences,
+  stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
@@ -125,6 +127,7 @@ function MessageBubble({
   if (!isPlayer) displayText = stripGenerateArchitectureFence(displayText);
   if (!isPlayer) displayText = stripIpMomentFences(displayText);
   if (!isPlayer) displayText = stripSessionOutcomeFence(displayText);
+  if (!isPlayer) displayText = stripSessionBeatFences(displayText);
 
   // Re-run candidates when NPC store changes (auto-creates add NPCs mid-session)
   const npcCount = useNpcStore((s) => s.npcs.length);
@@ -624,6 +627,17 @@ export function ChatPanel() {
       }).then(() => {
         usePlayerIpStore.getState().addMoment({ ...moment, created_at: new Date().toISOString() });
       }).catch(() => { /* best-effort */ });
+    }
+
+    // SESSION_BEAT fence -- auto-log narrative beats
+    if (campaignId && currentSession?.id) {
+      const sessionBeats = parseAllSessionBeatFences(last.content);
+      for (const beat of sessionBeats) {
+        void apiClient.post(`/api/campaigns/${campaignId}/beats`, {
+          session_id: currentSession.id,
+          ...beat,
+        }).catch(() => { /* best-effort */ });
+      }
     }
 
     // SESSION_OUTCOME fence — GM session outcome suggestion

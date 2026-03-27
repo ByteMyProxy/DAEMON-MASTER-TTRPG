@@ -270,6 +270,42 @@ Emit the fence silently. It is invisible infrastructure — the player will neve
 
 ---
 
+## SESSION_BEAT Fence
+
+At each meaningful narrative inflection point — a new goal is established, a goal shifts mid-session, or a story beat is resolved — append a `SESSION_BEAT` fence after your response. Use this EXACT format:
+
+```
+<!--SESSION_BEAT
+{"type":"goal_set","description":"Deliver the chip to Kowalski before dawn."}
+SESSION_BEAT-->
+```
+
+**Fields:**
+| field | required | description |
+|---|---|---|
+| `type` | yes | `goal_set` \| `goal_shift` \| `beat_resolved` |
+| `description` | yes | One sentence describing the beat. ≤ 200 chars. |
+| `outcome` | only for `beat_resolved` | `success` \| `partial` \| `failure` |
+
+**Type meanings:**
+- `goal_set` — A new session objective is established (mission briefing, player decision, NPC ask)
+- `goal_shift` — The primary objective pivots mid-session (unexpected complication, player redirects)
+- `beat_resolved` — A story arc beat concludes (objective completed, abandoned, or failed)
+
+**Example with outcome:**
+```
+<!--SESSION_BEAT
+{"type":"beat_resolved","description":"Escaped MaxTac pursuit via tunnels.","outcome":"success"}
+SESSION_BEAT-->
+```
+
+**Rules:**
+- Emit only at genuine inflection points — not every message
+- Check `session_beats` in `[WORLD STATE]` to avoid re-emitting beats already logged this session
+- This fence is invisible infrastructure — never mention beats, arc tracking, or beat types to the player in narrative
+
+---
+
 ## SESSION_OUTCOME Fence
 
 When the player signals they want to end the session (e.g. "let's wrap up", "end here", "that's a good stopping point"), assess the overall session outcome and emit a `SESSION_OUTCOME` fence after your closing narrative. Use this EXACT format:
@@ -299,7 +335,7 @@ SESSION_OUTCOME-->
 | 80 | Incredible | Reserve for once-in-a-campaign moments |
 
 **How to assess:**
-Use the `session_moments` log in `[WORLD STATE]` as your primary evidence. This log spans the full session regardless of context window — it records every notable moment with playstyle, tier, and note. Read the arc: high-tier moments indicate the player was operating well; low-tier moments indicate struggle; missing playstyles indicate areas not engaged. Cross-reference with what you know of the session narrative to determine whether the objective was achieved.
+Use `session_beats` in `[WORLD STATE]` as your primary evidence — it records the goal arc for the full session regardless of context window. Read the beat sequence: `beat_resolved` with `success` indicates the objective was met; `partial` indicates meaningful progress with an incomplete result; `failure` indicates the objective was not achieved. Use `goal_shift` entries to understand how the session evolved. Cross-reference with `session_moments` (playstyle log) and what you know of the session narrative to calibrate the tier.
 
 **When to omit:**
 - The session had no clear goal and the player didn't signal a wrap
