@@ -18,6 +18,19 @@ const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
 const validateSnapshotEnvelope = ajv.compile(SnapshotEnvelopeSchema);
 
+// Validate and re-serialize beat_chart from untrusted snapshot files before DB write.
+// Ensures valid JSON structure and strips unknown root properties.
+function sanitizeBeatChart(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || !Array.isArray((parsed as Record<string, unknown>).beats)) return null;
+    return JSON.stringify(parsed);
+  } catch {
+    return null;
+  }
+}
+
 export class SessionManager {
   private db: DatabaseService;
   private campaignManager: CampaignManager;
@@ -54,10 +67,10 @@ export class SessionManager {
     };
 
     const stmt = this.db.getDatabase().prepare(`
-      INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary, null, null, 0);
+    stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary, null, null, 0, null);
 
     const updateStmt = this.db.getDatabase().prepare(
       'UPDATE campaigns SET last_played = ? WHERE id = ?'
@@ -354,13 +367,13 @@ export class SessionManager {
           if (existingSession) {
             // Reactivate: clear ended_at
             db.prepare(
-              'UPDATE sessions SET ended_at = NULL, end_reason = NULL, name = ?, name_locked = ? WHERE id = ?'
-            ).run(envelope.session.name, envelope.session.name_locked ? 1 : 0, envelope.session.id);
+              'UPDATE sessions SET ended_at = NULL, end_reason = NULL, name = ?, name_locked = ?, beat_chart = ? WHERE id = ?'
+            ).run(envelope.session.name, envelope.session.name_locked ? 1 : 0, sanitizeBeatChart(envelope.session.beat_chart), envelope.session.id);
           } else {
             // Insert the session from the snapshot — use snapshot.campaign_id (DB-verified) not
             // envelope.session.campaign_id (from untrusted JSON file) to prevent field-level tampering.
             db.prepare(
-              'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+              'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
             ).run(
               envelope.session.id,
               snapshot.campaign_id,
@@ -369,7 +382,8 @@ export class SessionManager {
               envelope.session.summary,
               null,
               envelope.session.name,
-              envelope.session.name_locked ? 1 : 0
+              envelope.session.name_locked ? 1 : 0,
+              sanitizeBeatChart(envelope.session.beat_chart)
             );
           }
 
@@ -443,7 +457,7 @@ export class SessionManager {
 
   async getSession(sessionId: string): Promise<Session | null> {
     const row = this.db.getDatabase().prepare(
-      'SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked FROM sessions WHERE id = ?'
+      'SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart FROM sessions WHERE id = ?'
     ).get(sessionId) as (Omit<Session, 'name_locked'> & { name_locked: number }) | undefined;
     if (!row) return null;
     return { ...row, name_locked: row.name_locked === 1 };
@@ -451,7 +465,7 @@ export class SessionManager {
 
   async getActiveSession(campaignId: string): Promise<Session | null> {
     const row = this.db.getDatabase().prepare(`
-      SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked
+      SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart
       FROM sessions
       WHERE campaign_id = ? AND ended_at IS NULL
       ORDER BY started_at DESC
@@ -463,7 +477,7 @@ export class SessionManager {
 
   async listSessions(campaignId: string): Promise<Session[]> {
     const rows = this.db.getDatabase().prepare(`
-      SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked
+      SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart
       FROM sessions WHERE campaign_id = ? ORDER BY started_at DESC
     `).all(campaignId) as (Omit<Session, 'name_locked'> & { name_locked: number })[];
     return rows.map(row => ({ ...row, name_locked: row.name_locked === 1 }));
@@ -484,7 +498,7 @@ export class SessionManager {
 
   async reactivateSession(sessionId: string): Promise<Session> {
     const row = this.db.getDatabase().prepare(
-      'SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked FROM sessions WHERE id = ?'
+      'SELECT id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart FROM sessions WHERE id = ?'
     ).get(sessionId) as (Omit<Session, 'name_locked'> & { name_locked: number }) | undefined;
 
     if (!row) {

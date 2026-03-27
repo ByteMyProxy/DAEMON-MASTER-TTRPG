@@ -13,6 +13,7 @@ export interface Session {
   end_reason: 'new_chat' | 'manual' | null;
   name: string | null;
   name_locked: boolean;
+  beat_chart?: string | null;
 }
 
 export interface Snapshot {
@@ -129,6 +130,23 @@ export interface WorldState {
   mission_state?: MissionState;
   consequence_state?: ConsequenceState;
   rendering_context?: RenderingContext;
+}
+
+// === Beat Chart Types ===
+
+export type BeatType = 'hook' | 'development' | 'cliffhanger' | 'climax' | 'resolution';
+
+export interface BeatEntry {
+  type: BeatType;
+  subtype: string;
+  summary: string;
+  completed: boolean;
+}
+
+export interface BeatChart {
+  beats: BeatEntry[];
+  current_index: number;
+  session_start_iso: string;
 }
 
 export type { CyberpunkCharacter } from './character.js';

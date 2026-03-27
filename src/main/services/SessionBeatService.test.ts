@@ -18,13 +18,16 @@ beforeEach(() => {
   db = new DatabaseService(TEST_DB);
   service = new SessionBeatService(db);
 
-  // Insert a campaign so FK constraint is satisfied
+  // Insert a campaign and session so FK constraints are satisfied
   campaignId = randomUUID();
   sessionId = randomUUID();
   const now = new Date().toISOString();
   db.getDatabase().prepare(
     'INSERT INTO campaigns (id, name, tone, created_at) VALUES (?, ?, ?, ?)'
   ).run(campaignId, 'Test Campaign', 'gritty', now);
+  db.getDatabase().prepare(
+    'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(sessionId, campaignId, now, null, null, null, null, 0, null);
 });
 
 afterEach(() => {
@@ -132,6 +135,9 @@ describe('SessionBeatService - getBeats', () => {
 
   it('scopes beats to session_id', () => {
     const otherSession = randomUUID();
+    db.getDatabase().prepare(
+      'INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(otherSession, campaignId, new Date().toISOString(), null, null, null, null, 0, null);
     service.insert(campaignId, { session_id: sessionId, type: 'goal_set', description: 'Session A' });
     service.insert(campaignId, { session_id: otherSession, type: 'goal_set', description: 'Session B' });
 
