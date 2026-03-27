@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(30);
+    expect(version.version).toBe(31);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(30);
+    expect(version.version).toBe(31);
     db2.close();
   });
 
@@ -532,7 +532,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(30);
+    expect(ver.version).toBe(31);
     db.close();
   });
 
@@ -761,7 +761,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(30);
+    expect(version.version).toBe(31);
     db.close();
   });
 
@@ -907,7 +907,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(30);
+    expect(version.version).toBe(31);
     db.close();
   });
 });

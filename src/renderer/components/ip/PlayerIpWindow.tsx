@@ -2,9 +2,16 @@ import { useState } from 'react';
 import { TrendingUp } from 'lucide-react';
 import { CurrentSessionTab } from './CurrentSessionTab';
 import { HistoryTab } from './HistoryTab';
+import { ArcTab } from './ArcTab';
 import { IpAwardPanel } from './IpAwardPanel';
 
-type Tab = 'session' | 'history';
+type Tab = 'session' | 'arc' | 'history';
+
+const TAB_LABEL: Record<Tab, string> = {
+  session: 'Session',
+  arc:     'Arc',
+  history: 'History',
+};
 
 export function PlayerIpWindow() {
   const [activeTab, setActiveTab] = useState<Tab>('session');
@@ -14,7 +21,7 @@ export function PlayerIpWindow() {
     <div className="flex flex-col h-full bg-surface text-text font-mono">
       {/* Tab strip + Award button */}
       <div className="flex items-center border-b border-white/10">
-        {(['session', 'history'] as Tab[]).map((tab) => (
+        {(['session', 'arc', 'history'] as Tab[]).map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -24,7 +31,7 @@ export function PlayerIpWindow() {
                 : 'text-text-muted hover:text-text'
             }`}
           >
-            {tab === 'session' ? 'Current Session' : 'History'}
+            {TAB_LABEL[tab]}
           </button>
         ))}
         <div className="ml-auto pr-2">
@@ -41,7 +48,9 @@ export function PlayerIpWindow() {
 
       {/* Tab content */}
       <div className="flex-1 overflow-y-auto">
-        {activeTab === 'session' ? <CurrentSessionTab /> : <HistoryTab />}
+        {activeTab === 'session' && <CurrentSessionTab />}
+        {activeTab === 'arc' && <ArcTab />}
+        {activeTab === 'history' && <HistoryTab />}
       </div>
 
       <IpAwardPanel isOpen={awardOpen} onClose={() => setAwardOpen(false)} />
