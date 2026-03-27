@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Badge } from '@/components/ui/badge';
 import { OverviewTab } from './tabs/OverviewTab';
 import { SkillsTab } from './tabs/SkillsTab';
 import { GearTab } from './tabs/GearTab';
@@ -23,6 +22,28 @@ export type ValidTab = typeof VALID_TABS[number];
 
 function sanitizeTab(tab: string | undefined): ValidTab {
   return VALID_TABS.includes(tab as ValidTab) ? (tab as ValidTab) : 'overview';
+}
+
+const ROLE_COLORS: Record<string, string> = {
+  Solo: 'neon-cyan',
+  Netrunner: 'neon-green',
+  Tech: 'amber',
+  Medtech: 'neon-green',
+  Media: 'primary',
+  Rockerboy: 'danger',
+  Nomad: 'warning',
+  Cop: 'warning',
+  Fixer: 'amber',
+  Exec: 'primary',
+};
+
+function RoleBadge({ role }: { role: string }) {
+  const color = ROLE_COLORS[role] ?? 'primary';
+  return (
+    <span className={`text-xs font-mono uppercase tracking-wider px-2 py-0.5 rounded-none border border-${color}/40 bg-${color}/10 text-${color}`}>
+      {role}
+    </span>
+  );
 }
 
 export function CharacterSheet({ character, characterId, campaignId, defaultTab }: CharacterSheetProps) {
@@ -48,22 +69,22 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
-        <h3 className="text-xl font-bold text-text">{character.name}</h3>
-        <Badge variant="default">{character.role}</Badge>
+        <h3 className="text-xl font-bold text-primary">{character.name}</h3>
+        {character.role && <RoleBadge role={character.role} />}
         {character.handle && (
-          <span className="text-sm text-text-muted">"{character.handle}"</span>
+          <span className="text-xs font-mono uppercase tracking-widest text-text-muted">"{character.handle}"</span>
         )}
       </div>
 
       <Tabs value={activeTab} onValueChange={(v) => setActiveTab(sanitizeTab(v))}>
         <TabsList>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="skills">Skills</TabsTrigger>
-          <TabsTrigger value="gear">Gear</TabsTrigger>
-          <TabsTrigger value="cyberware">Cyberware</TabsTrigger>
-          {hasCyberdeck && <TabsTrigger value="cyberdeck">Cyberdeck</TabsTrigger>}
-          <TabsTrigger value="status">Status</TabsTrigger>
-          {characterId && <TabsTrigger value="market">Market</TabsTrigger>}
+          <TabsTrigger value="overview" className="uppercase tracking-wider">Overview</TabsTrigger>
+          <TabsTrigger value="skills" className="uppercase tracking-wider">Skills</TabsTrigger>
+          <TabsTrigger value="gear" className="uppercase tracking-wider">Gear</TabsTrigger>
+          <TabsTrigger value="cyberware" className="uppercase tracking-wider">Cyberware</TabsTrigger>
+          {hasCyberdeck && <TabsTrigger value="cyberdeck" className="uppercase tracking-wider">Cyberdeck</TabsTrigger>}
+          <TabsTrigger value="status" className="uppercase tracking-wider">Status</TabsTrigger>
+          {characterId && <TabsTrigger value="market" className="uppercase tracking-wider">Market</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="overview">

@@ -34,7 +34,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch }: Mark
         {balance !== null && (
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-text-muted">Balance:</span>
-            <Badge variant="default" className="font-mono text-neon-cyan bg-neon-cyan/10 border-neon-cyan/30">
+            <Badge variant="default" className="font-mono text-amber bg-amber/10 border-amber/30">
               {balance}eb
             </Badge>
           </div>

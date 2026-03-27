@@ -79,7 +79,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
   return (
     <div className="space-y-3 pt-4">
       {upgradeError && (
-        <p className="text-xs text-red-400 px-1">{upgradeError}</p>
+        <p className="text-xs text-danger px-1">{upgradeError}</p>
       )}
       {sortedStats.map((stat) => {
         const isExpanded = expandedGroups.has(stat);
@@ -110,7 +110,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
                       <div key={skill.name} className="flex items-center justify-between text-sm gap-2">
                         <span className="text-text flex items-center gap-1">
                           {skill.name}
-                          {isDouble && <span className="text-xs text-amber-400 font-mono">x2</span>}
+                          {isDouble && <span className="text-xs text-amber font-mono">x2</span>}
                         </span>
                         <div className="flex items-center gap-2">
                           {!atMax && (
@@ -120,7 +120,7 @@ export function SkillsTab({ character }: SkillsTabProps) {
                           <button
                             disabled={atMax || !canAfford || isUpgrading || !campaignId}
                             onClick={() => void handleUpgradeSkill(skill)}
-                            className="text-xs px-1.5 py-0.5 rounded border border-neon-cyan/40 text-neon-cyan disabled:opacity-30 disabled:cursor-not-allowed hover:bg-neon-cyan/10"
+                            className="text-xs px-1.5 py-0.5 rounded-none border border-neon-cyan/40 text-neon-cyan disabled:opacity-30 disabled:cursor-not-allowed hover:bg-neon-cyan/10"
                             title={atMax ? 'Max level' : !canAfford ? `Need ${upgradeCost} IP` : `Upgrade to ${skill.level + 1}`}
                           >{isUpgrading ? '…' : '^'}</button>
                         </div>
