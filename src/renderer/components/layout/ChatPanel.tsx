@@ -636,6 +636,8 @@ export function ChatPanel() {
         void apiClient.post(`/api/campaigns/${campaignId}/beats`, {
           session_id: currentSession.id,
           ...beat,
+        }).then(() => {
+          usePlayerIpStore.getState().addBeat({ ...beat, outcome: beat.outcome ?? null, created_at: new Date().toISOString() });
         }).catch(() => { /* best-effort */ });
       }
     }
