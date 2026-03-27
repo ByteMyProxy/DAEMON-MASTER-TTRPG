@@ -41,14 +41,22 @@ export interface SnapshotInventory {
   wishlist: Record<string, unknown>[];    // character_wishlist rows
 }
 
+export interface SnapshotNpcState {
+  npcs: Record<string, unknown>[];            // npcs rows
+  npc_relations: Record<string, unknown>[];   // npc_relations rows
+  npc_interactions: Record<string, unknown>[]; // npc_interactions rows
+  campaign_intel: Record<string, unknown>[];  // campaign_intel rows
+}
+
 export interface SnapshotEnvelope {
-  snapshot_version: 2;
+  snapshot_version: 2 | 3;
   captured_at: string;
   world_state: WorldState;
   session: Session | null;
   messages: SnapshotMessage[];
   inventory: SnapshotInventory | null;
   netrun_state?: NetrunState | null;
+  npc_state?: SnapshotNpcState | null;
 }
 
 // === WorldState Types ===

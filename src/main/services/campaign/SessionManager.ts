@@ -9,7 +9,7 @@ import { writeJsonAtomic, readJson, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
-import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory } from '../../../shared/types/session.js';
+import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
 
 const MAX_SNAPSHOT_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
 
@@ -151,15 +151,43 @@ export class SessionManager {
       inventory = { character_id: charId, balance, items: items as Record<string, unknown>[], transactions: transactions as Record<string, unknown>[], wishlist: wishlist as Record<string, unknown>[] };
     }
 
+    // Capture NPC state for full rollback on restore (V3+)
+    const npcRows = db.prepare(
+      'SELECT id, campaign_id, name, relationship, attitude_score, organization, position, ' +
+      'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
+      'notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at ' +
+      'FROM npcs WHERE campaign_id = ?'
+    ).all(campaignId) as Record<string, unknown>[];
+    const npcRelations = db.prepare(
+      'SELECT id, campaign_id, source_npc_id, target_npc_id, target_label, relation_type, ' +
+      'attitude_score, description, visibility, pinned, created_at FROM npc_relations WHERE campaign_id = ?'
+    ).all(campaignId) as Record<string, unknown>[];
+    const npcInteractions = db.prepare(
+      'SELECT id, campaign_id, npc_id, session_id, summary, outcome, created_at ' +
+      'FROM npc_interactions WHERE campaign_id = ?'
+    ).all(campaignId) as Record<string, unknown>[];
+    const campaignIntel = db.prepare(
+      'SELECT id, campaign_id, source, source_ref, description, estimated_value, loot_type, ' +
+      'hot, acquired_at, attributed_npc_id, attributed_at, resolved_at, created_at ' +
+      'FROM campaign_intel WHERE campaign_id = ?'
+    ).all(campaignId) as Record<string, unknown>[];
+    const npcState: SnapshotNpcState = {
+      npcs: npcRows,
+      npc_relations: npcRelations,
+      npc_interactions: npcInteractions,
+      campaign_intel: campaignIntel,
+    };
+
     const capturedAt = new Date().toISOString();
     const envelope: SnapshotEnvelope = {
-      snapshot_version: 2,
+      snapshot_version: 3,
       captured_at: capturedAt,
       world_state: worldState,
       session: sessionRow ?? null,
       messages: messages as SnapshotEnvelope['messages'],
       inventory,
-      netrun_state: worldState.netrun_state ?? null
+      netrun_state: worldState.netrun_state ?? null,
+      npc_state: npcState,
     };
 
     const timestamp = capturedAt.replace(/:/g, '-');
@@ -259,6 +287,66 @@ export class SessionManager {
         db.prepare(
           'DELETE FROM session_beats WHERE campaign_id = ? AND created_at > ?'
         ).run(snapshot.campaign_id, envelope.captured_at);
+
+        // NPC state: V3 snapshots carry full NPC data — do a complete replace.
+        // V2 snapshots fall back to timestamp-based trim (handles new NPCs only,
+        // not field-level updates — accepted limitation of the V2 format).
+        if (envelope.npc_state) {
+          // Full replace: wipe current NPC state for campaign and re-insert from snapshot.
+          // Delete in dependency order (intel + interactions + relations before npcs).
+          db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ?').run(snapshot.campaign_id);
+          db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ?').run(snapshot.campaign_id);
+          db.prepare('DELETE FROM npc_relations WHERE campaign_id = ?').run(snapshot.campaign_id);
+          db.prepare('DELETE FROM npcs WHERE campaign_id = ?').run(snapshot.campaign_id);
+
+          const insertNpc = db.prepare(
+            'INSERT INTO npcs (id, campaign_id, name, relationship, attitude_score, organization, position, ' +
+            'first_met, last_interaction, backstory, personality_traits, plot_hooks, favors_owed, ' +
+            'notes, stats, skills, created_by, ai_generated_at, tags, pinned, created_at, updated_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const n of envelope.npc_state.npcs) {
+            insertNpc.run(n.id, n.campaign_id, n.name, n.relationship, n.attitude_score, n.organization,
+              n.position, n.first_met, n.last_interaction, n.backstory, n.personality_traits, n.plot_hooks,
+              n.favors_owed, n.notes, n.stats, n.skills, n.created_by, n.ai_generated_at, n.tags,
+              n.pinned, n.created_at, n.updated_at);
+          }
+
+          const insertRel = db.prepare(
+            'INSERT INTO npc_relations (id, campaign_id, source_npc_id, target_npc_id, target_label, ' +
+            'relation_type, attitude_score, description, visibility, pinned, created_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const r of envelope.npc_state.npc_relations) {
+            insertRel.run(r.id, r.campaign_id, r.source_npc_id, r.target_npc_id, r.target_label,
+              r.relation_type, r.attitude_score, r.description, r.visibility, r.pinned, r.created_at);
+          }
+
+          const insertInt = db.prepare(
+            'INSERT INTO npc_interactions (id, campaign_id, npc_id, session_id, summary, outcome, created_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const i of envelope.npc_state.npc_interactions) {
+            insertInt.run(i.id, i.campaign_id, i.npc_id, i.session_id, i.summary, i.outcome, i.created_at);
+          }
+
+          const insertIntel = db.prepare(
+            'INSERT INTO campaign_intel (id, campaign_id, source, source_ref, description, estimated_value, ' +
+            'loot_type, hot, acquired_at, attributed_npc_id, attributed_at, resolved_at, created_at) ' +
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const intel of envelope.npc_state.campaign_intel) {
+            insertIntel.run(intel.id, intel.campaign_id, intel.source, intel.source_ref, intel.description,
+              intel.estimated_value, intel.loot_type, intel.hot, intel.acquired_at,
+              intel.attributed_npc_id, intel.attributed_at, intel.resolved_at, intel.created_at);
+          }
+        } else {
+          // V2 fallback: trim only rows created after the snapshot point
+          db.prepare('DELETE FROM npc_interactions WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+          db.prepare('DELETE FROM npc_relations WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+          db.prepare('DELETE FROM npcs WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+          db.prepare('DELETE FROM campaign_intel WHERE campaign_id = ? AND created_at > ?').run(snapshot.campaign_id, envelope.captured_at);
+        }
 
         if (envelope.session) {
           // Check if the session from the snapshot still exists (it may have been clobbered above if it started after captured_at, but snapshot sessions should predate captured_at)
