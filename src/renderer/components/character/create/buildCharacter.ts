@@ -32,16 +32,13 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
   const baseEmp = stats.EMP ?? 2;
   const calculatedHumanity = baseEmp * 10 - cyberwareCost;
 
-  // CPR rule: effective EMP = floor(currentHumanity / 10)
-  const effectiveEmp = Math.max(0, Math.floor(calculatedHumanity / 10));
-
   return {
     name: sanitizeText(character.name, 100) ?? '',
     role: character.role ?? 'Solo',
     handle: sanitizeText(character.handle, 100) || undefined,
-    stats: effectiveEmp !== baseEmp
-      ? { ...character.stats, EMP: effectiveEmp }
-      : character.stats,
+    // stats.EMP is always the BASE value (never mutated by cyberware).
+    // Effective EMP is derived at render time: floor(currentHumanity / 10).
+    stats: character.stats,
     hp: character.hp ?? { current: derived.hp, max: derived.hp },
     humanity: character.humanity ?? calculatedHumanity,
     death_save: character.death_save ?? derived.deathSave,
