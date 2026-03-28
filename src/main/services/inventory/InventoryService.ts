@@ -150,28 +150,38 @@ export class InventoryService {
         'INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
       ).run(characterId, newBalance, now);
 
-      // 4. Insert inventory items
+      // 4. Insert inventory items.
+      // Cyberware is always inserted as individual quantity=1 rows so each unit
+      // can be independently slotted (e.g. left/right cybereye) and equipped.
       const itemIds: string[] = [];
       for (const r of resolved) {
-        const id = uuidv4();
-        itemIds.push(id);
-        const row: InventoryItem = {
-          id,
-          character_id: characterId,
-          item_key: r.key,
-          item_name: typeof r.item.name === 'string' ? r.item.name : r.key,
-          item_category: r.catalogCategory,
-          item_data: JSON.stringify(r.item),
-          quantity: r.quantity,
-          purchase_price: r.cost,
-          acquired_at: now,
-          equipped: 0,
-        };
-        this.db.getDatabase().prepare(`
-          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(row.id, row.character_id, row.item_key, row.item_name, row.item_category, row.item_data, row.quantity, row.purchase_price, row.acquired_at);
-        insertedItems.push(row);
+        const isCyberware = r.catalogCategory === 'cyberware';
+        const insertCount = isCyberware ? r.quantity : 1;
+        const unitQuantity = isCyberware ? 1 : r.quantity;
+        const itemData = JSON.stringify(r.item);
+        const itemName = typeof r.item.name === 'string' ? r.item.name : r.key;
+
+        for (let u = 0; u < insertCount; u++) {
+          const id = uuidv4();
+          itemIds.push(id);
+          const row: InventoryItem = {
+            id,
+            character_id: characterId,
+            item_key: r.key,
+            item_name: itemName,
+            item_category: r.catalogCategory,
+            item_data: itemData,
+            quantity: unitQuantity,
+            purchase_price: r.cost,
+            acquired_at: now,
+            equipped: 0,
+          };
+          this.db.getDatabase().prepare(`
+            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(row.id, row.character_id, row.item_key, row.item_name, row.item_category, row.item_data, row.quantity, row.purchase_price, row.acquired_at);
+          insertedItems.push(row);
+        }
       }
 
       // 5. Insert transaction record
@@ -226,7 +236,7 @@ export class InventoryService {
    * SEC: Filters by BOTH id AND character_id to prevent cross-character access.
    * When equipping armor, auto-unequips any existing armor that covers the same slot.
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set'): { equipped: InventoryItem; unequipped: InventoryItem[] } {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'left' | 'right'): { equipped: InventoryItem; unequipped: InventoryItem[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
@@ -235,28 +245,38 @@ export class InventoryService {
 
     const unequipped: InventoryItem[] = [];
 
-    // Determine the slot to assign when equipping armor
+    // Determine the slot to assign when equipping
+    const ARMOR_SLOT_VALUES = new Set<string>(['head', 'body', 'set']);
     let newSlot: string | null = item.slot ?? null;
     if (equipped && item.item_category === 'armor') {
       try {
         const parsed = JSON.parse(item.item_data) as Record<string, unknown>;
         const isSet = parsed.is_set === true;
         const covers = safeParseCovers(item.item_data);
-        if (forcedSlot) newSlot = forcedSlot;
+        if (forcedSlot && ARMOR_SLOT_VALUES.has(forcedSlot)) newSlot = forcedSlot;
         else if (isSet) newSlot = 'set';
         else if (covers.length === 1) newSlot = covers[0];
         // covers has both and !is_set and no forcedSlot → leave null
       } catch { /* keep existing slot */ }
+    } else if (equipped && forcedSlot && item.item_category === 'cyberware') {
+      // Cyberware L/R slot assignment — restricted to cyberware only so gear/weapons
+      // cannot receive a spurious slot value.
+      newSlot = forcedSlot;
     }
 
     const result = this.db.getDatabase().transaction(() => {
       if (equipped && item.item_category === 'armor') {
         const incomingCovers = safeParseCovers(item.item_data);
-        // Determine which slots the incoming armor will occupy (for conflict eviction)
-        const slotsToEvict: ('head' | 'body')[] = forcedSlot === 'set'
+        // Determine which slots the incoming armor will occupy (for conflict eviction).
+        // Guard: only treat forcedSlot as an armor slot if it is actually an armor value;
+        // 'left'/'right' are cyberware-only and must not enter eviction logic.
+        const armorSlot = (forcedSlot && ARMOR_SLOT_VALUES.has(forcedSlot))
+          ? forcedSlot as 'head' | 'body' | 'set'
+          : undefined;
+        const slotsToEvict: ('head' | 'body')[] = armorSlot === 'set'
           ? ['head', 'body']
-          : forcedSlot
-            ? [forcedSlot]
+          : armorSlot
+            ? [armorSlot]
             : incomingCovers;
         const equippedArmor = this.db.getDatabase()
           .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
