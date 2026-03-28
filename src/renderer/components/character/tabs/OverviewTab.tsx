@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { useReputationStore } from '@/state/reputationStore';
@@ -8,6 +7,7 @@ import { getSkillCostMultiplier } from '@/components/character/create/wizardStat
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
+import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 
 interface OverviewTabProps {
   character: CyberpunkCharacter;
@@ -15,18 +15,26 @@ interface OverviewTabProps {
 
 const STAT_NAMES: (keyof CharacterStats)[] = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'];
 
+function statColor(value: number | undefined): string {
+  if (value === undefined) return 'text-[#3a5a6a]';
+  if (value >= 9) return 'text-[#00f0ff]';
+  if (value >= 7) return 'text-[#5ba4d8]';
+  if (value >= 4) return 'text-[#a8c4d4]';
+  return 'text-[#f03a47]';
+}
+
 function getHpColor(pct: number): string {
-  if (pct > 50) return 'bg-neon-green';
-  if (pct >= 25) return 'bg-warning';
-  return 'bg-danger';
+  if (pct > 50) return '#00f0ff';
+  if (pct >= 25) return '#ffb627';
+  return '#f03a47';
 }
 
 function heatColor(level: number | undefined): string {
-  if (level === undefined) return 'text-text-muted';
-  if (level >= 9) return 'text-danger';
-  if (level >= 6) return 'text-warning';
-  if (level >= 3) return 'text-amber';
-  return 'text-neon-green';
+  if (level === undefined) return 'text-[#3a5a6a]';
+  if (level >= 9) return 'text-[#f03a47]';
+  if (level >= 6) return 'text-[#ffb627]';
+  if (level >= 3) return 'text-[#ffb627]';
+  return 'text-[#00f0ff]';
 }
 
 export function OverviewTab({ character }: OverviewTabProps) {
@@ -73,153 +81,207 @@ export function OverviewTab({ character }: OverviewTabProps) {
   const currentHp = hp?.current ?? 0;
   const maxHp = hp?.max ?? 0;
   const hpPct = maxHp > 0 ? (currentHp / maxHp) * 100 : 0;
+  const hpBarColor = getHpColor(hpPct);
 
   return (
-    <div className="space-y-6 pt-4">
+    <div className="space-y-2 pt-3">
+
       {/* Stats Grid */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Stats</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-5 gap-2">
-            {STAT_NAMES.map((stat) => (
-              <div key={stat} className="flex flex-col items-center rounded-none border border-border/50 p-2">
-                <span className="text-xs text-text-muted">{stat}</span>
-                <span className="text-lg font-bold text-text">
-                  {stats?.[stat] ?? '—'}
-                </span>
-              </div>
-            ))}
+      <ScanPanel>
+        <SectionLabel label="Stats" />
+        <div className="px-3 py-2">
+          <div className="grid grid-cols-5 gap-1.5">
+            {STAT_NAMES.map((stat) => {
+              const value = stats?.[stat];
+              return (
+                <div key={stat as string} className="flex flex-col items-center border border-[#1a2a3a] py-2 px-1">
+                  <span
+                    className="text-[9px] tracking-[0.14em] uppercase text-[#5a8a9a]"
+                    style={{ fontFamily: "'Rajdhani', sans-serif" }}
+                  >
+                    {stat as string}
+                  </span>
+                  <span
+                    className={`text-lg font-bold tabular-nums ${statColor(value)}`}
+                    style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                  >
+                    {value ?? '—'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </ScanPanel>
 
       {/* HP Tracker */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">Hit Points</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {hp ? (
-            <div className="space-y-2">
-              <div className="flex justify-between text-sm">
-                <span className="text-text-muted">HP</span>
-                <span className="text-text">{currentHp} / {maxHp}</span>
-              </div>
-              <div className="h-1.5 w-full rounded-none bg-surface-elevated overflow-hidden">
-                <div
-                  className={`h-full rounded-none transition-all ${getHpColor(hpPct)}`}
-                  style={{ width: `${Math.min(100, hpPct)}%` }}
-                />
-              </div>
+      <ScanPanel>
+        <div className="flex items-baseline gap-2 px-3 py-1.5 border-b border-[#00f0ff]/8">
+          <span
+            className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
+            style={{ fontFamily: "'Rajdhani', sans-serif" }}
+          >
+            Hit Points
+          </span>
+          <span
+            className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
+            style={{ fontFamily: "'Rajdhani', sans-serif" }}
+          >
+            {currentHp} / {maxHp}
+          </span>
+        </div>
+        {hp ? (
+          <div className="px-3 py-2 space-y-1.5">
+            <div className="h-1.5 w-full bg-[#0f1620] rounded-none overflow-hidden">
+              <div
+                className="h-full rounded-none transition-all"
+                style={{ width: `${Math.min(100, hpPct)}%`, backgroundColor: hpBarColor, boxShadow: `0 0 6px ${hpBarColor}50` }}
+              />
             </div>
-          ) : (
-            <p className="text-sm text-text-muted">No HP data</p>
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        ) : (
+          <p
+            className="px-3 py-2 text-[10px] tracking-[0.1em] uppercase text-[#2a4a5a]"
+            style={{ fontFamily: "'Rajdhani', sans-serif" }}
+          >
+            No HP data
+          </p>
+        )}
+      </ScanPanel>
 
-      {/* IP, Role Ability & Reputation */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Improvement Points</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-1">
-              <div className="flex justify-between items-start">
-                <div className="flex flex-col">
-                  <span className={`text-2xl font-bold ${canUpgrade ? 'text-neon-green' : 'text-text'}`}>
-                    {currentIp}
-                  </span>
-                  <span className="text-xs text-text-muted">available</span>
-                </div>
-                <span className="text-xs text-text-muted">/ {lifetimeEarned} earned</span>
-              </div>
-              {nextUpgrade && (
-                <p className="text-xs text-text-muted">
-                  {nextUpgrade.cost - currentIp > 0
-                    ? `${nextUpgrade.cost - currentIp} IP away from ${nextUpgrade.label}`
-                    : `${nextUpgrade.label} — ready to upgrade`}
-                </p>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+      {/* IP + Role Ability + Reputation row */}
+      <div className="grid grid-cols-3 gap-2">
 
+        {/* Improvement Points */}
+        <ScanPanel>
+          <SectionLabel label="IP" />
+          <div className="px-3 py-2">
+            <span
+              className={`text-2xl font-bold tabular-nums ${canUpgrade ? 'text-[#00f0ff]' : 'text-[#a8c4d4]'}`}
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {currentIp}
+            </span>
+            {nextUpgrade && (
+              <p
+                className="text-[9px] tracking-[0.08em] text-[#3a6a80] mt-0.5 truncate"
+                style={{ fontFamily: "'Rajdhani', sans-serif" }}
+              >
+                {nextUpgrade.cost - currentIp > 0
+                  ? `${nextUpgrade.cost - currentIp} to next`
+                  : 'ready to upgrade'}
+              </p>
+            )}
+          </div>
+        </ScanPanel>
 
+        {/* Role Ability */}
         {character.role && ROLE_ABILITIES[character.role] && (() => {
           const currentRank = character.role_ability_rank ?? 0;
           const atMaxRank = currentRank >= 10;
           const upgradeCost = (currentRank + 1) * 60;
           const canAffordRank = currentIp >= upgradeCost;
           return (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm">
-                  {ROLE_ABILITIES[character.role!].name}
-                  <span className="ml-1 text-xs font-normal text-text-muted">
-                    ({ROLE_ABILITIES[character.role!].stat})
+            <ScanPanel>
+              <SectionLabel label={ROLE_ABILITIES[character.role!].name} />
+              <div className="px-3 py-2 space-y-1.5">
+                <div className="flex items-baseline justify-between">
+                  <span
+                    className="text-2xl font-bold text-[#00f0ff]"
+                    style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                  >
+                    {currentRank || '—'}
                   </span>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-1">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-2xl font-bold text-neon-cyan">{currentRank || '—'}</span>
-                    {!atMaxRank && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs text-text-muted font-mono">{upgradeCost} IP</span>
-                        <button
-                          disabled={!canAffordRank || roleUpgrading || !campaignId}
-                          onClick={() => void handleUpgradeRoleAbility()}
-                          className="text-xs px-1.5 py-0.5 rounded-none border border-neon-cyan/40 text-neon-cyan disabled:opacity-30 disabled:cursor-not-allowed hover:bg-neon-cyan/10"
-                          title={!canAffordRank ? `Need ${upgradeCost} IP` : `Upgrade to rank ${currentRank + 1}`}
-                        >{roleUpgrading ? '…' : '^'}</button>
-                      </div>
-                    )}
-                  </div>
-                  {roleUpgradeError && <p className="text-xs text-danger">{roleUpgradeError}</p>}
+                  {!atMaxRank && (
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="text-[9px] text-[#3a6a80] tabular-nums"
+                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                      >
+                        {upgradeCost} IP
+                      </span>
+                      <button
+                        disabled={!canAffordRank || roleUpgrading || !campaignId}
+                        onClick={() => void handleUpgradeRoleAbility()}
+                        className="text-[9px] px-1 py-0.5 border border-[#00f0ff]/40 text-[#00f0ff] disabled:opacity-30 disabled:cursor-not-allowed hover:bg-[#00f0ff]/10 transition-colors"
+                        style={{ fontFamily: "'Rajdhani', sans-serif" }}
+                        title={!canAffordRank ? `Need ${upgradeCost} IP` : `Upgrade to rank ${currentRank + 1}`}
+                      >
+                        {roleUpgrading ? '…' : '^'}
+                      </button>
+                    </div>
+                  )}
                 </div>
-              </CardContent>
-            </Card>
+                {/* 10-segment rank bar */}
+                <div className="flex gap-0.5">
+                  {Array.from({ length: 10 }).map((_, i) => (
+                    <div
+                      key={i}
+                      className="flex-1 h-1"
+                      style={{ backgroundColor: i < currentRank ? '#00f0ff' : '#1a2030' }}
+                    />
+                  ))}
+                </div>
+                {roleUpgradeError && (
+                  <p className="text-[9px] text-[#f03a47]" style={{ fontFamily: "'Rajdhani', sans-serif" }}>
+                    {roleUpgradeError}
+                  </p>
+                )}
+              </div>
+            </ScanPanel>
           );
         })()}
 
+        {/* Reputation */}
+        <ScanPanel>
+          <SectionLabel label="Reputation" />
+          <div className="px-3 py-2">
+            <span
+              className="text-2xl font-bold text-[#a8c4d4]"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {repStatus?.base ?? '—'}
+            </span>
+          </div>
+        </ScanPanel>
 
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Reputation</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <span className="font-mono text-2xl text-text">{repStatus?.base ?? '—'}</span>
-            </CardContent>
-          </Card>
-        </div>
+      </div>
 
-      {/* Reputation & Heat Summary — full detail in Reputation dashboard */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm uppercase tracking-wider text-text-muted">
-            Corpo Heat
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-3 text-sm">
+      {/* Corpo Heat */}
+      <ScanPanel>
+        <SectionLabel label="Corpo Heat" />
+        <div className="px-3 py-2 flex gap-8">
           <div>
-            <div className="text-xs text-text-muted uppercase tracking-wider mb-1">Heat Level</div>
-            <div className={`font-mono text-2xl ${heatColor(repStatus?.corpo_heat?.level)}`}>
+            <span
+              className="text-[9px] tracking-[0.16em] uppercase text-[#3a5a6a] block"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              Heat Level
+            </span>
+            <span
+              className={`text-2xl font-bold tabular-nums ${heatColor(repStatus?.corpo_heat?.level)}`}
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
               {repStatus?.corpo_heat?.level != null ? repStatus.corpo_heat.level.toFixed(1) : '—'}
-            </div>
+            </span>
           </div>
           <div>
-            <div className="text-xs text-text-muted uppercase tracking-wider mb-1">Tier</div>
-            <div className="font-mono text-sm text-text">
+            <span
+              className="text-[9px] tracking-[0.16em] uppercase text-[#3a5a6a] block"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              Tier
+            </span>
+            <span
+              className="text-sm text-[#a8c4d4]"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
               {repStatus?.corpo_heat?.consequence_tier ?? '—'}
-            </div>
+            </span>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </ScanPanel>
+
     </div>
   );
 }
