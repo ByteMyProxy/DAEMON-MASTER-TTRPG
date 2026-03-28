@@ -62,8 +62,13 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     }
   }, [selectedCampaignId, fetchCharacter, clear]);
 
-  // Push initial 'library' history entry once on mount
+  // Push initial 'library' history entry once on mount — only for fresh windows.
+  // Restored windows already have a history stack; unconditionally pushing 'library'
+  // would append to it (not prepend), making historyEntry === 'library' and
+  // resetting the view back to the library list instead of the restored route.
   useEffect(() => {
+    const w = useWindowManagerStore.getState().windows.find((win) => win.id === windowId);
+    if (w && w.historyIndex >= 0) return; // restored window — preserve existing history
     pushHistory('library');
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 

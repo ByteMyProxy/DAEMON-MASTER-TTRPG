@@ -19,9 +19,14 @@ const SOURCE_LABELS: Record<SourceType, string> = {
 
 function closeSelf() {
   const { windows, closeWindow } = useWindowManagerStore.getState();
-  const win = windows.find((w) => w.componentKey === 'adjustEB');
+  const win = windows.find((w: { componentKey: string; id: string }) => w.componentKey === 'adjustEB');
   if (win) closeWindow(win.id);
 }
+
+const INPUT_CLASS =
+  'w-full rounded-none border border-[#1a2a3a] bg-[#0a0e14] px-3 py-2 text-sm text-[#a8c4d4] placeholder:text-[#2a4a5a] focus:outline-none focus:border-[#00f0ff]/60 focus:ring-0';
+
+const LABEL_CLASS = 'text-[10px] font-semibold tracking-[0.22em] uppercase text-[#5a8a9a]';
 
 export function AdjustEBWindow({ characterId }: AdjustEBWindowProps) {
   const { adjustBalance, fetchTransactions } = useInventoryStore();
@@ -75,36 +80,52 @@ export function AdjustEBWindow({ characterId }: AdjustEBWindowProps) {
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!characterId || !UUID_RE.test(characterId)) {
-    return <div className="p-6 text-sm text-text-muted">No character selected.</div>;
+    return (
+      <div
+        className="p-6 text-[10px] tracking-[0.16em] uppercase text-[#2a4a5a]"
+        style={{ fontFamily: "'Rajdhani', sans-serif" }}
+      >
+        No character selected.
+      </div>
+    );
   }
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto p-6 space-y-4">
+    <div className="flex flex-col h-full overflow-y-auto p-4 space-y-3 bg-[#0a0e14]">
+
       {/* Mode toggle */}
-      <div className="flex gap-2">
-        <Button
+      <div className="flex gap-0 border border-[#1a2a3a]">
+        <button
           type="button"
-          size="sm"
-          variant={mode === 'add' ? 'default' : 'outline'}
-          className="flex-1"
           onClick={() => setMode('add')}
+          className={`flex-1 py-2 text-[10px] font-semibold tracking-[0.18em] uppercase transition-colors ${
+            mode === 'add'
+              ? 'bg-[#00f0ff]/10 text-[#00f0ff] border-r border-[#1a2a3a]'
+              : 'bg-transparent text-[#3a6a80] hover:text-[#5a8a9a] border-r border-[#1a2a3a]'
+          }`}
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
         >
           Add EB
-        </Button>
-        <Button
+        </button>
+        <button
           type="button"
-          size="sm"
-          variant={mode === 'spend' ? 'default' : 'outline'}
-          className="flex-1"
           onClick={() => setMode('spend')}
+          className={`flex-1 py-2 text-[10px] font-semibold tracking-[0.18em] uppercase transition-colors ${
+            mode === 'spend'
+              ? 'bg-[#ffb627]/10 text-[#ffb627]'
+              : 'bg-transparent text-[#3a6a80] hover:text-[#5a8a9a]'
+          }`}
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
         >
           Spend EB
-        </Button>
+        </button>
       </div>
 
       {/* Amount */}
       <div className="space-y-1">
-        <label className="text-xs text-text-muted uppercase tracking-wider">Amount (eb)</label>
+        <label className={LABEL_CLASS} style={{ fontFamily: "'Rajdhani', sans-serif" }}>
+          Amount (EB)
+        </label>
         <input
           type="number"
           min={1}
@@ -113,14 +134,16 @@ export function AdjustEBWindow({ characterId }: AdjustEBWindowProps) {
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           placeholder="e.g. 500"
-          className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-neon-cyan"
+          className={INPUT_CLASS}
+          style={{ fontFamily: "'JetBrains Mono', monospace" }}
         />
       </div>
 
       {/* Description */}
       <div className="space-y-1">
-        <label className="text-xs text-text-muted uppercase tracking-wider">
-          Description <span className="text-text-muted/60">(max 200)</span>
+        <label className={LABEL_CLASS} style={{ fontFamily: "'Rajdhani', sans-serif" }}>
+          Description{' '}
+          <span className="text-[#2a4a5a]">(max 200)</span>
         </label>
         <input
           type="text"
@@ -128,17 +151,21 @@ export function AdjustEBWindow({ characterId }: AdjustEBWindowProps) {
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="e.g. Bounty payment for Arasaka job"
-          className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text placeholder:text-text-muted focus:outline-none focus:ring-1 focus:ring-neon-cyan"
+          className={INPUT_CLASS}
+          style={{ fontFamily: "'JetBrains Mono', monospace" }}
         />
       </div>
 
       {/* Source */}
       <div className="space-y-1">
-        <label className="text-xs text-text-muted uppercase tracking-wider">Source</label>
+        <label className={LABEL_CLASS} style={{ fontFamily: "'Rajdhani', sans-serif" }}>
+          Source
+        </label>
         <select
           value={source}
           onChange={(e) => setSource(e.target.value as SourceType)}
-          className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text focus:outline-none focus:ring-1 focus:ring-neon-cyan"
+          className={INPUT_CLASS}
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
         >
           {Object.entries(SOURCE_LABELS).map(([value, label]) => (
             <option key={value} value={value}>{label}</option>
@@ -146,13 +173,25 @@ export function AdjustEBWindow({ characterId }: AdjustEBWindowProps) {
         </select>
       </div>
 
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && (
+        <p
+          className="text-[10px] text-[#f03a47]"
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
+        >
+          {error}
+        </p>
+      )}
 
-      <div className="flex justify-end gap-2 pt-2">
+      <div className="flex justify-end gap-2 pt-1">
         <Button type="button" variant="outline" onClick={closeSelf} disabled={loading}>
           Cancel
         </Button>
-        <Button type="button" onClick={handleSubmit} disabled={loading}>
+        <Button
+          type="button"
+          onClick={handleSubmit}
+          disabled={loading}
+          className="border border-[#ffb627]/60 text-[#ffb627] bg-[#ffb627]/10 hover:bg-[#ffb627]/20 disabled:opacity-40"
+        >
           {loading ? 'Saving...' : mode === 'add' ? 'Add EB' : 'Spend EB'}
         </Button>
       </div>

@@ -1,11 +1,10 @@
 import { useEffect } from 'react';
-import { Heart, Trash2 } from 'lucide-react';
+import { Heart, Trash2, ShoppingCart } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { useInventoryStore } from '@/state/inventoryStore';
 import type { Transaction } from '@/state/inventoryStore';
+import { useCartStore } from '@/state/cartStore';
 import { CatalogBrowser } from './CatalogBrowser';
 import { CartPanel } from './CartPanel';
 
@@ -30,14 +29,25 @@ export function MarketPage({ characterId, initialCategory, initialSearch }: Mark
     <div className="pt-4 space-y-4">
       {/* Balance banner */}
       <div className="flex items-center justify-between px-1">
-        <h3 className="text-sm font-semibold text-text">Night Market</h3>
+        <span
+          className="text-[10px] font-semibold tracking-[0.22em] uppercase text-[#00f0ff]"
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
+        >
+          Night Market
+        </span>
         {balance !== null && (
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-text-muted">Balance:</span>
-            <Badge variant="default" className="font-mono text-amber bg-amber/10 border-amber/30">
-              {balance}eb
-            </Badge>
-          </div>
+          <span
+            className="text-sm font-bold tabular-nums text-[#ffb627]"
+            style={{ fontFamily: "'JetBrains Mono', monospace" }}
+          >
+            {balance.toLocaleString()}
+            <span
+              className="text-xs ml-1 text-[#ffb627]/70"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              eb
+            </span>
+          </span>
         )}
       </div>
 
@@ -45,12 +55,19 @@ export function MarketPage({ characterId, initialCategory, initialSearch }: Mark
         {/* Left: Catalog + Inventory tabs */}
         <div className="lg:col-span-2">
           <Tabs defaultValue="shop">
-            <TabsList>
-              <TabsTrigger value="shop">Shop</TabsTrigger>
-              <TabsTrigger value="wishlist">
-                Wishlist {wishlist.length > 0 && `(${wishlist.length})`}
-              </TabsTrigger>
-              <TabsTrigger value="ledger">Ledger</TabsTrigger>
+            <TabsList className="rounded-none bg-[#0a0e14] border border-[#1a2a3a] h-auto p-0 gap-0">
+              {(['shop', 'wishlist', 'ledger'] as const).map((tab) => (
+                <TabsTrigger
+                  key={tab}
+                  value={tab}
+                  className="rounded-none text-[10px] font-semibold tracking-[0.18em] uppercase px-4 py-2 text-[#3a6a80] data-[state=active]:bg-[#00f0ff]/8 data-[state=active]:text-[#00f0ff] data-[state=active]:shadow-none border-r border-[#1a2a3a] last:border-r-0"
+                  style={{ fontFamily: "'Rajdhani', sans-serif" }}
+                >
+                  {tab === 'wishlist' && wishlist.length > 0
+                    ? `Wishlist (${wishlist.length})`
+                    : tab.charAt(0).toUpperCase() + tab.slice(1)}
+                </TabsTrigger>
+              ))}
             </TabsList>
 
             <TabsContent value="shop" className="mt-3">
@@ -91,12 +108,34 @@ interface WishlistPanelProps {
 }
 
 function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
+  const addToCart = useCartStore((s) => s.addItem);
+
+  function handleAddToCart(item: WishlistItem) {
+    let cost = 0;
+    let category = 'gear';
+    try {
+      const data = JSON.parse(item.item_data) as Record<string, unknown>;
+      if (typeof data.cost === 'number') cost = data.cost;
+      if (typeof data.category === 'string') category = data.category;
+      else if (typeof data.type === 'string') category = data.type;
+    } catch { /* use defaults */ }
+    addToCart({ itemKey: item.item_key, name: item.item_name, cost, category });
+  }
+
   if (wishlist.length === 0) {
     return (
-      <div className="text-center py-8 space-y-2">
-        <Heart className="w-8 h-8 text-text-muted/30 mx-auto" />
-        <p className="text-sm text-text-muted">No wishlist items yet</p>
-        <p className="text-xs text-text-muted/60">
+      <div className="flex flex-col items-center py-8 gap-2">
+        <Heart className="w-6 h-6 text-[#1a3a4a]" />
+        <p
+          className="text-[10px] tracking-[0.16em] uppercase text-[#2a4a5a]"
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
+        >
+          No wishlist items yet
+        </p>
+        <p
+          className="text-[10px] text-[#1a3a4a] text-center max-w-[220px]"
+          style={{ fontFamily: "'Rajdhani', sans-serif" }}
+        >
           Browse the shop and click the heart icon to save items for later
         </p>
       </div>
@@ -104,26 +143,45 @@ function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       {wishlist.map((item) => (
-        <Card key={item.id} className="border-border bg-surface">
-          <CardContent className="p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex-1 min-w-0">
-                <p className="text-sm text-text truncate">{item.item_name}</p>
-                <p className="text-xs text-text-muted font-mono truncate">{item.item_key}</p>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 w-7 p-0 text-text-muted hover:text-danger"
-                onClick={() => onRemove(item.id)}
-              >
-                <Trash2 className="w-3 h-3" />
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+        <div
+          key={item.id}
+          className="flex items-center gap-2 px-3 py-2 border border-[#1a2a3a] bg-[#0a0e14]"
+        >
+          <div className="flex-1 min-w-0">
+            <p
+              className="text-[11px] text-[#a8c4d4] truncate"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {item.item_name}
+            </p>
+            <p
+              className="text-[9px] text-[#3a5a6a] truncate"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {item.item_key}
+            </p>
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 w-6 p-0 text-[#3a5a6a] hover:text-[#00f0ff] hover:bg-[#00f0ff]/10"
+            title="Add to cart"
+            onClick={() => handleAddToCart(item)}
+          >
+            <ShoppingCart className="w-3 h-3" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-6 w-6 p-0 text-[#3a5a6a] hover:text-[#f03a47] hover:bg-[#f03a47]/10"
+            title="Remove from wishlist"
+            onClick={() => onRemove(item.id)}
+          >
+            <Trash2 className="w-3 h-3" />
+          </Button>
+        </div>
       ))}
     </div>
   );
@@ -131,11 +189,18 @@ function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
 
 // ── Ledger sub-panel ───────────────────────────────────────────────────────
 
+const TYPE_COLOR: Record<string, string> = {
+  purchase: 'text-[#f03a47] border-[#f03a47]/30 bg-[#f03a47]/8',
+  sell:     'text-[#00f0ff] border-[#00f0ff]/30 bg-[#00f0ff]/8',
+  adjustment: 'text-[#ffb627] border-[#ffb627]/30 bg-[#ffb627]/8',
+  seed:     'text-[#5ba4d8] border-[#5ba4d8]/30 bg-[#5ba4d8]/8',
+};
+
 const TYPE_LABELS: Record<string, string> = {
-  purchase: 'Purchase',
-  sell: 'Sale',
-  adjustment: 'Adjustment',
-  seed: 'Starting Funds',
+  purchase: 'Buy',
+  sell: 'Sell',
+  adjustment: 'Adj',
+  seed: 'Seed',
 };
 
 interface LedgerPanelProps {
@@ -150,33 +215,56 @@ function LedgerPanel({ characterId, transactions, fetchTransactions }: LedgerPan
   }, [characterId, fetchTransactions]);
 
   if (transactions.length === 0) {
-    return <p className="text-sm text-text-muted py-4">No transactions yet</p>;
+    return (
+      <p
+        className="text-[10px] tracking-[0.16em] uppercase text-[#2a4a5a] py-4"
+        style={{ fontFamily: "'Rajdhani', sans-serif" }}
+      >
+        No transactions yet
+      </p>
+    );
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       {transactions.map((tx) => (
-        <Card key={tx.id} className="border-border bg-surface">
-          <CardContent className="p-3">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex-1 min-w-0 space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <Badge variant="default" className="text-xs shrink-0">
-                    {TYPE_LABELS[tx.type] ?? tx.type}
-                  </Badge>
-                  {/* SEC: description is rendered as text node (JSX auto-escaping). Do NOT use dangerouslySetInnerHTML. */}
-                  <p className="text-sm text-text truncate">{tx.description}</p>
-                </div>
-                <p className="text-xs text-text-muted">
-                  {new Date(tx.created_at).toLocaleString()} · Balance after: {tx.balance_after.toLocaleString()}eb
-                </p>
-              </div>
-              <span className={`text-sm font-mono font-semibold shrink-0 ${tx.amount >= 0 ? 'text-neon-green' : 'text-danger'}`}>
-                {tx.amount >= 0 ? '+' : ''}{tx.amount.toLocaleString()}eb
-              </span>
-            </div>
-          </CardContent>
-        </Card>
+        <div
+          key={tx.id}
+          className="flex items-start gap-3 px-3 py-2 border border-[#1a2a3a] bg-[#0a0e14]"
+        >
+          {/* Type badge */}
+          <span
+            className={`text-[9px] font-semibold tracking-[0.14em] uppercase px-1.5 py-0.5 border shrink-0 mt-0.5 ${TYPE_COLOR[tx.type] ?? 'text-[#5a8a9a] border-[#1a2a3a] bg-transparent'}`}
+            style={{ fontFamily: "'Rajdhani', sans-serif" }}
+          >
+            {TYPE_LABELS[tx.type] ?? tx.type}
+          </span>
+
+          {/* Description + timestamp */}
+          <div className="flex-1 min-w-0 space-y-0.5">
+            {/* SEC: description rendered as text node (JSX auto-escaping). Do NOT use dangerouslySetInnerHTML. */}
+            <p
+              className="text-[11px] text-[#a8c4d4] truncate"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {tx.description}
+            </p>
+            <p
+              className="text-[9px] text-[#3a5a6a]"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              {new Date(tx.created_at).toLocaleString()} · after: {tx.balance_after.toLocaleString()}eb
+            </p>
+          </div>
+
+          {/* Amount */}
+          <span
+            className={`text-[11px] font-bold tabular-nums shrink-0 ${tx.amount >= 0 ? 'text-[#00e676]' : 'text-[#f03a47]'}`}
+            style={{ fontFamily: "'JetBrains Mono', monospace" }}
+          >
+            {tx.amount >= 0 ? '+' : ''}{tx.amount.toLocaleString()}eb
+          </span>
+        </div>
       ))}
     </div>
   );

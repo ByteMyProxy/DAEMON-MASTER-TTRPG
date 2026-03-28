@@ -440,19 +440,36 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
     return result;
   }, [catalog]);
 
-  // T1-1 + T1-2: Slot usage for a foundation, aggregating across L+R pairs
-  function getFoundationSlotInfo(foundationName: string): { usedSlots: number; totalSlots: number } {
+  // Foundations with max_per_character=2 (Cybereye, Cyberarm, Cyberleg) — shown as L/R sub-items
+  const pairedFoundations = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of catalog) {
+      if (e.category === 'cyberware' && e.foundational && e.max_per_character === 2) set.add(e.name);
+    }
+    return set;
+  }, [catalog]);
+
+  // Slot usage for a foundation, optionally scoped to a specific L/R slot
+  function getFoundationSlotInfo(
+    foundationName: string,
+    slot?: 'left' | 'right',
+  ): { usedSlots: number; totalSlots: number } {
     const totalSlots =
       catalog.find((e) => e.name === foundationName && e.foundational)?.slots_provided
       ?? FOUNDATION_SLOTS[foundationName]
       ?? 0;
     const usedSlots = parsedCyberwareInventory
       .filter((p) => {
-        // T1-1: market items use `requires`, wizard-seeded items use `installed_in` (may be compound "Name:left")
+        // market items use `requires`; wizard-seeded items use `installed_in` (may be "Name:left")
         const parentRef =
           (p.parsed.requires as string | undefined) ??
           (p.parsed.installed_in as string | undefined)?.split(':')[0];
-        return parentRef === foundationName;
+        if (parentRef !== foundationName) return false;
+        if (!slot) return true;
+        // Per-slot filter: check inv.slot (market) or installed_in suffix (seeded)
+        if (p.slot === slot) return true;
+        const installedInSuffix = (p.parsed.installed_in as string | undefined)?.split(':')[1];
+        return installedInSuffix === slot;
       })
       .reduce((sum, p) => sum + ((p.parsed.slot_cost as number | undefined) ?? 1), 0);
     return { usedSlots, totalSlots };
@@ -539,6 +556,9 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
 
   // Foundation detail panel state
   const foundationSlotInfo = selectedFoundation ? getFoundationSlotInfo(selectedFoundation) : null;
+  const foundationIsPaired = selectedFoundation ? pairedFoundations.has(selectedFoundation) : false;
+  const foundationSlotInfoLeft  = foundationIsPaired && selectedFoundation ? getFoundationSlotInfo(selectedFoundation, 'left')  : null;
+  const foundationSlotInfoRight = foundationIsPaired && selectedFoundation ? getFoundationSlotInfo(selectedFoundation, 'right') : null;
   const foundationOwnedCount = selectedFoundation
     ? inventoryItems.filter((i) => i.item_category === 'cyberware' && i.item_name === selectedFoundation).length
     : 0;
@@ -562,12 +582,32 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
             {/* Cyberware foundation sub-items (inline expansion) */}
             {cat === 'cyberware' && cyberwareExpanded && (
               <>
-                {foundations.map((foundationName) => {
+                {foundations.flatMap((foundationName) => {
+                  if (pairedFoundations.has(foundationName)) {
+                    // Paired foundation (Cybereye, Cyberarm, Cyberleg): show L and R sub-items
+                    return (['left', 'right'] as const).map((side) => {
+                      const { usedSlots, totalSlots } = getFoundationSlotInfo(foundationName, side);
+                      const isOwnedThisSide = inventoryItems.some(
+                        (i) => i.item_category === 'cyberware' && i.item_name === foundationName && i.slot === side
+                      );
+                      return (
+                        <FoundationSubItem
+                          key={`${foundationName}:${side}`}
+                          name={`${foundationName} (${side})`}
+                          usedSlots={usedSlots}
+                          totalSlots={totalSlots}
+                          isOwned={isOwnedThisSide}
+                          isSelected={selectedFoundation === foundationName}
+                          onClick={() => handleFoundationSelect(foundationName)}
+                        />
+                      );
+                    });
+                  }
                   const { usedSlots, totalSlots } = getFoundationSlotInfo(foundationName);
                   const ownedCount = inventoryItems.filter(
                     (i) => i.item_category === 'cyberware' && i.item_name === foundationName
                   ).length;
-                  return (
+                  return [
                     <FoundationSubItem
                       key={foundationName}
                       name={foundationName}
@@ -576,8 +616,8 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
                       isOwned={ownedCount > 0}
                       isSelected={selectedFoundation === foundationName}
                       onClick={() => handleFoundationSelect(foundationName)}
-                    />
-                  );
+                    />,
+                  ];
                 })}
                 <button
                   onClick={handleBorgwareSelect}
@@ -638,11 +678,17 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
             <div className="flex items-center justify-between mb-2 pb-2 border-b border-border">
               <h4 className="text-sm font-semibold text-text font-mono">
                 {selectedFoundation}
-                {foundationSlotInfo && (
+                {foundationIsPaired && foundationSlotInfoLeft && foundationSlotInfoRight ? (
+                  <span className="ml-2 text-xs text-text-muted font-mono">
+                    L: {foundationSlotInfoLeft.usedSlots}/{foundationSlotInfoLeft.totalSlots}
+                    {' · '}
+                    R: {foundationSlotInfoRight.usedSlots}/{foundationSlotInfoRight.totalSlots}
+                  </span>
+                ) : foundationSlotInfo ? (
                   <span className="ml-2 text-xs text-text-muted font-mono">
                     {foundationSlotInfo.usedSlots} / {foundationSlotInfo.totalSlots} Slots
                   </span>
-                )}
+                ) : null}
               </h4>
               <div className="flex items-center gap-1.5">
                 <span className="text-[11px] text-text-muted">Install:</span>
