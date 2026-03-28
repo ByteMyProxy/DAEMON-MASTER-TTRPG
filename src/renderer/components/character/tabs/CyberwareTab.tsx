@@ -90,14 +90,25 @@ function normalizeCyberwareItem(inv: InventoryItem): AugItem {
   }
 
   // Catalog Cyberware shape (market-purchased)
+  // Location comes from the slot column (set when equipping L/R from GearTab)
+  const slotLocation = (inv.slot === 'left' || inv.slot === 'right') ? inv.slot : undefined;
+  // Derive installedIn from `requires` field (e.g. "Cybereye") + L/R slot if present.
+  // Only set when equipped — unequipped items are in the bag, not yet surgically installed.
+  const requiresFoundation = parsed.requires as string | undefined;
+  const installedIn =
+    requiresFoundation && inv.equipped === 1
+      ? slotLocation
+        ? `${requiresFoundation}:${slotLocation}`
+        : requiresFoundation
+      : undefined;
   return {
     inventoryId: inv.id,
     name: inv.item_name,
     type: (parsed.type as string) ?? 'Other',
     humanityCost: (parsed.humanity_loss as string) ?? '?',
     active: inv.equipped === 1,
-    location: undefined,
-    installedIn: undefined,
+    location: slotLocation,
+    installedIn,
     install: parsed.install as InstallVenue | undefined,
     foundational: (parsed.foundational as boolean) ?? false,
     slotsProvided: parsed.slots_provided as number | undefined,
@@ -679,7 +690,17 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
                   const parentKey = foundation.location
                     ? `${foundation.name}:${foundation.location}`
                     : foundation.name;
-                  const children = members.filter((m) => m.installedIn === parentKey);
+                  // Also capture options stored with only the foundation name (no L/R slot),
+                  // assigning them to the first instance of that foundation name so they
+                  // render under one eye rather than floating orphaned.
+                  const isFirstInstanceOfName =
+                    foundations.findIndex((f) => f.name === foundation.name) ===
+                    foundations.indexOf(foundation);
+                  const children = members.filter(
+                    (m) =>
+                      m.installedIn === parentKey ||
+                      (isFirstInstanceOfName && m.installedIn === foundation.name),
+                  );
                   const slotTotal =
                     foundation.slotsProvided ?? FOUNDATION_SLOTS[foundation.name];
                   const slotUsed = children.reduce((sum, c) => sum + c.slotCost, 0);
