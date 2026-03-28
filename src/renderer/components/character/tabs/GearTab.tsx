@@ -1,6 +1,5 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Shield, ShieldOff, Search, ChevronDown, ChevronRight } from 'lucide-react';
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -94,7 +93,7 @@ function sortItems(items: InventoryItem[]): InventoryItem[] {
 function CategoryBadge({ category }: { category: string }) {
   const style = CATEGORY_STYLE[category] ?? { label: category, className: 'text-text-muted border-border bg-surface-elevated' };
   return (
-    <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-sm border tracking-wide uppercase shrink-0 ${style.className}`}>
+    <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-none border tracking-wide uppercase shrink-0 ${style.className}`}>
       {style.label}
     </span>
   );
@@ -149,7 +148,7 @@ function StatChips({ item }: { item: InventoryItem }) {
       <div className="flex items-center gap-1.5 shrink-0">
         <span className="text-[10px] font-semibold text-warning" style={mono}>SP {sp}</span>
         {slotLabel && (
-          <span className="text-[9px] font-semibold px-1 py-0.5 rounded-sm border border-warning/30 text-warning/70 tracking-wide uppercase">
+          <span className="text-[9px] font-semibold px-1 py-0.5 rounded-none border border-warning/30 text-warning/70 tracking-wide uppercase">
             {slotLabel}
           </span>
         )}
@@ -168,7 +167,7 @@ function StatChips({ item }: { item: InventoryItem }) {
       <div className="flex items-center gap-1.5 shrink-0">
         {showHl && <span className="text-[10px] font-semibold text-danger" style={mono}>{hl} HL</span>}
         {install && (
-          <span className={`text-[9px] px-1 py-0.5 rounded-sm border tracking-wide uppercase ${INSTALL_STYLE[install] ?? 'text-text-muted border-border'}`}>
+          <span className={`text-[9px] px-1 py-0.5 rounded-none border tracking-wide uppercase ${INSTALL_STYLE[install] ?? 'text-text-muted border-border'}`}>
             {install}
           </span>
         )}
@@ -251,7 +250,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
     rows.push(<StatRow key="val" label="Value" value={`${item.purchase_price}eb`} />);
 
   return (
-    <div className="mt-0.5 mx-1 px-3 py-2.5 rounded-sm border border-[#00f0ff]/10 bg-[#00f0ff]/3 space-y-2">
+    <div className="mt-0.5 mx-1 px-3 py-2.5 rounded-none border border-[#00f0ff]/10 bg-[#00f0ff]/3 space-y-2">
       {rows.length > 0 && (
         <div className="grid grid-cols-2 gap-x-6 gap-y-0.5">
           {rows}
@@ -263,7 +262,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
       {onNavigate && (
         <button
           onClick={() => onNavigate('market', toCatalogCategory(cat), item.item_name)}
-          className="text-[9px] text-[#00f0ff]/50 border border-dashed border-[#00f0ff]/20 px-2 py-0.5 rounded-sm hover:text-[#00f0ff]/80 hover:border-[#00f0ff]/40 transition-colors uppercase tracking-[0.12em]"
+          className="text-[9px] text-[#00f0ff]/50 border border-dashed border-[#00f0ff]/20 px-2 py-0.5 rounded-none hover:text-[#00f0ff]/80 hover:border-[#00f0ff]/40 transition-colors uppercase tracking-[0.12em]"
           style={raj}
         >
           View in Market
@@ -298,7 +297,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   return (
     <div>
       <div
-        className={`flex items-center gap-2 py-2 px-3 rounded-sm border transition-colors cursor-pointer ${
+        className={`flex items-center gap-2 py-2 px-3 rounded-none border transition-colors cursor-pointer ${
           isEquipped
             ? 'border-neon-cyan/25 bg-neon-cyan/5'
             : 'border-border/50 bg-transparent hover:border-border'
@@ -474,7 +473,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
               <button
                 key={value}
                 onClick={() => setActiveCategory(value)}
-                className={`text-[9px] font-semibold tracking-[0.14em] uppercase px-2 py-0.5 rounded-sm border transition-colors ${
+                className={`text-[9px] font-semibold tracking-[0.14em] uppercase px-2 py-0.5 rounded-none border transition-colors ${
                   activeCategory === value
                     ? 'border-[#00f0ff]/50 text-[#00f0ff] bg-[#00f0ff]/8'
                     : 'border-[#1a3040] text-[#3a5a6a] hover:text-[#5a8a9a] hover:border-[#2a4a5a]'
@@ -537,82 +536,85 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
   const weapons = character.weapons;
   const armor = normalizeArmor(character.armor);
   const gear = (character.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
+  const mono = { fontFamily: "'JetBrains Mono', monospace" };
+  const raj  = { fontFamily: "'Rajdhani', sans-serif" };
 
   return (
-    <div className="space-y-6 pt-4">
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Weapons</CardTitle></CardHeader>
-        <CardContent>
+    <div className="space-y-2 pt-3">
+
+      {/* Weapons */}
+      <ScanPanel>
+        <SectionLabel label="Weapons" sub={weapons && weapons.length > 0 ? `${weapons.length}` : undefined} />
+        <div className="px-3 py-2 space-y-1.5">
           {!weapons || weapons.length === 0 ? (
-            <p className="text-sm text-text-muted">No weapons</p>
+            <p className="text-[10px] tracking-[0.14em] uppercase text-[#2a4a5a]" style={raj}>No weapons</p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border/50 text-left">
-                    {['Name', 'Type', 'Damage', 'Ammo', 'Eq'].map(h => (
-                      <th key={h} className="pb-2 text-xs text-text-muted font-medium">{h}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {weapons.map((item, i) => !isWeaponObject(item) ? (
-                    <tr key={i} className="border-b border-border/30">
-                      <td colSpan={5} className="py-2 text-text">{item}</td>
-                    </tr>
-                  ) : (
-                    <tr key={i} className="border-b border-border/30">
-                      <td className="py-2 text-text">{item.name}</td>
-                      <td className="py-2"><Badge variant="default">{item.type}</Badge></td>
-                      <td className="py-2 text-text font-mono">{item.damage}</td>
-                      <td className="py-2 text-text">{item.ammo ?? '—'}</td>
-                      <td className="py-2">{item.equipped ? '✓' : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            weapons.map((item, i) => !isWeaponObject(item) ? (
+              <div key={i} className="flex items-center gap-2 min-h-[20px]">
+                <span className="text-[#3a6a80] text-[10px]" style={mono}>›</span>
+                <span className="text-[11px] text-[#a8c4d4] flex-1" style={mono}>{item}</span>
+              </div>
+            ) : (
+              <div key={i} className="flex items-center gap-2 min-h-[20px] flex-wrap">
+                <span className="text-[#3a6a80] text-[10px]" style={mono}>›</span>
+                <span className="text-[11px] text-[#a8c4d4] flex-1" style={mono}>{item.name}</span>
+                {item.type && <Badge variant="default">{item.type}</Badge>}
+                {item.damage && (
+                  <span className="text-[10px] font-semibold text-[#f03a47]" style={mono}>{item.damage}</span>
+                )}
+                {item.ammo && (
+                  <span className="text-[10px] text-[#5a8a9a]" style={mono}>{item.ammo}</span>
+                )}
+              </div>
+            ))
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </ScanPanel>
 
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Armor</CardTitle></CardHeader>
-        <CardContent>
-          {!armor ? <p className="text-sm text-text-muted">No armor equipped</p> : (
-            <div className="space-y-3">
-              {(['head', 'body'] as const).map(loc => {
-                const sp = armor[loc];
-                const pct = sp.max > 0 ? (sp.current / sp.max) * 100 : 0;
-                return (
-                  <div key={loc} className="space-y-1">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-text-muted capitalize">{loc} SP</span>
-                      <span className="text-text">{sp.current} / {sp.max}</span>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-surface-elevated overflow-hidden">
-                      <div className="h-full rounded-full bg-neon-cyan transition-all" style={{ width: `${Math.min(100, pct)}%` }} />
-                    </div>
+      {/* Armor */}
+      <ScanPanel>
+        <SectionLabel label="Armor" />
+        <div className="px-3 py-2 space-y-2">
+          {!armor ? (
+            <p className="text-[10px] tracking-[0.14em] uppercase text-[#2a4a5a]" style={raj}>No armor equipped</p>
+          ) : (
+            (['head', 'body'] as const).map(loc => {
+              const sp = armor[loc];
+              const pct = sp.max > 0 ? (sp.current / sp.max) * 100 : 0;
+              return (
+                <div key={loc} className="space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-[9px] tracking-[0.16em] uppercase text-[#3a5a6a] capitalize" style={raj}>{loc} SP</span>
+                    <span className="text-[10px] tabular-nums text-[#ffb627]" style={mono}>{sp.current} / {sp.max}</span>
                   </div>
-                );
-              })}
-            </div>
+                  <div className="h-1.5 w-full bg-[#0f1620] overflow-hidden">
+                    <div
+                      className="h-full transition-all"
+                      style={{ width: `${Math.min(100, pct)}%`, backgroundColor: '#ffb627', boxShadow: '0 0 4px #ffb62750' }}
+                    />
+                  </div>
+                </div>
+              );
+            })
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </ScanPanel>
 
-      <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">Gear</CardTitle></CardHeader>
-        <CardContent>
-          {gear.length === 0 ? (
-            <p className="text-sm text-text-muted">No gear</p>
-          ) : (
-            <ul className="space-y-1">
-              {gear.map((item, i) => <li key={i} className="text-sm text-text">• {item}</li>)}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+      {/* Gear */}
+      {gear.length > 0 && (
+        <ScanPanel>
+          <SectionLabel label="Gear" sub={`${gear.length}`} />
+          <div className="px-3 py-2 space-y-0.5">
+            {gear.map((item, i) => (
+              <div key={i} className="flex items-start gap-1.5 min-h-[18px]">
+                <span className="text-[#3a6a80] text-[10px] mt-px" style={mono}>›</span>
+                <span className="text-[10px] text-[#a8c4d4]" style={mono}>{item}</span>
+              </div>
+            ))}
+          </div>
+        </ScanPanel>
+      )}
+
     </div>
   );
 }
