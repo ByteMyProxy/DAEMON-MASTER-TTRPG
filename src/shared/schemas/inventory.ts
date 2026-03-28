@@ -68,9 +68,8 @@ export const EquipSchema = {
   required: ['equipped'] as const,
   properties: {
     equipped: { type: 'boolean' as const },
-    // Optional: caller-specified slot for armor that fits either head or body.
-    // Allowed values: 'head' | 'body' | 'set'. Ignored when equipped=false.
-    slot: { type: 'string' as const, enum: ['head', 'body', 'set'] as const },
+    // Optional: caller-specified slot. Armor: 'head' | 'body' | 'set'. Cyberware: 'left' | 'right'. Ignored when equipped=false.
+    slot: { type: 'string' as const, enum: ['head', 'body', 'set', 'left', 'right'] as const },
   },
   additionalProperties: false,
 };

@@ -49,7 +49,7 @@ interface InventoryState {
   fetchInventory: (characterId: string) => Promise<void>;
   checkout: (characterId: string, lineItems: CheckoutLineItem[]) => Promise<void>;
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
-  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => Promise<void>;
+  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') => Promise<void>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   refreshBalance: (characterId: string) => Promise<void>;
@@ -153,9 +153,9 @@ export const useInventoryStore = create<InventoryState>((set) => ({
     }
   },
 
-  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => {
+  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') => {
     try {
-      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' } = { equipped };
+      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'left' | 'right' } = { equipped };
       if (slot) body.slot = slot;
       const result = await apiClient.patch<{ equipped: InventoryItem; unequipped: InventoryItem[] }>(
         `/api/inventory/${encodeURIComponent(characterId)}/items/${encodeURIComponent(inventoryId)}`,
