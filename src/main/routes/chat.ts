@@ -6,6 +6,7 @@ import { ChatService } from '../services/chat/ChatService.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
+import type { BeatChart } from '../../shared/types/session.js';
 
 const router = Router();
 
@@ -293,6 +294,27 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       }
     }
 
+    // Inject beat_chart so the GM can use current beat type to shape narrative.
+    let beatChart: BeatChart | null = null;
+    if (sessionId) {
+      try {
+        const session = await svc.sessionManager.getSession(sessionId);
+        if (session?.beat_chart) {
+          const parsed = JSON.parse(session.beat_chart) as BeatChart;
+          beatChart = {
+            ...parsed,
+            beats: parsed.beats.map(b => ({
+              ...b,
+              subtype: stripHtml(b.subtype),
+              summary: stripHtml(b.summary),
+            })),
+          };
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
     const worldStateJson = JSON.stringify({
       campaign_id: campaignId,
       session_id: sessionId,
@@ -305,6 +327,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(netrunCompact                 ? { netrun_state: netrunCompact }    : {}),
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
+      ...(beatChart                    ? { beat_chart: beatChart }           : {}),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(
