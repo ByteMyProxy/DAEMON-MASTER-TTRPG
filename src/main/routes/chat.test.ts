@@ -296,3 +296,59 @@ describe('Chat API - worldState character injection', () => {
     expect(parsed.inventory[0].item_name).toBe('Breacher');
   });
 });
+
+// ── beat_chart world state injection ───────────────────────────────────────
+
+describe('Chat API - beat_chart world state injection', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('includes beat_chart in world state when session has one', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    const beatChart = {
+      beats: [{ type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false }],
+      current_index: 0,
+      session_start_iso: new Date().toISOString(),
+    };
+    await request(app)
+      .put(`/api/sessions/${sessionId}/beat-chart`)
+      .send(beatChart)
+      .expect(200);
+
+    let capturedWorldState = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
+      async (_hist, _ctx, _rag, worldState) => { capturedWorldState = worldState; return 'prompt'; }
+    );
+    mockCompleteStream();
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'What happens next?' });
+
+    const worldState = JSON.parse(capturedWorldState) as {
+      beat_chart: { current_index: number; beats: Array<{ type: string }> };
+    };
+    expect(worldState.beat_chart).toBeDefined();
+    expect(worldState.beat_chart.current_index).toBe(0);
+    expect(worldState.beat_chart.beats[0].type).toBe('hook');
+  });
+
+  it('omits beat_chart from world state when session has none', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    let capturedWorldState = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
+      async (_hist, _ctx, _rag, worldState) => { capturedWorldState = worldState; return 'prompt'; }
+    );
+    mockCompleteStream();
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'What happens next?' });
+
+    const worldState = JSON.parse(capturedWorldState) as { beat_chart?: unknown };
+    expect(worldState.beat_chart).toBeUndefined();
+  });
+});
