@@ -246,19 +246,21 @@ export class InventoryService {
     const unequipped: InventoryItem[] = [];
 
     // Determine the slot to assign when equipping
+    const ARMOR_SLOT_VALUES = new Set<string>(['head', 'body', 'set']);
     let newSlot: string | null = item.slot ?? null;
     if (equipped && item.item_category === 'armor') {
       try {
         const parsed = JSON.parse(item.item_data) as Record<string, unknown>;
         const isSet = parsed.is_set === true;
         const covers = safeParseCovers(item.item_data);
-        if (forcedSlot) newSlot = forcedSlot;
+        if (forcedSlot && ARMOR_SLOT_VALUES.has(forcedSlot)) newSlot = forcedSlot;
         else if (isSet) newSlot = 'set';
         else if (covers.length === 1) newSlot = covers[0];
         // covers has both and !is_set and no forcedSlot → leave null
       } catch { /* keep existing slot */ }
-    } else if (equipped && forcedSlot) {
-      // Non-armor items (cyberware L/R): apply forcedSlot directly
+    } else if (equipped && forcedSlot && item.item_category === 'cyberware') {
+      // Cyberware L/R slot assignment — restricted to cyberware only so gear/weapons
+      // cannot receive a spurious slot value.
       newSlot = forcedSlot;
     }
 
@@ -266,8 +268,11 @@ export class InventoryService {
       if (equipped && item.item_category === 'armor') {
         const incomingCovers = safeParseCovers(item.item_data);
         // Determine which slots the incoming armor will occupy (for conflict eviction).
-        // forcedSlot is narrowed to armor values here — 'left'|'right' only applies to cyberware.
-        const armorSlot = forcedSlot as 'head' | 'body' | 'set' | undefined;
+        // Guard: only treat forcedSlot as an armor slot if it is actually an armor value;
+        // 'left'/'right' are cyberware-only and must not enter eviction logic.
+        const armorSlot = (forcedSlot && ARMOR_SLOT_VALUES.has(forcedSlot))
+          ? forcedSlot as 'head' | 'body' | 'set'
+          : undefined;
         const slotsToEvict: ('head' | 'body')[] = armorSlot === 'set'
           ? ['head', 'body']
           : armorSlot
