@@ -40,6 +40,7 @@ export interface Mission {
   rewards: MissionReward[];
   revealed_info: string[];
   created_at: string;
+  beat_chart_generated?: boolean;
 }
 
 export interface MissionState {
