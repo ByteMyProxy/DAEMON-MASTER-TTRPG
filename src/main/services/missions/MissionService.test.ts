@@ -34,6 +34,7 @@ const mockLLMClient = {
 
 const mockRAGSearchService = {
   search: vi.fn().mockResolvedValue([]),
+  getGMContext: vi.fn().mockResolvedValue(''),
 } as unknown as RAGSearchService;
 
 const mockCognitiveRenderingService = {
@@ -291,6 +292,111 @@ describe('MissionService', () => {
       expect(mission.objectives[0].description).toContain('&lt;b&gt;');
       expect(mission.npcs[0].name).toContain('&lt;div&gt;');
       expect(mission.complications[0].description).toContain('&lt;style&gt;');
+    });
+  });
+
+  describe('generateMission — beat chart', () => {
+    const baseMissionResponse = {
+      id: 'beat-mission-1',
+      name: 'Arasaka Extraction',
+      type: 'extraction' as const,
+      status: 'available' as const,
+      fixer: 'Rogue',
+      objectives: [{ id: 'obj-1', description: 'Extract the target', status: 'pending' as const, revealed: false }],
+      npcs: [],
+      complications: [],
+      rewards: [],
+      revealed_info: [],
+      created_at: new Date().toISOString(),
+    };
+
+    const makeBeats = (count: number): Array<{ type: string; subtype: string; summary: string; completed: boolean }> => {
+      const beats: Array<{ type: string; subtype: string; summary: string; completed: boolean }> = [];
+      beats.push({ type: 'hook', subtype: 'Opening', summary: 'Ambush at the meet', completed: false });
+      for (let i = 1; i < count - 2; i++) {
+        beats.push({ type: i % 2 === 1 ? 'development' : 'cliffhanger', subtype: 'Mid', summary: 'Things happen', completed: false });
+      }
+      beats.push({ type: 'climax', subtype: 'Showdown', summary: 'Final confrontation', completed: false });
+      beats.push({ type: 'resolution', subtype: 'Aftermath', summary: 'Consequences play out', completed: false });
+      return beats;
+    };
+
+    it('writes beat chart to session when sessionId provided', async () => {
+      const campaign = await createCampaign();
+
+      // Insert a session row directly
+      const sessionId = crypto.randomUUID();
+      db.getDatabase().prepare(
+        'INSERT INTO sessions (id, campaign_id, started_at, name, name_locked) VALUES (?, ?, ?, ?, ?)'
+      ).run(sessionId, campaign.id, new Date().toISOString(), 'Test Session', 0);
+
+      // Mock: first call → mission, second call → beat chart
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) })
+        .mockResolvedValueOnce({ text: JSON.stringify(makeBeats(8)) });
+
+      const mission = await service.generateMission(campaign.id, 'extraction', undefined, sessionId, 4);
+
+      expect(mission.beat_chart_generated).toBe(true);
+
+      const row = db.getDatabase().prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(sessionId) as { beat_chart: string };
+      expect(row.beat_chart).toBeTruthy();
+      const chart = JSON.parse(row.beat_chart);
+      expect(chart.beats).toHaveLength(8);
+      expect(chart.beats[0].type).toBe('hook');
+      expect(chart.current_index).toBe(0);
+    });
+
+    it('skips beat chart when no sessionId', async () => {
+      const campaign = await createCampaign();
+
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) });
+
+      const mission = await service.generateMission(campaign.id, 'extraction');
+
+      expect(mission.beat_chart_generated).toBeFalsy();
+      expect((mockLLMClient.complete as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+    });
+
+    it('returns mission even when beat chart LLM call fails', async () => {
+      const campaign = await createCampaign();
+
+      const sessionId = crypto.randomUUID();
+      db.getDatabase().prepare(
+        'INSERT INTO sessions (id, campaign_id, started_at, name, name_locked) VALUES (?, ?, ?, ?, ?)'
+      ).run(sessionId, campaign.id, new Date().toISOString(), 'Test Session', 0);
+
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) })
+        .mockRejectedValueOnce(new Error('LLM timeout'));
+
+      const mission = await service.generateMission(campaign.id, 'extraction', undefined, sessionId, 4);
+
+      expect(mission).toBeDefined();
+      expect(mission.name).toBe('Arasaka Extraction');
+      expect(mission.beat_chart_generated).toBeFalsy();
+    });
+
+    it('derives correct beat count from sessionLengthHours', async () => {
+      const campaign = await createCampaign();
+
+      const sessionId = crypto.randomUUID();
+      db.getDatabase().prepare(
+        'INSERT INTO sessions (id, campaign_id, started_at, name, name_locked) VALUES (?, ?, ?, ?, ?)'
+      ).run(sessionId, campaign.id, new Date().toISOString(), 'Test Session', 0);
+
+      // sessionLengthHours=2 → Math.max(4, Math.round(2*2)) = 4 beats
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ text: JSON.stringify(baseMissionResponse) })
+        .mockResolvedValueOnce({ text: JSON.stringify(makeBeats(4)) });
+
+      const mission = await service.generateMission(campaign.id, 'extraction', undefined, sessionId, 2);
+
+      expect(mission.beat_chart_generated).toBe(true);
+      const row = db.getDatabase().prepare('SELECT beat_chart FROM sessions WHERE id = ?').get(sessionId) as { beat_chart: string };
+      const chart = JSON.parse(row.beat_chart);
+      expect(chart.beats).toHaveLength(4);
     });
   });
 
