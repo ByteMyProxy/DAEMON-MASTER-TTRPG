@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
-import { app, db, llmClient, chatService, campaignManager, inventoryService } from '../server.js';
+import { app, db, llmClient, chatService, campaignManager, inventoryService, ragSearch } from '../server.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -350,5 +350,56 @@ describe('Chat API - beat_chart world state injection', () => {
 
     const worldState = JSON.parse(capturedWorldState) as { beat_chart?: unknown };
     expect(worldState.beat_chart).toBeUndefined();
+  });
+});
+
+// ── beat_chart RAG injection ────────────────────────────────────────────────
+
+describe('Chat API - beat_chart RAG injection', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('calls getGMContext twice when session has beat_chart set', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    const beatChart = {
+      beats: [{ type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false }],
+      current_index: 0,
+      session_start_iso: new Date().toISOString(),
+    };
+    await request(app)
+      .put(`/api/sessions/${sessionId}/beat-chart`)
+      .send(beatChart)
+      .expect(200);
+
+    const gmContextSpy = vi.spyOn(ragSearch, 'getGMContext');
+    mockCompleteStream();
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'What happens next?' });
+
+    expect(gmContextSpy).toHaveBeenCalledTimes(2);
+    // Promise.all initiates calls left-to-right synchronously — player query is calls[0]
+    const calls = gmContextSpy.mock.calls;
+    expect(calls[0][0].query).toBe('What happens next?');
+    expect(calls[0][1]).toBe(2000);
+    expect(calls[1][0].query).toBe('hook beat how to start cyberpunk adventure');
+    expect(calls[1][1]).toBe(2000);
+  });
+
+  it('calls getGMContext once with full 4000 limit when no beat_chart', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    const gmContextSpy = vi.spyOn(ragSearch, 'getGMContext');
+    mockCompleteStream();
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'Look around.' });
+
+    expect(gmContextSpy).toHaveBeenCalledTimes(1);
+    expect(gmContextSpy.mock.calls[0][1]).toBe(4000);
   });
 });

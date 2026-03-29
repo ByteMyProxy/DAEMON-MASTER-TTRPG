@@ -6,9 +6,17 @@ import { ChatService } from '../services/chat/ChatService.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
-import type { BeatChart } from '../../shared/types/session.js';
+import type { BeatChart, BeatType } from '../../shared/types/session.js';
 
 const router = Router();
+
+const BEAT_TYPE_QUERIES: Record<BeatType, string> = {
+  hook:        'hook beat how to start cyberpunk adventure',
+  development: 'clue discovery development beat investigation',
+  cliffhanger: 'ambush cliffhanger action scene beat',
+  climax:      'climax final battle mission success failure',
+  resolution:  'resolution aftermath consequences beat chart',
+};
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -112,6 +120,25 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
 
     const history = svc.chatService.getHistory(campaignId, sessionId);
 
+    // Resolve beat_chart early so beat-type RAG query can run in parallel with player-message query.
+    let beatChart: BeatChart | null = null;
+    try {
+      const session = await svc.sessionManager.getSession(sessionId);
+      if (session?.beat_chart) {
+        const parsed = JSON.parse(session.beat_chart) as BeatChart;
+        beatChart = {
+          ...parsed,
+          beats: parsed.beats.map(b => ({
+            ...b,
+            subtype: stripHtml(b.subtype),
+            summary: stripHtml(b.summary),
+          })),
+        };
+      }
+    } catch {
+      // non-fatal
+    }
+
     // For long messages, distill a focused RAG query via LLM rather than truncating.
     // Short messages (≤1000 chars) go straight through — no extra latency.
     let ragQuery = content;
@@ -122,7 +149,18 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ).catch(() => ({ text: content.slice(0, 1000) }));
       ragQuery = text.trim().slice(0, 1000);
     }
-    ragContext = await svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT });
+
+    const currentBeat = beatChart?.beats[beatChart.current_index];
+    const beatTypeQuery = currentBeat ? BEAT_TYPE_QUERIES[currentBeat.type] : null;
+    const playerRagMaxLen = beatTypeQuery ? 2000 : 4000;
+
+    const [playerRagContext, beatRagContext] = await Promise.all([
+      svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, playerRagMaxLen),
+      beatTypeQuery
+        ? svc.ragSearch.getGMContext({ query: beatTypeQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).catch(() => '')
+        : Promise.resolve(''),
+    ]);
+    ragContext = beatRagContext ? `${playerRagContext}\n${beatRagContext}` : playerRagContext;
     const character = await svc.campaignManager.exportCharacter(campaignId);
     const campaignCharRow = svc.db.getDatabase()
       .prepare('SELECT id FROM characters WHERE campaign_id = ?')
@@ -289,27 +327,6 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             description: b.description,
             ...(b.outcome ? { outcome: b.outcome } : {}),
           }));
-      } catch {
-        // non-fatal
-      }
-    }
-
-    // Inject beat_chart so the GM can use current beat type to shape narrative.
-    let beatChart: BeatChart | null = null;
-    if (sessionId) {
-      try {
-        const session = await svc.sessionManager.getSession(sessionId);
-        if (session?.beat_chart) {
-          const parsed = JSON.parse(session.beat_chart) as BeatChart;
-          beatChart = {
-            ...parsed,
-            beats: parsed.beats.map(b => ({
-              ...b,
-              subtype: stripHtml(b.subtype),
-              summary: stripHtml(b.summary),
-            })),
-          };
-        }
       } catch {
         // non-fatal
       }
