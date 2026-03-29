@@ -17,7 +17,7 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       throw new ValidationError('Invalid campaign_id format');
     }
 
-    const body = req.body as { type?: MissionType; context?: string; characterId?: string };
+    const body = req.body as { type?: MissionType; context?: string; characterId?: string; sessionLengthHours?: number };
 
     // Validate type
     if (!body.type || !['datasteal', 'extraction', 'sabotage'].includes(body.type)) {
@@ -39,6 +39,16 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       throw new ValidationError('characterId must be a valid UUID');
     }
 
+    // Validate sessionLengthHours (optional)
+    if (body.sessionLengthHours !== undefined) {
+      if (typeof body.sessionLengthHours !== 'number' || !Number.isInteger(body.sessionLengthHours)) {
+        throw new ValidationError('sessionLengthHours must be an integer');
+      }
+      if (body.sessionLengthHours < 1 || body.sessionLengthHours > 12) {
+        throw new ValidationError('sessionLengthHours must be between 1 and 12');
+      }
+    }
+
     let effectiveContext = body.context ?? '';
 
     // Wishlist seeding: append character's wishlist items to mission context
@@ -58,10 +68,13 @@ router.post('/generate/:campaignId', async (req: Request, res: Response, next: N
       }
     }
 
+    const activeSession = await svc.sessionManager.getActiveSession(req.params.campaignId);
     const mission = await svc.missionService.generateMission(
       req.params.campaignId,
       body.type,
-      effectiveContext || undefined
+      effectiveContext || undefined,
+      activeSession?.id,
+      body.sessionLengthHours ?? 4
     );
 
     res.json(mission);
