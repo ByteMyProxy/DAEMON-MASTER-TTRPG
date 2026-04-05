@@ -49,6 +49,7 @@ coverage/
 
 # Claude Code / HumanLayer workflow artifacts
 .omc/
+Taskfile.yml
 
 
 # Docker

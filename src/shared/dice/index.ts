@@ -31,10 +31,17 @@ export function rollD6(rng: RngFn = defaultRng): number {
   return rng(1, 6);
 }
 
+// B6: Defense-in-depth bounds — callers should apply tighter limits at call site.
+// These caps prevent catastrophic array allocation from any future caller.
+const ROLL_DICE_MAX_COUNT = 1000
+const ROLL_DICE_MAX_SIDES = 10000
+
 export function rollDice(count: number, sides: number, rng: RngFn = defaultRng): DiceResult {
+  const safeCount = Math.min(Math.max(0, Math.floor(count)), ROLL_DICE_MAX_COUNT)
+  const safeSides = Math.max(1, Math.min(Math.floor(sides), ROLL_DICE_MAX_SIDES))
   const rolls: number[] = [];
-  for (let i = 0; i < count; i++) {
-    rolls.push(rng(1, sides));
+  for (let i = 0; i < safeCount; i++) {
+    rolls.push(rng(1, safeSides));
   }
   return { rolls, total: rolls.reduce((sum, r) => sum + r, 0) };
 }

@@ -2,7 +2,7 @@ import { useRef, useEffect } from 'react'
 import { Reorder } from 'framer-motion'
 import * as Popover from '@radix-ui/react-popover'
 import {
-  MoreHorizontal, Pin, Dice6,
+  MoreHorizontal, Pin, Dice6, Search,
   MessageSquare, LayoutDashboard, Bot, Users, Swords, Cpu, Map, Globe, Star, BookOpen, Users2, TrendingUp,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -76,7 +76,7 @@ const ICON_MAP: Record<string, LucideIcon> = {
   playerIp: TrendingUp,
 }
 
-export function Dock() {
+export function Dock({ onOpenPalette }: { onOpenPalette?: () => void }) {
   const { items, showLabels, reorder, togglePin } = useDockStore()
   const { openWindow } = useWindowManagerStore()
 
@@ -126,6 +126,18 @@ export function Dock() {
           )
         })}
       </Reorder.Group>
+
+      {/* Command Palette trigger — above Dice Tray */}
+      <div className="p-2 border-t border-border/30 shrink-0">
+        <button
+          onClick={onOpenPalette}
+          className="relative w-full flex flex-col items-center justify-center py-1.5 gap-1 rounded-none hover:bg-amber/5 transition-colors text-text-muted hover:text-text"
+          title="Command Palette (⌘K)"
+        >
+          <Search className="w-5 h-5" />
+          {showLabels && <span className="text-[11px] leading-tight">Search</span>}
+        </button>
+      </div>
 
       {/* Dice Tray — always visible, above More */}
       <div className="p-2 border-t border-border/30 shrink-0">
