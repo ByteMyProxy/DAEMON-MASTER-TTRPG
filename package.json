@@ -71,6 +71,7 @@
   "overrides": {
     "qs": "6.14.2",
     "fast-xml-parser": ">=5.3.6",
-    "rollup": ">=4.59.0"
+    "rollup": ">=4.59.0",
+    "path-to-regexp": "0.1.13"
   }
 }

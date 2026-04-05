@@ -92,6 +92,15 @@ function Dropdown({ label, items }: { label: string; items: DropdownItem[] }) {
 export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
   const [panelOpen, setPanelOpen] = useState(false)
   const panelRef = useRef<HTMLDivElement>(null)
+  // localStorage-gated first-run callout — try/catch required (throws in private browsing)
+  const [showSearchCallout, setShowSearchCallout] = useState(() => {
+    try { return !localStorage.getItem('palette-hint-seen') } catch { return false }
+  })
+
+  function dismissSearchCallout() {
+    setShowSearchCallout(false)
+    try { localStorage.setItem('palette-hint-seen', '1') } catch { /* ignore — private browsing */ }
+  }
   const activeCampaign = useCampaignStore((s) => s.activeCampaign)
   const currentSession = useSessionStore((s) => s.currentSession)
   const { windows, openWindow } = useWindowManagerStore()
@@ -150,13 +159,27 @@ export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void })
 
       {/* Right: Keyboard shortcuts + Active Windows */}
       <div className="flex items-center gap-1">
-      <button
-        onClick={onOpenPalette}
-        title="Search (Cmd+K)"
-        className="flex items-center justify-center w-8 h-7 border border-border bg-surface-raised hover:border-neon-cyan/50 hover:bg-surface transition-colors select-none text-text-muted hover:text-text"
-      >
-        <Search className="w-3.5 h-3.5" />
-      </button>
+      <div className="relative">
+        <button
+          onClick={() => { onOpenPalette?.(); dismissSearchCallout() }}
+          title="Search (Cmd+K)"
+          className="flex items-center gap-1.5 h-7 px-2 border border-border bg-surface-raised hover:border-neon-cyan/50 hover:bg-surface transition-colors select-none text-text-muted hover:text-text"
+        >
+          <Search className="w-3 h-3 shrink-0" />
+          <span className="text-xs hidden sm:inline">Search</span>
+          <kbd className="hidden sm:inline text-[10px] border border-border/50 px-1 rounded">⌘K</kbd>
+        </button>
+        {showSearchCallout && (
+          <div className="absolute right-0 top-full mt-1 z-[300] w-56 border border-neon-cyan/40 bg-surface-raised p-2 shadow-lg text-xs">
+            <p className="text-text-muted mb-1">
+              New: <span className="text-neon-cyan">Command Palette</span> — search windows, roll dice, control combat.
+            </p>
+            <button onClick={dismissSearchCallout} className="text-text-muted/50 hover:text-text-muted underline">
+              Dismiss
+            </button>
+          </div>
+        )}
+      </div>
       <div ref={panelRef} className="relative">
         <button
           onClick={() => setPanelOpen((v) => !v)}
