@@ -161,7 +161,7 @@ export function DesktopShell() {
       <DesktopTopBar onOpenPalette={() => setPaletteOpen(true)} />
       {/* Dock (left sidebar) + Canvas (flex-1, canvas-relative window positioning) */}
       <div className="flex flex-1 overflow-hidden">
-        <Dock />
+        <Dock onOpenPalette={() => setPaletteOpen(true)} />
         <DesktopCanvas />
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
