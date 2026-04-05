@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import { useGMContextStore } from '@/state/gmContextStore';
+import { useDiceStore } from '@/state/diceStore';
+import { useCombatStore } from '@/state/combatStore';
+import { useCampaignStore } from '@/state/campaignStore';
+import { rollRawDice, rollSkillCheck } from '@/lib/diceClient';
 import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
-import { useDiceStore } from '@/state/diceStore';
 
 interface NetrunningState {
   state: NetrunState | null;
@@ -119,7 +122,6 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const newBrainDmg = data.state?.brain_damage ?? 0;
       const delta = newBrainDmg - prevBrainDmg;
       if (delta > 0) {
-        const { useCombatStore } = await import('@/state/combatStore');
         useCombatStore.getState().applyPlayerStatusDelta('combat.hp', -delta);
       }
     } catch (err) {
@@ -414,7 +416,6 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
   const netState = store.state;
   if (!netState?.active) return;
 
-  const { useCampaignStore } = await import('@/state/campaignStore');
   const campaignId = useCampaignStore.getState().activeCampaign?.id;
   if (!campaignId) return;
 
@@ -485,7 +486,6 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
           );
           const iceName = activeIce?.name ?? 'ICE';
           const label = programName ? `${programName} Damage vs ${iceName}` : `Damage vs ${iceName}`;
-          const { rollRawDice } = await import('@/lib/diceClient');
           const diceCount = parseInt(diceExpr.split('d')[0], 10);
           const rollBlock = rollRawDice(label, diceCount, 6);
           useDiceStore.getState().setPendingRoll(rollBlock);
@@ -506,7 +506,6 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
           (ice) => ice.status === 'active'
         );
         if (activeIce) {
-          const { rollSkillCheck } = await import('@/lib/diceClient');
           const interfaceRank = updatedState?.interface_rank ?? 1;
           useDiceStore.getState().setPendingRoll(
             rollSkillCheck(`Defend vs ${activeIce.name}`, interfaceRank, 0, 0)
@@ -525,7 +524,6 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
         const updatedState = useNetrunningStore.getState().state;
         const lastLog = updatedState?.encounter_log?.slice(-1)[0] ?? '';
         if (lastLog.includes('ZAP') && lastLog.includes('SUCCESS')) {
-          const { rollRawDice } = await import('@/lib/diceClient');
           useDiceStore.getState().setPendingRoll(rollRawDice('Zap Damage — 1d6 REZ', 1, 6));
         }
       }
