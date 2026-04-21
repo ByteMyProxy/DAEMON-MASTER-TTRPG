@@ -415,6 +415,18 @@ describe('sanitizeFtsQuery', () => {
     const tokenCount = result.split(' ').length;
     expect(tokenCount).toBe(20);
   });
+
+  it('returns phrase query for named entity in lore-phrased query', () => {
+    expect(sanitizeFtsQuery('What can you tell me about Culper Ring faction?')).toBe('"Culper Ring"');
+  });
+
+  it('returns phrase query for named entity with noise words', () => {
+    expect(sanitizeFtsQuery('who is Johnny Silverhand')).toBe('"Johnny Silverhand"');
+  });
+
+  it('falls back to AND-tokenization when no named entity detected', () => {
+    expect(sanitizeFtsQuery('DV to reload a heavy weapon')).toBe('"DV" "to" "reload" "heavy" "weapon"');
+  });
 });
 
 describe('RAGSearchService - detectExpectedCategories', () => {
