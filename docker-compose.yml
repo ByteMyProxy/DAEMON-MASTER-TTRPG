@@ -32,7 +32,7 @@ services:
       - type: tmpfs
         target: /app/temp-uploads
         tmpfs:
-          size: 268435456  # 256M — accommodates 210MB upload limit + coexisting temp MD during processing
+          size: 1073741824  # 1G — accommodates 500MB upload limit + coexisting temp MD during processing
           # SEC: 0777 is intentional — tmpfs is mounted root-owned at runtime; appuser (non-root
           # system user, not in root group) requires world-write to access it. 0770 would lock
           # appuser out. Compensating control: single-process container (Node.js only); no other
@@ -94,9 +94,10 @@ services:
   tei-embed:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
     # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.9 && docker inspect --format='{{index .RepoDigests 0}}' <image>
-    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.9 for RTX 2000, :89-1.9 for RTX 4000.
-    # Upgraded from 1.6 → 1.9: driver updated to 580 (≥570 required for CUDA 12.9+).
-    image: ghcr.io/huggingface/text-embeddings-inference:86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
+    # Blackwell 12.0 image — targets GeForce RTX 50X0 (sm_120, incl. RTX 5080). Experimental.
+    # Use :86-1.9 for Ampere (RTX 3080), :89-1.9 for Ada Lovelace (RTX 4000), :turing-1.9 for RTX 2000.
+    # Upgraded from 86-1.9 → 120-1.9: host GPU upgraded from RTX 3080 to RTX 5080 (sm_86 → sm_120).
+    image: ghcr.io/huggingface/text-embeddings-inference:120-1.9@sha256:aedf3b34836dc57289583142adcf2b93836cda0736ac8e6ce43691b9c2c67170
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
     command: --model-id mixedbread-ai/mxbai-embed-large-v1 --max-client-batch-size 32
@@ -181,9 +182,10 @@ services:
   tei-rerank:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
     # To update: docker pull ghcr.io/huggingface/text-embeddings-inference:86-1.9 && docker inspect --format='{{index .RepoDigests 0}}' <image>
-    # Ampere 8.6 image — targets RTX 3060/3070/3080/3090, A10, A40 (sm_86). Use :turing-1.9 for RTX 2000, :89-1.9 for RTX 4000.
-    # Upgraded from 1.6 → 1.9: driver updated to 580 (≥570 required for CUDA 12.9+).
-    image: ghcr.io/huggingface/text-embeddings-inference:86-1.9@sha256:ed8f49e5676f11f96f4036860256d2aeddc4440f71f2bab16495e73fbdc17792
+    # Blackwell 12.0 image — targets GeForce RTX 50X0 (sm_120, incl. RTX 5080). Experimental.
+    # Use :86-1.9 for Ampere (RTX 3080), :89-1.9 for Ada Lovelace (RTX 4000), :turing-1.9 for RTX 2000.
+    # Upgraded from 86-1.9 → 120-1.9: host GPU upgraded from RTX 3080 to RTX 5080 (sm_86 → sm_120).
+    image: ghcr.io/huggingface/text-embeddings-inference:120-1.9@sha256:aedf3b34836dc57289583142adcf2b93836cda0736ac8e6ce43691b9c2c67170
     # ACCEPTED RISK: TEI CUDA image requires NVIDIA container runtime which writes device hooks outside /tmp.
     # Compensating controls: no-new-privileges, internal-only bridge network (no host port binding), pinned digest.
     command: --model-id BAAI/bge-reranker-v2-m3 --max-client-batch-size 32
@@ -201,7 +203,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 2G   # bge-reranker-v2-m3 is ~570MB; 2G provides headroom for batched inference
+          memory: 4G   # bge-reranker-v2-m3 is ~570MB; bumped 2G→4G for 120-1.9 image (heavier CUDA 12.9 + Ubuntu 24.04 runtime)
         reservations:
           devices:
             - driver: nvidia
