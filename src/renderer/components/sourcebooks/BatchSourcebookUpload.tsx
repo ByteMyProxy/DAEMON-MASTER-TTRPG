@@ -16,6 +16,7 @@ interface StagedFile {
   key: string;
   file: File;
   slug: string;
+  customSlug: boolean;
   state: FileState;
   errorMsg?: string;
 }
@@ -44,6 +45,7 @@ export function BatchSourcebookUpload() {
           key: makeKey(f),
           file: f,
           slug: bestRegistryMatch(f.name)?.slug ?? '',
+          customSlug: false,
           state: 'pending' as const,
         }));
       return [...prev, ...newEntries];
@@ -66,7 +68,11 @@ export function BatchSourcebookUpload() {
   }
 
   function updateSlug(key: string, slug: string) {
-    setStaged(prev => prev.map(s => s.key === key ? { ...s, slug } : s));
+    if (slug === '__custom') {
+      setStaged(prev => prev.map(s => s.key === key ? { ...s, slug: '', customSlug: true } : s));
+    } else {
+      setStaged(prev => prev.map(s => s.key === key ? { ...s, slug } : s));
+    }
   }
 
   async function handleUploadAll() {
@@ -169,11 +175,12 @@ export function BatchSourcebookUpload() {
               {entry.file.name}
             </span>
             {entry.state === 'pending' && (
-              entry.slug === '__custom'
+              entry.customSlug
                 ? (
                   <input
                     type="text"
                     autoFocus
+                    value={entry.slug}
                     placeholder="my-sourcebook-slug"
                     onChange={e => updateSlug(entry.key, e.target.value)}
                     className="text-xs bg-surface border border-border rounded px-1 py-0.5 text-text shrink-0 w-[200px]"
