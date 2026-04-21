@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <filter id="cyan-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="magenta-glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Void background -->
+  <rect width="100" height="100" fill="#07080c"/>
+
+  <!-- Hex frame — flat-top orientation -->
+  <polygon
+    points="50,5 88,27 88,73 50,95 12,73 12,27"
+    fill="none"
+    stroke="#00f0ff"
+    stroke-width="2.5"
+    stroke-linejoin="round"
+    filter="url(#cyan-glow)"
+  />
+
+  <!-- Circuit node dots at hex vertices -->
+  <circle cx="50" cy="5"  r="3" fill="#00f0ff" filter="url(#cyan-glow)"/>
+  <circle cx="88" cy="27" r="3" fill="#00f0ff" filter="url(#cyan-glow)"/>
+  <circle cx="88" cy="73" r="3" fill="#00f0ff" filter="url(#cyan-glow)"/>
+  <circle cx="50" cy="95" r="3" fill="#00f0ff" filter="url(#cyan-glow)"/>
+  <circle cx="12" cy="73" r="3" fill="#00f0ff" filter="url(#cyan-glow)"/>
+  <circle cx="12" cy="27" r="3" fill="#00f0ff" filter="url(#cyan-glow)"/>
+
+  <!-- Eye almond — the watching daemon -->
+  <path
+    d="M13,50 C30,26 70,26 87,50 C70,74 30,74 13,50 Z"
+    fill="#07080c"
+    stroke="#00f0ff"
+    stroke-width="2"
+    filter="url(#cyan-glow)"
+  />
+
+  <!-- Circuit trace tick: top of eye to hex -->
+  <line x1="50" y1="26" x2="50" y2="36" stroke="#00f0ff" stroke-width="1.5" opacity="0.55"/>
+  <!-- Circuit trace tick: bottom of eye to hex -->
+  <line x1="50" y1="64" x2="50" y2="74" stroke="#00f0ff" stroke-width="1.5" opacity="0.55"/>
+
+  <!-- Iris — magenta accent, the daemon's presence -->
+  <circle cx="50" cy="50" r="13" fill="#ff2a6d" filter="url(#magenta-glow)"/>
+
+  <!-- Pupil — void at the center -->
+  <circle cx="50" cy="50" r="5.5" fill="#07080c"/>
+
+  <!-- Pupil highlight — tiny cyan catch light -->
+  <circle cx="53.5" cy="46.5" r="1.8" fill="#00f0ff" opacity="0.7"/>
+</svg>
