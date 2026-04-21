@@ -1,7 +1,7 @@
 import { ValidationError } from '../../../shared/errors.js';
 import { VALID_ENTITY_TYPES, VALID_CONTENT_TYPES, type ContentType } from '../../../shared/types/rag.js';
 import type { VectorizationService, CollectionTarget } from './VectorizationService.js';
-import type { HyDEService } from './HyDEService.js';
+import { detectNamedEntityPhrase, type HyDEService } from './HyDEService.js';
 import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import type { RerankService } from './RerankService.js';
 import type { DatabaseService } from '../database/sqlite.js';
@@ -51,6 +51,15 @@ export function escapeXml(input: string): string {
  * when quoted, so no explicit operator stripping is needed.
  */
 export function sanitizeFtsQuery(query: string): string {
+  const entity = detectNamedEntityPhrase(query);
+  if (entity) {
+    // Entity path scrubs more punctuation than the tokenization path below because
+    // detectNamedEntityPhrase preserves trailing "," "!" "?" ";" ":" in returned phrases.
+    // Guards against FTS5 injection if the entity detector is later relaxed to allow
+    // apostrophes, hyphens, or Unicode.
+    const scrubbed = entity.replace(/[^A-Za-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (scrubbed.length >= 2) return `"${scrubbed}"`;
+  }
   const tokens = query
     .replace(/['"*:(){}[\]^!+\-.]/g, ' ')
     .split(/\s+/)
