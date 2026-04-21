@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'path';
-import * as mupdf from 'mupdf';
+import { execFile } from 'child_process';
 import { DoclingHttpConverter, computeImageDominantPages, filterImageDominantPages, stripBase64Images, splitPdf } from './DoclingHttpConverter.js';
 
 // ALLOWED_BASE_DIR is resolved at module load time from UPLOAD_TEMP_DIR || './temp-uploads'.
@@ -43,28 +43,24 @@ function makeFetchResponse(body: unknown, status = 200) {
   };
 }
 
-// Needed because DoclingHttpConverter reads from fs
+// Needed because DoclingHttpConverter reads and unlinks chunk files from fs
 vi.mock('fs/promises', () => ({
   default: {
     readFile: vi.fn().mockResolvedValue(Buffer.from('%PDF-fake')),
+    unlink: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
-// Prevent real mupdf WASM from being called with fake PDF data in tests.
-// Default: countPages() returns 1 → single-chunk fast path (splitPdf returns [buffer] unchanged).
-// Tests that exercise multi-chunk paths override this via vi.mocked(mupdf.PDFDocument).mockImplementationOnce().
-//
-// IMPORTANT: Must use `function()` (not arrow functions) — PDFDocument is called with `new`,
-// and arrow functions cannot be constructors (Vitest warns and JS throws).
-vi.mock('mupdf', () => ({
-  PDFDocument: vi.fn(function () {
-    return {
-      countPages: vi.fn().mockReturnValue(1),
-      graftPage: vi.fn(),
-      saveToBuffer: vi.fn().mockReturnValue({
-        asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
-      }),
-    };
+// Mock child_process.execFile so qpdf is never invoked.
+// Default: --show-npages returns '1\n' → single-chunk fast path.
+// Tests that exercise multi-chunk paths override via mockImplementationOnce.
+vi.mock('child_process', () => ({
+  execFile: vi.fn((_cmd: string, args: string[], cb: (err: null, stdout: string, stderr: string) => void) => {
+    if (args.includes('--show-npages')) {
+      cb(null, '1\n', '');
+    } else {
+      cb(null, '', '');
+    }
   }),
 }));
 
@@ -455,63 +451,34 @@ describe('stripBase64Images()', () => {
 // ---- splitPdf() unit tests ----
 
 describe('splitPdf()', () => {
-  beforeEach(() => {
-    // Re-apply default implementation before each test to prevent bleed from mockImplementationOnce.
-    // Must use function() — arrow functions cannot be used as constructors (new mupdf.PDFDocument()).
-    vi.mocked(mupdf.PDFDocument).mockImplementation(function () {
-      return {
-        countPages: vi.fn().mockReturnValue(1),
-        graftPage: vi.fn(),
-        saveToBuffer: vi.fn().mockReturnValue({
-          asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
-        }),
-      };
-    } as any);
-  });
-
   afterEach(() => {
     vi.clearAllMocks();
   });
 
-  it('T27 – returns [buffer] unchanged for PDF within chunk size (fast path)', () => {
-    // countPages=1 ≤ chunkSizePages=50 → single-chunk fast path, no re-encoding
-    const buf = Buffer.from('pdf-data');
-    const result = splitPdf(buf, 50);
+  it('T27 – returns single buffer for PDF within chunk size (fast path)', async () => {
+    // Default mock: --show-npages returns '1\n' → 1 page ≤ 50 → fast path reads file directly
+    const result = await splitPdf(TEST_FILE, 50);
     expect(result).toHaveLength(1);
-    expect(result[0]).toBe(buf); // exact same Buffer reference — no mupdf graftPage called
+    expect(Buffer.isBuffer(result[0])).toBe(true);
   });
 
-  it('T28 – splits 100-page PDF into 2 chunks of 50 pages each', () => {
-    const dstGraftPage = vi.fn();
-    const dstSaveBuffer = vi.fn().mockReturnValue({
-      asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
-    });
-    vi.mocked(mupdf.PDFDocument)
-      .mockImplementationOnce(function () {
-        // First call: source doc — reports 100 pages
-        return { countPages: vi.fn().mockReturnValue(100), graftPage: vi.fn(), saveToBuffer: vi.fn() };
-      } as any)
-      .mockImplementation(function () {
-        // Subsequent calls: destination chunk docs
-        return { countPages: vi.fn(), graftPage: dstGraftPage, saveToBuffer: dstSaveBuffer };
-      } as any);
+  it('T28 – splits 100-page PDF into 2 chunks of 50 pages each', async () => {
+    // Override: --show-npages returns 100; subsequent qpdf split calls use default (succeed silently)
+    vi.mocked(execFile).mockImplementationOnce((_cmd: any, _args: any, cb: any) => cb(null, '100\n', ''));
 
-    const result = splitPdf(Buffer.from('fake-pdf'), 50);
+    const result = await splitPdf(TEST_FILE, 50);
 
     expect(result).toHaveLength(2);
-    // 100 pages total: 50 grafted into chunk 1 + 50 grafted into chunk 2
-    expect(dstGraftPage).toHaveBeenCalledTimes(100);
-    // Each chunk should be a Buffer
     expect(Buffer.isBuffer(result[0])).toBe(true);
     expect(Buffer.isBuffer(result[1])).toBe(true);
+    // qpdf called 3 times: 1 --show-npages + 2 split operations
+    expect(vi.mocked(execFile)).toHaveBeenCalledTimes(3);
   });
 
-  it('T29 – throws for PDF exceeding MAX_PDF_PAGES (S1 security guard)', () => {
-    vi.mocked(mupdf.PDFDocument).mockImplementationOnce(function () {
-      return { countPages: vi.fn().mockReturnValue(10_001), graftPage: vi.fn(), saveToBuffer: vi.fn() };
-    } as any);
+  it('T29 – throws for PDF exceeding MAX_PDF_PAGES (S1 security guard)', async () => {
+    vi.mocked(execFile).mockImplementationOnce((_cmd: any, _args: any, cb: any) => cb(null, '10001\n', ''));
 
-    expect(() => splitPdf(Buffer.from('huge-pdf'), 50)).toThrow(
+    await expect(splitPdf(TEST_FILE, 50)).rejects.toThrow(
       'splitPdf: PDF has 10001 pages (max 10000)'
     );
   });
@@ -520,35 +487,15 @@ describe('splitPdf()', () => {
 // ---- Multi-chunk convert() integration tests ----
 
 describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
-  // Helper: build a PDFDocument mock where the first call returns a source doc with `totalPages`
-  // and all subsequent calls return a destination chunk doc.
-  // Must use function() — arrow functions cannot be constructors.
-  function mockMupdfForChunks(totalPages: number) {
-    const dstDoc = {
-      graftPage: vi.fn(),
-      saveToBuffer: vi.fn().mockReturnValue({
-        asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
-      }),
-    };
-    vi.mocked(mupdf.PDFDocument)
-      .mockImplementationOnce(function () {
-        return { countPages: vi.fn().mockReturnValue(totalPages), graftPage: vi.fn(), saveToBuffer: vi.fn() };
-      } as any)
-      .mockImplementation(function () { return dstDoc; } as any);
-    return dstDoc;
+  // Helper: override execFile so --show-npages returns `totalPages`.
+  // Subsequent qpdf split calls fall through to the default mock (succeed silently).
+  function mockQpdfForChunks(totalPages: number) {
+    vi.mocked(execFile).mockImplementationOnce((_cmd: any, _args: any, cb: any) => cb(null, `${totalPages}\n`, ''));
   }
 
   beforeEach(() => {
     process.env.DOCLING_URL = 'http://localhost:5001';
-    vi.mocked(mupdf.PDFDocument).mockImplementation(function () {
-      return {
-        countPages: vi.fn().mockReturnValue(1),
-        graftPage: vi.fn(),
-        saveToBuffer: vi.fn().mockReturnValue({
-          asUint8Array: vi.fn().mockReturnValue(new Uint8Array(8)),
-        }),
-      };
-    } as any);
+    // Default execFile mock returns '1\n' (single-chunk path) — no reset needed here.
   });
 
   afterEach(() => {
@@ -557,7 +504,7 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
   });
 
   it('T30 – joins chunk markdowns with \\n\\n and merges imagePageAnalysis', async () => {
-    mockMupdfForChunks(100); // 100 pages → 2 chunks of 50
+    mockQpdfForChunks(100); // 100 pages → 2 chunks of 50
 
     const chunk1Response = {
       document: {
@@ -614,7 +561,7 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
   });
 
   it('T32 – page offset: chunk 2 imagePageAnalysis pageNos are shifted by CHUNK_SIZE_PAGES (50)', async () => {
-    mockMupdfForChunks(100); // 100 pages → 2 chunks of 50
+    mockQpdfForChunks(100); // 100 pages → 2 chunks of 50
 
     // Chunk 1: picture on chunk-relative page 1; offset=0 → full-doc pageNo=1
     const chunk1Response = {
