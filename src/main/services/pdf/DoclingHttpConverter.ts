@@ -1,7 +1,7 @@
 import path from 'path';
 import fs from 'fs/promises';
 import { Agent } from 'undici';
-import * as mupdf from 'mupdf';
+import { execFile } from 'child_process';
 import type { PdfConverter } from './PdfConverter.js';
 import type { ConversionResult, ImagePageMetadata } from './ConversionResult.js';
 
@@ -28,6 +28,15 @@ const BASE64_IMAGE_REGEX = /!\[[^\]]*\]\(data:[^)]+\)/g;
 const CHUNK_SIZE_PAGES = 50;
 // SEC: S1 — guard against adversarial PDFs claiming enormous page counts (A05:2021)
 const MAX_PDF_PAGES = 10_000;
+
+function runQpdf(args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('qpdf', args, (err, stdout) => {
+      if (err) reject(err);
+      else resolve(stdout);
+    });
+  });
+}
 
 // ---- Inline Docling JSON shape interfaces (not exported — internal to this module) ----
 interface BboxShape { l: number; t: number; r: number; b: number; }
@@ -184,36 +193,42 @@ export function stripBase64Images(markdown: string): string {
 }
 
 /**
- * Split a PDF buffer into chunks of at most chunkSizePages pages each.
- * Uses mupdf WASM — memory is isolated from the V8 heap.
+ * Split a PDF file into chunks of at most chunkSizePages pages each using qpdf.
+ * Operates at the filesystem level — avoids loading the full document into any
+ * in-process heap (WASM or V8), making it safe for large PDFs.
  *
- * Returns an array of Buffers. When the PDF fits in a single chunk, returns
- * the original buffer unchanged to avoid unnecessary re-encoding.
- *
- * SEC: S1 — MAX_PDF_PAGES guard prevents WASM heap exhaustion on adversarial inputs (A05:2021).
+ * SEC: S1 — MAX_PDF_PAGES guard prevents resource exhaustion on adversarial inputs (A05:2021).
  * Exported for unit testing (consistent with computeImageDominantPages export pattern).
  */
-export function splitPdf(buffer: Buffer, chunkSizePages: number): Buffer[] {
-  const srcDoc = new mupdf.PDFDocument(buffer);
-  const totalPages = srcDoc.countPages();
+export async function splitPdf(filePath: string, chunkSizePages: number): Promise<Buffer[]> {
+  const stdout = await runQpdf(['--show-npages', filePath]);
+  const totalPages = parseInt(stdout.trim(), 10);
+  if (isNaN(totalPages) || totalPages <= 0) {
+    throw new Error(`splitPdf: could not determine page count from qpdf: ${stdout.trim()}`);
+  }
 
   if (totalPages > MAX_PDF_PAGES) {
     throw new Error(`splitPdf: PDF has ${totalPages} pages (max ${MAX_PDF_PAGES})`);
   }
 
   if (totalPages <= chunkSizePages) {
-    // Single chunk — return original buffer to avoid re-encoding overhead
-    return [buffer];
+    return [await fs.readFile(filePath)];
   }
 
+  const dir = path.dirname(filePath);
+  const stem = path.basename(filePath, '.pdf');
   const chunks: Buffer[] = [];
+
   for (let start = 0; start < totalPages; start += chunkSizePages) {
-    const end = Math.min(start + chunkSizePages - 1, totalPages - 1);
-    const dst = new mupdf.PDFDocument();
-    for (let pageIdx = start; pageIdx <= end; pageIdx++) {
-      dst.graftPage(-1, srcDoc, pageIdx);
+    const end = Math.min(start + chunkSizePages, totalPages);
+    const chunkPath = path.join(dir, `${stem}-chunk-${start}.pdf`);
+    try {
+      // qpdf page ranges are 1-based inclusive
+      await runQpdf([filePath, '--pages', '.', `${start + 1}-${end}`, '--', chunkPath]);
+      chunks.push(await fs.readFile(chunkPath));
+    } finally {
+      await fs.unlink(chunkPath).catch(() => {});
     }
-    chunks.push(Buffer.from(dst.saveToBuffer().asUint8Array()));
   }
 
   return chunks;
@@ -231,8 +246,7 @@ export class DoclingHttpConverter implements PdfConverter {
     validateFilePath(filePath);
 
     const filename = path.basename(filePath);
-    const pdfBuffer = await fs.readFile(filePath);
-    const chunks = splitPdf(pdfBuffer, CHUNK_SIZE_PAGES);
+    const chunks = await splitPdf(filePath, CHUNK_SIZE_PAGES);
 
     if (chunks.length === 1) {
       // Small PDF (≤ CHUNK_SIZE_PAGES pages) — single request, no join overhead

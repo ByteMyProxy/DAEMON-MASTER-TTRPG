@@ -25,7 +25,7 @@ export interface PDFExtractorConfig {
 
 const DEFAULT_CONFIG: PDFExtractorConfig = {
   pdfDir: './pdfs',
-  maxFileSizeMB: 200,
+  maxFileSizeMB: 500,
   maxPageCount: 1000,
   maxExtractedTextMB: 500,
   chunkSize: 1024,
