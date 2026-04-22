@@ -221,7 +221,7 @@ export async function splitPdf(filePath: string, chunkSizePages: number): Promis
 
   for (let start = 0; start < totalPages; start += chunkSizePages) {
     const end = Math.min(start + chunkSizePages, totalPages);
-    const chunkPath = path.join(dir, `${stem}-chunk-${start}.pdf`);
+    const chunkPath = path.join(dir, `${stem}-chunk-${start}.pdf`); // nosemgrep: path-join-resolve-traversal -- dir/stem derived from filePath, validated by validateFilePath() in convert() before splitPdf() is called (A01)
     try {
       // qpdf page ranges are 1-based inclusive
       await runQpdf([filePath, '--pages', '.', `${start + 1}-${end}`, '--', chunkPath]);
@@ -232,6 +232,46 @@ export async function splitPdf(filePath: string, chunkSizePages: number): Promis
   }
 
   return chunks;
+}
+
+/**
+ * Normalize mixed-case artifacts in markdown headings produced by Docling's interpretation
+ * of decorative/stylized PDF fonts. Applies per-word detection: a word with ≥ 3 adjacent
+ * letter case-change points is treated as an artifact and normalized to Titlecase.
+ * Words with no lowercase letters (all-caps acronyms: NPC, ICE, AI…) are skipped.
+ * Single-character tokens are skipped — drop-cap fragments handled downstream by
+ * GameDataExtractor.normalizeDoclingMarkdown().
+ * Applied to H1/H2/H3 lines only; body text is untouched.
+ * SEC: Input is bounded by upstream MAX_MARKDOWN_BYTES (500MB) ceiling in
+ * convertChunk(). Do not call on untrusted input without first validating size. (A05)
+ */
+export function normalizeDoclingHeadings(markdown: string): string {
+  return markdown
+    .split('\n')
+    .map(line => {
+      const m = line.match(/^(#{1,3}) (.+)$/);
+      if (!m) return line;
+      const [, hashes, text] = m;
+      const words = text.split(' ').map(word => {
+        if (word.length <= 1) return word;                 // single-char token → skip
+        if (!/[a-z]/.test(word)) return word;              // all-caps (acronym) → skip
+        let changes = 0;
+        for (let i = 0; i < word.length - 1; i++) {
+          const a = word[i], b = word[i + 1];
+          if (/[a-zA-Z]/.test(a) && /[a-zA-Z]/.test(b)) {
+            // ASCII ordering: uppercase A-Z (65–90) all sort before lowercase a (97).
+            // So (ch >= 'a') is TRUE iff ch is lowercase, FALSE iff uppercase.
+            // Different case on both sides → count as one intra-word case-change point.
+            if ((a >= 'a') !== (b >= 'a')) changes++;
+          }
+        }
+        return changes >= 3
+          ? word[0].toUpperCase() + word.slice(1).toLowerCase()
+          : word;
+      });
+      return `${hashes} ${words.join(' ')}`;
+    })
+    .join('\n');
 }
 
 export class DoclingHttpConverter implements PdfConverter {
@@ -254,7 +294,7 @@ export class DoclingHttpConverter implements PdfConverter {
       if (!result.markdown.trim()) {
         throw new Error('DoclingHttpConverter: markdown is empty after filtering');
       }
-      return result;
+      return { ...result, markdown: normalizeDoclingHeadings(result.markdown) };
     }
 
     // Large PDF — process chunks sequentially, then merge results.
@@ -274,7 +314,7 @@ export class DoclingHttpConverter implements PdfConverter {
       throw new Error('DoclingHttpConverter: markdown is empty after chunked conversion');
     }
 
-    return { markdown: combined, imagePageAnalysis: allImageAnalysis };
+    return { markdown: normalizeDoclingHeadings(combined), imagePageAnalysis: allImageAnalysis };
   }
 
   /**
