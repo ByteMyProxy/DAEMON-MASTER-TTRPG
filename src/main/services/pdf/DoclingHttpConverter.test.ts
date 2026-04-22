@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'path';
 import { execFile } from 'child_process';
-import { DoclingHttpConverter, computeImageDominantPages, filterImageDominantPages, stripBase64Images, splitPdf } from './DoclingHttpConverter.js';
+import { DoclingHttpConverter, computeImageDominantPages, filterImageDominantPages, stripBase64Images, splitPdf, normalizeDoclingHeadings } from './DoclingHttpConverter.js';
 
 // ALLOWED_BASE_DIR is resolved at module load time from UPLOAD_TEMP_DIR || './temp-uploads'.
 // Tests must use a path inside that directory. We derive it the same way the module does.
@@ -631,5 +631,94 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
     expect(result.markdown).toContain('## Page 1');
     expect(result.markdown).toContain('## Page 2');
     expect(result.markdown).not.toContain('__DM_PAGE_BREAK__');
+  });
+
+  it('N9 – mixed-case headers in merged multi-chunk output are normalized', async () => {
+    mockQpdfForChunks(100);
+    const makeChunk = (header: string) => ({
+      document: {
+        md_content: `## ${header}\n\nContent.`,
+        json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } } } },
+      },
+      status: 'success',
+    });
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(makeFetchResponse(makeChunk('nAtionAl seCuRity')))
+      .mockResolvedValueOnce(makeFetchResponse(makeChunk('CentRAl intelliGenCe'))));
+
+    const converter = new DoclingHttpConverter();
+    const result = await converter.convert(TEST_FILE);
+
+    expect(result.markdown).toContain('## National Security');
+    expect(result.markdown).toContain('## Central Intelligence');
+    expect(result.markdown).not.toMatch(/nAtionAl|seCuRity|CentRAl|intelliGenCe/);
+  });
+});
+
+// ---- normalizeDoclingHeadings() unit tests ----
+
+describe('normalizeDoclingHeadings()', () => {
+  it('N1 – mixed-case artifact words are normalized to Titlecase', () => {
+    // nAtionAl=4 changes, seCuRity=3, CounCil=3 → all ≥3 → normalized
+    // T=single-char skip; hE=1 change, nEw=2 changes → both below threshold → unchanged
+    // sTrEeT=5 changes → normalized
+    const input = '## nAtionAl seCuRity CounCil\n\nBody text unchanged.\n\n## T hE nEw sTrEeT';
+    const result = normalizeDoclingHeadings(input);
+    expect(result).toContain('## National Security Council');
+    expect(result).toContain('## T hE nEw Street');
+    expect(result).toContain('Body text unchanged.');
+  });
+
+  it('N2 – all-caps acronyms are preserved unchanged', () => {
+    expect(normalizeDoclingHeadings('## NPC Combat Rules')).toBe('## NPC Combat Rules');
+    expect(normalizeDoclingHeadings('## ICE and NET Architecture')).toBe('## ICE and NET Architecture');
+    expect(normalizeDoclingHeadings('## CHOOH2 Economy')).toBe('## CHOOH2 Economy');
+  });
+
+  it('N3 – already-correct title-case headers are unchanged', () => {
+    expect(normalizeDoclingHeadings('## Weapons and Armor')).toBe('## Weapons and Armor');
+    expect(normalizeDoclingHeadings('## The New Street Economy')).toBe('## The New Street Economy');
+  });
+
+  it('N4 – ## Page N markers pass through unchanged (1 case change = below threshold)', () => {
+    const md = '## Page 1\n\nContent.\n\n## Page 42\n\nMore.';
+    expect(normalizeDoclingHeadings(md)).toBe(md);
+  });
+
+  it('N5 – single-character tokens (drop-cap fragments) are not touched', () => {
+    expect(normalizeDoclingHeadings('## W eapons')).toBe('## W eapons');
+    expect(normalizeDoclingHeadings('## V EHICLE COMBAT')).toBe('## V EHICLE COMBAT');
+  });
+
+  it('N6 – per-word detection: only artifact words are normalized, clean words unchanged', () => {
+    const result = normalizeDoclingHeadings('## nAtionAl Security CounCil');
+    expect(result).toBe('## National Security Council');
+  });
+
+  it('N7 – non-header lines (body text, H4+, code) are unchanged', () => {
+    expect(normalizeDoclingHeadings('#### H4 Header')).toBe('#### H4 Header');
+    expect(normalizeDoclingHeadings('nAtionAl')).toBe('nAtionAl');
+    expect(normalizeDoclingHeadings('    nAtionAl')).toBe('    nAtionAl');
+  });
+
+  it('N8 – H1 and H3 headers are also normalized', () => {
+    expect(normalizeDoclingHeadings('# nAtionAl seCuRity')).toBe('# National Security');
+    expect(normalizeDoclingHeadings('### seCuRity CounCil')).toBe('### Security Council');
+  });
+
+  it('N10 – hyphenated compound words: short compounds pass through, multi-segment compounds normalize', () => {
+    // High-End: H→i(1), -skip, E→n(1) = 2 total changes < 3 → unchanged
+    expect(normalizeDoclingHeadings('## High-End Weapons')).toBe('## High-End Weapons');
+    // State-Of-The-Art: S→t(1), O→f(1), T→h(1), A→r(1) = 4 changes ≥ 3 → normalized.
+    // Each title-case segment start (Of, The, Art) contributes a transition.
+    // Normalized form is acceptable — multi-segment hyphenated title-case in a PDF header
+    // is an unusual pattern; the corpus contains no confirmed examples.
+    expect(normalizeDoclingHeadings('## State-Of-The-Art Cyberware')).toBe('## State-of-the-art Cyberware');
+  });
+
+  it('N11 – digit-containing words pass through unchanged', () => {
+    expect(normalizeDoclingHeadings('## 2D6 Weapons')).toBe('## 2D6 Weapons');
+    expect(normalizeDoclingHeadings('## DV6 vs DV12')).toBe('## DV6 vs DV12');
+    expect(normalizeDoclingHeadings('## CHOOH2 Fuel Economy')).toBe('## CHOOH2 Fuel Economy');
   });
 });
