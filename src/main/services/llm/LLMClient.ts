@@ -259,7 +259,7 @@ export class LLMClient {
       const args = [
         '--output-format', 'stream-json', '--verbose', '--print',
         '--include-partial-messages',
-        '--model', 'claude-sonnet-4-6', '--max-turns', '3',
+        '--model', 'claude-sonnet-5-5', '--max-turns', '3',
         // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
         // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
         // subprocess) because it cannot render the tool-permission prompt. Risk is
