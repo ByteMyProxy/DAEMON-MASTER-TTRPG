@@ -2,159 +2,238 @@
 
 > AI-driven Game Master for solo Cyberpunk Red players
 
-An intelligent, self-hosted companion for running single-player Cyberpunk Red campaigns. DAEMON//MASTER uses AI to act as your Game Master, managing rules, narrative, NPCs, and combat for immersive solo TTRPG experiences.
+A self-hosted, privacy-first companion for running single-player Cyberpunk Red campaigns. DAEMON//MASTER uses Claude as your Game Master. It narrates the story, answers rules questions from your own sourcebooks, and tracks the mechanical state of your campaign so you can focus on playing. All campaign data stays on your machine.
 
 ## Features
 
-- **AI Game Master**: Claude-powered narrative generation and rule adjudication
-- **RAG-Enhanced Rules**: Vector database integration for accurate rulebook queries
-- **Character Management**: Auto-calculated stats, inventory, and progression tracking
-- **Combat System**: Initiative tracking, damage workflows, and armor ablation
-- **Mission Generator**: AI-generated gigs with contextual details
-- **NPC System**: Persistent AI personalities with relationship tracking
-- **Self-Hosted**: Docker deployment on your own server (privacy-first)
+**Play**
+- **AI Game Master**: streaming, in-character chat with a configurable campaign tone. Each reply is grounded in retrieved sourcebook rules, world state, session history, and the NPCs in play.
+- **Narrative pacing**: session beat charts (hook, development, cliffhanger, climax, resolution) generated with each mission and used for GM guidance.
+- **Missions**: AI-generated datasteal, extraction, and sabotage missions with objectives, NPCs, complications, and rewards.
+- **Characters**: a guided creation wizard (62 stat points, 86 skill points, 2550eb equipment and 800eb fashion budgets), a standalone character library, and campaign-bound characters.
+- **Combat**: initiative, damage, armor ablation, and critical injuries.
+- **Netrunning**: AI-generated NET architectures, floor navigation, ICE combat, program rezzing, brain damage, and dive logs.
+- **NPCs and intel**: persistent NPCs with relationships, interaction history, and collected intel, injected into GM context when relevant.
+- **Reputation and consequences**: reputation with faction modifiers, corporate heat with decay, and condition-based narrative consequences.
+- **Inventory and Night Market**: purchase and resale pricing, plus Night Market availability rolls.
+- **Improvement Points**: IP awarded per session across four playstyles (warrior, socializer, explorer, roleplayer) and spent on skill advancement, with an earned/spent history.
+- **Dice tray**, **command palette** (Ctrl/Cmd+K), and a **windowed desktop-style UI** (Session Hub, Chat, Dossier, Combat, Netrunning, and more).
+
+**Knowledge**
+- **RAG over your sourcebooks**: import your own PDFs; they are converted, chunked, embedded, and searched with hybrid BM25 and semantic retrieval, cross-encoder reranking, HyDE query expansion, and query decomposition.
+- **Game data extraction**: weapons, armor, cyberware, gear, fashion, programs, and vehicles are extracted from imported sourcebooks into catalogs, with a Sourcebook Audit page for reviewing and correcting results.
 
 ## Tech Stack
 
-**Frontend**: React + Vite, Tailwind CSS + shadcn/ui, Zustand
-**Backend**: Node.js + Express, SQLite, Claude CLI (primary LLM), Anthropic SDK / OpenRouter (fallbacks)
-**Vector DB**: Chroma or Qdrant
-**Deployment**: Docker + Docker Compose (Unraid optimized)
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, Vite, Tailwind CSS v4, shadcn/ui, Zustand |
+| Backend | Node.js 22, Express, TypeScript (ESM) |
+| Database | SQLite (better-sqlite3, WAL mode, auto-migrating schema) |
+| LLM | Claude CLI (primary, used in Docker). Anthropic SDK and OpenRouter as fallbacks |
+| Vector DB | ChromaDB |
+| Embeddings and reranking | Hugging Face Text Embeddings Inference (TEI): `mxbai-embed-large-v1` and `bge-reranker-v2-m3` |
+| PDF conversion | Docling (docling-serve sidecar) |
+| Deployment | Docker Compose |
+
+## Architecture
+
+```
+┌────────────────────── Docker Compose (internal network) ──────────────────────┐
+│                                                                               │
+│  daemon-master  ── Express API + built React UI (127.0.0.1:3000)              │
+│     │  ├── SQLite (data volume)                                               │
+│     │  ├── Claude CLI subprocess ──► Anthropic (OAuth session in a volume)    │
+│     │  ├── chromadb       vector store                                        │
+│     │  ├── tei-embed      embeddings (GPU)                                    │
+│     │  ├── tei-rerank     cross-encoder reranking (GPU)                       │
+│     │  └── docling        PDF → markdown conversion (GPU)                     │
+└───────────────────────────────────────────────────────────────────────────────┘
+```
+
+Only the app is published to the host, and only on `127.0.0.1`. The supporting services are reachable solely on the internal network.
 
 ## Project Structure
 
 ```
 daemon-master/
 ├── src/
-│   ├── main/              # Node.js backend
-│   │   ├── llm/           # LLM client (Claude CLI primary; SDK/OpenRouter fallbacks)
-│   │   ├── rag/           # Vector DB, embeddings
-│   │   ├── pdf/           # PDF ingestion
-│   │   ├── db/            # SQLite operations
-│   │   └── rules/         # Game rules engine
-│   ├── renderer/          # React frontend
-│   │   ├── components/    # UI components
-│   │   ├── pages/         # Route pages
-│   │   └── state/         # Zustand stores
-│   └── shared/            # Types, constants
+│   ├── main/                  # Express backend
+│   │   ├── server.ts          # Service wiring, middleware, routes
+│   │   ├── routes/            # REST endpoints under /api
+│   │   ├── services/          # Domain services
+│   │   │   ├── llm/           #   LLM client (Claude CLI / Anthropic / OpenRouter)
+│   │   │   ├── rag/           #   Embedding, vector search, rerank, HyDE, decomposition
+│   │   │   ├── pdf/           #   PDF conversion (Docling and fallbacks)
+│   │   │   ├── database/      #   SQLite and migrations
+│   │   │   ├── chat/ combat/ npc/ intel/ netrunning/ missions/
+│   │   │   ├── reputation/ consequences/ inventory/ campaign/ character/ …
+│   │   │   └── GameDataExtractor.ts, GameDataService.ts, IpService.ts, …
+│   │   ├── middleware/        # Auth and rate limiting
+│   │   └── utils/
+│   ├── renderer/              # React SPA
+│   │   ├── components/        # UI (layout, character, netrunning, npc, market, …)
+│   │   ├── pages/             # Window content pages
+│   │   ├── state/             # Zustand stores
+│   │   └── lib/               # API client and helpers
+│   └── shared/                # Types, schemas, dice, game data catalogs (both layers)
+├── .claude/agents/            # GM persona and specialist agent prompts (shipped in the image)
+├── .omc/                      # Project docs, research, plans, and workflow state
+├── scripts/                   # setup.sh and worktree helpers
+├── Taskfile.yml               # Task shortcuts
 ├── docker-compose.yml
-├── Dockerfile
-└── package.json
+└── Dockerfile
 ```
-
-## Game Data Extraction
-
-DAEMON//MASTER includes a repeatable pipeline for extracting game data (weapons, armor, cyberware, etc.) from Cyberpunk Red sourcebook PDFs into typed JSON files.
-
-**Quick Start:**
-```bash
-# Extract weapons from Core Rulebook
-/extract-gamedata weapons
-
-# Extract cyberware from Black Chrome supplement
-/extract-gamedata cyberware black-chrome
-```
-
-**Pipeline Overview:**
-1. PDF → Markdown cache (via Docling MCP)
-2. AI-driven extraction with validation
-3. Human review gate
-4. TypeScript-validated JSON output
-
-**Supported Categories:** `weapons`, `armor`, `cyberware`, `skills`, `gear`, `fashion`, `lifepath`
-
-**Documentation:**
-- [Command Reference](.claude/commands/extract-gamedata.md) - Full 5-step workflow
-- [Setup Guide](.claude/docs/extraction-setup.md) - Prerequisites and first-run walkthrough
-
-**Why This Matters:** Once the dev pipeline consistently produces clean extractions, the same prompts can power player-facing imports at runtime (e.g., "import my homebrew weapon").
 
 ## Getting Started
 
 ### Prerequisites
 
-- Docker and Docker Compose
-- Node.js 22+ (for local development)
-- NVIDIA GPU with CUDA 12.9+ and driver 570+ (for Docker — runs tei-embed and tei-rerank)
-- Claude CLI authenticated (`claude login`) — primary LLM provider in Docker
-- Claude API key or OpenRouter API key — fallbacks for non-Docker environments
+- Docker with Docker Compose v2
+- NVIDIA GPU with the NVIDIA Container Toolkit. TEI and Docling run on the GPU. The compose file targets Blackwell (RTX 50-series) TEI images; see the comments in `docker-compose.yml` for the right tag for other GPUs. Driver 570+ is required for the CUDA 12.9 images.
+- A Claude account for the Claude CLI (`claude login`), or an Anthropic or OpenRouter API key
+- Node.js 22 for local development (native modules are built for Node 22)
+- Your own legally obtained Cyberpunk Red sourcebook PDFs
 
-### Development
-
-```bash
-npm install
-npm run dev          # Vite + Node hot reload
-# Access at localhost:3000
-```
-
-### Deploy to Unraid/Docker
+### Deploy with Docker
 
 ```bash
-# Generate .env with required secrets (idempotent — safe to re-run)
+# 1. Generate .env with required secrets (idempotent, safe to re-run)
 ./scripts/setup.sh
 
-# Build and run
-docker-compose up -d --build
+# 2. Set VITE_ADMIN_TOKEN in .env to the same value as ADMIN_TOKEN.
+#    It is baked into the UI bundle at build time.
 
-# Access at http://your-server:3000
+# 3. Build the UI, then the images. The Dockerfile copies the local dist/ folder,
+#    so skipping the build bakes a stale UI into the image.
+npm install
+npm run build && docker compose up -d --build
+
+# 4. Authenticate the Claude CLI inside the container (once; persisted in a volume)
+docker exec -it daemon-master-daemon-master-1 claude login
+
+# 5. Open http://localhost:3000
 ```
+
+First start downloads the embedding and reranking models, so allow a few minutes for the services to become healthy.
+
+### Import sourcebooks
+
+Use the Sourcebooks window in the UI, or the API:
+
+```bash
+TOKEN=$(docker compose exec daemon-master printenv ADMIN_TOKEN | tr -d '\r\n')
+curl -X POST http://localhost:3000/api/sourcebooks/import \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "source_name=cyberpunk-red" \
+  -F "file=@pdfs/my-core-rulebook.pdf"
+
+# Check progress
+curl http://localhost:3000/api/sourcebooks/<id>/status
+```
+
+Importing converts the PDF, indexes it for search, and extracts game data. See [Extraction setup](.claude/docs/extraction-setup.md) for details.
+
+### Local development
+
+```bash
+source ~/.nvm/nvm.sh && nvm use 22   # required for better-sqlite3
+
+npm install
+npm run dev          # Vite on :3000 (proxies /api) + Express on :3001, hot reload
+```
+
+You will still need ChromaDB, TEI, and Docling reachable (for example by running those services from `docker-compose.yml`) for RAG and import features.
+
+```bash
+npm test -- --run    # Vitest, single run
+npm run typecheck    # Backend and renderer tsconfigs, both must pass
+npm run build        # tsc + vite build
+```
+
+[Taskfile.yml](Taskfile.yml) wraps these along with Docker and log shortcuts (`task --list`).
+
+## Configuration
+
+Copy `.env.example` to `.env` (or run `./scripts/setup.sh`). Key variables:
+
+| Variable | Purpose |
+|---|---|
+| `CHROMADB_TOKEN` | ChromaDB auth token (generated by setup.sh) |
+| `ADMIN_TOKEN` | Protects `/api/admin/*` and sourcebook import (generated by setup.sh) |
+| `VITE_ADMIN_TOKEN` | Must match `ADMIN_TOKEN`; visible in the browser bundle, so keep the app on localhost |
+| `CLAUDE_API_KEY`, `OPENROUTER_API_KEY` | Fallback LLM providers when the Claude CLI is unavailable |
+| `ALLOWED_ORIGINS` | CORS origin whitelist |
+| `RERANKER_*`, `TEI_*` | Reranking and embedding tuning |
+| `CLI_GAME_DATA_TIMEOUT_MS` | Timeout for game data extraction calls |
 
 ## Troubleshooting
 
-### Containers fail to start after crash or force-stop
+### Containers fail to start after a crash or force-stop
 
-If Ollama exited uncleanly (OOM kill, SIGKILL, power loss), the NVIDIA runtime may
-hold a stale lock on the GPU device:
+If a GPU container exited uncleanly (OOM kill, SIGKILL, power loss), the NVIDIA runtime may hold a stale lock:
 
 ```bash
-# Check for zombie processes holding the GPU
-nvidia-smi
-
-# Scoped cleanup (removes only this project's containers and networks)
-docker-compose down --remove-orphans
-
-# Restart
-docker-compose up -d --build
+nvidia-smi                                  # look for processes holding the GPU
+docker compose down --remove-orphans        # scoped to this project
+docker compose up -d --build
 ```
 
-If `docker-compose down` doesn't resolve it:
+If that does not resolve it, reload the NVIDIA kernel module (requires sudo):
+
 ```bash
-# Reload the NVIDIA kernel module (requires sudo)
 sudo rmmod nvidia_drm nvidia_modeset nvidia && sudo modprobe nvidia
-docker-compose up -d --build
+docker compose up -d --build
 ```
 
-### ChromaDB stuck in "starting" health check
+### Containers have no internet after a reboot or Docker restart
 
-ChromaDB requires ~30s to initialize on cold starts. If it remains unhealthy after 2 minutes:
+A kernel update or Docker daemon restart can flush the iptables FORWARD rules, so the app cannot reach the Anthropic API:
+
 ```bash
-docker logs chromadb   # Check for auth errors (empty CHROMADB_TOKEN)
-./scripts/setup.sh     # Regenerates missing tokens
-docker-compose down && docker-compose up -d --build
+sudo systemctl restart docker && docker compose up -d
 ```
 
-## Roadmap
+### The GM stops responding or the Claude session expired
 
-**Phase 1 - Core Loop (MVP)**
-- Character sheet management
-- Basic oracle system
-- Combat tracker
-- Simple mission generator
+The Claude OAuth session lives in the `claude-config` volume. To reset it:
 
-**Phase 2 - AI Enhancement**
-- NPC dialogue and personality
-- Scene generation
-- Rule lookup via RAG
-- Session continuity
+```bash
+docker exec daemon-master-daemon-master-1 rm -f /home/appuser/.claude/.claude.json
+docker exec -it daemon-master-daemon-master-1 claude login
+```
 
-**Phase 3 - Advanced Features**
-- Netrunning visualization
-- AI party management
-- Campaign arc tracking
-- Map generation
+### ChromaDB stuck in "starting"
 
-See [.omc/01_research/DAEMON-MASTER-Groundwork.md](.omc/01_research/DAEMON-MASTER-Groundwork.md) for full architectural details.
+ChromaDB needs about 30 seconds on a cold start. If it stays unhealthy after 2 minutes:
+
+```bash
+docker compose logs chromadb          # look for auth errors (empty CHROMADB_TOKEN)
+./scripts/setup.sh                     # regenerates missing tokens
+docker compose down && docker compose up -d --build
+```
+
+### "Module did not self-register" on `npm run dev`
+
+Wrong Node version. Run `source ~/.nvm/nvm.sh && nvm use 22`.
+
+## Status and What's Next
+
+The core play loop is implemented: GM chat with RAG, characters, combat, netrunning, missions and beat charts, NPCs, reputation, inventory and market, and IP. Work in progress and planned, tracked on [GitHub](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues):
+
+- **GM chat retrieval**: a model-driven `rag_search` tool for the Claude CLI ([#247](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/247)), with the experiment in [#245](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/245) and a tool-surface security audit in [#246](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/246)
+- **RAG accuracy**: pipeline improvements for rule retrieval ([#67](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/67)), Docling retry and circuit breaker ([#89](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/89))
+- **Inventory, cyberware and market UX** overhaul ([#196](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/196))
+- **Night Market**: timed events ([#121](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/121)) and barter flow ([#122](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/122))
+- **Frontend suite**: mission board, world knowledge panel, agent dashboard ([#16](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/16), [#117](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/117))
+- **Maps**: ingestion from sourcebooks and data packs ([#50](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/50))
+
+## Contributing and Project Docs
+
+Feature-by-feature documentation lives in [.omc/00_docs/](.omc/00_docs/). [CLAUDE.md](CLAUDE.md) describes the architecture, conventions, and workflow used when developing with Claude Code.
 
 ## License
 
-(To be determined)
+Released under the [Apache License 2.0](LICENSE). Redistributions and derivative works, including hosted services, must retain the [NOTICE](NOTICE) file and credit the original project.
+
+DAEMON//MASTER is unofficial content provided under the Homebrew Content Policy of R. Talsorian Games and is not approved or endorsed by R. Talsorian Games. It references materials that are the property of R. Talsorian Games and its licensees. This project does not distribute RTG sourcebooks; bring your own PDFs. If you build on it, you are responsible for following the [Homebrew Content Policy](https://rtalsoriangames.com/homebrew-content-policy/), which among other things requires that homebrew content be free.
