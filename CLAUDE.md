@@ -48,6 +48,19 @@ Two separate tsconfig files — both must pass:
 - `environment: 'node'` — backend-focused tests
 - Rate limit env vars set to 10000 in test config to prevent rate limiting during tests
 - Test files co-located: `src/**/*.test.ts`
+- Test files run **sequentially** (`fileParallelism: false`, ~85s for the full suite). 11 files import the `server.ts` app singleton and share one SQLite file; Vitest 4 silently ignores the old `poolOptions.forks.singleFork` setting, so without this they run in parallel and fail intermittently with `database is locked`. Per-file DB isolation (to allow parallel runs again) is tracked in #262.
+- `vitest.global-setup.ts` points `DATA_DIR` at a throwaway temp dir for the whole run, so tests never touch the real `./data`. Never hard-code `./data` in code or tests: use `getDataDir()` (below), or a temp dir + the injectable `GameDataService` options (`baseDataDir`, `expansionsDir`). A checksum of `./data` must be identical before and after a full test run.
+- Test files are outside both tsconfigs: `npm run typecheck` does not compile them, so run them to check them. IDE diagnostics on test files and `@/`/`@shared/` imports are often stale; trust the command exit codes.
+
+### Runtime Data Directory
+
+`src/main/utils/dataDir.ts` — `getDataDir()` returns `DATA_DIR` (env, if set and non-empty) else `./data`. The SQLite DB, campaigns, expansions, staging and sourcebook cache all derive from it. Unset in Docker, so the container keeps using `/app/data` on the `data` volume. Set it in the real process environment: `server.ts` loads `.env` after its imports, so some module-level path constants will not see a value that is only in `.env`.
+
+### Dependency Notes
+
+- `package.json` `overrides` pin transitive packages to patched versions (`qs`, `esbuild`, `rollup`, `fast-xml-parser`, `path-to-regexp`). An old exact pin there can block `npm audit fix`, so re-check overrides when an advisory will not clear.
+- npm 10.9.4 can crash on `npm audit fix` / `npm install` in arborist (`Cannot read properties of null (reading 'edgesOut')`, `#loadPeerSet`). Workaround that worked: `npm audit fix --legacy-peer-deps --package-lock-only`, then `npm ci`, and confirm the lockfile is valid under default settings with `npm ci --dry-run`. Never use `--force` without asking (project rule below).
+- Re-run typecheck, build and the full test suite after any dependency change.
 
 ## Architecture
 
@@ -77,13 +90,16 @@ Key services:
 - `LLMClient` — Primary: Claude CLI (subprocess, Docker production path). Fallbacks: Anthropic SDK, OpenAI SDK (OpenRouter). Auto-detects from env vars; CLI takes precedence when available.
 - `CampaignManager` / `SessionManager` — Campaign lifecycle, session CRUD
 - `CharacterManager` — Character library (standalone characters, assignable to campaigns)
-- `CombatService` — Initiative, damage, armor ablation, critical injuries
+- `CombatService` — Initiative, damage, armor ablation, critical injuries (reads injuries from the injected `GameDataService`)
+- `GameDataService` — The single game-data catalog source (see Game Data Layer). Injected into `CombatService`, `NetrunningService`, `VectorizationService`, `GameDataExtractor`; backend code must not import `GameDataLoader`.
 - `PDFExtractor` / `VectorizationService` / `RAGSearchService` — PDF ingestion → ChromaDB → semantic search
 
-> **ChromaDB version pinning**: npm client major version must match server major version.
+> **ChromaDB version pinning**: the npm client must be compatible with the server API version.
 > npm v1.x ↔ server v0.x (`/api/v1`). npm v2.x ↔ server v1.x (`/api/v2`).
-> When the server major version increments, bump the npm client major version together.
-> Current: npm `^2.4.6` ↔ server `1.0.0`.
+> npm v3.x ↔ server v1.0.6+ (`/api/v2`) — 3.x is not tied to a server major (per the chroma-core client README).
+> Check the client's documented server compatibility before bumping either side.
+> Current: npm `^3.5.0` ↔ server image `chromadb/chroma:1.4.1` (pinned by digest in `docker-compose.yml`).
+> 3.x specifics in `src/main/services/rag/chromadb.ts`: connect with `host`/`port`/`ssl` (not `path`); send `CHROMADB_TOKEN` as an `Authorization: Bearer` header (the deprecated `auth` option drops `AUTHORIZATION` tokens); embedding functions implement `EmbeddingFunction` and need a static `buildFromConfig`.
 
 - `CognitiveRenderingService` — AI narrative rendering
 - `NetrunningService` / `MissionService` — LLM-backed generation with rate limiting
@@ -96,6 +112,9 @@ Zustand stores in `src/renderer/state/`:
 - `sessionStore` — Active session state
 - `characterStore` — Campaign-bound character + reputation
 - `characterLibraryStore` — Standalone character CRUD
+- `catalogStore` — Fetches `/api/catalog` and hydrates the `GameDataLoader` snapshot (single-flight fetch with one trailing refresh, 15s abort on every request, `snapshotVersion` set only from the catalog body). Refreshed after sourcebook import/delete/toggle and admin corrections, and on window focus via `/api/catalog/version`. Not to be confused with the older numeric `sourcebookStore.catalogVersion`.
+
+`CatalogGate` (wraps the app in `App.tsx`) holds the first render until the first catalog load settles, then always renders children; `CatalogStatusBanner` reports load failure, an empty catalog and dropped items with fixed text only.
 
 API client at `src/renderer/lib/api.ts` — thin fetch wrapper with typed `ApiError`. Error data allowlisted to prevent backend info leaks.
 
@@ -110,10 +129,16 @@ Multi-step wizard at `src/renderer/components/character/create/`:
 
 ### Game Data Layer
 
-Static JSON catalogs in `src/shared/data/cyberpunk-red/`:
-- `weapons.json`, `armor.json`, `skills.json`, `cyberware.json`, `critical-injuries.json`
-- Types in `src/shared/types/gamedata.ts`
-- Accessor functions in `src/shared/data/GameDataLoader.ts`
+The catalog is generated at runtime and served by the backend; the renderer no longer bundles any catalog JSON.
+
+- **Source**: `GameDataService` (`src/main/services/GameDataService.ts`) merges the base JSONs in `src/shared/data/cyberpunk-red/` (missing files tolerated; to be removed in #255) with `data/expansions/*.json` and the correction overlay (`gamedata_corrections`: field_patch, item_upsert, item_remove). 11 categories, hyphenated keys: `weapons`, `armor`, `cyberware`, `gear`, `fashion`, `programs`, `vehicles`, `skills`, `critical-injuries`, `ammunition`, `weapon-attachments`. The list lives in `CATALOG_CATEGORIES` (`src/shared/types/gamedata.ts`).
+- **API**: `GET /api/catalog[?category=a,b]` → `{ catalogVersion, categories }` (allowlisted keys, 400 otherwise; ETag + 304). `GET /api/catalog/version` → `{ catalogVersion }`. `catalogVersion` is an opaque string (`<bootEpoch>-<reloadCount>`): compare with equality only.
+- **Renderer**: `GameDataLoader.ts` keeps its sync accessors (`getWeapons`, `getProgramByName`, ...) over a snapshot filled by `setCatalogSnapshot()`; it imports no JSON and starts empty (an empty read before hydration warns once per category). Validators drop and count invalid items (`getCatalogReport()`), they never throw.
+- **Validators**: `src/shared/data/catalogGuards.ts` (`CATALOG_VALIDATORS`, `KEY_DENY`, `validCost`, `stripProtoKeys`) are shared by the server and the loader. They must never be stricter than the extractor schemas' `required` arrays (exception: programs, see below), and they reject prototype-named keys (`__proto__`, `constructor`, ...) and negative or non-finite numbers. Free-form catalog strings must never be used as plain-object map keys in the UI: use `Object.create(null)`.
+- **Critical injuries** are a flat array of named records `{ name, location: 'body'|'head', roll, effect, ... }` (`src/shared/data/criticalInjuries.ts` flattens the legacy `{body, head}` table on read). Corrections address them as `location:name`.
+- **Core-rulebook override**: when `data/expansions/cyberpunk-red.json` exists, the base files are skipped for the original 7 categories (the 4 newer categories always load base data). Extracted combat programs and Black ICE have no `stats`, so under that override `programs` get a temporary per-item base fallback applied after the correction overlay (the live corrections table has name-based removals for those programs). Removed in #261; the programs validator is deliberately stricter than the extractor schema until then.
+- **Pricing**: `getItemByKey` only resolves the 7 purchasable categories, and checkout rejects non-finite or negative costs.
+- Types in `src/shared/types/gamedata.ts`.
 
 ### Game Data Extraction Pipeline
 
@@ -124,7 +149,7 @@ Pipeline: cache check → Docling/web extraction → reference doc → human val
 - **PDF cache**: `.omc/cache/{sourcebook}.md` (persisted Docling markdown exports)
 - **JSON output**: `src/shared/data/cyberpunk-red/{category}.json`
 
-Note: The extraction command produces JSON files only. Integration into `GameDataLoader.ts` is handled by the consuming issue, not the extraction command.
+Note: The extraction command produces JSON files only. Extracted data is picked up automatically by `GameDataService` (reload after extraction) and reaches the renderer through `/api/catalog`; there is no per-category integration step in `GameDataLoader.ts`.
 
 ### Error Hierarchy
 
