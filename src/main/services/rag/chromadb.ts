@@ -1,4 +1,4 @@
-import { ChromaClient, Collection, IEmbeddingFunction } from 'chromadb';
+import { ChromaClient, Collection, EmbeddingFunction } from 'chromadb';
 import { ValidationError } from '../../../shared/errors.js';
 
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
@@ -10,13 +10,20 @@ export interface ChromaQueryResult {
   distances: number[][] | null;
 }
 
-// TEI embed endpoint wrapping ChromaDB's IEmbeddingFunction interface.
+// TEI embed endpoint wrapping ChromaDB's EmbeddingFunction interface.
 // Used as the collection's fallback embedding function (ChromaDB design intent)
 // and as the implementation backing generateEmbeddings() — single source of truth.
-class TEIEmbeddingFunction implements IEmbeddingFunction {
+class TEIEmbeddingFunction implements EmbeddingFunction {
   readonly name = 'tei-embed';
 
   constructor(private url: string, private timeoutMs: number) {}
+
+  // chromadb 3.x serializes the collection's embedding function as type "known"
+  // (name + getConfig()) only when the class has a static buildFromConfig;
+  // without it the stored config silently degrades to type "legacy".
+  static buildFromConfig(config: Record<string, unknown>): TEIEmbeddingFunction {
+    return new TEIEmbeddingFunction(String(config.url), Number(config.timeoutMs));
+  }
 
   getConfig(): Record<string, unknown> {
     return { url: this.url, timeoutMs: this.timeoutMs };
@@ -72,8 +79,9 @@ export class ChromaDBService {
   private embeddingTimeoutMs: number;
 
   constructor(serverUrl: string = 'http://localhost:8000') {
+    let parsedServerUrl: URL;
     try {
-      new URL(serverUrl);
+      parsedServerUrl = new URL(serverUrl);
     } catch {
       throw new ValidationError('ChromaDB server URL must be a valid URL');
     }
@@ -91,14 +99,16 @@ export class ChromaDBService {
 
     this.embeddingFunction = new TEIEmbeddingFunction(teiEmbedUrl, this.embeddingTimeoutMs);
 
+    // chromadb 3.x: `path` is deprecated (and maps a port-less URL to port 0), and the
+    // deprecated `auth` option drops AUTHORIZATION tokens — pass host/port/ssl and the
+    // bearer token header explicitly instead.
+    const ssl = parsedServerUrl.protocol === 'https:';
     this.client = new ChromaClient({
-      path: serverUrl,
+      host: parsedServerUrl.hostname,
+      port: parsedServerUrl.port ? Number(parsedServerUrl.port) : (ssl ? 443 : 80),
+      ssl,
       ...(process.env.CHROMADB_TOKEN && {
-        auth: {
-          provider: 'token' as const,
-          credentials: process.env.CHROMADB_TOKEN,
-          tokenHeaderType: 'AUTHORIZATION' as const,
-        }
+        headers: { Authorization: `Bearer ${process.env.CHROMADB_TOKEN}` },
       })
     });
   }
