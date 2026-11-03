@@ -3,6 +3,7 @@ import { execSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { DatabaseService } from '../database/sqlite.js';
+import { GameDataService } from '../GameDataService.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { NetrunningService } from './NetrunningService.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -57,7 +58,10 @@ describe.skipIf(!HAS_CLAUDE_CLI)('NetrunningService Integration', () => {
     db = new DatabaseService(TEST_DB);
     campaignManager = new CampaignManager(db, TEST_DIR);
     llmClient = new LLMClient();
-    service = new NetrunningService(db, campaignManager, llmClient, TEST_DIR);
+    // Real base catalog; temp expansionsDir so a local data/expansions/cyberpunk-red.json can't flip skipBase
+    const gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
+    gameDataService.init();
+    service = new NetrunningService(db, campaignManager, llmClient, gameDataService, TEST_DIR);
   });
 
   afterEach(() => {

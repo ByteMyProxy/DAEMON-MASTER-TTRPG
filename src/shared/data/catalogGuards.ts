@@ -1,0 +1,291 @@
+// Shared catalog validation (#250). No Node APIs: src/shared is compiled into the renderer too.
+// CATALOG_VALIDATORS is the one type-guard set used by GameDataService (expansion items and
+// correction upserts) and, from Phase 3, by GameDataLoader, so both sides agree by construction.
+//
+// Presence rules = the extractor schemas' `required` arrays (GameDataExtractor.ts WEAPON_SCHEMA ...
+// VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
+// free-form values can never become prototype-named map keys (SEC-4, F1).
+import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+
+/** The 10 Cyberpunk Red stats. Shared with the character-library schema. */
+export const CHARACTER_STATS = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'] as const;
+
+/** Keys that must never be used as object-literal map keys (F1). */
+export const KEY_DENY: ReadonlySet<string> = new Set([
+  ...Object.getOwnPropertyNames(Object.prototype),
+  '__proto__',
+  'prototype',
+]);
+
+const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** A cost is a finite, non-negative number. */
+export function validCost(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0;
+}
+
+/** Shallow copy of obj's own enumerable keys, without __proto__/constructor/prototype. */
+export function stripProtoKeys(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(obj)) {
+    if (!PROTO_KEYS.has(k)) out[k] = obj[k];
+  }
+  return out;
+}
+
+const AVAILABILITIES = ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'];
+const WEAPON_TYPES = ['melee', 'ranged', 'exotic'];
+const WEAPON_QUALITIES = ['poor', 'average', 'excellent'];
+const COVER_ZONES = ['head', 'body'];
+const CYBERWARE_CATEGORIES = ['neuralware', 'cyberoptics', 'cyberaudio', 'internal', 'external', 'fashionware', 'borgware', 'cyberlimbs'];
+const INSTALL_TYPES = ['mall', 'clinic', 'hospital'];
+const LIMB_TYPES = ['arm', 'leg', 'both', 'covering'];
+const GEAR_QUALITIES = ['poor', 'standard', 'excellent'];
+const PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'];
+const COMBAT_PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice'];
+const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'fighting', 'performance', 'ranged_weapon', 'social', 'technique'];
+const SKILL_STATS: readonly string[] = CHARACTER_STATS;
+const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket'];
+const AMMO_COST_UNITS = ['per_10_units', 'per_unit'];
+
+type Rec = Record<string, unknown>;
+
+function isRec(i: unknown): i is Rec {
+  return typeof i === 'object' && i !== null && !Array.isArray(i);
+}
+
+/** Required string, non-empty, at most max chars. */
+function str(v: unknown, max: number): boolean {
+  return typeof v === 'string' && v.length > 0 && v.length <= max;
+}
+
+/** Optional string (may be empty), at most max chars. */
+function optStr(v: unknown, max: number): boolean {
+  return v === undefined || (typeof v === 'string' && v.length <= max);
+}
+
+/** Required non-empty string, not a prototype-named key (F1). */
+function keyStr(v: unknown, max: number): boolean {
+  return str(v, max) && !KEY_DENY.has(v as string);
+}
+
+function oneOf(v: unknown, allowed: readonly string[]): boolean {
+  return typeof v === 'string' && allowed.includes(v) && !KEY_DENY.has(v);
+}
+
+function optOneOf(v: unknown, allowed: readonly string[]): boolean {
+  return v === undefined || oneOf(v, allowed);
+}
+
+function num(v: unknown): boolean {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function optNum(v: unknown): boolean {
+  return v === undefined || num(v);
+}
+
+function optBool(v: unknown): boolean {
+  return v === undefined || typeof v === 'boolean';
+}
+
+function optStrArray(v: unknown, maxItems: number, maxLen: number): boolean {
+  return v === undefined || (Array.isArray(v) && v.length <= maxItems && v.every(s => typeof s === 'string' && s.length <= maxLen));
+}
+
+/** Fields every catalog item shares: name and optional source tag. */
+function base(i: Rec): boolean {
+  return str(i.name, 200) && optStr(i.source, 200);
+}
+
+function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
+  return isRec(i) && base(i) &&
+    oneOf(i.type, WEAPON_TYPES) &&
+    str(i.damage, 50) &&
+    num(i.rof) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    // skill/concealable optional: extractor table fallback emits weapons without them
+    optStr(i.skill, 100) &&
+    optBool(i.concealable) &&
+    optNum(i.magazine) &&
+    optOneOf(i.quality, WEAPON_QUALITIES) &&
+    optStr(i.category, 100) &&
+    optStr(i.notes, 1000) &&
+    optStr(i.description, 2000) &&
+    optStr(i.flavorText, 2000);
+}
+
+function isArmor(i: unknown): i is CatalogItemMap['armor'] {
+  return isRec(i) && base(i) &&
+    // covers is crash-critical (StepArmor calls covers.includes()); only head/body zones exist
+    Array.isArray(i.covers) && i.covers.length > 0 && i.covers.length <= 2 &&
+    i.covers.every(c => oneOf(c, COVER_ZONES)) &&
+    // sp OR hp: standard armor uses sp; shields (CPR p.195) use hp
+    (num(i.sp) || num(i.hp)) && optNum(i.sp) && optNum(i.hp) &&
+    num(i.penalty) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    optBool(i.is_set) &&
+    optStr(i.category, 100) &&
+    optStr(i.notes, 1000) &&
+    optStr(i.description, 2000) &&
+    optStr(i.flavorText, 2000);
+}
+
+function isCyberware(i: unknown): i is CatalogItemMap['cyberware'] {
+  return isRec(i) && base(i) &&
+    oneOf(i.type, CYBERWARE_CATEGORIES) &&
+    // humanity_loss is a dice string ("0", "1d6", "2d6"), not a number (T1-H)
+    str(i.humanity_loss, 50) &&
+    validCost(i.cost) &&
+    oneOf(i.install, INSTALL_TYPES) &&
+    // description optional (looser than the extractor's required list)
+    optStr(i.description, 2000) &&
+    optOneOf(i.availability, AVAILABILITIES) &&
+    optBool(i.foundational) &&
+    optNum(i.slots_provided) &&
+    optStr(i.requires, 200) &&
+    optNum(i.slot_cost) &&
+    optBool(i.paired) &&
+    optBool(i.meat_limb) &&
+    optStrArray(i.cross_slots, 10, 200) &&
+    optNum(i.max_per_character) &&
+    optOneOf(i.limb_type, LIMB_TYPES) &&
+    optBool(i.chipware) &&
+    optBool(i.chipware_socket) &&
+    optStr(i.category, 100) &&
+    optStr(i.notes, 1000);
+}
+
+function isGear(i: unknown): i is CatalogItemMap['gear'] {
+  if (!(isRec(i) && base(i) &&
+    keyStr(i.category, 100) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    optStr(i.description, 2000) &&
+    optStr(i.special_requirements, 1000) &&
+    optStr(i.notes, 1000) &&
+    optOneOf(i.quality, GEAR_QUALITIES) &&
+    // cross-category optional numerics retained by the extractor's gear schema
+    optNum(i.sp) && optNum(i.penalty) && optNum(i.rof) && optNum(i.magazine) &&
+    optNum(i.slot_cost) && optNum(i.seats))) {
+    return false;
+  }
+  if (i.skill_bonus !== undefined) {
+    if (!isRec(i.skill_bonus)) return false;
+    const sb = i.skill_bonus;
+    if (!(Array.isArray(sb.skills) && sb.skills.length <= 50 && sb.skills.every(s => typeof s === 'string' && s.length <= 200))) return false;
+    if (!num(sb.bonus)) return false;
+    if (!optStr(sb.notes, 500)) return false;
+  }
+  return true;
+}
+
+function isFashion(i: unknown): i is CatalogItemMap['fashion'] {
+  return isRec(i) && base(i) &&
+    keyStr(i.category, 100) &&
+    keyStr(i.style, 100) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    optStrArray(i.style_descriptors, 20, 200) &&
+    optStr(i.description, 2000);
+}
+
+// NOTE (#261): intentionally stricter than PROGRAMS_SCHEMA (T1-A4). `type` is required and combat
+// programs (booster/defender/attacker/black_ice) require `stats` + `slot_cost`, which the extractor
+// schema does not emit. Approved admin upserts of combat programs are therefore marked stale
+// (invalid_item) until #261 revisits this. Do not loosen here.
+function isProgram(i: unknown): i is CatalogItemMap['programs'] {
+  if (!(isRec(i) && base(i) &&
+    oneOf(i.type, PROGRAM_TYPES) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    optStr(i.class, 100) &&
+    optNum(i.slot_cost) &&
+    optNum(i.slots) &&
+    optStr(i.effect, 2000) &&
+    optStr(i.description, 2000) &&
+    optStr(i.icon, 1000) &&
+    optStr(i.category, 100) &&
+    optStr(i.notes, 1000))) {
+    return false;
+  }
+  if (i.stats !== undefined) {
+    if (!isRec(i.stats)) return false;
+    const s = i.stats;
+    if (!(num(s.atk) && num(s.def) && num(s.rez) && optNum(s.per) && optNum(s.spd))) return false;
+  }
+  if (COMBAT_PROGRAM_TYPES.includes(i.type as string)) {
+    if (!num(i.slot_cost) || i.stats === undefined) return false;
+  }
+  return true;
+}
+
+function isVehicle(i: unknown): i is CatalogItemMap['vehicles'] {
+  return isRec(i) && base(i) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    optStr(i.category, 100) &&
+    optNum(i.seats) &&
+    optStr(i.description, 2000) &&
+    optStr(i.notes, 1000);
+}
+
+function isSkill(i: unknown): i is CatalogItemMap['skills'] {
+  return isRec(i) && base(i) &&
+    // Full 10-stat enum (T1-A5), not derived from base skills.json
+    oneOf(i.stat, SKILL_STATS) &&
+    oneOf(i.category, SKILL_CATEGORIES) &&
+    typeof i.description === 'string' && i.description.length <= 2000 &&
+    optNum(i.cost_multiplier);
+}
+
+function isCriticalInjury(i: unknown): i is CatalogItemMap['critical-injuries'] {
+  return isRec(i) && base(i) &&
+    (i.location === 'body' || i.location === 'head') &&
+    Number.isInteger(i.roll) && (i.roll as number) >= 1 && (i.roll as number) <= 6 &&
+    str(i.effect, 2000) &&
+    num(i.death_save_penalty) &&
+    num(i.treatment_dv);
+}
+
+function isAmmunition(i: unknown): i is CatalogItemMap['ammunition'] {
+  return isRec(i) && base(i) &&
+    validCost(i.cost) &&
+    oneOf(i.cost_unit, AMMO_COST_UNITS) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    Array.isArray(i.compatible_ammo_types) && i.compatible_ammo_types.every(t => oneOf(t, AMMO_TYPES)) &&
+    typeof i.effect === 'string' && i.effect.length <= 2000 &&
+    optStr(i.requirements, 1000) &&
+    optStr(i.restrictions, 1000) &&
+    optStr(i.description, 2000);
+}
+
+function isWeaponAttachment(i: unknown): i is CatalogItemMap['weapon-attachments'] {
+  return isRec(i) && base(i) &&
+    validCost(i.cost) &&
+    oneOf(i.availability, AVAILABILITIES) &&
+    num(i.slot_cost) &&
+    Array.isArray(i.eligible_weapons) && i.eligible_weapons.every(s => typeof s === 'string' && s.length <= 200) &&
+    typeof i.prevents_concealment === 'boolean' &&
+    typeof i.effect === 'string' && i.effect.length <= 2000 &&
+    optStr(i.special_requirements, 1000) &&
+    optStr(i.restrictions, 1000) &&
+    optStrArray(i.does_not_stack_with, 50, 200) &&
+    optStr(i.description, 2000);
+}
+
+export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
+  weapons: isWeapon,
+  armor: isArmor,
+  cyberware: isCyberware,
+  gear: isGear,
+  fashion: isFashion,
+  programs: isProgram,
+  vehicles: isVehicle,
+  skills: isSkill,
+  'critical-injuries': isCriticalInjury,
+  ammunition: isAmmunition,
+  'weapon-attachments': isWeaponAttachment,
+};

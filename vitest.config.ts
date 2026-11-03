@@ -16,11 +16,13 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     // Run test files sequentially to prevent SQLite contention across files
-    // that share the app singleton. RAGSearchService.search() now has an async
-    // HyDE await before Promise.all, which adds an extra yield point that
-    // changes concurrency interleaving and triggers intermittent SQLITE_BUSY.
+    // that share the app singleton (11 test files open ./data/database.sqlite).
+    // Vitest 4 removed `poolOptions` (the old `forks.singleFork` setting here was silently
+    // ignored, so files ran in parallel and intermittently failed with "database is locked").
+    // `fileParallelism: false` is the supported way to run files one at a time.
+    // Proper fix (per-file temp DB so files can run in parallel again): see the follow-up issue.
     pool: 'forks',
-    poolOptions: { forks: { singleFork: true } },
+    fileParallelism: false,
     env: {
       RATE_LIMIT_MAX: '10000',
       RATE_LIMIT_WRITE_MAX: '10000',

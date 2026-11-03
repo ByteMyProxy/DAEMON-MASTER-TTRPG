@@ -4,7 +4,7 @@ import Ajv from 'ajv';
 import type { DatabaseService } from './database/sqlite.js';
 import type { LLMClient } from './llm/LLMClient.js';
 import type { VectorizationService } from './rag/VectorizationService.js';
-import { getWeapons, getArmor, getCyberware, getGear, getFashion, getNetrunnerPrograms } from '../../shared/data/GameDataLoader.js';
+import type { GameDataService } from './GameDataService.js';
 import type {
   ExtractionCategoryMetadata,
   ExtractionCategoryStatus,
@@ -1045,21 +1045,8 @@ function inferCategoryFromFields(item: Record<string, unknown>): ValidCategory |
   return null;
 }
 
-/** Returns known item names from the base catalog for a given category.
- *  Used to seed the RAG query with concrete names so semantic search is more precise.
- *  Returns [] for categories with empty base catalogs (vehicles) — domain query alone is used.
- */
-function getCatalogNamesForCategory(category: ValidCategory): string[] {
-  switch (category) {
-    case 'weapons':   return getWeapons().map(w => w.name);
-    case 'armor':     return getArmor().map(a => a.name);
-    case 'cyberware': return getCyberware().map(c => c.name);
-    case 'gear':      return getGear().map(g => g.name);
-    case 'fashion':   return getFashion().map(f => f.name);
-    case 'programs':  return getNetrunnerPrograms().map(p => p.name); // "programs" category uses netrunner accessor
-    case 'vehicles':  return []; // no base vehicle catalog; domain query alone anchors search
-  }
-}
+/** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
+const MAX_SEED_NAMES_PER_CATEGORY = 200;
 
 // ── GameDataExtractor ────────────────────────────────────────────────────────
 
@@ -1068,7 +1055,26 @@ export class GameDataExtractor {
     private db: DatabaseService,
     private llmClient: LLMClient,
     private vectorService?: VectorizationService,
+    private gameDataService?: GameDataService,
   ) {}
+
+  /** Returns known core-rulebook item names for a category from the injected runtime catalog.
+   *  Used to seed the RAG query with concrete names so semantic search is more precise.
+   *  Only items with no `source` or `source === 'cyberpunk-red'` are used, capped at
+   *  MAX_SEED_NAMES_PER_CATEGORY. Returns [] for vehicles (domain query alone anchors search)
+   *  and when no GameDataService was injected.
+   */
+  private getCatalogNamesForCategory(category: ValidCategory): string[] {
+    if (!this.gameDataService || category === 'vehicles') return [];
+    const items = this.gameDataService.getAll()[category] as Array<Record<string, unknown>>;
+    const names: string[] = [];
+    for (const item of items) {
+      if (names.length >= MAX_SEED_NAMES_PER_CATEGORY) break;
+      if (item.source !== undefined && item.source !== 'cyberpunk-red') continue;
+      if (typeof item.name === 'string' && item.name.length > 0) names.push(item.name);
+    }
+    return names;
+  }
 
   /**
    * Extract game data items from a staged markdown sourcebook.
@@ -1493,6 +1499,10 @@ export class GameDataExtractor {
       }
     } finally {
       // Guaranteed to run on ALL exit paths — success, throw, or unhandled rejection.
+      // Ordering (#250): 'extraction_complete' is written here, BEFORE callers run
+      // gameDataService.reloadGameData(). That is safe only because nothing is awaited between this
+      // synchronous write and the caller's reload, so no request can observe the new status while
+      // the catalog (and its catalogVersion) is still stale. Do not add an await in between.
       database
         .prepare('UPDATE documents SET game_data_status = ? WHERE id = ?')
         .run(finalStatus, sourcebookId);
@@ -1751,7 +1761,7 @@ export class GameDataExtractor {
   ): Promise<string> {
     if (!this.vectorService) return narrowed;
     try {
-      const catalogNames = getCatalogNamesForCategory(category);
+      const catalogNames = this.getCatalogNamesForCategory(category);
       const query = catalogNames.length > 0
         ? `${CATEGORY_RAG_QUERIES[category]} ${catalogNames.join(' ')}`
         : CATEGORY_RAG_QUERIES[category];

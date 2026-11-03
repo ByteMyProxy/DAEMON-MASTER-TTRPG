@@ -56,7 +56,7 @@ router.post('/reload-game-data', async (req: Request, res: Response, next: NextF
 const SYNC_GAMEDATA_CATEGORIES = new Set([
   // GameDataService categories
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  // GameDataLoader extras
+  // GameDataService categories added in #250
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
 ]);
 

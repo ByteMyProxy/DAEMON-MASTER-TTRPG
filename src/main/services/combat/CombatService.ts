@@ -19,7 +19,7 @@ import type {
 import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollD6, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
-import { getCriticalInjury } from '../../../shared/data/GameDataLoader.js';
+import type { GameDataService } from '../GameDataService.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -36,15 +36,18 @@ const DEFAULT_WORLD_STATE: WorldState = {
 export class CombatService {
   private db: DatabaseService;
   private campaignManager: CampaignManager;
+  private gameDataService: GameDataService;
   private dataDir: string;
 
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
+    gameDataService: GameDataService,
     dataDir: string = './data',
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
+    this.gameDataService = gameDataService;
     this.dataDir = dataDir;
   }
 
@@ -213,17 +216,22 @@ export class CombatService {
         let critInjury: ActiveCriticalInjury | undefined;
         if (newHp <= 0 || penetrating >= maxHp / 2) {
           const injuryRoll = rollD6(rng);
-          const injury = getCriticalInjury(location, injuryRoll);
-          critInjury = {
-            name: injury.name,
-            effect: injury.effect,
-            body_part: location,
-            treated: false,
-          };
-          if (!state.character.critical_injuries) {
-            state.character.critical_injuries = [];
+          const injury = this.gameDataService.getCriticalInjury(location, injuryRoll);
+          if (!injury) {
+            // Never throw mid-combat: an empty/partial injury table just skips the injury
+            console.warn(`[CombatService] No critical injury in catalog for ${location} roll ${injuryRoll}; skipping injury`);
+          } else {
+            critInjury = {
+              name: injury.name,
+              effect: injury.effect,
+              body_part: location,
+              treated: false,
+            };
+            if (!state.character.critical_injuries) {
+              state.character.critical_injuries = [];
+            }
+            state.character.critical_injuries.push(critInjury);
           }
-          state.character.critical_injuries.push(critInjury);
         }
 
         result = {
