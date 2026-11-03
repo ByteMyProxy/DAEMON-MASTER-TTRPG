@@ -15,12 +15,15 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    // Creates a throwaway temp dir and sets DATA_DIR to it (removed on teardown), so the suite
+    // never touches the developer's real ./data (see src/main/utils/dataDir.ts).
+    globalSetup: ['./vitest.global-setup.ts'],
     // Run test files sequentially to prevent SQLite contention across files
-    // that share the app singleton (11 test files open ./data/database.sqlite).
+    // that share the app singleton (11 test files open <DATA_DIR>/database.sqlite).
     // Vitest 4 removed `poolOptions` (the old `forks.singleFork` setting here was silently
     // ignored, so files ran in parallel and intermittently failed with "database is locked").
     // `fileParallelism: false` is the supported way to run files one at a time.
-    // Proper fix (per-file temp DB so files can run in parallel again): see the follow-up issue.
+    // Per-file temp DB so files can run in parallel again is tracked in #262.
     pool: 'forks',
     fileParallelism: false,
     env: {

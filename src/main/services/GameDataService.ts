@@ -6,6 +6,7 @@ import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
+import { getDataDir } from '../utils/dataDir.js';
 
 type GameDataCache = Record<CatalogCategory, unknown[]>;
 
@@ -15,7 +16,7 @@ export interface GameDataServiceOptions {
 }
 
 const DEFAULT_BASE_DATA_DIR = './src/shared/data/cyberpunk-red';
-const DEFAULT_EXPANSIONS_DIR = './data/expansions';
+const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 const MAX_EXPANSION_FILE_BYTES = 5 * 1024 * 1024;  // 5MB per expansion file
 
 // SEC: Explicit allowlist of valid category keys — prevents prototype pollution

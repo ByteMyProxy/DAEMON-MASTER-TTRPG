@@ -55,6 +55,7 @@ import intelRoutes from './routes/intel.js';
 import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
+import { getDataDir } from './utils/dataDir.js';
 
 dotenv.config();
 
@@ -192,7 +193,7 @@ const correctionStore = new CorrectionStoreService(db);
 const gameDataService = new GameDataService(correctionStore);
 gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
-const campaignManager = new CampaignManager(db, './data', inventoryService);
+const campaignManager = new CampaignManager(db, getDataDir(), inventoryService);
 const characterManager = new CharacterManager(db, inventoryService);
 const combatService = new CombatService(db, campaignManager, gameDataService);
 const reputationService = new ReputationService(db, campaignManager);
@@ -253,7 +254,7 @@ const decompositionLlmClient = new LLMClient({ rateLimitMaxRequests: 5 });
 const decompositionService = new QueryDecompositionService(decompositionLlmClient);
 const rerankerService = new RerankService();
 rerankerService.initialize();
-const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
+const sessionManager = new SessionManager(db, campaignManager, getDataDir(), llmClient);
 const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db, hydeService, decompositionService, rerankerService);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
@@ -272,8 +273,8 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 // is intentionally retained (see sourcebooks.ts), so we can safely resume from disk.
 (async () => {
   try {
-    const stagingDir = path.resolve('./data/expansions/staging');
-    const expansionDir = path.resolve('./data/expansions');
+    const stagingDir = path.resolve(`${getDataDir()}/expansions/staging`);
+    const expansionDir = path.resolve(`${getDataDir()}/expansions`);
 
     // ── Phase A: Stranded at 'staged' ────────────────────────────────────────
     // These never started extraction — run all categories from scratch.

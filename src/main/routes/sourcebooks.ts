@@ -10,6 +10,7 @@ import { ValidationError, NotFoundError, ConflictError, PayloadTooLargeError } f
 import type { ServiceRequest } from '../server.js';
 import { createPdfConverter } from '../services/pdf/index.js';
 import Ajv from 'ajv';
+import { getDataDir } from '../utils/dataDir.js';
 
 // Inline UUID regex to avoid circular import with server.ts
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -19,11 +20,11 @@ import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMet
 import type { ValidCategory } from '../services/GameDataExtractor.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
-const EXPANSIONS_DIR = './data/expansions';
+const EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 const STAGING_DIR = `${EXPANSIONS_DIR}/staging`;
 const STAGING_DIR_RESOLVED = path.resolve(STAGING_DIR);
 const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
-const CACHE_DIR = './data/sourcebook-md';
+const CACHE_DIR = `${getDataDir()}/sourcebook-md`;
 const CACHE_DIR_RESOLVED = path.resolve(CACHE_DIR);
 /** SEC: guard against unexpectedly large expansion files before reading into memory. */
 const MAX_EXPANSION_READ_BYTES = 5 * 1024 * 1024; // 5 MB

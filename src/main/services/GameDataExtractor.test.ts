@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import path from 'path';
 import { GameDataExtractor, normalizeDoclingMarkdown } from './GameDataExtractor.js';
+import { getDataDir } from '../utils/dataDir.js';
 
 // Mock fs/promises before importing anything that uses it
 vi.mock('fs/promises', () => ({
@@ -14,7 +15,7 @@ import fs from 'fs/promises';
 
 const VALID_UUID = '12345678-1234-4234-8234-123456789012';
 // Staging path must resolve inside the same dir that GameDataExtractor uses for confinement checks.
-const STAGING_PATH = path.resolve('./data/expansions/staging/test-book.md');
+const STAGING_PATH = path.resolve(`${getDataDir()}/expansions/staging/test-book.md`);
 
 /** Minimal valid weapon that passes the Ajv weapon schema */
 const VALID_WEAPON = {

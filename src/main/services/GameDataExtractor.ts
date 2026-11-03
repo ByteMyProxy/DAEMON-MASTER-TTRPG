@@ -12,6 +12,7 @@ import type {
   NormalizationWarning,
   ValidationWarning,
 } from '../../shared/types/rag.js';
+import { getDataDir } from '../utils/dataDir.js';
 
 export type ValidCategory = 'weapons' | 'cyberware' | 'gear' | 'armor' | 'fashion' | 'programs' | 'vehicles';
 
@@ -23,9 +24,9 @@ const VALID_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armo
 // Each call is ~6K tokens vs ~51K, roughly 10× less LLM work on large sourcebooks.
 const MAX_CHUNK_BYTES = 25 * 1024;
 
-const EXPANSIONS_DIR = './data/expansions';
+const EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
-const STAGING_DIR_RESOLVED = path.resolve('./data/expansions/staging');
+const STAGING_DIR_RESOLVED = path.resolve(`${getDataDir()}/expansions/staging`);
 
 // Maximum items per category — prevents resource exhaustion from crafted sourcebooks (A08 mitigation).
 const MAX_ITEMS_PER_CATEGORY = 500;

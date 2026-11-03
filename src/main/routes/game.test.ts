@@ -3,6 +3,7 @@ import request from 'supertest';
 import { app } from '../server.js';
 import fs from 'fs/promises';
 import path from 'path';
+import { getDataDir } from '../utils/dataDir.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -10,7 +11,7 @@ let campaignId: string;
 
 // Helper to set up world state with a character
 async function setupCharacter(cId: string) {
-  const wsDir = path.join('./data', 'campaigns', cId);
+  const wsDir = path.join(getDataDir(), 'campaigns', cId);
   await fs.mkdir(wsDir, { recursive: true });
   const worldState = {
     character: {
@@ -295,7 +296,7 @@ describe('Game API - treat injury', () => {
       .send({ name: 'Injury Test', tone: 'gritty' });
     injuryCampaignId = res.body.id;
     // Set up a character with an existing critical injury
-    const wsDir = path.join('./data', 'campaigns', injuryCampaignId);
+    const wsDir = path.join(getDataDir(), 'campaigns', injuryCampaignId);
     await fs.mkdir(wsDir, { recursive: true });
     const worldState = {
       character: {
@@ -710,7 +711,7 @@ describe('Game API - character endpoints', () => {
       .send({ name: 'Empty Character Test', tone: 'heroic' });
     emptyCharCampaignId = res2.body.id;
     // Ensure world-state dir exists with default state (no character)
-    const wsDir = path.join('./data', 'campaigns', emptyCharCampaignId);
+    const wsDir = path.join(getDataDir(), 'campaigns', emptyCharCampaignId);
     await fs.mkdir(wsDir, { recursive: true });
     await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify({
       character: null,
@@ -810,7 +811,7 @@ describe('Game API - character endpoints', () => {
       .post('/api/campaigns')
       .send({ name: 'Corrupt WS Test', tone: 'gritty' });
     const corruptId = corruptCampaignRes.body.id;
-    const wsDir = path.join('./data', 'campaigns', corruptId);
+    const wsDir = path.join(getDataDir(), 'campaigns', corruptId);
     await fs.mkdir(wsDir, { recursive: true });
     await fs.writeFile(path.join(wsDir, 'world-state.json'), '{invalid json!!!');
 

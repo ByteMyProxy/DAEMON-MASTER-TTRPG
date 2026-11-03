@@ -8,6 +8,7 @@ import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState, WorldStateNPC, WorldStateLocation, WorldStateFact } from '../../../shared/types/session.js';
 import type { Mission } from '../../../shared/types/mission.js';
 import type { DetailLevel, RenderedInfo } from '../../../shared/types/rendering.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -29,7 +30,7 @@ export class CognitiveRenderingService {
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
-    dataDir: string = './data',
+    dataDir: string = getDataDir(),
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
