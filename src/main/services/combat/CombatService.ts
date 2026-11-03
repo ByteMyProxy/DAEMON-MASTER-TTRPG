@@ -20,6 +20,7 @@ import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollD6, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { GameDataService } from '../GameDataService.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -43,7 +44,7 @@ export class CombatService {
     db: DatabaseService,
     campaignManager: CampaignManager,
     gameDataService: GameDataService,
-    dataDir: string = './data',
+    dataDir: string = getDataDir(),
   ) {
     this.db = db;
     this.campaignManager = campaignManager;

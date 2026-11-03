@@ -22,6 +22,7 @@ import type {
   MissionStatus,
 } from '../../../shared/types/mission.js';
 import type { RenderingContext, RenderedInfo } from '../../../shared/types/rendering.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -59,7 +60,7 @@ export class MissionService {
     ragSearch: RAGSearchService,
     renderingService: CognitiveRenderingService,
     consequenceService: ConsequenceService,
-    dataDir: string = './data'
+    dataDir: string = getDataDir()
   ) {
     this.db = db;
     this.campaignManager = campaignManager;

@@ -5,6 +5,7 @@ import type { CyberpunkCharacter, CharacterSkill } from '../../shared/types/char
 import type { WorldState } from '../../shared/types/session.js';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import { updateJson } from '../utils/json.js';
+import { getDataDir } from '../utils/dataDir.js';
 
 const WS_DEFAULT: WorldState = {
   character: null,
@@ -74,7 +75,7 @@ export interface IpSpendInput {
 }
 
 export class IpService {
-  constructor(private db: DatabaseService, private dataDir: string = './data') {}
+  constructor(private db: DatabaseService, private dataDir: string = getDataDir()) {}
 
   private getWorldStatePath(campaignId: string): string {
     return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is UUID-validated at route layer

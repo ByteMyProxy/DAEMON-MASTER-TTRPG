@@ -1,6 +1,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { ValidationError } from '../../shared/errors.js';
+import { getDataDir } from './dataDir.js';
 
 export function validatePath(filePath: string, allowedDir: string): void {
   // NULL BYTE PROTECTION (TIER 1 Fix #7d)
@@ -19,7 +20,7 @@ export function validatePath(filePath: string, allowedDir: string): void {
 export async function writeJsonAtomic<T>(
   filePath: string,
   data: T,
-  allowedDir: string = './data'
+  allowedDir: string = getDataDir()
 ): Promise<void> {
   validatePath(filePath, allowedDir);
 
@@ -43,7 +44,7 @@ export async function writeJsonAtomic<T>(
 export async function readJson<T>(
   filePath: string,
   defaultValue: T,
-  allowedDir: string = './data'
+  allowedDir: string = getDataDir()
 ): Promise<T> {
   validatePath(filePath, allowedDir);
 
@@ -62,7 +63,7 @@ export async function updateJson<T>(
   filePath: string,
   updater: (data: T) => T,
   defaultValue: T,
-  allowedDir: string = './data'
+  allowedDir: string = getDataDir()
 ): Promise<void> {
   const data = await readJson(filePath, defaultValue, allowedDir);
   const updated = updater(data);

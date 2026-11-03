@@ -2,12 +2,13 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { getDataDir } from '../../utils/dataDir.js';
 
 export class DatabaseService {
   private db: Database.Database;
   private dbPath: string;
 
-  constructor(dbPath: string = './data/database.sqlite') {
+  constructor(dbPath: string = `${getDataDir()}/database.sqlite`) {
     this.dbPath = dbPath;
     const dir = path.dirname(dbPath);
     if (!fs.existsSync(dir)) {

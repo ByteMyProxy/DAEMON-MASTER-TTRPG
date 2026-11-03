@@ -4,6 +4,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { ServiceRequest } from '../server.js';
 import type { ValidCategory } from '../services/GameDataExtractor.js';
+import { getDataDir } from '../utils/dataDir.js';
 
 const router = Router();
 
@@ -251,7 +252,7 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
 // Game data audit & remediation endpoints (Issue #146)
 // ---------------------------------------------------------------------------
 
-const EXPANSIONS_DIR = path.resolve('./data/expansions');
+const EXPANSIONS_DIR = path.resolve(`${getDataDir()}/expansions`);
 // SEC: Slug allowlist regex — only lowercase alphanumeric + hyphens, no traversal characters.
 const SLUG_RE = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 

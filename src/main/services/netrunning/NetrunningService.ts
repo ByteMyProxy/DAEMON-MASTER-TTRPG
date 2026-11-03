@@ -15,6 +15,7 @@ import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6 } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { GameDataService } from '../GameDataService.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -51,7 +52,7 @@ export class NetrunningService {
     campaignManager: CampaignManager,
     llmClient: LLMClient,
     gameDataService: GameDataService,
-    dataDir: string = './data'
+    dataDir: string = getDataDir()
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
