@@ -38,6 +38,12 @@ interface CatalogData {
   [category: string]: Array<Record<string, unknown>>;
 }
 
+/** GET /api/catalog envelope (#250). catalogVersion is opaque; compare by equality only. */
+interface CatalogResponse {
+  catalogVersion: string;
+  categories: CatalogData;
+}
+
 interface CatalogBrowserProps {
   characterId: string;
   initialCategory?: string;
@@ -48,7 +54,7 @@ interface CatalogBrowserProps {
 
 // Catalog categories that have a cost field and are purchaseable
 const PURCHASEABLE_CATEGORIES = [
-  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion', 'weapon_attachments', 'ammunition',
+  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion',
 ];
 
 const SIDEBAR_LABELS: Record<string, string> = {
@@ -407,9 +413,9 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
 
   useEffect(() => {
     setLoading(true);
-    apiClient.get<CatalogData>('/api/catalog')
+    apiClient.get<CatalogResponse>('/api/catalog')
       .then((data) => {
-        setCatalog(buildCatalogEntries(data));
+        setCatalog(buildCatalogEntries(data.categories));
         setLoading(false);
       })
       .catch(() => {

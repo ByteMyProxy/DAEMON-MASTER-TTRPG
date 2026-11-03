@@ -307,13 +307,14 @@ describe('Catalog API', () => {
   it('GET /api/catalog - returns merged catalog with all categories', async () => {
     const res = await request(app).get('/api/catalog');
     expect(res.status).toBe(200);
-    expect(Array.isArray(res.body.weapons)).toBe(true);
-    expect(Array.isArray(res.body.armor)).toBe(true);
-    expect(Array.isArray(res.body.cyberware)).toBe(true);
-    expect(Array.isArray(res.body.gear)).toBe(true);
-    expect(Array.isArray(res.body.fashion)).toBe(true);
-    expect(Array.isArray(res.body.programs)).toBe(true);
-    expect(Array.isArray(res.body.vehicles)).toBe(true);
-    expect(res.body.weapons.length).toBeGreaterThan(0);
+    expect(typeof res.body.catalogVersion).toBe('string');
+    expect(Array.isArray(res.body.categories.weapons)).toBe(true);
+    expect(Array.isArray(res.body.categories.armor)).toBe(true);
+    expect(Array.isArray(res.body.categories.cyberware)).toBe(true);
+    expect(Array.isArray(res.body.categories.gear)).toBe(true);
+    expect(Array.isArray(res.body.categories.fashion)).toBe(true);
+    expect(Array.isArray(res.body.categories.programs)).toBe(true);
+    expect(Array.isArray(res.body.categories.vehicles)).toBe(true);
+    expect(res.body.categories.weapons.length).toBeGreaterThan(0);
   });
 });

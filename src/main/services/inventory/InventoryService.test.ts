@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { DatabaseService } from '../database/sqlite.js';
@@ -6,6 +6,7 @@ import { GameDataService } from '../GameDataService.js';
 import { InventoryService } from './InventoryService.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import { v4 as uuidv4 } from 'uuid';
+import { ValidationError } from '../../../shared/errors.js';
 
 const TEST_DIR = './test-data-inventory-svc';
 const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
@@ -34,7 +35,9 @@ beforeEach(() => {
   fs.mkdirSync(TEST_DIR, { recursive: true });
 
   db = new DatabaseService(TEST_DB);
-  gameDataService = new GameDataService();
+  // SEC: temp expansionsDir inside TEST_DIR (removed in afterEach) so the test never touches the
+  // developer's real ./data/expansions.
+  gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
   gameDataService.init();
   inventoryService = new InventoryService(db, gameDataService);
 });
@@ -144,6 +147,27 @@ describe('InventoryService', () => {
       expect(() =>
         inventoryService.checkout(id, [{ itemKey: 'weapons:nonexistent_item_xyz', quantity: 1 }], 'street')
       ).toThrow('Item not found');
+    });
+
+    it.each([-5, Infinity, -Infinity, NaN])('checkout rejects an item with negative or non-finite cost (%s) with ValidationError', (badCost) => {
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 5000, 'Seed');
+      vi.spyOn(gameDataService, 'getItemByKey').mockReturnValue({
+        item: { name: 'Bad Item', cost: badCost },
+        catalogCategory: 'weapons',
+      });
+
+      let caught: unknown;
+      try {
+        inventoryService.checkout(id, [{ itemKey: 'weapons:bad item', quantity: 1 }], 'street');
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ValidationError);
+      expect((caught as Error).message).toBe('Invalid item price');
+      expect(inventoryService.getBalance(id)).toBe(5000);
+      expect(inventoryService.getInventory(id)).toHaveLength(0);
     });
 
     it('checkout is atomic — no partial writes on failure', () => {

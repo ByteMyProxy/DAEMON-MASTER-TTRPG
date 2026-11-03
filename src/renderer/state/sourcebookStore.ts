@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient, resolvedBaseUrl, getAuthHeaders } from '@/lib/api';
 import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
+import { useCatalogStore } from './catalogStore';
 
 export interface SourcebookOverlapEntry {
   document_id: string;
@@ -166,6 +167,8 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
         sourcebooks: state.sourcebooks.filter(s => s.id !== id),
         loading: false,
       }));
+      // Server reloads game data on delete; refresh the client catalog snapshot.
+      void useCatalogStore.getState().refresh();
     } catch (err) {
       console.error('[sourcebookStore] deleteSourcebook:', err);
       set({ error: 'Failed to delete sourcebook. Please try again.', loading: false });
@@ -186,6 +189,8 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
         ),
         catalogVersion: (state.catalogVersion + 1) % Number.MAX_SAFE_INTEGER,
       }));
+      // Server reloads game data on enable/disable; refresh the client catalog snapshot.
+      void useCatalogStore.getState().refresh();
     } catch (err) {
       console.error('[sourcebookStore] toggleEnabled:', err);
       set({ error: 'Failed to update sourcebook. Please try again.' });
@@ -256,6 +261,9 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
         // Stop polling when both pipelines reach terminal state
         if (isTerminal(normalizedUpdated)) {
           get().stopPolling(id);
+          if (normalizedUpdated.game_data_status === 'extraction_complete') {
+            void useCatalogStore.getState().refresh();
+          }
           // Surface background processing errors as a visible banner so the user
           // is notified even when no registry card slot is visible for this sourcebook.
           const ragFailed = normalizedUpdated.status === 'error';

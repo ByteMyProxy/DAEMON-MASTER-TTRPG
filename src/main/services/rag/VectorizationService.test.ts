@@ -204,6 +204,13 @@ describe('VectorizationService - syncGameData', () => {
         fashion: [{ name: 'Mirrorshades', category: 'Hats', style: 'Urban Flash', cost: 20, availability: 'everyday' }],
         programs: [{ name: 'Hellbolt', type: 'attacker', class: 'Attacker', cost: 100, slot_cost: 1, availability: 'premium', stats: { atk: 6, def: 2, rez: 8 }, effect: 'Deals 2d6 damage directly to the target\'s brain.' }],
         vehicles: [],
+        skills: [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hand-to-hand.' }],
+        'critical-injuries': [
+          { name: 'Broken Ribs', location: 'body', roll: 3, effect: 'Movement -2.', death_save_penalty: 0, treatment_dv: 13 },
+          { name: 'Whiplash', location: 'head', roll: 4, effect: 'Death Save +1.', death_save_penalty: 1, treatment_dv: 13 },
+        ],
+        ammunition: [{ name: 'Basic Pistol Ammo', cost: 10, cost_unit: 'per_10_units', availability: 'everyday', compatible_ammo_types: ['bullet'], effect: 'Standard.' }],
+        'weapon-attachments': [{ name: 'Smartgun Link', cost: 500, availability: 'expensive', slot_cost: 1, eligible_weapons: ['all_ranged'], prevents_concealment: false, effect: '+1 to hit.' }],
       }),
     };
 
@@ -290,6 +297,7 @@ describe('VectorizationService - syncGameData', () => {
     mockGameDataService.getAll.mockReturnValue({
       weapons: [{ name: 'Evil\x01Weapon\x0FName'.padEnd(250, 'x'), type: 'melee', damage: '1d6', rof: 1, cost: 10, skill: 'Melee Weapon', concealable: false, availability: 'everyday' }],
       armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
+      skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [],
     });
     await syncVectorService.syncGameData('weapons');
     const [,, metadatas] = (mockChromadbSync.upsertDocuments as ReturnType<typeof vi.fn>).mock.calls[0];
