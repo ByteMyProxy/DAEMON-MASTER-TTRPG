@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import path from 'path';
+import { getDataDir } from './utils/dataDir.js';
 
 // parseExtractionTimeout in server.ts is not exported (runs at module load time).
 // The validation logic is duplicated inline here and tested as a pure function.
@@ -46,7 +47,7 @@ async function startupHandleStagedDoc(
 }
 
 describe('startup IIFE — staged book handling', () => {
-  const stagingDir = path.resolve('./data/expansions/staging');
+  const stagingDir = path.resolve(`${getDataDir()}/expansions/staging`);
   const doc: StagedDoc = { id: 'abc-123', source_name: 'test-book' };
 
   it('marks error and skips extract when staging file is missing (ENOENT)', async () => {

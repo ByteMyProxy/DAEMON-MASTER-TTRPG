@@ -6,6 +6,12 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { apiClient, ApiError } from '@/lib/api';
+import { useCatalogStore } from '@/state/catalogStore';
+
+/** After a mutation that reloads server game data, refresh the client catalog if its version changed. */
+function checkCatalogVersion(): void {
+  void useCatalogStore.getState().checkVersion();
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -421,21 +427,24 @@ function AuditFlagsTab({ slug, onStatus, sourceSlugs }: AuditFlagsTabProps) {
         item,
       });
       // Persist all changed fields as overlay corrections so they survive re-extracts.
-      // Diff edited item against original (w.item_data); fire-and-forget per field.
-      // Backend rejects fields not in the allowlist (400) — silently caught.
+      // Diff edited item against original (w.item_data); one post per changed field.
+      // Backend rejects fields not in the allowlist (400) — non-fatal (allSettled).
       const original = (w.item_data ?? {}) as Record<string, unknown>;
       const edited = item as Record<string, unknown>;
+      const correctionPosts: Promise<unknown>[] = [];
       for (const [f, newVal] of Object.entries(edited)) {
         if (String(original[f] ?? '') !== String(newVal ?? '')) {
-          apiClient.post('/api/admin/apply-gamedata-correction', {
+          correctionPosts.push(apiClient.post('/api/admin/apply-gamedata-correction', {
             slug,
             category: w.category,
             item_name: w.item_name,
             field: f,
             value: String(newVal),
-          }).catch(() => {/* non-fatal */});
+          }));
         }
       }
+      await Promise.allSettled(correctionPosts);
+      checkCatalogVersion();
       setCorrected(prev => new Set([...prev, key]));
       setCorrecting(null);
     } catch (e) {
@@ -727,6 +736,7 @@ function MergedRowsTab({ slug, onStatus, sourceSlugs }: MergedRowsTabProps) {
         category: row.proposed.category,
         item,
       });
+      checkCatalogVersion();
       // Mark this row approved, then check if the whole warning is resolved
       const updatedRows = (splits[warnIdx] ?? []).map((r, i) =>
         i === rowIdx ? { ...r, approved: true, error: '' } : r
@@ -1074,6 +1084,7 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
         category: proposedItem.category,
         item,
       });
+      checkCatalogVersion();
       setApproved(prev => new Set([...prev, key]));
     } catch (e) {
       const base = e instanceof Error ? e.message : 'Save failed';
@@ -1395,6 +1406,7 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
         ...(keepCopyIndex !== undefined && { keep_copy_index: keepCopyIndex }),
         ...(keepItem !== undefined && { keep_item: keepItem }),
       });
+      checkCatalogVersion();
       setRemoved(prev => new Set([...prev, key]));
       setSelectedCopies(prev => { const n = { ...prev }; delete n[key]; return n; });
       setEditedJsons(prev => { const n = { ...prev }; delete n[key]; return n; });
@@ -1423,6 +1435,7 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
         item_name: group.name,
         force_remove: true,
       });
+      checkCatalogVersion();
       setRemoved(prev => new Set([...prev, key]));
       // If all categories in this group are now removed, remove the group from the list
       setGroups(prev => {
@@ -2038,6 +2051,7 @@ function CorrectionsTab({
       setScanError(err instanceof ApiError ? err.message : 'Approval failed');
     } finally {
       setApproving(false);
+      checkCatalogVersion();
     }
   }
 

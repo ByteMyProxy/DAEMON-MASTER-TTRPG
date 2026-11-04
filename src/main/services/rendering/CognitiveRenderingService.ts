@@ -8,6 +8,7 @@ import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState, WorldStateNPC, WorldStateLocation, WorldStateFact } from '../../../shared/types/session.js';
 import type { Mission } from '../../../shared/types/mission.js';
 import type { DetailLevel, RenderedInfo } from '../../../shared/types/rendering.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -29,7 +30,7 @@ export class CognitiveRenderingService {
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
-    dataDir: string = './data',
+    dataDir: string = getDataDir(),
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
@@ -37,7 +38,7 @@ export class CognitiveRenderingService {
   }
 
   private getWorldStatePath(campaignId: string): string {
-    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated at the route layer (isValidUUID in routes/rendering.ts) and must exist in the DB (validateCampaign); UUIDs cannot contain path traversal sequences
   }
 
   private async validateCampaign(campaignId: string): Promise<void> {

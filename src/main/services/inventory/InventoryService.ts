@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { validCost } from '../../../shared/data/catalogGuards.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 
 // Matches the wizard constant in compliance.ts
@@ -132,7 +133,11 @@ export class InventoryService {
         if (itemJson.length > MAX_ITEM_DATA_BYTES) {
           throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
         }
-        const cost = typeof result.item.cost === 'number' ? result.item.cost : 0;
+        // SEC (S1): never price a checkout from a negative/non-finite catalog cost
+        if (!validCost(result.item.cost)) {
+          throw new ValidationError('Invalid item price');
+        }
+        const cost = result.item.cost;
         total += cost * req.quantity;
         resolved.push({ key: req.itemKey, item: result.item, catalogCategory: result.catalogCategory, quantity: req.quantity, cost });
       }

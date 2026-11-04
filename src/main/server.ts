@@ -55,6 +55,7 @@ import intelRoutes from './routes/intel.js';
 import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
+import { getDataDir } from './utils/dataDir.js';
 
 dotenv.config();
 
@@ -192,9 +193,9 @@ const correctionStore = new CorrectionStoreService(db);
 const gameDataService = new GameDataService(correctionStore);
 gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
-const campaignManager = new CampaignManager(db, './data', inventoryService);
+const campaignManager = new CampaignManager(db, getDataDir(), inventoryService);
 const characterManager = new CharacterManager(db, inventoryService);
-const combatService = new CombatService(db, campaignManager);
+const combatService = new CombatService(db, campaignManager, gameDataService);
 const reputationService = new ReputationService(db, campaignManager);
 const renderingService = new CognitiveRenderingService(db, campaignManager);
 const consequenceService = new ConsequenceService(db, campaignManager);
@@ -253,25 +254,27 @@ const decompositionLlmClient = new LLMClient({ rateLimitMaxRequests: 5 });
 const decompositionService = new QueryDecompositionService(decompositionLlmClient);
 const rerankerService = new RerankService();
 rerankerService.initialize();
-const sessionManager = new SessionManager(db, campaignManager, './data', llmClient);
+const sessionManager = new SessionManager(db, campaignManager, getDataDir(), llmClient);
 const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db, hydeService, decompositionService, rerankerService);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
-const netrunningService = new NetrunningService(db, campaignManager, llmClient);
+const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService);
 const npcService = new NpcService(db, llmClient);
 const intelService = new IntelService(db);
 const ipService = new IpService(db);
 const sessionBeatService = new SessionBeatService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
-const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService);
+// gameDataService is optional in the constructor signature but REQUIRED here: without it the extractor
+// silently seeds no catalog names into its RAG retry queries (#250).
+const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService, gameDataService);
 
 // Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior
 // server restart or hot-reload that killed processSourcebook mid-execution. The staging file
 // is intentionally retained (see sourcebooks.ts), so we can safely resume from disk.
 (async () => {
   try {
-    const stagingDir = path.resolve('./data/expansions/staging');
-    const expansionDir = path.resolve('./data/expansions');
+    const stagingDir = path.resolve(`${getDataDir()}/expansions/staging`);
+    const expansionDir = path.resolve(`${getDataDir()}/expansions`);
 
     // ── Phase A: Stranded at 'staged' ────────────────────────────────────────
     // These never started extraction — run all categories from scratch.
@@ -507,6 +510,7 @@ app.get('/api/admin/expansion-metadata/:slug', readRateLimit);
 app.get('/api/admin/find-duplicates/:slug', readRateLimit);
 app.post('/api/admin/*', writeRateLimit);
 app.get('/api/catalog', readRateLimit);
+app.get('/api/catalog/version', readRateLimit);
 app.get('/api/inventory/:characterId/balance', readRateLimit);
 app.get('/api/inventory/:characterId/items', readRateLimit);
 app.get('/api/inventory/:characterId/transactions', readRateLimit);

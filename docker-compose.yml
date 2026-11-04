@@ -67,7 +67,10 @@ services:
     image: chromadb/chroma:1.4.1@sha256:ded4839c74b589de70c98ad5722df3be49fcc0a1e4d8120e046b5a139ffa67ac
     # ACCEPTED RISK: ChromaDB 1.4.x Rust frontend writes a config file outside the data volume
     # at startup, incompatible with read_only: true. Compensating controls: no-new-privileges,
-    # internal-only bridge network (no host port binding), token auth enforced.
+    # internal-only bridge network (no host port binding in this file).
+    # NOTE: Chroma 1.4.x does NOT enforce the CHROMA_SERVER_AUTHN_* settings below (verified: requests
+    # without a token are accepted), so network isolation is the only access control. Never publish this
+    # port on a non-loopback interface; local dev overrides must bind 127.0.0.1 (see docker-compose.override.yml.example).
     volumes:
       - chroma-data:/data
     environment:

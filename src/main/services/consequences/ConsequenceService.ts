@@ -13,6 +13,7 @@ import type {
   ConsequenceStatus,
   ConsequenceState,
 } from '../../../shared/types/consequence.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -50,7 +51,7 @@ export class ConsequenceService {
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
-    dataDir: string = './data',
+    dataDir: string = getDataDir(),
   ) {
     this.db = db;
     this.campaignManager = campaignManager;

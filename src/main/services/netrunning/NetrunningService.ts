@@ -14,7 +14,8 @@ import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6 } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
-import { getProgramByName, getBlackICEByType } from '../../../shared/data/GameDataLoader.js';
+import type { GameDataService } from '../GameDataService.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -43,17 +44,20 @@ export class NetrunningService {
   private db: DatabaseService;
   private campaignManager: CampaignManager;
   private llmClient: LLMClient;
+  private gameDataService: GameDataService;
   private dataDir: string;
 
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
     llmClient: LLMClient,
-    dataDir: string = './data'
+    gameDataService: GameDataService,
+    dataDir: string = getDataDir()
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
     this.llmClient = llmClient;
+    this.gameDataService = gameDataService;
     this.dataDir = dataDir;
   }
 
@@ -118,7 +122,7 @@ export class NetrunningService {
           const rawType = String(iceNode.type ?? '').toLowerCase();
           const iceType: ICEType = (VALID_ICE_TYPES as string[]).includes(rawType) ? rawType as ICEType : 'skunk';
           // Stamp canonical stats from programs.json — prevents LLM-invented stat drift
-          const canonical = getBlackICEByType(iceType);
+          const canonical = this.gameDataService.getBlackICEByType(iceType);
           const canonicalStats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
           // Name must start with canonical ICE name; strip any prefix that doesn't match
           const rawName = String(iceNode.name ?? '');
@@ -174,7 +178,7 @@ export class NetrunningService {
             `floors[${i}]: unknown ICE type "${name}" — must be one of: ${VALID_ICE_TYPES.join(', ')}`
           );
         }
-        const canonical = getBlackICEByType(resolved);
+        const canonical = this.gameDataService.getBlackICEByType(resolved);
         const stats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
         const iceNode: ICENode = {
           type: resolved,
@@ -1008,7 +1012,7 @@ Return ONLY the JSON array, no markdown fences.`;
         let hitEffect: ReturnType<typeof this.applyICEHitEffect> | undefined;
         if (action === 'attack') {
           if (success) {
-            const catalogEntry = attackingProgram ? getProgramByName(attackingProgram.name) : null;
+            const catalogEntry = attackingProgram ? this.gameDataService.getProgramByName(attackingProgram.name) : null;
             const isBlackIce = (VALID_ICE_TYPES as string[]).includes(activeIce.type);
             const diceExpr = this.getDamageExpression(catalogEntry?.effect, isBlackIce);
             log += ` — HIT — Roll ${diceExpr} damage`;
@@ -1283,7 +1287,7 @@ Return ONLY the JSON array, no markdown fences.`;
   private derivePrograms(gear: string[]): ActiveProgram[] {
     const programs: ActiveProgram[] = [];
     for (const itemName of gear) {
-      const entry = getProgramByName(itemName);
+      const entry = this.gameDataService.getProgramByName(itemName);
       if (!entry) continue;
       // Skip cyberdecks — they're hardware, not loadout slots
       if (entry.type === 'cyberdeck') continue;
@@ -1345,7 +1349,7 @@ Return ONLY the JSON array, no markdown fences.`;
           .all(charId) as { item_name: string }[];
         inventoryFallbackNames = rows
           .map(r => r.item_name)
-          .filter(name => { const e = getProgramByName(name); return e && e.type !== 'cyberdeck'; });
+          .filter(name => { const e = this.gameDataService.getProgramByName(name); return e && e.type !== 'cyberdeck'; });
       }
     }
 

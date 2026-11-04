@@ -10,6 +10,7 @@ import { ValidationError, NotFoundError, ConflictError } from '../../../shared/e
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
 import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const MAX_SNAPSHOT_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
 
@@ -40,7 +41,7 @@ export class SessionManager {
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
-    dataDir: string = './data',
+    dataDir: string = getDataDir(),
     llmClient?: LLMClient
   ) {
     this.db = db;

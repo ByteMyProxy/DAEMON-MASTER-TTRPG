@@ -1,5 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { GameDataService } from '../../main/services/GameDataService.js';
 import {
+  setCatalogSnapshot,
   getWeapons,
   getArmor,
   getCyberware,
@@ -15,6 +20,25 @@ import {
   getCyberwareOptions,
   getCriticalInjury
 } from './GameDataLoader.js';
+
+// The loader starts empty (#250): seed it from the real base catalog via GameDataService.
+// A temp empty expansionsDir keeps a local data/expansions/cyberpunk-red.json from flipping skipBase.
+// #255 replaces this seed with fixtures.
+let expansionsDir: string;
+
+beforeAll(() => {
+  expansionsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdl-test-expansions-'));
+  const svc = new GameDataService(undefined, {
+    baseDataDir: path.resolve(__dirname, 'cyberpunk-red'),
+    expansionsDir,
+  });
+  svc.init();
+  setCatalogSnapshot(svc.getAll());
+});
+
+afterAll(() => {
+  fs.rmSync(expansionsDir, { recursive: true, force: true });
+});
 
 describe('GameDataLoader', () => {
   describe('getWeapons', () => {
@@ -283,10 +307,14 @@ describe('GameDataLoader', () => {
   });
 
   describe('getCriticalInjuries', () => {
-    it('returns critical injury table', () => {
-      const table = getCriticalInjuries();
-      expect(table).toHaveProperty('body');
-      expect(table).toHaveProperty('head');
+    it('returns a flat array of 12 records (6 body + 6 head)', () => {
+      const records = getCriticalInjuries();
+      expect(Array.isArray(records)).toBe(true);
+      expect(records).toHaveLength(12);
+      expect(records.filter(r => r.location === 'body')).toHaveLength(6);
+      expect(records.filter(r => r.location === 'head')).toHaveLength(6);
+      expect(records.find(r => r.location === 'body' && r.roll === 1)?.name).toBe('Broken Ribs');
+      expect(records.find(r => r.location === 'head' && r.roll === 6)?.name).toBe('Crushed Windpipe');
     });
   });
 

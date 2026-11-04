@@ -171,7 +171,8 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
       }
     });
 
-    const groups: Record<string, CharacterSkill[]> = {};
+    // F1: null-prototype map — catalog strings are used as keys
+    const groups = Object.create(null) as Record<string, CharacterSkill[]>;
 
     mergedSkills.forEach((charSkill) => {
       const jsonSkill = categoryMap.get(charSkill.name);
@@ -214,7 +215,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     const statF = searchFilters.filter((f) => f.type === 'stat');
     const lvlF = searchFilters.filter((f) => f.type === 'lvl');
 
-    const filtered: Record<string, CharacterSkill[]> = {};
+    const filtered = Object.create(null) as Record<string, CharacterSkill[]>;
 
     Object.entries(groupedSkills).forEach(([category, skills]) => {
       // Category-level: group filters

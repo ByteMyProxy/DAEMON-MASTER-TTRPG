@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NetrunningService } from './NetrunningService.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
+import { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { writeJsonAtomic } from '../../utils/json.js';
 import fs from 'fs';
@@ -67,7 +68,10 @@ beforeEach(() => {
 
   db = new DatabaseService(TEST_DB);
   campaignManager = new CampaignManager(db, TEST_DIR);
-  service = new NetrunningService(db, campaignManager, mockLLMClient as LLMClient, TEST_DIR);
+  // Real base catalog; temp expansionsDir so a local data/expansions/cyberpunk-red.json can't flip skipBase
+  const gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
+  gameDataService.init();
+  service = new NetrunningService(db, campaignManager, mockLLMClient as LLMClient, gameDataService, TEST_DIR);
 });
 
 afterEach(() => {

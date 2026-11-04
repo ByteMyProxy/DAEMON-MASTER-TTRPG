@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import { CHARACTER_STATS } from '../data/catalogGuards.js';
 
 // Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
 
@@ -97,7 +98,7 @@ export const LibraryCharacterSchema = {
     stats: {
       type: 'object' as const,
       propertyNames: {
-        enum: ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP']
+        enum: [...CHARACTER_STATS]
       },
       additionalProperties: { type: 'number' as const, minimum: 0, maximum: 20 }
     },

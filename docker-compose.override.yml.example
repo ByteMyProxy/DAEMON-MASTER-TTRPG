@@ -1,6 +1,5 @@
-version: '3.8'
-
+# Chroma 1.4.x does not enforce token auth: bind to loopback only, never 0.0.0.0.
 services:
   chromadb:
     ports:
-      - "${CHROMADB_PORT:-8000}:8000"
+      - "127.0.0.1:${CHROMADB_PORT:-8000}:8000"
