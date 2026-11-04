@@ -72,7 +72,7 @@ export class MissionService {
   }
 
   private getWorldStatePath(campaignId: string): string {
-    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json');
+    return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated at the route layer (isValidUUID in routes/missions.ts) and must exist in the DB (validateCampaign); UUIDs cannot contain path traversal sequences
   }
 
   private async validateCampaign(campaignId: string): Promise<void> {

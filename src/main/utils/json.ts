@@ -9,8 +9,10 @@ export function validatePath(filePath: string, allowedDir: string): void {
     throw new ValidationError('Path contains null byte');
   }
 
-  const resolved = path.resolve(filePath);
-  const allowed = path.resolve(allowedDir);
+  // This function IS the traversal guard: both paths are resolved here and the resolved file path
+  // must be inside the resolved allowed dir (checked below), otherwise a ValidationError is thrown.
+  const resolved = path.resolve(filePath); // nosemgrep: path-join-resolve-traversal -- resolving is the first step of the containment check below
+  const allowed = path.resolve(allowedDir); // nosemgrep: path-join-resolve-traversal -- allowedDir is code/operator-supplied (getDataDir default), not request input
 
   if (!resolved.startsWith(allowed + path.sep) && resolved !== allowed) {
     throw new ValidationError('Path traversal detected');
