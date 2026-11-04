@@ -69,10 +69,10 @@
     "vitest": "^4.0.18"
   },
   "overrides": {
-    "qs": ">=6.16.1",
-    "esbuild": ">=0.28.1",
-    "fast-xml-parser": ">=5.3.6",
-    "rollup": ">=4.59.0",
+    "qs": "^6.16.1",
+    "esbuild": "~0.28.1",
+    "fast-xml-parser": "^5.3.6",
+    "rollup": "^4.59.0",
     "path-to-regexp": "0.1.13"
   }
 }
