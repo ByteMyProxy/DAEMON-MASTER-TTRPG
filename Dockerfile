@@ -25,7 +25,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.3 /uv /uvx /usr/local/bin/
 
 # Install claude CLI (primary LLM provider — used by LLMClient for AI features and extract-gamedata dev command)
 # SEC: Pin to a specific version to avoid unexpected updates (A08 supply chain mitigation)
-RUN npm install -g @anthropic-ai/claude-code@2.1.50
+RUN npm install -g @anthropic-ai/claude-code@2.1.311
 
 # App files: owned by appuser so the process can read them without privilege.
 # src/shared/ and dist/ are read-only at runtime; node_modules (root-owned) is also read-only.

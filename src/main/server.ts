@@ -1,9 +1,12 @@
+// Must be the first import: ES module imports are hoisted and evaluated before any statement
+// in this file, so module-level reads of process.env (e.g. DATA_DIR in .env) only see values
+// loaded by a side-effect import that runs first.
+import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import fs from 'fs/promises';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
-import dotenv from 'dotenv';
 import { DatabaseService } from './services/database/sqlite.js';
 import { CampaignManager } from './services/campaign/CampaignManager.js';
 import { CharacterManager } from './services/character/CharacterManager.js';
@@ -56,8 +59,6 @@ import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
-
-dotenv.config();
 
 // I-4: Typed service request interface (replaces `any` on req)
 export interface ServiceRequest extends Request {
