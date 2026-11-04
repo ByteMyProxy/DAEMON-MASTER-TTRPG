@@ -85,7 +85,7 @@ describe('LLMClient - CLI Provider', () => {
         '--output-format', 'stream-json',
         '--verbose',
         '--print',
-        '--model', 'sonnet',
+        '--model', 'claude-sonnet-5-5',
         '--max-turns', '3',
         '--system-prompt', 'system prompt',
       ]),
