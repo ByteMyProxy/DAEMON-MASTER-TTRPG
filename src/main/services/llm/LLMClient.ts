@@ -8,6 +8,9 @@ import type {
   ClaudeResult,
 } from '../../../shared/types/llm.js';
 
+// Explicit model id for every CLI call. The `sonnet` alias resolves to whatever the installed CLI
+// version considers current (the container pins the CLI), so it can silently run an older model.
+const CLI_MODEL = 'claude-sonnet-5-5';
 const DEFAULT_CLI_TIMEOUT = 180000; // 3 min — netrunning + combat + NPC context can be large
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MAX_PROMPT_BYTES = 200 * 1024; // 200KB — system prompt can be large with history + RAG + netrun state
@@ -132,7 +135,7 @@ export class LLMClient {
         '--output-format', 'stream-json',
         '--verbose',
         '--print',
-        '--model', 'sonnet',
+        '--model', CLI_MODEL,
         '--max-turns', '3',
         // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
         // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
@@ -259,7 +262,7 @@ export class LLMClient {
       const args = [
         '--output-format', 'stream-json', '--verbose', '--print',
         '--include-partial-messages',
-        '--model', 'claude-sonnet-5-5', '--max-turns', '3',
+        '--model', CLI_MODEL, '--max-turns', '3',
         // SEC: Headless automation flag — bypasses the TTY-dependent permission UI.
         // Without this, the CLI hangs indefinitely when spawned without a TTY (Node.js
         // subprocess) because it cannot render the tool-permission prompt. Risk is
