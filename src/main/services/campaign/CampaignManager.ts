@@ -9,6 +9,7 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import DOMPurify from 'isomorphic-dompurify';
 import type { InventoryService } from '../inventory/InventoryService.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 export class CampaignManager {
   private db: DatabaseService;
@@ -24,7 +25,7 @@ export class CampaignManager {
     corpo_heat: { level: 0, decay: 0.1, sources: [] },
   };
 
-  constructor(db: DatabaseService, dataDir: string = './data', inventoryService?: InventoryService) {
+  constructor(db: DatabaseService, dataDir: string = getDataDir(), inventoryService?: InventoryService) {
     this.db = db;
     this.dataDir = dataDir;
     this.inventoryService = inventoryService;

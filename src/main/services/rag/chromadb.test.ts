@@ -7,13 +7,16 @@ vi.mock('chromadb', () => ({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ChromaClient: vi.fn(function (this: any) {
     this.heartbeat = vi.fn().mockResolvedValue({});
-    this.getOrCreateCollection = vi.fn();
+    this.getOrCreateCollection = vi.fn().mockResolvedValue({});
     this.reset = vi.fn().mockResolvedValue({});
   }),
 }));
 
 // Import AFTER vi.mock so the hoisted mock is in place
+import { ChromaClient } from 'chromadb';
 import { ChromaDBService } from './chromadb.js';
+
+const ChromaClientMock = ChromaClient as unknown as ReturnType<typeof vi.fn>;
 
 // Helper: access private fields for inspection
 type ServiceInternals = {
@@ -71,6 +74,61 @@ describe('ChromaDBService', () => {
     it('throws ValidationError for a non-HTTP(S) TEI_EMBED_URL (file:// protocol)', () => {
       process.env.TEI_EMBED_URL = 'file:///etc/passwd';
       expect(() => new ChromaDBService()).toThrow(ValidationError);
+    });
+  });
+
+  // chromadb 3.x: `path` is deprecated in favour of host/port/ssl, and the deprecated
+  // `auth` option only forwards X_CHROMA_TOKEN — an AUTHORIZATION token would be
+  // silently dropped, so the bearer token must be sent via `headers`.
+  describe('constructor — ChromaClient connection args', () => {
+    it('passes host/port/ssl parsed from the server URL (no deprecated path)', () => {
+      delete process.env.CHROMADB_TOKEN;
+      new ChromaDBService('http://chromadb:8000');
+      const args = ChromaClientMock.mock.calls[0][0];
+      expect(args).toEqual({ host: 'chromadb', port: 8000, ssl: false });
+    });
+
+    it('uses ssl and the protocol default port when the URL has no explicit port', () => {
+      delete process.env.CHROMADB_TOKEN;
+      new ChromaDBService('https://chroma.example.com');
+      expect(ChromaClientMock.mock.calls[0][0]).toEqual({ host: 'chroma.example.com', port: 443, ssl: true });
+      new ChromaDBService('http://chromadb');
+      expect(ChromaClientMock.mock.calls[1][0]).toMatchObject({ port: 80, ssl: false });
+    });
+
+    it('sends CHROMADB_TOKEN as an Authorization: Bearer header', () => {
+      process.env.CHROMADB_TOKEN = 'test-token';
+      new ChromaDBService('http://chromadb:8000');
+      const args = ChromaClientMock.mock.calls[0][0];
+      expect(args.headers).toEqual({ Authorization: 'Bearer test-token' });
+      expect(args).not.toHaveProperty('auth');
+      expect(args).not.toHaveProperty('path');
+    });
+
+    it('sends no auth header when CHROMADB_TOKEN is unset', () => {
+      delete process.env.CHROMADB_TOKEN;
+      new ChromaDBService('http://chromadb:8000');
+      expect(ChromaClientMock.mock.calls[0][0]).not.toHaveProperty('headers');
+    });
+  });
+
+  describe('getOrCreateCollection — embedding function', () => {
+    it('passes a serializable TEI embedding function (name, getConfig, static buildFromConfig)', async () => {
+      process.env.TEI_EMBED_URL = 'http://tei-embed:80';
+      process.env.TEI_EMBED_TIMEOUT_MS = '60000';
+      const svc = new ChromaDBService('http://chromadb:8000');
+      await svc.getOrCreateCollection('test_chunks');
+      const client = ChromaClientMock.mock.instances[0] as { getOrCreateCollection: ReturnType<typeof vi.fn> };
+      const { embeddingFunction, metadata } = client.getOrCreateCollection.mock.calls[0][0];
+      expect(metadata).toEqual({ 'hnsw:space': 'cosine' });
+      expect(embeddingFunction.name).toBe('tei-embed');
+      const config = embeddingFunction.getConfig();
+      expect(config).toEqual({ url: 'http://tei-embed:80', timeoutMs: 60_000 });
+      // chromadb 3.x only serializes the EF as type "known" (as 2.x did) when the class
+      // exposes a static buildFromConfig; otherwise it downgrades to "legacy".
+      const rebuilt = embeddingFunction.constructor.buildFromConfig(config);
+      expect(rebuilt.name).toBe('tei-embed');
+      expect(rebuilt.getConfig()).toEqual(config);
     });
   });
 

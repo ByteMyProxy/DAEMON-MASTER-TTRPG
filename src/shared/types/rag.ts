@@ -226,7 +226,7 @@ export type SearchResult = UnifiedSearchResult;
 
 // === Game Data Corrections ===
 
-export type StaleReason = 'item_not_found' | 'field_not_found' | 'value_changed';
+export type StaleReason = 'item_not_found' | 'field_not_found' | 'value_changed' | 'invalid_item';
 export type CorrectionType = 'field_patch' | 'item_upsert' | 'item_remove';
 
 export interface GameDataCorrection {

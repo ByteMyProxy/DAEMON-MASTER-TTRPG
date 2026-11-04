@@ -237,9 +237,23 @@ Cyberware has a complex hierarchical structure (Neural Link → Chipware Socket 
 
 ## Critical Injuries (Reference)
 
-*Already complete - see `critical-injuries.json` and TypeScript interface in `gamedata.ts`*
+*Already complete - see `critical-injuries.json` and `CriticalInjuryRecord` in `gamedata.ts`*
 
-Critical Injuries use a roll-keyed structure (`Record<string, CriticalInjury>`) incompatible with flat-list extraction. Data is complete and validated.
+At runtime critical injuries are a **flat array of named records** (like every other category):
+
+```typescript
+interface CriticalInjuryRecord {
+  name: string;
+  location: 'body' | 'head';
+  roll: number;               // integer 1-6
+  effect: string;
+  death_save_penalty: number;
+  treatment_dv: number;
+  source?: string;
+}
+```
+
+The committed `critical-injuries.json` still uses the legacy roll-keyed table (`{ body: { "1": {...} }, head: { ... } }`); `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) flattens it on read, and also accepts an already-flat array. Extraction (#259) should emit the flat shape. Names can repeat across body and head, so corrections address records as `location:name` (e.g. `head:Whiplash`); a plain name applies only when it is unique. The legacy table stays in the file until #255 removes the baselines.
 
 ---
 
@@ -255,7 +269,7 @@ This document can be ingested into ChromaDB alongside the Core Rulebook PDF. Whe
 Key sections (like Armor Mechanics or Ammo Compatibility) can be injected into system prompts when the LLM is working with character sheets or combat scenarios.
 
 ### For GameDataLoader Context
-When `GameDataLoader.ts` returns JSON data, this schema provides semantic context for what the raw numbers mean in game terms.
+When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /api/catalog`; the loader no longer imports these JSON files), this schema provides semantic context for what the raw numbers mean in game terms.
 
 ---
 

@@ -5,9 +5,6 @@ import { ValidationError, ServiceUnavailableError } from '../../../shared/errors
 import type { TextChunk, ChunkResult, ChunkMetadata } from '../../../shared/types/rag.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import {
-  getSkills, getCriticalInjuries, getAmmunition, getWeaponAttachments
-} from '../../../shared/data/GameDataLoader.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -530,68 +527,70 @@ export class VectorizationService {
         })});
       }
 
-      // ── GameDataLoader extras (4) — typed arrays, direct access safe ──
+      // ── Catalog categories added in #250 (4) — read from GameDataService.getAll(), defensive access ──
 
       // skills
       if (!category || category === 'skills') {
-        cats.push({ name: 'skills', items: getSkills().map(skill => {
+        cats.push({ name: 'skills', items: (allData['skills'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Skill');
           const text = [
-            `${skill.name} — Skill (${skill.stat})`,
-            `Category: ${skill.category}`,
-            skill.description,
+            `${name} — Skill (${defStr(item, 'stat')})`,
+            `Category: ${defStr(item, 'category')}`,
+            defStr(item, 'description'),
           ].filter(Boolean).join('\n');
-          return { id: `gamedata:skills:${toSlug(skill.name)}`, text, name: skill.name };
+          return { id: `gamedata:skills:${toSlug(name)}`, text, name };
         })});
       }
 
-      // critical-injuries
+      // critical-injuries (flat records: { name, location, roll, effect, ... })
       if (!category || category === 'critical-injuries') {
-        const table = getCriticalInjuries();
-        const injuryItems: Array<{ id: string; text: string; name: string }> = [];
-        for (const location of ['body', 'head'] as const) {
-          for (const [roll, injury] of Object.entries(table[location])) {
-            const label = `${injury.name} (${location} ${roll})`;
-            const text = [
-              `${injury.name} — Critical Injury (${location}, roll ${roll})`,
-              injury.effect,
-              injury.death_save_penalty ? `Death Save Penalty: ${injury.death_save_penalty}` : '',
-              injury.treatment_dv ? `Treatment DV: ${injury.treatment_dv}` : '',
-            ].filter(Boolean).join('\n');
-            injuryItems.push({ id: `gamedata:critical-injuries:${location}-${toSlug(injury.name)}`, text, name: label });
-          }
-        }
-        cats.push({ name: 'critical-injuries', items: injuryItems });
+        cats.push({ name: 'critical-injuries', items: (allData['critical-injuries'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Injury');
+          const location = defStr(item, 'location');
+          const roll = defStr(item, 'roll');
+          const deathSave = defNum(item, 'death_save_penalty');
+          const treatmentDv = defNum(item, 'treatment_dv');
+          const text = [
+            `${name} — Critical Injury (${location}, roll ${roll})`,
+            defStr(item, 'effect'),
+            deathSave ? `Death Save Penalty: ${deathSave}` : '',
+            treatmentDv ? `Treatment DV: ${treatmentDv}` : '',
+          ].filter(Boolean).join('\n');
+          return { id: `gamedata:critical-injuries:${location}-${toSlug(name)}`, text, name: `${name} (${location} ${roll})` };
+        })});
       }
 
       // ammunition
       if (!category || category === 'ammunition') {
-        cats.push({ name: 'ammunition', items: getAmmunition().map(ammo => {
-          const costUnit = ammo.cost_unit === 'per_10_units' ? 'per 10 units' : 'per unit';
-          const compatible = Array.isArray(ammo.compatible_ammo_types)
-            ? ammo.compatible_ammo_types.join(', ') : '';
+        cats.push({ name: 'ammunition', items: (allData['ammunition'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Ammunition');
+          const costUnit = defStr(item, 'cost_unit') === 'per_10_units' ? 'per 10 units' : 'per unit';
+          const types = (item as Record<string, unknown>)['compatible_ammo_types'];
+          const compatible = Array.isArray(types) ? types.join(', ') : '';
           const text = [
-            `${ammo.name} — Ammunition`,
-            `Cost: ${ammo.cost}eb ${costUnit} | Availability: ${ammo.availability}`,
+            `${name} — Ammunition`,
+            `Cost: ${defNum(item, 'cost')}eb ${costUnit} | Availability: ${defStr(item, 'availability')}`,
             compatible ? `Compatible: ${compatible}` : '',
-            ammo.description ?? '',
+            defStr(item, 'description'),
           ].filter(Boolean).join('\n');
-          return { id: `gamedata:ammunition:${toSlug(ammo.name)}`, text, name: ammo.name };
+          return { id: `gamedata:ammunition:${toSlug(name)}`, text, name };
         })});
       }
 
       // weapon-attachments
       if (!category || category === 'weapon-attachments') {
-        cats.push({ name: 'weapon-attachments', items: getWeaponAttachments().map(att => {
-          const eligible = Array.isArray(att.eligible_weapons)
-            ? att.eligible_weapons.join(', ') : '';
+        cats.push({ name: 'weapon-attachments', items: (allData['weapon-attachments'] ?? []).map(item => {
+          const name = defStr(item, 'name', 'Unknown Attachment');
+          const r = item as Record<string, unknown>;
+          const eligible = Array.isArray(r['eligible_weapons']) ? (r['eligible_weapons'] as unknown[]).join(', ') : '';
           const text = [
-            `${att.name} — Weapon Attachment`,
-            `Cost: ${att.cost}eb | Slot Cost: ${att.slot_cost} | Availability: ${att.availability}`,
+            `${name} — Weapon Attachment`,
+            `Cost: ${defNum(item, 'cost')}eb | Slot Cost: ${defNum(item, 'slot_cost')} | Availability: ${defStr(item, 'availability')}`,
             eligible ? `Eligible: ${eligible}` : '',
-            att.prevents_concealment ? 'Prevents concealment' : '',
-            att.effect,
+            r['prevents_concealment'] === true ? 'Prevents concealment' : '',
+            defStr(item, 'effect'),
           ].filter(Boolean).join('\n');
-          return { id: `gamedata:weapon-attachments:${toSlug(att.name)}`, text, name: att.name };
+          return { id: `gamedata:weapon-attachments:${toSlug(name)}`, text, name };
         })});
       }
 

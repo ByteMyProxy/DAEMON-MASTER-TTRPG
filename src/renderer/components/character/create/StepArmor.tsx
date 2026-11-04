@@ -56,10 +56,10 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   const handleSelect = (_slot: 'head' | 'body', armor: Armor) => {
     if (isFullBodyArmor(armor)) {
       // Fill both slots simultaneously — dedup in compliance prevents double cost
-      dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: armor.name, sp: armor.sp });
-      dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: armor.name, sp: armor.sp });
+      dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: armor.name, sp: armor.sp ?? 0 });
+      dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: armor.name, sp: armor.sp ?? 0 });
     } else {
-      dispatch({ type: 'SELECT_ARMOR', slot: _slot, armorName: armor.name, sp: armor.sp });
+      dispatch({ type: 'SELECT_ARMOR', slot: _slot, armorName: armor.name, sp: armor.sp ?? 0 });
     }
   };
 

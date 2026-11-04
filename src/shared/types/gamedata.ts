@@ -5,8 +5,8 @@ export interface Weapon {
   rof: number;          // Rate of fire
   magazine?: number;    // Ammo capacity (undefined for melee)
   cost: number;
-  skill: string;        // Governing skill name
-  concealable: boolean;
+  skill?: string;       // Governing skill name (optional: extractor/table fallback may omit it)
+  concealable?: boolean;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   quality?: 'poor' | 'average' | 'excellent'; // Weapon quality tier (default: 'average')
   notes?: string;
@@ -53,7 +53,8 @@ export interface Ammunition {
 
 export interface Armor {
   name: string;
-  sp: number;           // Stopping Power
+  sp?: number;          // Stopping Power (standard armor; shields use hp instead)
+  hp?: number;          // Hit Points (shields only, CPR p.195)
   penalty: number;      // REF/DEX penalty (0 for light armor)
   covers: ('head' | 'body')[];
   /** True only for "set" armor (e.g. Bodyweight Suit) that simultaneously covers head AND body.
@@ -84,7 +85,7 @@ export interface Cyberware {
   type: CyberwareCategory;
   humanity_loss: string;        // e.g., "2d6" or "0"
   cost: number;
-  description: string;
+  description?: string;
   install: InstallType;
 
   // Hierarchy
@@ -120,6 +121,17 @@ export interface CriticalInjuryTable {
   head: Record<string, CriticalInjury>;   // keyed by d6 roll (1-6)
 }
 
+/** Flat critical-injury record (one per location + d6 roll). Replaces the legacy {body,head} table shape. */
+export interface CriticalInjuryRecord {
+  name: string;
+  location: 'body' | 'head';
+  roll: number;               // d6 result, integer 1-6
+  effect: string;
+  death_save_penalty: number;
+  treatment_dv: number;
+  source?: string;            // Expansion slug; undefined for Core Rulebook items
+}
+
 export interface Skill {
   name: string;
   stat: string;         // Governing stat (e.g., 'REF', 'INT')
@@ -147,11 +159,11 @@ export interface Gear {
 
 export interface NetrunnerProgram {
   name: string;
-  type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware' | 'demon';
-  class: string;             // Full class (e.g., "Anti-Personnel Black ICE", "Booster", "Cyberdeck")
+  type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware' | 'demon' | 'utility';
+  class?: string;            // Full class (e.g., "Anti-Personnel Black ICE", "Booster", "Cyberdeck")
   cost: number;
-  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  slot_cost: number;         // 0 for cyberdecks, 1 for regular programs, 2 for Black ICE/some hardware
+  availability?: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  slot_cost?: number;        // 0 for cyberdecks, 1 for regular programs, 2 for Black ICE/some hardware
   stats?: {                  // Optional — cyberdecks and hardware don't have ATK/DEF/REZ
     atk: number;             // Attack bonus
     def: number;             // Defense bonus
@@ -159,7 +171,7 @@ export interface NetrunnerProgram {
     per?: number;            // Perception (Black ICE only)
     spd?: number;            // Speed (Black ICE only)
   };
-  effect: string;            // Effect description
+  effect?: string;           // Effect description
   slots?: number;            // Total option slots provided (cyberdecks only)
   icon?: string;             // Icon description
   notes?: string;            // Special notes (restrictions, once per Netrun, etc.)
@@ -183,3 +195,46 @@ export interface LifepathTable {
 }
 
 export type LifepathData = Record<string, LifepathTable>;
+
+/** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
+export interface Vehicle {
+  name: string;
+  category?: string;          // e.g., 'Ground Vehicle', 'AV', 'Motorcycle'
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  seats?: number;
+  description?: string;
+  notes?: string;
+  source?: string;            // Expansion slug; undefined for Core Rulebook items
+}
+
+/** The one list of catalog category keys (hyphenated, matching admin SYNC_GAMEDATA_CATEGORIES). */
+export const CATALOG_CATEGORIES = [
+  'weapons',
+  'armor',
+  'cyberware',
+  'gear',
+  'fashion',
+  'programs',
+  'vehicles',
+  'skills',
+  'critical-injuries',
+  'ammunition',
+  'weapon-attachments',
+] as const;
+
+export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
+
+export interface CatalogItemMap {
+  weapons: Weapon;
+  armor: Armor;
+  cyberware: Cyberware;
+  gear: Gear;
+  fashion: Fashion;
+  programs: NetrunnerProgram;
+  vehicles: Vehicle;
+  skills: Skill;
+  'critical-injuries': CriticalInjuryRecord;
+  ammunition: Ammunition;
+  'weapon-attachments': WeaponAttachment;
+}

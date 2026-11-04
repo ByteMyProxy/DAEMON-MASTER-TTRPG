@@ -105,7 +105,8 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   }, [gearCatalog, gearSearch, state.sourcebookFilter]);
 
   const groupedGear = useMemo(() => {
-    const groups: Record<string, Gear[]> = {};
+    // F1: null-prototype map — catalog strings are used as keys
+    const groups = Object.create(null) as Record<string, Gear[]>;
     filteredGear.forEach((g) => {
       if (!groups[g.category]) groups[g.category] = [];
       groups[g.category].push(g);
@@ -133,9 +134,9 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
 
   // style → category → Fashion item
   const fashionMatrix = useMemo(() => {
-    const map: Record<string, Record<string, Fashion>> = {};
+    const map = Object.create(null) as Record<string, Record<string, Fashion>>;
     filteredFashion.forEach((f) => {
-      if (!map[f.style]) map[f.style] = {};
+      if (!map[f.style]) map[f.style] = Object.create(null) as Record<string, Fashion>;
       map[f.style][f.category] = f;
     });
     return map;
@@ -143,7 +144,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
 
   // style → joined descriptor string (e.g. "Homeless · Ragged")
   const fashionDescriptors = useMemo(() => {
-    const map: Record<string, string> = {};
+    const map = Object.create(null) as Record<string, string>;
     fashionCatalog.forEach((f) => {
       if (f.style_descriptors && f.style_descriptors.length > 0 && !map[f.style]) {
         map[f.style] = f.style_descriptors.join(' · ');
@@ -567,7 +568,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       selected={alreadySelected}
                       onAdd={alreadySelected ? undefined : () => dispatch({
                         type: 'ADD_PROGRAM',
-                        program: { name: p.name, cost: p.cost, type: p.type, slot_cost: p.slot_cost },
+                        program: { name: p.name, cost: p.cost, type: p.type, slot_cost: p.slot_cost ?? 0 },
                       })}
                       onRemove={alreadySelected ? () => {
                         const idx = state.programSelections.findIndex((s) => s.name === p.name);
@@ -577,7 +578,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       <p className="text-xs text-text-muted line-clamp-2">{p.effect}</p>
                       <div className="flex gap-1 flex-wrap mt-1">
                         <Badge variant="outline" className="text-xs">{p.class}</Badge>
-                        {p.slot_cost > 0 && (
+                        {(p.slot_cost ?? 0) > 0 && (
                           <Badge variant="outline" className="text-xs">
                             {p.slot_cost} slot{p.slot_cost !== 1 ? 's' : ''}
                           </Badge>

@@ -8,6 +8,7 @@ import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { ReputationModifyResult, HeatModifyResult, HeatConsequenceTier, ReputationStatus } from '../../../shared/types/reputation.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv({ removeAdditional: true });
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -32,7 +33,7 @@ export class ReputationService {
   private campaignManager: CampaignManager;
   private dataDir: string;
 
-  constructor(db: DatabaseService, campaignManager: CampaignManager, dataDir: string = './data') {
+  constructor(db: DatabaseService, campaignManager: CampaignManager, dataDir: string = getDataDir()) {
     this.db = db;
     this.campaignManager = campaignManager;
     this.dataDir = dataDir;
