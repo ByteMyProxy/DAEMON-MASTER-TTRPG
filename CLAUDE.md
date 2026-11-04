@@ -54,7 +54,7 @@ Two separate tsconfig files — both must pass:
 
 ### Runtime Data Directory
 
-`src/main/utils/dataDir.ts` — `getDataDir()` returns `DATA_DIR` (env, if set and non-empty) else `./data`. The SQLite DB, campaigns, expansions, staging and sourcebook cache all derive from it. Unset in Docker, so the container keeps using `/app/data` on the `data` volume. Set it in the real process environment: `server.ts` loads `.env` after its imports, so some module-level path constants will not see a value that is only in `.env`.
+`src/main/utils/dataDir.ts` — `getDataDir()` returns `DATA_DIR` (env, if set and non-empty) else `./data`. The SQLite DB, campaigns, expansions, staging and sourcebook cache all derive from it. Unset in Docker, so the container keeps using `/app/data` on the `data` volume. `server.ts` imports `dotenv/config` as its first import, so a `DATA_DIR` in `.env` is visible to module-level path constants; keep that import first.
 
 ### Dependency Notes
 
