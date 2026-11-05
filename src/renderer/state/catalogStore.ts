@@ -12,7 +12,7 @@ interface CatalogState {
   status: 'idle' | 'loading' | 'ready' | 'error';
   /** Opaque server catalogVersion of the applied snapshot (set only from the /api/catalog body). */
   snapshotVersion: string | null;
-  /** True only after a successful load whose categories are all empty. */
+  /** True only after a successful load whose categories are all empty, or hold nothing but example templates (#258). */
   isEmpty: boolean;
   dropped: Partial<Record<CatalogCategory, number>>;
   error: string | null;
@@ -52,7 +52,9 @@ export const useCatalogStore = create<CatalogState>((set, get) => {
         throw new Error('Invalid catalog response');
       }
       const report = setCatalogSnapshot(body.categories);
-      const isEmpty = Object.values(body.categories).every(v => !Array.isArray(v) || v.length === 0);
+      // A catalog holding only example templates counts as empty (#258): the banner keeps prompting for an import.
+      const isEmpty = Object.values(body.categories).every(v =>
+        !Array.isArray(v) || v.every(i => typeof i === 'object' && i !== null && (i as { source?: unknown }).source === 'template'));
       set({ status: 'ready', snapshotVersion: body.catalogVersion, isEmpty, dropped: report.dropped, error: null });
     } catch (err) {
       // Security: log the error name only, never response bodies or catalog content

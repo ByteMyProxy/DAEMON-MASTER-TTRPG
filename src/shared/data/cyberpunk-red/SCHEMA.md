@@ -273,6 +273,21 @@ When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /
 
 ---
 
+## Templates (example data)
+
+A fresh clone ships no sourcebook data of its own, so the app would start with empty catalogs. To keep the wizard, market and sheets usable (and to show what a populated catalog looks like), `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items. They contain no sourcebook text.
+
+- **Location**: `src/shared/data/templates/<category>.json` (11 files, one per `CATALOG_CATEGORIES` entry). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Marking**: every `name` starts with `[EXAMPLE] `, and the loader tags each item `source: "template"` (the files must not contain a `source` key). Costs are above 0 so the items appear in the market.
+- **Validation**: template items go through the same validators as expansion items. An invalid item is dropped with one warning.
+- **Fill-when-empty**: a category shows its templates only while it has no real data (base file, expansion or correction upsert). As soon as an import supplies items for a category, that category's examples disappear. Categories fill independently.
+- **Corrections**: templates are read and validated before the correction overlay runs, but attached after it, so corrections can never patch or remove a template item.
+- **Not a sourcebook**: `template` is a reserved source name. Template items are never indexed in RAG, never audited, never listed or counted as a sourcebook, and are always visible in `GET /api/sourcebooks/catalog`. An expansion file named `template.json` is ignored with a warning, and `template` is refused as an import name.
+- **Errors**: a template file with invalid JSON is fatal at boot, like a malformed base file (`init()` is not guarded). A missing template file, or a missing templates directory, is not an error: that category is simply empty.
+- **First-run banner**: the renderer treats a catalog holding only template items as empty, so the "Import a sourcebook" notice still shows.
+
+---
+
 ## Maintenance
 
 This schema should be updated whenever:

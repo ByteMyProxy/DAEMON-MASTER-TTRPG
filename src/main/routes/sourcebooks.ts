@@ -94,6 +94,11 @@ const upload = multer({
   }
 });
 
+/** Fixed text stored in documents.error_message when the game-data step fails (#258): no paths, no JSON snippets. */
+const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs for details.';
+/** Fixed text stored in documents.error_message when background import processing fails: no paths, no raw error text. */
+const IMPORT_ERROR_MESSAGE = 'Sourcebook processing failed. See server logs for details.';
+
 // SEC: I-2 — Import is unauthenticated by design for local single-player deployments.
 // When ADMIN_TOKEN is set (e.g. for network-exposed deployments), the token is required
 // for the import endpoint as well to prevent unauthorized file ingestion.
@@ -216,10 +221,11 @@ router.post('/import',
         console.error(`[Sourcebooks] Background processing error for ${sanitizeLog(source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
         // Update any document in intermediate state to 'error' for this source_name
         try {
-          const errorMsg = (err instanceof Error ? err.message : String(err)).slice(0, 200);
+          // SEC: error_message is returned by unauthenticated GET /api/sourcebooks and /:id/status; Node fs errors
+          // can carry absolute paths. Persist fixed text only; the full error is logged above.
           svc.db.getDatabase().prepare(
             "UPDATE documents SET status = 'error', error_message = ? WHERE id = ? AND scope = 'global' AND status NOT IN ('ready', 'error')"
-          ).run(errorMsg, sourcebookId);
+          ).run(IMPORT_ERROR_MESSAGE, sourcebookId);
         } catch (dbErr) {
           console.error(`[Sourcebooks] Failed to update error status for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
         }
@@ -477,13 +483,14 @@ async function processSourcebook(params: {
       );
 
     } catch (gameDataErr) {
-      const gameDataErrMsg = (gameDataErr instanceof Error ? gameDataErr.message : String(gameDataErr)).slice(0, 200);
+      // SEC: error_message is returned by unauthenticated GET /api/sourcebooks, /:id/status and /api/rag/documents.
+      // Never persist raw error text (file paths, JSON snippets); the full error is logged below.
       // GameData failure after RAG success — update game_data_status independently.
       // RAG data is still in ChromaDB; partial success is valid per issue #56 design.
       try {
         svc.db.getDatabase().prepare(
           "UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?"
-        ).run(gameDataErrMsg, result.document.id);
+        ).run(GAME_DATA_ERROR_MESSAGE, result.document.id);
       } catch (dbErr) {
         console.error(`[Sourcebooks] Failed to update game_data_status=error for ${sanitizeLog(sourceName)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
       }
@@ -547,14 +554,14 @@ router.get('/catalog', async (req: Request, res: Response, next: NextFunction) =
     const data = getters[category as ValidCategory]();
 
     // Belt-and-suspenders: filter to enabled expansion sources only.
-    // Core items (no source field) always pass through.
+    // Core items (no source field) and example templates (#258) always pass through.
     const enabledRows = svc.db.getDatabase().prepare(
       "SELECT source_name FROM documents WHERE scope = 'global' AND enabled = 1 AND source_name IS NOT NULL LIMIT 200"
     ).all() as { source_name: string }[];
     const enabledSources = new Set(enabledRows.map(r => r.source_name));
     const filtered = data.filter((item) => {
       const src = (item as Record<string, unknown>).source;
-      return src === undefined || enabledSources.has(src as string);
+      return src === undefined || src === 'template' || enabledSources.has(src as string);
     });
 
     res.json({ category, count: filtered.length, items: filtered });

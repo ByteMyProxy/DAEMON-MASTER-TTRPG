@@ -49,6 +49,7 @@ function createMockServices(overrides: Record<string, unknown> = {}) {
     gameDataService: {
       getCounts: vi.fn().mockReturnValue({}),
       reloadGameData: vi.fn(),
+      getBaseCatalog: vi.fn().mockReturnValue([]),
     },
     vectorService: {
       syncGameData: vi.fn().mockResolvedValue(undefined),
@@ -351,5 +352,96 @@ describe('Admin auth guard', () => {
       .set('Authorization', 'Bearer wrong-value')
       .send({});
     expect(res.status).toBe(401);
+  });
+});
+
+// ── #258 admin template handling (plan: .omc/02_plans/resolved/issue-258.md, Phase A3) ──
+describe('#258 admin template handling', () => {
+  // `...overrides` replaces the whole gameDataService / vectorService object, so each test passes a complete one.
+  const baseGameData = () => ({
+    getCounts: vi.fn().mockReturnValue({}),
+    reloadGameData: vi.fn(),
+    getBaseCatalog: vi.fn().mockReturnValue([]),
+  });
+
+  beforeEach(() => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 1024 } as any);
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion());
+  });
+
+  it('POST /corrections/scan-legacy returns no proposals when getBaseCatalog returns []', async () => {
+    const services = createMockServices({ gameDataService: baseGameData() });
+    const res = await request(buildApp(services))
+      .post('/api/admin/corrections/scan-legacy')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ slug: SLUG, proposed: [], total: 0 });
+    expect(services.gameDataService.getBaseCatalog).toHaveBeenCalledWith('weapons');
+  });
+
+  it('POST /corrections/scan-legacy proposes a correction when base and expansion differ on an allowlisted field', async () => {
+    // NOTE: the plan's stub said 'cost', but cost is not in CORRECTION_FIELD_ALLOWLIST.weapons
+    // (name, damage, description, notes, availability); 'damage' is allowlisted.
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion([
+      { name: 'Medium Pistol', damage: '3d6', cost: 50, description: 'Standard sidearm', availability: 'everyday', source: SLUG },
+    ]));
+    const gameDataService = {
+      ...baseGameData(),
+      getBaseCatalog: vi.fn((cat: string) => cat === 'weapons'
+        ? [{ name: 'Medium Pistol', damage: '2d6', cost: 50, description: 'Standard sidearm', availability: 'everyday' }]
+        : []),
+    };
+    const res = await request(buildApp(createMockServices({ gameDataService })))
+      .post('/api/admin/corrections/scan-legacy')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG });
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(1);
+    expect(res.body.proposed[0]).toMatchObject({ category: 'weapons', item_name: 'Medium Pistol', field: 'damage', base_value: '2d6', expansion_value: '3d6' });
+  });
+
+  it('POST /audit-gamedata skips template items', async () => {
+    const longText = 'A long placeholder description that is well over ten characters.';
+    const gameDataService = {
+      ...baseGameData(),
+      getAll: vi.fn().mockReturnValue({
+        weapons: [{ name: '[EXAMPLE] Sample Pistol', source: 'template', description: longText }],
+        armor: [{ name: '[EXAMPLE] Sample Jacket', source: 'template', description: longText }],
+      }),
+    };
+    const vectorService = { syncGameData: vi.fn(), healthCheck: vi.fn().mockResolvedValue({ healthy: true }) };
+    const res = await request(buildApp(createMockServices({ gameDataService, vectorService })))
+      .post('/api/admin/audit-gamedata')
+      .set('Authorization', bearerHeader())
+      .send({});
+    expect(res.status).toBe(200);
+    expect(res.body.total_items).toBe(0);
+    expect(res.body.items_checked).toBe(0);
+  });
+
+  it('POST /reextract-dropped-item never uses template items as LLM schema examples', async () => {
+    // examples are in the USER message (admin.ts schemaExample -> userMsg), not the system prompt
+    const gameDataService = {
+      ...baseGameData(),
+      getWeapons: vi.fn().mockReturnValue([
+        { name: '[EXAMPLE] Sample Pistol', source: 'template', type: 'ranged', damage: '2d6', rof: 1, cost: 100, availability: 'everyday' },
+        { name: 'Real Pistol', source: 'real-book', type: 'ranged', damage: '2d6', rof: 1, cost: 100, availability: 'everyday' },
+      ]),
+    };
+    const extractionLlmClient = {
+      complete: vi.fn().mockResolvedValue({ text: '{"name":"Dropped Gun"}' }),
+      parseJSON: vi.fn().mockReturnValue({ name: 'Dropped Gun' }),
+    };
+    const res = await request(buildApp(createMockServices({ gameDataService, extractionLlmClient })))
+      .post('/api/admin/reextract-dropped-item')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'weapons', item_name: 'Dropped Gun' });
+    expect(res.status).toBe(200);
+    const [systemPrompt, userMsg] = extractionLlmClient.complete.mock.calls[0] as [string, string];
+    expect(userMsg).toContain('Real Pistol');
+    expect(userMsg).not.toContain('[EXAMPLE]');
+    expect(systemPrompt).not.toContain('[EXAMPLE]');
   });
 });

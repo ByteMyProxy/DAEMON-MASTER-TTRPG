@@ -1,0 +1,21 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Pistol",
+    "type": "ranged",
+    "damage": "2d6",
+    "rof": 1,
+    "magazine": 8,
+    "cost": 100,
+    "availability": "everyday",
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  },
+  {
+    "name": "[EXAMPLE] Sample Blade",
+    "type": "melee",
+    "damage": "2d6",
+    "rof": 1,
+    "cost": 50,
+    "availability": "cheap",
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

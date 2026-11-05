@@ -1,0 +1,13 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Jacket",
+    "covers": [
+      "body"
+    ],
+    "sp": 7,
+    "penalty": 0,
+    "cost": 50,
+    "availability": "cheap",
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

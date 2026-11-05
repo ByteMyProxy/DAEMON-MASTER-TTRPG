@@ -60,8 +60,8 @@ describe('GameDataLoader', () => {
   });
 
   describe('getArmor', () => {
-    // Base armor.json is intentionally empty — armor is served from expansion data
-    // at runtime (Docker volume). GameDataLoader returns [] from the static base.
+    // Base armor.json is intentionally empty. With no armor expansion imported, the shipped example
+    // templates (#258) fill the category, so armor is non-empty here.
     it('returns an array (may be empty when expansion data is the source)', () => {
       const armor = getArmor();
       expect(Array.isArray(armor)).toBe(true);
@@ -69,7 +69,7 @@ describe('GameDataLoader', () => {
 
     it('validates armor structure when base entries exist', () => {
       const armor = getArmor();
-      if (armor.length === 0) return; // Base is empty — expansion data is source of truth
+      expect(armor.length).toBeGreaterThan(0); // #258: example templates fill the otherwise-empty category
       const piece = armor[0];
       expect(piece).toHaveProperty('name');
       expect(piece).toHaveProperty('sp');
