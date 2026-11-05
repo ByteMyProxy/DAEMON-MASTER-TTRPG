@@ -1,0 +1,11 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Implant",
+    "type": "neuralware",
+    "humanity_loss": "1d6",
+    "cost": 500,
+    "install": "clinic",
+    "availability": "premium",
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

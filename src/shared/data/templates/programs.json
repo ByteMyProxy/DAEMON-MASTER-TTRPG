@@ -1,0 +1,23 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Utility Program",
+    "type": "utility",
+    "cost": 50,
+    "availability": "everyday",
+    "effect": "Placeholder entry. Import a sourcebook to replace the example data."
+  },
+  {
+    "name": "[EXAMPLE] Sample Booster Program",
+    "type": "booster",
+    "class": "Booster",
+    "cost": 100,
+    "availability": "costly",
+    "slot_cost": 1,
+    "stats": {
+      "atk": 0,
+      "def": 0,
+      "rez": 3
+    },
+    "effect": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

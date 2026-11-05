@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
 import { app } from '../server.js';
+import { validateCheckout, validateWishlist } from '../../shared/schemas/inventory.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -316,5 +317,42 @@ describe('Catalog API', () => {
     expect(Array.isArray(res.body.categories.programs)).toBe(true);
     expect(Array.isArray(res.body.categories.vehicles)).toBe(true);
     expect(res.body.categories.weapons.length).toBeGreaterThan(0);
+  });
+});
+
+// ── #258 template item keys (plan: .omc/02_plans/resolved/issue-258.md, Phase A4) ──
+// These rely on the real armor.json being empty, so the shipped example template "[EXAMPLE] Sample Jacket" fills armor.
+describe('#258 template item keys', () => {
+  const TEMPLATE_KEY = 'armor:[example] sample jacket';
+  let charId: string;
+
+  beforeAll(async () => {
+    const res = await request(app).post('/api/characters').send({ data: { ...validCharacter, name: 'Template Buyer' } });
+    expect(res.status).toBe(201);
+    charId = res.body.id;
+    await request(app).patch(`/api/inventory/${charId}/balance`).send({ amount: 5000, description: 'Template test seed' });
+  });
+
+  it('checkout and wishlist schemas accept "weapons:[example] sample pistol" and still reject "weapons:<script>"', () => {
+    expect(validateCheckout({ items: [{ itemKey: 'weapons:[example] sample pistol', quantity: 1 }], source: 'street' })).toBe(true);
+    expect(validateWishlist({ itemKey: 'weapons:[example] sample pistol' })).toBe(true);
+    expect(validateWishlist({ itemKey: 'weapons:<script>' })).toBe(false);
+    expect(validateCheckout({ items: [{ itemKey: 'weapons:<script>', quantity: 1 }], source: 'street' })).toBe(false);
+  });
+
+  it('POST /checkout buys "armor:[example] sample jacket" from the template catalog', async () => {
+    const res = await request(app)
+      .post(`/api/inventory/${charId}/checkout`)
+      .send({ items: [{ itemKey: TEMPLATE_KEY, quantity: 1 }], source: 'street' });
+    expect(res.status).toBe(201);
+    expect(res.body.items[0].item_name).toBe('[EXAMPLE] Sample Jacket');
+    expect(res.body.items[0].purchase_price).toBe(50);
+  });
+
+  it('POST /wishlist adds "armor:[example] sample jacket"', async () => {
+    const res = await request(app).post(`/api/inventory/${charId}/wishlist`).send({ itemKey: TEMPLATE_KEY });
+    expect(res.status).toBe(201);
+    expect(res.body.item_name).toBe('[EXAMPLE] Sample Jacket');
+    expect(res.body.item_key).toBe(TEMPLATE_KEY);
   });
 });
