@@ -1,5 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { timingSafeEqual, createHash } from 'crypto';
+import { createHash } from 'crypto';
+import { importAuthMiddleware } from '../middleware/importAuth.js';
+import { publicErrorMessage } from '../utils/publicError.js';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
@@ -15,7 +17,7 @@ import { getDataDir } from '../utils/dataDir.js';
 // Inline UUID regex to avoid circular import with server.ts
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
-import { SOURCE_NAME_REGEX, RESERVED_SOURCE_NAMES } from '../services/rag/VectorizationService.js';
+import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
 import type { ValidCategory } from '../services/GameDataExtractor.js';
 
@@ -99,34 +101,6 @@ const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs fo
 /** Fixed text stored in documents.error_message when background import processing fails: no paths, no raw error text. */
 const IMPORT_ERROR_MESSAGE = 'Sourcebook processing failed. See server logs for details.';
 
-// SEC: I-2 — Import is unauthenticated by design for local single-player deployments.
-// When ADMIN_TOKEN is set (e.g. for network-exposed deployments), the token is required
-// for the import endpoint as well to prevent unauthorized file ingestion.
-const IMPORT_TOKEN = process.env.ADMIN_TOKEN;
-function importAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
-  if (!IMPORT_TOKEN) {
-    // No token configured — allow (local single-player mode)
-    next();
-    return;
-  }
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authorization header required (Bearer token)' });
-    return;
-  }
-  const token = authHeader.slice(7);
-  // SEC: Constant-time comparison to prevent timing oracle attacks (A07 mitigation)
-  const tokenBuf = Buffer.from(token);
-  const expectedBuf = Buffer.from(IMPORT_TOKEN);
-  const tokensMatch = tokenBuf.length === expectedBuf.length &&
-    timingSafeEqual(tokenBuf, expectedBuf);
-  if (!tokensMatch) {
-    res.status(401).json({ error: 'Invalid token' });
-    return;
-  }
-  next();
-}
-
 const importRateLimit = rateLimit({
   windowMs: 60000,
   max: parseInt(process.env.RATE_LIMIT_IMPORT_MAX || '15', 10),
@@ -151,7 +125,7 @@ router.post('/import',
       if (!SOURCE_NAME_REGEX.test(source_name)) {
         throw new ValidationError('source_name must be lowercase alphanumeric with hyphens, max 45 chars');
       }
-      if (RESERVED_SOURCE_NAMES.has(source_name)) {
+      if (RESERVED_IMPORT_NAMES.has(source_name)) {
         throw new ValidationError('source_name cannot be a reserved word');
       }
 
@@ -225,7 +199,7 @@ router.post('/import',
           // can carry absolute paths. Persist fixed text only; the full error is logged above.
           svc.db.getDatabase().prepare(
             "UPDATE documents SET status = 'error', error_message = ? WHERE id = ? AND scope = 'global' AND status NOT IN ('ready', 'error')"
-          ).run(IMPORT_ERROR_MESSAGE, sourcebookId);
+          ).run(publicErrorMessage(err, IMPORT_ERROR_MESSAGE), sourcebookId);
         } catch (dbErr) {
           console.error(`[Sourcebooks] Failed to update error status for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
         }
@@ -490,7 +464,7 @@ async function processSourcebook(params: {
       try {
         svc.db.getDatabase().prepare(
           "UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?"
-        ).run(GAME_DATA_ERROR_MESSAGE, result.document.id);
+        ).run(publicErrorMessage(gameDataErr, GAME_DATA_ERROR_MESSAGE), result.document.id);
       } catch (dbErr) {
         console.error(`[Sourcebooks] Failed to update game_data_status=error for ${sanitizeLog(sourceName)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
       }
@@ -1051,8 +1025,7 @@ router.post('/:id/re-index',
 
           console.log(`[Sourcebooks] Re-index complete for ${sanitizeLog(doc.source_name)}: ${chunks.length} chunks`);
         } catch (err) {
-          const rawMessage = err instanceof Error ? err.message : 'Re-index failed';
-          const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
+          const sanitizedMessage = publicErrorMessage(err, 'Re-index failed. See server logs for details.');
           svc.db.getDatabase().prepare(
             "UPDATE documents SET status = 'error', error_message = ? WHERE id = ?"
           ).run(sanitizedMessage, id);
@@ -1084,7 +1057,13 @@ router.delete('/:id',
     // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
     // Wrap in try/catch -- ChromaDB errors should not block the delete operation.
     try {
-      await svc.chromadb.deleteCollection(`global_${sourceName}_chunks`);
+      // SEC (#265): a legacy row whose source_name is now reserved (e.g. 'gamedata', imported before the reservation)
+      // shares an internal collection. Drop only this document's chunks, never the whole collection.
+      if (RESERVED_IMPORT_NAMES.has(sourceName)) {
+        await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
+      } else {
+        await svc.chromadb.deleteCollection(`global_${sourceName}_chunks`);
+      }
     } catch (chromaErr) {
       console.warn(`[Sourcebooks] ChromaDB collection cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
         chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
