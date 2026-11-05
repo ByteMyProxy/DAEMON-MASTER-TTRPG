@@ -80,7 +80,9 @@ function setup(opts: Setup = {}) {
     db?.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const svc = new GameDataService(store, { baseDataDir, expansionsDir });
+  // #258: the shipped example templates would fill the empty categories these tests assert on; point at a nonexistent dir.
+  const templatesDir = path.join(root, 'no-tpl');
+  const svc = new GameDataService(store, { baseDataDir, expansionsDir, templatesDir });
   return { svc, store, root, baseDataDir, expansionsDir };
 }
 

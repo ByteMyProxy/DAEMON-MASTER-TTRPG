@@ -1,0 +1,10 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Ground Vehicle",
+    "category": "Ground",
+    "cost": 1000,
+    "availability": "costly",
+    "seats": 4,
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

@@ -213,6 +213,43 @@ describe('POST /api/sourcebooks/import — .catch() id contract', () => {
     expect(typeof res.body.id).toBe('string');
     expect(res.body.id).toMatch(UUID_V4);
   });
+
+  it('a background processing failure stores a fixed error_message with no file path (#258 security review)', async () => {
+    // The raw fs error carries an absolute path containing a space; error_message is returned by unauthenticated
+    // GET /api/sourcebooks and /:id/status, so only a fixed string may be persisted (the full error is logged).
+    vi.resetModules();
+    const { default: freshRoutes } = await import('./sourcebooks.js');
+    // After resetModules the route module sees a FRESH fs/promises mock; stub that instance, not the top-level import.
+    const { default: freshFs } = await import('fs/promises');
+    vi.mocked(freshFs.readFile).mockResolvedValueOnce('# md' as never);
+    vi.mocked(freshFs.stat).mockResolvedValueOnce({ size: 4 } as never);
+    const processUpload = vi.fn().mockRejectedValue(
+      new Error("ENOENT: no such file or directory, open '/app/data/My Books/secret.md'"));
+    const services = createMockServices({ markdownExtractor: { processUpload } });
+    const run = services.db.getDatabase().prepare('x').run as ReturnType<typeof vi.fn>;
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { (req as any).services = services; next(); });
+    app.use('/api/sourcebooks', freshRoutes);
+
+    const res = await request(app)
+      .post('/api/sourcebooks/import')
+      .field('source_name', 'failing-book')
+      .attach('file', Buffer.from('# Test'), 'test.md');
+    expect(res.status).toBe(202);
+
+    const IMPORT_ERROR_MESSAGE = 'Sourcebook processing failed. See server logs for details.';
+    await vi.waitFor(() => expect(run).toHaveBeenCalledWith(IMPORT_ERROR_MESSAGE, res.body.id));
+    // Proves the path-bearing error was the one caught (not an earlier mock ENOENT), so the negatives below are meaningful
+    expect(processUpload).toHaveBeenCalled();
+    for (const call of run.mock.calls) {
+      for (const arg of call) {
+        expect(String(arg)).not.toContain('/app/data');
+        expect(String(arg)).not.toContain('My Books');
+      }
+    }
+  });
+
 });
 
 describe('GET /api/sourcebooks', () => {
@@ -671,4 +708,55 @@ describe('GET /api/sourcebooks/:id/items — corrupted metadata guard', () => {
     expect(res.body.gear).toEqual([]);
     expect(res.body.fashion).toEqual([]);
   });
+});
+
+// ── #258 templates (stubs; plan .omc/02_plans/issue-258.md Phase 4) ──────────
+describe('#258 templates', () => {
+  it('GET /catalog?category=weapons keeps source "template" items and still drops disabled sources', async () => {
+    const services = createMockServices({
+      gameDataService: {
+        ...createMockServices().gameDataService,
+        getWeapons: vi.fn().mockReturnValue([
+          { name: '[EXAMPLE] Sample Pistol', source: 'template', cost: 100 },
+          { name: 'Off Book', source: 'disabled-book', cost: 10 },
+          { name: 'Core Item', cost: 5 },
+        ]),
+      },
+    });
+    const res = await request(buildApp(services)).get('/api/sourcebooks/catalog?category=weapons');
+    expect(res.status).toBe(200);
+    expect(res.body.count).toBe(2);
+    expect(res.body.items.map((i: { name: string }) => i.name).sort()).toEqual(['Core Item', '[EXAMPLE] Sample Pistol']);
+  });
+
+  it('POST /import with source_name "template" returns 400 (reserved)', async () => {
+    const res = await request(buildApp())
+      .post('/api/sourcebooks/import')
+      .field('source_name', 'template')
+      .attach('file', Buffer.from('# Test'), 'test.md');
+    expect(res.status).toBe(400);
+  });
+
+  it('a game-data failure persists a fixed error_message with no file path', async () => {
+    // default fs mocks throw ENOENT, so the import pipeline needs the staging reads to succeed first
+    vi.mocked(fs.readFile).mockResolvedValueOnce('# md' as never);
+    vi.mocked(fs.stat).mockResolvedValueOnce({ size: 4 } as never);
+    const services = createMockServices();
+    services.gameDataService.reloadGameData = vi.fn(() => {
+      throw new Error('[GameDataService] Invalid JSON in template file: /tmp/dm-258-x/weapons.json');
+    });
+    const run = services.db.getDatabase().prepare('x').run as ReturnType<typeof vi.fn>;
+    const res = await request(buildApp(services))
+      .post('/api/sourcebooks/import')
+      .field('source_name', 'test-book')
+      .attach('file', Buffer.from('# Test'), 'test.md');
+    expect(res.status).toBe(202);
+    const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs for details.';
+    await vi.waitFor(() => expect(run).toHaveBeenCalledWith(GAME_DATA_ERROR_MESSAGE, 'doc-uuid-1'));
+    for (const call of run.mock.calls) {
+      for (const arg of call) expect(String(arg)).not.toContain('/tmp/dm-258-x');
+    }
+  });
+  // Commit B stubs ('gamedata' reservation, POST /import background .catch) live in
+  // sourcebooks.security.test.ts so this file can be committed in Commit A on its own.
 });

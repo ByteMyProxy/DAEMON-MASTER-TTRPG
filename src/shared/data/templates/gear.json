@@ -1,0 +1,9 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Gadget",
+    "category": "Electronics",
+    "cost": 100,
+    "availability": "everyday",
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

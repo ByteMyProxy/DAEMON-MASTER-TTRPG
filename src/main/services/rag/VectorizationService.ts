@@ -5,6 +5,7 @@ import { ValidationError, ServiceUnavailableError } from '../../../shared/errors
 import type { TextChunk, ChunkResult, ChunkMetadata } from '../../../shared/types/rag.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
+import { RESERVED_SOURCE_NAMES } from '../../../shared/data/reservedSourceNames.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -14,7 +15,7 @@ export type CollectionTarget =
   | { scope: 'global'; sourceName: string };
 
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
-export const RESERVED_SOURCE_NAMES = new Set(['null', 'undefined', 'true', 'false']);
+export { RESERVED_SOURCE_NAMES };
 
 const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
 const ALLOWED_TAGS = new Set(['combat', 'skill', 'cyberware', 'weapon', 'armor', 'vehicle', 'netrunning', 'equipment', 'character', 'social', 'economy', 'world']);
@@ -333,12 +334,14 @@ export class VectorizationService {
       catName: string,
       items: Array<{ id: string; text: string; name: string }>
     ): Promise<void> => {
+      // Clear the category first, even when it is now empty or all-template: stale chunks from a previous sync
+      // (for example items that were removed or replaced by templates) must not linger in the index.
+      await this.chromadb.deleteWhere(collectionName, { data_type: 'gamedata', source: catName });
       if (items.length === 0) return;
       // Deduplicate by ID — same item appears in multiple sourcebooks (Core + Night Market etc.)
       const seen = new Set<string>();
       const deduped = items.filter(it => seen.has(it.id) ? false : (seen.add(it.id), true));
       items = deduped;
-      await this.chromadb.deleteWhere(collectionName, { data_type: 'gamedata', source: catName });
       for (let i = 0; i < items.length; i += BATCH_SIZE) {
         const batch = items.slice(i, i + BATCH_SIZE);
         const ids = batch.map(it => it.id);
@@ -369,6 +372,10 @@ export class VectorizationService {
 
     type CategoryDef = { name: string; items: Array<{ id: string; text: string; name: string }> };
 
+    // Example templates (#258) are placeholders, not sourcebook rules: never index them. They would otherwise be
+    // labelled "Core Rulebook" in the vector store and could be cited by the GM.
+    const real = (k: string): unknown[] => (allData[k] ?? []).filter(i => (i as Record<string, unknown>).source !== 'template');
+
     const buildCategories = (): CategoryDef[] => {
       const cats: CategoryDef[] = [];
 
@@ -386,7 +393,7 @@ export class VectorizationService {
 
       // weapons
       if (!category || category === 'weapons') {
-        cats.push({ name: 'weapons', items: (allData['weapons'] ?? []).map(item => {
+        cats.push({ name: 'weapons', items: real('weapons').map(item => {
           const name = defStr(item, 'name', 'Unknown Weapon');
           const type = defStr(item, 'type');
           const damage = defStr(item, 'damage');
@@ -410,7 +417,7 @@ export class VectorizationService {
 
       // armor
       if (!category || category === 'armor') {
-        cats.push({ name: 'armor', items: (allData['armor'] ?? []).map(item => {
+        cats.push({ name: 'armor', items: real('armor').map(item => {
           const name = defStr(item, 'name', 'Unknown Armor');
           const sp = defNum(item, 'sp');
           const penalty = defNum(item, 'penalty');
@@ -431,7 +438,7 @@ export class VectorizationService {
 
       // cyberware
       if (!category || category === 'cyberware') {
-        cats.push({ name: 'cyberware', items: (allData['cyberware'] ?? []).map(item => {
+        cats.push({ name: 'cyberware', items: real('cyberware').map(item => {
           const name = defStr(item, 'name', 'Unknown Cyberware');
           const type = defStr(item, 'type');
           const humanityLoss = defStr(item, 'humanity_loss');
@@ -454,7 +461,7 @@ export class VectorizationService {
 
       // gear
       if (!category || category === 'gear') {
-        cats.push({ name: 'gear', items: (allData['gear'] ?? []).map(item => {
+        cats.push({ name: 'gear', items: real('gear').map(item => {
           const name = defStr(item, 'name', 'Unknown Gear');
           const cat = defStr(item, 'category');
           const cost = defNum(item, 'cost');
@@ -471,7 +478,7 @@ export class VectorizationService {
 
       // fashion
       if (!category || category === 'fashion') {
-        cats.push({ name: 'fashion', items: (allData['fashion'] ?? []).map(item => {
+        cats.push({ name: 'fashion', items: real('fashion').map(item => {
           const name = defStr(item, 'name', 'Unknown Fashion');
           const cat = defStr(item, 'category');
           const style = defStr(item, 'style');
@@ -489,7 +496,7 @@ export class VectorizationService {
 
       // programs
       if (!category || category === 'programs') {
-        cats.push({ name: 'programs', items: (allData['programs'] ?? []).map(item => {
+        cats.push({ name: 'programs', items: real('programs').map(item => {
           const name = defStr(item, 'name', 'Unknown Program');
           const type = defStr(item, 'type');
           const cls = defStr(item, 'class');
@@ -518,7 +525,7 @@ export class VectorizationService {
 
       // vehicles (include even if empty, for completeness)
       if (!category || category === 'vehicles') {
-        cats.push({ name: 'vehicles', items: (allData['vehicles'] ?? []).map(item => {
+        cats.push({ name: 'vehicles', items: real('vehicles').map(item => {
           const name = defStr(item, 'name', 'Unknown Vehicle');
           const cost = defNum(item, 'cost');
           const description = defStr(item, 'description');
@@ -531,7 +538,7 @@ export class VectorizationService {
 
       // skills
       if (!category || category === 'skills') {
-        cats.push({ name: 'skills', items: (allData['skills'] ?? []).map(item => {
+        cats.push({ name: 'skills', items: real('skills').map(item => {
           const name = defStr(item, 'name', 'Unknown Skill');
           const text = [
             `${name} — Skill (${defStr(item, 'stat')})`,
@@ -544,7 +551,7 @@ export class VectorizationService {
 
       // critical-injuries (flat records: { name, location, roll, effect, ... })
       if (!category || category === 'critical-injuries') {
-        cats.push({ name: 'critical-injuries', items: (allData['critical-injuries'] ?? []).map(item => {
+        cats.push({ name: 'critical-injuries', items: real('critical-injuries').map(item => {
           const name = defStr(item, 'name', 'Unknown Injury');
           const location = defStr(item, 'location');
           const roll = defStr(item, 'roll');
@@ -562,7 +569,7 @@ export class VectorizationService {
 
       // ammunition
       if (!category || category === 'ammunition') {
-        cats.push({ name: 'ammunition', items: (allData['ammunition'] ?? []).map(item => {
+        cats.push({ name: 'ammunition', items: real('ammunition').map(item => {
           const name = defStr(item, 'name', 'Unknown Ammunition');
           const costUnit = defStr(item, 'cost_unit') === 'per_10_units' ? 'per 10 units' : 'per unit';
           const types = (item as Record<string, unknown>)['compatible_ammo_types'];
@@ -579,7 +586,7 @@ export class VectorizationService {
 
       // weapon-attachments
       if (!category || category === 'weapon-attachments') {
-        cats.push({ name: 'weapon-attachments', items: (allData['weapon-attachments'] ?? []).map(item => {
+        cats.push({ name: 'weapon-attachments', items: real('weapon-attachments').map(item => {
           const name = defStr(item, 'name', 'Unknown Attachment');
           const r = item as Record<string, unknown>;
           const eligible = Array.isArray(r['eligible_weapons']) ? (r['eligible_weapons'] as unknown[]).join(', ') : '';
