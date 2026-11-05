@@ -412,3 +412,26 @@ describe('sourcebookStore -> catalogStore refresh triggers (#250 phase 4)', () =
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
+
+// ── #258 first-run banner (plan: .omc/02_plans/resolved/issue-258.md, Phase A6, decision 7) ────
+describe('catalogStore isEmpty with templates (#258)', () => {
+  const tpl = (name: string) => ({ ...w(name), source: 'template' });
+
+  it('a catalog holding only source "template" items sets isEmpty true', async () => {
+    const { useCatalogStore } = await fresh();
+    get.mockResolvedValueOnce(envelope('v1', { weapons: [tpl('[EXAMPLE] Sample Pistol')], armor: [] }));
+    await useCatalogStore.getState().load();
+    const s = useCatalogStore.getState();
+    expect(s.status).toBe('ready');
+    expect(s.isEmpty).toBe(true);
+  });
+
+  it('one real item alongside templates sets isEmpty false', async () => {
+    const { useCatalogStore } = await fresh();
+    get.mockResolvedValueOnce(envelope('v1', { weapons: [tpl('[EXAMPLE] Sample Pistol')], gear: [w('Real Item')] }));
+    await useCatalogStore.getState().load();
+    const s = useCatalogStore.getState();
+    expect(s.status).toBe('ready');
+    expect(s.isEmpty).toBe(false);
+  });
+});

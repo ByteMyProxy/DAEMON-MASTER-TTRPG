@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { VectorizationService } from './VectorizationService.js';
+import { VectorizationService, RESERVED_SOURCE_NAMES } from './VectorizationService.js';
+import { RESERVED_SOURCE_NAMES as SHARED_RESERVED_SOURCE_NAMES } from '../../../shared/data/reservedSourceNames.js';
 import { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -471,5 +472,62 @@ describe('VectorizationService - classifyChunks', () => {
     expect(row.content_type).toBeNull();
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unexpected LLM response shape'));
     warnSpy.mockRestore();
+  });
+});
+
+// ── #258 templates (plan: .omc/02_plans/resolved/issue-258.md, Phases A2 and A5) ─────────
+describe('VectorizationService - syncGameData templates (#258)', () => {
+  const EMPTY_ALL = () => ({
+    weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
+    skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [],
+  });
+  let chroma: { upsertDocuments: ReturnType<typeof vi.fn>; deleteWhere: ReturnType<typeof vi.fn>; generateEmbeddings: ReturnType<typeof vi.fn> };
+  let getAll: ReturnType<typeof vi.fn>;
+  let svc: VectorizationService;
+
+  beforeEach(() => {
+    chroma = {
+      upsertDocuments: vi.fn().mockResolvedValue(undefined),
+      deleteWhere: vi.fn().mockResolvedValue(undefined),
+      generateEmbeddings: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
+    };
+    getAll = vi.fn().mockReturnValue(EMPTY_ALL());
+    svc = new VectorizationService(chroma as unknown as ChromaDBService, db, { getAll } as never);
+  });
+
+  it('does not embed template items and still clears a category that is all-template', async () => {
+    getAll.mockReturnValue({
+      ...EMPTY_ALL(),
+      armor: [{ name: '[EXAMPLE] Sample Jacket', source: 'template', sp: 4, penalty: 0, covers: ['body'], cost: 50, availability: 'everyday' }],
+    });
+    await svc.syncGameData();
+    expect(chroma.deleteWhere).toHaveBeenCalledWith(expect.any(String), { data_type: 'gamedata', source: 'armor' });
+    const texts = chroma.generateEmbeddings.mock.calls.flat(2) as string[];
+    expect(texts.some(t => t.includes('[EXAMPLE]'))).toBe(false);
+    expect(chroma.upsertDocuments).not.toHaveBeenCalled();
+  });
+
+  it('all 11 categories empty: completes, deleteWhere called 11 times, upsertDocuments not called', async () => {
+    await expect(svc.syncGameData()).resolves.toBeUndefined();
+    expect(chroma.deleteWhere).toHaveBeenCalledTimes(11);
+    expect(chroma.upsertDocuments).not.toHaveBeenCalled();
+  });
+
+  it('RESERVED_SOURCE_NAMES contains "template" but not "gamedata" and is the shared set', () => {
+    // (RESERVED_IMPORT_NAMES is Commit B; its assertions live in src/main/routes/rag.test.ts)
+    expect(RESERVED_SOURCE_NAMES.has('template')).toBe(true);
+    expect(RESERVED_SOURCE_NAMES.has('gamedata')).toBe(false);
+    for (const n of ['null', 'undefined', 'true', 'false']) expect(RESERVED_SOURCE_NAMES.has(n)).toBe(true);
+    expect(RESERVED_SOURCE_NAMES).toBe(SHARED_RESERVED_SOURCE_NAMES);
+  });
+
+  it('syncGameData still targets the internal gamedata collection (getCollectionName accepts sourceName "gamedata")', async () => {
+    getAll.mockReturnValue({
+      ...EMPTY_ALL(),
+      weapons: [{ name: 'Real Pistol', type: 'ranged', damage: '2d6', rof: 1, cost: 100, availability: 'everyday' }],
+    });
+    await expect(svc.syncGameData()).resolves.toBeUndefined();
+    expect(chroma.upsertDocuments).toHaveBeenCalled();
+    expect(chroma.upsertDocuments.mock.calls[0][0]).toBe('global_gamedata_chunks');
   });
 });

@@ -1,0 +1,13 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Sight",
+    "cost": 100,
+    "availability": "costly",
+    "slot_cost": 1,
+    "eligible_weapons": [
+      "all_ranged"
+    ],
+    "prevents_concealment": false,
+    "effect": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

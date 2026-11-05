@@ -1,0 +1,10 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Outfit",
+    "category": "Clothing",
+    "style": "Casual",
+    "cost": 40,
+    "availability": "cheap",
+    "description": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]

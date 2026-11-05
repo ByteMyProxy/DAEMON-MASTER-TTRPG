@@ -144,6 +144,8 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
         const obj = item as Record<string, unknown>;
         const itemName = typeof obj.name === 'string' ? obj.name : null;
         if (!itemName) continue;
+        // Example templates (#258) are not sourcebook data: never audit them against the vector index
+        if (obj.source === 'template') continue;
         // Filter to selected sourcebook: items without a source field belong to cyberpunk-red
         if (slug) {
           const itemSource = typeof obj.source === 'string' ? obj.source : 'cyberpunk-red';
@@ -460,6 +462,7 @@ router.delete('/corrections/:id', (req: Request, res: Response, next: NextFuncti
 // SEC: slug validated; only CORRECTION_FIELD_ALLOWLIST fields are diffed.
 router.post('/corrections/scan-legacy', (req: Request, res: Response, next: NextFunction) => {
   try {
+    const svc = (req as ServiceRequest).services;
     const { slug } = req.body as { slug?: string };
 
     if (typeof slug !== 'string') {
@@ -482,16 +485,9 @@ router.post('/corrections/scan-legacy', (req: Request, res: Response, next: Next
     if (raw === null) return;
     const expansion = JSON.parse(raw) as Record<string, unknown>;
 
-    const BASE_DATA_DIR = path.resolve('./src/shared/data/cyberpunk-red');
-    const BASE_CATALOGS: Partial<Record<string, string>> = {
-      weapons:   path.join(BASE_DATA_DIR, 'weapons.json'),
-      armor:     path.join(BASE_DATA_DIR, 'armor.json'),
-      cyberware: path.join(BASE_DATA_DIR, 'cyberware.json'),
-      gear:      path.join(BASE_DATA_DIR, 'gear.json'),
-      fashion:   path.join(BASE_DATA_DIR, 'fashion.json'),
-      programs:  path.join(BASE_DATA_DIR, 'programs.json'),
-      vehicles:  path.join(BASE_DATA_DIR, 'vehicles.json'),
-    };
+    // Base catalogs are read through GameDataService (#258): one guarded read path that honours the injectable
+    // baseDataDir, returns [] for a missing file and never includes example templates or expansions.
+    const PROPOSAL_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
 
     type ProposedCorrection = {
       category: string;
@@ -502,13 +498,13 @@ router.post('/corrections/scan-legacy', (req: Request, res: Response, next: Next
     };
     const proposed: ProposedCorrection[] = [];
 
-    for (const [category, catalogPath] of Object.entries(BASE_CATALOGS)) {
+    for (const category of PROPOSAL_CATEGORIES) {
       if (!Array.isArray(expansion[category])) continue;
       const allowedFields = CORRECTION_FIELD_ALLOWLIST[category as ValidCategory];
       if (!allowedFields) continue;
-      if (!catalogPath || !fs.existsSync(catalogPath)) continue;
 
-      const baseItems = JSON.parse(fs.readFileSync(catalogPath, 'utf-8')) as Array<Record<string, unknown>>;
+      const baseItems = svc.gameDataService.getBaseCatalog(category) as Array<Record<string, unknown>>;
+      if (baseItems.length === 0) continue;
       const expItems = expansion[category] as Array<Record<string, unknown>>;
 
       for (const expItem of expItems) {
@@ -674,7 +670,10 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
       programs:  () => svc.gameDataService.getPrograms(),
       vehicles:  () => svc.gameDataService.getVehicles(),
     };
-    const exampleItems = (categoryGetters[category]?.() ?? []).slice(0, 2);
+    // Example templates (#258) are never used as schema examples: they are placeholders, not extracted data.
+    const exampleItems = (categoryGetters[category]?.() ?? [])
+      .filter(i => (i as Record<string, unknown>).source !== 'template')
+      .slice(0, 2);
     const schemaExample = exampleItems.length > 0
       ? `\nHere are ${exampleItems.length} example ${category} item(s) showing the EXACT fields and types to use:\n` +
         exampleItems.map(item => JSON.stringify(item, null, 2)).join('\n') +

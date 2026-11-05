@@ -1,0 +1,12 @@
+[
+  {
+    "name": "[EXAMPLE] Sample Rounds",
+    "cost": 10,
+    "cost_unit": "per_10_units",
+    "availability": "everyday",
+    "compatible_ammo_types": [
+      "bullet"
+    ],
+    "effect": "Placeholder entry. Import a sourcebook to replace the example data."
+  }
+]
