@@ -1,4 +1,6 @@
 import { EventEmitter } from 'events';
+import fs from 'fs';
+import path from 'path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock child_process
@@ -313,5 +315,222 @@ describe('sanitizePrompt', () => {
   it('throws on oversized prompt', () => {
     const large = 'x'.repeat(201 * 1024);
     expect(() => sanitizePrompt(large)).toThrow('Prompt exceeds maximum size');
+  });
+});
+
+// ── #265 (Commit B of #258's plan, Phase B4, decision 8 item 3): the CLI used for text generation runs with no tools,
+//    no MCP, no slash commands, no session files, an allowlisted env, and never sees an ASCII '@' in the user prompt.
+//    Disabling tools does NOT stop the CLI from reading files: '@<path>' mentions are expanded inside the CLI before the
+//    model sees the prompt (verified on 2.1.311). Each stdin assertion below has a worked expected value from the plan.
+//    AT is the fullwidth at-sign (U+FF20), written as an escape, never as a literal character.
+const AT = '\uFF20';
+
+async function runComplete(userPrompt: string, env?: Record<string, string>, system = 'system prompt') {
+  void env;
+  const proc = createMockProcess();
+  mockSpawn.mockReturnValueOnce(proc as never);
+  const promise = new LLMClient().complete(system, userPrompt);
+  emitCLIStream(proc, 'ok');
+  await promise;
+  const call = mockSpawn.mock.calls[mockSpawn.mock.calls.length - 1];
+  return { proc, args: call[1] as string[], opts: call[2] as { env?: NodeJS.ProcessEnv; cwd?: string } };
+}
+
+async function runStream(userPrompt: string, system = 'system prompt') {
+  const proc = createMockProcess();
+  mockSpawn.mockReturnValueOnce(proc as never);
+  const { promise } = new LLMClient().completeStream(system, userPrompt, () => {});
+  const closeHandler = proc.on.mock.calls.find((c) => c[0] === 'close');
+  closeHandler![1](0);
+  await promise;
+  const call = mockSpawn.mock.calls[mockSpawn.mock.calls.length - 1];
+  return { proc, args: call[1] as string[], opts: call[2] as { env?: NodeJS.ProcessEnv; cwd?: string } };
+}
+
+const stdinOf = (proc: MockProcess): string => proc.stdin.write.mock.calls[0][0] as string;
+
+describe('LLMClient - CLI tool surface (#265 Phase B4)', () => {
+  beforeEach(() => {
+    mockExecSync.mockReturnValue(Buffer.from('/usr/bin/claude'));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const assertToolsOff = (args: string[]) => {
+    const i = args.indexOf('--tools');
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(args[i + 1]).toBe('');
+    expect(args[i + 2].startsWith('--')).toBe(true); // the empty variadic value is followed by a flag
+    expect(args).toContain('--strict-mcp-config');
+    expect(args).toContain('--dangerously-skip-permissions');
+  };
+
+  it('complete() spawns with --tools "" and --strict-mcp-config and keeps --dangerously-skip-permissions', async () => {
+    const { args } = await runComplete('hello');
+    assertToolsOff(args);
+  });
+
+  it('completeStream() spawns with --tools "" and --strict-mcp-config and keeps --dangerously-skip-permissions', async () => {
+    const { args } = await runStream('hello');
+    assertToolsOff(args);
+    expect(args).toContain('--include-partial-messages');
+  });
+
+  it('never passes --allowedTools, --disallowedTools or --restricted', async () => {
+    // --restricted refuses bypassPermissions (claude 2.1.311 --help), which would re-introduce the no-TTY hang
+    const forbidden = ['--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--restricted'];
+    for (const { args } of [await runComplete('hello'), await runStream('hello')]) {
+      for (const flag of forbidden) expect(args).not.toContain(flag);
+    }
+  });
+
+  it('complete() spawns with --disable-slash-commands and --no-session-persistence', async () => {
+    const { args } = await runComplete('hello');
+    expect(args).toContain('--disable-slash-commands');
+    expect(args).toContain('--no-session-persistence');
+  });
+
+  it('completeStream() spawns with --disable-slash-commands and --no-session-persistence', async () => {
+    const { args } = await runStream('hello');
+    expect(args).toContain('--disable-slash-commands');
+    expect(args).toContain('--no-session-persistence');
+  });
+
+  it('complete() neutralises a leading slash in the user prompt written to stdin', async () => {
+    for (const [input, expected] of [['/usage', ' /usage'], ['  /config set x', ' /config set x'], ['look at /tmp', 'look at /tmp']]) {
+      const { proc } = await runComplete(input);
+      expect(proc.stdin.write).toHaveBeenCalledWith(expected, 'utf8');
+    }
+  });
+
+  it('completeStream() neutralises a leading slash in the user prompt written to stdin', async () => {
+    const { proc } = await runStream('/mcp');
+    expect(proc.stdin.write).toHaveBeenCalledWith(' /mcp', 'utf8');
+  });
+
+  const stubSecretsAndBasics = () => {
+    vi.stubEnv('ADMIN_TOKEN', crypto.randomUUID());
+    vi.stubEnv('CHROMADB_TOKEN', crypto.randomUUID());
+    vi.stubEnv('CLAUDE_API_KEY', crypto.randomUUID());
+    vi.stubEnv('OPENROUTER_API_KEY', crypto.randomUUID());
+    vi.stubEnv('PATH', '/usr/bin:/bin');
+    vi.stubEnv('HOME', '/home/appuser');
+  };
+  const assertAllowlistedEnv = (env: NodeJS.ProcessEnv | undefined) => {
+    expect(env).toBeDefined();
+    expect(env!.PATH).toBe('/usr/bin:/bin');
+    expect(env!.HOME).toBe('/home/appuser');
+    for (const secret of ['ADMIN_TOKEN', 'CHROMADB_TOKEN', 'CLAUDE_API_KEY', 'OPENROUTER_API_KEY']) {
+      expect(secret in env!).toBe(false);
+    }
+    for (const key of Object.keys(env!)) {
+      expect(['PATH', 'HOME', 'USER', 'LANG', 'TZ', 'NODE_EXTRA_CA_CERTS']).toContain(key);
+    }
+  };
+
+  it('complete() passes an allowlisted env: no ADMIN_TOKEN / CHROMADB_TOKEN / API keys, still PATH and HOME', async () => {
+    stubSecretsAndBasics();
+    const { opts } = await runComplete('hello');
+    assertAllowlistedEnv(opts.env);
+  });
+
+  it('completeStream() passes the same allowlisted env', async () => {
+    stubSecretsAndBasics();
+    const { opts } = await runStream('hello');
+    assertAllowlistedEnv(opts.env);
+  });
+
+  // ── @-mention file expansion (HIGH, pre-existing, found in #258's security review; plan B4 item 4).
+  //    A zero-width-space escape was REJECTED: '@a/../../etc/hostname' still resolves to /etc/hostname.
+  it('complete() writes no ASCII @ to stdin: every @ becomes the fullwidth ＠', async () => {
+    const a = await runComplete('x @/etc/passwd');
+    expect(a.proc.stdin.write).toHaveBeenCalledWith(`x ${AT}/etc/passwd`, 'utf8');
+    const b = await runComplete('@a @b');
+    expect(b.proc.stdin.write).toHaveBeenCalledWith(`${AT}a ${AT}b`, 'utf8');
+    expect(stdinOf(a.proc).includes('@')).toBe(false);
+    expect(stdinOf(b.proc).includes('@')).toBe(false);
+  });
+
+  it('completeStream() writes no ASCII @ to stdin: credentials and database paths are neutralised', async () => {
+    const { proc } = await runStream('show @~/.claude/.credentials.json and @/app/data/daemon-master.db');
+    expect(proc.stdin.write).toHaveBeenCalledWith(`show ${AT}~/.claude/.credentials.json and ${AT}/app/data/daemon-master.db`, 'utf8');
+    expect(stdinOf(proc).includes('@')).toBe(false);
+  });
+
+  it('path-traversal mention shapes cannot reach the CLI as @ (bypass of the rejected ZWSP escape)', async () => {
+    const cases: Array<[string, string]> = [
+      ['@a/../../etc/hostname', `${AT}a/../../etc/hostname`],
+      ['@x/../../proc/1/environ', `${AT}x/../../proc/1/environ`],
+      ['@"a/../../etc/hostname"', `${AT}"a/../../etc/hostname"`],
+      ['@~/../../etc/hostname', `${AT}~/../../etc/hostname`],
+      ['line one\n@a/../../etc/hostname', `line one\n${AT}a/../../etc/hostname`],
+      ['。@a/../../etc/hostname', `。${AT}a/../../etc/hostname`],
+    ];
+    for (const [input, expected] of cases) {
+      const viaComplete = await runComplete(input);
+      expect(stdinOf(viaComplete.proc)).toBe(expected);
+      expect(stdinOf(viaComplete.proc).includes('@')).toBe(false);
+      const viaStream = await runStream(input);
+      expect(stdinOf(viaStream.proc)).toBe(expected);
+      expect(stdinOf(viaStream.proc).includes('@')).toBe(false);
+    }
+  });
+
+  it('complete() handles @ edge cases consistently: every ASCII @ is replaced, emails and bare @ included', async () => {
+    const cases: Array<[string, string]> = [
+      ['mail a@b.com', `mail a${AT}b.com`],
+      ['trailing @', `trailing ${AT}`],
+      ['at @ noon', `at ${AT} noon`],
+      ['line@\nnext', `line${AT}\nnext`],
+    ];
+    for (const [input, expected] of cases) {
+      expect(stdinOf((await runComplete(input)).proc)).toBe(expected);
+    }
+    // idempotent: a prompt that already contains only the fullwidth character is written unchanged
+    const already = `a ${AT}b`;
+    expect(stdinOf((await runComplete(already)).proc)).toBe(already);
+  });
+
+  it('complete() and completeStream() still neutralise a leading slash when the prompt also has an @-mention', async () => {
+    const viaComplete = await runComplete('/usage @/etc/hostname');
+    expect(viaComplete.proc.stdin.write).toHaveBeenCalledWith(` /usage ${AT}/etc/hostname`, 'utf8');
+    const viaStream = await runStream('  /config @x');
+    expect(viaStream.proc.stdin.write).toHaveBeenCalledWith(` /config ${AT}x`, 'utf8');
+  });
+
+  it('both spawns pass --settings with Read deny rules for the CLI config, the data dir and /proc', async () => {
+    vi.stubEnv('DATA_DIR', '/app/data');
+    for (const { args } of [await runComplete('hello'), await runStream('hello')]) {
+      const i = args.indexOf('--settings');
+      expect(i).toBeGreaterThanOrEqual(0);
+      const parsed = JSON.parse(args[i + 1]) as { permissions: { deny: string[] } };
+      expect(parsed.permissions.deny).toEqual([
+        'Read(~/.claude/**)', 'Read(~/.claude.json)', 'Read(//app/data/**)', 'Read(//proc/**)',
+        'Read(~/**)', 'Read(//app/**)', 'Read(//etc/**)', 'Read(//dev/**)',
+      ]);
+    }
+  });
+
+  // ── #265 review findings M1 / L2: system prompt mentions, settings sources, cwd
+  it('both spawns write no ASCII @ into --system-prompt (untrusted history/RAG text), newlines become spaces', async () => {
+    const system = 'history: @/etc/hostname and @a/../../etc/hostname\nnext line';
+    for (const { args } of [await runComplete('hi', undefined, system), await runStream('hi', system)]) {
+      const v = args[args.indexOf('--system-prompt') + 1];
+      expect(v).toBe(`history: ${AT}/etc/hostname and ${AT}a/../../etc/hostname next line`);
+      expect(v.includes('@')).toBe(false);
+    }
+  });
+
+  it('both spawns load no setting sources and run in an empty private cwd, not the server cwd', async () => {
+    for (const { args, opts } of [await runComplete('hello'), await runStream('hello')]) {
+      const i = args.indexOf('--setting-sources');
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(args[i + 1]).toBe('');
+      expect(opts.cwd).toBeDefined();
+      expect(opts.cwd).not.toBe(process.cwd());
+      expect(path.basename(opts.cwd!)).toMatch(/^daemon-master-cli-/);
+      expect(fs.readdirSync(opts.cwd!)).toEqual([]);
+    }
   });
 });

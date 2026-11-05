@@ -5,7 +5,8 @@ import { ValidationError, ServiceUnavailableError } from '../../../shared/errors
 import type { TextChunk, ChunkResult, ChunkMetadata } from '../../../shared/types/rag.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { RESERVED_SOURCE_NAMES } from '../../../shared/data/reservedSourceNames.js';
+import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -15,7 +16,7 @@ export type CollectionTarget =
   | { scope: 'global'; sourceName: string };
 
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
-export { RESERVED_SOURCE_NAMES };
+export { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES };
 
 const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
 const ALLOWED_TAGS = new Set(['combat', 'skill', 'cyberware', 'weapon', 'armor', 'vehicle', 'netrunning', 'equipment', 'character', 'social', 'economy', 'world']);
@@ -161,8 +162,9 @@ export class VectorizationService {
         'UPDATE documents SET status = ? WHERE id = ?'
       ).run('ready', documentId);
     } catch (error) {
-      const rawMessage = error instanceof Error ? error.message : 'Vectorization failed';
-      const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
+      // SEC: error_message is returned by unauthenticated endpoints; persist only our own AppError text. The error is
+      // rethrown and logged by the caller.
+      const sanitizedMessage = publicErrorMessage(error, 'Vectorization failed. See server logs for details.');
       this.db.getDatabase().prepare(
         'UPDATE documents SET status = ?, error_message = ? WHERE id = ?'
       ).run('error', sanitizedMessage, documentId);
