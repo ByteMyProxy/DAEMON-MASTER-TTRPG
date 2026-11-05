@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { DocumentChunker, type Section } from '../../utils/chunking.js';
 import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 export interface MarkdownExtractorConfig {
   maxFileSizeMB: number;
@@ -301,8 +302,9 @@ export class MarkdownExtractor {
         chunks
       };
     } catch (error) {
-      const rawMessage = error instanceof Error ? error.message : 'Unknown error';
-      const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
+      // SEC: error_message is returned by unauthenticated endpoints; persist only our own AppError text. The error is
+      // rethrown and logged by the caller.
+      const sanitizedMessage = publicErrorMessage(error, 'Document processing failed. See server logs for details.');
       this.updateStatus(documentId, 'error', sanitizedMessage);
       await fs.unlink(filePath).catch(() => {});
       throw error;

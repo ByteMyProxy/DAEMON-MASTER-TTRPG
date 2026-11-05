@@ -666,10 +666,12 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 
 // I-1: No CSRF middleware needed - JSON content type + CORS preflight provides protection.
 //      If cookie-based auth is added later, implement CSRF tokens.
-// I-2: No authentication layer - by design for local single-player deployment.
-//      MUST NOT be exposed to untrusted networks without adding auth.
+// I-2: No authentication layer for local single-player play. When ADMIN_TOKEN is set, sourcebook
+//      import/delete/enable/re-index and every global-scope /api/rag write (upload, vectorize, delete,
+//      extract-entities, entity delete) require the Bearer token (src/main/middleware/importAuth.ts).
+//      That token is also compiled into the SPA bundle as VITE_ADMIN_TOKEN (renderer api.ts), so it is not a
+//      secret from anyone who can load the UI: MUST NOT be exposed to untrusted networks.
 //      NOTE: Global documents (scope='global') affect ALL campaigns simultaneously.
-//      If network exposure is added, global document mutations should require elevated auth.
 // NEW-5: Rate limiters use in-memory store - correct for single-process deployment.
 //        Switch to external store (Redis) if multi-process scaling is needed.
 

@@ -87,7 +87,7 @@ Services are instantiated in `src/main/server.ts` and injected into Express requ
 
 Key services:
 - `DatabaseService` — SQLite with auto-migration (schema_version table, currently v5). WAL mode, foreign keys enabled.
-- `LLMClient` — Primary: Claude CLI (subprocess, Docker production path). Fallbacks: Anthropic SDK, OpenAI SDK (OpenRouter). Auto-detects from env vars; CLI takes precedence when available.
+- `LLMClient` — Primary: Claude CLI (subprocess, Docker production path). Fallbacks: Anthropic SDK, OpenAI SDK (OpenRouter). Auto-detects from env vars; CLI takes precedence when available. CLI runs with `--tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence`, `Read` deny rules for `~/.claude/**`, `~/.claude.json`, the data dir and `/proc` (`--settings`), and an allowlisted env (PATH, HOME, USER, LANG, TZ, NODE_EXTRA_CA_CERTS; auth is OAuth under HOME). `--tools ""` only removes the model's tools; the CLI itself can still read files: it inlines any `@<path>` mention in the stdin prompt, so `complete`/`completeStream` replace every ASCII `@` with the fullwidth `＠` (U+FF20) before writing stdin (never remove this; a zero-width-space escape is bypassable with `@a/../../etc/hostname`). `--disable-slash-commands` (plus the leading-`/` neutralisation) is what stops player text such as `/config` from running as a CLI command. `--dangerously-skip-permissions` stays required for the no-TTY spawn. The system prompt gets the same `@` replacement, the CLI runs in an empty private cwd with `--setting-sources ''` (no CLAUDE.md, memory or hooks), and `ClaudeDoclingConverter` reuses `cliEnv()`/`cliSettings()`/`cliCwd()`. After bumping the CLI pin (`Dockerfile`), re-check in the container that `@/etc/hostname` and `@a/../../etc/hostname` (stdin and system prompt) and `/usage` do not attach a file or run a command: the mitigations depend on CLI parsing.
 - `CampaignManager` / `SessionManager` — Campaign lifecycle, session CRUD
 - `CharacterManager` — Character library (standalone characters, assignable to campaigns)
 - `CombatService` — Initiative, damage, armor ablation, critical injuries (reads injuries from the injected `GameDataService`)
@@ -166,6 +166,7 @@ Note: The extraction command produces JSON files only. Extracted data is picked 
 - Tiered rate limiting: general (200/min), read (60/min), write (30/min), LLM (5/min)
 - 64kb body size limit, UUID validation on route params
 - Sanitized error responses (no stack traces in production)
+- Global-scope `/api/rag` writes require the import token when `ADMIN_TOKEN` is set (`src/main/middleware/importAuth.ts`); this only protects deployments that do not ship `VITE_ADMIN_TOKEN` in the SPA bundle
 
 ### GitHub Repository
 
