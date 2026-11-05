@@ -1,0 +1,208 @@
+// Issue #265 (Commit B of #258's plan) tests for /api/sourcebooks: the 'gamedata' import reservation and the safe
+// delete for reserved legacy rows (Phase B2), plus the error_message writers (Phase B3, still pending below).
+//
+// Harness: mirrors sourcebooks.test.ts (vi.mock of '../services/pdf/index.js' and 'fs/promises', mock services).
+// sourcebooks.ts only type-imports server.js, so no server mock is needed. Additions for this file:
+//  - fs/promises mock default includes access: resolves (the re-index route calls fs.access before its 202).
+//  - mock services: vectorService.removeDocument, chromadb.deleteCollection, markdownExtractor.reindexFromMarkdown.
+//  - re-index rows use a RELATIVE md_cache_path ('my-book.md') so the CACHE_DIR confinement check passes.
+//  - ADMIN_TOKEN is stubbed to '' in beforeEach (the import/DELETE/re-index routes are behind importAuthMiddleware).
+//  - A FRESH router per test (vi.resetModules): importRateLimit is module-level, 5 requests per minute.
+// Persisted error_message assertions read the shared `run` mock: db.getDatabase().prepare().run.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import request from 'supertest';
+import express from 'express';
+
+vi.mock('../services/pdf/index.js', () => ({
+  createPdfConverter: vi.fn().mockResolvedValue({
+    convert: vi.fn().mockResolvedValue({ markdown: '# Mocked Markdown\n\nContent here.', imagePageAnalysis: [] }),
+  }),
+}));
+
+vi.mock('fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs/promises')>();
+  const enoent = () => { const e = Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' }); throw e; };
+  return {
+    ...actual,
+    default: {
+      ...actual,
+      stat: vi.fn().mockImplementation(enoent),
+      readFile: vi.fn().mockImplementation(enoent),
+      access: vi.fn().mockResolvedValue(undefined),
+      mkdir: vi.fn().mockResolvedValue(undefined),
+      writeFile: vi.fn().mockResolvedValue(undefined),
+      unlink: vi.fn().mockResolvedValue(undefined),
+      rm: vi.fn().mockResolvedValue(undefined),
+    },
+  };
+});
+
+let sourcebookRoutes: express.Router;
+let errors: typeof import('../../shared/errors.js');
+
+beforeEach(async () => {
+  vi.stubEnv('ADMIN_TOKEN', '');
+  vi.resetModules();
+  ({ default: sourcebookRoutes } = await import('./sourcebooks.js'));
+  // AppError classes from the same fresh registry as the route (instanceof inside publicErrorMessage)
+  errors = await import('../../shared/errors.js');
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+function createMockServices(overrides = {}) {
+  return {
+    db: {
+      getDatabase: vi.fn().mockReturnValue({
+        prepare: vi.fn().mockReturnValue({
+          all: vi.fn().mockReturnValue([]),
+          get: vi.fn().mockReturnValue(null),
+          run: vi.fn().mockReturnValue({ changes: 1 }),
+        }),
+      }),
+    },
+    markdownExtractor: {
+      processUpload: vi.fn().mockResolvedValue({
+        document: { id: 'doc-uuid-1', source_name: 'test-book', status: 'chunking' },
+        chunks: [{ id: 'chunk-1', content: 'test' }],
+      }),
+      reindexFromMarkdown: vi.fn(),
+    },
+    vectorService: {
+      vectorizeDocument: vi.fn().mockResolvedValue(undefined),
+      syncGameData: vi.fn().mockResolvedValue(undefined),
+      removeDocument: vi.fn().mockResolvedValue(undefined),
+    },
+    chromadb: { deleteCollection: vi.fn().mockResolvedValue(undefined) },
+    gameDataService: { reloadGameData: vi.fn() },
+    gameDataExtractor: { extract: vi.fn().mockResolvedValue(undefined) },
+    ragSearch: { detectExpectedCategories: vi.fn().mockResolvedValue(new Set()) },
+    ...overrides,
+  };
+}
+
+function buildApp(services = createMockServices()) {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as any).services = services; next(); });
+  app.use('/api/sourcebooks', sourcebookRoutes);
+  app.use((err: any, _req: any, res: any, _next: any) => {
+    res.status(err.statusCode ?? 500).json({ error: err.message || 'Internal server error' });
+  });
+  return app;
+}
+
+describe('POST /api/sourcebooks/import reserved import name (#265 Phase B2)', () => {
+  it('source_name "gamedata" returns 400 and never starts processing', async () => {
+    const services = createMockServices();
+    const res = await request(buildApp(services))
+      .post('/api/sourcebooks/import')
+      .field('source_name', 'gamedata')
+      .attach('file', Buffer.from('# Test'), 'test.md');
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('source_name cannot be a reserved word');
+    expect(services.markdownExtractor.processUpload).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/sourcebooks/import background .catch error_message (#265 Phase B3)', () => {
+  const IMPORT_MSG = 'Sourcebook processing failed. See server logs for details.';
+  // After resetModules the route sees a FRESH fs/promises mock instance; stub that one, not a top-level import.
+  const freshFs = async () => (await import('fs/promises')).default;
+  const runOf = (services: ReturnType<typeof createMockServices>) =>
+    services.db.getDatabase().prepare('x').run as ReturnType<typeof vi.fn>;
+  const postImport = (services: ReturnType<typeof createMockServices>) =>
+    request(buildApp(services)).post('/api/sourcebooks/import').field('source_name', 'test-book').attach('file', Buffer.from('# Test'), 'test.md');
+
+  it('a pre-RAG fs failure persists the fixed message, not the raw error with its path', async () => {
+    const fs = await freshFs();
+    vi.mocked(fs.readFile).mockRejectedValueOnce(
+      Object.assign(new Error("ENOENT: no such file or directory, open '/tmp/dm 258 y/up.md'"), { code: 'ENOENT' }));
+    const services = createMockServices();
+    const res = await postImport(services);
+    expect(res.status).toBe(202);
+    const run = runOf(services);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledWith(IMPORT_MSG, res.body.id));
+    for (const call of run.mock.calls) for (const arg of call) expect(String(arg)).not.toContain('dm 258 y');
+  });
+
+  it('a pre-RAG AppError keeps its own message', async () => {
+    const fs = await freshFs();
+    vi.mocked(fs.readFile).mockResolvedValueOnce('# md' as never);
+    vi.mocked(fs.stat).mockResolvedValueOnce({ size: 4 } as never);
+    const services = createMockServices({
+      markdownExtractor: { processUpload: vi.fn().mockRejectedValue(new errors.ValidationError('Invalid sourcebook path')) },
+    });
+    const res = await postImport(services);
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(runOf(services)).toHaveBeenCalledWith('Invalid sourcebook path', res.body.id));
+  });
+
+  it('a game-data AppError keeps its own message (game-data catch now uses publicErrorMessage)', async () => {
+    const fs = await freshFs();
+    vi.mocked(fs.readFile).mockResolvedValueOnce('# md' as never);
+    vi.mocked(fs.stat).mockResolvedValueOnce({ size: 4 } as never);
+    const services = createMockServices({
+      gameDataExtractor: { extract: vi.fn().mockRejectedValue(new errors.ServiceUnavailableError('LLM provider unavailable')) },
+    });
+    const res = await postImport(services);
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(runOf(services)).toHaveBeenCalledWith('LLM provider unavailable', 'doc-uuid-1'));
+  });
+});
+
+describe('DELETE /api/sourcebooks/:id reserved source names (#265 Phase B2)', () => {
+  const ID = '33333333-3333-4333-8333-333333333333';
+  const withRow = (sourceName: string) => {
+    const services = createMockServices();
+    const get = services.db.getDatabase().prepare('x').get as ReturnType<typeof vi.fn>;
+    get.mockReturnValue({ id: ID, source_name: sourceName, md_cache_path: null });
+    return services;
+  };
+
+  it('a legacy row with source_name "gamedata" never calls deleteCollection', async () => {
+    const services = withRow('gamedata');
+    const res = await request(buildApp(services)).delete(`/api/sourcebooks/${ID}`);
+    expect(res.status).toBe(204);
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.vectorService.removeDocument).toHaveBeenCalledWith({ scope: 'global', sourceName: 'gamedata' }, ID);
+  });
+
+  it('a normal sourcebook still drops its whole collection', async () => {
+    const services = withRow('my-book');
+    const res = await request(buildApp(services)).delete(`/api/sourcebooks/${ID}`);
+    expect(res.status).toBe(204);
+    expect(services.chromadb.deleteCollection).toHaveBeenCalledTimes(1);
+    expect(services.chromadb.deleteCollection).toHaveBeenCalledWith('global_my-book_chunks');
+    expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe('POST /api/sourcebooks/:id/re-index error_message (#265 Phase B3)', () => {
+  it('a re-index failure with a path containing spaces persists the fixed message', async () => {
+    const ID = '55555555-5555-4555-8555-555555555555';
+    const fs = (await import('fs/promises')).default;
+    vi.mocked(fs.readFile).mockResolvedValueOnce('# md' as never);
+    const services = createMockServices({
+      markdownExtractor: {
+        reindexFromMarkdown: vi.fn().mockRejectedValue(new Error("EACCES: permission denied, open '/tmp/dm 258 z/cache file.md'")),
+      },
+    });
+    const prep = services.db.getDatabase().prepare('x');
+    (prep.get as ReturnType<typeof vi.fn>).mockReturnValue({
+      id: ID, source_name: 'my-book', filename: 'my-book.pdf', status: 'ready', md_cache_path: 'my-book.md',
+    });
+    const res = await request(buildApp(services)).post(`/api/sourcebooks/${ID}/re-index`);
+    expect(res.status).toBe(202);
+    const run = prep.run as ReturnType<typeof vi.fn>;
+    await vi.waitFor(() => expect(run).toHaveBeenCalledWith('Re-index failed. See server logs for details.', ID));
+    for (const call of run.mock.calls) {
+      for (const arg of call) {
+        expect(String(arg)).not.toContain('dm 258 z');
+        expect(String(arg)).not.toContain('cache file.md');
+      }
+    }
+  });
+});

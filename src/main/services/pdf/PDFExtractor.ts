@@ -13,6 +13,7 @@ import {
 } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
 import { DocumentChunker, type Section } from '../../utils/chunking.js';
+import { publicErrorMessage } from '../../utils/publicError.js';
 
 export interface PDFExtractorConfig {
   pdfDir: string;
@@ -305,8 +306,9 @@ export class PDFExtractor {
 
       return { document: { ...document, page_count: pages.length, status: 'ready' }, chunks };
     } catch (error) {
-      const rawMessage = error instanceof Error ? error.message : 'Unknown error';
-      const sanitizedMessage = rawMessage.replace(/\/[^\s]+/g, '[path]').slice(0, 200);
+      // SEC: error_message is returned by unauthenticated endpoints; persist only our own AppError text. The error is
+      // rethrown and logged by the caller.
+      const sanitizedMessage = publicErrorMessage(error, 'PDF processing failed. See server logs for details.');
       this.updateStatus(document.id, 'error', sanitizedMessage);
       throw error;
     }

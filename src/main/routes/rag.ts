@@ -5,12 +5,13 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import { getImportAuthFailure } from '../middleware/importAuth.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
 import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/rag.js';
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
-import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_SOURCE_NAMES as RESERVED_SOURCE_NAMES_ROUTE } from '../services/rag/VectorizationService.js';
+import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 
@@ -95,6 +96,18 @@ router.post('/upload',
       let sourceName: string | null = null;
 
       if (scope === 'global') {
+        // SEC (#265): global documents feed every campaign's RAG context, so they need the same gate as sourcebook
+        // import. Checked here (not as route middleware) because `scope` is a multipart field, parsed by
+        // upload.single() after the file is already on disk.
+        // Known trade-off (#265 review L4): a pre-multer guard would not help, because unauthenticated campaign-scope uploads
+        // are allowed by design and buffer the same up-to-limit file before any check; both are bounded by uploadRateLimit and
+        // the temp file is unlinked on 401.
+        const authFailure = getImportAuthFailure(req);
+        if (authFailure) {
+          if (req.file?.path) await fs.unlink(req.file.path).catch(() => {});
+          res.status(401).json(authFailure);
+          return;
+        }
         const sn = req.body.source_name;
         if (!sn || typeof sn !== 'string') {
           throw new ValidationError('source_name required for global documents');
@@ -102,7 +115,7 @@ router.post('/upload',
         if (!SOURCE_NAME_ROUTE_REGEX.test(sn)) {
           throw new ValidationError('source_name must be lowercase alphanumeric with hyphens, max 45 chars');
         }
-        if (RESERVED_SOURCE_NAMES_ROUTE.has(sn)) {
+        if (RESERVED_IMPORT_NAMES.has(sn)) {
           throw new ValidationError('source_name cannot be a reserved word');
         }
         sourceName = sn;
@@ -163,6 +176,12 @@ router.post('/documents/:id/vectorize',
 
       let collectionTarget: CollectionTarget;
       if (document.scope === 'global') {
+        // SEC (#265): same gate as global upload
+        const authFailure = getImportAuthFailure(req);
+        if (authFailure) {
+          res.status(401).json(authFailure);
+          return;
+        }
         if (!document.source_name) {
           throw new ValidationError('Document missing source_name for global scope');
         }
@@ -260,6 +279,12 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
 
     let deleteTarget: CollectionTarget;
     if (document.scope === 'global') {
+      // SEC (#265): same gate as global upload
+      const authFailure = getImportAuthFailure(req);
+      if (authFailure) {
+        res.status(401).json(authFailure);
+        return;
+      }
       if (!document.source_name) {
         throw new ValidationError('Document missing source_name for global scope');
       }
@@ -452,6 +477,19 @@ router.post('/documents/:id/extract-entities',
         throw new ValidationError('Invalid document ID format');
       }
 
+      // SEC (#265 S-LOW-1): entities from global documents reach every campaign's GM context; same gate as vectorize.
+      const document = await svc.pdfExtractor.getDocument(documentId);
+      if (!document) {
+        throw new NotFoundError('Document'); // same 404 the extractor would raise
+      }
+      if (document.scope === 'global') {
+        const authFailure = getImportAuthFailure(req);
+        if (authFailure) {
+          res.status(401).json(authFailure);
+          return;
+        }
+      }
+
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 5 * 60 * 1000);
 
@@ -589,11 +627,21 @@ router.delete('/entities/:id', async (req: Request, res: Response, next: NextFun
     }
 
     const row = svc.db.getDatabase().prepare(
-      'SELECT id FROM entities WHERE id = ?'
-    ).get(entityId);
+      'SELECT e.id, d.scope FROM entities e LEFT JOIN documents d ON d.id = e.document_id WHERE e.id = ?'
+    ).get(entityId) as { id: string; scope: string | null } | undefined;
 
     if (!row) {
       throw new NotFoundError('Entity');
+    }
+
+    // SEC (#265 S-LOW-1): fail closed. entities.document_id is NOT NULL with ON DELETE CASCADE, so scope is never
+    // null in practice; anything that is not a campaign document needs the token.
+    if (row.scope !== 'campaign') {
+      const authFailure = getImportAuthFailure(req);
+      if (authFailure) {
+        res.status(401).json(authFailure);
+        return;
+      }
     }
 
     svc.db.getDatabase().prepare('DELETE FROM entities WHERE id = ?').run(entityId);

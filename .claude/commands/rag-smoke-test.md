@@ -12,7 +12,11 @@ Validate the RAG pipeline end-to-end: upload → vectorize → search.
 
 ### 1. Upload a document
 
+Global-scope writes (upload, vectorize, delete) need the import token when `ADMIN_TOKEN` is set; campaign-scope calls need no header.
+
 ```bash
+TOKEN=$(docker compose exec daemon-master printenv ADMIN_TOKEN | tr -d '\r\n')
+
 # PDF
 curl -X POST http://localhost:3001/api/rag/upload \
   -F "document=@/path/to/file.pdf" \
@@ -21,6 +25,7 @@ curl -X POST http://localhost:3001/api/rag/upload \
 
 # Markdown (global)
 curl -X POST http://localhost:3001/api/rag/upload \
+  -H "Authorization: Bearer $TOKEN" \
   -F "document=@/path/to/file.md" \
   -F "scope=global" \
   -F "source_name=<slug>"
@@ -34,6 +39,7 @@ curl -X POST http://localhost:3001/api/rag/upload \
 
 ```bash
 curl -X POST http://localhost:3001/api/rag/documents/<doc-id>/vectorize \
+  -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json"
 ```
 
@@ -67,7 +73,8 @@ curl "http://localhost:3001/api/rag/documents?scope=global"
 ### 6. Delete a document
 
 ```bash
-curl -X DELETE http://localhost:3001/api/rag/documents/<doc-id>
+curl -X DELETE http://localhost:3001/api/rag/documents/<doc-id> \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 ## Smoke Test Checklist
