@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { useSourcebookStore, type UploadedSourcebook } from '@/state/sourcebookStore';
 import { apiClient } from '@/lib/api';
 import type { ExtractionMetadata, ExtractionCategoryMetadata } from '@shared/types/rag';
+import { EXTRACTION_ORDER, categoryBadges, categoryLabel } from './extractionCategories';
 
 interface ExtractionReviewCardProps {
   sourcebook: UploadedSourcebook;
@@ -14,30 +15,26 @@ interface StatusResponse {
   extraction_metadata: ExtractionMetadata | null;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  weapons: 'Weapons',
-  cyberware: 'Cyberware',
-  gear: 'Gear',
-  armor: 'Armor',
-  fashion: 'Fashion',
-  programs: 'Programs',
-  vehicles: 'Vehicles',
-};
-
-const ORDERED_CATEGORIES = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'] as const;
-
 function CategoryNotesCell({ meta }: { meta: ExtractionCategoryMetadata }) {
   const parts: string[] = [];
   if (meta.low_confidence_count) parts.push(`${meta.low_confidence_count} low-conf`);
   if (meta.dropped_count) parts.push(`${meta.dropped_count} dropped`);
   if (meta.suspicious_reason) parts.push(meta.suspicious_reason);
   if (meta.auto_retried) parts.push('auto-retried');
+  // Short extractions and code-derived fields (dropped_count is already listed above)
+  const notes = categoryBadges(meta).filter(b => b.kind !== 'dropped');
   const warningCount = meta.validation_warnings?.length ?? 0;
-  if (!parts.length && warningCount === 0) return <span className="text-text-muted">—</span>;
+  if (!parts.length && !notes.length && warningCount === 0) return <span className="text-text-muted">—</span>;
   return (
     <span>
       {parts.length > 0 && <span className="text-text-muted">{parts.join(' · ')}</span>}
-      {parts.length > 0 && warningCount > 0 && <span className="text-text-muted"> · </span>}
+      {notes.map((n, i) => (
+        <span key={n.text}>
+          {(parts.length > 0 || i > 0) && <span className="text-text-muted"> · </span>}
+          <span className={n.kind === 'incomplete' ? 'text-amber-400' : 'text-text-muted'}>{n.text}</span>
+        </span>
+      ))}
+      {(parts.length > 0 || notes.length > 0) && warningCount > 0 && <span className="text-text-muted"> · </span>}
       {warningCount > 0 && (
         <span className="text-amber-400" title="Validation warnings: potential rule text discrepancies vs sourcebook">
           {warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
@@ -65,7 +62,7 @@ function ExtractionTable({
         </tr>
       </thead>
       <tbody>
-        {ORDERED_CATEGORIES.map(cat => {
+        {EXTRACTION_ORDER.map(cat => {
           const meta = metadata?.[cat];
           const count = meta?.count ?? 0;
           const isExpected = expectedCategories?.includes(cat) ?? false;
@@ -73,7 +70,7 @@ function ExtractionTable({
 
           return (
             <tr key={cat} className="border-b border-border/50 last:border-0">
-              <td className="py-1 pr-2 text-text-secondary capitalize">{CATEGORY_LABELS[cat]}</td>
+              <td className="py-1 pr-2 text-text-secondary">{categoryLabel(cat)}</td>
               <td className="py-1 pr-2 text-right">
                 {count > 0 ? (
                   <span className="text-neon-green font-mono">{count}</span>

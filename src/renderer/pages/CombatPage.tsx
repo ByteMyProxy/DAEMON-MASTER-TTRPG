@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useCombatStore } from '@/state/combatStore';
+import { useCombatStore, orderedCombatantIds, PLAYER_ID } from '@/state/combatStore';
+import type { CombatActionResult, NpcCombatant } from '@/state/combatStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -8,24 +9,42 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle,
   DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
-import { getWeapons } from '@shared/data/GameDataLoader';
+import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { apiClient } from '@/lib/api';
+import { STABILIZE_SKILLS } from '@shared/combat/rules';
+import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
-  CombatResult, CombatStatus, HealResult, RepairResult, DeathSaveResult,
+  CombatResult, CombatStatus, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult,
+  StabilizeResult,
 } from '@shared/types/combat';
-import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
-import type { TreatInjuryResult, NpcCombatant } from '@/state/combatStore';
+import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
+import {
+  ATTACK_KIND_LABELS, attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge,
+  hasActiveCrackedSkull, injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice,
+  weaponAttackKind, woundLabel,
+} from './combatHelpers';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[] — type guard required
 function isCharacterWeapon(w: string | CharacterWeapon): w is CharacterWeapon {
   return typeof w === 'object' && w !== null && 'name' in w;
 }
+
+/** Integer in [min, max] parsed from a text input, or null. */
+function parseIntIn(value: string, min: number, max: number): number | null {
+  const t = value.trim();
+  if (t.length < 1 || t.length > 2 || ![...t].every((ch) => ch >= '0' && ch <= '9')) return null;
+  const n = parseInt(t, 10);
+  return n >= min && n <= max ? n : null;
+}
+
+const KIND_LABELS: Readonly<Record<TreatmentKind, string>> = { quick_fix: 'Quick Fix', treatment: 'Treatment' };
 
 // ──────────────────────────────────────────────────────────────────────────────
 // HP / Wound helpers
@@ -38,12 +57,6 @@ function getHpColor(current: number, max: number) {
   return 'bg-danger';
 }
 
-function getWoundBadge(current: number, max: number) {
-  if (current <= 0) return { label: 'MORTALLY WOUNDED', cls: 'border-danger text-danger' };
-  if (current <= Math.floor(max / 2)) return { label: 'SERIOUSLY WOUNDED', cls: 'border-warning text-warning' };
-  return null;
-}
-
 // ──────────────────────────────────────────────────────────────────────────────
 // Phase 3: Attack Resolution Form
 // ──────────────────────────────────────────────────────────────────────────────
@@ -51,15 +64,19 @@ function getWoundBadge(current: number, max: number) {
 interface AttackFormProps {
   campaignId: string;
   character: CyberpunkCharacter;
+  /** Injuries of the attacked character (the player's own character, see resolveAttack). */
+  targetInjuries: readonly ActiveCriticalInjury[];
   setLastResult: (result: CombatResult, logEntry: string) => void;
   fetchStatus: (campaignId: string) => Promise<void>;
 }
 
-function AttackForm({ campaignId, character, setLastResult, fetchStatus }: AttackFormProps) {
+function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetchStatus }: AttackFormProps) {
   const equipped = (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped);
   const [selectedWeapon, setSelectedWeapon] = useState(equipped[0]?.name ?? '');
   const [dv, setDv] = useState('15');
   const [location, setLocation] = useState<'head' | 'body'>('body');
+  const [kind, setKind] = useState<AttackKind | ''>('');
+  const [bodyDamage, setBodyDamage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLocalResult] = useState<CombatResult | null>(null);
@@ -72,17 +89,40 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
   }, [equipped.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const weapon = equipped.find((w) => w.name === selectedWeapon);
-  const catalogWeapons = getWeapons();
-  const catalogMatch = catalogWeapons.find((w) => w.name === selectedWeapon);
-  const skillName = catalogMatch?.skill ?? 'Athletics';
-  const characterSkill = character.skills?.find((s) => s.name === skillName);
-  const skillLevel = characterSkill?.level ?? 2;
+  const catalogMatch = getWeapons().find((w) => w.name === selectedWeapon);
+  const maLevel = martialArtsLevel(character);
+  const kindOptions = attackKindOptions(catalogMatch?.skill, weapon !== undefined, maLevel);
+  // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
+  const defaultKind = weapon ? weaponAttackKind(catalogMatch?.skill) : 'brawling';
+  const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
+  const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
+  const bodyDice = bodyDamageDice(activeKind, character);
+
+  // Prefill the BODY damage whenever the kind (or BODY / Cyberarm) changes; the field stays editable
+  useEffect(() => {
+    if (bodyDice) setBodyDamage(bodyDice);
+  }, [activeKind, bodyDice]);
+
+  const skillName =
+    activeKind === 'brawling' ? 'Brawling'
+      : activeKind === 'martial_arts' ? 'Martial Arts'
+        : catalogMatch?.skill ?? 'Athletics';
+  const level = activeKind === 'martial_arts' ? maLevel : skillLevel(character, skillName) ?? 2;
+  const statName = attackStatName(activeKind);
+  const statValue = character.stats?.[statName] ?? 6;
+  const damage = usesBody ? bodyDamage.trim() : weapon?.damage ?? '';
+  const attackLabel = usesBody ? ATTACK_KIND_LABELS[activeKind] : weapon?.name ?? '—';
+  const crackedSkull = hasActiveCrackedSkull(targetInjuries);
 
   const handleAttack = async () => {
-    if (!weapon) return;
+    if (!usesBody && !weapon) return;
     const parsedDv = parseInt(dv, 10);
     if (isNaN(parsedDv) || parsedDv < 1 || parsedDv > 30) {
       setError('DV must be a number between 1 and 30');
+      return;
+    }
+    if (!/^\d{1,2}d\d{1,2}$/.test(damage)) {
+      setError('Damage must be dice such as 2d6');
       return;
     }
     setError(null);
@@ -90,20 +130,21 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
     try {
       const result = await apiClient.post<CombatResult>('/api/game/attack', {
         campaign_id: campaignId,
-        attacker_stat: character.stats?.REF ?? 6,
-        attacker_skill: skillLevel,
-        weapon_damage: weapon.damage,
+        attacker_stat: statValue,
+        attacker_skill: level,
+        weapon_damage: damage,
         dv: parsedDv,
         location,
+        attack_kind: activeKind,
       });
       setLocalResult(result);
       const atk = result.attack;
       const breakdown = atk.d10Roll !== undefined
-        ? `1d10(${atk.d10Roll})${atk.explodingD10 ? `+crit(${atk.explodingD10})` : ''}${atk.penaltyD10 ? `-fumble(${atk.penaltyD10})` : ''} + ${atk.stat ?? '?'} + ${atk.skill ?? '?'} = ${atk.rollResult}`
+        ? `1d10(${atk.d10Roll})${atk.explodingD10 ? `+crit(${atk.explodingD10})` : ''}${atk.penaltyD10 ? `-fumble(${atk.penaltyD10})` : ''} + ${atk.stat ?? '?'} + ${atk.skill ?? '?'}${atk.modifier ? ` ${atk.modifier}` : ''} = ${atk.rollResult}`
         : `roll ${atk.rollResult}`;
       setLastResult(
         result,
-        `Attack with ${weapon.name}: ${atk.hit ? 'HIT' : 'MISS'} (${breakdown} vs DV ${parsedDv})${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
+        `Attack with ${attackLabel}${location === 'head' ? ' (Aimed Shot, head)' : ''}: ${atk.hit ? 'HIT' : 'MISS'} (${breakdown} vs DV ${parsedDv})${result.weapon_jammed ? ' [WEAPON JAMMED]' : ''}`,
       );
       await fetchStatus(campaignId);
     } catch (err) {
@@ -113,32 +154,42 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
     }
   };
 
-  if (equipped.length === 0) {
-    return (
-      <Card>
-        <CardContent className="p-4 text-sm text-muted-foreground">
-          No equipped weapons. Equip a weapon on the character sheet first.
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
     <Card>
       <CardContent className="p-4 space-y-3">
         <h3 className="font-semibold">Attack</h3>
+        {equipped.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            No equipped weapons: unarmed attacks only. Equip a weapon on the character sheet for weapon attacks.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-3">
+          {equipped.length > 0 && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" id="attack-weapon-label">Weapon</label>
+              <Select value={selectedWeapon} onValueChange={(v) => { setSelectedWeapon(v); setKind(''); }}>
+                <SelectTrigger aria-labelledby="attack-weapon-label">
+                  <SelectValue placeholder="Select weapon" />
+                </SelectTrigger>
+                <SelectContent>
+                  {equipped.map((w) => (
+                    <SelectItem key={w.name} value={w.name}>
+                      {w.name} ({w.damage})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Weapon</label>
-            <Select value={selectedWeapon} onValueChange={setSelectedWeapon}>
-              <SelectTrigger>
-                <SelectValue placeholder="Select weapon" />
+            <label className="text-xs text-muted-foreground" id="attack-kind-label">Attack type</label>
+            <Select value={activeKind} onValueChange={(v) => setKind(v as AttackKind)}>
+              <SelectTrigger aria-labelledby="attack-kind-label">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {equipped.map((w) => (
-                  <SelectItem key={w.name} value={w.name}>
-                    {w.name} ({w.damage})
-                  </SelectItem>
+                {kindOptions.map((k) => (
+                  <SelectItem key={k} value={k}>{ATTACK_KIND_LABELS[k]}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -146,38 +197,62 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground">Skill (auto)</label>
             <div className="h-9 flex items-center text-sm font-mono px-3 rounded border border-border bg-surface/50">
-              {skillName} / lv {skillLevel}
+              {statName} {statValue} + {skillName} lv {level}
             </div>
           </div>
+          {usesBody && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" htmlFor="attack-body-damage">
+                Damage (from BODY{activeKind === 'brawling' ? ', Cyberarm min 2d6' : ''})
+              </label>
+              <Input
+                id="attack-body-damage"
+                value={bodyDamage}
+                onChange={(e) => setBodyDamage(e.target.value)}
+                maxLength={5}
+                placeholder="2d6"
+              />
+            </div>
+          )}
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Target DV</label>
-            <Input value={dv} onChange={(e) => setDv(e.target.value)} placeholder="15" />
+            <label className="text-xs text-muted-foreground" htmlFor="attack-dv">Target DV</label>
+            <Input id="attack-dv" value={dv} onChange={(e) => setDv(e.target.value)} placeholder="15" />
           </div>
           <div className="space-y-1">
-            <label className="text-xs text-muted-foreground">Location</label>
+            <label className="text-xs text-muted-foreground" id="attack-location-label">Location</label>
             <Select value={location} onValueChange={(v) => setLocation(v as 'head' | 'body')}>
-              <SelectTrigger>
+              <SelectTrigger aria-labelledby="attack-location-label">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="body">Body</SelectItem>
-                <SelectItem value="head">Head</SelectItem>
+                <SelectItem value="head">Head (Aimed Shot, -8)</SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
 
-        {error && <p className="text-danger text-sm">{error}</p>}
+        {location === 'head' && (
+          <p className="text-xs text-muted-foreground">
+            Aimed Shot: -8 to hit, single shot only. Damage through head SP is doubled
+            {crackedSkull ? ' (tripled: the target has an active Cracked Skull).' : '; an active Cracked Skull makes it x3.'}
+          </p>
+        )}
+        {(activeKind === 'melee' || activeKind === 'martial_arts') && (
+          <p className="text-xs text-muted-foreground">Melee Weapon and Martial Arts attacks ignore half the target&apos;s SP (rounded up).</p>
+        )}
 
-        <Button onClick={handleAttack} disabled={loading || !weapon} className="w-full">
-          {loading ? 'Rolling…' : `Attack (${weapon?.damage ?? '—'})`}
+        {error && <p className="text-danger text-sm" role="alert">{error}</p>}
+
+        <Button onClick={handleAttack} disabled={loading || (!usesBody && !weapon)} className="w-full">
+          {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 
         {lastResult && (
-          <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30">
+          <div className="rounded border border-border p-3 space-y-1 text-sm font-mono bg-surface/30" aria-live="polite">
             <div className={lastResult.attack.hit ? 'text-neon-green font-semibold' : 'text-danger font-semibold'}>
               {lastResult.attack.hit ? '✓ HIT' : '✗ MISS'} — {lastResult.attack.d10Roll !== undefined
-                ? `1d10(${lastResult.attack.d10Roll})${lastResult.attack.explodingD10 ? `+crit(${lastResult.attack.explodingD10})` : ''}${lastResult.attack.penaltyD10 ? `-fumble(${lastResult.attack.penaltyD10})` : ''} + ${lastResult.attack.stat ?? '?'} + ${lastResult.attack.skill ?? '?'} = ${lastResult.attack.rollResult}`
+                ? `1d10(${lastResult.attack.d10Roll})${lastResult.attack.explodingD10 ? `+crit(${lastResult.attack.explodingD10})` : ''}${lastResult.attack.penaltyD10 ? `-fumble(${lastResult.attack.penaltyD10})` : ''} + ${lastResult.attack.stat ?? '?'} + ${lastResult.attack.skill ?? '?'}${lastResult.attack.modifier ? ` ${lastResult.attack.modifier}` : ''} = ${lastResult.attack.rollResult}`
                 : `Roll ${lastResult.attack.rollResult}`
               } vs DV{' '}
               {lastResult.attack.dv}
@@ -195,11 +270,21 @@ function AttackForm({ campaignId, character, setLastResult, fetchStatus }: Attac
               <>
                 <div>
                   Raw damage: {lastResult.damage.raw_damage} | Armor SP:{' '}
-                  {lastResult.damage.armor_sp} → {lastResult.damage.sp_after_ablation}
+                  {lastResult.damage.armor_sp}
+                  {lastResult.damage.effective_sp !== undefined && lastResult.damage.effective_sp !== lastResult.damage.armor_sp
+                    ? ` (effective ${lastResult.damage.effective_sp})`
+                    : ''}{' '}
+                  → {lastResult.damage.sp_after_ablation}
                 </div>
                 <div>
                   Penetrating:{' '}
                   <span className="text-danger">{lastResult.damage.penetrating_damage}</span>
+                  {lastResult.damage.multiplier !== undefined && lastResult.damage.multiplier > 1 && (
+                    <span className="ml-1 text-warning">(x{lastResult.damage.multiplier})</span>
+                  )}
+                  {lastResult.damage.bonus_damage ? (
+                    <span className="ml-2 text-warning">+{lastResult.damage.bonus_damage} Critical Injury bonus</span>
+                  ) : null}
                 </div>
               </>
             )}
@@ -224,10 +309,7 @@ interface SupportActionsPanelProps {
   campaignId: string;
   characterName: string;
   status: CombatStatus | null;
-  setLastResult: (
-    result: CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult,
-    logEntry: string,
-  ) => void;
+  setLastResult: (result: CombatActionResult, logEntry: string) => void;
   fetchStatus: (campaignId: string) => Promise<void>;
 }
 
@@ -246,11 +328,27 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairError, setRepairError] = useState<string | null>(null);
 
-  const [selectedInjury, setSelectedInjury] = useState('');
-  const [medtechSkill, setMedtechSkill] = useState('');
+  const [selectedInjury, setSelectedInjury] = useState(''); // injuryKey: `${body_part}:${name}`
+  const [treatKind, setTreatKind] = useState<TreatmentKind>('quick_fix');
+  const [treatSkill, setTreatSkill] = useState<HealSkill | ''>('');
+  const [treatLevel, setTreatLevel] = useState('');
+  const [treatTech, setTreatTech] = useState('');
+  const [treatCybertech, setTreatCybertech] = useState(false);
   const [treatLoading, setTreatLoading] = useState(false);
   const [treatError, setTreatError] = useState<string | null>(null);
   const [treatResult, setTreatResult] = useState<TreatInjuryResult | null>(null);
+
+  const [restPushed, setRestPushed] = useState(false);
+  const [restLoading, setRestLoading] = useState(false);
+  const [restError, setRestError] = useState<string | null>(null);
+  const [restResult, setRestResult] = useState<RestResult | null>(null);
+
+  const [stabSkill, setStabSkill] = useState<StabilizeSkill>('First Aid');
+  const [stabLevel, setStabLevel] = useState('');
+  const [stabTech, setStabTech] = useState('');
+  const [stabLoading, setStabLoading] = useState(false);
+  const [stabError, setStabError] = useState<string | null>(null);
+  const [stabResult, setStabResult] = useState<StabilizeResult | null>(null);
 
   const [dsLoading, setDsLoading] = useState(false);
   const [dsResult, setDsResult] = useState<DeathSaveResult | null>(null);
@@ -324,31 +422,93 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
     }
   };
 
+  // Treatable = not permanently treated (active or quick-fixed)
+  const treatableInjuries = status?.critical_injuries.filter((i) => !i.treated) ?? [];
+  const injury = treatableInjuries.find((i) => injuryKey(i) === selectedInjury);
+  const choice = injury ? treatmentChoice(injury, treatKind, getCriticalInjuries()) : null;
+  const treatOptions = choice?.ok ? choice.options : [];
+  const activeTreatSkill = treatOptions.some((o) => o.skill === treatSkill) ? treatSkill : treatOptions[0]?.skill ?? '';
+  const treatDv = treatOptions.find((o) => o.skill === activeTreatSkill)?.dv;
+
   const handleTreatInjury = async () => {
-    if (!selectedInjury) { setTreatError('Select an injury to treat'); return; }
-    const parsed = parseInt(medtechSkill, 10);
-    if (isNaN(parsed) || parsed < 1 || parsed > 10) {
-      setTreatError('Medtech skill must be 1–10');
+    if (!injury) { setTreatError('Select an injury to treat'); return; }
+    if (!choice?.ok || activeTreatSkill === '') { setTreatError(choice && !choice.ok ? choice.reason : 'Select a skill'); return; }
+    const level = parseIntIn(treatLevel, 0, 10);
+    if (level === null) { setTreatError(`${treatCybertech ? 'Cybertech' : 'Skill'} level must be 0–10`); return; }
+    const tech = treatTech.trim() === '' ? null : parseIntIn(treatTech, 1, 10);
+    if (treatTech.trim() !== '' && tech === null) { setTreatError("Treater's TECH must be 1–10"); return; }
+    if (treatKind === 'treatment' && tech === null) {
+      setTreatError("A Treatment is performed by another actor: enter the treater's TECH");
       return;
     }
     setTreatError(null);
     setTreatLoading(true);
     try {
-      const result = await apiClient.post<TreatInjuryResult>('/api/game/treat-injury', {
+      const body: Record<string, unknown> = {
         campaign_id: campaignId,
-        injury_name: selectedInjury,
-        medtech_skill: parsed,
-      });
+        injury_name: injury.name,
+        body_part: injury.body_part,
+        kind: treatKind,
+        skill: activeTreatSkill,
+        skill_level: level,
+      };
+      if (tech !== null) body.actor_tech = tech;
+      if (treatCybertech) body.cybertech = true;
+      const result = await apiClient.post<TreatInjuryResult>('/api/game/treat-injury', body);
       setTreatResult(result);
       setLastResult(
         result,
-        `Treat "${selectedInjury}": ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})`,
+        `${KIND_LABELS[result.kind]} "${injury.name}" (${injury.body_part}) with ${result.skill_used}: ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})`,
       );
       await fetchStatus(campaignId);
     } catch (err) {
       setTreatError(err instanceof Error ? err.message : 'Failed');
     } finally {
       setTreatLoading(false);
+    }
+  };
+
+  const handleRest = async () => {
+    setRestError(null);
+    setRestLoading(true);
+    try {
+      const result = await apiClient.post<RestResult>('/api/game/rest', { campaign_id: campaignId, pushed: restPushed });
+      setRestResult(result);
+      const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
+      if (result.reopened) parts.push('pushed it: wounds reopened, no healing');
+      else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_after})`);
+      setLastResult(result, `Rest (end of day): ${parts.join('; ')}`);
+      await fetchStatus(campaignId);
+    } catch (err) {
+      setRestError(err instanceof Error ? err.message : 'Failed');
+    } finally {
+      setRestLoading(false);
+    }
+  };
+
+  const stabDv = status ? stabilizeDvFor(status.hp.current, status.hp.max) : null;
+
+  const handleStabilize = async () => {
+    const level = parseIntIn(stabLevel, 0, 10);
+    if (level === null) { setStabError(`${stabSkill} level must be 0–10`); return; }
+    const tech = stabTech.trim() === '' ? null : parseIntIn(stabTech, 1, 10);
+    if (stabTech.trim() !== '' && tech === null) { setStabError('TECH must be 1–10'); return; }
+    setStabError(null);
+    setStabLoading(true);
+    try {
+      const body: Record<string, unknown> = { campaign_id: campaignId, skill: stabSkill, skill_level: level };
+      if (tech !== null) body.actor_tech = tech;
+      const result = await apiClient.post<StabilizeResult>('/api/game/stabilize', body);
+      setStabResult(result);
+      setLastResult(
+        result,
+        `Stabilize (${stabSkill}): ${result.success ? 'SUCCESS' : 'FAILED'} (roll ${result.roll} vs DV ${result.dv})${result.unconscious ? `; HP ${result.hp_before} → ${result.hp_after}, unconscious for 1 minute` : ''}`,
+      );
+      await fetchStatus(campaignId);
+    } catch (err) {
+      setStabError(err instanceof Error ? err.message : 'Failed');
+    } finally {
+      setStabLoading(false);
     }
   };
 
@@ -361,7 +521,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
       setDsResult(result);
       setLastResult(
         result,
-        `Death Save: roll ${result.roll} vs ${result.target} — ${result.survived ? 'SURVIVED' : 'FAILED'}`,
+        `Death Save: rolled ${result.roll}, must roll under ${result.target} — ${result.survived ? 'SURVIVED' : 'FAILED'}`,
       );
       await fetchStatus(campaignId);
     } catch {
@@ -371,8 +531,6 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
     }
   };
 
-  const untreatedInjuries = status?.critical_injuries.filter((i) => !i.treated) ?? [];
-
   return (
     <div className="space-y-3">
       {/* Death Save — TIER 1: explicit null guard before comparison */}
@@ -380,13 +538,15 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
         <Card className="border-danger/50">
           <CardContent className="p-4 space-y-2">
             <h3 className="text-danger font-semibold">DEATH SAVE REQUIRED</h3>
-            <p className="text-sm text-muted-foreground">Penalty: -{status.death_save_penalty}</p>
+            <p className="text-sm text-muted-foreground">
+              Penalty: +{status.death_save_penalty} to roll. A successful Stabilize (DV15) brings you to 1 HP.
+            </p>
             <Button variant="destructive" onClick={handleDeathSave} disabled={dsLoading}>
               {dsLoading ? 'Rolling…' : 'Roll Death Save'}
             </Button>
             {dsResult && (
-              <p className={`text-sm ${dsResult.survived ? 'text-neon-green' : 'text-danger'}`}>
-                Rolled {dsResult.roll} vs {dsResult.target} —{' '}
+              <p className={`text-sm ${dsResult.survived ? 'text-neon-green' : 'text-danger'}`} aria-live="polite">
+                Rolled {dsResult.roll}, must roll under {dsResult.target} —{' '}
                 {dsResult.survived ? 'SURVIVED' : 'FAILED'}
               </p>
             )}
@@ -397,11 +557,13 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
       <Card>
         <CardContent className="p-4">
           <Tabs defaultValue="damage">
-            <TabsList className="w-full mb-3">
+            <TabsList className="w-full mb-3 flex-wrap h-auto">
               <TabsTrigger value="damage" className="flex-1">Damage</TabsTrigger>
               <TabsTrigger value="heal" className="flex-1">Heal</TabsTrigger>
               <TabsTrigger value="repair" className="flex-1">Repair</TabsTrigger>
               <TabsTrigger value="treat" className="flex-1">Treat</TabsTrigger>
+              <TabsTrigger value="stabilize" className="flex-1">Stabilize</TabsTrigger>
+              <TabsTrigger value="rest" className="flex-1">Rest</TabsTrigger>
             </TabsList>
 
             <TabsContent value="damage" className="space-y-2">
@@ -410,10 +572,11 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                   value={damageAmt}
                   onChange={(e) => setDamageAmt(e.target.value)}
                   placeholder="Amount"
+                  aria-label="Damage amount"
                   className="w-24"
                 />
                 <Select value={damageLocation} onValueChange={(v) => setDamageLocation(v as 'head' | 'body')}>
-                  <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="w-28" aria-label="Damage location"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="body">Body</SelectItem>
                     <SelectItem value="head">Head</SelectItem>
@@ -432,6 +595,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                   value={healAmt}
                   onChange={(e) => setHealAmt(e.target.value)}
                   placeholder="Amount"
+                  aria-label="Heal amount"
                   className="w-24"
                 />
                 <Button onClick={handleHeal} disabled={healLoading}>
@@ -444,7 +608,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
             <TabsContent value="repair" className="space-y-2">
               <div className="flex gap-2 items-center">
                 <Select value={repairLocation} onValueChange={(v) => setRepairLocation(v as 'head' | 'body')}>
-                  <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="w-28" aria-label="Repair location"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="body">Body</SelectItem>
                     <SelectItem value="head">Head</SelectItem>
@@ -454,6 +618,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                   value={repairAmt}
                   onChange={(e) => setRepairAmt(e.target.value)}
                   placeholder="Amount (blank = full)"
+                  aria-label="Repair amount"
                   className="flex-1"
                 />
                 <Button onClick={handleRepair} disabled={repairLoading}>
@@ -464,39 +629,168 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
             </TabsContent>
 
             <TabsContent value="treat" className="space-y-2">
-              {untreatedInjuries.length === 0 ? (
+              {treatableInjuries.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No untreated injuries.</p>
               ) : (
                 <>
-                  <div className="flex gap-2">
-                    <Select value={selectedInjury} onValueChange={setSelectedInjury}>
-                      <SelectTrigger className="flex-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select value={selectedInjury} onValueChange={(v) => { setSelectedInjury(v); setTreatSkill(''); }}>
+                      <SelectTrigger aria-label="Injury to treat">
                         <SelectValue placeholder="Select injury" />
                       </SelectTrigger>
                       <SelectContent>
-                        {untreatedInjuries.map((i) => (
-                          <SelectItem key={i.name} value={i.name}>{i.name}</SelectItem>
+                        {treatableInjuries.map((i) => (
+                          <SelectItem key={injuryKey(i)} value={injuryKey(i)}>
+                            {i.name} ({i.body_part}{i.quick_fixed ? ', quick-fixed' : ''})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select value={treatKind} onValueChange={(v) => { setTreatKind(v as TreatmentKind); setTreatSkill(''); }}>
+                      <SelectTrigger aria-label="Quick Fix or Treatment"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="quick_fix">Quick Fix (until end of day)</SelectItem>
+                        <SelectItem value="treatment">Treatment (permanent)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {choice && !choice.ok && (
+                    <p className="text-sm text-warning" role="status">
+                      {choice.reason}
+                      {choice.raw !== undefined && <span className="block text-xs text-muted-foreground">Table text: {choice.raw}</span>}
+                    </p>
+                  )}
+
+                  {choice?.ok && (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        Options: {formatTreatmentOptions(treatOptions)}
+                        {treatKind === 'treatment' && ". Treatment is performed by another actor (4 hours); it can't be done on yourself."}
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        <Select value={activeTreatSkill} onValueChange={(v) => setTreatSkill(v as HealSkill)}>
+                          <SelectTrigger aria-label="Treatment skill"><SelectValue placeholder="Skill" /></SelectTrigger>
+                          <SelectContent>
+                            {treatOptions.map((o) => (
+                              <SelectItem key={o.skill} value={o.skill}>{o.skill} DV{o.dv}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          value={treatLevel}
+                          onChange={(e) => setTreatLevel(e.target.value)}
+                          placeholder={treatCybertech ? 'Cybertech (0-10)' : 'Skill level (0-10)'}
+                          aria-label={treatCybertech ? 'Cybertech level' : 'Skill level'}
+                        />
+                        <Input
+                          value={treatTech}
+                          onChange={(e) => setTreatTech(e.target.value)}
+                          placeholder={treatKind === 'treatment' ? "Treater's TECH *" : 'TECH (blank = yours)'}
+                          aria-label="Treater's TECH"
+                          aria-required={treatKind === 'treatment'}
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Checkbox
+                          id="treat-cybertech"
+                          checked={treatCybertech}
+                          onCheckedChange={(v) => setTreatCybertech(v === true)}
+                        />
+                        <label htmlFor="treat-cybertech" className="text-sm">
+                          Injured body part is cyberware (roll Cybertech against the same DV)
+                        </label>
+                      </div>
+                      {activeTreatSkill === 'Surgery' && !treatCybertech && (
+                        <p className="text-xs text-muted-foreground">Surgery: Medtech only (usually an NPC Medtech).</p>
+                      )}
+                      <Button onClick={handleTreatInjury} disabled={treatLoading}>
+                        {treatLoading ? '…' : `${KIND_LABELS[treatKind]}${treatDv !== undefined ? ` (DV${treatDv})` : ''}`}
+                      </Button>
+                    </>
+                  )}
+                </>
+              )}
+              {treatError && <p className="text-danger text-sm" role="alert">{treatError}</p>}
+              {treatResult && (
+                <p className={`text-sm ${treatResult.success ? 'text-neon-green' : 'text-danger'}`} aria-live="polite">
+                  {KIND_LABELS[treatResult.kind]} {treatResult.success ? 'successful' : 'failed'} ({treatResult.skill_used}) — Roll{' '}
+                  {treatResult.roll} vs DV {treatResult.dv}
+                  {treatResult.success && (treatResult.injury.treated ? ': effect removed permanently' : ': effect removed until Rest')}
+                </p>
+              )}
+            </TabsContent>
+
+            <TabsContent value="stabilize" className="space-y-2">
+              {stabDv === null ? (
+                <p className="text-sm text-muted-foreground">Not wounded: nothing to stabilize.</p>
+              ) : (
+                <>
+                  <p className="text-xs text-muted-foreground">
+                    {status ? woundLabel(status.hp.current, status.hp.max) : ''}: TECH + {stabSkill} + 1d10 must beat DV{stabDv}.
+                    You can stabilize yourself.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Select value={stabSkill} onValueChange={(v) => setStabSkill(v as StabilizeSkill)}>
+                      <SelectTrigger aria-label="Stabilization skill"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {STABILIZE_SKILLS.map((sk) => (
+                          <SelectItem key={sk} value={sk}>{sk}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                     <Input
-                      value={medtechSkill}
-                      onChange={(e) => setMedtechSkill(e.target.value)}
-                      placeholder="Medtech (1-10)"
-                      className="w-36"
+                      value={stabLevel}
+                      onChange={(e) => setStabLevel(e.target.value)}
+                      placeholder="Skill level (0-10)"
+                      aria-label="Stabilization skill level"
                     />
-                    <Button onClick={handleTreatInjury} disabled={treatLoading}>
-                      {treatLoading ? '…' : 'Treat'}
-                    </Button>
+                    <Input
+                      value={stabTech}
+                      onChange={(e) => setStabTech(e.target.value)}
+                      placeholder="TECH (blank = yours)"
+                      aria-label="Stabilizer's TECH"
+                    />
                   </div>
-                  {treatError && <p className="text-danger text-sm">{treatError}</p>}
-                  {treatResult && (
-                    <p className={`text-sm ${treatResult.success ? 'text-neon-green' : 'text-danger'}`}>
-                      {treatResult.success ? 'Treatment successful' : 'Treatment failed'} — Roll{' '}
-                      {treatResult.roll} vs DV {treatResult.dv}
-                    </p>
-                  )}
+                  <Button onClick={handleStabilize} disabled={stabLoading}>
+                    {stabLoading ? '…' : `Stabilize (DV${stabDv})`}
+                  </Button>
                 </>
+              )}
+              {stabError && <p className="text-danger text-sm" role="alert">{stabError}</p>}
+              {stabResult && (
+                <p className={`text-sm ${stabResult.success ? 'text-neon-green' : 'text-danger'}`} aria-live="polite">
+                  {stabResult.success ? 'Stabilized' : 'Stabilization failed'} — Roll {stabResult.roll} vs DV {stabResult.dv}
+                  {stabResult.unconscious && `: HP ${stabResult.hp_before} → ${stabResult.hp_after}, Unconscious for 1 minute`}
+                  {stabResult.success && !stabResult.unconscious && ': natural healing applies on Rest'}
+                </p>
+              )}
+            </TabsContent>
+
+            <TabsContent value="rest" className="space-y-2">
+              <p className="text-xs text-muted-foreground">
+                End of day: Quick Fixes wear off. If stabilized, heal BODY HP (x2 with Enhanced Antibodies).
+              </p>
+              <div className="flex items-center gap-2">
+                <Checkbox id="rest-pushed" checked={restPushed} onCheckedChange={(v) => setRestPushed(v === true)} />
+                <label htmlFor="rest-pushed" className="text-sm">Pushed it today (strenuous activity: no healing, wounds reopen)</label>
+              </div>
+              <Button onClick={handleRest} disabled={restLoading}>
+                {restLoading ? '…' : 'Rest (end of day)'}
+              </Button>
+              {restError && <p className="text-danger text-sm" role="alert">{restError}</p>}
+              {restResult && (
+                <div className="text-sm space-y-1" aria-live="polite">
+                  <p>
+                    {restResult.reverted.length} injury effect{restResult.reverted.length === 1 ? '' : 's'} return
+                    {restResult.reverted.length > 0 && `: ${restResult.reverted.map((r) => `${r.name} (${r.body_part})`).join(', ')}`}
+                  </p>
+                  {restResult.reopened ? (
+                    <p className="text-warning">Pushed it: wounds reopened, no healing. Stabilize again to heal.</p>
+                  ) : (
+                    <p>Healed {restResult.healed} HP ({restResult.hp_before} → {restResult.hp_after})</p>
+                  )}
+                </div>
               )}
             </TabsContent>
           </Tabs>
@@ -516,6 +810,9 @@ interface InitiativeTrackerProps {
   combatants: NpcCombatant[];
   round: number;
   activeTurnIndex: number;
+  playerInitiative: number | null;
+  initiativeOrder: string[];
+  rollPlayerInitiative: (ref: number) => number;
   addNpc: (npc: Omit<NpcCombatant, 'id'>) => void;
   removeNpc: (id: string) => void;
   damageNpc: (id: string, amount: number) => void;
@@ -527,12 +824,10 @@ interface InitiativeTrackerProps {
 }
 
 function InitiativeTracker({
-  status, character, combatants, round, activeTurnIndex,
+  status, character, combatants, round, activeTurnIndex, playerInitiative, initiativeOrder, rollPlayerInitiative,
   addNpc, removeNpc, damageNpc, healNpc, addLogEntry, nextTurn, startCombat, endCombat,
 }: InitiativeTrackerProps) {
   const openWindow = useWindowManagerStore((s) => s.openWindow)
-  const [playerInit, setPlayerInit] = useState(0);
-  const [initRolled, setInitRolled] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [npcName, setNpcName] = useState('');
   const [npcHp, setNpcHp] = useState('');
@@ -542,10 +837,8 @@ function InitiativeTracker({
   const [dialogError, setDialogError] = useState<string | null>(null);
 
   const rollPlayerInit = () => {
-    const ref = character?.stats?.REF ?? 6;
-    const d10 = Math.floor(Math.random() * 10) + 1;
-    setPlayerInit(ref + d10);
-    setInitRolled(true);
+    const total = rollPlayerInitiative(character?.stats?.REF ?? 6);
+    addLogEntry(`Initiative: ${(character?.name ?? 'Player').slice(0, 100)} rolled ${total}`);
   };
 
   // TIER 1: guard status access with explicit null check before comparison
@@ -554,16 +847,18 @@ function InitiativeTracker({
   const playerEntry = {
     id: 'player' as const,
     name: character?.name ?? 'Player',
-    initiative: playerInit,
+    initiative: playerInitiative,
     isPlayer: true as const,
     hp: status?.hp ?? { current: 0, max: 0 },
     defeated: playerDefeated,
   };
 
   type AnyEntry = typeof playerEntry | NpcCombatant;
-  const allCombatants: AnyEntry[] = ([playerEntry, ...combatants] as AnyEntry[]).sort(
-    (a, b) => b.initiative - a.initiative,
-  );
+  // Store-owned order (ties re-rolled); the player is listed last with "—" until initiative is rolled
+  const byId = new Map(combatants.map((c) => [c.id, c]));
+  const allCombatants: AnyEntry[] = orderedCombatantIds({ combatants, playerInitiative, initiativeOrder })
+    .map((id): AnyEntry | undefined => (id === PLAYER_ID ? playerEntry : byId.get(id)))
+    .filter((c): c is AnyEntry => c !== undefined);
 
   const resetDialog = () => {
     setNpcName(''); setNpcHp(''); setNpcHeadSp('0'); setNpcBodySp('0');
@@ -618,7 +913,7 @@ function InitiativeTracker({
 
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted-foreground">Your initiative:</span>
-          <span className="font-mono font-semibold">{initRolled ? playerInit : '—'}</span>
+          <span className="font-mono font-semibold">{playerInitiative ?? '—'}</span>
           <Button size="sm" variant="outline" onClick={rollPlayerInit}>Roll REF+1d10</Button>
         </div>
 
@@ -678,7 +973,7 @@ function InitiativeTracker({
                 } ${isActive ? 'border-neon-green ring-1 ring-neon-green' : 'border-border'}`}
               >
                 <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">
-                  {c.initiative || '—'}
+                  {c.initiative ?? '—'}
                 </span>
                 <span
                   className={`flex-1 font-medium truncate ${c.defeated ? 'line-through' : (!c.isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
@@ -742,6 +1037,7 @@ export function CombatPage() {
     status, loading, error, fetchStatus, clearError,
     setLastResult, addLogEntry, combatLog, combatants, round, activeTurnIndex,
     addNpc, removeNpc, damageNpc, healNpc, nextTurn, startCombat, endCombat,
+    playerInitiative, initiativeOrder, rollPlayerInitiative,
   } = useCombatStore();
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
   const { activeCharacter, fetchCharacter } = useCharacterStore();
@@ -767,20 +1063,15 @@ export function CombatPage() {
   useEffect(() => {
     if (!status) return;
     const { hp, armor, critical_injuries, death_save_penalty } = status;
-    const woundState =
-      hp.current >= hp.max                  ? 'Full Health'       :
-      hp.current >= Math.ceil(hp.max / 2)   ? 'Lightly Wounded'  :
-      hp.current > 0                         ? 'Seriously Wounded' :
-                                               'Mortally Wounded';
     registerContext('combat', {
       playerHP: hp.current,
       playerMaxHP: hp.max,
-      woundState,
+      woundState: woundLabel(hp.current, hp.max),
       armorHead: { current: armor.head_sp.current, max: armor.head_sp.max },
       armorBody: { current: armor.body_sp.current, max: armor.body_sp.max },
-      activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated })),
+      activeInjuries: critical_injuries.map(i => ({ name: i.name, treated: i.treated, quick_fixed: i.quick_fixed === true })),
       deathSaveActive: hp.current <= 0,
-      deathSavePenalty: death_save_penalty,
+      deathSavePenaltyTotal: death_save_penalty,
     });
     return () => { unregisterContext('combat'); };
   }, [status, registerContext, unregisterContext]);
@@ -867,14 +1158,36 @@ export function CombatPage() {
               <p className="text-xs text-muted-foreground uppercase tracking-wider">
                 Critical Injuries
               </p>
-              {status.critical_injuries.map((inj) => (
-                <div key={inj.name} className="flex items-center gap-2 text-sm">
-                  <span className={inj.treated ? 'text-muted-foreground line-through' : 'text-danger'}>
-                    {inj.name}
-                  </span>
-                  <span className="text-xs text-muted-foreground">{inj.effect}</span>
-                </div>
-              ))}
+              {status.critical_injuries.map((inj) => {
+                const injStatus = injuryStatus(inj);
+                return (
+                  <div key={injuryKey(inj)} className="text-sm space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className={injStatus === 'active' ? 'text-danger' : 'text-muted-foreground line-through'}>
+                        {inj.name}
+                      </span>
+                      <span className="text-xs text-muted-foreground">({inj.body_part})</span>
+                      <Badge
+                        variant="outline"
+                        className={`text-xs ${injStatus === 'active' ? 'border-danger text-danger' : injStatus === 'quick-fixed' ? 'border-warning text-warning' : 'border-neon-green text-neon-green'}`}
+                      >
+                        {injStatus}
+                      </Badge>
+                      {typeof inj.death_save_penalty === 'number' && inj.death_save_penalty > 0 && injStatus === 'active' && (
+                        <span className="text-xs text-danger">+{inj.death_save_penalty} Death Save</span>
+                      )}
+                    </div>
+                    <div className="text-xs text-muted-foreground">{inj.effect}</div>
+                    {(inj.quick_fix || inj.treatment) && (
+                      <div className="text-xs text-muted-foreground">
+                        {inj.quick_fix && <span>Quick Fix: {inj.quick_fix}</span>}
+                        {inj.quick_fix && inj.treatment && <span> · </span>}
+                        {inj.treatment && <span>Treatment: {inj.treatment}</span>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </CardContent>
@@ -885,6 +1198,7 @@ export function CombatPage() {
         <AttackForm
           campaignId={activeCampaign.id}
           character={activeCharacter}
+          targetInjuries={status?.critical_injuries ?? []}
           setLastResult={setLastResult}
           fetchStatus={fetchStatus}
         />
@@ -908,6 +1222,9 @@ export function CombatPage() {
         combatants={combatants}
         round={round}
         activeTurnIndex={activeTurnIndex}
+        playerInitiative={playerInitiative}
+        initiativeOrder={initiativeOrder}
+        rollPlayerInitiative={rollPlayerInitiative}
         addNpc={addNpc}
         removeNpc={removeNpc}
         damageNpc={damageNpc}

@@ -1,5 +1,6 @@
 import { CheckCircle, XCircle, Loader2, Circle } from 'lucide-react';
 import type { UploadedSourcebook } from '@/state/sourcebookStore';
+import { EXTRACTION_ORDER, categoryLabel } from './extractionCategories';
 
 interface ImportProgressCardProps {
   sourcebook: UploadedSourcebook;
@@ -56,11 +57,7 @@ function StageIcon({ state }: { state: StageState }) {
   }
 }
 
-const ORDERED_CATEGORIES = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'] as const;
-const CATEGORY_LABELS: Record<string, string> = {
-  weapons: 'Weapons', cyberware: 'Cyberware', gear: 'Gear', armor: 'Armor',
-  fashion: 'Fashion', programs: 'Programs', vehicles: 'Vehicles',
-};
+const ORDERED_CATEGORIES = EXTRACTION_ORDER;
 // Mirror server-side sliding window concurrency so in-progress indicators are accurate.
 const CATEGORY_CONCURRENCY = 2;
 
@@ -83,7 +80,7 @@ function CategoryExtractionTable({ done, total }: { done: number; total: number 
                       : <Circle className="w-3 h-3 text-border" />}
                 </td>
                 <td className={`py-0.5 pr-3 whitespace-nowrap align-middle ${isDone ? 'text-text-muted' : isActive ? 'text-text' : 'text-text-muted/40'}`}>
-                  {CATEGORY_LABELS[cat]}
+                  {categoryLabel(cat)}
                 </td>
                 <td className="py-0.5 w-full align-middle">
                   {isActive && (

@@ -7,7 +7,7 @@ import type {
   CharacterArmor,
   GearItem,
 } from '@shared/types/character';
-import { getNetrunnerPrograms } from '@shared/data/GameDataLoader';
+import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
 
 export interface FashionItem {
   name: string;
@@ -77,20 +77,32 @@ export const BASIC_SKILLS: CharacterSkill[] = [
 
 export const BASIC_SKILL_NAMES = new Set(BASIC_SKILLS.map((s) => s.name));
 
-/** Skills that cost x2 improvement points per level */
-export const X2_SKILLS = new Set([
-  'Martial Arts',
-  'Pilot Air Vehicle',
-  'Autofire',
-  'Heavy Weapons',
-  'Demolitions',
-  'Electronics/Security Tech',
-  'Paramedic',
-]);
+/** Free Language from Cultural Origin: 4 Levels at no cost, fixed in the wizard (Complete Package). */
+export const CULTURAL_LANGUAGE: Readonly<CharacterSkill> = Object.freeze({
+  name: 'Language (Based on Cultural Origin)',
+  level: 4,
+  stat: 'INT',
+});
 
-/** Returns the cost multiplier for a skill (1 for normal, 2 for x2 skills) */
-export function getSkillCostMultiplier(skillName: string): number {
-  return X2_SKILLS.has(skillName) ? 2 : 1;
+/** No skill higher than Level 6 at character creation (wizard only; IP improvement goes to 10). */
+export const CREATION_MAX_SKILL_LEVEL = 6;
+
+/** Creation skill-point multiplier, catalog-driven ((x2) skills cost 2 points per level). */
+export { getSkillCostMultiplier };
+
+/**
+ * Next level for a StepSkills +/- click. Increments stop at the creation maximum but never
+ * lower a saved higher level; decrements go down one level, not below the minimum.
+ */
+export function nextSkillLevel(level: number, delta: number, basic = false): number {
+  if (delta > 0) return Math.max(level, Math.min(CREATION_MAX_SKILL_LEVEL, level + 1));
+  if (delta < 0) return Math.max(basic ? 2 : 0, level - 1);
+  return level;
+}
+
+/** Initial creation skills: the 13 Basic Skills at Level 2 plus the free cultural language. */
+function initialSkills(): CharacterSkill[] {
+  return [...BASIC_SKILLS.map((s) => ({ ...s })), { ...CULTURAL_LANGUAGE }];
 }
 
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
@@ -130,7 +142,7 @@ export const initialWizardState: WizardState = {
       BODY: 2,
       EMP: 2,
     },
-    skills: [...BASIC_SKILLS],
+    skills: initialSkills(),
     weapons: [],
     cyberware: [],
     gear: [],
@@ -430,9 +442,9 @@ export function wizardReducer(
           };
         }
         case 2: {
-          // Skills: reset unlocked skills to baseline
+          // Skills: reset unlocked skills to baseline; the free cultural language stays as is
           const clearedSkills = (state.character.skills || []).map((s) => {
-            if (state.locks[s.name]) return s;
+            if (state.locks[s.name] || s.name === CULTURAL_LANGUAGE.name) return s;
             const baseline = BASIC_SKILL_NAMES.has(s.name) ? 2 : 0;
             return { ...s, level: baseline };
           });
@@ -482,7 +494,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       handle: character.handle,
       lifepath: character.lifepath,
       stats: character.stats,
-      skills: character.skills && character.skills.length > 0 ? character.skills : [...BASIC_SKILLS],
+      skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(),
       weapons: character.weapons || [],
       cyberware: character.cyberware || [],
       gear: (character.gear || []).filter(g => typeof g === 'string' || g.category !== 'Program'),

@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { useReputationStore } from '@/state/reputationStore';
 import { usePlayerIpStore } from '@/state/playerIpStore';
-import { getSkillCostMultiplier } from '@/components/character/create/wizardState';
+import { getSkills } from '@shared/data/GameDataLoader';
+import { buildSkillCatalogMap, roleIpCostOrNull } from '@shared/rules/improvement';
+import { skillUpgradeOptions } from './skillRows';
+import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -43,11 +46,13 @@ export function OverviewTab({ character }: OverviewTabProps) {
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
   const [roleUpgrading, setRoleUpgrading] = useState(false);
   const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleUpgradeRoleAbility() {
     const currentRank = character.role_ability_rank ?? 0;
-    if (!campaignId || currentRank >= 10) return;
-    const cost = (currentRank + 1) * 60;
+    const cost = roleIpCostOrNull(currentRank + 1);
+    if (!campaignId || cost === null) return;
     setRoleUpgrading(true);
     setRoleUpgradeError(null);
     try {
@@ -66,14 +71,7 @@ export function OverviewTab({ character }: OverviewTabProps) {
   }
 
   const currentIp = character.ip ?? 0;
-  const skills = character.skills ?? [];
-  const upgradeOptions = skills
-    .filter((sk) => sk.level < 10)
-    .map((sk) => ({
-      label: `${sk.name} (${sk.level}→${sk.level + 1})`,
-      cost: (sk.level + 1) * 10 * getSkillCostMultiplier(sk.name),
-    }))
-    .sort((a, b) => a.cost - b.cost);
+  const upgradeOptions = skillUpgradeOptions(character.skills, catalogMap);
   const canUpgrade = upgradeOptions.some((u: { label: string; cost: number }) => u.cost <= currentIp);
   const nextUpgrade = upgradeOptions[0] ?? null;
   const stats = character.stats;
@@ -178,9 +176,9 @@ export function OverviewTab({ character }: OverviewTabProps) {
         {/* Role Ability */}
         {character.role && ROLE_ABILITIES[character.role] && (() => {
           const currentRank = character.role_ability_rank ?? 0;
-          const atMaxRank = currentRank >= 10;
-          const upgradeCost = (currentRank + 1) * 60;
-          const canAffordRank = currentIp >= upgradeCost;
+          const upgradeCost = roleIpCostOrNull(currentRank + 1);
+          const atMaxRank = upgradeCost === null;
+          const canAffordRank = upgradeCost !== null && currentIp >= upgradeCost;
           return (
             <ScanPanel>
               <SectionLabel label={ROLE_ABILITIES[character.role!].name} />
@@ -192,7 +190,14 @@ export function OverviewTab({ character }: OverviewTabProps) {
                   >
                     {currentRank || '—'}
                   </span>
-                  {!atMaxRank && (
+                  {atMaxRank ? (
+                    <span
+                      className="text-[9px] text-[#3a6a80] tabular-nums"
+                      style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                    >
+                      MAX
+                    </span>
+                  ) : (
                     <div className="flex items-center gap-1.5">
                       <span
                         className="text-[9px] text-[#3a6a80] tabular-nums"

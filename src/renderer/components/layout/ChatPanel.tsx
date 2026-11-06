@@ -40,6 +40,7 @@ import {
   stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
+import { checkAgainstDV } from '@shared/dice/index.js';
 import { useDiceStore } from '@/state/diceStore';
 import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
@@ -758,7 +759,7 @@ export function ChatPanel() {
     setPendingRoll({
       ...block,
       dv: request.dv,
-      hit: request.dv !== undefined ? block.total >= request.dv : undefined,
+      hit: request.dv !== undefined ? checkAgainstDV(block.total, request.dv) : undefined,
     });
   }, [setPendingRoll]);
 

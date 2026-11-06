@@ -1,0 +1,70 @@
+/**
+ * Column definitions for SourcebookCatalogPage's generic record table (the #259 categories).
+ * Pure module (no React): cells are plain strings, rendered by the page as React text only.
+ */
+import type { CatalogCategory } from '@shared/types/gamedata';
+
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments';
+
+export type RecordColumn = {
+  header: string;
+  field: string;
+  /** Visual style hint for the cell. */
+  tone: 'name' | 'mono' | 'cost' | 'text';
+};
+
+const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<RecordCategory, readonly RecordColumn[]>([
+  ['skills', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Stat', field: 'stat', tone: 'mono' },
+    { header: 'Category', field: 'category', tone: 'text' },
+  ]],
+  ['critical-injuries', [
+    { header: 'Location', field: 'location', tone: 'text' },
+    { header: 'Roll', field: 'roll', tone: 'mono' },
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Effect', field: 'effect', tone: 'text' },
+    { header: 'Quick Fix', field: 'quick_fix', tone: 'text' },
+    { header: 'Treatment', field: 'treatment', tone: 'text' },
+  ]],
+  ['ammunition', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Cost', field: 'cost', tone: 'cost' },
+    { header: 'Types', field: 'compatible_ammo_types', tone: 'text' },
+    { header: 'Effect', field: 'effect', tone: 'text' },
+  ]],
+  ['weapon-attachments', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Cost', field: 'cost', tone: 'cost' },
+    { header: 'Slots', field: 'slot_cost', tone: 'mono' },
+    { header: 'Effect', field: 'effect', tone: 'text' },
+  ]],
+]);
+
+export function isRecordCategory(category: CatalogCategory): category is RecordCategory {
+  return COLUMNS.has(category as RecordCategory);
+}
+
+export function recordColumns(category: RecordCategory): readonly RecordColumn[] {
+  return COLUMNS.get(category) ?? [];
+}
+
+const EMPTY = '—';
+
+/** Display text of one cell value: primitives as text, arrays of primitives joined, anything else a dash. */
+export function cellText(value: unknown): string {
+  if (typeof value === 'string') return value.length > 0 ? value : EMPTY;
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : EMPTY;
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (Array.isArray(value)) {
+    const parts = value.filter(v => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))).map(String);
+    return parts.length > 0 ? parts.join(', ') : EMPTY;
+  }
+  return EMPTY;
+}
+
+/** Cell texts of one item for the given columns; own properties only, non-objects give dashes. */
+export function recordRow(item: unknown, columns: readonly RecordColumn[]): string[] {
+  const rec = item !== null && typeof item === 'object' && !Array.isArray(item) ? (item as Record<string, unknown>) : null;
+  return columns.map(col => cellText(rec && Object.hasOwn(rec, col.field) ? rec[col.field] : undefined));
+}

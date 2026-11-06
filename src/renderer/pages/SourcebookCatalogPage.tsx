@@ -13,27 +13,14 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { apiClient } from '@/lib/api';
+import { CATALOG_CATEGORIES, type CatalogCategory } from '@shared/types/gamedata';
+import type { ExtractionMetadata } from '@shared/types/rag';
+import { categoryLabel } from '@/components/sourcebooks/extractionCategories';
+import { isRecordCategory, recordColumns, recordRow, type RecordCategory } from './catalogRecordColumns';
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-type CategoryStatus = {
-  count: number;
-  status?: string;
-};
-
-type ExtractionMetadata = {
-  weapons: CategoryStatus;
-  armor: CategoryStatus;
-  cyberware: CategoryStatus;
-  gear: CategoryStatus;
-  fashion: CategoryStatus;
-  programs?: CategoryStatus;
-  vehicles?: CategoryStatus;
-  extracted_at?: string;
-  expected_categories?: string[];
-};
 
 type ExtractionSummary = {
   id: string;
@@ -48,9 +35,9 @@ type ExtractionSummaryResponse = {
 
 type ItemsResponse = Record<string, unknown[]>;
 
-type Category = 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion' | 'programs' | 'vehicles';
+type Category = CatalogCategory;
 
-const CATEGORIES: Category[] = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'];
+const CATEGORIES: readonly Category[] = CATALOG_CATEGORIES;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -303,7 +290,45 @@ function FashionTable({ items }: { items: unknown[] }) {
   );
 }
 
+const TONE_CLASS: Record<'name' | 'mono' | 'cost' | 'text', string> = {
+  name: 'text-text font-medium',
+  mono: 'font-mono text-neon-cyan',
+  cost: 'font-mono text-warning',
+  text: 'text-text-muted',
+};
+
+/** Generic table for the record categories (skills, critical injuries, ammunition, weapon attachments). */
+function RecordTable({ cat, items }: { cat: RecordCategory; items: unknown[] }) {
+  if (items.length === 0) {
+    return <p className="text-text-muted text-xs py-4 text-center">No {categoryLabel(cat).toLowerCase()} extracted.</p>;
+  }
+  const columns = recordColumns(cat);
+  return (
+    <div className="overflow-auto max-h-[400px]">
+      <table className="w-full text-xs border-collapse">
+        <thead className="sticky top-0 bg-surface-bright z-10">
+          <tr className="border-b border-border">
+            {columns.map(col => (
+              <th key={col.field} className="text-left py-1.5 px-2 text-text-muted font-semibold uppercase tracking-wider whitespace-nowrap">{col.header}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item, i) => (
+            <tr key={i} className="border-b border-border/50 hover:bg-surface-bright/50 transition-colors align-top">
+              {recordRow(item, columns).map((text, c) => (
+                <td key={columns[c].field} className={`py-1.5 px-2 ${TONE_CLASS[columns[c].tone]}`}>{text}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ItemTable({ cat, items }: { cat: Category; items: unknown[] }) {
+  if (isRecordCategory(cat)) return <RecordTable cat={cat} items={items} />;
   if (cat === 'weapons') return <WeaponsTable items={items} />;
   if (cat === 'armor') return <ArmorTable items={items} />;
   if (cat === 'cyberware') return <CyberwareTable items={items} />;
@@ -371,7 +396,7 @@ function SourcebookDetailSection({ summary, open, onToggle }: SourcebookDetailPr
 
   function tabLabel(cat: Category): string {
     const count = getCount(meta, cat);
-    const label = cat.charAt(0).toUpperCase() + cat.slice(1);
+    const label = categoryLabel(cat);
     return count > 0 ? `${label} (${count})` : label;
   }
 
@@ -426,7 +451,7 @@ function SourcebookDetailSection({ summary, open, onToggle }: SourcebookDetailPr
                 <TabsContent key={cat} value={cat}>
                   {loadingCat === cat ? (
                     <div className="flex items-center justify-center py-8">
-                      <p className="text-text-muted text-xs animate-pulse">Loading {cat}...</p>
+                      <p className="text-text-muted text-xs animate-pulse">Loading {categoryLabel(cat).toLowerCase()}...</p>
                     </div>
                   ) : (
                     <ItemTable cat={cat} items={itemCache[cat] ?? []} />
@@ -465,7 +490,7 @@ function HealthTable({ summaries }: HealthTableProps) {
           <tr className="border-b border-border bg-surface-bright">
             <th className="text-left py-2.5 px-3 text-text-muted font-semibold uppercase tracking-wider">Sourcebook</th>
             {CATEGORIES.map(cat => (
-              <th key={cat} className="text-center py-2.5 px-3 text-text-muted font-semibold uppercase tracking-wider capitalize">{cat}</th>
+              <th key={cat} className="text-center py-2.5 px-3 text-text-muted font-semibold uppercase tracking-wider">{categoryLabel(cat)}</th>
             ))}
             <th className="text-center py-2.5 px-3 text-text-muted font-semibold uppercase tracking-wider">Extracted</th>
           </tr>
