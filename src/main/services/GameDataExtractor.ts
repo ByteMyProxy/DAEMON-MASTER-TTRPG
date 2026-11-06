@@ -197,13 +197,15 @@ function buildTableItem(
     }
     case 'armor': {
       const spRaw = get('sp') || get('stopping power') || get('damage stopping');
-      const sp = parseFloat(spRaw);
-      if (isNaN(sp)) return null;
+      const value = parseFloat(spRaw);
+      if (isNaN(value)) return null;
       const penRaw = get('penalty');
       const penParsed = parseFloat(penRaw.replace(/[^0-9.-]/g, '')) || 0;
       const penalty = penRaw.toLowerCase().includes('none') || penRaw === '0' ? 0
         : -Math.abs(penParsed);
-      return { name, sp, penalty, covers: ['body'], cost, availability: costToAvailability(cost) };
+      // Shields list Hit Points in the SP column ("10 HP, which is reduced by damage"): emit hp, not sp (#266).
+      const base = { name, penalty, covers: ['body'], cost, availability: costToAvailability(cost) };
+      return /\bhp\b/i.test(spRaw) ? { ...base, hp: value } : { ...base, sp: value };
     }
     case 'weapons': {
       const headerStr = cols.join(' ');
@@ -768,13 +770,16 @@ const ARMOR_SCHEMA = {
   // AJV doesn't support "one of X/Y required" without oneOf which increases error noise.
   // EXPANSION_VALIDATORS.armor enforces (sp || hp) at load time.
   required: ['name', 'penalty', 'covers', 'cost', 'availability'],
+  // An item is either standard armor (sp) or a shield (hp), never both (#266).
+  not: { required: ['sp', 'hp'] },
   properties: {
     name: { type: 'string', maxLength: 200 },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
-    sp: { type: 'number', minimum: 0 },            // Stopping Power (standard armor)
-    hp: { type: 'number', minimum: 0 },            // Hit Points (shields only)
+    sp: { type: 'number', minimum: 0, maximum: 50 },   // Stopping Power (standard armor)
+    hp: { type: 'number', minimum: 0, maximum: 200 },  // Hit Points (shields only)
     penalty: { type: 'number', minimum: -10, maximum: 0 },
-    covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
+    // minItems 1: the catalog guard (isArmor) rejects covers: [], so the extractor must not write it (#266).
+    covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, minItems: 1, maxItems: 2 },
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
     notes: { type: 'string', maxLength: 1000 },
@@ -1908,6 +1913,22 @@ export class GameDataExtractor {
   }
 
   /**
+   * True when the markdown holds a table header for `category` followed by a separator row, whether or not any of its
+   * rows parse (rows without a cost cell are skipped by parseTableItems). Used for the armor silent-zero signal (#266).
+   * Armor only: same discriminators as parseTableItems.
+   */
+  private hasTableHeader(markdown: string, category: ValidCategory): boolean {
+    if (category !== 'armor') return false;
+    const lines = markdown.split('\n');
+    for (let i = 0; i + 1 < lines.length; i++) {
+      if (!lines[i].startsWith('|')) continue;
+      const header = lines[i].toLowerCase();
+      if (header.includes('armor') && header.includes('penalty') && SEPARATOR_RE.test(lines[i + 1].trim())) return true;
+    }
+    return false;
+  }
+
+  /**
    * Merges table-parsed items (Pass 1) with LLM-extracted items (Pass 2).
    *
    * - Match by `options.keyFn` (default: name, case-insensitive). Items whose key is undefined are skipped.
@@ -1922,7 +1943,13 @@ export class GameDataExtractor {
     tableItems: unknown[],
     llmItems: unknown[],
     maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
-    options: { keyFn?: (item: unknown) => string | undefined; prefer?: 'llm' | 'table' } = {},
+    options: {
+      keyFn?: (item: unknown) => string | undefined;
+      prefer?: 'llm' | 'table';
+      /** Armor only (#266): keep the first table row per key (the Core book repeats its armor tables in a master list),
+       *  and never let an LLM-reported `sp` override a table-read shield `hp`. */
+      dedupeTableRows?: boolean;
+    } = {},
   ): { merged: unknown[]; tableOnlyCount: number; truncatedCount: number } {
     if (tableItems.length === 0) return { merged: llmItems, tableOnlyCount: 0, truncatedCount: 0 };
     const keyFn = options.keyFn ?? ((item: unknown) => {
@@ -1940,10 +1967,16 @@ export class GameDataExtractor {
 
     const merged: unknown[] = [];
     let tableOnlyCount = 0;
+    const seenTableKeys = new Set<string>();
 
     for (const tableItem of tableItems) {
       const key = keyFn(tableItem);
       if (!key) continue;
+      if (options.dedupeTableRows) {
+        // Before the LLM lookup, so a repeated row is skipped in both branches and not counted as table-only.
+        if (seenTableKeys.has(key)) continue;
+        seenTableKeys.add(key);
+      }
       const llmMatch = llmByKey.get(key);
       if (llmMatch) {
         if (preferTable) {
@@ -1959,6 +1992,17 @@ export class GameDataExtractor {
           }
           for (const [k, v] of Object.entries(llmMatch as object)) {
             if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
+          }
+          // The table is the authority for which stat applies: shields read hit points (hp, no sp), body armor reads
+          // stopping power (sp, no hp). An LLM-reported other stat must not bring it back.
+          if (options.dedupeTableRows && isPlainObject(tableItem)) {
+            if ('hp' in tableItem && !('sp' in tableItem)) delete safeItem.sp;
+            else if ('sp' in tableItem && !('hp' in tableItem)) delete safeItem.hp;
+          }
+          // An LLM-reported empty covers must not override the table's zones: the catalog guard (isArmor) needs 1-2 zones.
+          if (options.dedupeTableRows && Array.isArray(safeItem.covers) && safeItem.covers.length === 0
+            && isPlainObject(tableItem)) {
+            safeItem.covers = tableItem.covers;
           }
           merged.push(safeItem);
         }
@@ -2297,7 +2341,9 @@ export class GameDataExtractor {
     // location|roll key joins and the table row wins.
     const mergeOptions = category === 'critical-injuries'
       ? { keyFn: (item: unknown) => precedenceKey('critical-injuries', item), prefer: 'table' as const }
-      : undefined;
+      : category === 'armor'
+        ? { dedupeTableRows: true }
+        : undefined;
     const { merged: deduplicated, tableOnlyCount, truncatedCount } =
       this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory, mergeOptions);
 
@@ -2317,7 +2363,11 @@ export class GameDataExtractor {
 
     // Suspicious detection: 0 items although the document carries the category's signal:
     // Cost: lines for costed categories, bounded-regex evidence for skills/critical-injuries.
-    const suspiciousSignal = evidenceCategory ? evidence : markdown.includes('Cost:');
+    // Armor also counts a matching table header: the Core/NC2045/FAQ markdown has a "Cost" column, never "Cost:",
+    // so a zero there was reported as success (#266). Armor only: other categories keep their statuses.
+    const suspiciousSignal = evidenceCategory
+      ? evidence
+      : (markdown.includes('Cost:') || (category === 'armor' && this.hasTableHeader(markdown, category)));
     let status: ExtractionCategoryStatus = 'success';
     let suspicious_reason: string | undefined;
 
@@ -2326,6 +2376,7 @@ export class GameDataExtractor {
       suspicious_reason = evidenceCategory
         ? '0 items extracted although the document contains this category\'s table or list'
         : '0 items extracted for category that may cover priced items in document';
+      console.warn('[GameDataExtractor] %s: 0 valid items for %s (suspicious)', category, sanitizeLog(sourceName));
     }
 
     let incomplete_reason: string | undefined;
