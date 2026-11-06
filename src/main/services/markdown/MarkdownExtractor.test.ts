@@ -236,12 +236,12 @@ describe('MarkdownExtractor - database CRUD', () => {
     const placeholderId = uuidv4();
     const now = new Date().toISOString();
 
-    // Insert a placeholder row with file_hash = NULL and status = 'processing'
+    // Insert a placeholder row with file_hash = NULL and status = 'uploaded'
     // (mirrors what the sourcebooks route does before background processing begins)
     db.getDatabase().prepare(`
       INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash,
         page_count, file_size_bytes, uploaded_at, status, error_message, source_type)
-      VALUES (?, 'campaign', 'camp-1', NULL, 'placeholder.md', NULL, 0, 0, ?, 'processing', NULL, 'markdown')
+      VALUES (?, 'campaign', 'camp-1', NULL, 'placeholder.md', NULL, 0, 0, ?, 'uploaded', NULL, 'markdown')
     `).run(placeholderId, now);
 
     const md = '# Weapons\nHeavy Pistol does 3d6 damage';

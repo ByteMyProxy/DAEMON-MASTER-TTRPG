@@ -28,6 +28,7 @@ vi.mock('fs/promises', async (importOriginal) => {
       mkdir: vi.fn().mockResolvedValue(undefined),
       writeFile: vi.fn().mockResolvedValue(undefined),
       unlink: vi.fn().mockResolvedValue(undefined),
+      rename: vi.fn().mockResolvedValue(undefined),
       rm: vi.fn().mockResolvedValue(undefined),
     },
   };
@@ -107,6 +108,37 @@ describe('POST /api/sourcebooks/import', () => {
       game_data: { status: 'processing' }
     });
     expect(typeof res.body.id).toBe('string');
+  });
+
+  it('marks the orphan placeholder as error on a duplicate upload (#107)', async () => {
+    const { ConflictError } = await import('../../shared/errors.js');
+    const run = vi.fn().mockReturnValue({ changes: 1 });
+    const prepare = vi.fn().mockReturnValue({
+      all: vi.fn().mockReturnValue([]),
+      get: vi.fn().mockReturnValue(null),
+      run,
+    });
+    const services = createMockServices({
+      db: { getDatabase: vi.fn().mockReturnValue({ prepare }) },
+      markdownExtractor: {
+        processUpload: vi.fn().mockRejectedValue(new ConflictError('Duplicate document')),
+      },
+    });
+    // PDF upload with a cache miss: the route inserts the placeholder row, then processUpload rejects.
+    (fs.stat as any).mockResolvedValueOnce({ size: 10 });
+    const res = await request(buildApp(services))
+      .post('/api/sourcebooks/import')
+      .field('source_name', 'test-book')
+      .attach('file', Buffer.from('%PDF-1.4 test'), 'test.pdf');
+    expect(res.status).toBe(202);
+
+    // Expected: the placeholder row (id from the 202) is set to error with the fixed message.
+    await vi.waitFor(() => {
+      expect(run).toHaveBeenCalledWith('This sourcebook has already been imported.', res.body.id);
+    });
+    // Only an unadopted placeholder (no file_hash) may be touched; a hashed row belongs to the earlier import.
+    const guarded = prepare.mock.calls.some(c => String(c[0]).includes("status = 'error'") && String(c[0]).includes('file_hash IS NULL'));
+    expect(guarded).toBe(true);
   });
 
   it('returns 400 when source_name missing', async () => {
