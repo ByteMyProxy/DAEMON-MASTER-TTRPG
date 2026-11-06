@@ -67,7 +67,14 @@ export interface ActiveCriticalInjury {
   name: string;
   effect: string;
   body_part: 'head' | 'body';
+  /** true = Injury Effect removed permanently (Treatment, or a permanent Quick Fix). */
   treated: boolean;
+  roll?: number;               // 2d6 table roll, integer 2-12
+  death_save_penalty?: number; // Base Death Save Penalty increase while active, integer 0-10
+  quick_fix?: string;          // table text, <= 500 chars
+  treatment?: string;          // table text, <= 500 chars
+  /** true = Injury Effect removed until the end of the day (reverted by Rest). */
+  quick_fixed?: boolean;
 }
 
 export interface GearItem {
@@ -83,7 +90,12 @@ export interface CyberpunkCharacter {
   stats?: CharacterStats;
   hp?: { current?: number; max?: number };
   humanity?: number;
+  /** Death Save threshold: the BODY stat (a Death Save must roll under it). Never changed by combat. */
   death_save?: number;
+  /** Running Death Save Penalty (+1 per save and per hit while Mortally Wounded), integer 0-50. */
+  death_save_penalty?: number;
+  /** Set by a successful Stabilization; natural healing on Rest only applies while true. */
+  stabilized?: boolean;
   skills?: CharacterSkill[];
   cyberware?: (string | CharacterCyberware)[];
   gear?: (string | GearItem)[];

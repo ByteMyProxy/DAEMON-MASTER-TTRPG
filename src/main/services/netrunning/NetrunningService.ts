@@ -12,13 +12,16 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { NetFloor, NetrunState, NetStatusEffect, ICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
-import { rollPool, rollD10, rollD6 } from '../../../shared/dice/index.js';
+import { rollPool, rollD10, rollD6, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { GameDataService } from '../GameDataService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
+
+/** Upper bound on Initiative tie re-roll rounds (keeps the loop finite with a degenerate rng). */
+const MAX_INITIATIVE_TIE_ROUNDS = 20;
 
 const VALID_ICE_TYPES: ICEType[] = ['raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant', 'sabertooth', 'killer', 'dragon'];
 
@@ -721,7 +724,7 @@ Return ONLY the JSON array, no markdown fences.`;
       return total;
     };
     const pickRandom = <T>(arr: T[]): T => {
-      const idx = rng ? rng(0, arr.length - 1) : Math.floor(Math.random() * arr.length);
+      const idx = (rng ?? defaultRng)(0, arr.length - 1);
       return arr[idx];
     };
 
@@ -904,7 +907,8 @@ Return ONLY the JSON array, no markdown fences.`;
           const baseTotal = playerRoll ?? rollPool(0, effectiveSkill, 0, rng).total;
           const playerTotal = Math.max(0, baseTotal - slidePenalty);
           const icePerRoll = activeIce.per + rollD10(rng);
-          const success = playerTotal >= icePerRoll;
+          // Slide: the Netrunner acts and the ICE defends, so a tie fails (Defender wins ties)
+          const success = playerTotal > icePerRoll;
           const penaltyNote = (slidePenalty > 0 || intPenalty > 0)
             ? ` (penalties: ${[slidePenalty > 0 ? `slide -${slidePenalty}` : '', intPenalty > 0 ? `INT -${intPenalty}` : ''].filter(Boolean).join(', ')})`
             : '';
@@ -987,7 +991,9 @@ Return ONLY the JSON array, no markdown fences.`;
         const intPenalty = this.getInterfacePenalty(netrun.status_effects);
         const effectiveSkill = Math.max(0, netrun.interface_skill - intPenalty);
         const playerTotal = playerRoll ?? rollPool(0, effectiveSkill, 0, rng).total;
-        const success = playerTotal >= iceRoll;
+        // Defender wins ties: on `attack` the ICE defends (tie fails); on `defend` the Netrunner
+        // is the Defender (tie succeeds).
+        const success = action === 'attack' ? playerTotal > iceRoll : playerTotal >= iceRoll;
 
         let log = `${action.toUpperCase()}: Player ${playerTotal} vs ICE ${iceStatName} ${iceRoll} — ${success ? 'SUCCESS' : 'FAILED'}`;
         let iceStatus = activeIce.status;
@@ -1085,8 +1091,24 @@ Return ONLY the JSON array, no markdown fences.`;
         if (!activeIce) return state;
 
         const iceRoll = activeIce.spd + rollD10(rng);
-        const success = playerRoll >= iceRoll;
-        const log = `INITIATIVE: Player ${playerRoll} vs ${activeIce.name} SPD ${iceRoll} — ${success ? 'YOU ACT FIRST' : 'ICE ACTS FIRST'}`;
+        let success = playerRoll > iceRoll;
+        let tieNote = '';
+        if (playerRoll === iceRoll) {
+          // CPR: initiative ties are re-rolled until they differ. Each round draws the player's
+          // d10 first, then the ICE's. Bounded at 20 rounds; still tied => ICE acts first.
+          success = false;
+          for (let round = 0; round < MAX_INITIATIVE_TIE_ROUNDS; round++) {
+            const playerReroll = rollD10(rng);
+            const iceReroll = rollD10(rng);
+            if (playerReroll !== iceReroll) {
+              success = playerReroll > iceReroll;
+              tieNote = ` — tie re-rolled (P ${playerReroll} vs ICE ${iceReroll})`;
+              break;
+            }
+          }
+          if (!tieNote) tieNote = ` — tie re-rolled ${MAX_INITIATIVE_TIE_ROUNDS} times, still tied`;
+        }
+        const log = `INITIATIVE: Player ${playerRoll} vs ${activeIce.name} SPD ${iceRoll}${tieNote} — ${success ? 'YOU ACT FIRST' : 'ICE ACTS FIRST'}`;
 
         result = { iceRoll, success, log };
 
@@ -1595,7 +1617,8 @@ Return ONLY the JSON array, no markdown fences.`;
   ): Promise<{ success: boolean; log: string }> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
-    const success = playerRoll >= targetRoll;
+    // Interface Abilities are Checks against a DV: a tie fails
+    const success = checkAgainstDV(playerRoll, targetRoll);
     // Virus costs 2 NET actions (CPR p.202); all other Interface Abilities cost 1
     const actionCost = ability === 'virus' ? 2 : 1;
 

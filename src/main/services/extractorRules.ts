@@ -1,0 +1,217 @@
+// Pure extraction rules for the #259 categories (skills, critical-injuries, ammunition, weapon-attachments).
+// Used by GameDataExtractor; no I/O.
+//
+// SEC (bounded-regex rule): no open-ended quantifier next to an overlapping class. Line-based regexes run
+// per line through evidenceLineIndices (lines > MAX_EVIDENCE_LINE_CHARS skipped); field regexes run on one
+// field string sliced to FIELD_SLICE chars.
+import { precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
+import type { CatalogCategory } from '../../shared/types/gamedata.js';
+
+/** Categories whose LLM prompt carries the "Cost:" rule and whose suspicious check uses Cost: lines. */
+export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
+  'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments',
+];
+
+/** Categories gated on a bounded evidence regex: no LLM call without evidence. */
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries'] as const;
+export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
+
+export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
+  return (EVIDENCE_CATEGORIES as readonly string[]).includes(category);
+}
+
+/** Categories whose fields are derived/coerced in code before Ajv (integer strings, death save, cost unit, x2). */
+const DERIVED_CATEGORIES: readonly CatalogCategory[] = ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments'];
+const INTEGER_FIELDS = ['roll', 'death_save_penalty', 'cost', 'slot_cost'] as const;
+
+/** Core Rulebook: 11 rows (2d6 = 2-12) per Critical Injury table, body and head. */
+export const INJURY_ROWS_PER_LOCATION = 11;
+export const FULL_INJURY_COUNT = 2 * INJURY_ROWS_PER_LOCATION;
+/** Core Rulebook skill list size (base skills.json, md skill list). */
+export const CORE_SKILL_COUNT = 66;
+
+export const MAX_EVIDENCE_LINE_CHARS = 2000;
+const FIELD_SLICE = 2000;
+
+const SKILL_EVIDENCE_RE = /\.{3}[ \t]{0,20}(?:INT|REF|DEX|TECH|COOL|WILL|LUCK|MOVE|BODY|EMP)\b/;
+const INJURY_HEADING_RE = /^#{1,6}[^\n]{0,80}critical injuries to the (body|head)/i;
+const DEATH_SAVE_RE = /Death Save Penalty (?:is )?increased by[ \t]{0,3}(\d{1,2})\b/i;
+const X2_SUFFIX_RE = /[ \t]{0,3}\(x2\)$/i;
+const COST_UNIT_RE = /\b(?:for|box of)[ \t]{1,3}10\b/i;
+const GRENADE_ROCKET_RE = /\b(?:grenade|rocket)s?\b/i;
+const INTEGER_STRING_RE = /^\d{1,6}$/;
+const SEPARATOR_ROW_RE = /^\|(?:\s*[-:]+\s*\|)+$/;
+
+/** Field read for derivation: strings sliced to FIELD_SLICE, anything else ''. */
+const s = (v: unknown): string => (typeof v === 'string' ? v.slice(0, FIELD_SLICE) : '');
+
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Indices of lines (<= MAX_EVIDENCE_LINE_CHARS) matching the category's evidence regex. [] for other categories. */
+export function evidenceLineIndices(category: CatalogCategory, lines: readonly string[]): number[] {
+  const re = category === 'skills' ? SKILL_EVIDENCE_RE : category === 'critical-injuries' ? INJURY_HEADING_RE : null;
+  if (!re) return [];
+  const out: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length <= MAX_EVIDENCE_LINE_CHARS && re.test(line)) out.push(i);
+  }
+  return out;
+}
+
+/** True when any line of text carries the category's evidence (see evidenceLineIndices). */
+export function hasEvidence(category: CatalogCategory, text: string): boolean {
+  if (!isEvidenceCategory(category)) return false;
+  const re = category === 'skills' ? SKILL_EVIDENCE_RE : INJURY_HEADING_RE;
+  for (const line of text.split('\n')) {
+    if (line.length <= MAX_EVIDENCE_LINE_CHARS && re.test(line)) return true;
+  }
+  return false;
+}
+
+export interface InjuryTableRow {
+  name: string;
+  location: 'body' | 'head';
+  roll: number;
+  effect: string;
+  quick_fix: string;
+  treatment: string;
+}
+
+function splitCells(line: string): string[] {
+  const t = line.trim();
+  return t.slice(1, t.endsWith('|') ? -1 : undefined).split('|').map(c => c.trim());
+}
+
+/**
+ * Deterministic parser for the Core Rulebook Critical Injury tables (Docling markdown).
+ * Location comes from the last `#… Critical Injuries to the Body|Head` heading and is not reset by other
+ * headings (the p.873 head rows 7-12 continue under `## TRAUMA TEAM`). A table header must have a `roll`,
+ * an exact `injury`, an `…effect…`, a `quick fix` and a `treatment` column and be followed by a separator row.
+ * Rolls are integers 2-12; the first row per location|roll wins. Lines > 2000 chars are skipped.
+ */
+export function parseCriticalInjuryTables(markdown: string): InjuryTableRow[] {
+  const lines = markdown.split('\n');
+  const rows: InjuryTableRow[] = [];
+  const seen = new Set<string>();
+  let location: 'body' | 'head' | undefined;
+  let cols: { roll: number; name: number; effect: number; quickFix: number; treatment: number } | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length > MAX_EVIDENCE_LINE_CHARS) continue;
+    const heading = INJURY_HEADING_RE.exec(line);
+    if (heading) {
+      location = heading[1].toLowerCase() === 'head' ? 'head' : 'body';
+      cols = null;
+      continue;
+    }
+    if (!line.startsWith('|')) { cols = null; continue; }
+
+    if (!cols) {
+      const next = lines[i + 1];
+      if (next === undefined || next.length > MAX_EVIDENCE_LINE_CHARS || !SEPARATOR_ROW_RE.test(next.trim())) continue;
+      const header = splitCells(line).map(c => c.toLowerCase());
+      const idx = {
+        roll: header.findIndex(c => c.includes('roll')),
+        name: header.findIndex(c => c === 'injury'),
+        effect: header.findIndex(c => c.includes('effect')),
+        quickFix: header.findIndex(c => c.includes('quick fix')),
+        treatment: header.findIndex(c => c.includes('treatment')),
+      };
+      if (Object.values(idx).every(n => n >= 0)) { cols = idx; i++; }
+      continue;
+    }
+
+    if (!location) continue;
+    const cells = splitCells(line);
+    const rollCell = cells[cols.roll] ?? '';
+    if (!/^\d{1,2}$/.test(rollCell)) continue;
+    const roll = Number(rollCell);
+    if (roll < 2 || roll > 12) continue;
+    const name = cells[cols.name] ?? '';
+    const effect = cells[cols.effect] ?? '';
+    const quick_fix = cells[cols.quickFix] ?? '';
+    const treatment = cells[cols.treatment] ?? '';
+    if (!name || !effect || !quick_fix || !treatment) continue;
+    const key = `${location}|${roll}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ name, location, roll, effect, quick_fix, treatment });
+  }
+  return rows;
+}
+
+/** LLM dedup / table-merge key: precedenceKey for skills and injuries, else the string name. undefined => drop. */
+export function dedupKey(category: CatalogCategory, item: unknown): string | undefined {
+  if ((PRECEDENCE_CATEGORIES as readonly string[]).includes(category)) return precedenceKey(category, item);
+  return isPlainObject(item) && typeof item.name === 'string' ? item.name : undefined;
+}
+
+/**
+ * Skills: trim raw LLM names and strip a trailing "(x2)" (before dedup); collect the lowercased names that
+ * carried it. deriveFields then sets cost_multiplier from this set, so "Martial Arts" and
+ * "Martial Arts (x2)" collapse to one row with multiplier 2 in either order.
+ */
+export function collapseX2Names(items: Record<string, unknown>[]): { items: Record<string, unknown>[]; x2Names: Set<string> } {
+  const x2Names = new Set<string>();
+  const out = items.map(item => {
+    if (typeof item.name !== 'string') return item;
+    const trimmed = item.name.trim();
+    const m = X2_SUFFIX_RE.exec(trimmed.slice(0, FIELD_SLICE));
+    if (!m) return trimmed === item.name ? item : { ...item, name: trimmed };
+    const name = trimmed.slice(0, m.index).trim();
+    x2Names.add(name.toLowerCase());
+    return { ...item, name };
+  });
+  return { items: out, x2Names };
+}
+
+function ammoCostUnit(item: Record<string, unknown>): 'per_10_units' | 'per_unit' {
+  if (COST_UNIT_RE.test(s(item.name)) || COST_UNIT_RE.test(s(item.description)) || COST_UNIT_RE.test(s(item.effect))) {
+    return 'per_10_units';
+  }
+  const types = Array.isArray(item.compatible_ammo_types) ? item.compatible_ammo_types : [];
+  const explosiveOnly = types.length > 0 && types.every(t => t === 'grenade' || t === 'rocket');
+  if (GRENADE_ROCKET_RE.test(s(item.name)) || explosiveOnly) return 'per_unit';
+  return 'per_10_units';
+}
+
+/**
+ * Derived fields, set in code after stripConfidence and before Ajv (table and LLM rows alike):
+ * - 4 new categories: integer strings (/^\d{1,6}$/) in roll, death_save_penalty, cost, slot_cost => numbers.
+ * - critical-injuries: death_save_penalty from "Death Save Penalty (is) increased by N" in effect, else 0.
+ * - skills: cost_multiplier = 2 when the name carried "(x2)" (x2Names), else 1, on every row.
+ * - ammunition: cost_unit per_10_units on "for 10"/"box of 10", per_unit for grenade/rocket names or
+ *   grenade/rocket-only ammo types, else per_10_units.
+ * LLM values for derived fields are overwritten. Non-object items pass through (Ajv drops them).
+ */
+export function deriveFields(
+  category: CatalogCategory,
+  items: unknown[],
+  x2Names: ReadonlySet<string> = new Set(),
+): { items: unknown[]; derivedFields: string[] } {
+  if (!DERIVED_CATEGORIES.includes(category)) return { items, derivedFields: [] };
+  const derived = new Set<string>();
+  const out = items.map(item => {
+    if (!isPlainObject(item)) return item;
+    const o: Record<string, unknown> = { ...item };
+    for (const f of INTEGER_FIELDS) {
+      const v = o[f];
+      if (typeof v === 'string' && INTEGER_STRING_RE.test(v)) o[f] = Number(v);
+    }
+    if (category === 'critical-injuries') {
+      const m = DEATH_SAVE_RE.exec(s(o.effect));
+      o.death_save_penalty = m ? Number(m[1]) : 0;
+    } else if (category === 'skills') {
+      o.cost_multiplier = x2Names.has(s(o.name).toLowerCase()) ? 2 : 1;
+    } else if (category === 'ammunition') {
+      o.cost_unit = ammoCostUnit(o);
+      derived.add('cost_unit');
+    }
+    return o;
+  });
+  return { items: out, derivedFields: [...derived] };
+}

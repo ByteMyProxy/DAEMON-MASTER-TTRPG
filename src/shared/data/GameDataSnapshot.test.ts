@@ -35,11 +35,15 @@ const killer = { name: 'Killer', type: 'black_ice', class: 'Anti-Program Black I
 const eraser = { name: 'Eraser', type: 'booster', class: 'Booster', cost: 20, availability: 'costly', slot_cost: 1, stats: { atk: 0, def: 0, rez: 7 }, effect: '+2 Cloak' };
 const deckNoSlotCost = { name: 'Test Deck', type: 'cyberdeck', class: 'Cyberdeck', cost: 500, availability: 'premium', slots: 7 };
 
-function injuryTable() {
-  const loc = (prefix: string) => Object.fromEntries(
-    [1, 2, 3, 4, 5, 6].map(r => [String(r), { name: `${prefix}${r}`, effect: `${prefix} effect ${r}`, death_save_penalty: 1, treatment_dv: 13 }]),
-  );
-  return { body: loc('B'), head: loc('H') };
+function injuryRows() {
+  const rows: Array<Record<string, unknown>> = [];
+  for (const location of ['body', 'head'] as const) {
+    const prefix = location === 'body' ? 'B' : 'H';
+    for (let r = 2; r <= 12; r++) {
+      rows.push({ name: `${prefix}${r}`, location, roll: r, effect: `${prefix} effect ${r}`, quick_fix: 'Paramedic DV13', treatment: 'Surgery DV15', death_save_penalty: 1 });
+    }
+  }
+  return rows;
 }
 
 describe('GameDataLoader snapshot API (#250 phase 3)', () => {
@@ -131,23 +135,32 @@ describe('GameDataLoader snapshot API (#250 phase 3)', () => {
   it('getCriticalInjuries returns a flat array of records and getCriticalInjury(location, roll) looks one up', async () => {
     const L = await freshLoader();
     silenceWarn();
-    L.setCatalogSnapshot({ 'critical-injuries': injuryTable() });
+    L.setCatalogSnapshot({ 'critical-injuries': injuryRows() });
     const records = L.getCriticalInjuries();
-    expect(records).toHaveLength(12);
-    expect(records.every(r => (r.location === 'body' || r.location === 'head') && r.roll >= 1 && r.roll <= 6)).toBe(true);
-    expect(L.getCriticalInjury('head', 6).name).toBe('H6');
-    expect(L.getCriticalInjury('body', 1).name).toBe('B1');
-    // clamp preserved
-    expect(L.getCriticalInjury('body', 0).name).toBe('B1');
-    expect(L.getCriticalInjury('head', 99).name).toBe('H6');
+    expect(records).toHaveLength(22);
+    expect(records.every(r => (r.location === 'body' || r.location === 'head') && r.roll >= 2 && r.roll <= 12)).toBe(true);
+    expect(L.getCriticalInjury('head', 12).name).toBe('H12');
+    expect(L.getCriticalInjury('body', 2).name).toBe('B2');
+    // clamp 2-12
+    expect(L.getCriticalInjury('body', 1).name).toBe('B2');
+    expect(L.getCriticalInjury('head', 99).name).toBe('H12');
 
-    // Flat input works too; a missing location+roll throws as before.
+    // A missing location+roll throws as before.
     L.setCatalogSnapshot({
-      'critical-injuries': [{ name: 'Only Body', location: 'body', roll: 3, effect: 'x', death_save_penalty: 0, treatment_dv: 13 }],
+      'critical-injuries': [{ name: 'Only Body', location: 'body', roll: 3, effect: 'x', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 }],
     });
     expect(L.getCriticalInjuries()).toHaveLength(1);
     expect(L.getCriticalInjury('body', 3).name).toBe('Only Body');
     expect(() => L.getCriticalInjury('head', 3)).toThrow(/No critical injury found for head roll 3/);
+  });
+
+  it('the legacy {body,head} injury table is not accepted: getCriticalInjuries() is []', async () => {
+    const L = await freshLoader();
+    silenceWarn();
+    L.setCatalogSnapshot({
+      'critical-injuries': { body: { '1': { name: 'B1', effect: 'x', death_save_penalty: 0, treatment_dv: 13 } }, head: {} },
+    });
+    expect(L.getCriticalInjuries()).toEqual([]);
   });
 
   it('empty read before hydration returns [] and warns once per category', async () => {

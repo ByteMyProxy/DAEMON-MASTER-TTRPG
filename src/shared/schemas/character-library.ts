@@ -59,7 +59,12 @@ const criticalInjuryItemSchema = {
     name: { type: 'string' as const, maxLength: 200 },
     effect: { type: 'string' as const, maxLength: 500 },
     body_part: { type: 'string' as const, enum: ['head', 'body'] },
-    treated: { type: 'boolean' as const }
+    treated: { type: 'boolean' as const },
+    roll: { type: 'integer' as const, minimum: 2, maximum: 12 },
+    death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 10 },
+    quick_fix: { type: 'string' as const, maxLength: 500 },
+    treatment: { type: 'string' as const, maxLength: 500 },
+    quick_fixed: { type: 'boolean' as const }
   },
   additionalProperties: false
 };
@@ -140,7 +145,10 @@ export const LibraryCharacterSchema = {
     money: { type: 'number' as const, minimum: 0, maximum: 100000000 },
     lifepath: { type: 'string' as const, maxLength: 5000 },
     humanity: { type: 'number' as const, minimum: 0, maximum: 100 },
-    death_save: { type: 'number' as const, minimum: 0, maximum: 10 },
+    // Death Save threshold = BODY, which can reach 14 (Implanted Linear Frame; "cannot increase to 15")
+    death_save: { type: 'number' as const, minimum: 0, maximum: 14 },
+    death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 50 },
+    stabilized: { type: 'boolean' as const },
     ip: { type: 'number' as const, minimum: 0, maximum: 10000 },
     wounds: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     conditions: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
@@ -148,7 +156,7 @@ export const LibraryCharacterSchema = {
     role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 }
   },
   additionalProperties: false,
-  maxProperties: 22
+  maxProperties: 24
 };
 
 const ajv = new Ajv();

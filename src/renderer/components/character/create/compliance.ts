@@ -1,6 +1,6 @@
 import type { WizardState } from './wizardState';
-import type { CharacterStats } from '@shared/types/character';
-import { STAT_NAMES, BASIC_SKILLS, BASIC_SKILL_NAMES, getSkillCostMultiplier } from './wizardState';
+import type { CharacterStats, CharacterSkill } from '@shared/types/character';
+import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, getSkillCostMultiplier } from './wizardState';
 import { parseDiceExpression } from './diceUtils';
 import { getWeapons, getArmor, getCyberware } from '@shared/data/GameDataLoader';
 
@@ -21,6 +21,17 @@ export const STAT_POINTS_TOTAL = 62;
 export const SKILL_POINTS_TOTAL = 86;
 export const EQUIPMENT_BUDGET = 2550;
 export const FASHION_BUDGET = 800;
+
+/**
+ * Creation skill points spent (Complete Package): every Level costs its multiplier, Basic Skills
+ * included (no free baseline); the free cultural language costs nothing up to Level 4.
+ */
+export function skillCreationCost(skills: CharacterSkill[]): number {
+  return skills.reduce((sum, s) => {
+    if (s.name === CULTURAL_LANGUAGE.name) return sum + Math.max(0, s.level - CULTURAL_LANGUAGE.level);
+    return sum + s.level * getSkillCostMultiplier(s.name);
+  }, 0);
+}
 
 export function computeEquipmentBudget(state: WizardState): { spent: number; fashionSpent: number } {
   const weaponsCatalog = getWeapons();
@@ -138,12 +149,8 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     }
   }
 
-  // c) Skills total (x2 skills cost double per level above baseline)
-  const skillPointsUsed = skills.reduce((sum, s) => {
-    const baseline = BASIC_SKILL_NAMES.has(s.name) ? 2 : 0;
-    const aboveBaseline = s.level - baseline;
-    return sum + aboveBaseline * getSkillCostMultiplier(s.name);
-  }, 0);
+  // c) Skills total (every Level paid, x2 skills cost 2 points per level)
+  const skillPointsUsed = skillCreationCost(skills);
 
   if (skillPointsUsed !== SKILL_POINTS_TOTAL) {
     const diff = Math.abs(skillPointsUsed - SKILL_POINTS_TOTAL);
@@ -155,12 +162,19 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     });
   }
 
-  // d) Basic skills minimum
+  // d) Basic skills minimum (2) and creation maximum (6)
   for (const skill of skills) {
     if (BASIC_SKILL_NAMES.has(skill.name) && skill.level < 2) {
       warnings.push({
         field: `skills.${skill.name}`,
         message: `Basic skill ${skill.name} is below minimum (2)`,
+        severity: 'warning',
+      });
+    }
+    if (skill.level > CREATION_MAX_SKILL_LEVEL) {
+      warnings.push({
+        field: `skills.${skill.name}`,
+        message: `${skill.name} exceeds the creation maximum (${CREATION_MAX_SKILL_LEVEL})`,
         severity: 'warning',
       });
     }

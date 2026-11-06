@@ -2,17 +2,19 @@
   {
     "name": "[EXAMPLE] Sample Body Injury",
     "location": "body",
-    "roll": 1,
+    "roll": 2,
     "effect": "Placeholder entry. Import a sourcebook to replace the example data.",
-    "death_save_penalty": 0,
-    "treatment_dv": 13
+    "quick_fix": "N/A",
+    "treatment": "Surgery DV17",
+    "death_save_penalty": 0
   },
   {
     "name": "[EXAMPLE] Sample Head Injury",
     "location": "head",
-    "roll": 1,
+    "roll": 2,
     "effect": "Placeholder entry. Import a sourcebook to replace the example data.",
-    "death_save_penalty": 0,
-    "treatment_dv": 13
+    "quick_fix": "N/A",
+    "treatment": "Surgery DV17",
+    "death_save_penalty": 0
   }
 ]

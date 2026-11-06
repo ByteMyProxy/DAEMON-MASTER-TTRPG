@@ -43,10 +43,13 @@ const LIMB_TYPES = ['arm', 'leg', 'both', 'covering'];
 const GEAR_QUALITIES = ['poor', 'standard', 'excellent'];
 const PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'];
 const COMBAT_PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice'];
-const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'fighting', 'performance', 'ranged_weapon', 'social', 'technique'];
+/** Skill categories; shared with the extractor's SKILL_SCHEMA enum. */
+export const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'fighting', 'performance', 'ranged_weapon', 'social', 'technique'] as const;
 const SKILL_STATS: readonly string[] = CHARACTER_STATS;
-const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket'];
-const AMMO_COST_UNITS = ['per_10_units', 'per_unit'];
+/** Ammunition types; shared with the extractor's AMMUNITION_SCHEMA enum. */
+export const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket'] as const;
+/** Ammunition cost units; shared with the extractor's AMMUNITION_SCHEMA enum. */
+export const AMMO_COST_UNITS = ['per_10_units', 'per_unit'] as const;
 
 type Rec = Record<string, unknown>;
 
@@ -232,22 +235,30 @@ function isVehicle(i: unknown): i is CatalogItemMap['vehicles'] {
     optStr(i.notes, 1000);
 }
 
+function intIn(v: unknown, min: number, max: number): boolean {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+}
+
 function isSkill(i: unknown): i is CatalogItemMap['skills'] {
   return isRec(i) && base(i) &&
+    // Skill names become lookup keys (cost multiplier map, dedup): never prototype-named (F1)
+    keyStr(i.name, 200) &&
     // Full 10-stat enum (T1-A5), not derived from base skills.json
     oneOf(i.stat, SKILL_STATS) &&
     oneOf(i.category, SKILL_CATEGORIES) &&
     typeof i.description === 'string' && i.description.length <= 2000 &&
-    optNum(i.cost_multiplier);
+    (i.cost_multiplier === undefined || i.cost_multiplier === 1 || i.cost_multiplier === 2);
 }
 
+// Core Rulebook Critical Injury tables: 2d6 (rolls 2-12), Quick Fix / Treatment text columns.
 function isCriticalInjury(i: unknown): i is CatalogItemMap['critical-injuries'] {
   return isRec(i) && base(i) &&
     (i.location === 'body' || i.location === 'head') &&
-    Number.isInteger(i.roll) && (i.roll as number) >= 1 && (i.roll as number) <= 6 &&
+    intIn(i.roll, 2, 12) &&
     str(i.effect, 2000) &&
-    num(i.death_save_penalty) &&
-    num(i.treatment_dv);
+    str(i.quick_fix, 500) &&
+    str(i.treatment, 500) &&
+    intIn(i.death_save_penalty, 0, 10);
 }
 
 function isAmmunition(i: unknown): i is CatalogItemMap['ammunition'] {
@@ -255,7 +266,8 @@ function isAmmunition(i: unknown): i is CatalogItemMap['ammunition'] {
     validCost(i.cost) &&
     oneOf(i.cost_unit, AMMO_COST_UNITS) &&
     oneOf(i.availability, AVAILABILITIES) &&
-    Array.isArray(i.compatible_ammo_types) && i.compatible_ammo_types.every(t => oneOf(t, AMMO_TYPES)) &&
+    Array.isArray(i.compatible_ammo_types) && i.compatible_ammo_types.length <= 6 &&
+    i.compatible_ammo_types.every(t => oneOf(t, AMMO_TYPES)) &&
     typeof i.effect === 'string' && i.effect.length <= 2000 &&
     optStr(i.requirements, 1000) &&
     optStr(i.restrictions, 1000) &&
@@ -267,7 +279,8 @@ function isWeaponAttachment(i: unknown): i is CatalogItemMap['weapon-attachments
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
     num(i.slot_cost) &&
-    Array.isArray(i.eligible_weapons) && i.eligible_weapons.every(s => typeof s === 'string' && s.length <= 200) &&
+    Array.isArray(i.eligible_weapons) && i.eligible_weapons.length <= 50 &&
+    i.eligible_weapons.every(s => typeof s === 'string' && s.length <= 200) &&
     typeof i.prevents_concealment === 'boolean' &&
     typeof i.effect === 'string' && i.effect.length <= 2000 &&
     optStr(i.special_requirements, 1000) &&

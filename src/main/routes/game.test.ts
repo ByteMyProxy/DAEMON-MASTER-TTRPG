@@ -10,7 +10,7 @@ process.env.NODE_ENV = 'test';
 let campaignId: string;
 
 // Helper to set up world state with a character
-async function setupCharacter(cId: string) {
+async function setupCharacter(cId: string, overrides: Record<string, unknown> = {}) {
   const wsDir = path.join(getDataDir(), 'campaigns', cId);
   await fs.mkdir(wsDir, { recursive: true });
   const worldState = {
@@ -24,7 +24,8 @@ async function setupCharacter(cId: string) {
       cyberware: [],
       skills: [],
       critical_injuries: [],
-      death_save: 0
+      death_save: 0,
+      ...overrides
     },
     npcs: [],
     locations: [],
@@ -136,6 +137,22 @@ describe('Game API - combat', () => {
     expect(res.body.attack).toHaveProperty('dv');
   });
 
+  it('POST /api/game/attack - accepts attack_kind melee', async () => {
+    await setupCharacter(campaignId);
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 5, weapon_damage: '2d6', dv: 13, attack_kind: 'melee' });
+    expect(res.status).toBe(200);
+    if (res.body.attack.hit) expect(res.body.damage.attack_kind).toBe('melee');
+  });
+
+  it('POST /api/game/attack - rejects attack_kind kick', async () => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 5, weapon_damage: '2d6', dv: 13, attack_kind: 'kick' });
+    expect(res.status).toBe(400);
+  });
+
   it('POST /api/game/attack - rejects invalid weapon_damage format', async () => {
     const res = await request(app)
       .post('/api/game/attack')
@@ -222,7 +239,16 @@ describe('Game API - combat', () => {
     expect(res.body).toHaveProperty('sp_after');
   });
 
-  it('POST /api/game/death-save - performs death save', async () => {
+  it('POST /api/game/death-save - 400 when HP > 0 (not Mortally Wounded)', async () => {
+    await setupCharacter(campaignId);
+    const res = await request(app)
+      .post('/api/game/death-save')
+      .send({ campaign_id: campaignId });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/death-save - performs death save at 0 HP', async () => {
+    await setupCharacter(campaignId, { hp: { current: 0, max: 40 } });
     const res = await request(app)
       .post('/api/game/death-save')
       .send({ campaign_id: campaignId });
@@ -322,31 +348,137 @@ describe('Game API - treat injury', () => {
     await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify(worldState, null, 2));
   });
 
-  it('POST /api/game/treat-injury - attempts treatment', async () => {
-    const res = await request(app)
-      .post('/api/game/treat-injury')
-      .send({
-        campaign_id: injuryCampaignId,
-        injury_name: 'Broken Arm',
-        medtech_skill: 5
-      });
+  const treat = (body: Record<string, unknown>) =>
+    request(app).post('/api/game/treat-injury').send({
+      campaign_id: injuryCampaignId,
+      injury_name: 'Broken Arm',
+      body_part: 'body',
+      kind: 'quick_fix',
+      skill: 'Paramedic',
+      skill_level: 5,
+      ...body,
+    });
+
+  it('POST /api/game/treat-injury - attempts a Quick Fix', async () => {
+    const res = await treat({});
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('success');
     expect(res.body).toHaveProperty('roll');
-    expect(res.body).toHaveProperty('dv');
+    expect(res.body).toHaveProperty('dv', 13);
+    expect(res.body).toHaveProperty('kind', 'quick_fix');
+    expect(res.body).toHaveProperty('skill_used', 'Paramedic');
     expect(res.body).toHaveProperty('injury');
     expect(typeof res.body.success).toBe('boolean');
   });
 
   it('POST /api/game/treat-injury - rejects nonexistent injury', async () => {
-    const res = await request(app)
-      .post('/api/game/treat-injury')
-      .send({
-        campaign_id: injuryCampaignId,
-        injury_name: 'Nonexistent Injury',
-        medtech_skill: 5
-      });
+    const res = await treat({ injury_name: 'Nonexistent Injury' });
     expect(res.status).toBe(404);
+  });
+
+  it('POST /api/game/treat-injury - rejects a bad kind', async () => {
+    expect((await treat({ kind: 'surgery' })).status).toBe(400);
+  });
+
+  it('POST /api/game/treat-injury - rejects skill Cybertech', async () => {
+    expect((await treat({ skill: 'Cybertech' })).status).toBe(400);
+  });
+
+  it('POST /api/game/treat-injury - rejects a missing body_part', async () => {
+    expect((await treat({ body_part: undefined })).status).toBe(400);
+  });
+
+  it('POST /api/game/treat-injury - rejects treatment without actor_tech', async () => {
+    expect((await treat({ kind: 'treatment', skill: 'Surgery' })).status).toBe(400);
+  });
+
+  it('POST /api/game/treat-injury - rejects a non-integer skill_level and an out-of-range actor_tech', async () => {
+    expect((await treat({ skill_level: 2.5 })).status).toBe(400);
+    expect((await treat({ skill_level: 11 })).status).toBe(400);
+    expect((await treat({ actor_tech: 0 })).status).toBe(400);
+    expect((await treat({ cybertech: 'yes' })).status).toBe(400);
+  });
+
+  it('POST /api/game/treat-injury - rejects the removed medtech_skill-only body', async () => {
+    const res = await request(app).post('/api/game/treat-injury')
+      .send({ campaign_id: injuryCampaignId, injury_name: 'Broken Arm', medtech_skill: 5 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/treat-injury - Treatment with actor_tech', async () => {
+    const res = await treat({ kind: 'treatment', skill: 'Surgery', skill_level: 6, actor_tech: 7 });
+    expect(res.status).toBe(200);
+    expect(res.body.dv).toBe(13);
+  });
+});
+
+// ================================================================
+// Rest / Stabilize Tests
+// ================================================================
+
+describe('Game API - rest and stabilize', () => {
+  let restCampaignId: string;
+
+  beforeAll(async () => {
+    const res = await request(app)
+      .post('/api/campaigns')
+      .send({ name: 'Rest Test', tone: 'gritty' });
+    restCampaignId = res.body.id;
+  });
+
+  it('POST /api/game/rest - 200 and reports reverted Quick Fixes', async () => {
+    await setupCharacter(restCampaignId, {
+      critical_injuries: [{ name: 'Broken Arm', effect: 'e', body_part: 'body', treated: false, quick_fixed: true }],
+    });
+    const res = await request(app).post('/api/game/rest').send({ campaign_id: restCampaignId });
+    expect(res.status).toBe(200);
+    expect(res.body.reverted).toEqual([{ name: 'Broken Arm', body_part: 'body' }]);
+  });
+
+  it('POST /api/game/rest - pushed: true 200, pushed: "y" 400', async () => {
+    await setupCharacter(restCampaignId, { hp: { current: 20, max: 40 }, stabilized: true });
+    const ok = await request(app).post('/api/game/rest').send({ campaign_id: restCampaignId, pushed: true });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ healed: 0, reopened: true });
+    const bad = await request(app).post('/api/game/rest').send({ campaign_id: restCampaignId, pushed: 'y' });
+    expect(bad.status).toBe(400);
+  });
+
+  it('POST /api/game/rest - rejects an invalid UUID', async () => {
+    expect((await request(app).post('/api/game/rest').send({ campaign_id: 'not-a-uuid' })).status).toBe(400);
+  });
+
+  it('POST /api/game/stabilize - 200 when wounded', async () => {
+    await setupCharacter(restCampaignId, { hp: { current: 0, max: 40 } });
+    const res = await request(app).post('/api/game/stabilize')
+      .send({ campaign_id: restCampaignId, skill: 'Paramedic', skill_level: 6, actor_tech: 6 });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('success');
+    expect(res.body).toHaveProperty('dv', 15);
+    expect(res.body).toHaveProperty('wound_state', 'mortal');
+  });
+
+  it('POST /api/game/stabilize - 400 at full HP', async () => {
+    await setupCharacter(restCampaignId);
+    const res = await request(app).post('/api/game/stabilize')
+      .send({ campaign_id: restCampaignId, skill: 'First Aid', skill_level: 2 });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /api/game/stabilize - rejects skill Cybertech / Surgery and bad levels', async () => {
+    await setupCharacter(restCampaignId, { hp: { current: 10, max: 40 } });
+    const send = (body: Record<string, unknown>) => request(app).post('/api/game/stabilize')
+      .send({ campaign_id: restCampaignId, skill: 'First Aid', skill_level: 2, ...body });
+    expect((await send({ skill: 'Cybertech' })).status).toBe(400);
+    expect((await send({ skill: 'Surgery' })).status).toBe(400);
+    expect((await send({ skill_level: -1 })).status).toBe(400);
+    expect((await send({ actor_tech: 11 })).status).toBe(400);
+  });
+
+  it('POST /api/game/stabilize - rejects an invalid UUID', async () => {
+    const res = await request(app).post('/api/game/stabilize')
+      .send({ campaign_id: 'not-a-uuid', skill: 'First Aid', skill_level: 2 });
+    expect(res.status).toBe(400);
   });
 });
 

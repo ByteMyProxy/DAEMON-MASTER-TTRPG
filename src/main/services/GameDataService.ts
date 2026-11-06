@@ -2,11 +2,12 @@ import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { GameDataCorrection } from '../../shared/types/rag.js';
-import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
 import { RESERVED_SOURCE_NAMES } from '../../shared/data/reservedSourceNames.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { getDataDir } from '../utils/dataDir.js';
 
 type GameDataCache = Record<CatalogCategory, unknown[]>;
@@ -20,33 +21,18 @@ export interface GameDataServiceOptions {
 const DEFAULT_BASE_DATA_DIR = './src/shared/data/cyberpunk-red';
 const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 const DEFAULT_TEMPLATES_DIR = './src/shared/data/templates';
-const MAX_EXPANSION_FILE_BYTES = 5 * 1024 * 1024;  // 5MB per expansion file
 
 // SEC: Explicit allowlist of valid category keys — prevents prototype pollution
 // and injection of unexpected keys from expansion files (A08 mitigation)
 const VALID_CATEGORIES = new Set<CatalogCategory>(CATALOG_CATEGORIES);
 
-// The original 7 categories: the only ones affected by skipBase/fallback (the 4 newer keys
-// always read base JSON) and the only ones purchasable via getItemByKey.
-const ORIGINAL_CATEGORIES: readonly CatalogCategory[] = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'];
-const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>(ORIGINAL_CATEGORIES);
+// The original 7 categories: the only ones purchasable via getItemByKey.
+const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles']);
 
 // SEC: Per-category validators for expansion items and correction upserts/patches.
 // Shared with the renderer-side loader (src/shared/data/catalogGuards.ts) so both agree.
 // Enum allowlists, length caps, validCost and Number.isFinite checks apply (A08, S1, F1).
 const EXPANSION_VALIDATORS = CATALOG_VALIDATORS;
-
-const CORE_SLUG = 'cyberpunk-red';
-
-/** Critical-injury correction keys: `location:name` when the prefix before the first ':' is body|head. */
-function parseInjuryKey(itemName: string): { location?: 'body' | 'head'; name: string } {
-  const idx = itemName.indexOf(':');
-  if (idx !== -1) {
-    const prefix = itemName.slice(0, idx);
-    if (prefix === 'body' || prefix === 'head') return { location: prefix, name: itemName.slice(idx + 1) };
-  }
-  return { name: itemName };
-}
 
 export class GameDataService {
   private cache: GameDataCache | null = null;
@@ -111,19 +97,21 @@ export class GameDataService {
           .map(f => path.join(this.expansionsDir, path.basename(f))) // nosemgrep: path-join-resolve-traversal
       : [];
 
-    // If an expansion file exists for the core rulebook slug, skip the static base catalogs for the
-    // original 7 categories — the expansion file is the authoritative version (it has
-    // extraction_metadata and source tags). Loading both would merge the same items twice.
-    // The 4 newer categories (skills, critical-injuries, ammunition, weapon-attachments) always read base JSON.
-    const expansionSlugs = new Set(expansionFiles.map(f => path.basename(f, '.json')));
-    const skipBase = expansionSlugs.has(CORE_SLUG);
+    // If an expansion file exists for the core rulebook slug, skip the static base catalogs for all 11
+    // categories — the expansion file is the authoritative version (it has extraction_metadata and
+    // source tags). Loading both would merge the same items twice. A category the core file yields
+    // 0 valid items for falls back to the base catalog below.
+    const isCore = (f: string) => path.basename(f, '.json') === CORE_SLUG;
+    const skipBase = expansionFiles.some(isCore);
+    // Core file first (stable sort), so core rows come before supplement rows for dedupByPrecedence.
+    expansionFiles.sort((a, b) => Number(isCore(b)) - Number(isCore(a)));
+    const coreValidCount = {} as Record<CatalogCategory, number>;
+    for (const key of CATALOG_CATEGORIES) coreValidCount[key] = 0;
 
     const base = this.emptyCache();
-    for (const key of CATALOG_CATEGORIES) {
-      if (skipBase && ORIGINAL_CATEGORIES.includes(key)) continue;
-      base[key] = this.readCategory(key);
-    }
-    if (skipBase) {
+    if (!skipBase) {
+      for (const key of CATALOG_CATEGORIES) base[key] = this.readCategory(key);
+    } else {
       console.log('[GameDataService] Core rulebook expansion file found — skipping static base catalogs to prevent duplication.');
     }
 
@@ -174,6 +162,7 @@ export class GameDataService {
           if (catSkipped > 0) {
             console.warn(`[GameDataService] Skipped ${catSkipped} invalid ${key} items from ${sourceName} (failed category validation)`);
           }
+          if (sourceName === CORE_SLUG) coreValidCount[key] += catValid.length;
           base[key].push(...catValid);
         }
       } catch (err) {
@@ -182,22 +171,26 @@ export class GameDataService {
     }
 
     if (skipBase) {
-      // Per-category fallback: if an expansion replaced the base catalogs but produced 0 valid items
-      // for a category (e.g. due to extraction errors), fall back to the static base catalog so the
-      // category is never empty when real data exists. `programs` is handled by the per-item
-      // fallback below instead, so base programs are never appended twice (T1-A2).
-      for (const key of ORIGINAL_CATEGORIES) {
-        if (key === 'programs' || base[key].length > 0) continue;
+      // Per-category fallback: if the core expansion produced 0 valid items for a category (not yet
+      // extracted, or extraction errors), use the static base catalog. Only core items count: a
+      // supplement's rows never suppress the fallback. Base rows are prepended so they keep core
+      // precedence over supplement rows. `programs` is handled by the per-item fallback below
+      // instead, so base programs are never appended twice (T1-A2).
+      for (const key of CATALOG_CATEGORIES) {
+        if (key === 'programs' || coreValidCount[key] > 0) continue;
         try {
           const fallback = this.readCategory(key);
           if (fallback.length > 0) {
-            base[key].push(...fallback);
-            console.log(`[GameDataService] ${key}: expansion returned 0 valid items — fell back to static base catalog (${fallback.length} items)`);
+            base[key] = [...fallback, ...base[key]];
+            console.log(`[GameDataService] ${key}: core expansion returned 0 valid items — fell back to static base catalog (${fallback.length} items)`);
           }
-        } catch { /* unreadable base catalog: keep the category empty */ }
+        } catch { /* unreadable base catalog: keep the category without base rows */ }
       }
-
     }
+
+    // One precedence pass in both modes, after the fallback and before the overlay: core/base rows come
+    // first, so a supplement can never shadow a core/base injury (location|roll) or skill (name).
+    this.dedupByPrecedence(base);
 
     // Read + validate every template file now, BEFORE the overlay: a malformed template then throws before
     // the overlay writes markApplied/markStale to the DB for a load that would be discarded (#258).
@@ -231,6 +224,47 @@ export class GameDataService {
     this.reloadCount++;
     console.log(`[GameDataService] Loaded: ${CATALOG_CATEGORIES.map(k => `${k}=${base[k].length}`).join(', ')}` +
       (filled.length > 0 ? ` (example templates: ${filled.join(', ')})` : ''));
+  }
+
+  /**
+   * Keep the first item per precedenceKey in each PRECEDENCE_CATEGORIES category; drop later duplicates.
+   * Logs dropped counts per category and source only (never item text). Items without a key are kept.
+   */
+  private dedupByPrecedence(data: GameDataCache): void {
+    for (const key of PRECEDENCE_CATEGORIES) {
+      const seen = new Set<string>();
+      const dropped = new Map<string, number>();
+      data[key] = data[key].filter(item => {
+        const k = precedenceKey(key, item);
+        if (k === undefined) return true;
+        if (!seen.has(k)) {
+          seen.add(k);
+          return true;
+        }
+        const src = (item as Record<string, unknown>).source;
+        const label = typeof src === 'string' ? src : 'base catalog';
+        dropped.set(label, (dropped.get(label) ?? 0) + 1);
+        return false;
+      });
+      for (const [label, n] of dropped) {
+        console.warn(`[GameDataService] ${key}: dropped ${n} item(s) from ${label} that duplicate an earlier core/base entry`);
+      }
+    }
+  }
+
+  /**
+   * True when `candidate` would share a key with an item other than items[skip]: the precedenceKey
+   * (injuries `location|roll`, skills lowercase name) or, for injuries, the `location:name` key
+   * (case-insensitive). Keeps the overlay from re-introducing what dedupByPrecedence removes.
+   */
+  private collides(category: CatalogCategory, items: Array<Record<string, unknown>>, candidate: Record<string, unknown>, skip: number): boolean {
+    if (!(PRECEDENCE_CATEGORIES as readonly CatalogCategory[]).includes(category)) return false;
+    const pk = precedenceKey(category, candidate);
+    const ik = category === 'critical-injuries' ? catalogItemKey(category, candidate)?.toLowerCase() : undefined;
+    return items.some((it, j) => j !== skip && (
+      (pk !== undefined && precedenceKey(category, it) === pk) ||
+      (ik !== undefined && catalogItemKey(category, it)?.toLowerCase() === ik)
+    ));
   }
 
   /**
@@ -335,17 +369,22 @@ export class GameDataService {
       }
       const category = c.category as CatalogCategory;
       const items = data[category] as Array<Record<string, unknown>>;
-      const idx = this.findTarget(category, items, c.item_name);
-      if (idx === 'ambiguous') {
+      // SEC (#259): a removal only touches rows of its own source. Removals come from remove-duplicates, which only edits
+      // <slug>.json rows, so untagged base fallback rows and other sourcebooks' same-named rows are never targets
+      const owns = (i: Record<string, unknown>): boolean => i.source === c.sourcebook_slug;
+      const ownIdx: number[] = [];
+      items.forEach((it, k) => { if (owns(it)) ownIdx.push(k); });
+      const found = this.findTarget(category, ownIdx.map(k => items[k]), c.item_name);
+      if (found === 'ambiguous') {
         store.markStale(c.id, 'item_not_found');
         continue;
       }
-      if (idx === -1) {
+      if (found === -1) {
         // Already gone — idempotent
         store.markApplied(c.id);
         continue;
       }
-      items.splice(idx, 1);
+      items.splice(ownIdx[found], 1);
       store.markApplied(c.id);
     }
 
@@ -376,6 +415,11 @@ export class GameDataService {
       const idx = this.findTarget(category, items, c.item_name);
       if (idx === 'ambiguous') {
         store.markStale(c.id, 'item_not_found');
+        continue;
+      }
+      // An injury may not take another injury's location|roll; a skill may not duplicate another name.
+      if (this.collides(category, items, upsertItem, idx)) {
+        store.markStale(c.id, 'invalid_item');
         continue;
       }
       if (idx >= 0) {
@@ -428,7 +472,7 @@ export class GameDataService {
       } else {
         patched[c.field] = c.new_value;
       }
-      if (!EXPANSION_VALIDATORS[category](patched)) {
+      if (!EXPANSION_VALIDATORS[category](patched) || this.collides(category, items, patched, idx)) {
         store.markStale(c.id, 'invalid_item');
         continue;
       }
@@ -518,9 +562,9 @@ export class GameDataService {
   getPrograms():  unknown[] { return this.getAll().programs; }
   getVehicles():  unknown[] { return this.getAll().vehicles; }
 
-  /** Critical injury for a location and d6 roll (clamped 1-6). Never throws; undefined when absent. */
+  /** Critical injury for a location and 2d6 roll (clamped 2-12). Never throws; undefined when absent. */
   getCriticalInjury(location: 'body' | 'head', roll: number): CriticalInjuryRecord | undefined {
-    const clamped = Math.max(1, Math.min(6, roll));
+    const clamped = Math.max(2, Math.min(12, roll));
     return (this.getAll()['critical-injuries'] as CriticalInjuryRecord[])
       .find(i => i.location === location && i.roll === clamped);
   }

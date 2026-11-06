@@ -186,8 +186,8 @@ describe('GET /api/catalog (#250 phase 2)', () => {
 
 const HELLHOUND = { name: 'Hellhound', type: 'black_ice', class: 'Anti-Personnel Black ICE', cost: 500, availability: 'expensive', slot_cost: 2, stats: { per: 9, spd: 9, atk: 9, def: 9, rez: 33 }, effect: 'fire' };
 const TEST_BOOSTER = { name: 'Phase2 Booster', type: 'booster', class: 'Booster', cost: 100, availability: 'premium', slot_cost: 1, stats: { atk: 0, def: 0, rez: 7 }, effect: '+2' };
-const INJURY_BODY = { name: 'Test Fracture', location: 'body', roll: 3, effect: 'test effect', death_save_penalty: 1, treatment_dv: 13 };
-const INJURY_HEAD = { name: 'Test Concussion', location: 'head', roll: 2, effect: 'head effect', death_save_penalty: 1, treatment_dv: 15 };
+const INJURY_BODY = { name: 'Test Fracture', location: 'body', roll: 3, effect: 'test effect', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1 };
+const INJURY_HEAD = { name: 'Test Concussion', location: 'head', roll: 2, effect: 'head effect', quick_fix: 'Paramedic DV15', treatment: 'Surgery DV13', death_save_penalty: 1 };
 
 function seededRng(values: number[]): RngFn {
   let i = 0;
@@ -222,8 +222,8 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const { svc } = makeService({ base: {} });
     const { service, campaignId } = await combatHarness(svc);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    // d10=8 (hit), damage 3d6=[6,6,6]=18 -> HP 0, crit injury d6=3
-    const result = await service.resolveAttack(campaignId, 6, 5, '3d6', 15, 'body', seededRng([8, 6, 6, 6, 3]));
+    // d10=8 (hit), damage 3d6=[6,6,6]=18 -> HP 0; two+ 6s => critical, but the empty catalog yields no record
+    const result = await service.resolveAttack(campaignId, 6, 5, '3d6', 15, 'body', seededRng([8, 6, 6, 6, 1, 2]));
     expect(result.hp_after).toBe(0);
     expect(result.critical_injury).toBeUndefined();
     expect(warn).toHaveBeenCalled();
@@ -232,8 +232,12 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
   it('CombatService applies the critical injury record from the injected GameDataService', async () => {
     const { svc } = makeService({ base: { 'critical-injuries': [INJURY_BODY, INJURY_HEAD] } });
     const { service, campaignId } = await combatHarness(svc);
-    const result = await service.resolveAttack(campaignId, 6, 5, '3d6', 15, 'body', seededRng([8, 6, 6, 6, 3]));
-    expect(result.critical_injury).toEqual({ name: 'Test Fracture', effect: 'test effect', body_part: 'body', treated: false });
+    // d10=8 (hit), damage 3d6=[6,6,6] => critical; injury 2d6=[1,2]=3 => body roll 3
+    const result = await service.resolveAttack(campaignId, 6, 5, '3d6', 15, 'body', seededRng([8, 6, 6, 6, 1, 2]));
+    expect(result.critical_injury).toEqual({
+      name: 'Test Fracture', effect: 'test effect', body_part: 'body', treated: false,
+      roll: 3, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1,
+    });
   });
 
   it('NetrunningService resolves Black ICE and programs from the injected GameDataService', () => {

@@ -39,6 +39,8 @@ export interface ExtractionCategoryMetadata {
   dropped_routing_items?: Array<{ name: string; target: string; ajv_errors: string }>;  // items dropped at gear-routing destination schema check
   dropped_dedup_items?: Array<{ name: string; winning_category: string }>;              // gear items removed by cross-category dedup
   truncated_count?: number;      // items silently cut by mergeTableAndLlmItems cap
+  incomplete_reason?: string;    // fewer rows than the source is known to hold (22 injuries, 66 core skills)
+  derived_fields?: string[];     // fields computed in code rather than read from the source (e.g. ['cost_unit'])
 }
 
 export interface NormalizationWarning {
@@ -56,6 +58,11 @@ export interface ExtractionMetadata {
   fashion: ExtractionCategoryMetadata;
   programs?: ExtractionCategoryMetadata;   // optional: absent in pre-v111 expansion files
   vehicles?: ExtractionCategoryMetadata;   // optional: absent in pre-v111 expansion files
+  // #259 categories: optional, absent in expansion files extracted before they existed
+  skills?: ExtractionCategoryMetadata;
+  'critical-injuries'?: ExtractionCategoryMetadata;
+  ammunition?: ExtractionCategoryMetadata;
+  'weapon-attachments'?: ExtractionCategoryMetadata;
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;

@@ -1,4 +1,5 @@
 import type { ActiveCriticalInjury } from './character.js';
+import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 
 export interface AttackResolution {
   hit: boolean;
@@ -19,8 +20,12 @@ export interface DamageBreakdown {
   raw_damage: number;
   armor_sp: number;
   sp_after_ablation: number;
-  penetrating_damage: number;
+  penetrating_damage: number;   // damage through SP after the hit-location multiplier (bonus excluded)
   location: 'head' | 'body';
+  effective_sp?: number;        // SP used for this hit (half, rounded up, for melee / Martial Arts)
+  multiplier?: number;          // 1, or 2 / 3 for an Aimed Shot to the head
+  bonus_damage?: number;        // 0 or 5 (Critical Injury bonus, never multiplied, never ablates)
+  attack_kind?: AttackKind;
 }
 
 export interface CombatResult {
@@ -37,6 +42,33 @@ export interface DeathSaveResult {
   roll: number;
   target: number;
   survived: boolean;
+}
+
+export interface TreatInjuryResult {
+  success: boolean;
+  roll: number;
+  dv: number;
+  kind: TreatmentKind;
+  skill_used: HealSkill | 'Cybertech';
+  injury: ActiveCriticalInjury;
+}
+
+export interface RestResult {
+  reverted: { name: string; body_part: 'head' | 'body' }[];
+  healed: number;
+  hp_before: number;
+  hp_after: number;
+  reopened: boolean;
+}
+
+export interface StabilizeResult {
+  success: boolean;
+  roll: number;
+  dv: number;
+  wound_state: Exclude<WoundState, 'full'>;
+  hp_before: number;
+  hp_after: number;
+  unconscious: boolean;
 }
 
 export interface HealResult {
@@ -58,5 +90,6 @@ export interface CombatStatus {
     body_sp: { current: number; max: number };
   };
   critical_injuries: ActiveCriticalInjury[];
+  /** Total: running penalty (0-50) + death_save_penalty of every injury whose effect is active. */
   death_save_penalty: number;
 }

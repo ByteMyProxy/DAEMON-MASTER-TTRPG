@@ -19,8 +19,23 @@ export interface DamageResult {
   total: number;
 }
 
-function defaultRng(min: number, max: number): number {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
+/**
+ * Default RNG: uniform integer in [min, max] from the platform CSPRNG (Node >= 19 and browsers expose
+ * `globalThis.crypto`). Rejection sampling avoids modulo bias. Tests inject a seeded RngFn instead.
+ */
+export function defaultRng(min: number, max: number): number {
+  const range = max - min + 1;
+  if (!Number.isInteger(min) || !Number.isInteger(max) || range < 1 || range > 0x100000000) {
+    throw new RangeError('defaultRng: min and max must be integers with 1 <= max - min + 1 <= 2^32');
+  }
+  const limit = Math.floor(0x100000000 / range) * range;
+  const buf = new Uint32Array(1);
+  let x: number;
+  do {
+    globalThis.crypto.getRandomValues(buf);
+    x = buf[0];
+  } while (x >= limit);
+  return min + (x % range);
 }
 
 export function rollD10(rng: RngFn = defaultRng): number {
@@ -72,8 +87,12 @@ export function rollPool(stat: number, skill: number, modifier: number = 0, rng:
   return result;
 }
 
+/**
+ * CPR: a Check succeeds only when it beats the DV ("If your Check is over that amount";
+ * "If you beat the DV (Defender wins in a tie)"). A tie fails.
+ */
 export function checkAgainstDV(rollResult: number, dv: number): boolean {
-  return rollResult >= dv;
+  return rollResult > dv;
 }
 
 export function rollDamage(diceCount: number, sides: number = 6, rng: RngFn = defaultRng): DamageResult {

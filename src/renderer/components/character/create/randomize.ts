@@ -1,5 +1,6 @@
 import type { CharacterStats, CharacterSkill } from '@shared/types/character';
-import { STAT_NAMES, BASIC_SKILL_NAMES, getSkillCostMultiplier } from './wizardState';
+import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, getSkillCostMultiplier } from './wizardState';
+import { skillCreationCost, SKILL_POINTS_TOTAL } from './compliance';
 import { secureRandomInt } from './diceUtils';
 
 /**
@@ -52,45 +53,30 @@ export function randomizeStats(
 }
 
 /**
- * Randomize character skills with an 86-point budget above baseline.
- * Basic skills have baseline 2, others have baseline 0.
- * x2 skills cost double points per level. Max level 6 at creation.
- * Locked skills are preserved.
+ * Randomize character skills with the 86-point Complete Package budget.
+ * Every Level costs points (Basic Skills included); x2 skills cost 2 points per level.
+ * Unlocked Basic Skills reset to 2, other unlocked skills to 0; the free cultural language
+ * is never changed. Max level 6 at creation. Locked skills are preserved; if they already
+ * exceed the budget nothing is distributed (compliance warns).
  */
 export function randomizeSkills(
   current: CharacterSkill[],
   locks: Record<string, boolean>
 ): CharacterSkill[] {
-  const TOTAL_BUDGET = 86;
-  const MAX_SKILL_LEVEL = 6; // Complete Package: no skill above 6 at creation
-
   const result = current.map((skill) => ({ ...skill }));
 
-  let lockedPointsAboveBaseline = 0;
   const unlockedSkills: CharacterSkill[] = [];
-
   for (const skill of result) {
-    const baseline = BASIC_SKILL_NAMES.has(skill.name) ? 2 : 0;
-    if (locks[skill.name]) {
-      const aboveBaseline = Math.max(0, skill.level - baseline);
-      lockedPointsAboveBaseline += aboveBaseline * getSkillCostMultiplier(skill.name);
-    } else {
-      unlockedSkills.push(skill);
-    }
-  }
-
-  const remainingBudget = TOTAL_BUDGET - lockedPointsAboveBaseline;
-
-  // Reset unlocked skills to baseline
-  for (const skill of unlockedSkills) {
+    if (skill.name === CULTURAL_LANGUAGE.name || locks[skill.name]) continue;
     skill.level = BASIC_SKILL_NAMES.has(skill.name) ? 2 : 0;
+    unlockedSkills.push(skill);
   }
 
-  // Distribute remaining points randomly (x2 skills cost 2 per level)
-  let pointsToDistribute = remainingBudget;
+  // Distribute the rest randomly (x2 skills cost 2 per level)
+  let pointsToDistribute = SKILL_POINTS_TOTAL - skillCreationCost(result);
   while (pointsToDistribute > 0) {
     const availableSkills = unlockedSkills.filter(
-      (skill) => skill.level < MAX_SKILL_LEVEL && getSkillCostMultiplier(skill.name) <= pointsToDistribute
+      (skill) => skill.level < CREATION_MAX_SKILL_LEVEL && getSkillCostMultiplier(skill.name) <= pointsToDistribute
     );
     if (availableSkills.length === 0) break;
 
