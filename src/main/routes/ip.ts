@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
+import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 
@@ -66,16 +67,33 @@ router.post('/:campaignId/ip/spend', async (req: Request, res: Response, next: N
     const svc = (req as ServiceRequest).services;
     if (!isValidUUID(req.params.campaignId)) throw new ValidationError('Invalid campaign ID format');
     const body = req.body as Record<string, unknown>;
-    if (typeof body.cost !== 'number' || body.cost <= 0) {
-      throw new ValidationError('cost must be a positive number');
+    if (!Number.isInteger(body.cost) || (body.cost as number) <= 0) {
+      throw new ValidationError('cost must be a positive integer');
+    }
+    if (body.skill_name !== undefined
+      && (typeof body.skill_name !== 'string' || body.skill_name.length < 1 || body.skill_name.length > 200)) {
+      throw new ValidationError('skill_name must be a string of 1-200 characters');
+    }
+    // The server stores the catalog stat; skill_stat is only allowlisted ('' = absent).
+    const skillStat = body.skill_stat === '' ? undefined : body.skill_stat;
+    if (skillStat !== undefined && !(CHARACTER_STATS as readonly unknown[]).includes(skillStat)) {
+      throw new ValidationError('skill_stat must be a character stat');
+    }
+    for (const key of ['skill_level_from', 'skill_level_to', 'role_ability_rank_to'] as const) {
+      if (body[key] !== undefined && !Number.isInteger(body[key])) {
+        throw new ValidationError(`${key} must be an integer`);
+      }
+    }
+    if (body.notes != null && (typeof body.notes !== 'string' || body.notes.length > 2000)) {
+      throw new ValidationError('notes must be <= 2000 characters');
     }
     await svc.ipService.recordSpend(req.params.campaignId, {
-      cost: body.cost,
-      skill_name: typeof body.skill_name === 'string' ? body.skill_name : undefined,
-      skill_stat: typeof body.skill_stat === 'string' ? body.skill_stat : undefined,
-      skill_level_from: typeof body.skill_level_from === 'number' ? body.skill_level_from : undefined,
-      skill_level_to: typeof body.skill_level_to === 'number' ? body.skill_level_to : undefined,
-      role_ability_rank_to: typeof body.role_ability_rank_to === 'number' ? body.role_ability_rank_to : undefined,
+      cost: body.cost as number,
+      skill_name: body.skill_name as string | undefined,
+      skill_stat: skillStat as string | undefined,
+      skill_level_from: body.skill_level_from as number | undefined,
+      skill_level_to: body.skill_level_to as number | undefined,
+      role_ability_rank_to: body.role_ability_rank_to as number | undefined,
       notes: typeof body.notes === 'string' ? body.notes : undefined,
     });
     res.status(204).end();

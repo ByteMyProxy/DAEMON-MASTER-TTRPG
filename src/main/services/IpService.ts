@@ -6,6 +6,10 @@ import type { WorldState } from '../../shared/types/session.js';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import { updateJson } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
+import {
+  MAX_IMPROVEMENT_LEVEL, normSkillName, parseSpecialised, isSpecialisationBase, skillIpCost, roleIpCost,
+} from '../../shared/rules/improvement.js';
+import type { CatalogSkillEntry } from '../../shared/rules/improvement.js';
 
 const WS_DEFAULT: WorldState = {
   character: null,
@@ -74,8 +78,38 @@ export interface IpSpendInput {
   notes?: string;
 }
 
+const MAX_SKILLS = 100;
+
+/** Stored skill levels / role ranks that can still be raised by one. */
+function isStoredLevel(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < MAX_IMPROVEMENT_LEVEL;
+}
+
+/** Stored skill whose name matches by `normSkillName`; null entries and non-string names skipped. */
+function findSkill(skills: unknown[], name: string): { name: string; level?: unknown; stat?: unknown } | undefined {
+  const key = normSkillName(name);
+  return skills.find((s): s is { name: string } =>
+    !!s && typeof s === 'object' && typeof (s as { name?: unknown }).name === 'string'
+    && normSkillName((s as { name: string }).name) === key) as { name: string; level?: unknown; stat?: unknown } | undefined;
+}
+
+export interface IpServiceOptions {
+  dataDir?: string;
+  /** Catalog lookup (exact name or `Base (Specialisation)`); required so costs never fall back silently. */
+  resolveSkill: (name: string) => CatalogSkillEntry | undefined;
+}
+
 export class IpService {
-  constructor(private db: DatabaseService, private dataDir: string = getDataDir()) {}
+  private dataDir: string;
+  private resolveSkill: (name: string) => CatalogSkillEntry | undefined;
+
+  constructor(private db: DatabaseService, opts: IpServiceOptions) {
+    if (!opts || typeof opts.resolveSkill !== 'function') {
+      throw new TypeError('IpService requires a resolveSkill function');
+    }
+    this.dataDir = opts.dataDir ?? getDataDir();
+    this.resolveSkill = opts.resolveSkill;
+  }
 
   private getWorldStatePath(campaignId: string): string {
     return path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is UUID-validated at route layer
@@ -146,7 +180,17 @@ export class IpService {
   }
 
   async recordSpend(campaignId: string, data: IpSpendInput): Promise<void> {
+    const isSkillSpend = data.skill_name !== undefined;
+    const isRoleSpend = data.role_ability_rank_to !== undefined;
+    if (isSkillSpend === isRoleSpend) {
+      throw new ValidationError('Specify exactly one of skill_name or role_ability_rank_to');
+    }
+
     let newBalance = 0;
+    // Skill outcome shared with the world-state mirror (canonical stored name, new level, stat for a push).
+    let skillUpdate: { name: string; level: number; stat: string } | null = null;
+    let rankUpdate: number | null = null;
+
     this.db.getDatabase().transaction(() => {
       const row = this.db.getDatabase()
         .prepare('SELECT data FROM characters WHERE campaign_id = ?')
@@ -155,45 +199,72 @@ export class IpService {
 
       const charData = JSON.parse(row.data) as CyberpunkCharacter;
       const currentIp = charData.ip ?? 0;
+      let expected: number;
+      let levelFrom: number | null = null;
+      let levelTo: number | null = null;
 
-      if (currentIp < data.cost) throw new ValidationError('Insufficient IP balance');
-
-      if (data.skill_level_to != null && data.skill_level_to > 10) {
-        throw new ValidationError('Skill level cannot exceed 10');
+      if (isSkillSpend) {
+        const skills: unknown[] = Array.isArray(charData.skills) ? charData.skills : [];
+        const trimmed = String(data.skill_name).trim();
+        const parsed = parseSpecialised(trimmed);
+        const cat = this.resolveSkill(trimmed);
+        const canonicalNew = parsed ? `${parsed.base} (${parsed.spec})` : cat?.name ?? trimmed;
+        const existing = findSkill(skills, canonicalNew);
+        if (!existing) {
+          if (!cat) throw new ValidationError('Unknown skill');
+          if (isSpecialisationBase(canonicalNew)) throw new ValidationError('Choose a specialisation');
+          if (skills.length >= MAX_SKILLS) throw new ValidationError('Too many skills');
+        }
+        const canonical = existing?.name ?? canonicalNew;
+        const from = existing ? existing.level ?? 0 : 0;
+        if (from === MAX_IMPROVEMENT_LEVEL) throw new ValidationError('Skill is at maximum level');
+        if (!isStoredLevel(from)) throw new ValidationError('Stored level is invalid');
+        if (data.skill_level_from !== from || data.skill_level_to !== from + 1) {
+          throw new ValidationError('Skill level must rise from the stored level to the next level');
+        }
+        const mult = this.resolveSkill(canonical)?.mult ?? 1;
+        expected = skillIpCost(from + 1, mult);
+        levelFrom = from;
+        levelTo = from + 1;
+        skillUpdate = {
+          name: canonical,
+          level: from + 1,
+          stat: existing ? (typeof existing.stat === 'string' ? existing.stat : '') : cat!.stat,
+        };
+        if (existing) {
+          existing.level = from + 1;
+        } else {
+          skills.push({ name: canonical, level: from + 1, stat: cat!.stat });
+        }
+        charData.skills = skills as CharacterSkill[];
+      } else {
+        const rank = charData.role_ability_rank ?? 0;
+        if (rank === MAX_IMPROVEMENT_LEVEL) throw new ValidationError('Role Ability is at maximum rank');
+        if (!isStoredLevel(rank)) throw new ValidationError('Stored level is invalid');
+        if (data.role_ability_rank_to !== rank + 1) {
+          throw new ValidationError('Role Ability rank must rise from the stored rank to the next rank');
+        }
+        expected = roleIpCost(rank + 1);
+        rankUpdate = rank + 1;
+        charData.role_ability_rank = rank + 1;
       }
 
-      if (data.role_ability_rank_to != null && data.role_ability_rank_to > 10) {
-        throw new ValidationError('Role ability rank cannot exceed 10');
-      }
+      if (data.cost !== expected) throw new ValidationError('cost does not match the rule cost');
+      if (currentIp < expected) throw new ValidationError('Insufficient IP balance');
 
       this.db.getDatabase().prepare(`
         INSERT INTO ip_history (id, campaign_id, session_id, type, total_ip, skill_name, skill_level_from, skill_level_to, notes, created_at)
         VALUES (?, ?, NULL, 'spend', ?, ?, ?, ?, ?, ?)
       `).run(
         randomUUID(), campaignId,
-        -data.cost,
-        data.skill_name ?? null, data.skill_level_from ?? null,
-        data.skill_level_to ?? null, data.notes ?? null,
+        -expected,
+        skillUpdate?.name ?? null, levelFrom, levelTo,
+        data.notes ?? null,
         new Date().toISOString()
       );
 
-      newBalance = currentIp - data.cost;
+      newBalance = currentIp - expected;
       charData.ip = newBalance;
-
-      if (data.skill_name && data.skill_level_to != null) {
-        const skills = charData.skills ?? [];
-        const existing = skills.find((s: CharacterSkill) => s.name === data.skill_name);
-        if (existing) {
-          existing.level = data.skill_level_to;
-        } else {
-          skills.push({ name: data.skill_name, level: data.skill_level_to, stat: data.skill_stat ?? '' });
-          charData.skills = skills;
-        }
-      }
-
-      if (data.role_ability_rank_to != null) {
-        charData.role_ability_rank = data.role_ability_rank_to;
-      }
 
       this.db.getDatabase()
         .prepare('UPDATE characters SET data = json(?) WHERE campaign_id = ?')
@@ -203,18 +274,18 @@ export class IpService {
     await updateJson<WorldState>(this.getWorldStatePath(campaignId), (state) => {
       if (!state.character) return state;
       state.character.ip = newBalance;
-      if (data.skill_name && data.skill_level_to != null) {
-        const skills = state.character.skills ?? [];
-        const existing = skills.find((s: CharacterSkill) => s.name === data.skill_name);
+      if (skillUpdate) {
+        const skills: unknown[] = Array.isArray(state.character.skills) ? state.character.skills : [];
+        const existing = findSkill(skills, skillUpdate.name);
         if (existing) {
-          existing.level = data.skill_level_to;
+          existing.level = skillUpdate.level;
         } else {
-          skills.push({ name: data.skill_name, level: data.skill_level_to, stat: data.skill_stat ?? '' });
-          state.character.skills = skills;
+          skills.push({ name: skillUpdate.name, level: skillUpdate.level, stat: skillUpdate.stat });
         }
+        state.character.skills = skills as CharacterSkill[];
       }
-      if (data.role_ability_rank_to != null) {
-        state.character.role_ability_rank = data.role_ability_rank_to;
+      if (rankUpdate !== null) {
+        state.character.role_ability_rank = rankUpdate;
       }
       return state;
     }, WS_DEFAULT, this.dataDir);

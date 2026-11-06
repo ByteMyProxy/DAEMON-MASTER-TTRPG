@@ -1,0 +1,372 @@
+// #259 Phase 2 (Core Rulebook): two or more damage dice showing 6 inflict a Critical Injury; Mortally Wounded
+// characters suffer one whenever damaged by an attack (and their Death Save Penalty rises by 1). Roll 2d6 on the
+// location table until the target is not already suffering the result. Every Critical Injury deals 5 Bonus Damage
+// directly to HP (no SP, no ablation, no hit-location multiplier). Death Save: d10 + penalty must be under BODY,
+// a natural 10 always fails, every save adds +1 to the running penalty.
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { CombatService } from './CombatService.js';
+import { CampaignManager } from '../campaign/CampaignManager.js';
+import { DatabaseService } from '../database/sqlite.js';
+import { GameDataService } from '../GameDataService.js';
+import { writeJsonAtomic, readJson } from '../../utils/json.js';
+import { ValidationError } from '../../../shared/errors.js';
+import type { WorldState } from '../../../shared/types/session.js';
+import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
+import type { RngFn } from '../../../shared/dice/index.js';
+
+let dir: string;
+let db: DatabaseService;
+let campaignManager: CampaignManager;
+let gameData: GameDataService;
+let service: CombatService;
+
+/** Strict rng: returns the given values in order and throws when an unexpected roll is drawn. */
+function seq(values: number[]): RngFn {
+  let i = 0;
+  return () => {
+    if (i >= values.length) throw new Error(`rng exhausted after ${values.length} rolls`);
+    return values[i++];
+  };
+}
+
+const BODY_INJURIES = [
+  'Dismembered Arm', 'Dismembered Hand', 'Collapsed Lung', 'Broken Ribs', 'Broken Arm', 'Foreign Object',
+  'Broken Leg', 'Torn Muscle', 'Spinal Injury', 'Crushed Fingers', 'Dismembered Leg',
+]; // rolls 2..12
+
+function held(name: string, bodyPart: 'head' | 'body' = 'body', extra: Partial<ActiveCriticalInjury> = {}): ActiveCriticalInjury {
+  return { name, effect: 'e', body_part: bodyPart, treated: false, ...extra };
+}
+
+function wsPath(campaignId: string) {
+  return path.join(dir, 'campaigns', campaignId, 'world-state.json');
+}
+
+async function setup(overrides: Partial<CyberpunkCharacter> = {}) {
+  const campaign = await campaignManager.create({ name: 'Crit', tone: 'gritty' });
+  const state: WorldState = {
+    character: {
+      name: 'V',
+      role: 'Solo',
+      stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 6, BODY: 7, EMP: 5 },
+      hp: { current: 40, max: 40 },
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 } },
+      death_save: 7,
+      critical_injuries: [],
+      ...overrides,
+    },
+    npcs: [], locations: [], facts: [],
+    reputation: { base: 0, faction_modifiers: {} },
+    corpo_heat: { level: 0, decay: 0.1, sources: [] },
+  };
+  await writeJsonAtomic(wsPath(campaign.id), state, dir);
+  return campaign.id;
+}
+
+async function character(campaignId: string): Promise<CyberpunkCharacter> {
+  const state = await readJson<WorldState>(wsPath(campaignId), {} as WorldState, dir);
+  return state.character!;
+}
+
+function stubCatalog(rows: unknown[]): GameDataService {
+  return { getAll: () => ({ 'critical-injuries': rows }) } as unknown as GameDataService;
+}
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'combat-crit-'));
+  db = new DatabaseService(path.join(dir, 'test.sqlite'));
+  campaignManager = new CampaignManager(db, dir);
+  gameData = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
+  gameData.init();
+  service = new CombatService(db, campaignManager, gameData, dir);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// Attack rolls below: stat 6 + skill 5 + d10 8 = 19 vs DV 15 => hit (body, no modifier).
+describe('critical injuries', () => {
+  it('one 6 on the damage dice does not inflict a critical injury', async () => {
+    const id = await setup();
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 3, 2]));
+    expect(r.critical_injury).toBeUndefined();
+    expect(r.damage!.bonus_damage).toBe(0);
+    expect(r.hp_after).toBe(29);
+  });
+
+  it('two 6s on d8 damage dice never trigger', async () => {
+    const id = await setup();
+    const r = await service.resolveAttack(id, 6, 5, '3d8', 15, 'body', seq([8, 6, 6, 2]));
+    expect(r.critical_injury).toBeUndefined();
+    expect(r.hp_after).toBe(26);
+  });
+
+  it('HP reaching 0 without two 6s does not inflict a critical injury', async () => {
+    const id = await setup({ hp: { current: 5, max: 40 } });
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 5, 4, 3]));
+    expect(r.hp_after).toBe(0);
+    expect(r.death_save_required).toBe(true);
+    expect(r.critical_injury).toBeUndefined();
+    expect((await character(id)).death_save_penalty ?? 0).toBe(0);
+  });
+
+  it('two 6s inflict a 2d6 table injury and 5 bonus damage; persisted HP equals hp_after', async () => {
+    const id = await setup();
+    // 3d6 [6,6,2] = 14 through SP 0 => 26, +5 bonus => 21; injury 2d6 [3,2] = 5 => Broken Ribs.
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2, 3, 2]));
+    expect(r.critical_injury).toEqual({
+      name: 'Broken Ribs',
+      effect: expect.any(String),
+      body_part: 'body',
+      treated: false,
+      roll: 5,
+      quick_fix: 'Paramedic DV13',
+      treatment: 'Paramedic DV15 or Surgery DV13',
+      death_save_penalty: 0,
+    });
+    expect(r.damage!.bonus_damage).toBe(5);
+    expect(r.damage!.penetrating_damage).toBe(14);
+    expect(r.hp_after).toBe(21);
+    expect((await character(id)).hp!.current).toBe(21);
+  });
+
+  it('two 6s, 0 penetrating, HP > 0 => HP -5, SP unchanged, penalty unchanged', async () => {
+    const id = await setup({ armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 15, max: 15 } } });
+    // 2d6 [6,6] = 12 vs SP 15 => 0 through; injury 2d6 [4,4] = 8 => Broken Leg.
+    const r = await service.resolveAttack(id, 6, 5, '2d6', 15, 'body', seq([8, 6, 6, 4, 4]));
+    expect(r.damage!.penetrating_damage).toBe(0);
+    expect(r.damage!.sp_after_ablation).toBe(15);
+    expect(r.hp_after).toBe(35);
+    expect(r.critical_injury!.name).toBe('Broken Leg');
+    const c = await character(id);
+    expect(c.armor!.body_sp.current).toBe(15);
+    expect(c.death_save_penalty ?? 0).toBe(0);
+  });
+
+  it('HP 0 + penetrating damage => critical injury and running penalty +1', async () => {
+    const id = await setup({ hp: { current: 0, max: 40 } });
+    // 3d6 [2,3,4] = 9 through; Mortally Wounded => injury 2d6 [3,4] = 7 => Foreign Object.
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 2, 3, 4, 3, 4]));
+    expect(r.critical_injury!.name).toBe('Foreign Object');
+    expect(r.damage!.bonus_damage).toBe(0);
+    expect((await character(id)).death_save_penalty).toBe(1);
+  });
+
+  it('HP 0 + two 6s + 0 penetrating => one injury, penalty +1 once, HP 0', async () => {
+    const id = await setup({
+      hp: { current: 0, max: 40 },
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 15, max: 15 } },
+    });
+    const r = await service.resolveAttack(id, 6, 5, '2d6', 15, 'body', seq([8, 6, 6, 1, 1]));
+    expect(r.critical_injury!.name).toBe('Dismembered Arm');
+    const c = await character(id);
+    expect(c.critical_injuries).toHaveLength(1);
+    expect(c.death_save_penalty).toBe(1);
+    expect(c.hp!.current).toBe(0);
+  });
+
+  it.each([
+    [[3, 4], 'Foreign Object'], [[4, 4], 'Broken Leg'], [[4, 5], 'Torn Muscle'],
+    [[5, 5], 'Spinal Injury'], [[5, 6], 'Crushed Fingers'], [[6, 6], 'Dismembered Leg'],
+  ])('2d6 %j (7-12) is reachable => %s', async (dice, name) => {
+    const id = await setup();
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2, ...dice]));
+    expect(r.critical_injury!.name).toBe(name);
+  });
+
+  it('re-rolls when the rolled injury is already suffered (one unheld row)', async () => {
+    const id = await setup({ critical_injuries: BODY_INJURIES.filter(n => n !== 'Spinal Injury').map(n => held(n)) });
+    // 2d6 [1,1] = 2 (held) => re-roll [5,5] = 10 => Spinal Injury.
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2, 1, 1, 5, 5]));
+    expect(r.critical_injury!.name).toBe('Spinal Injury');
+  });
+
+  it('finds the unheld row by fallback when the rng never rolls it (terminates)', async () => {
+    const id = await setup({ critical_injuries: BODY_INJURIES.filter(n => n !== 'Spinal Injury').map(n => held(n)) });
+    let n = 0;
+    const rng: RngFn = () => (n++ < 4 ? [8, 6, 6, 2][n - 1] : 1); // 2d6 always 2 (held)
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', rng);
+    expect(r.critical_injury!.name).toBe('Spinal Injury');
+  });
+
+  it('terminates when every injury for the location is held: no record, bonus still applied', async () => {
+    const id = await setup({ critical_injuries: BODY_INJURIES.map(n => held(n)) });
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2]));
+    expect(r.critical_injury).toBeUndefined();
+    expect(r.hp_after).toBe(40 - 14 - 5);
+    expect((await character(id)).critical_injuries).toHaveLength(11);
+  });
+
+  it('treated and quick-fixed injuries still count as held', async () => {
+    const injuries = BODY_INJURIES.filter(n => n !== 'Broken Leg').map((n, i) =>
+      held(n, 'body', i % 2 ? { treated: true } : { quick_fixed: true }));
+    const id = await setup({ critical_injuries: injuries });
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2, 4, 4]));
+    expect(r.critical_injury!.name).toBe('Broken Leg');
+  });
+
+  it('a body Foreign Object does not block the head Foreign Object', async () => {
+    const id = await setup({ critical_injuries: [held('Foreign Object', 'body')] });
+    // Aimed Shot: 6 + 5 + 8 - 8 = 11 vs DV 10 => hit; head SP 0.
+    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 6, 6, 2, 3, 4]));
+    expect(r.critical_injury).toMatchObject({ name: 'Foreign Object', body_part: 'head' });
+    expect((await character(id)).critical_injuries).toHaveLength(2);
+  });
+
+  it('40 mortal hits on each location never store more than 22 injuries', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const id = await setup({ hp: { current: 0, max: 40 } });
+    for (let i = 0; i < 40; i++) {
+      await service.resolveAttack(id, 10, 10, '3d6', 1, i % 2 ? 'head' : 'body');
+    }
+    const c = await character(id);
+    expect(c.critical_injuries!.length).toBeLessThanOrEqual(22);
+    const keys = c.critical_injuries!.map(i => `${i.body_part}:${i.name}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(c.death_save_penalty).toBe(40);
+  });
+
+  it('truncates copied text fields and drops out-of-range numbers from the stored record', async () => {
+    const svc = new CombatService(db, campaignManager, stubCatalog([
+      { name: 'Never', location: 'body', roll: 13, effect: 'x', quick_fix: 'N/A', treatment: 'N/A', death_save_penalty: 0 },
+      { name: 'N'.repeat(300), location: 'body', roll: 7, effect: 'E'.repeat(1000), quick_fix: 'Q'.repeat(800), treatment: { bad: 1 }, death_save_penalty: 99 },
+    ]), dir);
+    const id = await setup();
+    const r = await svc.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2, 3, 4]));
+    const inj = r.critical_injury!;
+    expect(inj.name).toHaveLength(200);
+    expect(inj.effect).toHaveLength(500);
+    expect(inj.quick_fix).toHaveLength(500);
+    expect(inj).not.toHaveProperty('treatment');
+    expect(inj).not.toHaveProperty('death_save_penalty');
+    expect(inj.roll).toBe(7);
+  });
+
+  it('a stored injury penalty of 99 counts as 10', async () => {
+    const id = await setup({ critical_injuries: [held('Odd', 'body', { death_save_penalty: 99 })] });
+    expect((await service.getStatus(id)).death_save_penalty).toBe(10);
+  });
+
+  it('combat never modifies death_save (BODY)', async () => {
+    const id = await setup({ hp: { current: 0, max: 40 } });
+    await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 2, 3, 4, 3, 4]));
+    await service.deathSave(id, seq([3]));
+    await service.deathSave(id, seq([9]));
+    expect((await character(id)).death_save).toBe(7);
+  });
+
+  it('empty catalog: bonus damage applies, no injury record, no throw', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const svc = new CombatService(db, campaignManager, stubCatalog([]), dir);
+    const id = await setup();
+    const r = await svc.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2]));
+    expect(r.critical_injury).toBeUndefined();
+    expect(r.hp_after).toBe(21);
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('death save penalty sums death_save_penalty of active injuries (Collapsed Lung 1 + Broken Leg 0 = 1)', async () => {
+    const id = await setup({
+      critical_injuries: [
+        held('Collapsed Lung', 'body', { death_save_penalty: 1 }),
+        held('Broken Leg', 'body', { death_save_penalty: 0 }),
+      ],
+    });
+    expect((await service.getStatus(id)).death_save_penalty).toBe(1);
+  });
+});
+
+describe('deathSave', () => {
+  const mortal = (extra: Partial<CyberpunkCharacter> = {}) => setup({ hp: { current: 0, max: 40 }, ...extra });
+  const body = (BODY: number) => ({ stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 6, BODY, EMP: 5 } });
+
+  it('a natural 10 always fails (even under BODY 14)', async () => {
+    const id = await mortal({ ...body(14), death_save: 14 });
+    const r = await service.deathSave(id, seq([10]));
+    expect(r.survived).toBe(false);
+  });
+
+  it('3 vs BODY 6 survives; target 6', async () => {
+    const id = await mortal({ ...body(6), death_save: 6 });
+    const r = await service.deathSave(id, seq([3]));
+    expect(r).toEqual({ roll: 3, target: 6, survived: true });
+  });
+
+  it('5 + penalty 1 vs BODY 6 fails; target 5', async () => {
+    const id = await mortal({ ...body(6), death_save: 6, death_save_penalty: 1 });
+    const r = await service.deathSave(id, seq([5]));
+    expect(r).toEqual({ roll: 5, target: 5, survived: false });
+  });
+
+  it('the running penalty rises by 1 after a success and after a failure', async () => {
+    const id = await mortal({ ...body(6), death_save: 6 });
+    expect((await service.deathSave(id, seq([2]))).survived).toBe(true);
+    expect((await character(id)).death_save_penalty).toBe(1);
+    expect((await service.deathSave(id, seq([9]))).survived).toBe(false);
+    expect((await character(id)).death_save_penalty).toBe(2);
+  });
+
+  it('active injuries add their penalty; treated and quick-fixed injuries do not', async () => {
+    const id = await mortal({
+      ...body(6),
+      critical_injuries: [
+        held('Collapsed Lung', 'body', { death_save_penalty: 1 }),
+        held('Whiplash', 'head', { death_save_penalty: 1, treated: true }),
+        held('Spinal Injury', 'body', { death_save_penalty: 1, quick_fixed: true }),
+      ],
+    });
+    const r = await service.deathSave(id, seq([5]));
+    expect(r).toEqual({ roll: 5, target: 5, survived: false });
+  });
+
+  it('heal (0 -> 5) leaves the running penalty unchanged', async () => {
+    const id = await mortal({ death_save_penalty: 3 });
+    await service.heal(id, 5);
+    const c = await character(id);
+    expect(c.hp!.current).toBe(5);
+    expect(c.death_save_penalty).toBe(3);
+  });
+
+  it('a legacy character (no penalty fields) has penalty 0', async () => {
+    const id = await mortal({ critical_injuries: [held('Broken Arm')] });
+    expect((await service.getStatus(id)).death_save_penalty).toBe(0);
+  });
+
+  it('uses stats.BODY as threshold when a legacy death_save is BODY + 3', async () => {
+    const id = await mortal({ ...body(6), death_save: 9 });
+    const r = await service.deathSave(id, seq([7]));
+    expect(r).toEqual({ roll: 7, target: 6, survived: false });
+  });
+
+  it('no stats + death_save 6 => threshold 6', async () => {
+    const id = await mortal({ stats: undefined, death_save: 6 });
+    const r = await service.deathSave(id, seq([5]));
+    expect(r).toEqual({ roll: 5, target: 6, survived: true });
+  });
+
+  it('HP 40 => ValidationError, state unchanged', async () => {
+    const id = await setup();
+    const before = fs.readFileSync(wsPath(id), 'utf8');
+    await expect(service.deathSave(id, seq([3]))).rejects.toBeInstanceOf(ValidationError);
+    expect(fs.readFileSync(wsPath(id), 'utf8')).toBe(before);
+  });
+
+  it('missing HP => ValidationError, state unchanged', async () => {
+    const id = await setup({ hp: undefined });
+    const before = fs.readFileSync(wsPath(id), 'utf8');
+    await expect(service.deathSave(id, seq([3]))).rejects.toBeInstanceOf(ValidationError);
+    expect(fs.readFileSync(wsPath(id), 'utf8')).toBe(before);
+  });
+
+  it('60 saves cap the running penalty at 50', async () => {
+    const id = await mortal();
+    for (let i = 0; i < 60; i++) await service.deathSave(id, seq([9]));
+    expect((await character(id)).death_save_penalty).toBe(50);
+  });
+});

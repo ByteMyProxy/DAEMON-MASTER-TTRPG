@@ -114,3 +114,65 @@ describe('Character Library API - CRUD', () => {
     expect(res.status).toBe(404);
   });
 });
+
+// #259 2b-8 / 2b-15: library schema accepts the PDF combat fields
+describe('Character Library API - combat fields (#259)', () => {
+  const create = (data: Record<string, unknown>) =>
+    request(app).post('/api/characters').send({ data: { ...validCharacter, ...data } });
+
+  it('accepts death_save 14 (BODY can reach 14)', async () => {
+    const res = await create({ name: 'DS14', death_save: 14 });
+    expect(res.status).toBe(201);
+    expect(res.body.data.death_save).toBe(14);
+  });
+
+  it('rejects death_save 15', async () => {
+    expect((await create({ name: 'DS15', death_save: 15 })).status).toBe(400);
+  });
+
+  it('accepts death_save_penalty 0-50 integers, rejects 51 and 1.5', async () => {
+    expect((await create({ name: 'Pen50', death_save_penalty: 50 })).status).toBe(201);
+    expect((await create({ name: 'Pen51', death_save_penalty: 51 })).status).toBe(400);
+    expect((await create({ name: 'PenFrac', death_save_penalty: 1.5 })).status).toBe(400);
+  });
+
+  it('accepts an injury with quick_fixed and the table fields', async () => {
+    const res = await create({
+      name: 'Quick Fixed',
+      critical_injuries: [{
+        name: 'Collapsed Lung', effect: 'e', body_part: 'body', treated: false, quick_fixed: true,
+        roll: 4, death_save_penalty: 1, quick_fix: 'Paramedic DV15', treatment: 'Surgery DV15',
+      }],
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.critical_injuries[0].quick_fixed).toBe(true);
+  });
+
+  it('rejects an unknown injury key', async () => {
+    const res = await create({
+      name: 'Bad Injury',
+      critical_injuries: [{ name: 'X', effect: 'e', body_part: 'body', treated: false, treatment_dv: 13 }],
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('rejects injury roll 13 and injury penalty 11', async () => {
+    const base = { name: 'X', effect: 'e', body_part: 'body', treated: false };
+    expect((await create({ name: 'Roll13', critical_injuries: [{ ...base, roll: 13 }] })).status).toBe(400);
+    expect((await create({ name: 'Pen11', critical_injuries: [{ ...base, death_save_penalty: 11 }] })).status).toBe(400);
+  });
+
+  it('accepts stabilized: true, rejects stabilized: "yes"', async () => {
+    expect((await create({ name: 'Stab', stabilized: true })).status).toBe(201);
+    expect((await create({ name: 'StabBad', stabilized: 'yes' })).status).toBe(400);
+  });
+
+  it('a saved character with a Level 8 skill is created and read back unchanged (no creation cap)', async () => {
+    const skills = [{ name: 'Handgun', level: 8, stat: 'REF' }];
+    const res = await create({ name: 'Veteran', skills });
+    expect(res.status).toBe(201);
+    const read = await request(app).get(`/api/characters/${res.body.id}`);
+    expect(read.status).toBe(200);
+    expect(read.body.data.skills).toEqual(skills);
+  });
+});

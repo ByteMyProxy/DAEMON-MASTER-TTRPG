@@ -158,7 +158,8 @@ describe('DELETE /api/sourcebooks/:id reserved source names (#265 Phase B2)', ()
   const withRow = (sourceName: string) => {
     const services = createMockServices();
     const get = services.db.getDatabase().prepare('x').get as ReturnType<typeof vi.fn>;
-    get.mockReturnValue({ id: ID, source_name: sourceName, md_cache_path: null });
+    // 1st get = document lookup; 2nd get = rejectIfExtracting (none running) falls back to the default null
+    get.mockReturnValueOnce({ id: ID, source_name: sourceName, md_cache_path: null });
     return services;
   };
 
@@ -177,6 +178,36 @@ describe('DELETE /api/sourcebooks/:id reserved source names (#265 Phase B2)', ()
     expect(services.chromadb.deleteCollection).toHaveBeenCalledTimes(1);
     expect(services.chromadb.deleteCollection).toHaveBeenCalledWith('global_my-book_chunks');
     expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe('DELETE vs re-extract race (#259 security)', () => {
+  const ID = '77777777-7777-4777-8777-777777777777';
+
+  it('re-extract and a second DELETE get 409 while a DELETE awaits ChromaDB', async () => {
+    const services = createMockServices();
+    const get = services.db.getDatabase().prepare('x').get as ReturnType<typeof vi.fn>;
+    const row = { id: ID, source_name: 'my-book', md_cache_path: null, game_data_status: 'extraction_complete' };
+    // DELETE: doc lookup, extraction guard (none running); then re-extract lookup, second DELETE lookup + guard
+    get.mockReturnValueOnce(row).mockReturnValueOnce(null).mockReturnValueOnce(row).mockReturnValueOnce(row).mockReturnValueOnce(null);
+    let release!: () => void;
+    (services.chromadb.deleteCollection as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise<void>(r => { release = r; }));
+    const app = buildApp(services);
+
+    const first = request(app).delete(`/api/sourcebooks/${ID}`).then(r => r);
+    await vi.waitFor(() => expect(services.chromadb.deleteCollection).toHaveBeenCalled());
+
+    const reextract = await request(app).post(`/api/sourcebooks/${ID}/re-extract`).send({});
+    expect(reextract.status).toBe(409);
+    const second = await request(app).delete(`/api/sourcebooks/${ID}`);
+    expect(second.status).toBe(409);
+    // PATCH enabled would rename the file in the gap between DELETE's two unlinks
+    get.mockReturnValueOnce({ id: ID, source_name: 'my-book', enabled: 1 }).mockReturnValueOnce(null);
+    const patched = await request(app).patch(`/api/sourcebooks/${ID}/enabled`).send({ enabled: true });
+    expect(patched.status).toBe(409);
+
+    release();
+    expect((await first).status).toBe(204);
   });
 });
 

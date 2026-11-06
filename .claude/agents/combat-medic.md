@@ -83,7 +83,7 @@ Expected outcome: [result if successful]
 
 ## Rule References
 
-- `src/shared/data/cyberpunk-red/critical-injuries.json` — Body and head injury tables with treatment DVs
+- `src/shared/data/cyberpunk-red/critical-injuries.json` — Body and head 2d6 injury tables (rolls 2-12) with verbatim Quick Fix / Treatment text (skill + DV, `N/A`, or "Quick Fix removes Injury Effect permanently") and `death_save_penalty`
 - `src/shared/types/combat.ts` — CombatStatus, HealResult, CombatResult, DeathSaveResult
 - `src/shared/types/character.ts` — ActiveCriticalInjury (name, effect, body_part, treated)
 

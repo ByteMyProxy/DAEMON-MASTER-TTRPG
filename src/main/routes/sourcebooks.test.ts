@@ -59,13 +59,8 @@ function createMockServices(overrides = {}) {
       syncGameData: vi.fn().mockResolvedValue(undefined)
     },
     gameDataService: {
-      getWeapons: vi.fn().mockReturnValue([{ name: 'Pistol' }]),
-      getArmor: vi.fn().mockReturnValue([]),
-      getCyberware: vi.fn().mockReturnValue([]),
-      getGear: vi.fn().mockReturnValue([]),
-      getFashion: vi.fn().mockReturnValue([]),
-      getPrograms: vi.fn().mockReturnValue([]),
-      getVehicles: vi.fn().mockReturnValue([]),
+      // #259: /catalog reads getAll()[category]
+      getAll: vi.fn().mockReturnValue({ weapons: [{ name: 'Pistol' }], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [] }),
       reloadGameData: vi.fn(),
     },
     gameDataExtractor: {
@@ -716,11 +711,11 @@ describe('#258 templates', () => {
     const services = createMockServices({
       gameDataService: {
         ...createMockServices().gameDataService,
-        getWeapons: vi.fn().mockReturnValue([
+        getAll: vi.fn().mockReturnValue({ weapons: [
           { name: '[EXAMPLE] Sample Pistol', source: 'template', cost: 100 },
           { name: 'Off Book', source: 'disabled-book', cost: 10 },
           { name: 'Core Item', cost: 5 },
-        ]),
+        ] }),
       },
     });
     const res = await request(buildApp(services)).get('/api/sourcebooks/catalog?category=weapons');

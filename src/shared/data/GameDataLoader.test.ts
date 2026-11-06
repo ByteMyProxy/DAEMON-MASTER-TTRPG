@@ -18,13 +18,15 @@ import {
   getCyberwareByName,
   getCyberwareByCategory,
   getCyberwareOptions,
-  getCriticalInjury
+  getCriticalInjury,
+  getSkillCostMultiplier
 } from './GameDataLoader.js';
 
 // The loader starts empty (#250): seed it from the real base catalog via GameDataService.
 // A temp empty expansionsDir keeps a local data/expansions/cyberpunk-red.json from flipping skipBase.
 // #255 replaces this seed with fixtures.
 let expansionsDir: string;
+let baseCatalog: ReturnType<GameDataService['getAll']>;
 
 beforeAll(() => {
   expansionsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdl-test-expansions-'));
@@ -33,7 +35,8 @@ beforeAll(() => {
     expansionsDir,
   });
   svc.init();
-  setCatalogSnapshot(svc.getAll());
+  baseCatalog = svc.getAll();
+  setCatalogSnapshot(baseCatalog);
 });
 
 afterAll(() => {
@@ -307,46 +310,81 @@ describe('GameDataLoader', () => {
   });
 
   describe('getCriticalInjuries', () => {
-    it('returns a flat array of 12 records (6 body + 6 head)', () => {
+    it('returns a flat array of 22 records (11 body + 11 head, 2d6 rolls 2-12)', () => {
       const records = getCriticalInjuries();
       expect(Array.isArray(records)).toBe(true);
-      expect(records).toHaveLength(12);
-      expect(records.filter(r => r.location === 'body')).toHaveLength(6);
-      expect(records.filter(r => r.location === 'head')).toHaveLength(6);
-      expect(records.find(r => r.location === 'body' && r.roll === 1)?.name).toBe('Broken Ribs');
-      expect(records.find(r => r.location === 'head' && r.roll === 6)?.name).toBe('Crushed Windpipe');
+      expect(records).toHaveLength(22);
+      for (const location of ['body', 'head'] as const) {
+        expect(records.filter(r => r.location === location).map(r => r.roll).sort((a, b) => a - b))
+          .toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      }
+      // PDF: body 2 Dismembered Arm, body 12 Dismembered Leg, head 2 Lost Eye, head 12 Lost Ear
+      expect(records.find(r => r.location === 'body' && r.roll === 2)?.name).toBe('Dismembered Arm');
+      expect(records.find(r => r.location === 'body' && r.roll === 12)?.name).toBe('Dismembered Leg');
+      expect(records.find(r => r.location === 'head' && r.roll === 2)?.name).toBe('Lost Eye');
+      expect(records.find(r => r.location === 'head' && r.roll === 12)?.name).toBe('Lost Ear');
     });
   });
 
   describe('getCriticalInjury', () => {
-    it('returns body critical injury', () => {
-      const injury = getCriticalInjury('body', 3);
-      expect(injury).toHaveProperty('name');
-      expect(injury).toHaveProperty('effect');
-      expect(injury).toHaveProperty('death_save_penalty');
-      expect(injury).toHaveProperty('treatment_dv');
+    it('returns the PDF body roll 7 record with quick_fix and treatment text', () => {
+      const injury = getCriticalInjury('body', 7);
+      expect(injury.name).toBe('Foreign Object');
+      expect(injury.quick_fix).toBe('First Aid or Paramedic DV13');
+      expect(injury.treatment).toBe('Quick Fix removes Injury Effect permanently');
+      expect(injury.death_save_penalty).toBe(0);
+      expect(injury).not.toHaveProperty('treatment_dv');
     });
 
-    it('returns head critical injury', () => {
-      const injury = getCriticalInjury('head', 5);
-      expect(injury).toHaveProperty('name');
-      expect(injury).toHaveProperty('effect');
+    it('returns the PDF head roll 9 record (Cracked Skull, penalty 1)', () => {
+      const injury = getCriticalInjury('head', 9);
+      expect(injury.name).toBe('Cracked Skull');
+      expect(injury.quick_fix).toBe('Paramedic DV15');
+      expect(injury.treatment).toBe('Paramedic or Surgery DV15');
+      expect(injury.death_save_penalty).toBe(1);
     });
 
-    it('clamps roll to 1-6 range', () => {
-      const injury1 = getCriticalInjury('body', 0);
-      const injury2 = getCriticalInjury('body', 1);
-      expect(injury1).toEqual(injury2);
-
-      const injury3 = getCriticalInjury('body', 10);
-      const injury4 = getCriticalInjury('body', 6);
-      expect(injury3).toEqual(injury4);
+    it('clamps roll to the 2-12 range', () => {
+      expect(getCriticalInjury('body', 1)).toEqual(getCriticalInjury('body', 2));
+      expect(getCriticalInjury('body', 0)).toEqual(getCriticalInjury('body', 2));
+      expect(getCriticalInjury('head', 13)).toEqual(getCriticalInjury('head', 12));
     });
 
-    it('throws error for missing injury', () => {
-      // This test validates error handling, though current implementation should never throw
-      // since we clamp to 1-6 range
-      expect(() => getCriticalInjury('body', 3)).not.toThrow();
+    it('does not throw for any roll 2-12 on the base table', () => {
+      for (let r = 2; r <= 12; r++) {
+        expect(() => getCriticalInjury('body', r)).not.toThrow();
+        expect(() => getCriticalInjury('head', r)).not.toThrow();
+      }
+    });
+  });
+
+  describe('getSkillCostMultiplier (catalog-driven (x2))', () => {
+    it('is 2 for the base-catalog (x2) skills, case-insensitive and for specialisation variants', () => {
+      expect(getSkillCostMultiplier('Martial Arts')).toBe(2);
+      expect(getSkillCostMultiplier('martial arts')).toBe(2);
+      expect(getSkillCostMultiplier('Martial Arts (Karate)')).toBe(2);
+      expect(getSkillCostMultiplier('Autofire')).toBe(2);
+    });
+
+    it('is 1 for typical and unknown skills', () => {
+      expect(getSkillCostMultiplier('Handgun')).toBe(1);
+      expect(getSkillCostMultiplier('No Such Skill')).toBe(1);
+    });
+
+    it('rebuilds the map after a new snapshot', () => {
+      try {
+        setCatalogSnapshot({ skills: [
+          { name: 'Handgun', stat: 'REF', category: 'ranged_weapon', description: 'x', cost_multiplier: 2 },
+          { name: 'Martial Arts', stat: 'DEX', category: 'fighting', description: 'x' },
+        ] });
+        expect(getSkillCostMultiplier('Handgun')).toBe(2);
+        expect(getSkillCostMultiplier('Martial Arts')).toBe(1);
+        setCatalogSnapshot({ skills: [] });
+        expect(getSkillCostMultiplier('Handgun')).toBe(1);
+      } finally {
+        setCatalogSnapshot(baseCatalog);
+      }
+      expect(getSkillCostMultiplier('Martial Arts')).toBe(2);
     });
   });
 

@@ -1,8 +1,10 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjury, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
+import { buildSkillCatalogMap, skillMultiplier } from '../rules/improvement.js';
+import type { SkillCatalogMap } from '../rules/improvement.js';
 
 /** The loader has no vehicles accessor: vehicles are accepted by setCatalogSnapshot and ignored. */
 type LoaderCategory = Exclude<CatalogCategory, 'vehicles'>;
@@ -60,6 +62,8 @@ function buildSnapshot(categories: Partial<Record<CatalogCategory, unknown>>): {
 let snapshot: Snapshot = emptySnapshot();
 let report: CatalogLoadReport = { dropped: {}, hydrated: false };
 const warnedEmpty = new Set<LoaderCategory>();
+// Built lazily from snapshot.skills; reset whenever the snapshot is replaced.
+let skillCatalogMap: SkillCatalogMap | null = null;
 
 /** Read a category; an empty read before hydration warns once per category. */
 function read<K extends LoaderCategory>(category: K): Snapshot[K] {
@@ -75,6 +79,7 @@ function read<K extends LoaderCategory>(category: K): Snapshot[K] {
 export function setCatalogSnapshot(categories: Partial<Record<CatalogCategory, unknown>>): CatalogLoadReport {
   const { next, dropped } = buildSnapshot(categories);
   snapshot = next;
+  skillCatalogMap = null;
   report = { dropped, hydrated: true };
   return report;
 }
@@ -103,6 +108,12 @@ export function getSkills(): Skill[] {
   return read('skills');
 }
 
+/** Creation/IP cost multiplier from the catalog (`cost_multiplier: 2` => 2, incl. specialisation variants); 1 when unresolved or empty. */
+export function getSkillCostMultiplier(name: string): 1 | 2 {
+  if (!skillCatalogMap) skillCatalogMap = buildSkillCatalogMap(snapshot.skills);
+  return skillMultiplier(skillCatalogMap, name);
+}
+
 export function getWeaponByName(name: string): Weapon | undefined {
   return read('weapons').find(w => w.name === name);
 }
@@ -119,8 +130,9 @@ export function getCyberwareOptions(foundationName: string): Cyberware[] {
   return read('cyberware').filter(c => c.requires === foundationName);
 }
 
-export function getCriticalInjury(location: 'body' | 'head', roll: number): CriticalInjury {
-  const clamped = Math.max(1, Math.min(6, roll));
+/** Critical injury for a location and 2d6 roll (clamped 2-12). Throws when the table has no such row. */
+export function getCriticalInjury(location: 'body' | 'head', roll: number): CriticalInjuryRecord {
+  const clamped = Math.max(2, Math.min(12, roll));
   const injury = read('critical-injuries').find(r => r.location === location && r.roll === clamped);
   if (!injury) {
     throw new Error(`No critical injury found for ${location} roll ${roll}`);

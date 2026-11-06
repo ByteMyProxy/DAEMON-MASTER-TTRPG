@@ -6,7 +6,7 @@ import { updateJson, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
+import type { ActiveCriticalInjury, CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   CombatResult,
   DeathSaveResult,
@@ -15,15 +15,67 @@ import type {
   CombatStatus,
   DamageBreakdown,
   AttackResolution,
+  TreatInjuryResult,
+  RestResult,
+  StabilizeResult,
 } from '../../../shared/types/combat.js';
 import { safeNumber } from '../../../shared/utils/math.js';
-import { rollPool, rollDamage, rollD6, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
+import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import {
+  parseTreatmentOptions,
+  woundState,
+  stabilizationDv,
+  injuryEffectActive,
+  hasEnhancedAntibodies,
+  HEAL_SKILLS,
+  STABILIZE_SKILLS,
+  TREATMENT_KINDS,
+} from '../../../shared/combat/rules.js';
+import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
+
+/** Running Death Save Penalty bounds (write and read). */
+const MAX_RUNNING_PENALTY = 50;
+/** Per-injury Base Death Save Penalty bounds. */
+const MAX_INJURY_PENALTY = 10;
+/** 11 body + 11 head table rows. */
+const MAX_STORED_INJURIES = 22;
+const MAX_INJURY_SAMPLES = 1000;
+const CRITICAL_BONUS_DAMAGE = 5;
+
+type InjuryRow = {
+  name: string;
+  location: 'head' | 'body';
+  roll: number;
+  effect?: unknown;
+  quick_fix?: unknown;
+  treatment?: unknown;
+  death_save_penalty?: unknown;
+};
+
+/** Integer clamp; non-numbers count as `lo`. */
+function clampInt(value: unknown, lo: number, hi: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return lo;
+  return Math.min(hi, Math.max(lo, Math.trunc(value)));
+}
+
+function isIntIn(value: unknown, lo: number, hi: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= lo && value <= hi;
+}
+
+function bumpRunningPenalty(character: CyberpunkCharacter): void {
+  character.death_save_penalty = clampInt(clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY) + 1, 0, MAX_RUNNING_PENALTY);
+}
+
+/** 2d6 probability weight of a roll 2-12 (2 and 12 => 1, 7 => 6). */
+function twoD6Weight(roll: number): number {
+  return 6 - Math.abs(roll - 7);
+}
 
 const DEFAULT_WORLD_STATE: WorldState = {
   character: null,
@@ -102,17 +154,81 @@ export class CombatService {
   }
 
   private getInjuries(state: WorldState): ActiveCriticalInjury[] {
-    return state.character?.critical_injuries ?? [];
+    const injuries = state.character?.critical_injuries;
+    return Array.isArray(injuries) ? injuries.filter(i => i && typeof i === 'object') : [];
   }
 
+  /** Running penalty (0-50) + the Base penalty of every injury whose effect is active (0-10 each). */
   private getDeathSavePenalty(state: WorldState): number {
+    const running = clampInt(state.character?.death_save_penalty, 0, MAX_RUNNING_PENALTY);
+    return this.getInjuries(state).reduce(
+      (penalty, injury) => penalty + (injuryEffectActive(injury) ? clampInt(injury.death_save_penalty, 0, MAX_INJURY_PENALTY) : 0),
+      running,
+    );
+  }
+
+  private injuryRows(): InjuryRow[] {
+    const rows: unknown = this.gameDataService.getAll()['critical-injuries'];
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((r): r is InjuryRow => {
+      if (!r || typeof r !== 'object') return false;
+      const row = r as Record<string, unknown>;
+      return typeof row.name === 'string' && (row.location === 'head' || row.location === 'body') && isIntIn(row.roll, 2, 12);
+    });
+  }
+
+  private catalogInjury(location: 'head' | 'body', name: string): InjuryRow | undefined {
+    return this.injuryRows().find(r => r.location === location && r.name === name);
+  }
+
+  private hasActiveInjury(state: WorldState, bodyPart: 'head' | 'body', lowerName: string): boolean {
+    return this.getInjuries(state).some(i =>
+      i.body_part === bodyPart && typeof i.name === 'string' && i.name.toLowerCase() === lowerName && injuryEffectActive(i));
+  }
+
+  /**
+   * Roll 2d6 on the location table until the result is an injury the target is not already suffering
+   * (treated and quick-fixed injuries count as held). After MAX_INJURY_SAMPLES rejections, pick among the
+   * unheld rows weighted by their 2d6 probability. Returns undefined when nothing is left to suffer.
+   */
+  private rollUnheldInjury(location: 'head' | 'body', state: WorldState, rng?: RngFn): ActiveCriticalInjury | undefined {
     const injuries = this.getInjuries(state);
-    return injuries.reduce((penalty, injury) => {
-      if (!injury.treated) {
-        return penalty + 1;
-      }
-      return penalty;
-    }, state.character?.death_save ?? 0);
+    if (injuries.length >= MAX_STORED_INJURIES) return undefined;
+    const held = new Set(
+      injuries
+        .filter(i => typeof i.name === 'string' && typeof i.body_part === 'string')
+        .map(i => `${i.body_part}:${i.name}`.toLowerCase()),
+    );
+    const candidates = this.injuryRows().filter(r =>
+      r.location === location && !held.has(`${r.location}:${r.name.slice(0, 200)}`.toLowerCase()));
+    if (candidates.length === 0) {
+      // Never throw mid-combat: an empty/partial/exhausted table just skips the injury record
+      console.warn(`[CombatService] No unheld critical injury in catalog for ${location}; skipping injury`);
+      return undefined;
+    }
+
+    let row: InjuryRow | undefined;
+    for (let attempt = 0; attempt < MAX_INJURY_SAMPLES && !row; attempt++) {
+      const roll = rollDice(2, 6, rng).total;
+      row = candidates.find(c => c.roll === roll);
+    }
+    if (!row) {
+      const total = candidates.reduce((sum, c) => sum + twoD6Weight(c.roll), 0);
+      let pick = clampInt(rollDice(1, total, rng).total, 1, total);
+      row = candidates.find(c => (pick -= twoD6Weight(c.roll)) <= 0) ?? candidates[0];
+    }
+
+    const record: ActiveCriticalInjury = {
+      name: row.name.slice(0, 200),
+      effect: typeof row.effect === 'string' ? row.effect.slice(0, 500) : '',
+      body_part: location,
+      treated: false,
+      roll: row.roll,
+    };
+    if (typeof row.quick_fix === 'string') record.quick_fix = row.quick_fix.slice(0, 500);
+    if (typeof row.treatment === 'string') record.treatment = row.treatment.slice(0, 500);
+    if (isIntIn(row.death_save_penalty, 0, MAX_INJURY_PENALTY)) record.death_save_penalty = row.death_save_penalty;
+    return record;
   }
 
   async resolveAttack(
@@ -124,6 +240,7 @@ export class CombatService {
     location: 'head' | 'body' = 'body',
     rng?: RngFn,
     weaponQuality?: 'poor' | 'standard' | 'excellent',
+    attackKind: AttackKind = 'ranged',
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -135,7 +252,10 @@ export class CombatService {
       (state) => {
         if (!state.character) throw new ValidationError('No character in campaign');
 
-        const poolResult = rollPool(attackerStat, attackerSkill, 0, rng);
+        // The head is only reachable by an Aimed Shot: -8 to the Check
+        const aimed = location === 'head';
+        const modifier = aimed ? -8 : 0;
+        const poolResult = rollPool(attackerStat, attackerSkill, modifier, rng);
         const hit = checkAgainstDV(poolResult.total, dv);
 
         const jammed = weaponQuality === 'poor' && poolResult.fumble ? true : undefined;
@@ -148,7 +268,7 @@ export class CombatService {
           d10Roll: poolResult.d10Roll,
           stat: attackerStat,
           skill: attackerSkill,
-          modifier: 0,
+          modifier,
           explodingD10: poolResult.explodingD10,
           penaltyD10: poolResult.penaltyD10,
           weapon_jammed: jammed,
@@ -181,66 +301,73 @@ export class CombatService {
         const armorSp = this.getArmorSp(state);
         const locationArmor = location === 'head' ? armorSp.head : armorSp.body;
 
+        // Melee weapons and Martial Arts ignore half the SP (round up); Brawling and ranged use the full SP
         const currentSp = locationArmor.current;
-        const newSp = safeNumber(Math.max(0, currentSp - 1)); // SP ablation
-        const penetrating = safeNumber(Math.max(0, damageRoll.total - currentSp));
+        const halves = attackKind === 'melee' || attackKind === 'martial_arts';
+        const effectiveSp = halves ? Math.ceil(currentSp / 2) : currentSp;
+        const throughSp = safeNumber(Math.max(0, damageRoll.total - effectiveSp));
+        // Armor ablates only "if you ended up taking any damage"
+        const newSp = throughSp > 0 ? safeNumber(Math.max(0, currentSp - 1)) : currentSp;
+        // Aimed head shot: damage through SP x2, x3 with an active Cracked Skull (evaluated before this hit's injury)
+        const multiplier = aimed ? (this.hasActiveInjury(state, 'head', 'cracked skull') ? 3 : 2) : 1;
+        const penetrating = safeNumber(throughSp * multiplier);
+        let newHp = safeNumber(Math.max(0, hpBefore - penetrating));
 
-        // Update armor SP
-        if (!state.character.armor || typeof state.character.armor !== 'object') {
-          state.character.armor = {
-            head_sp: { current: 0, max: 0 },
-            body_sp: { current: 0, max: 0 },
+        if (newSp !== currentSp) {
+          if (!state.character.armor || typeof state.character.armor !== 'object') {
+            state.character.armor = {
+              head_sp: { current: 0, max: 0 },
+              body_sp: { current: 0, max: 0 },
+            };
+          }
+          const structured = state.character.armor as {
+            head_sp: { current: number; max: number };
+            body_sp: { current: number; max: number };
           };
+          if (location === 'head') structured.head_sp.current = newSp;
+          else structured.body_sp.current = newSp;
         }
-        const structured = state.character.armor as {
-          head_sp: { current: number; max: number };
-          body_sp: { current: number; max: number };
-        };
-        if (location === 'head') structured.head_sp.current = newSp;
-        else structured.body_sp.current = newSp;
 
-        // Apply HP damage
-        const newHp = safeNumber(Math.max(0, hpBefore - penetrating));
+        // Critical Injury: two or more damage dice showing 6 (d6 damage); 5 Bonus Damage straight to HP
+        // (no SP, no ablation, never multiplied). Mortally Wounded targets suffer one whenever damaged
+        // and their running Death Save Penalty rises by 1. At most one injury per hit.
+        const sixes = diceSides === 6 ? damageRoll.rolls.filter(r => r === 6).length : 0;
+        const critical = sixes >= 2;
+        if (critical) newHp = safeNumber(Math.max(0, newHp - CRITICAL_BONUS_DAMAGE));
+        const damaged = penetrating > 0 || critical;
+        const mortal = hpBefore <= 0 && damaged;
+        if (mortal) bumpRunningPenalty(state.character);
+
+        let critInjury: ActiveCriticalInjury | undefined;
+        if (critical || mortal) {
+          critInjury = this.rollUnheldInjury(location, state, rng);
+          if (critInjury) {
+            if (!Array.isArray(state.character.critical_injuries)) state.character.critical_injuries = [];
+            state.character.critical_injuries.push(critInjury);
+          }
+        }
+
         if (!state.character.hp) state.character.hp = { current: 40, max: 40 };
         state.character.hp.current = newHp;
 
         const damage: DamageBreakdown = {
           raw_damage: damageRoll.total,
           armor_sp: currentSp,
+          effective_sp: effectiveSp,
           sp_after_ablation: newSp,
+          multiplier,
           penetrating_damage: penetrating,
+          bonus_damage: critical ? CRITICAL_BONUS_DAMAGE : 0,
+          attack_kind: attackKind,
           location,
         };
-
-        // Check for critical injury (HP <= 0 or single hit >= half max HP)
-        const maxHp = hp.max;
-        let critInjury: ActiveCriticalInjury | undefined;
-        if (newHp <= 0 || penetrating >= maxHp / 2) {
-          const injuryRoll = rollD6(rng);
-          const injury = this.gameDataService.getCriticalInjury(location, injuryRoll);
-          if (!injury) {
-            // Never throw mid-combat: an empty/partial injury table just skips the injury
-            console.warn(`[CombatService] No critical injury in catalog for ${location} roll ${injuryRoll}; skipping injury`);
-          } else {
-            critInjury = {
-              name: injury.name,
-              effect: injury.effect,
-              body_part: location,
-              treated: false,
-            };
-            if (!state.character.critical_injuries) {
-              state.character.critical_injuries = [];
-            }
-            state.character.critical_injuries.push(critInjury);
-          }
-        }
 
         result = {
           attack,
           damage,
           hp_before: hpBefore,
           hp_after: newHp,
-          critical_injury: critInjury,
+          critical_injury: critInjury ? { ...critInjury } : undefined,
           death_save_required: newHp <= 0,
           weapon_jammed: jammed,
         };
@@ -335,51 +462,79 @@ export class CombatService {
     return result!;
   }
 
+  /**
+   * Quick Fix (removes the Injury Effect until the end of the day; self allowed) or Treatment (removes it
+   * permanently; never self-performed, so the treater's TECH is required). Skill and DV come from the
+   * injury's table text (stored copy, else the catalog row); `cybertech` rolls Cybertech at the option's DV
+   * for a cyberware body part.
+   */
   async treatInjury(
     campaignId: string,
-    injuryName: string,
-    medtechSkill: number,
+    opts: {
+      injuryName: string;
+      bodyPart: 'head' | 'body';
+      kind: TreatmentKind;
+      skill: HealSkill;
+      skillLevel: number;
+      actorTech?: number;
+      cybertech?: boolean;
+    },
     rng?: RngFn,
-  ): Promise<{
-    success: boolean;
-    roll: number;
-    dv: number;
-    injury: ActiveCriticalInjury;
-  }> {
+  ): Promise<TreatInjuryResult> {
+    const { injuryName, bodyPart, kind, skill, skillLevel, actorTech, cybertech } = opts;
+    if (!TREATMENT_KINDS.includes(kind)) throw new ValidationError('Invalid treatment kind');
+    if (!HEAL_SKILLS.includes(skill)) throw new ValidationError('Invalid treatment skill');
+    if (kind === 'treatment' && actorTech === undefined) {
+      throw new ValidationError("Treatment requires the treater's TECH (it cannot be self-performed)");
+    }
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
 
-    let treatResult:
-      | {
-          success: boolean;
-          roll: number;
-          dv: number;
-          injury: ActiveCriticalInjury;
-        }
-      | undefined;
+    let treatResult: TreatInjuryResult | undefined;
 
     await updateJson<WorldState>(
       wsPath,
       (state) => {
         if (!state.character) throw new ValidationError('No character in campaign');
 
-        const injuries = state.character.critical_injuries ?? [];
-        const injury = injuries.find((i) => i.name === injuryName && !i.treated);
-        if (!injury) throw new NotFoundError('Untreated injury');
+        const injury = this.getInjuries(state)
+          .find((i) => i.name === injuryName && i.body_part === bodyPart && !i.treated);
+        if (!injury) throw new NotFoundError('Injury');
 
-        const treatmentDv = 13;
-        const techStat = state.character.stats?.TECH ?? 5;
-        const poolResult = rollPool(techStat, medtechSkill, 0, rng);
-        const success = checkAgainstDV(poolResult.total, treatmentDv);
+        const row = this.catalogInjury(bodyPart, injuryName);
+        const quickFixText = typeof injury.quick_fix === 'string' ? injury.quick_fix : row?.quick_fix;
+        const treatmentText = typeof injury.treatment === 'string' ? injury.treatment : row?.treatment;
+
+        const options = parseTreatmentOptions(kind === 'quick_fix' ? quickFixText : treatmentText);
+        if (options === 'N/A') throw new ValidationError('No Quick Fix/Treatment for this injury');
+        if (options === 'permanent') {
+          if (kind === 'treatment') throw new ValidationError('A Quick Fix heals this injury permanently');
+          throw new ValidationError('Treatment text not machine-readable');
+        }
+        if (options === null) throw new ValidationError('Treatment text not machine-readable');
+        const option = options.find(o => o.skill === skill);
+        if (!option) throw new ValidationError('Skill is not an option for this injury');
+        if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
+
+        const tech = actorTech ?? state.character.stats?.TECH ?? 5;
+        const poolResult = rollPool(tech, skillLevel, 0, rng);
+        const success = checkAgainstDV(poolResult.total, option.dv);
 
         if (success) {
-          injury.treated = true;
+          if (kind === 'quick_fix' && parseTreatmentOptions(treatmentText) !== 'permanent') {
+            injury.quick_fixed = true;
+          } else {
+            injury.treated = true;
+            delete injury.quick_fixed;
+          }
         }
 
         treatResult = {
           success,
           roll: poolResult.total,
-          dv: treatmentDv,
+          dv: option.dv,
+          kind,
+          skill_used: cybertech ? 'Cybertech' : skill,
           injury: { ...injury },
         };
 
@@ -390,6 +545,119 @@ export class CombatService {
     );
 
     return treatResult!;
+  }
+
+  /**
+   * End of day: every Quick Fix wears off. A stabilized character heals BODY HP (x2 with Enhanced
+   * Antibodies) up to max; `pushed` (did not rest) heals nothing and reopens the wounds (stabilization lost).
+   */
+  async rest(campaignId: string, { pushed = false }: { pushed?: boolean } = {}): Promise<RestResult> {
+    await this.validateCampaign(campaignId);
+    const wsPath = this.getWorldStatePath(campaignId);
+
+    let result: RestResult | undefined;
+
+    await updateJson<WorldState>(
+      wsPath,
+      (state) => {
+        if (!state.character) throw new ValidationError('No character in campaign');
+        const character = state.character;
+
+        const reverted: RestResult['reverted'] = [];
+        for (const injury of this.getInjuries(state)) {
+          if (injury.quick_fixed) {
+            delete injury.quick_fixed;
+            reverted.push({ name: injury.name, body_part: injury.body_part });
+          }
+        }
+
+        const hp = this.getCharacterHp(state);
+        const hpBefore = hp.current;
+        let hpAfter = hpBefore;
+        let reopened = false;
+        if (pushed) {
+          delete character.stabilized;
+          reopened = true;
+        } else if (character.stabilized === true) {
+          const body = clampInt(character.stats?.BODY, 0, 100);
+          const rate = body * (hasEnhancedAntibodies(character) ? 2 : 1);
+          hpAfter = safeNumber(Math.max(hpBefore, Math.min(hp.max, hpBefore + rate)));
+          if (hpAfter !== hpBefore) {
+            if (!character.hp) character.hp = { current: 40, max: 40 };
+            character.hp.current = hpAfter;
+          }
+          if (hpAfter >= hp.max) delete character.stabilized;
+        }
+
+        result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened };
+        return this.validateAndWrite(state);
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+
+    return result!;
+  }
+
+  /**
+   * Stabilization (an Action): TECH + First Aid or Paramedic + 1d10 vs DV10/13/15 by Wound State. Success
+   * marks the patient stabilized; from Mortally Wounded it heals to 1 HP (Unconscious for 1 minute, not
+   * persisted) and resets the running Death Save Penalty to Base (the injury penalties).
+   */
+  async stabilize(
+    campaignId: string,
+    opts: { skill: StabilizeSkill; skillLevel: number; actorTech?: number },
+    rng?: RngFn,
+  ): Promise<StabilizeResult> {
+    if (!STABILIZE_SKILLS.includes(opts.skill)) throw new ValidationError('Stabilization uses First Aid or Paramedic');
+    await this.validateCampaign(campaignId);
+    const wsPath = this.getWorldStatePath(campaignId);
+
+    let result: StabilizeResult | undefined;
+
+    await updateJson<WorldState>(
+      wsPath,
+      (state) => {
+        if (!state.character) throw new ValidationError('No character in campaign');
+        const character = state.character;
+
+        const hp = this.getCharacterHp(state);
+        const ws = woundState(hp.current, hp.max);
+        if (ws === 'full') throw new ValidationError('Not wounded');
+        const dv = stabilizationDv[ws];
+
+        const tech = opts.actorTech ?? character.stats?.TECH ?? 5;
+        const poolResult = rollPool(tech, opts.skillLevel, 0, rng);
+        const success = checkAgainstDV(poolResult.total, dv);
+
+        let hpAfter = hp.current;
+        const unconscious = success && ws === 'mortal';
+        if (success) {
+          character.stabilized = true;
+          if (unconscious) {
+            hpAfter = 1;
+            if (!character.hp) character.hp = { current: 40, max: 40 };
+            character.hp.current = hpAfter;
+            delete character.death_save_penalty;
+          }
+        }
+
+        result = {
+          success,
+          roll: poolResult.total,
+          dv,
+          wound_state: ws,
+          hp_before: hp.current,
+          hp_after: hpAfter,
+          unconscious,
+        };
+        return this.validateAndWrite(state);
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir,
+    );
+
+    return result!;
   }
 
   async repairArmor(
@@ -447,16 +715,17 @@ export class CombatService {
       (state) => {
         if (!state.character) throw new ValidationError('No character in campaign');
 
-        const penalty = this.getDeathSavePenalty(state);
-        const target = Math.max(1, penalty);
-        const roll = rollD10(rng);
-        const survived = roll > target;
+        // Death Saves are only made while Mortally Wounded (HP < 1)
+        const hp = state.character.hp?.current;
+        if (typeof hp !== 'number' || hp > 0) throw new ValidationError('Death save requires 0 HP');
 
-        // If failed, increase death save penalty
-        if (!survived) {
-          if (state.character.death_save === undefined) state.character.death_save = 0;
-          state.character.death_save = safeNumber(state.character.death_save + 1);
-        }
+        // d10 + penalty must be under BODY; a natural 10 always fails; every save adds +1 to the running penalty
+        const threshold = state.character.stats?.BODY || state.character.death_save || 0;
+        const penalty = this.getDeathSavePenalty(state);
+        const roll = rollD10(rng);
+        const survived = roll !== 10 && roll + penalty < threshold;
+        bumpRunningPenalty(state.character);
+        const target = threshold - penalty;
 
         result = { roll, target, survived };
         return this.validateAndWrite(state);

@@ -5,20 +5,21 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { LockToggle } from './LockToggle';
 import { ComplianceBadge } from './ComplianceBadge';
-import { isFieldLocked, BASIC_SKILLS, BASIC_SKILL_NAMES, getSkillCostMultiplier } from './wizardState';
-import { SKILL_POINTS_TOTAL } from './compliance';
+import {
+  isFieldLocked,
+  BASIC_SKILL_NAMES,
+  CULTURAL_LANGUAGE,
+  CREATION_MAX_SKILL_LEVEL,
+  getSkillCostMultiplier,
+  nextSkillLevel,
+} from './wizardState';
+import { SKILL_POINTS_TOTAL, skillCreationCost } from './compliance';
+import { mergeSkills, needsFullSkillList } from './mergeSkills';
 import { getSkills } from '@shared/data/GameDataLoader';
+import { characterSkillName } from '@shared/rules/improvement';
 import type { StepProps } from './WizardShell';
 import type { CharacterSkill, CharacterCyberware } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
-
-const MAX_SKILL_LEVEL = 6; // Complete Package: no skill above 6 at creation
-
-// Skill name mapping for basic skills
-const BASIC_SKILL_MAP: Record<string, string> = {
-  'Language': 'Language (Streetslang)',
-  'Local Expert': 'Local Expert (Your Home)',
-};
 
 const CATEGORY_LABELS: Record<string, string> = {
   awareness: 'Awareness',
@@ -105,58 +106,26 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     const map = new Map<string, string>();
     allSkills.forEach((s) => {
       map.set(s.name, s.description);
-      const mappedName = BASIC_SKILL_MAP[s.name];
-      if (mappedName) map.set(mappedName, s.description);
+      const mappedName = characterSkillName(s.name);
+      if (mappedName !== s.name) map.set(mappedName, s.description);
     });
     return map;
   }, []);
 
-  // Merge basic skills from state with all skills from JSON
-  const mergedSkills = useMemo(() => {
-    const allSkills = getSkills();
-    const stateSkillsMap = new Map<string, CharacterSkill>();
+  // Merge state skills with all catalog skills (core first, deduped, capped)
+  const mergedSkills = useMemo(
+    () => mergeSkills(getSkills(), state.character.skills || []),
+    [state.character.skills]
+  );
 
-    (state.character.skills || []).forEach((skill) => {
-      stateSkillsMap.set(skill.name, skill);
-    });
-
-    const result: CharacterSkill[] = [];
-    const processedNames = new Set<string>();
-
-    allSkills.forEach((jsonSkill: Skill) => {
-      const mappedName = BASIC_SKILL_MAP[jsonSkill.name];
-      const existingSkill = mappedName
-        ? stateSkillsMap.get(mappedName)
-        : stateSkillsMap.get(jsonSkill.name);
-
-      if (existingSkill) {
-        result.push(existingSkill);
-        processedNames.add(existingSkill.name);
-      } else {
-        result.push({
-          name: jsonSkill.name,
-          level: 0,
-          stat: jsonSkill.stat,
-        });
-        processedNames.add(jsonSkill.name);
-      }
-    });
-
-    (state.character.skills || []).forEach((skill) => {
-      if (!processedNames.has(skill.name)) {
-        result.push(skill);
-      }
-    });
-
-    return result;
-  }, [state.character.skills]);
-
-  // Initialize full skill list on mount if only basic skills exist
+  // Load the full catalog skill list once while only the basics + cultural language exist.
+  // The length check stops a re-dispatch loop when the catalog adds nothing (e.g. empty catalog).
   useEffect(() => {
-    if (state.character.skills?.length === BASIC_SKILLS.length) {
+    const skills = state.character.skills || [];
+    if (needsFullSkillList(skills) && mergedSkills.length > skills.length) {
       dispatch({ type: 'SET_FIELD', field: 'skills', value: mergedSkills });
     }
-  }, [state.character.skills?.length, mergedSkills, dispatch]);
+  }, [state.character.skills, mergedSkills, dispatch]);
 
   // Group skills by category
   const groupedSkills = useMemo(() => {
@@ -165,8 +134,8 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 
     allSkills.forEach((skill) => {
       categoryMap.set(skill.name, skill);
-      const mappedName = BASIC_SKILL_MAP[skill.name];
-      if (mappedName) {
+      const mappedName = characterSkillName(skill.name);
+      if (mappedName !== skill.name) {
         categoryMap.set(mappedName, skill);
       }
     });
@@ -251,14 +220,8 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     return filtered;
   }, [groupedSkills, searchFilters]);
 
-  // Calculate points (x2 skills cost double per level above baseline)
-  const pointsUsed = useMemo(() => {
-    return mergedSkills.reduce((sum, s) => {
-      const baseline = BASIC_SKILL_NAMES.has(s.name) ? 2 : 0;
-      const aboveBaseline = s.level - baseline;
-      return sum + aboveBaseline * getSkillCostMultiplier(s.name);
-    }, 0);
-  }, [mergedSkills]);
+  // Calculate points (every Level costs points; x2 skills cost 2 per level; cultural language free)
+  const pointsUsed = useMemo(() => skillCreationCost(mergedSkills), [mergedSkills]);
 
   const pointsRemaining = SKILL_POINTS_TOTAL - pointsUsed;
 
@@ -291,13 +254,13 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     const skill = mergedSkills.find((s) => s.name === skillName);
     if (!skill) return;
 
-    const minLevel = BASIC_SKILL_NAMES.has(skillName) ? 2 : 0;
-    const newLevel = Math.max(minLevel, Math.min(MAX_SKILL_LEVEL, skill.level + delta));
+    const newLevel = nextSkillLevel(skill.level, delta, BASIC_SKILL_NAMES.has(skillName));
 
     dispatch({ type: 'SET_SKILL', name: skillName, level: newLevel, stat: skill.stat });
   };
 
   const isBasicSkill = (name: string) => BASIC_SKILL_NAMES.has(name);
+  const isCulturalLanguage = (name: string) => name === CULTURAL_LANGUAGE.name;
 
   const canDecrement = (skill: CharacterSkill) => {
     const minLevel = isBasicSkill(skill.name) ? 2 : 0;
@@ -306,7 +269,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 
   const canIncrement = (skill: CharacterSkill) => {
     return (
-      skill.level < MAX_SKILL_LEVEL &&
+      skill.level < CREATION_MAX_SKILL_LEVEL &&
       !isFieldLocked(state, skill.name) &&
       pointsRemaining >= getSkillCostMultiplier(skill.name)
     );
@@ -384,11 +347,19 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                   : 'text-danger'
               }`}
             >
-              {pointsRemaining} / {SKILL_POINTS_TOTAL}
+              {pointsRemaining} / {SKILL_POINTS_TOTAL} points
+            </span>
+            <span className="text-xs text-text-muted">
+              {' '}(Basic Skills start at 2 and cost points; Cultural Origin language Level 4 is free)
             </span>
           </div>
-          <span className="text-xs text-text-muted">Max level 6 at creation</span>
+          <span className="text-xs text-text-muted">Max level {CREATION_MAX_SKILL_LEVEL} at creation</span>
         </div>
+        {pointsRemaining < 0 && (
+          <p className="text-xs text-warning">
+            Created with the old rules: reduce skills to fit {SKILL_POINTS_TOTAL}
+          </p>
+        )}
 
         {/* Compliance Badge */}
         <ComplianceBadge warnings={warnings} field="skills" />
@@ -473,9 +444,14 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                                 Basic
                               </Badge>
                             )}
+                            {isCulturalLanguage(skill.name) && (
+                              <Badge variant="outline" className="text-xs flex-shrink-0 text-neon-green border-neon-green/50">
+                                Free
+                              </Badge>
+                            )}
                             {getSkillCostMultiplier(skill.name) === 2 && (
                               <Badge variant="outline" className="text-xs flex-shrink-0 text-warning border-warning/50">
-                                x2
+                                2 points per level
                               </Badge>
                             )}
                             {/* Hover description — show above for last row to avoid clip */}
@@ -507,25 +483,32 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 
                           {/* Controls */}
                           <div className="flex items-center gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleSkillChange(skill.name, -1)}
-                              disabled={!canDecrement(skill)}
-                              className="h-7 w-7 p-0"
-                            >
-                              <Minus className="w-3 h-3" />
-                            </Button>
+                            {isCulturalLanguage(skill.name) ? (
+                              // Fixed at Level 4 during creation: no +/- controls
+                              <span className="w-[60px]" />
+                            ) : (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleSkillChange(skill.name, -1)}
+                                  disabled={!canDecrement(skill)}
+                                  className="h-7 w-7 p-0"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </Button>
 
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleSkillChange(skill.name, 1)}
-                              disabled={!canIncrement(skill)}
-                              className="h-7 w-7 p-0"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => handleSkillChange(skill.name, 1)}
+                                  disabled={!canIncrement(skill)}
+                                  className="h-7 w-7 p-0"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </Button>
+                              </>
+                            )}
 
                             <LockToggle
                               locked={isFieldLocked(state, skill.name)}

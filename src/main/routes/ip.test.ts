@@ -192,7 +192,7 @@ describe('IP API - POST /award', () => {
 // ── recordSpend ─────────────────────────────────────────────────────────────
 
 describe('IP API - POST /spend', () => {
-  it('spends IP and updates character balance', async () => {
+  it('spends IP and updates character balance (Brawling 4 -> 5 costs 100, 20 x next level)', async () => {
     const campaignId = await createCampaign();
     insertCharacter(campaignId, 100);
     // Award first so history has an earn record, then spend
@@ -203,14 +203,14 @@ describe('IP API - POST /spend', () => {
 
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/spend`)
-      .send({ cost: 60, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5 });
+      .send({ cost: 100, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5 });
     expect(res.status).toBe(204);
 
     const histRes = await request(app).get(`/api/campaigns/${campaignId}/ip/history`);
     const spendRecord = (histRes.body.history as Array<{ type: string; total_ip: number; skill_name: string }>)
       .find(h => h.type === 'spend');
     expect(spendRecord).toBeTruthy();
-    expect(spendRecord!.total_ip).toBe(-60);
+    expect(spendRecord!.total_ip).toBe(-100);
     expect(spendRecord!.skill_name).toBe('Brawling');
   });
 
@@ -219,7 +219,7 @@ describe('IP API - POST /spend', () => {
     insertCharacter(campaignId, 10);
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/spend`)
-      .send({ cost: 60 });
+      .send({ role_ability_rank_to: 1, cost: 60 });
     expect(res.status).toBe(400);
   });
 
@@ -235,8 +235,71 @@ describe('IP API - POST /spend', () => {
     const campaignId = await createCampaign();
     const res = await request(app)
       .post(`/api/campaigns/${campaignId}/ip/spend`)
-      .send({ cost: 60 });
+      .send({ role_ability_rank_to: 1, cost: 60 });
     expect(res.status).toBe(404);
+  });
+
+  it('returns 400 when cost 60 is sent for Brawling 4 -> 5 (rule cost 100)', async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 60, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5 });
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 when skipping a level (4 -> 6)', async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 120, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 6 });
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 for a non-integer level', async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 100, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 4.5 });
+    expect(res.status).toBe(400);
+  });
+
+  it('returns 400 for skill_name over 200 chars', async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 20, skill_name: 'x'.repeat(201), skill_level_from: 0, skill_level_to: 1 });
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 for skill_stat 'FOO'", async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 100, skill_name: 'Brawling', skill_stat: 'FOO', skill_level_from: 4, skill_level_to: 5 });
+    expect(res.status).toBe(400);
+  });
+
+  it("treats skill_stat '' as absent (200-range success for an upgrade)", async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 100, skill_name: 'Brawling', skill_stat: '', skill_level_from: 4, skill_level_to: 5 });
+    expect(res.status).toBe(204);
+  });
+
+  it('returns 400 when notes exceed 2000 chars', async () => {
+    const campaignId = await createCampaign();
+    insertCharacter(campaignId, 500);
+    const res = await request(app)
+      .post(`/api/campaigns/${campaignId}/ip/spend`)
+      .send({ cost: 100, skill_name: 'Brawling', skill_level_from: 4, skill_level_to: 5, notes: 'x'.repeat(2001) });
+    expect(res.status).toBe(400);
   });
 });
 

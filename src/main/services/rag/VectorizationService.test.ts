@@ -207,8 +207,8 @@ describe('VectorizationService - syncGameData', () => {
         vehicles: [],
         skills: [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hand-to-hand.' }],
         'critical-injuries': [
-          { name: 'Broken Ribs', location: 'body', roll: 3, effect: 'Movement -2.', death_save_penalty: 0, treatment_dv: 13 },
-          { name: 'Whiplash', location: 'head', roll: 4, effect: 'Death Save +1.', death_save_penalty: 1, treatment_dv: 13 },
+          { name: 'Broken Ribs', location: 'body', roll: 5, effect: 'Movement -2.', quick_fix: 'Paramedic DV13', treatment: 'Paramedic DV15 or Surgery DV13', death_save_penalty: 0 },
+          { name: 'Whiplash', location: 'head', roll: 8, effect: 'Death Save +1.', quick_fix: 'Paramedic DV13', treatment: 'Paramedic or Surgery DV13', death_save_penalty: 1 },
         ],
         ammunition: [{ name: 'Basic Pistol Ammo', cost: 10, cost_unit: 'per_10_units', availability: 'everyday', compatible_ammo_types: ['bullet'], effect: 'Standard.' }],
         'weapon-attachments': [{ name: 'Smartgun Link', cost: 500, availability: 'expensive', slot_cost: 1, eligible_weapons: ['all_ranged'], prevents_concealment: false, effect: '+1 to hit.' }],
@@ -254,6 +254,19 @@ describe('VectorizationService - syncGameData', () => {
     const hasHead = allTexts.some(t => t.includes('head'));
     expect(hasBody).toBe(true);
     expect(hasHead).toBe(true);
+  });
+
+  it('serializes critical-injury Quick Fix and Treatment text (no Treatment DV line)', async () => {
+    await syncVectorService.syncGameData('critical-injuries');
+    const allTexts = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls.flat(2) as string[];
+    const ribs = allTexts.find(t => t.startsWith('Broken Ribs'))!;
+    expect(ribs).toContain('(body, roll 5)');
+    expect(ribs).toContain('Quick Fix: Paramedic DV13');
+    expect(ribs).toContain('Treatment: Paramedic DV15 or Surgery DV13');
+    expect(ribs).not.toContain('Treatment DV');
+    const whiplash = allTexts.find(t => t.startsWith('Whiplash'))!;
+    expect(whiplash).toContain('Death Save Penalty: 1');
+    expect(whiplash).toContain('Treatment: Paramedic or Surgery DV13');
   });
 
   it('serializes ammunition with cost_unit and compatible types', async () => {

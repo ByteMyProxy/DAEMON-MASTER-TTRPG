@@ -1,0 +1,224 @@
+// #259 Phase 3: targeted re-extract against the real filesystem (global temp DATA_DIR from
+// vitest.global-setup.ts; never ./data). Only the LLM and the DB are mocked.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'fs/promises';
+import path from 'path';
+import { GameDataExtractor } from './GameDataExtractor.js';
+import { getDataDir } from '../utils/dataDir.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+
+const VALID_UUID = '12345678-1234-4234-8234-123456789012';
+const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
+const STAGING = path.join(EXPANSIONS, 'staging');
+
+const WEAPON = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'everyday' };
+const CYBERWARE = { name: 'Kept Chip', type: 'neuralware', humanity_loss: '0', cost: 100, description: 'Chip.', install: 'mall' };
+const SKILL_DOC = '## Fighting Skills\n## Brawling ............ DEX\nSkill text.';
+
+let seq = 0;
+let slug = '';
+let stagingPath = '';
+let outputPath = '';
+
+function createMockDb() {
+  const runMock = vi.fn().mockReturnValue({ changes: 1 });
+  const prepareMock = vi.fn().mockReturnValue({ run: runMock });
+  return { getDatabase: vi.fn().mockReturnValue({ prepare: prepareMock }), _runMock: runMock };
+}
+
+function categoryOf(systemPrompt: string): string {
+  return /Extract only (\S+) items/.exec(systemPrompt)?.[1] ?? '?';
+}
+
+function createRoutedLlm(responder: (category: string) => unknown[] = () => []) {
+  return {
+    complete: vi.fn().mockImplementation(async (sys: string) => ({ text: JSON.stringify(responder(categoryOf(sys))), provider: 'cli' })),
+    parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+  };
+}
+
+function existingExpansion(extra: Record<string, unknown> = {}) {
+  return {
+    sourcebook: slug,
+    version: '1.0',
+    extraction_metadata: {
+      weapons: { status: 'success', count: 1 },
+      cyberware: { status: 'success', count: 1, low_confidence_count: 3 },
+      gear: { status: 'success', count: 0 },
+      armor: { status: 'success', count: 0 },
+      fashion: { status: 'success', count: 0 },
+      programs: { status: 'success', count: 0 },
+      vehicles: { status: 'success', count: 0 },
+      extracted_at: '2026-01-01T00:00:00.000Z',
+      normalization_version: 2,
+    },
+    weapons: [WEAPON], cyberware: [CYBERWARE], gear: [], armor: [], fashion: [], programs: [], vehicles: [],
+    ...extra,
+  };
+}
+
+/** Same rules as sourcebooks.ts validateExtractionMetadata: the 5 required category entries + extracted_at. */
+function passesMetadataShape(meta: Record<string, any>): boolean {
+  const entryOk = (e: any) => e && typeof e === 'object' && typeof e.status === 'string' && typeof e.count === 'number';
+  return ['weapons', 'cyberware', 'gear', 'armor', 'fashion'].every(k => entryOk(meta[k]))
+    && typeof meta.extracted_at === 'string';
+}
+
+async function extract(targets: string[], llm = createRoutedLlm(), db = createMockDb()) {
+  await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, stagingPath, targets as any);
+  return { llm, db };
+}
+
+const readOutput = async () => JSON.parse(await fs.readFile(outputPath, 'utf-8'));
+
+beforeEach(async () => {
+  seq++;
+  slug = `targeted-test-${process.pid}-${seq}`;
+  stagingPath = path.join(STAGING, `${slug}.md`);
+  outputPath = path.join(EXPANSIONS, `${slug}.json`);
+  await fs.mkdir(STAGING, { recursive: true });
+  await fs.writeFile(stagingPath, SKILL_DOC, 'utf-8');
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await fs.rm(stagingPath, { force: true });
+  await fs.rm(outputPath, { force: true });
+});
+
+describe('targeted re-extract (real fs)', () => {
+  it('[skills, critical-injuries] keeps untouched weapons/cyberware items and their metadata', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    const llm = createRoutedLlm(cat => (cat === 'skills'
+      ? [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hit things.' }]
+      : []));
+
+    await extract(['skills', 'critical-injuries'], llm);
+
+    const out = await readOutput();
+    expect(out.weapons).toEqual([WEAPON]);
+    expect(out.cyberware).toEqual([CYBERWARE]);
+    expect(out.skills).toEqual([{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hit things.', cost_multiplier: 1 }]);
+    expect(out['critical-injuries']).toEqual([]);
+    expect(out.extraction_metadata.weapons).toEqual({ status: 'success', count: 1 });
+    expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3 });
+    expect(out.extraction_metadata.skills).toMatchObject({ status: 'success', count: 1 });
+    expect(out.extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('every checkpoint keeps untouched categories, has extracted_at and passes the metadata shape check', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    const writeSpy = vi.spyOn(fs, 'writeFile');
+
+    await extract(['skills', 'critical-injuries']);
+
+    // checkpoint and final writes go to a temp file next to the output, then rename (atomic)
+    const writes = writeSpy.mock.calls.filter(c => String(c[0]).startsWith(`${outputPath}.tmp.`)).map(c => JSON.parse(c[1] as string));
+    expect(writes.length).toBeGreaterThanOrEqual(2); // >= 1 checkpoint + final
+    const checkpoints = writes.slice(0, -1);
+    for (const ckpt of checkpoints) {
+      expect(ckpt.weapons).toEqual([WEAPON]);
+      expect(ckpt.cyberware).toEqual([CYBERWARE]);
+      expect(typeof ckpt.extraction_metadata.extracted_at).toBe('string');
+      expect(passesMetadataShape(ckpt.extraction_metadata)).toBe(true);
+    }
+  });
+
+  it('writes atomically: temp file then rename, and leaves no temp file behind', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    const renameSpy = vi.spyOn(fs, 'rename');
+
+    await extract(['skills']);
+
+    expect(renameSpy).toHaveBeenCalled();
+    for (const call of renameSpy.mock.calls) {
+      expect(String(call[0]).startsWith(`${outputPath}.tmp.`)).toBe(true);
+      expect(call[1]).toBe(outputPath);
+    }
+    const leftovers = (await fs.readdir(path.dirname(outputPath))).filter(f => f.includes('.tmp.'));
+    expect(leftovers).toEqual([]);
+    expect(JSON.parse(await fs.readFile(outputPath, 'utf-8')).weapons).toEqual([WEAPON]);
+  });
+
+  it('gear-routed items for a non-target category are ignored and its prevMeta is kept', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    const routed = { name: 'Routed Implant', category: 'Cyberware', type: 'neuralware', humanity_loss: '2', cost: 500, availability: 'expensive', install: 'clinic', description: 'Passes the cyberware schema.' };
+    const llm = createRoutedLlm(cat => (cat === 'gear' ? [routed, { name: 'Torch', category: 'Gear', cost: 10, availability: 'cheap' }] : []));
+
+    await extract(['gear'], llm);
+
+    const out = await readOutput();
+    expect(out.cyberware).toEqual([CYBERWARE]);
+    expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3 });
+    expect(out.gear.map((g: any) => g.name)).toEqual(['Torch']);
+  });
+
+  it('corrupt existing JSON fails the run before any write; file unchanged, no LLM call', async () => {
+    await fs.writeFile(outputPath, '{"weapons": [', 'utf-8');
+    const db = createMockDb();
+    const llm = createRoutedLlm();
+
+    await expect(extract(['skills'], llm, db)).rejects.toThrow();
+
+    expect(await fs.readFile(outputPath, 'utf-8')).toBe('{"weapons": [');
+    expect(llm.complete).not.toHaveBeenCalled();
+    const runs = db._runMock.mock.calls as unknown[][];
+    expect(runs[runs.length - 1][0]).toBe('error');
+  });
+
+  it('wrong-shape existing JSON (category not an array) fails the run; file unchanged', async () => {
+    const bad = JSON.stringify({ ...existingExpansion(), weapons: { name: 'x' } });
+    await fs.writeFile(outputPath, bad, 'utf-8');
+    await expect(extract(['skills'])).rejects.toThrow();
+    expect(await fs.readFile(outputPath, 'utf-8')).toBe(bad);
+  });
+
+  it('existing file over 5 MB fails the run; file unchanged', async () => {
+    const big = JSON.stringify(existingExpansion({ weapons: [{ ...WEAPON, notes: 'n'.repeat(MAX_EXPANSION_FILE_BYTES) }] }));
+    await fs.writeFile(outputPath, big, 'utf-8');
+    const llm = createRoutedLlm();
+    await expect(extract(['skills'], llm)).rejects.toThrow();
+    expect((await fs.readFile(outputPath, 'utf-8')).length).toBe(big.length);
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
+  it('missing existing file (ENOENT) proceeds and writes all 11 categories', async () => {
+    const llm = createRoutedLlm(cat => (cat === 'skills'
+      ? [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hit things.' }]
+      : []));
+    await extract(['skills'], llm);
+    const out = await readOutput();
+    expect(out.skills).toHaveLength(1);
+    expect(out.weapons).toEqual([]);
+    expect(Object.keys(out.extraction_metadata)).toEqual(expect.arrayContaining(['weapons', 'skills', 'weapon-attachments', 'extracted_at']));
+  });
+
+  it('0 new items is not allEmpty when the merged expansion still has items', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    await fs.writeFile(stagingPath, '# No skills here', 'utf-8');
+    const { db } = await extract(['skills']);
+    const runs = db._runMock.mock.calls as unknown[][];
+    expect(runs[runs.length - 1][0]).toBe('extraction_complete');
+  });
+
+  it('merged output over 5 MB is not written (no checkpoint either); file unchanged', async () => {
+    const weapons: unknown[] = [];
+    const notes = 'w'.repeat(990);
+    let doc = existingExpansion({ weapons });
+    while (JSON.stringify(doc).length < MAX_EXPANSION_FILE_BYTES - 300_000) {
+      for (let i = 0; i < 200; i++) weapons.push({ ...WEAPON, name: `W${weapons.length}`, notes });
+      doc = existingExpansion({ weapons });
+    }
+    const original = JSON.stringify(doc);
+    expect(original.length).toBeLessThan(MAX_EXPANSION_FILE_BYTES);
+    await fs.writeFile(outputPath, original, 'utf-8');
+    const gear = Array.from({ length: 400 }, (_, i) => ({ name: `G${i}`, category: 'Gear', cost: 10, availability: 'cheap', description: 'd'.repeat(1900) }));
+    const db = createMockDb();
+
+    await expect(extract(['gear'], createRoutedLlm(cat => (cat === 'gear' ? gear : [])), db)).rejects.toThrow();
+
+    expect(await fs.readFile(outputPath, 'utf-8')).toBe(original);
+    const runs = db._runMock.mock.calls as unknown[][];
+    expect(runs[runs.length - 1][0]).toBe('error');
+  });
+});

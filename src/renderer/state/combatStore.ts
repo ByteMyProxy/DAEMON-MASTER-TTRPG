@@ -1,15 +1,17 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
-import type { CombatStatus, CombatResult, HealResult, RepairResult, DeathSaveResult } from '@shared/types/combat';
-import type { ActiveCriticalInjury } from '@shared/types/character';
+import type {
+  CombatStatus, CombatResult, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult, StabilizeResult,
+} from '@shared/types/combat';
+import { rollD10 } from '@shared/dice/index';
+import type { RngFn } from '@shared/dice/index';
+import { orderInitiative } from '@shared/combat/rules';
 
-// Not exported from combat.ts — define locally from CombatService.treatInjury() return shape
-export interface TreatInjuryResult {
-  success: boolean;
-  roll: number;
-  dv: number;
-  injury: ActiveCriticalInjury;
-}
+/** Id of the synthesized player entry in `initiativeOrder` / `tieBreaks`. */
+export const PLAYER_ID = 'player';
+
+export type CombatActionResult =
+  | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
 
 export interface NpcCombatant {
   id: string;
@@ -23,21 +25,25 @@ export interface NpcCombatant {
 
 interface CombatState {
   status: CombatStatus | null;
-  lastResult: CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | null;
+  lastResult: CombatActionResult | null;
   combatLog: string[]; // capped at 5
   combatants: NpcCombatant[]; // NPCs only (player entry synthesized from status)
+  /** REF + 1d10, or null until rolled (the player is then excluded from ordering and shown last). */
+  playerInitiative: number | null;
+  /** Ids (NPC ids and PLAYER_ID once rolled), highest initiative first, ties re-rolled. */
+  initiativeOrder: string[];
+  /** Settled tie-break d10 rolls per id, kept so unrelated changes never reshuffle a tie. */
+  tieBreaks: Map<string, number[]>;
   round: number;
   activeTurnIndex: number; // index into sorted initiative list
   loading: boolean;
   error: string | null;
 
   fetchStatus: (campaignId: string) => Promise<void>;
-  setLastResult: (
-    result: CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult,
-    logEntry: string,
-  ) => void;
+  setLastResult: (result: CombatActionResult, logEntry: string) => void;
   addLogEntry: (entry: string) => void;
-  addNpc: (npc: Omit<NpcCombatant, 'id'>) => void;
+  rollPlayerInitiative: (ref: number, rng?: RngFn) => number;
+  addNpc: (npc: Omit<NpcCombatant, 'id'>, rng?: RngFn) => void;
   removeNpc: (id: string) => void;
   damageNpc: (id: string, amount: number) => void;
   healNpc: (id: string, amount: number) => void;
@@ -48,11 +54,38 @@ interface CombatState {
   applyPlayerStatusDelta: (field: string, delta: number) => void;
 }
 
-export const useCombatStore = create<CombatState>((set, get) => ({
+function computeOrder(
+  combatants: readonly NpcCombatant[],
+  playerInitiative: number | null,
+  tieBreaks: ReadonlyMap<string, number[]>,
+  rng?: RngFn,
+): { initiativeOrder: string[]; tieBreaks: Map<string, number[]> } {
+  const next = new Map(tieBreaks);
+  const entries = combatants.map((c) => ({ id: c.id, initiative: c.initiative }));
+  if (playerInitiative !== null) entries.push({ id: PLAYER_ID, initiative: playerInitiative });
+  return { initiativeOrder: orderInitiative(entries, rng, next), tieBreaks: next };
+}
+
+/** Render order: `initiativeOrder` (unknown ids dropped), NPCs missing from it, then the player if not yet rolled. */
+export function orderedCombatantIds(
+  s: Pick<CombatState, 'combatants' | 'playerInitiative' | 'initiativeOrder'>,
+): string[] {
+  const npcIds = new Set(s.combatants.map((c) => c.id));
+  const ordered = s.initiativeOrder.filter((id) => npcIds.has(id) || (id === PLAYER_ID && s.playerInitiative !== null));
+  const seen = new Set(ordered);
+  for (const c of s.combatants) if (!seen.has(c.id)) ordered.push(c.id);
+  if (!seen.has(PLAYER_ID)) ordered.push(PLAYER_ID);
+  return ordered;
+}
+
+export const useCombatStore = create<CombatState>((set) => ({
   status: null,
   lastResult: null,
   combatLog: [],
   combatants: [],
+  playerInitiative: null,
+  initiativeOrder: [],
+  tieBreaks: new Map(),
   round: 1,
   activeTurnIndex: 0,
   loading: false,
@@ -74,9 +107,29 @@ export const useCombatStore = create<CombatState>((set, get) => ({
   addLogEntry: (entry) =>
     set((s) => ({ combatLog: [entry, ...s.combatLog].slice(0, 5) })),
 
-  addNpc: (npc) => set((s) => ({ combatants: [...s.combatants, { ...npc, id: crypto.randomUUID() }] })),
+  rollPlayerInitiative: (ref, rng) => {
+    const total = ref + rollD10(rng);
+    set((s) => {
+      const tieBreaks = new Map(s.tieBreaks);
+      tieBreaks.delete(PLAYER_ID); // a new roll: the old tie-break no longer applies
+      return { playerInitiative: total, ...computeOrder(s.combatants, total, tieBreaks, rng) };
+    });
+    return total;
+  },
 
-  removeNpc: (id) => set((s) => ({ combatants: s.combatants.filter((c) => c.id !== id) })),
+  addNpc: (npc, rng) =>
+    set((s) => {
+      const combatants = [...s.combatants, { ...npc, id: crypto.randomUUID() }];
+      return { combatants, ...computeOrder(combatants, s.playerInitiative, s.tieBreaks, rng) };
+    }),
+
+  removeNpc: (id) =>
+    set((s) => {
+      const combatants = s.combatants.filter((c) => c.id !== id);
+      const tieBreaks = new Map(s.tieBreaks);
+      tieBreaks.delete(id);
+      return { combatants, ...computeOrder(combatants, s.playerInitiative, tieBreaks) };
+    }),
 
   damageNpc: (id, amount) =>
     set((s) => ({
@@ -106,8 +159,16 @@ export const useCombatStore = create<CombatState>((set, get) => ({
       return { activeTurnIndex: next % totalCombatants, round: newRound };
     }),
 
-  startCombat: () => set({ round: 1, activeTurnIndex: 0, combatLog: [] }),
-  endCombat: () => set({ combatants: [], round: 1, activeTurnIndex: 0, combatLog: [] }),
+  startCombat: () =>
+    set((s) => ({
+      round: 1, activeTurnIndex: 0, combatLog: [],
+      ...computeOrder(s.combatants, s.playerInitiative, s.tieBreaks),
+    })),
+  endCombat: () =>
+    set({
+      combatants: [], round: 1, activeTurnIndex: 0, combatLog: [],
+      playerInitiative: null, initiativeOrder: [], tieBreaks: new Map(),
+    }),
   clearError: () => set({ error: null }),
 
   applyPlayerStatusDelta: (field, delta) =>

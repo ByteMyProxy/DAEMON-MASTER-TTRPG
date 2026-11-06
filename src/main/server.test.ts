@@ -130,3 +130,16 @@ describe('parseExtractionTimeout', () => {
     expect(parseExtractionTimeout('1800000')).toBe(1_800_000);
   });
 });
+
+describe('#259 category error through the real error handler', () => {
+  it('an unknown catalog category answers 400 with CATEGORY_ERROR (never a sanitised 500)', async () => {
+    const { default: request } = await import('supertest');
+    const { app } = await import('./server.js');
+    const { CATEGORY_ERROR } = await import('../shared/types/gamedata.js');
+    for (const url of ['/api/sourcebooks/catalog?category=bogus', '/api/sourcebooks/12345678-1234-4234-8234-123456789012/items?category=bogus']) {
+      const res = await request(app).get(url);
+      expect(res.status, url).toBe(400);
+      expect(res.body.error, url).toBe(CATEGORY_ERROR);
+    }
+  });
+});

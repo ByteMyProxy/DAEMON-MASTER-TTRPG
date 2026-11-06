@@ -551,19 +551,21 @@ export class VectorizationService {
         })});
       }
 
-      // critical-injuries (flat records: { name, location, roll, effect, ... })
+      // critical-injuries (flat records: { name, location, roll 2-12, effect, quick_fix, treatment, ... })
       if (!category || category === 'critical-injuries') {
         cats.push({ name: 'critical-injuries', items: real('critical-injuries').map(item => {
           const name = defStr(item, 'name', 'Unknown Injury');
           const location = defStr(item, 'location');
           const roll = defStr(item, 'roll');
           const deathSave = defNum(item, 'death_save_penalty');
-          const treatmentDv = defNum(item, 'treatment_dv');
+          const quickFix = defStr(item, 'quick_fix');
+          const treatment = defStr(item, 'treatment');
           const text = [
             `${name} — Critical Injury (${location}, roll ${roll})`,
             defStr(item, 'effect'),
             deathSave ? `Death Save Penalty: ${deathSave}` : '',
-            treatmentDv ? `Treatment DV: ${treatmentDv}` : '',
+            quickFix ? `Quick Fix: ${quickFix}` : '',
+            treatment ? `Treatment: ${treatment}` : '',
           ].filter(Boolean).join('\n');
           return { id: `gamedata:critical-injuries:${location}-${toSlug(name)}`, text, name: `${name} (${location} ${roll})` };
         })});
