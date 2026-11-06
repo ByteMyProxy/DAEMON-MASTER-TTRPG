@@ -1,47 +1,10 @@
 import { CheckCircle, XCircle, Loader2, Circle } from 'lucide-react';
 import type { UploadedSourcebook } from '@/state/sourcebookStore';
 import { EXTRACTION_ORDER, categoryLabel } from './extractionCategories';
+import { getStages, type StageState } from './importStages';
 
 interface ImportProgressCardProps {
   sourcebook: UploadedSourcebook;
-}
-
-type StageState = 'pending' | 'in_progress' | 'complete' | 'error';
-
-interface StageRow {
-  label: string;
-  state: StageState;
-  errorMessage?: string;
-}
-
-function getStages(sourcebook: UploadedSourcebook): StageRow[] {
-  const { status, game_data_status, error_message } = sourcebook;
-
-  // PDF Conversion: done as soon as we're past 'uploaded'
-  const pdfState: StageState =
-    status === 'uploaded' ? 'in_progress'
-    : status === 'error' ? 'error'
-    : 'complete';
-
-  // RAG Vectorization
-  const ragState: StageState =
-    status === 'uploaded' ? 'pending'
-    : status === 'extracting' || status === 'chunking' || status === 'vectorizing' ? 'in_progress'
-    : status === 'ready' ? 'complete'
-    : 'error';
-
-  // Catalog Extraction
-  const gameDataState: StageState =
-    game_data_status === 'pending' || game_data_status === 'staged' ? 'pending'
-    : game_data_status === 'extracting' ? 'in_progress'
-    : game_data_status === 'extraction_complete' ? 'complete'
-    : 'error';  // covers extraction_failed and error
-
-  return [
-    { label: 'PDF Conversion', state: pdfState, errorMessage: pdfState === 'error' ? (error_message ?? 'Conversion failed') : undefined },
-    { label: 'RAG Vectorization', state: ragState, errorMessage: ragState === 'error' ? (error_message ?? 'Vectorization failed') : undefined },
-    { label: 'Catalog Extraction', state: gameDataState, errorMessage: gameDataState === 'error' ? (error_message ?? (game_data_status === 'extraction_failed' ? 'Catalog Extraction Failed (0 items — check timeout)' : 'Extraction failed')) : undefined },
-  ];
 }
 
 function StageIcon({ state }: { state: StageState }) {
