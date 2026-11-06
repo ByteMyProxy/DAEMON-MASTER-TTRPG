@@ -190,6 +190,11 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next();
 });
 
+// Vitest sets NODE_ENV=test (vitest.config.ts also pins it). Skip best-effort import-time work that
+// reaches outside the process (ChromaDB) or resumes jobs from the database, so test files that
+// import this singleton neither touch a real index nor run startup scans unexpectedly (#262).
+const isTestRun = process.env.NODE_ENV === 'test';
+
 // Initialize services
 const db = new DatabaseService();
 const correctionStore = new CorrectionStoreService(db);
@@ -207,9 +212,11 @@ const chromadb = new ChromaDBService(
   process.env.CHROMADB_URL || 'http://localhost:8000'
 );
 // Background: heartbeat ChromaDB + start Ollama model pull (non-blocking)
-chromadb.initialize().catch(err =>
-  console.warn('[Server] ChromaDB initialization warning:', err instanceof Error ? err.message : String(err))
-);
+if (!isTestRun) {
+  chromadb.initialize().catch(err =>
+    console.warn('[Server] ChromaDB initialization warning:', err instanceof Error ? err.message : String(err))
+  );
+}
 
 const pdfExtractor = new PDFExtractor(db, {
   pdfDir: process.env.PDF_DIR || './pdfs',
@@ -246,9 +253,11 @@ const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptB
 const vectorService = new VectorizationService(chromadb, db, gameDataService, extractionLlmClient);
 
 // Non-blocking startup sync — runs after ChromaDB is ready
-vectorService.syncGameData().catch(err =>
-  console.warn('[Server] Startup game data sync failed:', err instanceof Error ? err.message : String(err))
-);
+if (!isTestRun) {
+  vectorService.syncGameData().catch(err =>
+    console.warn('[Server] Startup game data sync failed:', err instanceof Error ? err.message : String(err))
+  );
+}
 
 const llmClient = new LLMClient();
 const hydeLlmClient = new LLMClient({ rateLimitMaxRequests: 10 });
@@ -277,7 +286,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 // Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior
 // server restart or hot-reload that killed processSourcebook mid-execution. The staging file
 // is intentionally retained (see sourcebooks.ts), so we can safely resume from disk.
-(async () => {
+if (!isTestRun) void (async () => {
   try {
     const stagingDir = path.resolve(`${getDataDir()}/expansions/staging`);
     const expansionDir = path.resolve(`${getDataDir()}/expansions`);
@@ -683,7 +692,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 //        Switch to external store (Redis) if multi-process scaling is needed.
 
 // Only start listening if this file is run directly (not imported for testing)
-if (process.env.NODE_ENV !== 'test') {
+if (!isTestRun) {
   app.listen(PORT, () => {
     console.log(`DAEMON//MASTER server running on http://localhost:${PORT}`);
     // Bootstrap core rulebook into ChromaDB (idempotent, non-blocking)
