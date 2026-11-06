@@ -182,6 +182,17 @@ Or use the orchestrator: `/from-issue <number>` (sequences all phases automatica
 
 Unattended epic run: `/from-epic <epic-number> [--dry-run]` runs `/from-issue <child> --auto` for each child in dependency order, tracked in an ultragoal plan (`epic-<N>`). Start from a clean master; type `/goal` once when asked. PRs merge automatically. Children that need a human decision are parked (`status:blocked`, with the reason) and listed, with deferred manual checks, in `.omc/state/batch-review/epic-<N>.md` for one review at the end. Declare dependencies in `.omc/state/<slug>-issues.json` (`depends_on`), not by checklist order. Halts on a red master or an unresolved security finding.
 
+### Runtime verification (container)
+
+For changes that must be checked against the live app (extraction, catalog, UI), including unattended `--auto` runs. The production container is `localhost:3000`; never use the dev server on 3001.
+
+- **Rebuild and start**: `task docker:build` (runs `npm run build` under Node 22, then `docker compose up -d --build`). Run it in the background with a 15-minute limit. Ready when `curl -sf localhost:3000/api/catalog/version` succeeds.
+- **Never interactive**: never run `claude login` or any command that waits for input. If the container's Claude CLI session is not logged in, stop and park or report with that as the reason.
+- **Re-extraction**: upload through `POST /api/sourcebooks/import` with the token from `docker compose exec daemon-master printenv ADMIN_TOKEN`; never print or log the token. Poll `GET /api/sourcebooks/:id/status` with a limit (about 20 minutes), then check `GET /api/catalog?category=<category>` returns a non-zero count of items that pass the validator.
+- **UI checks (Playwright MCP)**: read-only against the live container. Browse and screenshot; do not submit forms that create characters or campaigns on the real data volume unless the run cleans them up. Save screenshots under `.omc/state/batch-review/`.
+- **Values vs the PDF**: use the `pdf-rules-lookup` skill and compare against chunks whose filename is the PDF only (JSON-derived chunks are not authoritative). A mismatch parks the issue. A match is still listed in the batch review as a spot-check.
+- **Human PDF validation** (for example the armor table) cannot happen unattended: defer it to the batch review and list it first.
+
 ### HumanLayer Workflow vs Plan Mode
 
 **Two separate planning systems exist - DO NOT CONFLATE:**
