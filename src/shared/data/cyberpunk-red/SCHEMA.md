@@ -245,15 +245,16 @@ At runtime critical injuries are a **flat array of named records** (like every o
 interface CriticalInjuryRecord {
   name: string;
   location: 'body' | 'head';
-  roll: number;               // integer 1-6
-  effect: string;
-  death_save_penalty: number;
-  treatment_dv: number;
+  roll: number;               // 2d6 result, integer 2-12
+  effect: string;             // "Injury Effect" column, max 2000 chars
+  quick_fix: string;          // "Quick Fix" column verbatim, e.g. "Paramedic DV13", "N/A" (max 500)
+  treatment: string;          // "Treatment" column verbatim, e.g. "Paramedic DV15 or Surgery DV13" (max 500)
+  death_save_penalty: number; // Base Death Save Penalty increase, integer 0-10
   source?: string;
 }
 ```
 
-The committed `critical-injuries.json` still uses the legacy roll-keyed table (`{ body: { "1": {...} }, head: { ... } }`); `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) flattens it on read, and also accepts an already-flat array. Extraction (#259) should emit the flat shape. Names can repeat across body and head, so corrections address records as `location:name` (e.g. `head:Whiplash`); a plain name applies only when it is unique. The legacy table stays in the file until #255 removes the baselines.
+The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the committed `critical-injuries.json` is a flat array of 22 records (11 body + 11 head). `death_save_penalty` is 1 for rows whose effect reads "Base Death Save Penalty is increased by 1", else 0. `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) keeps only integer rolls 2-12 and returns `[]` for non-array input, so the old d6 `{ body: { "1": {...} }, head: {...} }` table is no longer read. Names repeat across body and head (Foreign Object), so corrections address records as `location:name` (e.g. `head:Whiplash`); a plain name applies only when it is unique. A later source never shadows an earlier core/base row with the same `location|roll` (GameDataService precedence pass).
 
 ---
 

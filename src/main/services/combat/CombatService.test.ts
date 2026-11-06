@@ -92,21 +92,30 @@ describe('CombatService', () => {
       expect(result.hp_after).toBe(40);
     });
 
-    it('assigns critical injury when HP reaches 0', async () => {
+    it('assigns a critical injury when two or more damage dice show 6', async () => {
       const campaign = await createCampaignWithCharacter(5, 0);
-      // d10=8 (hit), damage: 3d6=[6,6,6]=18, crit injury d6=1
-      const rng = createSeededRng([8, 6, 6, 6, 1]);
+      // d10=8 (hit), damage: 3d6=[6,6,6]=18, injury 2d6=[2,3]=5 (Broken Ribs)
+      const rng = createSeededRng([8, 6, 6, 6, 2, 3]);
       const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
       expect(result.hp_after).toBe(0);
       expect(result.death_save_required).toBe(true);
       expect(result.critical_injury).toBeDefined();
+      expect(result.critical_injury!.name).toBe('Broken Ribs');
       expect(result.critical_injury!.body_part).toBe('body');
       expect(result.critical_injury!.treated).toBe(false);
     });
 
-    it('persists SP ablation across attacks', async () => {
+    it('does not ablate SP when no damage gets through', async () => {
       const campaign = await createCampaignWithCharacter(40, 11);
-      const rng1 = createSeededRng([8, 1, 1, 1]); // hit, damage 3
+      const rng1 = createSeededRng([8, 1, 1, 1]); // hit, damage 3 vs SP 11
+      await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      const status = await service.getStatus(campaign.id);
+      expect(status.armor.body_sp.current).toBe(11);
+    });
+
+    it('persists SP ablation across attacks when damage gets through', async () => {
+      const campaign = await createCampaignWithCharacter(40, 11);
+      const rng1 = createSeededRng([8, 3, 4, 5]); // hit, damage 12 vs SP 11
       await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
       const status = await service.getStatus(campaign.id);
       expect(status.armor.body_sp.current).toBe(10); // 11 - 1 ablation
@@ -160,26 +169,30 @@ describe('CombatService', () => {
   });
 
   describe('treatInjury', () => {
-    it('treats an injury on success', async () => {
+    it('Quick Fixes a Broken Arm (Paramedic DV13) on success', async () => {
       const campaign = await createCampaignWithCharacter(5, 0);
-      // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, crit d6=1
-      const rng1 = createSeededRng([8, 6, 6, 6, 1]);
+      // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, injury 2d6=[3,3]=6 (Broken Arm)
+      const rng1 = createSeededRng([8, 6, 6, 6, 3, 3]);
       const attackResult = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
-      const injuryName = attackResult.critical_injury!.name;
+      expect(attackResult.critical_injury!.name).toBe('Broken Arm');
 
-      // Treat: d10=9, total=TECH(5)+medtech(6)+9=20, vs DV13=success
+      // Quick Fix: d10=9, total = TECH (default 5) + Paramedic 6 + 9 = 20 vs DV13 => success
       const rng2 = createSeededRng([9]);
-      const treatResult = await service.treatInjury(campaign.id, injuryName, 6, rng2);
+      const treatResult = await service.treatInjury(campaign.id, {
+        injuryName: 'Broken Arm', bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 6,
+      }, rng2);
       expect(treatResult.success).toBe(true);
-      expect(treatResult.injury.treated).toBe(true);
+      expect(treatResult.dv).toBe(13);
+      expect(treatResult.injury.quick_fixed).toBe(true);
+      expect(treatResult.injury.treated).toBe(false);
     });
   });
 
   describe('repairArmor', () => {
     it('repairs armor SP', async () => {
       const campaign = await createCampaignWithCharacter(40, 11);
-      // First ablate
-      const rng1 = createSeededRng([8, 1, 1, 1]);
+      // First ablate: damage [6,5,4] = 15 vs SP 11 gets through
+      const rng1 = createSeededRng([8, 6, 5, 4]);
       await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
       // Repair
       const result = await service.repairArmor(campaign.id, 'body');
@@ -195,17 +208,18 @@ describe('CombatService', () => {
   });
 
   describe('deathSave', () => {
-    it('survives when roll > penalty', async () => {
+    it('survives when roll + penalty is under BODY', async () => {
       const campaign = await createCampaignWithCharacter(0);
-      const rng = createSeededRng([5]); // roll 5 vs target 1 = survive
+      const rng = createSeededRng([5]); // roll 5 + penalty 0 < BODY 7 = survive
       const result = await service.deathSave(campaign.id, rng);
       expect(result.survived).toBe(true);
       expect(result.roll).toBe(5);
+      expect(result.target).toBe(7);
     });
 
-    it('fails when roll <= penalty', async () => {
+    it('fails when roll + penalty is not under BODY', async () => {
       const campaign = await createCampaignWithCharacter(0);
-      const rng1 = createSeededRng([1]); // roll 1 vs target 1 = fail (1 is not > 1)
+      const rng1 = createSeededRng([7]); // roll 7 is not under BODY 7 = fail
       const result = await service.deathSave(campaign.id, rng1);
       expect(result.survived).toBe(false);
     });

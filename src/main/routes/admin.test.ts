@@ -46,6 +46,12 @@ const makeExpansion = (weapons = [
 
 function createMockServices(overrides: Record<string, unknown> = {}) {
   return {
+    // #259: expansion rewrites call rejectIfExtracting; undefined row = not extracting
+    db: {
+      getDatabase: vi.fn().mockReturnValue({
+        prepare: vi.fn().mockReturnValue({ get: vi.fn().mockReturnValue(undefined) }),
+      }),
+    },
     gameDataService: {
       getCounts: vi.fn().mockReturnValue({}),
       reloadGameData: vi.fn(),
@@ -425,10 +431,11 @@ describe('#258 admin template handling', () => {
     // examples are in the USER message (admin.ts schemaExample -> userMsg), not the system prompt
     const gameDataService = {
       ...baseGameData(),
-      getWeapons: vi.fn().mockReturnValue([
+      // #259: schema examples come from getAll()[category]
+      getAll: vi.fn().mockReturnValue({ weapons: [
         { name: '[EXAMPLE] Sample Pistol', source: 'template', type: 'ranged', damage: '2d6', rof: 1, cost: 100, availability: 'everyday' },
         { name: 'Real Pistol', source: 'real-book', type: 'ranged', damage: '2d6', rof: 1, cost: 100, availability: 'everyday' },
-      ]),
+      ] }),
     };
     const extractionLlmClient = {
       complete: vi.fn().mockResolvedValue({ text: '{"name":"Dropped Gun"}' }),

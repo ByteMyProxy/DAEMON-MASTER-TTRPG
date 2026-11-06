@@ -1,18 +1,24 @@
-{
-  "body": {
-    "1": { "name": "Broken Ribs", "effect": "-1 to MOVE (min 1). Painful to breathe.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "2": { "name": "Broken Arm", "effect": "Cannot use one arm until treated. -2 to actions requiring both arms.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "3": { "name": "Collapsed Lung", "effect": "-2 to MOVE (min 1). Cannot hold breath.", "death_save_penalty": 1, "treatment_dv": 15 },
-    "4": { "name": "Broken Leg", "effect": "MOVE halved (min 1). Cannot run or leap.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "5": { "name": "Torn Muscle", "effect": "-2 to Melee attacks and feats of strength.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "6": { "name": "Spinal Injury", "effect": "REF reduced by 2 (min 1). MOVE reduced by 2 (min 1).", "death_save_penalty": 1, "treatment_dv": 17 }
-  },
-  "head": {
-    "1": { "name": "Damaged Eye", "effect": "-2 to Perception checks and ranged attacks. Lost eye.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "2": { "name": "Brain Injury", "effect": "-2 to all INT-based skill checks.", "death_save_penalty": 1, "treatment_dv": 17 },
-    "3": { "name": "Cracked Skull", "effect": "Stunned for 1 round. -1 to all actions until treated.", "death_save_penalty": 1, "treatment_dv": 15 },
-    "4": { "name": "Damaged Ear", "effect": "-2 to Perception checks involving hearing.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "5": { "name": "Concussion", "effect": "-2 to REF-based skill checks. Confused.", "death_save_penalty": 0, "treatment_dv": 13 },
-    "6": { "name": "Crushed Windpipe", "effect": "Cannot speak. Choking. Death Save penalty +1 each round until treated.", "death_save_penalty": 1, "treatment_dv": 15 }
-  }
-}
+[
+  {"name": "Dismembered Arm", "location": "body", "roll": 2, "effect": "The Dismembered Arm is gone. You drop any items in that dismembered arm's hand immediately. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV17", "death_save_penalty": 1},
+  {"name": "Dismembered Hand", "location": "body", "roll": 3, "effect": "The Dismembered Hand is gone. You drop any items in the dismembered hand immediately. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV17", "death_save_penalty": 1},
+  {"name": "Collapsed Lung", "location": "body", "roll": 4, "effect": "-2 to MOVE (minimum 1) Base Death Save Penalty is increased by 1.", "quick_fix": "Paramedic DV15", "treatment": "Surgery DV15", "death_save_penalty": 1},
+  {"name": "Broken Ribs", "location": "body", "roll": 5, "effect": "At the end of every Turn where you move further than 4m/yds on foot, you re-suffer this Critical Injury's Bonus Damage directly to your Hit Points.", "quick_fix": "Paramedic DV13", "treatment": "Paramedic DV15 or Surgery DV13", "death_save_penalty": 0},
+  {"name": "Broken Arm", "location": "body", "roll": 6, "effect": "The Broken Arm cannot be used. You drop any items in that arm's hand immediately.", "quick_fix": "Paramedic DV13", "treatment": "Paramedic DV15 or Surgery DV13", "death_save_penalty": 0},
+  {"name": "Foreign Object", "location": "body", "roll": 7, "effect": "At the end of every Turn where you move further than 4m/yds on foot, you re-suffer this Critical Injury's Bonus Damage directly to your Hit Points.", "quick_fix": "First Aid or Paramedic DV13", "treatment": "Quick Fix removes Injury Effect permanently", "death_save_penalty": 0},
+  {"name": "Broken Leg", "location": "body", "roll": 8, "effect": "-4 to MOVE (minimum 1)", "quick_fix": "Paramedic DV13", "treatment": "Paramedic DV15 or Surgery DV13", "death_save_penalty": 0},
+  {"name": "Torn Muscle", "location": "body", "roll": 9, "effect": "-2 to Melee Attacks", "quick_fix": "First Aid or Paramedic DV13", "treatment": "Quick Fix removes Injury Effect permanently", "death_save_penalty": 0},
+  {"name": "Spinal Injury", "location": "body", "roll": 10, "effect": "Next Turn, you cannot take an Action, but you can still take a Move Action. Base Death Save Penalty is increased by 1.", "quick_fix": "Paramedic DV15", "treatment": "Surgery DV15", "death_save_penalty": 1},
+  {"name": "Crushed Fingers", "location": "body", "roll": 11, "effect": "-4 to all Actions involving that hand", "quick_fix": "Paramedic DV13", "treatment": "Surgery DV15", "death_save_penalty": 0},
+  {"name": "Dismembered Leg", "location": "body", "roll": 12, "effect": "The Dismembered Leg is gone. -6 to MOVE (minimum 1) You cannot dodge attacks. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV17", "death_save_penalty": 1},
+  {"name": "Lost Eye", "location": "head", "roll": 2, "effect": "The Lost Eye is gone. -4 to Ranged Attacks & Perception Checks involving vision. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV17", "death_save_penalty": 1},
+  {"name": "Brain Injury", "location": "head", "roll": 3, "effect": "-2 to all Actions. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV17", "death_save_penalty": 1},
+  {"name": "Damaged Eye", "location": "head", "roll": 4, "effect": "-2 to Ranged Attacks & Perception Checks involving vision.", "quick_fix": "Paramedic DV15", "treatment": "Surgery DV13", "death_save_penalty": 0},
+  {"name": "Concussion", "location": "head", "roll": 5, "effect": "-2 to all Actions", "quick_fix": "First Aid or Paramedic DV13", "treatment": "Quick Fix removes Injury Effect permanently", "death_save_penalty": 0},
+  {"name": "Broken Jaw", "location": "head", "roll": 6, "effect": "-4 to all Actions involving speech", "quick_fix": "Paramedic DV13", "treatment": "Paramedic or Surgery DV13", "death_save_penalty": 0},
+  {"name": "Foreign Object", "location": "head", "roll": 7, "effect": "At the end of every Turn where you move further than 4m/yds on foot, you re-suffer this Critical Injury's Bonus Damage directly to your Hit Points.", "quick_fix": "First Aid or Paramedic DV13", "treatment": "Quick Fix removes Injury Effect permanently", "death_save_penalty": 0},
+  {"name": "Whiplash", "location": "head", "roll": 8, "effect": "Base Death Save Penalty is increased by 1.", "quick_fix": "Paramedic DV13", "treatment": "Paramedic or Surgery DV13", "death_save_penalty": 1},
+  {"name": "Cracked Skull", "location": "head", "roll": 9, "effect": "Aimed Shots to your head multiply the damage that gets through your SP by 3 instead of 2. Base Death Save Penalty is increased by 1.", "quick_fix": "Paramedic DV15", "treatment": "Paramedic or Surgery DV15", "death_save_penalty": 1},
+  {"name": "Damaged Ear", "location": "head", "roll": 10, "effect": "Whenever you move further than 4m/yds on foot in a Turn, you cannot take a Move Action on your next Turn. Additionally you take a -2 to Perception Checks involving hearing.", "quick_fix": "Paramedic DV13", "treatment": "Surgery DV13", "death_save_penalty": 0},
+  {"name": "Crushed Windpipe", "location": "head", "roll": 11, "effect": "You cannot speak. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV15", "death_save_penalty": 1},
+  {"name": "Lost Ear", "location": "head", "roll": 12, "effect": "The Lost Ear is gone. Whenever you move further than 4m/yds on foot in a Turn, you cannot take a Move Action on your next Turn. Additionally you take a -4 to Perception Checks involving hearing. Base Death Save Penalty is increased by 1.", "quick_fix": "N/A", "treatment": "Surgery DV17", "death_save_penalty": 1}
+]

@@ -109,26 +109,18 @@ export interface Cyberware {
   source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
-export interface CriticalInjury {
-  name: string;
-  effect: string;
-  death_save_penalty: number;
-  treatment_dv: number;
-}
-
-export interface CriticalInjuryTable {
-  body: Record<string, CriticalInjury>;   // keyed by d6 roll (1-6)
-  head: Record<string, CriticalInjury>;   // keyed by d6 roll (1-6)
-}
-
-/** Flat critical-injury record (one per location + d6 roll). Replaces the legacy {body,head} table shape. */
+/**
+ * Flat critical-injury record: one per location + 2d6 roll (Core Rulebook Critical Injury tables, rolls 2-12).
+ * `quick_fix` / `treatment` hold the table text verbatim (e.g. "Paramedic DV15 or Surgery DV13", "N/A").
+ */
 export interface CriticalInjuryRecord {
   name: string;
   location: 'body' | 'head';
-  roll: number;               // d6 result, integer 1-6
+  roll: number;               // 2d6 result, integer 2-12
   effect: string;
-  death_save_penalty: number;
-  treatment_dv: number;
+  quick_fix: string;
+  treatment: string;
+  death_save_penalty: number; // Base Death Save Penalty increase, integer 0-10
   source?: string;            // Expansion slug; undefined for Core Rulebook items
 }
 
@@ -137,7 +129,8 @@ export interface Skill {
   stat: string;         // Governing stat (e.g., 'REF', 'INT')
   category: 'awareness' | 'body' | 'control' | 'education' | 'fighting' | 'performance' | 'ranged_weapon' | 'social' | 'technique';
   description: string;
-  cost_multiplier?: number; // x2 skills cost double IP to improve (default: 1)
+  cost_multiplier?: number; // 1 or 2: (x2) skills cost double to raise (default: 1)
+  source?: string;      // Expansion slug; undefined for Core Rulebook items
 }
 
 export interface Gear {
@@ -237,4 +230,54 @@ export interface CatalogItemMap {
   'critical-injuries': CriticalInjuryRecord;
   ammunition: Ammunition;
   'weapon-attachments': WeaponAttachment;
+}
+
+/** Fixed 400 text for an unknown catalog category (lists all 11). */
+export const CATEGORY_ERROR = `category must be one of: ${CATALOG_CATEGORIES.join(', ')}`;
+
+/** Slug of the Core Rulebook expansion file (`<expansionsDir>/cyberpunk-red.json`). */
+export const CORE_SLUG = 'cyberpunk-red';
+
+/** Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey. */
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills'] as const satisfies readonly CatalogCategory[];
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isKeyPart(v: unknown): v is string | number {
+  return typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+}
+
+/** Critical-injury correction keys: `location:name` when the prefix before the first ':' is body|head. */
+export function parseInjuryKey(itemName: string): { location?: 'body' | 'head'; name: string } {
+  const idx = itemName.indexOf(':');
+  if (idx !== -1) {
+    const prefix = itemName.slice(0, idx);
+    if (prefix === 'body' || prefix === 'head') return { location: prefix, name: itemName.slice(idx + 1) };
+  }
+  return { name: itemName };
+}
+
+/**
+ * Correction/audit key of a catalog item: `location:name` for critical injuries, else `name`.
+ * undefined unless every key part is a string or finite number (objects are never stringified).
+ */
+export function catalogItemKey(category: CatalogCategory, item: unknown): string | undefined {
+  if (!isPlainRecord(item) || typeof item.name !== 'string') return undefined;
+  if (category !== 'critical-injuries') return item.name;
+  return typeof item.location === 'string' ? `${item.location}:${item.name}` : undefined;
+}
+
+/**
+ * Precedence key: `location|roll` for critical injuries, lowercase name for skills, undefined for other categories.
+ * undefined unless every key part is a string or finite number (objects are never stringified).
+ */
+export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
+  if (!isPlainRecord(item)) return undefined;
+  if (category === 'critical-injuries') {
+    return typeof item.location === 'string' && isKeyPart(item.roll) ? `${item.location}|${item.roll}` : undefined;
+  }
+  if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
+  return undefined;
 }

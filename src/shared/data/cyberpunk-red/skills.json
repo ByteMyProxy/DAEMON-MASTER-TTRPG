@@ -23,7 +23,7 @@
   { "name": "Cryptography", "stat": "INT", "category": "education", "description": "Encrypting and decoding messages" },
   { "name": "Deduction", "stat": "INT", "category": "education", "description": "Taking several clues and leaping to a non-obvious conclusion" },
   { "name": "Education", "stat": "INT", "category": "education", "description": "General knowledge, equivalent to a basic school education, allowing you to read, write, use basic math, and know enough history to get by" },
-  { "name": "First Aid", "stat": "TECH", "category": "education", "description": "Applying medical treatments to a wounded person to treat the most common Critical Injuries and keep them from dying" },
+  { "name": "First Aid", "stat": "TECH", "category": "technique", "description": "Applying medical treatments to a wounded person to treat the most common Critical Injuries and keep them from dying" },
   { "name": "Gamble", "stat": "INT", "category": "education", "description": "Knowing how to figure odds and play games of chance successfully" },
   { "name": "Language", "stat": "INT", "category": "education", "description": "Speaking a particular language. Must choose a specific language whenever you increase this skill" },
   { "name": "Library Search", "stat": "INT", "category": "education", "description": "Using databases, Data Pools, libraries, and other compiled information sources to find facts" },

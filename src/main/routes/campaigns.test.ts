@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
-import { app } from '../server.js';
+import path from 'path';
+import { app, combatService } from '../server.js';
+import { readJson, writeJsonAtomic } from '../utils/json.js';
+import { getDataDir } from '../utils/dataDir.js';
+import type { WorldState } from '../../shared/types/session.js';
+import type { RngFn } from '../../shared/dice/index.js';
 
 // Set test environment to prevent server from listening
 process.env.NODE_ENV = 'test';
@@ -134,5 +139,89 @@ describe('Health check', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
+  });
+});
+
+// Export uses the 5/min export limiter: this block makes 4 exports, each with a distinct name
+// (the route dedups same-name exports within 60s).
+describe('Campaign API - export-character', () => {
+  const runTag = Date.now().toString(36);
+
+  async function campaignWithCharacter(name: string, overrides: Record<string, unknown> = {}): Promise<string> {
+    const createRes = await request(app).post('/api/campaigns').send({ name: `Export ${name}`, tone: 'gritty' });
+    expect(createRes.status).toBe(201);
+    const campaignId = createRes.body.id as string;
+    const wsPath = path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json');
+    const state = await readJson<WorldState>(wsPath, {} as WorldState);
+    state.character = {
+      name,
+      role: 'Solo',
+      stats: { INT: 5, REF: 7, DEX: 6, TECH: 5, COOL: 6, WILL: 6, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5 },
+      hp: { current: 35, max: 35 },
+      armor: { head_sp: { current: 11, max: 11 }, body_sp: { current: 11, max: 11 } },
+      critical_injuries: [],
+      ...overrides,
+    } as WorldState['character'];
+    await writeJsonAtomic(wsPath, state);
+    return campaignId;
+  }
+
+  async function worldCharacter(campaignId: string) {
+    const wsPath = path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json');
+    return (await readJson<WorldState>(wsPath, {} as WorldState)).character;
+  }
+
+  const always = (n: number): RngFn => () => n;
+
+  it('round-trip: critical hit + death save, then export succeeds without the running penalty', async () => {
+    const name = `Crit Saver ${runTag}`;
+    const campaignId = await campaignWithCharacter(name);
+    // Every die rolls 6: 8d6 = 48 vs SP 11 takes HP 35 to 0 and rolls a critical injury.
+    const attack = await combatService.resolveAttack(campaignId, 6, 6, '8d6', 10, 'body', always(6));
+    expect(attack.hp_after).toBe(0);
+    expect(attack.critical_injury).toBeDefined();
+    await combatService.deathSave(campaignId, always(10));
+
+    const before = await worldCharacter(campaignId);
+    const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
+    expect(res.status).toBe(201);
+    expect(res.body.data.name).toBe(name);
+    expect(res.body.data).not.toHaveProperty('death_save_penalty');
+    expect(res.body.data.critical_injuries.map((i: { name: string }) => i.name))
+      .toContain(attack.critical_injury!.name);
+    expect(res.body.data.death_save ?? 0).toBeLessThanOrEqual(6);
+    // The campaign copy is untouched: only the exported copy is reset/clamped.
+    expect(await worldCharacter(campaignId)).toEqual(before);
+  });
+
+  it('round-trip: 60 death saves, then export succeeds', async () => {
+    const name = `Sixty Saves ${runTag}`;
+    const campaignId = await campaignWithCharacter(name, { hp: { current: 0, max: 35 } });
+    for (let i = 0; i < 60; i++) {
+      await combatService.deathSave(campaignId, always(10));
+    }
+    const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
+    expect(res.status).toBe(201);
+    expect(res.body.data).not.toHaveProperty('death_save_penalty');
+    expect(res.body.data.death_save ?? 0).toBeLessThanOrEqual(6);
+  });
+
+  it('clamps a legacy death_save above BODY to BODY on export (13 with BODY 6 => 6)', async () => {
+    const campaignId = await campaignWithCharacter(`Legacy Save ${runTag}`, { death_save: 13 });
+    const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
+    expect(res.status).toBe(201);
+    expect(res.body.data.death_save).toBe(6);
+    expect((await worldCharacter(campaignId))?.death_save).toBe(13);
+  });
+
+  it('accepts death_save 14 with BODY 14', async () => {
+    const campaignId = await campaignWithCharacter(`Body Fourteen ${runTag}`, {
+      stats: { INT: 5, REF: 7, DEX: 6, TECH: 5, COOL: 6, WILL: 6, LUCK: 5, MOVE: 5, BODY: 14, EMP: 5 },
+      hp: { current: 60, max: 60 },
+      death_save: 14,
+    });
+    const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
+    expect(res.status).toBe(201);
+    expect(res.body.data.death_save).toBe(14);
   });
 });

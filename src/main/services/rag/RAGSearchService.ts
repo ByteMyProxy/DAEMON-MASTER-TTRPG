@@ -779,6 +779,9 @@ export class RAGSearchService {
       cyberware: 'cyberware humanity loss installation clinic hospital',
       gear:      'gear equipment electronics tools drugs cost eurodollars',
       fashion:   'fashion clothing style outfit hats tops bottoms eurodollars',
+      // #259: costed categories only; skills and critical injuries are gated by text evidence in the extractor
+      ammunition:           'ammunition rounds basic smart armor-piercing incendiary grenades rockets cost per 10',
+      'weapon-attachments': 'weapon attachment scope bayonet underbarrel slot smartgun link cost',
     };
 
     const target: CollectionTarget = { scope: 'global', sourceName };

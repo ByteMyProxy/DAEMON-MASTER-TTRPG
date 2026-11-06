@@ -24,7 +24,7 @@ const F = { name: 'Test Hat', category: 'Hats', style: 'Bag Lady Chic', cost: 20
 const P = { name: 'Sword', type: 'attacker', class: 'Attacker', cost: 100, availability: 'premium', slot_cost: 1, stats: { atk: 1, def: 0, rez: 0 }, effect: 'x' };
 const V = { name: 'Test Car', cost: 20000, availability: 'luxury', seats: 4 };
 const S = { name: 'Test Skill', stat: 'REF', category: 'fighting', description: 'd' };
-const CI = { name: 'Broken Ribs', location: 'body', roll: 1, effect: 'e', death_save_penalty: 0, treatment_dv: 13 };
+const CI = { name: 'Broken Ribs', location: 'body', roll: 5, effect: 'e', quick_fix: 'Paramedic DV13', treatment: 'Paramedic DV15 or Surgery DV13', death_save_penalty: 0 };
 const AM = { name: 'Test Ammo', cost: 10, cost_unit: 'per_10_units', availability: 'everyday', compatible_ammo_types: ['bullet'], effect: 'e' };
 const WA = { name: 'Test Scope', cost: 100, availability: 'premium', slot_cost: 1, eligible_weapons: ['all_ranged'], prevents_concealment: false, effect: 'e' };
 
@@ -40,6 +40,16 @@ function legacyTable(): Record<string, Record<string, unknown>> {
     head[String(r)] = { name: r === 1 ? 'Lost Eye' : `Head ${r}`, effect: `he${r}`, death_save_penalty: 1, treatment_dv: 15 };
   }
   return { body, head };
+}
+
+/** 22 flat 2d6 records (rolls 2-12 per location); body 5 is 'Broken Ribs', head 2 is 'Lost Eye'. */
+function injuryRows(): Array<Record<string, unknown>> {
+  const rows: Array<Record<string, unknown>> = [];
+  for (let r = 2; r <= 12; r++) {
+    rows.push({ name: r === 5 ? 'Broken Ribs' : `Body ${r}`, location: 'body', roll: r, effect: `be${r}`, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 });
+    rows.push({ name: r === 2 ? 'Lost Eye' : `Head ${r}`, location: 'head', roll: r, effect: `he${r}`, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1 });
+  }
+  return rows;
 }
 
 // ── Temp-dir harness ─────────────────────────────────────────────────────────
@@ -127,21 +137,28 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
     for (const k of ALL_KEYS.filter(k => k !== 'weapons')) expect(counts[k]).toBe(0);
   });
 
-  it('flattens the legacy {body,head} critical-injury table into 12 named records', () => {
+  it('a legacy {body,head} d6 critical-injury table in a base file yields no records (#259)', () => {
     const { svc } = setup({ base: { 'critical-injuries': legacyTable() } });
     svc.init();
+    expect(svc.getAll()['critical-injuries']).toEqual([]);
+  });
+
+  it('loads the flat 2d6 critical-injury records (22)', () => {
+    const { svc } = setup({ base: { 'critical-injuries': injuryRows() } });
+    svc.init();
     const injuries = svc.getAll()['critical-injuries'];
-    expect(injuries).toHaveLength(12);
-    expect(injuries).toContainEqual({ name: 'Broken Ribs', location: 'body', roll: 1, effect: 'be1', death_save_penalty: 0, treatment_dv: 13 });
+    expect(injuries).toHaveLength(22);
+    expect(injuries).toContainEqual({ name: 'Broken Ribs', location: 'body', roll: 5, effect: 'be5', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 });
   });
 
   it('getCriticalInjury(location, roll) returns the record, and undefined (no throw) when absent', () => {
-    const { svc } = setup({ base: { 'critical-injuries': legacyTable() } });
+    const { svc } = setup({ base: { 'critical-injuries': injuryRows() } });
     svc.init();
-    expect(svc.getCriticalInjury('body', 1)?.name).toBe('Broken Ribs');
+    expect(svc.getCriticalInjury('body', 5)?.name).toBe('Broken Ribs');
+    expect(svc.getCriticalInjury('head', 2)?.name).toBe('Lost Eye');
+    // roll clamped to 2-12
+    expect(svc.getCriticalInjury('body', 13)?.name).toBe('Body 12');
     expect(svc.getCriticalInjury('head', 1)?.name).toBe('Lost Eye');
-    // roll clamped to 1-6
-    expect(svc.getCriticalInjury('body', 9)?.name).toBe('Body 6');
 
     const empty = setup().svc;
     empty.init();
@@ -217,8 +234,8 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   });
 
   it('critical-injury overlay matches on name AND location', () => {
-    const X_BODY = { name: 'X', location: 'body', roll: 2, effect: 'body effect', death_save_penalty: 0, treatment_dv: 13 };
-    const X_HEAD = { name: 'X', location: 'head', roll: 2, effect: 'head effect', death_save_penalty: 1, treatment_dv: 15 };
+    const X_BODY = { name: 'X', location: 'body', roll: 2, effect: 'body effect', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 };
+    const X_HEAD = { name: 'X', location: 'head', roll: 2, effect: 'head effect', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1 };
     const { svc, store } = setup({ base: { 'critical-injuries': [X_BODY, X_HEAD] }, withStore: true });
     const c = patch(store!, 'critical-injuries', 'head:X', 'effect', 'head effect', 'patched');
     svc.init();
@@ -230,7 +247,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   // ── S4: upsert validation ───────────────────────────────────────────────────
   it('invalid critical-injuries upsert correction is marked stale (invalid_item), not applied', () => {
     const { svc, store } = setup({ base: { 'critical-injuries': [CI] }, withStore: true });
-    const c = upsert(store!, 'critical-injuries', 'body:Broken Ribs', JSON.stringify({ ...CI, roll: 9, effect: 'bad' }));
+    const c = upsert(store!, 'critical-injuries', 'body:Broken Ribs', JSON.stringify({ ...CI, roll: 13, effect: 'bad' }));
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
     expect(svc.getAll()['critical-injuries']).toEqual([CI]);
@@ -398,24 +415,24 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   });
 
   // ── Critical injuries: normalization + correction keys ─────────────────────
-  it('legacy {body,head} critical-injuries object inside an expansion is normalized and tagged with source', () => {
-    const { svc } = setup({ expansions: { 'black-chrome': { 'critical-injuries': legacyTable() } } });
+  it('flat critical-injuries inside an expansion are tagged with source; a legacy {body,head} object there yields nothing', () => {
+    const { svc } = setup({ expansions: { 'black-chrome': { 'critical-injuries': injuryRows() }, 'old-book': { 'critical-injuries': legacyTable() } } });
     svc.init();
     const injuries = svc.getAll()['critical-injuries'] as Array<Record<string, unknown>>;
-    expect(injuries).toHaveLength(12);
+    expect(injuries).toHaveLength(22);
     expect(injuries.every(i => i.source === 'black-chrome')).toBe(true);
-    expect(svc.getCriticalInjury('body', 1)?.name).toBe('Broken Ribs');
+    expect(svc.getCriticalInjury('body', 5)?.name).toBe('Broken Ribs');
   });
 
   it("'head:Whiplash' patches the head record; 'Foo:Bar' is a plain name; an ambiguous plain name is marked stale", () => {
-    const rec = (name: string, location: string, roll: number) => ({ name, location, roll, effect: `${location}-${name}`, death_save_penalty: 0, treatment_dv: 13 });
+    const rec = (name: string, location: string, roll: number) => ({ name, location, roll, effect: `${location}-${name}`, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 });
     const { svc, store } = setup({
       base: { 'critical-injuries': [rec('Whiplash', 'body', 3), rec('Whiplash', 'head', 3), rec('Foo:Bar', 'body', 4)] },
       withStore: true,
     });
     const qualified = patch(store!, 'critical-injuries', 'head:Whiplash', 'effect', 'head-Whiplash', 'patched head');
     const plain = patch(store!, 'critical-injuries', 'Foo:Bar', 'effect', 'body-Foo:Bar', 'patched foo');
-    const ambiguous = patch(store!, 'critical-injuries', 'Whiplash', 'treatment_dv', '13', '14');
+    const ambiguous = patch(store!, 'critical-injuries', 'Whiplash', 'death_save_penalty', '0', '1');
     svc.init();
     expect(svc.getCriticalInjury('head', 3)?.effect).toBe('patched head');
     expect(svc.getCriticalInjury('body', 3)?.effect).toBe('body-Whiplash');
@@ -423,14 +440,15 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
     expect(byId(store!, qualified.id).applied_at).not.toBeNull();
     expect(byId(store!, plain.id).applied_at).not.toBeNull();
     expect(byId(store!, ambiguous.id).stale_reason).toBe('item_not_found');
-    expect(svc.getCriticalInjury('body', 3)?.treatment_dv).toBe(13);
-    expect(svc.getCriticalInjury('head', 3)?.treatment_dv).toBe(13);
+    expect(svc.getCriticalInjury('body', 3)?.death_save_penalty).toBe(0);
+    expect(svc.getCriticalInjury('head', 3)?.death_save_penalty).toBe(0);
   });
 
   it("item_remove with 'body:Name' removes only the body record", () => {
-    const rec = (location: string) => ({ name: 'Whiplash', location, roll: 3, effect: location, death_save_penalty: 0, treatment_dv: 13 });
-    const { svc, store } = setup({ base: { 'critical-injuries': [rec('body'), rec('head')] }, withStore: true });
-    store!.insertRemove({ sourcebook_slug: 'test', category: 'critical-injuries', item_name: 'body:Whiplash', source: 'manual' });
+    const rec = (location: string) => ({ name: 'Whiplash', location, roll: 3, effect: location, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 });
+    // removals only target rows of their own source: the rows live in the core expansion file
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { 'critical-injuries': [rec('body'), rec('head')] } }, withStore: true });
+    store!.insertRemove({ sourcebook_slug: 'cyberpunk-red', category: 'critical-injuries', item_name: 'body:Whiplash', source: 'manual' });
     svc.init();
     const injuries = svc.getAll()['critical-injuries'] as Array<Record<string, unknown>>;
     expect(injuries).toHaveLength(1);

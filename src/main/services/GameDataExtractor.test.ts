@@ -9,6 +9,8 @@ vi.mock('fs/promises', () => ({
     readFile: vi.fn(),
     writeFile: vi.fn(),
     mkdir: vi.fn().mockResolvedValue(undefined),
+    rename: vi.fn().mockResolvedValue(undefined),
+    unlink: vi.fn().mockResolvedValue(undefined),
   },
 }));
 import fs from 'fs/promises';
@@ -64,6 +66,8 @@ describe('GameDataExtractor', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   // ── DB status lifecycle ──────────────────────────────────────────────────────
@@ -135,6 +139,10 @@ describe('GameDataExtractor', () => {
       expect(written).toHaveProperty('fashion');
       expect(written).toHaveProperty('programs');
       expect(written).toHaveProperty('vehicles');
+      expect(written).toHaveProperty('skills');
+      expect(written).toHaveProperty('critical-injuries');
+      expect(written).toHaveProperty('ammunition');
+      expect(written).toHaveProperty('weapon-attachments');
       expect(written).toHaveProperty('extraction_metadata');
       // No nested "categories" wrapper that would silently produce zero items
       expect(written).not.toHaveProperty('categories');
@@ -750,6 +758,8 @@ describe('category-label routing', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   /** Minimal valid gear item for routing tests. */
@@ -1051,6 +1061,36 @@ describe('category-label routing', () => {
     expect(written.gear).toHaveLength(1);
   });
 
+  it('unlabeled gear row with slot_cost + effect but a non-program type stays in gear (not a routing drop)', async () => {
+    const db = createMockDb();
+    // GEAR_SCHEMA allows a free-form `type`; 'scope' is not one of the 8 PROGRAMS_SCHEMA types,
+    // so this attachment-like row must not be routed to programs (where it would fail and be dropped).
+    const item = { name: 'Synthetic Scope', category: 'Gear', cost: 100, availability: 'everyday', slot_cost: 1, effect: 'x', type: 'scope' };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.gear).toHaveLength(1);
+    expect(written.programs).toHaveLength(0);
+    expect(written.extraction_metadata.gear.dropped_routing_items).toBeUndefined();
+  });
+
+  it('unlabeled gear row with slot_cost + effect and a program type routes to programs', async () => {
+    const db = createMockDb();
+    const item = { name: 'Synthetic Booster', category: 'Gear', cost: 100, availability: 'everyday', slot_cost: 1, effect: 'x', type: 'booster' };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.programs).toHaveLength(1);
+    expect(written.programs[0].name).toBe('Synthetic Booster');
+    expect(written.gear).toHaveLength(0);
+  });
+
   it('valid armor item routed from gear passes destination re-validation and lands in armor', async () => {
     const db = createMockDb();
     // All required armor fields present + category carried from gear LLM — must pass ARMOR_SCHEMA
@@ -1198,12 +1238,15 @@ describe('all categories retry on suspicious', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   it('programs and vehicles trigger suspicious auto-retry when Cost: lines present', async () => {
     const db = createMockDb();
     const llm = createMockLlm('[]');
-    // Document has Cost: lines — triggers suspicious for all 7 categories including programs/vehicles
+    // Document has Cost: lines — triggers suspicious for all 9 costed categories including programs/vehicles.
+    // skills and critical-injuries have no evidence in this document: no LLM call and not suspicious.
     vi.mocked(fs.readFile).mockResolvedValue('# Content\nItem Cost: 50eb\nDescription.');
 
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
@@ -1215,8 +1258,11 @@ describe('all categories retry on suspicious', () => {
     expect(written.extraction_metadata.vehicles?.auto_retried).toBe(true);
     // weapons: also retried as before
     expect(written.extraction_metadata.weapons.auto_retried).toBe(true);
-    // Total: 7 initial + 7 retry = 14 LLM calls
-    expect(llm.complete.mock.calls.length).toBe(14);
+    expect(written.extraction_metadata.ammunition?.auto_retried).toBe(true);
+    expect(written.extraction_metadata['weapon-attachments']?.auto_retried).toBe(true);
+    expect(written.extraction_metadata.skills).toEqual({ status: 'success', count: 0 });
+    // Total: 9 initial + 9 retry = 18 LLM calls
+    expect(llm.complete.mock.calls.length).toBe(18);
   });
 });
 
@@ -1227,6 +1273,8 @@ describe('confidence gating', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   it('counts items below CONFIDENCE_THRESHOLD in low_confidence_count', async () => {
@@ -1275,6 +1323,8 @@ describe('extraction_failed and expectedCategories', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   it('sets extraction_failed when all LLM calls throw', async () => {
@@ -1346,12 +1396,15 @@ describe('extract auto-retry', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   it('retries suspicious category with narrowed markdown and sets auto_retried on success', async () => {
     const db = createMockDb();
-    // First 7 calls: initial extraction — all return []. Subsequent: retry returns VALID_WEAPON.
-    // All 7 categories (including programs and vehicles) participate in retry.
+    // First 7 calls: initial extraction of the original 7 categories — all return []. Every later call
+    // (ammunition and weapon-attachments initial passes, then the retries) returns VALID_WEAPON, which only
+    // the weapons schema accepts. skills/critical-injuries make no LLM call (no evidence in this document).
     const llm = {
       complete: vi.fn()
         .mockResolvedValueOnce({ text: '[]', provider: 'cli' })  // weapons
@@ -1423,8 +1476,9 @@ describe('extract auto-retry', () => {
     await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
-    // Exactly 7 LLM calls (one per category: weapons, cyberware, gear, armor, fashion, programs, vehicles — no retries)
-    expect(llm.complete.mock.calls.length).toBe(7);
+    // Exactly 9 LLM calls (one per costed category: the original 7 + ammunition + weapon-attachments — no
+    // retries); skills and critical-injuries have no evidence in this document and make no call.
+    expect(llm.complete.mock.calls.length).toBe(9);
     expect(written.extraction_metadata.weapons.auto_retried).toBeUndefined();
   });
 });
@@ -1436,6 +1490,8 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   it('falls back to narrowed context when no vectorService provided', async () => {
@@ -1443,10 +1499,10 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
     // All initial calls return [] (suspicious), retry returns VALID_WEAPON for weapons
     let call = 0;
     const llm = {
-      complete: vi.fn().mockImplementation(async () => {
+      complete: vi.fn().mockImplementation(async (systemPrompt: string) => {
         call++;
-        // weapons retry (call 8) returns a valid weapon — no RAG service, still works
-        if (call === 8) return { text: JSON.stringify([VALID_WEAPON]), provider: 'cli' };
+        // weapons retry (after the 9 initial costed-category calls) returns a valid weapon — no RAG service, still works
+        if (call > 9 && systemPrompt.includes('Extract only weapons items')) return { text: JSON.stringify([VALID_WEAPON]), provider: 'cli' };
         return { text: '[]', provider: 'cli' };
       }),
       parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
@@ -1743,6 +1799,8 @@ describe('two-pass extraction', () => {
     vi.mocked(fs.readFile).mockReset();
     vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
     vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
   });
 
   it('cyberware table-only item (LLM returns []) appears in output with description=""', async () => {

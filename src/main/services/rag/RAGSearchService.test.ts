@@ -440,6 +440,16 @@ describe('RAGSearchService - detectExpectedCategories', () => {
     expect(result.has('weapons')).toBe(true);
   });
 
+  it('#259: probes ammunition and weapon-attachments, never skills or critical-injuries', async () => {
+    (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { chunk_id: 'c1', content: 'text', score: 0.9, metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'test.pdf' } },
+    ]);
+
+    const result = await service.detectExpectedCategories('doc-1', 'test-book');
+
+    expect([...result].sort()).toEqual(['ammunition', 'armor', 'cyberware', 'fashion', 'gear', 'weapon-attachments', 'weapons']);
+  });
+
   it('excludes a category when top vector score is below the threshold', async () => {
     (mockVectorService.search as ReturnType<typeof vi.fn>).mockResolvedValue([
       { chunk_id: 'c1', content: 'unrelated text', score: 0.2, metadata: { document_id: 'doc-1', chunk_index: 0, page_start: 1, page_end: 1, filename: 'test.pdf' } },

@@ -30,7 +30,7 @@ import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
 import { CorrectionStoreService } from './services/CorrectionStoreService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
-import type { ValidCategory } from './services/GameDataExtractor.js';
+import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { runBootstrap } from './services/SourcebookBootstrap.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
@@ -52,6 +52,7 @@ import { ChatService } from './services/chat/ChatService.js';
 import { NpcService } from './services/npc/NpcService.js';
 import { IntelService } from './services/intel/IntelService.js';
 import { IpService } from './services/IpService.js';
+import { buildSkillCatalogMap, resolveCatalogSkill } from '../shared/rules/improvement.js';
 import { SessionBeatService } from './services/SessionBeatService.js';
 import npcRoutes from './routes/npcs.js';
 import intelRoutes from './routes/intel.js';
@@ -59,6 +60,7 @@ import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
+import { isDeleting } from './utils/extractionGuard.js';
 
 // I-4: Typed service request interface (replaces `any` on req)
 export interface ServiceRequest extends Request {
@@ -100,7 +102,7 @@ export function isValidUUID(value: string): boolean {
 }
 
 const app = express();
-app.disable('x-powered-by');
+app.disable('x-powered-by'); // nosemgrep: helmet_header_x_powered_by -- this call IS the mitigation: Express no longer sends X-Powered-By
 const PORT = parseInt(process.env.PORT || '3000', 10);
 
 // L-5: Trust first proxy for correct client IP in rate limiters (Docker/reverse proxy)
@@ -262,7 +264,10 @@ const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService);
 const npcService = new NpcService(db, llmClient);
 const intelService = new IntelService(db);
-const ipService = new IpService(db);
+// Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
+const ipService = new IpService(db, {
+  resolveSkill: (name) => resolveCatalogSkill(buildSkillCatalogMap(gameDataService.getAll().skills), name),
+});
 const sessionBeatService = new SessionBeatService(db);
 const missionService = new MissionService(db, campaignManager, llmClient, ragSearch, renderingService, consequenceService);
 // gameDataService is optional in the constructor signature but REQUIRED here: without it the extractor
@@ -315,7 +320,8 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
     // These were mid-extraction when the server was killed (container restart, rebuild, OOM).
     // Read the expansion JSON to find which categories already completed in a prior run,
     // then re-extract only the remaining ones. This preserves all completed category data.
-    const ALL_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'];
+    // All 11 catalog categories (#259); order is irrelevant here (done/pending filters only).
+    const ALL_CATEGORIES: CatalogCategory[] = [...CATALOG_CATEGORIES];
     const strandedExtracting = db.getDatabase()
       .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='extracting'")
       .all() as Array<{ id: string; source_name: string }>;
@@ -338,7 +344,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
       // Determine which categories completed in the last successful write of the expansion JSON.
       // Categories with status:'success' are preserved; everything else is re-extracted.
-      let targetCategories: ValidCategory[] | undefined;
+      let targetCategories: CatalogCategory[] | undefined;
       const jsonPath = path.join(expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
       if (path.resolve(jsonPath).startsWith(expansionDir + path.sep)) {
         try {
@@ -397,6 +403,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
     const renormQueue: RenormJob[] = [];
 
     for (const doc of outdatedCandidates) {
+      if (isDeleting(doc.id)) continue; // SEC (#259): a DELETE is removing this book; extracting would re-create its file
       // Atomic guard — same pattern as re-extract route (sourcebooks.ts).
       // Claim before reading version; prevents race with UI re-extract button.
       const claimed = db.getDatabase()
@@ -651,7 +658,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'source_name required',
     'file required',
     'Invalid sourcebook ID format',
-    'category must be one of: weapons, armor, cyberware, gear, fashion, programs, vehicles',
+    CATEGORY_ERROR,
     'Re-extraction already in progress',
     'categories must be an array of valid category names',
   ]);
