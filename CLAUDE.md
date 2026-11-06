@@ -180,6 +180,8 @@ For complex features: `/hl-research` -> `/hl-plan` -> `/hl-review` -> `/hl-imple
 
 Or use the orchestrator: `/from-issue <number>` (sequences all phases automatically)
 
+Unattended epic run: `/from-epic <epic-number> [--dry-run]` runs `/from-issue <child> --auto` for each child in dependency order, tracked in an ultragoal plan (`epic-<N>`). Start from a clean master; type `/goal` once when asked. PRs merge automatically. Children that need a human decision are parked (`status:blocked`, with the reason) and listed, with deferred manual checks, in `.omc/state/batch-review/epic-<N>.md` for one review at the end. Declare dependencies in `.omc/state/<slug>-issues.json` (`depends_on`), not by checklist order. Halts on a red master or an unresolved security finding.
+
 ### HumanLayer Workflow vs Plan Mode
 
 **Two separate planning systems exist - DO NOT CONFLATE:**
