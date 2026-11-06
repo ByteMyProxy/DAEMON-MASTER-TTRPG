@@ -1,8 +1,18 @@
 import { useState, useMemo, useEffect } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { CyberpunkCharacter } from '@shared/types/character';
-import { getSkillCostMultiplier } from '@/components/character/create/wizardState';
 import { getSkills } from '@shared/data/GameDataLoader';
+import {
+  SPECIALISATION_BASES,
+  buildSkillCatalogMap,
+  buildSpecialisedName,
+  normSkillName,
+  skillIpCostOrNull,
+  skillMultiplier,
+} from '@shared/rules/improvement';
+import { buildSkillRows, spendPayload } from './skillRows';
+import type { SkillRow } from './skillRows';
+import { useCatalogStore } from '@/state/catalogStore';
 import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
@@ -14,11 +24,16 @@ interface SkillsTabProps {
 }
 
 export function SkillsTab({ character }: SkillsTabProps) {
-  // Merge full skill catalog with character's allocated skills so 0-point skills are visible
-  const skills = useMemo(() => {
-    const charMap = new Map((character.skills ?? []).map((s) => [s.name, s.level]));
-    return getSkills().map((s) => ({ name: s.name, stat: s.stat, level: charMap.get(s.name) ?? 0 }));
-  }, [character.skills]);
+  // Catalog rows matched to stored skills (Skill naming rules) plus every other stored skill as its own row
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const skills = useMemo(() => buildSkillRows(getSkills(), character.skills), [character.skills, catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const specialisationBases = SPECIALISATION_BASES.filter((b) => catalogMap.has(normSkillName(b)));
+  const [specBase, setSpecBase] = useState<string>('');
+  const [specText, setSpecText] = useState('');
+  const chosenBase = specialisationBases.find((b) => b === specBase) ?? specialisationBases[0] ?? '';
+  const specialisedName = chosenBase ? buildSpecialisedName(chosenBase, specText, character.skills) : null;
+  const specialisedCost = specialisedName ? skillIpCostOrNull(1, skillMultiplier(catalogMap, specialisedName)) : null;
 
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [upgrading, setUpgrading] = useState<string | null>(null);
@@ -44,26 +59,38 @@ export function SkillsTab({ character }: SkillsTabProps) {
     setExpandedGroups((prev) => prev.size > 0 ? prev : new Set(Object.keys(grouped)));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function handleUpgradeSkill(skill: { name: string; level: number; stat?: string }) {
+  async function postSpend(key: string, body: object) {
     if (!campaignId) return;
-    const cost = (skill.level + 1) * 10 * getSkillCostMultiplier(skill.name);
-    setUpgrading(skill.name);
+    setUpgrading(key);
     setUpgradeError(null);
     try {
-      await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/spend`, {
-        skill_name: skill.name,
-        skill_stat: skill.stat,
-        skill_level_from: skill.level,
-        skill_level_to: skill.level + 1,
-        cost,
-      });
+      await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/ip/spend`, body);
       await useCharacterStore.getState().fetchCharacter(campaignId);
       await usePlayerIpStore.getState().fetchHistory(campaignId);
+      return true;
     } catch (err) {
       setUpgradeError(err instanceof Error ? err.message : 'Failed to upgrade skill');
+      return false;
     } finally {
       setUpgrading(null);
     }
+  }
+
+  async function handleUpgradeSkill(skill: SkillRow) {
+    const body = spendPayload(skill);
+    if (!body) return; // max level or a bare specialisation base: never send cost: null
+    await postSpend(skill.key, body);
+  }
+
+  async function handleAddSpecialised() {
+    if (!specialisedName || specialisedCost === null) return;
+    const ok = await postSpend('add-specialised', {
+      skill_name: specialisedName,
+      skill_level_from: 0,
+      skill_level_to: 1,
+      cost: specialisedCost,
+    });
+    if (ok) setSpecText('');
   }
 
   if (!skills || skills.length === 0) {
@@ -98,6 +125,53 @@ export function SkillsTab({ character }: SkillsTabProps) {
           {upgradeError}
         </p>
       )}
+      {specialisationBases.length > 0 && (
+        <ScanPanel>
+          <div className="flex items-center gap-1.5 px-3 py-1.5">
+            <span
+              className="text-[10px] tracking-[0.16em] uppercase text-[#5a8a9a] flex-shrink-0"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+            >
+              Add specialised skill
+            </span>
+            <select
+              value={chosenBase}
+              onChange={(e) => setSpecBase(e.target.value)}
+              aria-label="Specialisation base skill"
+              className="text-[10px] bg-[#0d1e2e] border border-[#1a2a3a] text-[#a8c4d4] px-1 py-0.5"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {specialisationBases.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <input
+              value={specText}
+              onChange={(e) => setSpecText(e.target.value)}
+              maxLength={100}
+              placeholder="e.g. Japanese, Karate"
+              aria-label="Specialisation"
+              className="flex-1 min-w-0 text-[10px] bg-[#0d1e2e] border border-[#1a2a3a] text-[#a8c4d4] px-1 py-0.5"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            />
+            <span
+              className="text-[9px] text-[#a8c4d4] tabular-nums w-10 text-right"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
+            >
+              {specialisedCost !== null ? `${specialisedCost} IP` : '—'}
+            </span>
+            <button
+              disabled={specialisedCost === null || currentIp < specialisedCost || upgrading !== null || !campaignId}
+              onClick={() => void handleAddSpecialised()}
+              className="text-[9px] px-1 py-0.5 border border-[#00f0ff]/40 text-[#00f0ff] disabled:opacity-20 disabled:cursor-not-allowed hover:bg-[#00f0ff]/10 transition-colors flex-shrink-0"
+              style={{ fontFamily: "'Rajdhani', sans-serif" }}
+              title={specialisedName === null
+                ? 'Letters, digits, spaces, apostrophes and hyphens (1-100); not a skill you already have'
+                : `Learn ${specialisedName} at level 1`}
+            >
+              {upgrading === 'add-specialised' ? '…' : '+'}
+            </button>
+          </div>
+        </ScanPanel>
+      )}
       {sortedStats.map((stat) => {
         const isExpanded = expandedGroups.has(stat);
         const groupSkills = grouped[stat];
@@ -130,13 +204,13 @@ export function SkillsTab({ character }: SkillsTabProps) {
             {isExpanded && (
               <div className="px-3 py-2 space-y-1">
                 {groupSkills.map((skill, skillIdx) => {
-                  const upgradeCost = (skill.level + 1) * 10 * getSkillCostMultiplier(skill.name);
-                  const canAfford = currentIp >= upgradeCost;
-                  const isDouble = getSkillCostMultiplier(skill.name) === 2;
-                  const atMax = skill.level >= 10;
-                  const isUpgrading = upgrading === skill.name;
+                  const upgradeCost = skill.cost;
+                  const atMax = upgradeCost === null;
+                  const canAfford = upgradeCost !== null && currentIp >= upgradeCost;
+                  const isDouble = skill.mult === 2;
+                  const isUpgrading = upgrading === skill.key;
                   return (
-                    <div key={skill.name} className={`flex items-center gap-2 min-h-[20px] px-1 -mx-1 ${skillIdx % 2 === 1 ? 'bg-[#0d1e2e]' : ''}`}>
+                    <div key={skill.key} className={`flex items-center gap-2 min-h-[20px] px-1 -mx-1 ${skillIdx % 2 === 1 ? 'bg-[#0d1e2e]' : ''}`}>
                       {/* Name */}
                       <span
                         className="text-[11px] flex-1 truncate text-[#a8c4d4]"
@@ -173,20 +247,18 @@ export function SkillsTab({ character }: SkillsTabProps) {
                       </span>
 
                       {/* IP cost + upgrade button */}
-                      {!atMax && (
-                        <span
-                          className="text-[9px] text-[#a8c4d4] tabular-nums w-10 text-right"
-                          style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                        >
-                          {upgradeCost} IP
-                        </span>
-                      )}
+                      <span
+                        className="text-[9px] text-[#a8c4d4] tabular-nums w-10 text-right"
+                        style={{ fontFamily: "'JetBrains Mono', monospace" }}
+                      >
+                        {atMax ? 'MAX' : !skill.buyable ? '—' : `${upgradeCost} IP`}
+                      </span>
                       <button
-                        disabled={atMax || !canAfford || isUpgrading || !campaignId}
+                        disabled={atMax || !skill.buyable || !canAfford || isUpgrading || !campaignId}
                         onClick={() => void handleUpgradeSkill(skill)}
                         className="text-[9px] px-1 py-0.5 border border-[#00f0ff]/40 text-[#00f0ff] disabled:opacity-20 disabled:cursor-not-allowed hover:bg-[#00f0ff]/10 transition-colors flex-shrink-0 w-5 text-center"
                         style={{ fontFamily: "'Rajdhani', sans-serif" }}
-                        title={atMax ? 'Max level' : !canAfford ? `Need ${upgradeCost} IP` : `Upgrade to ${skill.level + 1}`}
+                        title={atMax ? 'Max level' : !skill.buyable ? skill.hint : !canAfford ? `Need ${upgradeCost} IP` : `Upgrade to ${skill.level + 1}`}
                       >
                         {isUpgrading ? '…' : '^'}
                       </button>

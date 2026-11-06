@@ -7,6 +7,13 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { apiClient, ApiError } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
+import { CATALOG_CATEGORIES, type CatalogCategory } from '@shared/types/gamedata';
+import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/types/rag';
+import { categoryBadges } from '@/components/sourcebooks/extractionCategories';
+import {
+  KNOWN_FIELD_NAMES, MULTILINE_FIELDS, applyFieldEdit, coerceFieldInput, correctionKey, displayItemKey,
+  dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries,
+} from './auditHelpers';
 
 /** After a mutation that reloads server game data, refresh the client catalog if its version changed. */
 function checkCatalogVersion(): void {
@@ -48,24 +55,19 @@ type NormWarning = {
 type DropRoutingItem = { name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> };
 type DropDedupItem = { name: string; winning_category: string };
 
-type CategoryMetadata = {
+// Shared extraction metadata; the drop log also reads `original_item` from routing drops.
+type CategoryMetadata = Omit<ExtractionCategoryMetadata, 'dropped_routing_items' | 'dropped_dedup_items'> & {
   dropped_routing_items?: DropRoutingItem[];
   dropped_dedup_items?: DropDedupItem[];
-  truncated_count?: number;
 };
 
 type ExpansionMetadataResponse = {
   slug: string;
-  extraction_metadata: {
-    weapons?: CategoryMetadata;
-    armor?: CategoryMetadata;
-    cyberware?: CategoryMetadata;
-    gear?: CategoryMetadata;
-    fashion?: CategoryMetadata;
-    programs?: CategoryMetadata;
-    vehicles?: CategoryMetadata;
-    normalization_warnings?: NormWarning[];
-  } | null;
+  extraction_metadata:
+    | (Omit<ExtractionMetadata, CatalogCategory | 'normalization_warnings'>
+      & Partial<Record<CatalogCategory, CategoryMetadata>>
+      & { normalization_warnings?: NormWarning[] })
+    | null;
   normalization_warnings: NormWarning[];
 };
 
@@ -107,7 +109,7 @@ type ProposedLegacyCorrection = {
 // Constants
 // ---------------------------------------------------------------------------
 
-const CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
+const CATEGORIES = CATALOG_CATEGORIES;
 
 const TABS = [
   { id: 'audit-flags' as const, label: 'Audit Flags' },
@@ -161,53 +163,6 @@ function LoadingRow() {
   );
 }
 
-// Fields that get a multi-line textarea instead of a single-line input
-const MULTILINE_FIELDS = new Set(['description', 'notes', 'effect', 'flavor', 'special', 'text']);
-
-// Fields that should always be stored as numbers (even if the LLM returned them as strings)
-const NUMERIC_FIELDS = new Set([
-  'cost', 'sp', 'penalty', 'rof', 'magazine', 'slot_cost',
-  'slots_provided', 'max_per_character', 'seats', 'bonus',
-]);
-
-// All known field names across game data categories — used as datalist suggestions when adding
-// a new field, so admins see "notes" before they type "note", "description" before "desc", etc.
-const KNOWN_FIELD_NAMES = [
-  // Universal
-  'name', 'source', 'cost', 'availability', 'description', 'notes',
-  // Weapons
-  'type', 'damage', 'rof', 'magazine', 'hands', 'concealment',
-  // Armor
-  'sp', 'hp', 'penalty', 'covers',
-  // Cyberware
-  'humanity_loss', 'install', 'effect', 'option_slots', 'requires_humanity', 'limb_type',
-  'slots_provided', 'max_per_character', 'bonus',
-  // Gear / Fashion
-  'category', 'style', 'quality', 'weight',
-  // Programs
-  'slot_cost', 'stats',
-  // Vehicles
-  'seats', 'move', 'bod', 'struct', 'passengers',
-  // Misc
-  'flavor', 'special', 'text', 'requires',
-];
-
-// Static enum values for known constrained fields
-const FIELD_OPTIONS: Record<string, string[]> = {
-  availability: ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'],
-  install:      ['mall', 'clinic', 'hospital'],
-  quality:      ['poor', 'standard', 'excellent'],
-  limb_type:    ['arm', 'leg', 'both', 'covering'],
-  // 'category' is the top-level game data bucket (used when a gear item is routed to another category)
-  category: ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'],
-  // 'type' is shared across categories — show all enum values as suggestions
-  type: [
-    'melee', 'ranged', 'exotic',
-    'neuralware', 'cyberoptics', 'cyberaudio', 'internal', 'external', 'fashionware', 'borgware', 'cyberlimbs',
-    'booster', 'defender', 'attacker', 'black_ice', 'utility',
-  ],
-};
-
 interface ItemFieldTableProps {
   value: string; // JSON string of the item object
   onChange: (json: string) => void;
@@ -229,25 +184,9 @@ function ItemFieldTable({ value, onChange, highlightField, sourceSlugs }: ItemFi
     return <p className="text-[10px] text-red-400 px-1 py-2">Invalid JSON — unable to render as table</p>;
   }
 
-  // RAG-validated CPR Night Market cost→availability tiers (Core Rulebook p.385)
-  const costToAvailability = (cost: number): string => {
-    if (cost <= 10)   return 'cheap';
-    if (cost <= 20)   return 'everyday';
-    if (cost <= 50)   return 'costly';
-    if (cost <= 100)  return 'premium';
-    if (cost <= 500)  return 'expensive';
-    if (cost <= 1000) return 'very_expensive';
-    if (cost <= 5000) return 'luxury';
-    return 'super_luxury';
-  };
-
+  // Auto-syncs availability from cost only when the item already has an availability field
   const set = (key: string, val: unknown) => {
-    const next = { ...parsed!, [key]: val };
-    // Auto-sync availability whenever cost changes (CPR Night Market tiers are cost-derived)
-    if (key === 'cost' && typeof val === 'number' && !isNaN(val)) {
-      next.availability = costToAvailability(val);
-    }
-    onChange(JSON.stringify(next, null, 2));
+    onChange(JSON.stringify(applyFieldEdit(parsed!, key, val), null, 2));
   };
 
   return (
@@ -258,7 +197,7 @@ function ItemFieldTable({ value, onChange, highlightField, sourceSlugs }: ItemFi
             const isHighlighted = key === highlightField;
             const isPrimitive = val === null || typeof val !== 'object';
             const isLong = typeof val === 'string' && (val.length > 80 || MULTILINE_FIELDS.has(key));
-            const staticOptions = FIELD_OPTIONS[key];
+            const staticOptions = fieldOptions(key);
             const options = key === 'source' && sourceSlugs?.length
               ? sourceSlugs
               : staticOptions;
@@ -291,9 +230,7 @@ function ItemFieldTable({ value, onChange, highlightField, sourceSlugs }: ItemFi
                         list={datalistId}
                         value={String(val ?? '')}
                         onChange={e => {
-                          const s = e.target.value;
-                          const forceNumeric = NUMERIC_FIELDS.has(key) || typeof val === 'number';
-                          set(key, forceNumeric && s !== '' && !isNaN(Number(s)) ? Number(s) : s);
+                          set(key, coerceFieldInput(key, e.target.value, val));
                         }}
                         className={`w-full rounded border bg-surface px-2 py-0.5 text-[10px] text-text focus:outline-none ${isHighlighted ? 'border-amber-400/40 focus:border-amber-400' : 'border-transparent focus:border-neon-cyan'}`}
                       />
@@ -410,7 +347,8 @@ function AuditFlagsTab({ slug, onStatus, sourceSlugs }: AuditFlagsTabProps) {
   };
 
   const submitFix = async (w: AuditWarning) => {
-    const key = `${w.category}:${w.item_name}:${w.field}`;
+    // w.item_name is the backend correction key (catalogItemKey: `location:name` for injuries)
+    const key = `${correctionKey(w.category, w.item_name)}:${w.field}`;
     setCorrectError(null);
     let item: unknown;
     try {
@@ -502,14 +440,14 @@ function AuditFlagsTab({ slug, onStatus, sourceSlugs }: AuditFlagsTabProps) {
           ) : (
             <div className="space-y-2">
               {result.warnings.map((w, i) => {
-                const key = `${w.category}:${w.item_name}:${w.field}`;
+                const key = `${correctionKey(w.category, w.item_name)}:${w.field}`;
                 const done = corrected.has(key);
                 return (
                   <div key={i} className="rounded border border-amber-400/20 bg-surface-raised p-3 text-xs space-y-1 border-l-2 border-l-amber-400/40">
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-0.5">
                         <p className="font-medium text-text">
-                          {w.item_name}
+                          {displayItemKey(w.category, w.item_name)}
                           <span className="ml-2 font-normal text-text-muted">{w.category} · {w.field}</span>
                           {w.fallback && <Badge variant="outline" className="ml-2 text-[10px]">fallback</Badge>}
                         </p>
@@ -1018,21 +956,13 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
       const alreadyHandled = new Set<string>(
         (correctionsData.corrections ?? [])
           .filter(c => c.stale === 0 && (c.correction_type === 'item_upsert' || c.correction_type === 'item_remove'))
-          .map(c => `${c.category}:${c.item_name}`)
+          .map(c => correctionKey(c.category, c.item_name))
       );
       setApproved(alreadyHandled);
       const ext = data.extraction_metadata;
       if (ext) {
         let total = 0;
-        for (const cat of CATEGORIES) {
-          const m = ext[cat];
-          if (m) {
-            total +=
-              (m.dropped_routing_items?.length ?? 0) +
-              (m.dropped_dedup_items?.length ?? 0) +
-              (m.truncated_count ?? 0);
-          }
-        }
+        for (const cat of CATEGORIES) total += dropLogCount(ext[cat]);
         onStatusRef.current(total);
       } else {
         onStatusRef.current(0);
@@ -1049,7 +979,7 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
   }, [slug, load]);
 
   const reextractItem = async (cat: string, item: DropRoutingItem) => {
-    const key = `${cat}:${item.name}`;
+    const key = dropItemKey(cat, item);
     setReextracting(prev => new Set([...prev, key]));
     try {
       const data = await apiClient.post<ProposedItemResponse>('/api/admin/reextract-dropped-item', {
@@ -1126,10 +1056,7 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
   if (!slug) return <EmptySlugPrompt />;
   if (loading) return <LoadingRow />;
 
-  const hasAnyDrops = ext && CATEGORIES.some(cat => {
-    const m = ext[cat];
-    return m && (m.dropped_routing_items?.length || m.dropped_dedup_items?.length || m.truncated_count);
-  });
+  const hasAnyDrops = ext && CATEGORIES.some(cat => hasDropLogEntries(ext[cat]));
 
   return (
     <div className="space-y-4">
@@ -1164,13 +1091,34 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
             const routing = catMeta?.dropped_routing_items ?? [];
             const dedup = catMeta?.dropped_dedup_items ?? [];
             const truncated = catMeta?.truncated_count ?? 0;
-            if (!routing.length && !dedup.length && !truncated) return null;
+            const badges = categoryBadges(catMeta);
+            if (!hasDropLogEntries(catMeta)) return null;
 
             return (
               <div key={cat} className="space-y-2">
                 <h4 className="text-xs font-semibold text-neon-cyan/80 uppercase tracking-wider border-b border-border pb-1.5">
                   {cat}
                 </h4>
+
+                {/* Extraction quality notes: short categories, code-derived fields, validation drops */}
+                {badges.length > 0 && (
+                  <ul className="flex flex-wrap gap-1.5" aria-label={`${cat} extraction notes`}>
+                    {badges.map(b => (
+                      <li key={`${b.kind}:${b.text}`}>
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] ${b.kind === 'incomplete'
+                            ? 'border-amber-500/50 text-amber-400'
+                            : b.kind === 'derived'
+                            ? 'border-neon-cyan/40 text-neon-cyan/80'
+                            : 'border-red-500/40 text-red-400/80'}`}
+                        >
+                          {b.text}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
                 {/* Truncated cap — re-extract controls */}
                 {truncated > 0 && (
@@ -1223,7 +1171,7 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
                       Routing drops ({routing.length}) — items that failed schema validation at their destination
                     </p>
                     {routing.map((item, i) => {
-                      const key = `${cat}:${item.name}`;
+                      const key = dropItemKey(cat, item);
                       const isApproved = approved.has(key);
                       const prop = proposed[key];
                       const busy = reextracting.has(key);
@@ -1602,7 +1550,7 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
                 <div className="flex items-start justify-between gap-2 p-3">
                   <div className="space-y-0.5">
                     <p className="font-medium text-text">
-                      {group.name}
+                      {displayItemKey(group.category, group.name)}
                       <span className="ml-2 font-normal text-text-muted">{group.category}</span>
                     </p>
                     <p className="text-amber-400/80 text-[11px]">{group.count} copies</p>
@@ -1799,7 +1747,7 @@ function DedupTab({ slug, onStatus }: DedupTabProps) {
 // Re-extract Tab
 // ---------------------------------------------------------------------------
 
-const ALL_EXTRACT_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
+const ALL_EXTRACT_CATEGORIES = CATALOG_CATEGORIES;
 
 interface ReExtractTabProps {
   slug: string | null;
@@ -2086,7 +2034,7 @@ function CorrectionsTab({
               return (
                 <div key={c.id} className="flex items-start gap-3 rounded border border-border bg-surface-raised px-3 py-2 text-xs">
                   <div className="flex-1 min-w-0">
-                    <span className="font-medium text-text">{c.item_name}</span>
+                    <span className="font-medium text-text">{displayItemKey(c.category, c.item_name)}</span>
                     <span className="text-text-muted mx-1">·</span>
                     <span className="text-neon-cyan">{c.category}</span>
                     <span className="text-text-muted mx-1">·</span>
@@ -2134,7 +2082,7 @@ function CorrectionsTab({
               return (
                 <div key={c.id} className="flex items-start gap-3 rounded border border-border/50 bg-surface-raised/50 px-3 py-2 text-xs opacity-60">
                   <div className="flex-1 min-w-0">
-                    <span className="font-medium text-text">{c.item_name}</span>
+                    <span className="font-medium text-text">{displayItemKey(c.category, c.item_name)}</span>
                     <span className="text-text-muted mx-1">·</span>
                     <span className="text-text-muted">{c.category}</span>
                     <span className="text-text-muted mx-1">·</span>
@@ -2198,7 +2146,7 @@ function CorrectionsTab({
                     <div key={i} className="flex items-center gap-2 text-xs rounded border border-border/40 bg-surface px-2 py-1.5">
                       <span className="text-neon-cyan">{p.category}</span>
                       <span className="text-text-muted">·</span>
-                      <span className="font-medium text-text">{p.item_name}</span>
+                      <span className="font-medium text-text">{displayItemKey(p.category, p.item_name)}</span>
                       <span className="text-text-muted">·</span>
                       <span className="text-amber-400">{p.field}</span>
                       <span className="text-text-muted mx-1 flex-1 truncate">
@@ -2302,10 +2250,7 @@ export function SourcebookAuditPage() {
         } else {
           const ext = data.extraction_metadata;
           if (ext) {
-            for (const cat of CATEGORIES) {
-              const m = ext[cat];
-              if (m) count += (m.dropped_routing_items?.length ?? 0) + (m.dropped_dedup_items?.length ?? 0) + (m.truncated_count ?? 0);
-            }
+            for (const cat of CATEGORIES) count += dropLogCount(ext[cat]);
           }
         }
         setStatusCache(prev => ({

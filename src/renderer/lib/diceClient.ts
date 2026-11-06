@@ -1,4 +1,4 @@
-import { rollPool, rollD10, rollDice } from '@shared/dice/index.js';
+import { rollPool, rollD10, rollDice, checkAgainstDV } from '@shared/dice/index.js';
 import type { RngFn } from '@shared/dice/index.js';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
 
@@ -36,7 +36,7 @@ export function rollSkillCheck(
     modifier,
     total: result.total,
     dv,
-    hit: dv !== undefined ? result.total >= dv : undefined,
+    hit: dv !== undefined ? checkAgainstDV(result.total, dv) : undefined,
     crit: result.critical,
     fumble: result.fumble,
     explodingD10: result.explodingD10,

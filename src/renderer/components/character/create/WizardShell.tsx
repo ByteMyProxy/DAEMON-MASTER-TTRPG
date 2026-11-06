@@ -8,6 +8,8 @@ import { checkCompliance } from './compliance';
 import type { ComplianceWarning } from './compliance';
 import { StepProgress } from './StepProgress';
 import { randomizeStats, randomizeSkills } from './randomize';
+import { mergeSkills } from './mergeSkills';
+import { getSkills } from '@shared/data/GameDataLoader';
 import { StepBasics } from './StepBasics';
 import { StepStats } from './StepStats';
 import { StepSkills } from './StepSkills';
@@ -90,14 +92,14 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
       dispatch({ type: 'SET_CHARACTER', character: { stats: newStats } });
     } else if (state.step === 2) {
       // Skills step
-      const newSkills = randomizeSkills(state.character.skills ?? [], state.locks);
+      const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks);
       dispatch({ type: 'SET_CHARACTER', character: { skills: newSkills } });
     }
   }, [state.step, state.character.stats, state.character.skills, state.locks]);
 
   const handleRandomizeAll = useCallback(() => {
     const newStats = randomizeStats(state.character.stats ?? {}, state.locks);
-    const newSkills = randomizeSkills(state.character.skills ?? [], state.locks);
+    const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks);
     dispatch({ type: 'SET_CHARACTER', character: { stats: newStats, skills: newSkills } });
   }, [state.character.stats, state.character.skills, state.locks]);
 

@@ -1,0 +1,181 @@
+/**
+ * Pure SourcebookAuditPage helpers (no React), so the page logic is testable without a component harness.
+ */
+import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '@shared/types/gamedata';
+import { AMMO_COST_UNITS, CHARACTER_STATS, SKILL_CATEGORIES } from '@shared/data/catalogGuards';
+import type { ExtractionCategoryMetadata } from '@shared/types/rag';
+import { categoryBadges } from '@/components/sourcebooks/extractionCategories';
+
+export function isCatalogCategory(value: string): value is CatalogCategory {
+  return (CATALOG_CATEGORIES as readonly string[]).includes(value);
+}
+
+// ---------------------------------------------------------------------------
+// Correction keys
+// ---------------------------------------------------------------------------
+
+/**
+ * UI key of a stored correction or catalog item: `${category}:${itemKey}`, where `itemKey` is the
+ * backend correction key (`catalogItemKey`: `location:name` for critical injuries, else `name`).
+ */
+export function correctionKey(category: string, itemKey: string): string {
+  return `${category}:${itemKey}`;
+}
+
+/**
+ * UI key of a drop-log routing item, matching `correctionKey(c.category, c.item_name)` of the
+ * correction stored for it. Critical injuries are keyed `location:name` (from the item name when it
+ * already carries the prefix, else from `original_item`), so `body:Foreign Object` and
+ * `head:Foreign Object` stay distinct.
+ */
+export function dropItemKey(
+  category: string,
+  item: { name: string; original_item?: Record<string, unknown> },
+): string {
+  if (category !== 'critical-injuries') return correctionKey(category, item.name);
+  if (parseInjuryKey(item.name).location) return correctionKey(category, item.name);
+  const key = item.original_item ? catalogItemKey('critical-injuries', item.original_item) : undefined;
+  return correctionKey(category, key ?? item.name);
+}
+
+/** Readable form of a correction key: `Foreign Object (head)` for `head:Foreign Object`, else unchanged. */
+export function displayItemKey(category: string, itemKey: string): string {
+  if (category !== 'critical-injuries') return itemKey;
+  const { location, name } = parseInjuryKey(itemKey);
+  return location ? `${name} (${location})` : itemKey;
+}
+
+// ---------------------------------------------------------------------------
+// Item field editing (ItemFieldTable)
+// ---------------------------------------------------------------------------
+
+/** RAG-validated CPR Night Market cost->availability tiers (Core Rulebook p.385). */
+export function costToAvailability(cost: number): string {
+  if (cost <= 10)   return 'cheap';
+  if (cost <= 20)   return 'everyday';
+  if (cost <= 50)   return 'costly';
+  if (cost <= 100)  return 'premium';
+  if (cost <= 500)  return 'expensive';
+  if (cost <= 1000) return 'very_expensive';
+  if (cost <= 5000) return 'luxury';
+  return 'super_luxury';
+}
+
+/**
+ * Returns a copy of `item` with `key` set to `val`. A numeric `cost` edit re-derives `availability`
+ * only when the item already has an `availability` field, so categories without one never gain it.
+ */
+export function applyFieldEdit(item: Record<string, unknown>, key: string, val: unknown): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...item };
+  Object.defineProperty(next, key, { value: val, enumerable: true, writable: true, configurable: true });
+  if (key === 'cost' && typeof val === 'number' && Number.isFinite(val) && Object.hasOwn(item, 'availability')) {
+    next.availability = costToAvailability(val);
+  }
+  return next;
+}
+
+/** Fields that get a multi-line textarea instead of a single-line input. */
+export const MULTILINE_FIELDS: ReadonlySet<string> = new Set(['description', 'notes', 'effect', 'flavor', 'special', 'text']);
+
+/** Fields that should always be stored as numbers (even if the LLM returned them as strings). */
+export const NUMERIC_FIELDS: ReadonlySet<string> = new Set([
+  'cost', 'sp', 'penalty', 'rof', 'magazine', 'slot_cost',
+  'slots_provided', 'max_per_character', 'seats', 'bonus',
+  'roll', 'death_save_penalty', 'cost_multiplier',
+]);
+
+/** Converts a text-input value to a number for numeric fields (or fields that already hold a number). */
+export function coerceFieldInput(key: string, raw: string, previous: unknown): string | number {
+  const numeric = NUMERIC_FIELDS.has(key) || typeof previous === 'number';
+  return numeric && raw !== '' && !isNaN(Number(raw)) ? Number(raw) : raw;
+}
+
+/**
+ * All known field names across game data categories, used as datalist suggestions when adding
+ * a new field, so admins see "notes" before they type "note", "description" before "desc", etc.
+ */
+export const KNOWN_FIELD_NAMES: readonly string[] = [
+  // Universal
+  'name', 'source', 'cost', 'availability', 'description', 'notes',
+  // Weapons
+  'type', 'damage', 'rof', 'magazine', 'hands', 'concealment',
+  // Armor
+  'sp', 'hp', 'penalty', 'covers',
+  // Cyberware
+  'humanity_loss', 'install', 'effect', 'option_slots', 'requires_humanity', 'limb_type',
+  'slots_provided', 'max_per_character', 'bonus',
+  // Gear / Fashion
+  'category', 'style', 'quality', 'weight',
+  // Programs
+  'slot_cost', 'stats',
+  // Vehicles
+  'seats', 'move', 'bod', 'struct', 'passengers',
+  // Skills
+  'stat', 'cost_multiplier',
+  // Critical injuries
+  'location', 'roll', 'quick_fix', 'treatment', 'death_save_penalty',
+  // Ammunition / weapon attachments
+  'cost_unit', 'compatible_ammo_types', 'eligible_weapons', 'prevents_concealment',
+  // Misc
+  'flavor', 'special', 'text', 'requires',
+];
+
+// Null-prototype map: field names come from catalog items and must never hit Object.prototype.
+const FIELD_OPTIONS: Record<string, readonly string[]> = Object.assign(Object.create(null) as Record<string, readonly string[]>, {
+  availability: ['cheap', 'everyday', 'costly', 'premium', 'expensive', 'very_expensive', 'luxury', 'super_luxury'],
+  install:      ['mall', 'clinic', 'hospital'],
+  quality:      ['poor', 'standard', 'excellent'],
+  limb_type:    ['arm', 'leg', 'both', 'covering'],
+  // 'category' is the top-level game data bucket (used when a gear item is routed to another
+  // category) and, on skills, the skill category: suggest both.
+  category: [...CATALOG_CATEGORIES, ...SKILL_CATEGORIES],
+  // 'type' is shared across categories: show all enum values as suggestions
+  type: [
+    'melee', 'ranged', 'exotic',
+    'neuralware', 'cyberoptics', 'cyberaudio', 'internal', 'external', 'fashionware', 'borgware', 'cyberlimbs',
+    'booster', 'defender', 'attacker', 'black_ice', 'utility',
+  ],
+  // Skills
+  stat: [...CHARACTER_STATS],
+  // Critical injuries
+  location: ['body', 'head'],
+  // Ammunition
+  cost_unit: [...AMMO_COST_UNITS],
+});
+
+/** Static datalist suggestions for a constrained field, or undefined. */
+export function fieldOptions(key: string): readonly string[] | undefined {
+  return Object.hasOwn(FIELD_OPTIONS, key) ? FIELD_OPTIONS[key] : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Drop log counts
+// ---------------------------------------------------------------------------
+
+export type AuditCategoryMetadata = Pick<
+  ExtractionCategoryMetadata,
+  'incomplete_reason' | 'derived_fields' | 'dropped_count' | 'truncated_count'
+> & {
+  dropped_routing_items?: unknown[];
+  dropped_dedup_items?: unknown[];
+};
+
+/**
+ * Actionable drop-log entries of one category: routing drops + dedup drops + truncated items,
+ * plus one for an incomplete extraction. Derived fields and validation drop counts are shown as
+ * notes but not counted.
+ */
+export function dropLogCount(meta: AuditCategoryMetadata | null | undefined): number {
+  if (!meta) return 0;
+  const len = (a: unknown) => (Array.isArray(a) ? a.length : 0);
+  const truncated = typeof meta.truncated_count === 'number' && Number.isFinite(meta.truncated_count)
+    ? Math.max(0, meta.truncated_count)
+    : 0;
+  const incomplete = typeof meta.incomplete_reason === 'string' && meta.incomplete_reason.length > 0 ? 1 : 0;
+  return len(meta.dropped_routing_items) + len(meta.dropped_dedup_items) + truncated + incomplete;
+}
+
+/** True when the drop log has anything to show for this category (entries or notes). */
+export function hasDropLogEntries(meta: AuditCategoryMetadata | null | undefined): boolean {
+  return dropLogCount(meta) > 0 || categoryBadges(meta).length > 0;
+}

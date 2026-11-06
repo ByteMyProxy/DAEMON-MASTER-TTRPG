@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+import { cellText, isRecordCategory, recordColumns, recordRow } from './catalogRecordColumns';
+
+describe('recordColumns', () => {
+  it('skills: name, stat, category', () => {
+    expect(recordColumns('skills').map(c => c.header)).toEqual(['Name', 'Stat', 'Category']);
+  });
+
+  it('critical-injuries: location, roll, name, effect, quick fix, treatment', () => {
+    expect(recordColumns('critical-injuries').map(c => c.header))
+      .toEqual(['Location', 'Roll', 'Name', 'Effect', 'Quick Fix', 'Treatment']);
+    expect(recordColumns('critical-injuries').map(c => c.field))
+      .toEqual(['location', 'roll', 'name', 'effect', 'quick_fix', 'treatment']);
+  });
+
+  it('ammunition: name, cost, types, effect', () => {
+    expect(recordColumns('ammunition').map(c => c.field)).toEqual(['name', 'cost', 'compatible_ammo_types', 'effect']);
+  });
+
+  it('weapon-attachments: name, cost, slots, effect', () => {
+    expect(recordColumns('weapon-attachments').map(c => c.header)).toEqual(['Name', 'Cost', 'Slots', 'Effect']);
+    expect(recordColumns('weapon-attachments').map(c => c.field)).toEqual(['name', 'cost', 'slot_cost', 'effect']);
+  });
+
+  it('isRecordCategory is true only for the 4 new categories', () => {
+    expect(isRecordCategory('skills')).toBe(true);
+    expect(isRecordCategory('critical-injuries')).toBe(true);
+    expect(isRecordCategory('ammunition')).toBe(true);
+    expect(isRecordCategory('weapon-attachments')).toBe(true);
+    expect(isRecordCategory('weapons')).toBe(false);
+    expect(isRecordCategory('vehicles')).toBe(false);
+  });
+});
+
+describe('cellText', () => {
+  it('renders primitives', () => {
+    expect(cellText('Paramedic DV13')).toBe('Paramedic DV13');
+    expect(cellText(7)).toBe('7');
+    expect(cellText(true)).toBe('yes');
+    expect(cellText(false)).toBe('no');
+  });
+
+  it('joins arrays of primitives', () => {
+    expect(cellText(['bullet', 'slug'])).toBe('bullet, slug');
+    expect(cellText(['bullet', { x: 1 }, 3])).toBe('bullet, 3');
+  });
+
+  it('renders a dash for empty, missing, non-finite and object values', () => {
+    expect(cellText('')).toBe('—');
+    expect(cellText(undefined)).toBe('—');
+    expect(cellText(null)).toBe('—');
+    expect(cellText(Number.NaN)).toBe('—');
+    expect(cellText({ toString: () => '<b>x</b>' })).toBe('—');
+    expect(cellText([])).toBe('—');
+  });
+});
+
+describe('recordRow', () => {
+  it('maps an injury record to its cells', () => {
+    const row = recordRow(
+      { name: 'Foreign Object', location: 'body', roll: 9, effect: 'e', quick_fix: 'First Aid DV13', treatment: 'N/A', death_save_penalty: 0 },
+      recordColumns('critical-injuries'),
+    );
+    expect(row).toEqual(['body', '9', 'Foreign Object', 'e', 'First Aid DV13', 'N/A']);
+  });
+
+  it('reads own properties only and tolerates non-object items', () => {
+    const cols = recordColumns('skills');
+    expect(recordRow(Object.create({ name: 'Inherited' }), cols)).toEqual(['—', '—', '—']);
+    expect(recordRow(null, cols)).toEqual(['—', '—', '—']);
+    expect(recordRow('x', cols)).toEqual(['—', '—', '—']);
+    expect(recordRow([1, 2], cols)).toEqual(['—', '—', '—']);
+  });
+});
