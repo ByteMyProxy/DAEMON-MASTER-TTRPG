@@ -107,6 +107,8 @@ const upload = multer({
 
 /** Fixed text stored in documents.error_message when the game-data step fails (#258): no paths, no JSON snippets. */
 const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs for details.';
+/** Fixed text stored in documents.error_message for a duplicate upload's orphan placeholder row. */
+const DUPLICATE_IMPORT_MESSAGE = 'This sourcebook has already been imported.';
 /** Fixed text stored in documents.error_message when background import processing fails: no paths, no raw error text. */
 const IMPORT_ERROR_MESSAGE = 'Sourcebook processing failed. See server logs for details.';
 
@@ -199,6 +201,15 @@ router.post('/import',
         if (err instanceof ConflictError ||
             (err instanceof Error && 'code' in err && err.code === 'SQLITE_CONSTRAINT_UNIQUE')) {
           console.log(`[Sourcebooks] Duplicate upload detected for ${sanitizeLog(source_name)} — ignoring`); // nosemgrep: console-log-express
+          // The placeholder row (file_hash IS NULL) was never adopted by an extractor; mark it failed
+          // so the client does not show it as converting forever. Rows with a hash are untouched.
+          try {
+            svc.db.getDatabase().prepare(
+              "UPDATE documents SET status = 'error', error_message = ? WHERE id = ? AND scope = 'global' AND file_hash IS NULL"
+            ).run(DUPLICATE_IMPORT_MESSAGE, sourcebookId);
+          } catch (dbErr) {
+            console.error(`[Sourcebooks] Failed to mark duplicate placeholder for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
+          }
           return;
         }
         console.error(`[Sourcebooks] Background processing error for ${sanitizeLog(source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
@@ -296,11 +307,13 @@ async function processSourcebook(params: {
     }
 
     if (!cacheHit) {
-      // Insert placeholder record so status endpoint returns 'error' (not 404) if
-      // Docling fails. file_hash is NULL until MarkdownExtractor completes (Phase 4).
+      // Insert placeholder record so the status endpoint returns a row (not 404) while Docling
+      // converts. 'uploaded' = conversion pending (a valid DocumentStatus; an out-of-type value
+      // here made the UI show "Vectorization failed", #107). The outer catch flips it to 'error'
+      // if Docling fails. file_hash is NULL until MarkdownExtractor completes (Phase 4).
       svc.db.getDatabase().prepare(
         `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
-         VALUES (?, 'global', ?, ?, ?, ?, 'processing')`
+         VALUES (?, 'global', ?, ?, ?, ?, 'uploaded')`
       ).run(sourcebookId, sourceName, filename.replace(/\.pdf$/i, '.md'), fileSize, new Date().toISOString());
 
       const converter = await createPdfConverter();
