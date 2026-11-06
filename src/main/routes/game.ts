@@ -3,12 +3,15 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { rollPool, checkAgainstDV } from '../../shared/dice/index.js';
+import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
+import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 
 const router = Router();
 
 // Validation constants
 const MAX_REASON_LENGTH = 500;
 const MAX_FACTION_LENGTH = 100;
+const MAX_INJURY_NAME_LENGTH = 200;
 const FACTION_NAME_REGEX = /^[a-zA-Z0-9 \-']+$/;
 const PROTOTYPE_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -63,6 +66,36 @@ function validateLocation(value: unknown): 'head' | 'body' {
   return (value as 'head' | 'body') || 'body';
 }
 
+/** Integer skill level 0-10. */
+function validateLevel(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10) {
+    throw new ValidationError(`${name} must be an integer between 0 and 10`);
+  }
+  return value;
+}
+
+/** Optional integer TECH 1-10 of the person performing the action. */
+function validateOptionalTech(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) {
+    throw new ValidationError('actor_tech must be an integer between 1 and 10');
+  }
+  return value;
+}
+
+function validateOptionalBoolean(value: unknown, name: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new ValidationError(`${name} must be a boolean`);
+  return value;
+}
+
+/** Strict membership check against a fixed array (no object-key lookup); fixed error text. */
+function validateOneOf<T extends string>(value: unknown, allowed: readonly T[], message: string): T {
+  const found = allowed.find(a => a === value);
+  if (found === undefined) throw new ValidationError(message);
+  return found;
+}
+
 // 1. POST /roll - Dice roll
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -96,13 +129,16 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
 router.post('/attack', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, attacker_stat, attacker_skill, weapon_damage, dv, location } = req.body as Record<string, unknown>;
+    const { campaign_id, attacker_stat, attacker_skill, weapon_damage, dv, location, attack_kind } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validStat = validateStat(attacker_stat, 'attacker_stat');
     const validSkill = validateStat(attacker_skill, 'attacker_skill');
     const validDv = validatePositiveNumber(dv, 'dv');
     const validLocation = validateLocation(location);
+    const validKind: AttackKind = attack_kind === undefined
+      ? 'ranged'
+      : validateOneOf(attack_kind, ATTACK_KINDS, 'attack_kind must be one of: ranged, melee, martial_arts, brawling');
 
     if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
       throw new ValidationError('weapon_damage must be in format XdY (e.g., "3d6")');
@@ -113,7 +149,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     }
 
     const result = await svc.combatService.resolveAttack(
-      validCampaignId, validStat, validSkill, weapon_damage, validDv, validLocation
+      validCampaignId, validStat, validSkill, weapon_damage, validDv, validLocation, undefined, undefined, validKind
     );
 
     res.json(result);
@@ -157,17 +193,73 @@ router.post('/heal', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
-// 5. POST /treat-injury - Treat injury
+// 5. POST /treat-injury - Quick Fix or Treatment of a Critical Injury (skill + DV from the injury table)
 router.post('/treat-injury', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, injury_name, medtech_skill } = req.body as Record<string, unknown>;
+    const { campaign_id, injury_name, body_part, kind, skill, skill_level, actor_tech, cybertech } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
-    const validInjuryName = validateString(injury_name, 'injury_name', MAX_REASON_LENGTH);
-    const validMedtechSkill = validateStat(medtech_skill, 'medtech_skill');
+    const validInjuryName = validateString(injury_name, 'injury_name', MAX_INJURY_NAME_LENGTH);
+    const validBodyPart = validateOneOf(body_part, ['head', 'body'] as const, 'body_part must be "head" or "body"');
+    const validKind: TreatmentKind = validateOneOf(kind, TREATMENT_KINDS, 'kind must be "quick_fix" or "treatment"');
+    const validSkill: HealSkill = validateOneOf(skill, HEAL_SKILLS, 'skill must be one of: First Aid, Paramedic, Surgery');
+    const validLevel = validateLevel(skill_level, 'skill_level');
+    const validTech = validateOptionalTech(actor_tech);
+    const validCybertech = validateOptionalBoolean(cybertech, 'cybertech');
+    if (validKind === 'treatment' && validTech === undefined) {
+      throw new ValidationError("actor_tech is required for a Treatment (it cannot be self-performed)");
+    }
 
-    const result = await svc.combatService.treatInjury(validCampaignId, validInjuryName, validMedtechSkill);
+    const result = await svc.combatService.treatInjury(validCampaignId, {
+      injuryName: validInjuryName,
+      bodyPart: validBodyPart,
+      kind: validKind,
+      skill: validSkill,
+      skillLevel: validLevel,
+      actorTech: validTech,
+      cybertech: validCybertech,
+    });
+
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 5b. POST /rest - End of day: Quick Fixes wear off; natural healing when stabilized (pushed => wounds reopen)
+router.post('/rest', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { campaign_id, pushed } = req.body as Record<string, unknown>;
+
+    const validCampaignId = validateCampaignId(campaign_id);
+    const validPushed = validateOptionalBoolean(pushed, 'pushed') ?? false;
+
+    const result = await svc.combatService.rest(validCampaignId, { pushed: validPushed });
+
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 5c. POST /stabilize - TECH + First Aid or Paramedic + 1d10 vs the Wound State DV
+router.post('/stabilize', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { campaign_id, skill, skill_level, actor_tech } = req.body as Record<string, unknown>;
+
+    const validCampaignId = validateCampaignId(campaign_id);
+    const validSkill: StabilizeSkill = validateOneOf(skill, STABILIZE_SKILLS, 'skill must be "First Aid" or "Paramedic"');
+    const validLevel = validateLevel(skill_level, 'skill_level');
+    const validTech = validateOptionalTech(actor_tech);
+
+    const result = await svc.combatService.stabilize(validCampaignId, {
+      skill: validSkill,
+      skillLevel: validLevel,
+      actorTech: validTech,
+    });
 
     res.json(result);
   } catch (error) {

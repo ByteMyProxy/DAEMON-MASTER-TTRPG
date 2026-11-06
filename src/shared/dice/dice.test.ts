@@ -93,8 +93,12 @@ describe('Dice Engine', () => {
   });
 
   describe('checkAgainstDV', () => {
-    it('returns true when equal to DV', () => {
-      expect(checkAgainstDV(15, 15)).toBe(true);
+    // CPR: "If you beat the DV (Defender wins in a tie)": a tie is a failure.
+    it('returns false when equal to DV (ties go to the Defender)', () => {
+      expect(checkAgainstDV(15, 15)).toBe(false);
+    });
+    it('returns true when exactly one above DV', () => {
+      expect(checkAgainstDV(16, 15)).toBe(true);
     });
     it('returns true when above DV', () => {
       expect(checkAgainstDV(18, 15)).toBe(true);

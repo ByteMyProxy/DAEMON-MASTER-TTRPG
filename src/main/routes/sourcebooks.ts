@@ -19,7 +19,9 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
-import type { ValidCategory } from '../services/GameDataExtractor.js';
+import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete } from '../utils/extractionGuard.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 const EXPANSIONS_DIR = `${getDataDir()}/expansions`;
@@ -29,7 +31,7 @@ const EXPANSIONS_DIR_RESOLVED = path.resolve(EXPANSIONS_DIR);
 const CACHE_DIR = `${getDataDir()}/sourcebook-md`;
 const CACHE_DIR_RESOLVED = path.resolve(CACHE_DIR);
 /** SEC: guard against unexpectedly large expansion files before reading into memory. */
-const MAX_EXPANSION_READ_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_EXPANSION_READ_BYTES = MAX_EXPANSION_FILE_BYTES;
 
 const EXTRACTION_METADATA_NOT_AVAILABLE = 'extraction_metadata not available';
 
@@ -39,6 +41,8 @@ const EXTRACTION_CATEGORY_SCHEMA = {
   properties: {
     count:    { type: 'number' },
     status:   { type: 'string' },
+    incomplete_reason: { type: 'string' },                       // #259: fewer rows than the book prints
+    derived_fields:    { type: 'array', items: { type: 'string' } }, // #259: fields set in code, not by the LLM
   },
   required: ['count', 'status'],
 };
@@ -52,6 +56,11 @@ const validateExtractionMetadata = ajv.compile({
     fashion:   EXTRACTION_CATEGORY_SCHEMA,
     programs:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
     vehicles:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
+    // #259: optional, absent in files extracted before the 4 new categories
+    skills:               EXTRACTION_CATEGORY_SCHEMA,
+    'critical-injuries':  EXTRACTION_CATEGORY_SCHEMA,
+    ammunition:           EXTRACTION_CATEGORY_SCHEMA,
+    'weapon-attachments': EXTRACTION_CATEGORY_SCHEMA,
     extracted_at:            { type: 'string' },
     expected_categories:     { type: 'array', items: { type: 'string' } },
     normalization_version:   { type: 'number' },
@@ -501,31 +510,18 @@ async function processSourcebook(params: {
   }
 }
 
-// GET /api/sourcebooks/catalog?category=weapons|armor|cyberware|gear|fashion
+// GET /api/sourcebooks/catalog?category=<one of CATALOG_CATEGORIES>
 // MUST be registered before /:id/status to avoid matching "catalog" as :id
 router.get('/catalog', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     const category = req.query.category as string;
 
-    const VALID_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
-    type ValidCategory = typeof VALID_CATEGORIES[number];
-
-    if (!category || !VALID_CATEGORIES.includes(category as ValidCategory)) {
-      throw new ValidationError(`category must be one of: ${VALID_CATEGORIES.join(', ')}`);
+    if (!category || !(CATALOG_CATEGORIES as readonly string[]).includes(category)) {
+      throw new ValidationError(CATEGORY_ERROR);
     }
 
-    const getters: Record<ValidCategory, () => unknown[]> = {
-      weapons:   () => svc.gameDataService.getWeapons(),
-      armor:     () => svc.gameDataService.getArmor(),
-      cyberware: () => svc.gameDataService.getCyberware(),
-      gear:      () => svc.gameDataService.getGear(),
-      fashion:   () => svc.gameDataService.getFashion(),
-      programs:  () => svc.gameDataService.getPrograms(),
-      vehicles:  () => svc.gameDataService.getVehicles(),
-    };
-
-    const data = getters[category as ValidCategory]();
+    const data = svc.gameDataService.getAll()[category as CatalogCategory] ?? [];
 
     // Belt-and-suspenders: filter to enabled expansion sources only.
     // Core items (no source field) and example templates (#258) always pass through.
@@ -792,11 +788,10 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
     if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
     const svc = (req as ServiceRequest).services;
 
-    const VALID_CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
-    type ValidItemCat = typeof VALID_CATS[number];
+    const VALID_CATS = CATALOG_CATEGORIES;
     const filterCat = req.query.category as string | undefined;
-    if (filterCat && !VALID_CATS.includes(filterCat as ValidItemCat)) {
-      throw new ValidationError(`category must be one of: ${VALID_CATS.join(', ')}`);
+    if (filterCat && !(VALID_CATS as readonly string[]).includes(filterCat)) {
+      throw new ValidationError(CATEGORY_ERROR);
     }
 
     const doc = svc.db.getDatabase()
@@ -804,16 +799,7 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
       .get(id) as { source_name: string; game_data_status: string } | undefined;
     if (!doc) throw new NotFoundError('Sourcebook');
 
-    type ExpansionItems = {
-      weapons: unknown[];
-      cyberware: unknown[];
-      gear: unknown[];
-      armor: unknown[];
-      fashion: unknown[];
-      programs: unknown[];
-      vehicles: unknown[];
-      extraction_metadata?: unknown;
-    };
+    type ExpansionItems = Partial<Record<CatalogCategory, unknown[]>> & { extraction_metadata?: unknown };
 
     const empty = Object.fromEntries(VALID_CATS.map(c => [c, []]));
     if (doc.game_data_status !== 'extraction_complete' || !doc.source_name) {
@@ -838,10 +824,11 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
       return;
     }
 
-    const result: Partial<Record<ValidItemCat, unknown[]>> = {};
+    const result: Partial<Record<CatalogCategory, unknown[]>> = {};
     for (const cat of VALID_CATS) {
       if (!filterCat || filterCat === cat) {
-        const rawItems = Array.isArray(parsed[cat]) ? parsed[cat] : [];
+        const catItems = parsed[cat];
+        const rawItems = Array.isArray(catItems) ? catItems : [];
         // SEC: Strip prototype-polluting keys from each item before returning to client.
         // Mirrors the guard in GameDataService.loadAll() — prevents A08 data integrity failures.
         result[cat] = rawItems.map((item) => {
@@ -877,13 +864,13 @@ router.post('/:id/re-extract',
 
       // Validate optional categories array and per-book item cap override
       const { categories, max_items_per_category } = req.body as { categories?: unknown; max_items_per_category?: unknown };
-      let targetCategories: ValidCategory[] | undefined;
+      let targetCategories: CatalogCategory[] | undefined;
       if (categories !== undefined) {
-        const VALID_CATEGORY_SET = new Set<string>(['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles']);
+        const VALID_CATEGORY_SET = new Set<string>(CATALOG_CATEGORIES);
         if (!Array.isArray(categories) || categories.some((c: unknown) => !VALID_CATEGORY_SET.has(c as string))) {
           throw new ValidationError('categories must be an array of valid category names');
         }
-        targetCategories = categories as ValidCategory[];
+        targetCategories = categories as CatalogCategory[];
       }
       let maxItemsPerCategory: number | undefined;
       if (max_items_per_category !== undefined) {
@@ -902,6 +889,8 @@ router.post('/:id/re-extract',
       if (!doc) {
         throw new NotFoundError('Sourcebook');
       }
+
+      rejectIfDeleting(doc.id);
 
       // Atomic concurrency guard: only proceed if not already extracting
       const result = svc.db.getDatabase().prepare(
@@ -1052,6 +1041,11 @@ router.delete('/:id',
     if (!doc) throw new NotFoundError('Sourcebook');
     const sourceName = path.basename(doc.source_name ?? '');
     if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
+    // SEC (#259): a running extraction would re-create <slug>.json after the unlink below (orphaned rows the UI cannot remove)
+    rejectIfExtracting(svc.db, doc.source_name);
+    // No await between the guard and the claim, so a re-extract cannot interleave
+    beginDelete(doc.id);
+    try {
 
     // Clean up ChromaDB vectors to prevent orphaned data polluting RAG search.
     // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
@@ -1098,6 +1092,9 @@ router.delete('/:id',
       console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
     );
     res.status(204).send();
+    } finally {
+      endDelete(doc.id);
+    }
   } catch (err) { next(err); }
 });
 
@@ -1117,6 +1114,9 @@ router.patch('/:id/enabled',
     if (!doc) throw new NotFoundError('Sourcebook');
     const sourceName = path.basename(doc.source_name ?? '');
     if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
+    // #259: renaming the expansion file mid-extraction would race the extractor's checkpoint writes
+    rejectIfExtracting(svc.db, doc.source_name);
+    rejectIfDeleting(doc.id); // a rename in the gap between DELETE's two unlinks would resurrect the file
     const activePath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
     const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
 

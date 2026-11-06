@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { randomUUID } from 'crypto';
 import path from 'path';
 import Ajv from 'ajv';
 import type { DatabaseService } from './database/sqlite.js';
@@ -12,11 +13,33 @@ import type {
   NormalizationWarning,
   ValidationWarning,
 } from '../../shared/types/rag.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { CORE_SLUG, precedenceKey } from '../../shared/types/gamedata.js';
+import type { CatalogCategory } from '../../shared/types/gamedata.js';
+import { AMMO_COST_UNITS, AMMO_TYPES, CHARACTER_STATS, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
+import {
+  COSTED_CATEGORIES,
+  CORE_SKILL_COUNT,
+  FULL_INJURY_COUNT,
+  INJURY_ROWS_PER_LOCATION,
+  collapseX2Names,
+  dedupKey,
+  deriveFields,
+  evidenceLineIndices,
+  hasEvidence,
+  isEvidenceCategory,
+  isPlainObject,
+  parseCriticalInjuryTables,
+} from './extractorRules.js';
 
-export type ValidCategory = 'weapons' | 'cyberware' | 'gear' | 'armor' | 'fashion' | 'programs' | 'vehicles';
+export type ValidCategory = CatalogCategory;
 
-const VALID_CATEGORIES: ValidCategory[] = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles'];
+/** Extraction order: the original 7, then the #259 categories (hyphenated catalog keys). */
+export const VALID_CATEGORIES: ValidCategory[] = [
+  'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+];
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
 // concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
@@ -50,6 +73,10 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   fashion:   'fashion clothing style jacket boots hat legwear',
   programs:  'program software ICE black ice booster defender attacker netrunning cyberspace cyberdeck hardware deck slots',
   vehicles:  'vehicle car motorcycle AV aerodyne truck van nomad transport',
+  skills:    'skill list STAT awareness body control education fighting performance ranged weapon social technique',
+  'critical-injuries': 'critical injury table body head roll 2d6 injury effect quick fix treatment death save penalty',
+  ammunition: 'ammunition ammo types available bullet slug shell arrow grenade rocket',
+  'weapon-attachments': 'weapon attachment eligible scope bayonet magazine slot',
 };
 
 // Map per category -- only categories with rule-critical text fields
@@ -59,6 +86,10 @@ const VERBATIM_FIELDS: Partial<Record<ValidCategory, string[]>> = {
   weapons:   ['description', 'notes'],
   armor:     ['description', 'notes'],
   gear:      ['description'],
+  skills:    ['description'],
+  'critical-injuries': ['effect', 'quick_fix', 'treatment'],
+  ammunition: ['effect'],
+  'weapon-attachments': ['effect'],
 };
 
 // Fields to validate per category -- must have rule-critical text
@@ -255,6 +286,12 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
              'jacket', 'top', 'bottom', 'footwear', 'bodysuit'],
   programs: ['program', 'netrunning', 'ice', 'daemon', 'virus', 'anti-program', 'interface'],
   vehicles: ['vehicle', 'ground', 'aircraft', 'boat', 'av', 'transport', 'bike'],
+  // skills / critical-injuries are evidence categories: filterChunksForCategory uses hasEvidence + Signal 1,
+  // never these keywords (kept for the Record type).
+  skills:   ['skill'],
+  'critical-injuries': ['critical injur'],
+  ammunition: ['ammunition', 'ammo'],
+  'weapon-attachments': ['attachment', 'scope', 'eligible'],
 };
 
 /**
@@ -875,18 +912,135 @@ const VEHICLES_SCHEMA = {
   additionalProperties: false,
 };
 
+// #259 schemas. `required` arrays are never looser than CATALOG_VALIDATORS (catalogGuards.ts); enums are
+// the guards' own exported arrays. cost_unit, cost_multiplier and death_save_penalty are derived in code
+// (extractorRules.deriveFields) before validation, never requested from the LLM.
+const SKILL_SCHEMA = {
+  type: 'object',
+  required: ['name', 'stat', 'category', 'description'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    stat: { type: 'string', enum: [...CHARACTER_STATS] },
+    category: { type: 'string', enum: [...SKILL_CATEGORIES] },
+    description: { type: 'string', minLength: 1, maxLength: 2000 },
+    cost_multiplier: { type: 'integer', enum: [1, 2] },
+  },
+  additionalProperties: false,
+};
+
+const CRITICAL_INJURY_SCHEMA = {
+  type: 'object',
+  required: ['name', 'location', 'roll', 'effect', 'quick_fix', 'treatment', 'death_save_penalty'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    location: { type: 'string', enum: ['body', 'head'] },
+    roll: { type: 'integer', minimum: 2, maximum: 12 },
+    effect: { type: 'string', minLength: 1, maxLength: 2000 },
+    quick_fix: { type: 'string', minLength: 1, maxLength: 500 },
+    treatment: { type: 'string', minLength: 1, maxLength: 500 },
+    death_save_penalty: { type: 'integer', minimum: 0, maximum: 10 },
+  },
+  additionalProperties: false,
+};
+
+const AMMUNITION_SCHEMA = {
+  type: 'object',
+  required: ['name', 'cost', 'cost_unit', 'availability', 'compatible_ammo_types', 'effect'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    cost: { type: 'number', minimum: 0 },
+    cost_unit: { type: 'string', enum: [...AMMO_COST_UNITS] },
+    availability: { type: 'string', enum: AVAILABILITY_ENUM },
+    compatible_ammo_types: { type: 'array', items: { type: 'string', enum: [...AMMO_TYPES] }, maxItems: 6 },
+    effect: { type: 'string', minLength: 1, maxLength: 2000 },
+    requirements: { type: 'string', maxLength: 1000 },
+    restrictions: { type: 'string', maxLength: 1000 },
+    description: { type: 'string', maxLength: 2000 },
+  },
+  additionalProperties: false,
+};
+
+const WEAPON_ATTACHMENT_SCHEMA = {
+  type: 'object',
+  required: ['name', 'cost', 'availability', 'slot_cost', 'eligible_weapons', 'prevents_concealment', 'effect'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200 },
+    cost: { type: 'number', minimum: 0 },
+    availability: { type: 'string', enum: AVAILABILITY_ENUM },
+    slot_cost: { type: 'number', minimum: 0 },
+    eligible_weapons: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 200 }, maxItems: 50 },
+    prevents_concealment: { type: 'boolean' },
+    effect: { type: 'string', minLength: 1, maxLength: 2000 },
+    special_requirements: { type: 'string', maxLength: 1000 },
+    restrictions: { type: 'string', maxLength: 1000 },
+    does_not_stack_with: { type: 'array', items: { type: 'string', maxLength: 200 }, maxItems: 50 },
+    description: { type: 'string', maxLength: 2000 },
+  },
+  additionalProperties: false,
+};
+
 // ── Type interfaces ──────────────────────────────────────────────────────────
-interface ExpansionJson {
+type ExpansionJson = {
   sourcebook: string;
   version: string;
   extraction_metadata: ExtractionMetadata;
-  weapons: unknown[];
-  cyberware: unknown[];
-  gear: unknown[];
-  armor: unknown[];
-  fashion: unknown[];
-  programs: unknown[];
-  vehicles: unknown[];
+} & Record<ValidCategory, unknown[]>;
+
+function emptyExpansion(sourcebook: string): ExpansionJson {
+  const expansion = { sourcebook, version: '1.0', extraction_metadata: {} as ExtractionMetadata } as ExpansionJson;
+  for (const c of VALID_CATEGORIES) expansion[c] = [];
+  return expansion;
+}
+
+/** Shape-validated, frozen copy of the existing expansion file read once before a targeted run. */
+interface ExpansionSnapshot {
+  sourcebook?: string;
+  version?: string;
+  metadata: Readonly<Partial<Record<ValidCategory, ExtractionCategoryMetadata>>>;
+  items: Readonly<Partial<Record<ValidCategory, readonly unknown[]>>>;
+}
+
+/**
+ * Read the existing expansion JSON for a targeted re-extract. Only ENOENT yields `null` (fresh file);
+ * any other failure (unreadable, > MAX_EXPANSION_FILE_BYTES, invalid JSON, wrong shape) throws so the run
+ * fails before any write and the existing file is never overwritten from a corrupt snapshot.
+ */
+async function readExpansionSnapshot(outputPath: string): Promise<ExpansionSnapshot | null> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(outputPath, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') return null;
+    throw new Error('[GameDataExtractor] Existing expansion file is unreadable; targeted re-extract aborted');
+  }
+  if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > MAX_EXPANSION_FILE_BYTES) {
+    throw new Error('[GameDataExtractor] Existing expansion file exceeds the size limit; targeted re-extract aborted');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('[GameDataExtractor] Existing expansion file is not valid JSON; targeted re-extract aborted');
+  }
+  const bad = () => new Error('[GameDataExtractor] Existing expansion file has an invalid shape; targeted re-extract aborted');
+  if (!isPlainObject(parsed)) throw bad();
+  const rawMeta = parsed.extraction_metadata;
+  if (rawMeta !== undefined && !isPlainObject(rawMeta)) throw bad();
+  const metadata: Partial<Record<ValidCategory, ExtractionCategoryMetadata>> = {};
+  const items: Partial<Record<ValidCategory, readonly unknown[]>> = {};
+  for (const c of VALID_CATEGORIES) {
+    const arr = parsed[c];
+    if (arr !== undefined && !Array.isArray(arr)) throw bad();
+    if (Array.isArray(arr)) items[c] = Object.freeze([...arr]);
+    const m = rawMeta?.[c];
+    if (isPlainObject(m)) metadata[c] = Object.freeze({ ...m }) as unknown as ExtractionCategoryMetadata;
+  }
+  return Object.freeze({
+    sourcebook: typeof parsed.sourcebook === 'string' ? parsed.sourcebook : undefined,
+    version: typeof parsed.version === 'string' ? parsed.version : undefined,
+    metadata: Object.freeze(metadata),
+    items: Object.freeze(items),
+  });
 }
 
 interface CategoryResult {
@@ -904,6 +1058,10 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   fashion: ajv.compile(FASHION_SCHEMA),
   programs: ajv.compile(PROGRAMS_SCHEMA),
   vehicles: ajv.compile(VEHICLES_SCHEMA),
+  skills: ajv.compile(SKILL_SCHEMA),
+  'critical-injuries': ajv.compile(CRITICAL_INJURY_SCHEMA),
+  ammunition: ajv.compile(AMMUNITION_SCHEMA),
+  'weapon-attachments': ajv.compile(WEAPON_ATTACHMENT_SCHEMA),
 };
 
 // ── System prompt templates per category ─────────────────────────────────────
@@ -1018,6 +1176,44 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   description?: string;
   notes?: string;
 }`,
+  skills: `interface Skill {
+  name: string;          // Skill name as printed; keep a trailing "(x2)" marker if the book prints one
+  stat: 'INT' | 'REF' | 'DEX' | 'TECH' | 'COOL' | 'WILL' | 'LUCK' | 'MOVE' | 'BODY' | 'EMP'; // STAT after the dot leader
+  category: 'awareness' | 'body' | 'control' | 'education' | 'fighting' | 'performance' | 'ranged_weapon' | 'social' | 'technique';
+  // category = the "<Category> Skills" heading the entry is listed under (e.g. "Ranged Weapon Skills" -> ranged_weapon)
+  description: string;   // The skill's description text
+}`,
+  'critical-injuries': `interface CriticalInjury {
+  name: string;          // "Injury" column
+  location: 'body' | 'head'; // From the table heading: "Critical Injuries to the Body" or "... to the Head"
+  roll: number;          // "Roll (2d6)" column, an integer 2-12
+  effect: string;        // "Injury Effect" column
+  quick_fix: string;     // "Quick Fix" column (e.g. "Paramedic DV13", "N/A")
+  treatment: string;     // "Treatment" column (e.g. "Surgery DV17")
+}`,
+  ammunition: `interface Ammunition {
+  name: string;
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  compatible_ammo_types: ('bullet' | 'slug' | 'shell' | 'arrow' | 'grenade' | 'rocket')[]; // From "Ammo Types Available"
+  effect: string;        // What the ammunition does
+  requirements?: string;
+  restrictions?: string;
+  description?: string;  // Include any packaging text such as "for 10" verbatim
+}`,
+  'weapon-attachments': `interface WeaponAttachment {
+  name: string;
+  cost: number;
+  availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+  slot_cost: number;     // Weapon Attachment Slots used (1 unless stated)
+  eligible_weapons: string[]; // From "Eligible", e.g. ["All Non-Exotic Ranged Weapons"]
+  prevents_concealment: boolean; // true if the attached weapon can no longer be concealed
+  effect: string;
+  special_requirements?: string;
+  restrictions?: string;
+  does_not_stack_with?: string[];
+  description?: string;
+}`,
 };
 
 /**
@@ -1030,7 +1226,8 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
  *   sp + covers          → armor
  *   damage + rof         → weapons
  *   style                → fashion  (gear never uses this field)
- *   slot_cost + effect   → programs
+ *   slot_cost + effect + a PROGRAMS_SCHEMA `type` → programs (GEAR_SCHEMA allows a free-form
+ *                          `type`, so e.g. weapon attachments with slot_cost/effect stay in gear)
  *   seats                → vehicles
  *
  * Note: cyberware with melee damage (e.g., grafted blades) still carries humanity_loss,
@@ -1041,15 +1238,60 @@ function inferCategoryFromFields(item: Record<string, unknown>): ValidCategory |
   if (typeof item.sp === 'number' && Array.isArray(item.covers))            return 'armor';
   if (typeof item.damage === 'string' && typeof item.rof === 'number')      return 'weapons';
   if (typeof item.style === 'string')                                        return 'fashion';
-  if (typeof item.slot_cost === 'number' && typeof item.effect === 'string') return 'programs';
+  if (typeof item.slot_cost === 'number' && typeof item.effect === 'string'
+      && typeof item.type === 'string'
+      && PROGRAMS_SCHEMA.properties.type.enum.includes(item.type))          return 'programs';
   if (typeof item.seats === 'number' && (item.seats as number) > 0)          return 'vehicles';
   return null;
 }
+
+const COST_RULE = `CRITICAL RULE: Each item must have a "Cost:" line (e.g., "Cost: 100eb (Everyday)") to qualify as an item.
+Ignore rules text, section headers, mechanics blocks, flavor text, and any content that does not describe a purchasable item.`;
+
+/** Extraction rule for the categories without the "Cost:" rule (they are not purchasable items). */
+const NON_COSTED_RULES: Partial<Record<ValidCategory, string>> = {
+  skills: `CRITICAL RULE: Extract each entry of a skill list. An entry is a skill name followed by a dot leader and a STAT ` +
+    `(e.g., "Concentration ..... WILL"). Take the category from the nearest preceding "<Category> Skills" heading ` +
+    `(Awareness, Body, Control, Education, Fighting, Performance, Ranged Weapon, Social, Technique).
+Ignore rules text, examples, character sheets, and anything that is not a skill list entry.`,
+  'critical-injuries': `CRITICAL RULE: Extract each row of a Critical Injury table ("Critical Injuries to the Body" or ` +
+    `"Critical Injuries to the Head"; columns Roll (2d6), Injury, Injury Effect, Quick Fix, Treatment).
+Ignore rules text, examples, and any table that is not a Critical Injury table.`,
+};
 
 /** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
 const MAX_SEED_NAMES_PER_CATEGORY = 200;
 
 // ── GameDataExtractor ────────────────────────────────────────────────────────
+
+/**
+ * Write via a temp file in the same directory, then rename (atomic on POSIX): a crash, OOM or concurrent
+ * reloadGameData() never sees a truncated expansion file (#259 security review). The temp name does not end
+ * in .json, so GameDataService never loads it.
+ */
+async function writeFileAtomic(target: string, data: string): Promise<void> {
+  const tmp = `${target}.tmp.${process.pid}.${randomUUID()}`;
+  try {
+    await fs.writeFile(tmp, data, 'utf-8');
+    await fs.rename(tmp, target);
+  } catch (err) {
+    try { await fs.unlink(tmp); } catch { /* best effort: the temp file may not exist */ }
+    throw err;
+  }
+}
+
+/** True when a line starts with `## Page <digit>` (Docling page marker). Plain scan: no document-sized regex. */
+function hasPageMarkerLine(md: string): boolean {
+  const needle = '## Page ';
+  let i = md.indexOf(needle);
+  while (i !== -1) {
+    const atLineStart = i === 0 || md.charCodeAt(i - 1) === 10;
+    const next = md.charCodeAt(i + needle.length);
+    if (atLineStart && next >= 48 && next <= 57) return true;
+    i = md.indexOf(needle, i + needle.length);
+  }
+  return false;
+}
 
 export class GameDataExtractor {
   constructor(
@@ -1124,7 +1366,14 @@ export class GameDataExtractor {
       const { markdown: normalized, warnings: normWarnings } = normalizeDoclingMarkdown(markdown);
 
       const categories = targetCategories ?? VALID_CATEGORIES;
+      const runCategories = new Set<ValidCategory>(categories);
       const itemCap = Math.max(1, Math.floor(options?.maxItemsPerCategory ?? MAX_ITEMS_PER_CATEGORY));
+
+      // Targeted re-extract: read + shape-validate the existing file ONCE, before any worker or write.
+      // Untouched categories (items and metadata) come only from this frozen snapshot, in checkpoints
+      // and in the final merge. Only ENOENT means "no file yet"; any other failure throws here.
+      const snapshot = targetCategories ? await readExpansionSnapshot(outputPath) : null;
+      const prevMeta = snapshot?.metadata ?? {};
 
       // Initialise category progress counters so the frontend can show N/total in real time.
       const total = categories.length;
@@ -1134,7 +1383,7 @@ export class GameDataExtractor {
         .run(total, sourcebookId);
 
       // Sliding-window pool: cap concurrent category LLM calls to CATEGORY_CONCURRENCY.
-      // All 7 categories firing simultaneously causes CLI subprocesses to be SIGTERMed
+      // All categories firing simultaneously causes CLI subprocesses to be SIGTERMed
       // (exit 143) under resource pressure. Two concurrent workers keep throughput high
       // while staying within the per-process budget.
       // Partial failures remain first-class: each category increments the done counter
@@ -1156,24 +1405,30 @@ export class GameDataExtractor {
       let checkpointChain: Promise<void> = Promise.resolve();
 
       const writeCheckpoint = (_cat: ValidCategory): void => {
-        // Build checkpoint from in-memory catResults (no disk read needed — all writes
-        // are serialised via checkpointChain so accumulation is safe). Each checkpoint
-        // includes all categories completed so far, not just the triggering category.
+        // Build a fresh checkpoint object from the frozen snapshot + this run's catResults (no disk
+        // read: writes are serialised via checkpointChain). Categories outside this run keep their
+        // snapshot items and metadata; this run's categories carry metadata only once completed, so
+        // Phase B (status !== 'success') re-extracts the unfinished ones after a crash.
         checkpointChain = checkpointChain.then(async () => {
           try {
-            const ckpt: ExpansionJson = {
-              sourcebook: sourceName, version: '1.0',
-              extraction_metadata: {} as ExtractionMetadata,
-              weapons: [], cyberware: [], gear: [], armor: [], fashion: [], programs: [], vehicles: [],
-            };
+            const ckpt = emptyExpansion(snapshot?.sourcebook ?? sourceName);
+            const meta: Record<string, unknown> = {};
             for (const c of VALID_CATEGORIES) {
-              if (catResults[c]) {
-                ckpt[c] = this.stripConfidence(catResults[c]!.items);
-                (ckpt.extraction_metadata as unknown as Record<string, unknown>)[c] = catResults[c]!.metadata;
+              const done = runCategories.has(c) ? catResults[c] : undefined;
+              if (done) {
+                ckpt[c] = this.stripConfidence(done.items);
+                meta[c] = done.metadata;
+              } else {
+                ckpt[c] = [...(snapshot?.items[c] ?? [])];
+                if (!runCategories.has(c) && prevMeta[c]) meta[c] = prevMeta[c];
               }
             }
+            meta.extracted_at = new Date().toISOString();
+            ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
+            const json = JSON.stringify(ckpt);
+            if (Buffer.byteLength(json, 'utf8') > MAX_EXPANSION_FILE_BYTES) return; // never write an oversized file
             await fs.mkdir(path.dirname(outputPath), { recursive: true });
-            await fs.writeFile(outputPath, JSON.stringify(ckpt, null, 2), 'utf-8');
+            await writeFileAtomic(outputPath, json);
           } catch { /* non-fatal — final write at end of extract() is authoritative */ }
         });
       };
@@ -1204,7 +1459,7 @@ export class GameDataExtractor {
 
       await Promise.all(Array.from({ length: CATEGORY_CONCURRENCY }, () => categoryWorker()));
 
-      // Auto-retry suspicious categories with Cost:-narrowed markdown (one pass, no recursion).
+      // Auto-retry suspicious categories with Cost:/evidence-narrowed markdown (one pass, no recursion).
       const suspiciousCategories = (Object.entries(catResults) as [ValidCategory, CategoryResult][])
         .filter(([, r]) => r.metadata.status === 'suspicious')
         .map(([cat]) => cat);
@@ -1212,13 +1467,17 @@ export class GameDataExtractor {
       if (suspiciousCategories.length > 0) {
         // B1: use normalized (pre-processed) markdown, not raw — retries must operate on clean text.
         const retryLines = normalized.split('\n');
-        const costIndices = retryLines
-          .map((line, i) => (line.includes('Cost:') ? i : -1))
-          .filter((i) => i !== -1);
+        // Anchor lines = Cost: lines ∪ evidence lines of suspicious evidence categories (skills, injuries),
+        // computed before the gate so evidence categories retry even in documents without Cost: lines.
+        const anchorIndices = new Set<number>();
+        retryLines.forEach((line, i) => { if (line.includes('Cost:')) anchorIndices.add(i); });
+        for (const cat of suspiciousCategories) {
+          for (const i of evidenceLineIndices(cat, retryLines)) anchorIndices.add(i);
+        }
 
-        if (costIndices.length > 0) {
+        if (anchorIndices.size > 0) {
           const included = new Set<number>();
-          for (const idx of costIndices) {
+          for (const idx of anchorIndices) {
             for (
               let i = Math.max(0, idx - SUSPICIOUS_RETRY_CONTEXT_LINES);
               i <= Math.min(retryLines.length - 1, idx + SUSPICIOUS_RETRY_CONTEXT_LINES);
@@ -1230,13 +1489,20 @@ export class GameDataExtractor {
           const narrowed = [...included].sort((a, b) => a - b).map((i) => retryLines[i]).join('\n');
 
           for (const cat of suspiciousCategories) {
-            const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
-            const retry = await this.extractCategory(cat, context, sourceName, itemCap);
-            if (retry.metadata.count > 0) {
-              retry.metadata.auto_retried = true; // flag retry even on success
-              catResults[cat] = retry;            // retry succeeded — replace result
-            } else {
-              catResults[cat]!.metadata.auto_retried = true; // retry failed — flag it
+            // A throwing retry must never abort extract(): keep the first pass, flag it, continue.
+            try {
+              const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
+              const retry = await this.extractCategory(cat, context, sourceName, itemCap);
+              if (retry.metadata.count > 0) {
+                retry.metadata.auto_retried = true; // flag retry even on success
+                catResults[cat] = retry;            // retry succeeded — replace result
+              } else {
+                catResults[cat]!.metadata.auto_retried = true; // retry failed — flag it
+              }
+            } catch (err) {
+              catResults[cat]!.metadata.auto_retried = true;
+              console.warn(`[GameDataExtractor] Retry failed for ${sanitizeLog(cat)}, keeping first pass:`, // nosemgrep: unsafe-formatstring
+                err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : 'unknown');
             }
           }
         }
@@ -1248,7 +1514,8 @@ export class GameDataExtractor {
       // The specific extractor wins; gear keeps the rest.
       if (catResults.gear && catResults.gear.items.length > 0) {
         const claimedNames = new Map<string, ValidCategory>();
-        for (const cat of ['weapons', 'armor', 'cyberware', 'fashion', 'programs', 'vehicles'] as ValidCategory[]) {
+        // Every other costed (purchasable) category claims names, incl. ammunition and weapon-attachments.
+        for (const cat of COSTED_CATEGORIES.filter(c => c !== 'gear')) {
           for (const item of catResults[cat]?.items ?? []) {
             const name = (item as { name?: string }).name;
             if (name) claimedNames.set(name.toLowerCase(), cat);
@@ -1391,7 +1658,9 @@ export class GameDataExtractor {
           ...(routingDrops.length > 0 ? { dropped_routing_items: routingDrops } : {}),
         };
         if (routedCount > 0) {
-          // Update routed-to buckets' metadata counts
+          // Update routed-to buckets' metadata counts. Routing (GEAR_ROUTING_MAP, inferCategoryFromFields)
+          // never targets skills, critical-injuries, ammunition or weapon-attachments, so this list
+          // intentionally stays at the 6 possible destinations.
           for (const cat of ['cyberware', 'armor', 'weapons', 'fashion', 'programs', 'vehicles'] as ValidCategory[]) {
             if (catResults[cat]) {
               catResults[cat]!.metadata = {
@@ -1404,79 +1673,45 @@ export class GameDataExtractor {
         }
       }
 
-      // If targetCategories provided, merge new results into the existing expansion JSON.
+      // Final merge. Targeted runs seed untouched categories from the frozen snapshot (never re-read).
+      // Only this run's categories take catResults; a bucket created by gear routing for a category
+      // outside this run is ignored, and that category keeps its snapshot items and prevMeta.
       // IMPORTANT: Output uses flat top-level keys — GameDataService.loadAll() checks
       // `if (key in parsed)` at the top level. A nested "categories" wrapper silently
       // produces zero items.
-      let expansion: ExpansionJson = {
-        sourcebook: sourceName,
-        version: '1.0',
-        extraction_metadata: {} as ExtractionMetadata,
-        weapons: [],
-        cyberware: [],
-        gear: [],
-        armor: [],
-        fashion: [],
-        programs: [],
-        vehicles: [],
-      };
-
-      if (targetCategories) {
-        try {
-          const raw = await fs.readFile(outputPath, 'utf-8');
-          // SEC: Validate shape before merging to prevent injection of unexpected top-level keys (A08).
-          // Explicitly copy only known keys instead of a blind spread of untrusted disk content.
-          const parsed = JSON.parse(raw);
-          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-            if (typeof parsed.sourcebook === 'string') expansion.sourcebook = parsed.sourcebook;
-            if (typeof parsed.version === 'string') expansion.version = parsed.version;
-            if (typeof parsed.extraction_metadata === 'object' && parsed.extraction_metadata !== null) {
-              expansion.extraction_metadata = parsed.extraction_metadata as ExtractionMetadata;
-            }
-            // Preserve untouched categories from the existing file
-            for (const cat of VALID_CATEGORIES) {
-              if (!categories.includes(cat) && Array.isArray(parsed[cat])) {
-                expansion[cat] = parsed[cat] as unknown[];
-              }
-            }
-          }
-        } catch {
-          // No existing file or invalid JSON — start fresh with all categories empty.
-        }
+      const expansion = emptyExpansion(snapshot?.sourcebook ?? sourceName);
+      if (snapshot?.version) expansion.version = snapshot.version;
+      const metaByCategory: Record<string, ExtractionCategoryMetadata> = {};
+      for (const cat of VALID_CATEGORIES) {
+        const result = runCategories.has(cat) ? catResults[cat] : undefined;
+        expansion[cat] = result ? this.stripConfidence(result.items) : [...(snapshot?.items[cat] ?? [])];
+        metaByCategory[cat] = result?.metadata ?? prevMeta[cat] ?? { status: 'failed', count: 0 };
       }
 
-      // Apply new category results.
-      for (const cat of categories) {
-        expansion[cat] = this.stripConfidence(catResults[cat]!.items);
-      }
-
-      // Build extraction_metadata, preserving existing metadata for untouched categories.
       // normalization_version and normalization_warnings are written unconditionally here,
       // intentionally overwriting any stale values from the existing JSON (targetCategories path).
-      const prevMeta = (expansion.extraction_metadata ?? {}) as Partial<ExtractionMetadata>;
       expansion.extraction_metadata = {
-        weapons: catResults.weapons?.metadata ?? prevMeta.weapons ?? { status: 'failed', count: 0 },
-        cyberware: catResults.cyberware?.metadata ?? prevMeta.cyberware ?? { status: 'failed', count: 0 },
-        gear: catResults.gear?.metadata ?? prevMeta.gear ?? { status: 'failed', count: 0 },
-        armor: catResults.armor?.metadata ?? prevMeta.armor ?? { status: 'failed', count: 0 },
-        fashion: catResults.fashion?.metadata ?? prevMeta.fashion ?? { status: 'failed', count: 0 },
-        programs: catResults.programs?.metadata ?? prevMeta.programs ?? { status: 'failed', count: 0 },
-        vehicles: catResults.vehicles?.metadata ?? prevMeta.vehicles ?? { status: 'failed', count: 0 },
+        ...metaByCategory,
         extracted_at: new Date().toISOString(),
         normalization_version: NORMALIZATION_VERSION,
         normalization_warnings: normWarnings,
-      };
+      } as ExtractionMetadata;
 
       // Drain all pending checkpoint writes before the final authoritative write.
       // Prevents a late-arriving checkpoint from clobbering the fully-processed output.
       await checkpointChain;
 
+      // Compact JSON; an oversized result is never written (the existing file stays as it was).
+      const outputJson = JSON.stringify(expansion);
+      if (Buffer.byteLength(outputJson, 'utf8') > MAX_EXPANSION_FILE_BYTES) {
+        throw new Error(`[GameDataExtractor] Expansion output exceeds ${MAX_EXPANSION_FILE_BYTES} bytes; not written`);
+      }
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
-      await fs.writeFile(outputPath, JSON.stringify(expansion, null, 2), 'utf-8');
+      await writeFileAtomic(outputPath, outputJson);
 
-      const allEmpty = categories.every(
-        cat => (catResults[cat]?.metadata.count ?? 0) === 0
-      );
+      // allEmpty is judged on the merged expansion: a targeted run that found nothing new still
+      // completes when untouched categories hold items.
+      const allEmpty = VALID_CATEGORIES.every(cat => expansion[cat].length === 0);
       finalStatus = allEmpty ? 'extraction_failed' : 'extraction_complete';
 
       if (allEmpty) {
@@ -1529,7 +1764,7 @@ export class GameDataExtractor {
     }
 
     // Choose split pattern: prefer ## Page N (Docling with pre-chunking), fall back to any ## heading.
-    const hasPageMarkers = /^## Page \d+/m.test(markdown);
+    const hasPageMarkers = hasPageMarkerLine(markdown);
     if (!hasPageMarkers) {
       console.warn(
         '[GameDataExtractor] No ## Page N markers found in staging markdown — ' +
@@ -1675,48 +1910,59 @@ export class GameDataExtractor {
   /**
    * Merges table-parsed items (Pass 1) with LLM-extracted items (Pass 2).
    *
-   * - Match by name, case-insensitive.
-   * - LLM item wins on all fields when both passes found the item:
+   * - Match by `options.keyFn` (default: name, case-insensitive). Items whose key is undefined are skipped.
+   * - `prefer: 'llm'` (default): LLM item wins on all fields when both passes found the item:
    *     { ...tableItem, ...llmItem } -- table fills required fields the LLM might omit.
+   * - `prefer: 'table'`: the table row is kept as-is (critical injuries: the deterministic parse wins).
    * - Table-only items (no LLM match) enter the pipeline as-is.
-   * - Merged output is capped at MAX_ITEMS_PER_CATEGORY to prevent memory exhaustion.
+   * - Merged output is capped (positional) at maxItemsPerCategory to prevent memory exhaustion.
    * - Returns merged array and the count of table-only items for metadata.
    */
   private mergeTableAndLlmItems(
     tableItems: unknown[],
     llmItems: unknown[],
     maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
+    options: { keyFn?: (item: unknown) => string | undefined; prefer?: 'llm' | 'table' } = {},
   ): { merged: unknown[]; tableOnlyCount: number; truncatedCount: number } {
     if (tableItems.length === 0) return { merged: llmItems, tableOnlyCount: 0, truncatedCount: 0 };
+    const keyFn = options.keyFn ?? ((item: unknown) => {
+      const name = isPlainObject(item) ? item.name : undefined;
+      return typeof name === 'string' && name ? name.toLowerCase() : undefined;
+    });
+    const preferTable = options.prefer === 'table';
 
-    // Build case-insensitive index over LLM items.
-    const llmByName = new Map<string, unknown>();
+    // Build key index over LLM items.
+    const llmByKey = new Map<string, unknown>();
     for (const item of llmItems) {
-      const name = (item as { name?: string }).name;
-      if (name) llmByName.set(name.toLowerCase(), item);
+      const key = keyFn(item);
+      if (key) llmByKey.set(key, item);
     }
 
     const merged: unknown[] = [];
     let tableOnlyCount = 0;
 
     for (const tableItem of tableItems) {
-      const name = (tableItem as { name?: string }).name;
-      if (!name) continue;
-      const llmMatch = llmByName.get(name.toLowerCase());
+      const key = keyFn(tableItem);
+      if (!key) continue;
+      const llmMatch = llmByKey.get(key);
       if (llmMatch) {
-        // Both passes found it: LLM wins on rich fields, table fills required gaps.
-        // SEC: Use Object.entries-based merge to avoid prototype pollution risk from
-        // JSON.parse'd LLM output that could contain a '__proto__' key (A03).
-        const safeItem: Record<string, unknown> = {};
-        const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-        for (const [k, v] of Object.entries(tableItem as object)) {
-          if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
+        if (preferTable) {
+          merged.push(tableItem);
+        } else {
+          // Both passes found it: LLM wins on rich fields, table fills required gaps.
+          // SEC: Use Object.entries-based merge to avoid prototype pollution risk from
+          // JSON.parse'd LLM output that could contain a '__proto__' key (A03).
+          const safeItem: Record<string, unknown> = {};
+          const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+          for (const [k, v] of Object.entries(tableItem as object)) {
+            if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
+          }
+          for (const [k, v] of Object.entries(llmMatch as object)) {
+            if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
+          }
+          merged.push(safeItem);
         }
-        for (const [k, v] of Object.entries(llmMatch as object)) {
-          if (!UNSAFE_KEYS.has(k)) safeItem[k] = v;
-        }
-        merged.push(safeItem);
-        llmByName.delete(name.toLowerCase()); // prevent duplicate from llmItems sweep below
+        llmByKey.delete(key); // prevent duplicate from llmItems sweep below
       } else {
         // Table-only: LLM missed this item.
         merged.push(tableItem);
@@ -1725,7 +1971,7 @@ export class GameDataExtractor {
     }
 
     // Add remaining LLM items not matched by any table item.
-    for (const item of llmByName.values()) {
+    for (const item of llmByKey.values()) {
       merged.push(item);
     }
 
@@ -1897,9 +2143,11 @@ export class GameDataExtractor {
       weapons:   ['damage', 'rof'],
       programs:  ['atk', 'def', 'rez'],
       vehicles:  ['sdp', 'seats'],
+      'critical-injuries': ['roll', 'injury', 'quick fix'],
     };
 
     const discriminators = TABLE_DISCRIMINATORS[category] ?? [];
+    const evidenceCategory = isEvidenceCategory(category);
     const headingKeywords = CATEGORY_SECTION_KEYWORDS[category];
     const COST_RE = /\beb\b|€\$|cost:/i;
 
@@ -1923,6 +2171,10 @@ export class GameDataExtractor {
       if (discriminators.length > 0 && confirmedHeader) {
         if (discriminators.every(d => confirmedHeader.includes(d))) return true;
       }
+
+      // Evidence categories (skills, critical-injuries): bounded evidence regex or Signal 1 only;
+      // signals 2-4 would pull in every priced/table chunk.
+      if (evidenceCategory) return hasEvidence(category, chunk);
 
       // Signal 2: a section heading contains a category keyword.
       const headingLines = chunk.match(/^#{1,4} .+$/gm) ?? [];
@@ -1960,6 +2212,8 @@ export class GameDataExtractor {
     });
 
     // Safety net: never filter to zero — if all chunks were excluded, return full set.
+    // Not for evidence categories: no evidence means no LLM call.
+    if (evidenceCategory) return filtered;
     return filtered.length > 0 ? filtered : chunks;
   }
 
@@ -1974,16 +2228,29 @@ export class GameDataExtractor {
     sourceName: string,
     maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
   ): Promise<CategoryResult> {
-    // Pass 1: deterministic table parse (synchronous, no LLM).
-    const tableItems = this.parseTableItems(markdown, category);
+    // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
+    const evidenceCategory = isEvidenceCategory(category);
+    const evidence = evidenceCategory && hasEvidence(category, markdown);
+
+    // Pass 1: deterministic table parse (synchronous, no LLM). Critical injuries use the heading-anchored
+    // Critical Injury table parser; the other new categories have no table pass.
+    const tableItems: unknown[] = category === 'critical-injuries'
+      ? (evidence ? parseCriticalInjuryTables(markdown) : [])
+      : this.parseTableItems(markdown, category);
+
+    // A complete injury parse (11 rows per location) needs no LLM pass.
+    const injuryTableComplete = category === 'critical-injuries'
+      && (['body', 'head'] as const).every(loc =>
+        tableItems.filter(r => (r as { location?: unknown }).location === loc).length >= INJURY_ROWS_PER_LOCATION);
+    const skipLlm = evidenceCategory && (!evidence || injuryTableComplete);
 
     const systemPrompt = this.buildSystemPrompt(category);
-    const allChunks = this.chunkDocument(markdown, MAX_CHUNK_BYTES);
-    const chunks = this.filterChunksForCategory(allChunks, category);
-    console.log(`[GameDataExtractor] [${category}] Pre-filter: ${allChunks.length} -> ${chunks.length} chunks`);
+    const allChunks = skipLlm ? [] : this.chunkDocument(markdown, MAX_CHUNK_BYTES);
+    const chunks = skipLlm ? [] : this.filterChunksForCategory(allChunks, category);
+    if (!skipLlm) console.log(`[GameDataExtractor] [${category}] Pre-filter: ${allChunks.length} -> ${chunks.length} chunks`);
 
     // Pass 2: LLM extraction (pre-filtered chunks only).
-    const allRaw: unknown[] = [];
+    const allRaw: Record<string, unknown>[] = [];
     for (const chunk of chunks) {
       try {
         const response = await this.llmClient.complete(systemPrompt, chunk);
@@ -1992,7 +2259,8 @@ export class GameDataExtractor {
           // SEC: Cap per category to prevent memory exhaustion from crafted sourcebooks (A08 mitigation).
           const remaining = maxItemsPerCategory - allRaw.length;
           if (remaining <= 0) { break; }
-          allRaw.push(...parsed.slice(0, remaining));
+          // SEC: keep only plain objects; malformed entries (null, numbers, strings, arrays) never reach the pipeline.
+          allRaw.push(...parsed.filter(isPlainObject).slice(0, remaining));
           if (allRaw.length >= maxItemsPerCategory) { break; }
         }
       } catch (err) {
@@ -2004,19 +2272,34 @@ export class GameDataExtractor {
       }
     }
 
-    // Deduplicate LLM results by name (unchanged logic).
+    // Skills: strip "(x2)" before the dedup and remember which names carried it (cost_multiplier below).
+    let x2Names: ReadonlySet<string> = new Set<string>();
+    let rawItems = allRaw;
+    if (category === 'skills') {
+      const collapsed = collapseX2Names(allRaw);
+      rawItems = collapsed.items;
+      x2Names = collapsed.x2Names;
+    }
+
+    // Deduplicate LLM results by dedupKey (precedence key for skills/injuries, else exact name);
+    // items without a usable key (object-valued key parts, missing name) are dropped.
     const seen = new Set<string>();
     const llmDeduplicated: unknown[] = [];
-    for (const item of allRaw) {
-      const name = (item as { name?: string }).name;
-      if (name && !seen.has(name)) {
-        seen.add(name);
+    for (const item of rawItems) {
+      const key = dedupKey(category, item);
+      if (key && !seen.has(key)) {
+        seen.add(key);
         llmDeduplicated.push(item);
       }
     }
 
-    // Merge Pass 1 + Pass 2: case-insensitive name join, LLM wins on rich fields.
-    const { merged: deduplicated, tableOnlyCount, truncatedCount } = this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory);
+    // Merge Pass 1 + Pass 2: case-insensitive name join, LLM wins on rich fields; for injuries the
+    // location|roll key joins and the table row wins.
+    const mergeOptions = category === 'critical-injuries'
+      ? { keyFn: (item: unknown) => precedenceKey('critical-injuries', item), prefer: 'table' as const }
+      : undefined;
+    const { merged: deduplicated, tableOnlyCount, truncatedCount } =
+      this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory, mergeOptions);
 
     // Count items the LLM flagged as low-confidence before stripping the field.
     const lowConfidenceCount = deduplicated.filter(
@@ -2024,23 +2307,32 @@ export class GameDataExtractor {
         && (item as { confidence: number }).confidence < CONFIDENCE_THRESHOLD,
     ).length;
 
-    // Strip confidence fields before Ajv validation so schemas match interfaces exactly.
-    const stripped = this.stripConfidence(deduplicated);
+    // Every path (table and LLM rows): stripProtoKeys -> stripConfidence -> deriveFields -> validateItems.
+    const protoSafe = deduplicated.map(item => (isPlainObject(item) ? stripProtoKeys(item) : item));
+    const stripped = this.stripConfidence(protoSafe);
+    const { items: derived, derivedFields } = deriveFields(category, stripped, x2Names);
 
     // Validate against category Ajv schema (additionalProperties: false).
-    const { valid, dropped } = this.validateItems(category, stripped);
+    const { valid, dropped } = this.validateItems(category, derived);
 
-    // Suspicious detection: LLM returned 0 items but document contains priced items.
-    const hasCostLines = markdown.includes('Cost:');
+    // Suspicious detection: 0 items although the document carries the category's signal:
+    // Cost: lines for costed categories, bounded-regex evidence for skills/critical-injuries.
+    const suspiciousSignal = evidenceCategory ? evidence : markdown.includes('Cost:');
     let status: ExtractionCategoryStatus = 'success';
     let suspicious_reason: string | undefined;
 
-    if (valid.length === 0 && hasCostLines) {
+    if (valid.length === 0 && suspiciousSignal) {
       status = 'suspicious';
-      suspicious_reason = '0 items extracted for category that may cover priced items in document';
-    } else if (valid.length === 0) {
-      // No items, no Cost: lines — not suspicious, just absent from this sourcebook.
-      status = 'success';
+      suspicious_reason = evidenceCategory
+        ? '0 items extracted although the document contains this category\'s table or list'
+        : '0 items extracted for category that may cover priced items in document';
+    }
+
+    let incomplete_reason: string | undefined;
+    if (category === 'critical-injuries' && evidence && valid.length < FULL_INJURY_COUNT) {
+      incomplete_reason = `${valid.length} of ${FULL_INJURY_COUNT} critical injury rows extracted`;
+    } else if (category === 'skills' && sourceName === CORE_SLUG && valid.length < CORE_SKILL_COUNT) {
+      incomplete_reason = `${valid.length} of ${CORE_SKILL_COUNT} Core Rulebook skills extracted`;
     }
 
     const metadata: ExtractionCategoryMetadata = {
@@ -2051,6 +2343,8 @@ export class GameDataExtractor {
       ...(tableOnlyCount > 0 ? { table_only_count: tableOnlyCount } : {}),
       ...(truncatedCount > 0 ? { truncated_count: truncatedCount } : {}),
       ...(suspicious_reason ? { suspicious_reason } : {}),
+      ...(incomplete_reason ? { incomplete_reason } : {}),
+      ...(derivedFields.length > 0 ? { derived_fields: derivedFields } : {}),
     };
 
     return { metadata, items: valid };
@@ -2091,10 +2385,13 @@ export class GameDataExtractor {
   }
 
   /**
-   * Build a category-specific system prompt that instructs the LLM to extract
-   * only items with a "Cost:" line, returning a JSON array matching the interface.
+   * Build a category-specific system prompt returning a JSON array matching the interface.
+   * Costed categories (COSTED_CATEGORIES) get the "Cost:" rule and the cost/availability bullets;
+   * skills and critical-injuries get a list/table rule instead. Derived fields (cost_unit,
+   * cost_multiplier, death_save_penalty) are never requested.
    */
   private buildSystemPrompt(category: ValidCategory): string {
+    const costed = COSTED_CATEGORIES.includes(category);
     const verbatimFields = VERBATIM_FIELDS[category];
     const verbatimBlock = verbatimFields
       ? `\n\nVERBATIM RULE: Copy the ${verbatimFields.join(', ')} field(s) EXACTLY as written in the sourcebook. ` +
@@ -2107,8 +2404,7 @@ export class GameDataExtractor {
 
 Extract only ${category} items from the following text.
 
-CRITICAL RULE: Each item must have a "Cost:" line (e.g., "Cost: 100eb (Everyday)") to qualify as an item.
-Ignore rules text, section headers, mechanics blocks, flavor text, and any content that does not describe a purchasable item.${category === 'fashion' ? `
+${costed ? COST_RULE : NON_COSTED_RULES[category] ?? ''}${category === 'fashion' ? `
 
 FASHION EXCEPTION: Fashion items appear in a style × clothing-slot price matrix, NOT as individual rows with "Cost:" labels. The CRITICAL RULE above does NOT apply to fashion — use the table cell prices directly.
 - Each row header is a style name (e.g. "Bag Lady Chic", "Gang Colors", "Urban Flash").
@@ -2129,9 +2425,9 @@ ${CATEGORY_INTERFACES[category]}
 
 Rules:
 - Return ONLY a valid JSON array, no other text or explanation
-- Omit optional fields if not present in the source text
+- Omit optional fields if not present in the source text${costed ? `
 - cost must be a number (extract the numeric value, e.g., 100 from "100eb" or "100 Eurodollars")
-- availability must be one of the enum values; map text like "Cheap" → "cheap", "Everyday" → "everyday", "Very Expensive" → "very_expensive"
+- availability must be one of the enum values; map text like "Cheap" → "cheap", "Everyday" → "everyday", "Very Expensive" → "very_expensive"` : ''}
 - Include a "confidence" field (0.0–1.0) on each item indicating your extraction confidence
 - Return [] if no ${category} items are found in this text${category === 'weapons' ? `
 - Ranged weapon table rows have up to 9 columns after normalization:

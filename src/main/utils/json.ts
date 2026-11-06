@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { randomUUID } from 'crypto';
 import { ValidationError } from '../../shared/errors.js';
 import { getDataDir } from './dataDir.js';
 
@@ -29,8 +30,9 @@ export async function writeJsonAtomic<T>(
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
 
-  // M-5: Use unique temporary filename to prevent race conditions
-  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`;
+  // M-5: Use unique temporary filename to prevent race conditions (randomUUID: two writes in the
+  // same millisecond from one process must not share a temp file)
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomUUID()}`;
   const content = JSON.stringify(data, null, 2);
 
   try {
@@ -61,13 +63,33 @@ export async function readJson<T>(
   }
 }
 
+// Per-file promise queue: read-modify-write cycles on one path run one at a time (in-process only;
+// the app runs as a single process). The stored tail never rejects, so one failed update cannot
+// poison later ones; an entry is removed once its last queued update settles.
+const queues = new Map<string, Promise<void>>();
+
+/** Test hook: number of paths with a pending update. */
+export function __queueSize(): number {
+  return queues.size;
+}
+
 export async function updateJson<T>(
   filePath: string,
   updater: (data: T) => T,
   defaultValue: T,
   allowedDir: string = getDataDir()
 ): Promise<void> {
-  const data = await readJson(filePath, defaultValue, allowedDir);
-  const updated = updater(data);
-  await writeJsonAtomic(filePath, updated, allowedDir);
+  validatePath(filePath, allowedDir);
+  const key = path.resolve(filePath); // nosemgrep: path-join-resolve-traversal -- queue key only; validatePath above confines filePath to allowedDir
+  const run = (queues.get(key) ?? Promise.resolve()).then(async () => {
+    const data = await readJson(filePath, defaultValue, allowedDir);
+    await writeJsonAtomic(filePath, updater(data), allowedDir);
+  });
+  const tail = run.catch(() => undefined);
+  queues.set(key, tail);
+  try {
+    await run;
+  } finally {
+    if (queues.get(key) === tail) queues.delete(key);
+  }
 }

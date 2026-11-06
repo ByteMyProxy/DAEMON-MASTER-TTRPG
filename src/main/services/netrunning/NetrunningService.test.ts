@@ -547,6 +547,146 @@ describe('NetrunningService', () => {
     });
   });
 
+  // CPR: "In case of a tie, the Defender always wins". When the Netrunner acts (attack, Slide,
+  // Interface Abilities) a tie fails; when the Netrunner defends against ICE, a tie succeeds.
+  describe('Ties go to the Defender', () => {
+    async function diveWithIce() {
+      const campaign = await createCampaign();
+      const floors: NetFloor[] = [
+        {
+          level: '0',
+          floor_type: 'black_ice',
+          ice: [
+            {
+              name: 'TIE_ICE',
+              type: 'wisp',
+              status: 'active',
+              per: 4,
+              spd: 4,
+              atk: 4,
+              def: 2,
+              rez: { current: 20, max: 20 },
+            },
+          ],
+        },
+      ];
+      await service.saveArchitecture(campaign.id, 'test', floors);
+      await service.initiateDive(campaign.id, 'test');
+      return campaign;
+    }
+
+    it('attack: player 12 vs ICE DEF 12 => fail', async () => {
+      const campaign = await diveWithIce();
+      // Dive stats come from the catalog Wisp (PER 4, SPD 4, ATK 4, DEF 2): DEF 2 + d10 10 = 12
+      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, 12, createSeededRng([10]));
+      expect(result.iceRoll).toBe(12);
+      expect(result.success).toBe(false);
+      expect(result.log).toContain('MISS');
+    });
+
+    it('attack: player 13 vs ICE DEF 12 => success', async () => {
+      const campaign = await diveWithIce();
+      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, 13, createSeededRng([10]));
+      expect(result.iceRoll).toBe(12);
+      expect(result.success).toBe(true);
+    });
+
+    it('defend: player 12 vs ICE ATK 12 => success (Netrunner is the Defender)', async () => {
+      const campaign = await diveWithIce();
+      // ICE ATK 4 + d10 8 = 12
+      const result = await service.resolveICEEncounter(campaign.id, 'defend', undefined, 12, createSeededRng([8]));
+      expect(result.iceRoll).toBe(12);
+      expect(result.success).toBe(true);
+      expect(result.damage).toBeUndefined();
+    });
+
+    it('Slide: player 13 vs ICE PER 13 => fail', async () => {
+      const campaign = await diveWithIce();
+      // ICE PER 4 + d10 9 = 13
+      const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, 13, createSeededRng([9]));
+      expect(result.iceRoll).toBe(13);
+      expect(result.success).toBe(false);
+      expect(result.log).toContain('CAUGHT');
+    });
+
+    it('Interface Ability: 12 vs DV 12 => fail; 13 vs 12 => success', async () => {
+      const campaign = await diveWithIce();
+      const tie = await service.resolveInterfaceAbility(campaign.id, 'backdoor', 12, 12);
+      expect(tie.success).toBe(false);
+      expect(tie.log).toContain('failed');
+      const beat = await service.resolveInterfaceAbility(campaign.id, 'backdoor', 13, 12);
+      expect(beat.success).toBe(true);
+    });
+  });
+
+  // CPR: Initiative ties are re-rolled until they differ.
+  describe('Initiative tie re-roll', () => {
+    async function diveWithSpd4Ice() {
+      const campaign = await createCampaign();
+      const floors: NetFloor[] = [
+        {
+          level: '0',
+          floor_type: 'black_ice',
+          ice: [
+            {
+              name: 'SPD_ICE',
+              type: 'wisp',
+              status: 'active',
+              per: 4,
+              spd: 4,
+              atk: 4,
+              def: 2,
+              rez: { current: 20, max: 20 },
+            },
+          ],
+        },
+      ];
+      await service.saveArchitecture(campaign.id, 'test', floors);
+      await service.initiateDive(campaign.id, 'test');
+      return campaign;
+    }
+
+    it('tie (14 vs SPD 4 + 10), re-roll player 2 vs ICE 8 => ICE first, iceRoll stays 14', async () => {
+      const campaign = await diveWithSpd4Ice();
+      const result = await service.resolveInitiative(campaign.id, 14, createSeededRng([10, 2, 8]));
+      expect(result.success).toBe(false);
+      expect(result.iceRoll).toBe(14);
+      expect(result.log).toContain('tie re-rolled');
+      expect(result.log).toContain('ICE ACTS FIRST');
+    });
+
+    it('tie, re-roll player 8 vs ICE 2 => player first', async () => {
+      const campaign = await diveWithSpd4Ice();
+      const result = await service.resolveInitiative(campaign.id, 14, createSeededRng([10, 8, 2]));
+      expect(result.success).toBe(true);
+      expect(result.iceRoll).toBe(14);
+      expect(result.log).toContain('tie re-rolled');
+      expect(result.log).toContain('YOU ACT FIRST');
+    });
+
+    it('re-rolls always equal => ICE first after 20 rounds', async () => {
+      const campaign = await diveWithSpd4Ice();
+      let calls = 0;
+      const rng: RngFn = () => { calls++; return 10; };
+      const result = await service.resolveInitiative(campaign.id, 14, rng);
+      expect(result.success).toBe(false);
+      expect(result.iceRoll).toBe(14);
+      // 1 original ICE d10 + 20 rounds x (player d10 + ICE d10)
+      expect(calls).toBe(41);
+    });
+
+    it('no tie => no re-roll', async () => {
+      const campaign = await diveWithSpd4Ice();
+      let calls = 0;
+      const rng: RngFn = () => { calls++; return 5; };
+      const result = await service.resolveInitiative(campaign.id, 14, rng);
+      expect(result.success).toBe(true);
+      expect(result.iceRoll).toBe(9);
+      expect(result.log).not.toContain('tie re-rolled');
+      expect(calls).toBe(1);
+    });
+  });
+
   describe('Program management', () => {
     it('should toggle program activation', async () => {
       const campaign = await createCampaign();

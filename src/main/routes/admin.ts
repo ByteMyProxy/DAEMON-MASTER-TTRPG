@@ -3,8 +3,10 @@ import path from 'path';
 import { Router, Request, Response, NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { ServiceRequest } from '../server.js';
-import type { ValidCategory } from '../services/GameDataExtractor.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { rejectIfExtracting } from '../utils/extractionGuard.js';
+import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 const router = Router();
 
@@ -109,6 +111,11 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
       weapons:   ['description', 'notes'],
       armor:     ['description', 'notes'],
       gear:      ['description'],
+      // #259
+      skills:               ['description'],
+      'critical-injuries':  ['effect', 'quick_fix', 'treatment'],
+      ammunition:           ['effect', 'description'],
+      'weapon-attachments': ['effect', 'description'],
     };
 
     // Minimum similarity score to use a RAG chunk for comparison.
@@ -142,8 +149,7 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
       const items = (all as unknown as Record<string, unknown[]>)[cat] ?? [];
       for (const item of items) {
         const obj = item as Record<string, unknown>;
-        const itemName = typeof obj.name === 'string' ? obj.name : null;
-        if (!itemName) continue;
+        if (catalogItemKey(cat as CatalogCategory, obj) === undefined) continue;
         // Example templates (#258) are not sourcebook data: never audit them against the vector index
         if (obj.source === 'template') continue;
         // Filter to selected sourcebook: items without a source field belong to cyberpunk-red
@@ -165,6 +171,8 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
 
     for (const { cat, obj, fields } of paginatedItems) {
       const itemName = obj.name as string;
+      // Correction key: `location:name` for critical injuries (#259), so the Fix flow patches the right record
+      const itemKey = catalogItemKey(cat as CatalogCategory, obj) as string;
 
       for (const field of fields) {
         const stored = obj[field] as string;
@@ -218,7 +226,7 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
           const verdict = result.trim();
           if (verdict !== 'NO_ISSUES' && verdict.length > 0) {
             // Strip any HTML tags the LLM may include before storing/returning
-            warnings.push({ category: cat, item_name: itemName, field, discrepancies: verdict.replace(/<[^>]*>/g, '').slice(0, 200), item_data: obj });
+            warnings.push({ category: cat, item_name: itemKey, field, discrepancies: verdict.replace(/<[^>]*>/g, '').slice(0, 200), item_data: obj });
           }
         } catch {
           try {
@@ -228,7 +236,7 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
               return (fn.endsWith('.pdf') || fn.endsWith('.md')) && c.score >= AUDIT_MIN_SCORE;
             });
             if (fbChunks.length > 0 && fbChunks[0].content.length / stored.length > 1.5) {
-              warnings.push({ category: cat, item_name: itemName, field, discrepancies: 'source chunk substantially longer', fallback: true, item_data: obj });
+              warnings.push({ category: cat, item_name: itemKey, field, discrepancies: 'source chunk substantially longer', fallback: true, item_data: obj });
             }
           } catch { /* silent */ }
         }
@@ -260,7 +268,8 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 
 // Per-category string field allowlists for apply-gamedata-correction.
 // Prevents arbitrary key injection (A08 mitigation).
-const CORRECTION_FIELD_ALLOWLIST: Partial<Record<ValidCategory, string[]>> = {
+// critical-injuries: never `location`/`roll` (they are the record's identity and its 2d6 table slot).
+const CORRECTION_FIELD_ALLOWLIST: Partial<Record<CatalogCategory, string[]>> = {
   weapons:   ['name', 'damage', 'description', 'notes', 'availability'],
   cyberware: ['name', 'description', 'notes', 'type', 'install', 'humanity_loss', 'availability'],
   gear:      ['name', 'description', 'notes', 'category', 'availability'],
@@ -268,7 +277,33 @@ const CORRECTION_FIELD_ALLOWLIST: Partial<Record<ValidCategory, string[]>> = {
   fashion:   ['name', 'description', 'notes', 'category', 'style', 'availability'],
   programs:  ['name', 'description', 'notes', 'type', 'availability'],
   vehicles:  ['name', 'description', 'notes', 'availability'],
+  skills:               ['name', 'stat', 'category', 'description'],
+  'critical-injuries':  ['name', 'effect', 'quick_fix', 'treatment', 'death_save_penalty'],
+  ammunition:           ['name', 'effect', 'description', 'availability'],
+  'weapon-attachments': ['name', 'effect', 'description', 'availability'],
 };
+
+/** Case-insensitive match on the correction key (`location:name` for critical injuries, else `name`). */
+function keyMatches(category: CatalogCategory, item: unknown, itemName: string): boolean {
+  const key = catalogItemKey(category, item);
+  return key !== undefined && key.toLowerCase() === itemName.toLowerCase();
+}
+
+/** Duplicate-group key normalisation: lowercase + no whitespace in the NAME part; a `body:`/`head:` prefix is kept. */
+function normDupKey(category: CatalogCategory, key: string): string {
+  const norm = (n: string) => n.toLowerCase().replace(/\s+/g, '');
+  if (category === 'critical-injuries') {
+    const { location, name } = parseInjuryKey(key);
+    if (location) return `${location}:${norm(name)}`;
+  }
+  return norm(key);
+}
+
+/** Duplicate-group key of an item, or undefined when it has no valid correction key. */
+function dupKey(category: CatalogCategory, item: unknown): string | undefined {
+  const key = catalogItemKey(category, item);
+  return key === undefined ? undefined : normDupKey(category, key);
+}
 
 /** Resolve + guard: returns absolute path or null if outside EXPANSIONS_DIR. */
 function resolveExpansionPath(slug: string): string | null {
@@ -280,16 +315,34 @@ function resolveExpansionPath(slug: string): string | null {
   return resolved;
 }
 
-const MAX_EXPANSION_FILE_BYTES = 5 * 1024 * 1024; // 5 MB — consistent with GameDataService guard
+const EXPANSION_TOO_LARGE_ERROR = `Expansion file exceeds ${MAX_EXPANSION_FILE_BYTES / 1024 / 1024} MB limit`;
 
 /** Read expansion file with size cap; returns raw string or null (sends 413 if too large). */
 function readExpansionSafe(filePath: string, res: Response): string | null {
   const { size } = fs.statSync(filePath);
   if (size > MAX_EXPANSION_FILE_BYTES) {
-    res.status(413).json({ error: `Expansion file exceeds ${MAX_EXPANSION_FILE_BYTES / 1024 / 1024} MB limit` });
+    res.status(413).json({ error: EXPANSION_TOO_LARGE_ERROR });
     return null;
   }
   return fs.readFileSync(filePath, 'utf-8');
+}
+
+/**
+ * Atomic tmp+rename rewrite of an expansion file as compact JSON (#259).
+ * 409 while the extractor is writing the same book; 413 (nothing written) when the result would exceed the shared cap.
+ * Returns false when a response was already sent.
+ */
+function writeExpansionSafe(svc: ServiceRequest['services'], slug: string, filePath: string, parsed: unknown, res: Response): boolean {
+  rejectIfExtracting(svc.db, slug);
+  const out = JSON.stringify(parsed);
+  if (Buffer.byteLength(out, 'utf-8') > MAX_EXPANSION_FILE_BYTES) {
+    res.status(413).json({ error: EXPANSION_TOO_LARGE_ERROR });
+    return false;
+  }
+  const tmpPath = `${filePath}.tmp`;
+  fs.writeFileSync(tmpPath, out, 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+  return true;
 }
 
 // GET /api/admin/expansion-metadata/:slug
@@ -367,7 +420,7 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       return;
     }
 
-    const allowedFields = CORRECTION_FIELD_ALLOWLIST[category as ValidCategory];
+    const allowedFields = CORRECTION_FIELD_ALLOWLIST[category as CatalogCategory];
     if (!allowedFields || !allowedFields.includes(field)) {
       res.status(400).json({ error: `Field "${field}" not patchable for category "${category}"` });
       return;
@@ -387,9 +440,7 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       return;
     }
 
-    const idx = items.findIndex(
-      (i) => typeof i.name === 'string' && i.name.toLowerCase() === item_name.toLowerCase()
-    );
+    const idx = items.findIndex((i) => keyMatches(category as CatalogCategory, i, item_name));
     if (idx === -1) {
       res.status(404).json({ error: `Item "${item_name}" not found in ${category}` });
       return;
@@ -401,7 +452,8 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
     const correction = svc.correctionStore.insert({
       sourcebook_slug: slug,
       category,
-      item_name,
+      // Stored under the matched record's own key (`location:name` for critical injuries)
+      item_name: catalogItemKey(category as CatalogCategory, items[idx]) as string,
       field,
       old_value,
       new_value: value,
@@ -487,7 +539,7 @@ router.post('/corrections/scan-legacy', (req: Request, res: Response, next: Next
 
     // Base catalogs are read through GameDataService (#258): one guarded read path that honours the injectable
     // baseDataDir, returns [] for a missing file and never includes example templates or expansions.
-    const PROPOSAL_CATEGORIES = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'] as const;
+    const PROPOSAL_CATEGORIES = CATALOG_CATEGORIES;
 
     type ProposedCorrection = {
       category: string;
@@ -500,7 +552,7 @@ router.post('/corrections/scan-legacy', (req: Request, res: Response, next: Next
 
     for (const category of PROPOSAL_CATEGORIES) {
       if (!Array.isArray(expansion[category])) continue;
-      const allowedFields = CORRECTION_FIELD_ALLOWLIST[category as ValidCategory];
+      const allowedFields = CORRECTION_FIELD_ALLOWLIST[category];
       if (!allowedFields) continue;
 
       const baseItems = svc.gameDataService.getBaseCatalog(category) as Array<Record<string, unknown>>;
@@ -508,11 +560,10 @@ router.post('/corrections/scan-legacy', (req: Request, res: Response, next: Next
       const expItems = expansion[category] as Array<Record<string, unknown>>;
 
       for (const expItem of expItems) {
-        if (typeof expItem.name !== 'string') continue;
-        const expName = expItem.name;
-        const baseItem = baseItems.find(
-          b => typeof b.name === 'string' && b.name.toLowerCase() === expName.toLowerCase()
-        );
+        // Location-aware for critical injuries: `body:X` never matches `head:X`
+        const expName = catalogItemKey(category, expItem);
+        if (expName === undefined) continue;
+        const baseItem = baseItems.find(b => keyMatches(category, b, expName));
         if (!baseItem) continue;
 
         for (const field of allowedFields) {
@@ -576,7 +627,7 @@ router.post('/replace-gamedata-item', async (req: Request, res: Response, next: 
       if (!STRIP_KEYS.has(k)) safe[k] = (item as Record<string, unknown>)[k];
     }
 
-    const { valid, errors: validationErrors } = svc.gameDataExtractor.validateItem(category as ValidCategory, safe);
+    const { valid, errors: validationErrors } = svc.gameDataExtractor.validateItem(category as CatalogCategory, safe);
     if (!valid) {
       res.status(422).json({ error: `Item failed ${category} schema validation`, validation_errors: validationErrors });
       return;
@@ -589,18 +640,14 @@ router.post('/replace-gamedata-item', async (req: Request, res: Response, next: 
       return;
     }
 
-    const idx = items.findIndex(
-      (i) => typeof i.name === 'string' && i.name.toLowerCase() === item_name.toLowerCase()
-    );
+    const idx = items.findIndex((i) => keyMatches(category as CatalogCategory, i, item_name));
     if (idx === -1) {
       res.status(404).json({ error: `Item "${item_name}" not found in ${category}` });
       return;
     }
 
     items[idx] = safe;
-    const tmpPath = `${filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
     svc.gameDataService.reloadGameData();
     await svc.vectorService.syncGameData(category);
@@ -661,17 +708,10 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
 
     // Fetch 2 real items from the live game data for this category to use as schema examples.
     // This ensures the LLM uses the exact field set rather than hallucinating extra fields.
-    const categoryGetters: Record<string, () => unknown[]> = {
-      weapons:   () => svc.gameDataService.getWeapons(),
-      armor:     () => svc.gameDataService.getArmor(),
-      cyberware: () => svc.gameDataService.getCyberware(),
-      gear:      () => svc.gameDataService.getGear(),
-      fashion:   () => svc.gameDataService.getFashion(),
-      programs:  () => svc.gameDataService.getPrograms(),
-      vehicles:  () => svc.gameDataService.getVehicles(),
-    };
+    // category is allowlisted above (SYNC_GAMEDATA_CATEGORIES = the 11 catalog categories)
+    const catalogItems = svc.gameDataService.getAll()[category as CatalogCategory] ?? [];
     // Example templates (#258) are never used as schema examples: they are placeholders, not extracted data.
-    const exampleItems = (categoryGetters[category]?.() ?? [])
+    const exampleItems = catalogItems
       .filter(i => (i as Record<string, unknown>).source !== 'template')
       .slice(0, 2);
     const schemaExample = exampleItems.length > 0
@@ -682,7 +722,9 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
 
     // CPR Night Market cost→availability tiers (RAG-validated against Core Rulebook p.385).
     // Included in system prompt so the LLM picks the correct availability for the item's cost.
-    const AVAILABILITY_HINT =
+    // Only for costed categories (#259): skills and critical injuries have no cost or availability.
+    const COSTED = !['skills', 'critical-injuries'].includes(category);
+    const AVAILABILITY_HINT = !COSTED ? '' :
       `CPR Night Market availability tiers (use EXACTLY these values for the availability field):\n` +
       `  cost ≤10eb    → "cheap"\n` +
       `  cost ≤20eb    → "everyday"\n` +
@@ -798,7 +840,7 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
       }
     }
 
-    const { valid, errors: validationErrors } = svc.gameDataExtractor.validateItem(category as ValidCategory, safe);
+    const { valid, errors: validationErrors } = svc.gameDataExtractor.validateItem(category as CatalogCategory, safe);
     if (!valid) {
       res.status(422).json({
         error: `Item failed ${category} schema validation`,
@@ -820,11 +862,10 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
     }
     // Upsert: replace existing item with same name rather than appending a duplicate.
     const arr = parsed[category] as unknown[];
-    const safeName = typeof safe.name === 'string' ? safe.name.toLowerCase() : null;
-    const existingIdx = safeName !== null
-      ? arr.findIndex(it => typeof it === 'object' && it !== null &&
-          typeof (it as Record<string, unknown>).name === 'string' &&
-          ((it as Record<string, unknown>).name as string).toLowerCase() === safeName)
+    // Correction key of the approved item (`location:name` for critical injuries)
+    const safeKey = catalogItemKey(category as CatalogCategory, safe);
+    const existingIdx = safeKey !== undefined
+      ? arr.findIndex(it => keyMatches(category as CatalogCategory, it, safeKey))
       : -1;
     if (existingIdx >= 0) {
       arr[existingIdx] = safe;
@@ -832,14 +873,12 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
       arr.push(safe);
     }
 
-    const tmpPath = `${filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
     svc.gameDataService.reloadGameData();
     await svc.vectorService.syncGameData(category);
 
-    const itemName = typeof safe.name === 'string' ? safe.name : 'unknown';
+    const itemName = safeKey ?? 'unknown';
 
     // Record item_upsert overlay so correction survives future re-extracts (non-fatal)
     try {
@@ -864,6 +903,7 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
 // SEC: slug validated against SLUG_RE + path guard; rawLine matched by value only.
 router.post('/resolve-normalization-warning', (req: Request, res: Response, next: NextFunction) => {
   try {
+    const svc = (req as ServiceRequest).services;
     const { slug, rawLine } = req.body as { slug?: string; rawLine?: string };
 
     if (typeof slug !== 'string' || typeof rawLine !== 'string') {
@@ -897,9 +937,7 @@ router.post('/resolve-normalization-warning', (req: Request, res: Response, next
         .filter(w => w.rawLine !== rawLine);
     }
 
-    const tmpPath = `${filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
     res.json({ resolved: true, slug });
   } catch (error) {
@@ -933,21 +971,21 @@ router.get('/find-duplicates/:slug', (req: Request, res: Response, next: NextFun
       cross_category?: boolean; categories?: string[];
     };
     const duplicates: DupGroup[] = [];
+    // Cross-category pass stays on the original 7: the 4 #259 categories never share names with item categories by design
     const CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'];
 
-    // Pass 1: within-category duplicates (space-normalised match so "MasterMechanic's" ≡ "Master Mechanic's")
+    // Pass 1: within-category duplicates over all 11 categories, keyed by dupKey (space-normalised name, so
+    // "MasterMechanic's" ≡ "Master Mechanic's"; critical injuries keep their `location:` prefix, so body/head never group)
     // Track which normalised keys have already been flagged as within-category dupes to avoid
     // double-reporting them in the cross-category pass below.
     const withinCatKeys = new Set<string>(); // "cat:normKey"
 
-    for (const cat of CATS) {
+    for (const cat of CATALOG_CATEGORIES) {
       if (!Array.isArray(parsed[cat])) continue;
       const groups = new Map<string, Record<string, unknown>[]>();
       for (const item of parsed[cat] as unknown[]) {
-        if (typeof item !== 'object' || item === null) continue;
-        const name = (item as Record<string, unknown>).name;
-        if (typeof name !== 'string') continue;
-        const key = name.toLowerCase().replace(/\s+/g, '');
+        const key = dupKey(cat, item);
+        if (key === undefined) continue;
         const group = groups.get(key) ?? [];
         group.push(item as Record<string, unknown>);
         groups.set(key, group);
@@ -955,7 +993,8 @@ router.get('/find-duplicates/:slug', (req: Request, res: Response, next: NextFun
       for (const [normKey, group] of groups) {
         if (group.length > 1) {
           withinCatKeys.add(`${cat}:${normKey}`);
-          duplicates.push({ category: cat, name: (group[0].name as string), count: group.length, items: group });
+          // Raw key of the first row, so remove-duplicates normalises it identically
+          duplicates.push({ category: cat, name: catalogItemKey(cat, group[0]) as string, count: group.length, items: group });
         }
       }
     }
@@ -1042,17 +1081,15 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
       return;
     }
 
-    // Space-normalised match so "MasterMechanic's Tool Kit" ≡ "Master Mechanic's Tool Kit"
-    const nameNorm = item_name.toLowerCase().replace(/\s+/g, '');
+    // Same key as find-duplicates: space-normalised name ("MasterMechanic's Tool Kit" ≡ "Master Mechanic's Tool Kit"),
+    // `location:` prefix kept for critical injuries
+    const cat = category as CatalogCategory;
+    const nameNorm = normDupKey(cat, item_name);
     const arr = parsed[category] as unknown[];
 
     // Find all indices that match (space-normalised, case-insensitive)
     const matchIndices = arr.reduce<number[]>((acc, it, i) => {
-      if (typeof it === 'object' && it !== null &&
-          typeof (it as Record<string, unknown>).name === 'string' &&
-          ((it as Record<string, unknown>).name as string).toLowerCase().replace(/\s+/g, '') === nameNorm) {
-        acc.push(i);
-      }
+      if (dupKey(cat, it) === nameNorm) acc.push(i);
       return acc;
     }, []);
 
@@ -1088,17 +1125,13 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
       for (const k of Object.keys(keep_item as Record<string, unknown>)) {
         if (!STRIP_KEYS_RD.has(k)) safeKeep[k] = (keep_item as Record<string, unknown>)[k];
       }
-      const { valid: keepValid, errors: keepErrors } = svc.gameDataExtractor.validateItem(category as ValidCategory, safeKeep);
+      const { valid: keepValid, errors: keepErrors } = svc.gameDataExtractor.validateItem(cat, safeKeep);
       if (!keepValid) {
         res.status(422).json({ error: `keep_item failed ${category} schema validation`, validation_errors: keepErrors });
         return;
       }
       const arr2 = parsed[category] as unknown[];
-      const keptPos = arr2.findIndex(it =>
-        typeof it === 'object' && it !== null &&
-        typeof (it as Record<string, unknown>).name === 'string' &&
-        ((it as Record<string, unknown>).name as string).toLowerCase().replace(/\s+/g, '') === nameNorm
-      );
+      const keptPos = arr2.findIndex(it => dupKey(cat, it) === nameNorm);
       if (keptPos >= 0) arr2[keptPos] = safeKeep;
     }
 
@@ -1112,23 +1145,23 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
       }
     }
 
-    const tmpPath = `${filePath}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(parsed, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, filePath);
+    if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
     svc.gameDataService.reloadGameData();
     await svc.vectorService.syncGameData(category);
 
-    // Record item_remove overlay for each removed duplicate (non-fatal)
-    if (removeSet.size > 0) {
+    // Record item_remove overlay only when NO copy is kept (force_remove). With a kept copy the expansion file was already
+    // rewritten above: an overlay with the kept copy's key would delete that copy on the next reload (non-fatal)
+    if (force_remove && removeSet.size > 0) {
       try {
-        for (let i = 0; i < removeSet.size; i++) {
-          svc.correctionStore.insertRemove({
-            sourcebook_slug: slug,
-            category,
-            item_name,
-            source: 'admin_dedup',
-          });
+        // Each removed row's own key (`location:name` for critical injuries), as the overlay matches it
+        const keys = new Set<string>();
+        for (const i of removeSet) {
+          const key = catalogItemKey(cat, arr[i]);
+          if (typeof key === 'string') keys.add(key);
+        }
+        for (const key of keys) {
+          svc.correctionStore.insertRemove({ sourcebook_slug: slug, category, item_name: key, source: 'admin_dedup' });
         }
       } catch { /* correction store failure is non-fatal */ }
     }

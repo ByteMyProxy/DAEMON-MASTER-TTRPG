@@ -1,0 +1,253 @@
+// Pure extraction rules for the #259 categories (skills, critical-injuries, ammunition, weapon-attachments).
+// Fixtures are synthetic rows in the shape of the Core Rulebook's Docling output (Critical Injury tables:
+// `## ▶ Critical Injuries to the boDy` heading, `Roll (2d6) | Injury | Injury Effect | Quick Fix | Treatment`
+// header, "Base Death Save Penalty is increased by 1 ." effect text). They are not RTG prose.
+import { describe, it, expect } from 'vitest';
+import {
+  COSTED_CATEGORIES,
+  EVIDENCE_CATEGORIES,
+  collapseX2Names,
+  dedupKey,
+  deriveFields,
+  evidenceLineIndices,
+  hasEvidence,
+  parseCriticalInjuryTables,
+} from './extractorRules.js';
+
+const HEADER = '|   Roll (2d6) | Injury | Injury Effect | Quick Fix | Treatment |';
+const SEP = '|---|---|---|---|---|';
+const row = (roll: number, name: string, effect = `Synthetic effect ${roll}.`, qf = 'Paramedic DV13', tr = 'Surgery DV15') =>
+  `| ${roll} | ${name} | ${effect} | ${qf} | ${tr} |`;
+
+function table(heading: string, rolls: number[], prefix: string): string {
+  return [heading, '', HEADER, SEP, ...rolls.map(r => row(r, `${prefix} ${r}`)), ''].join('\n');
+}
+
+const ALL_ROLLS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+describe('category sets', () => {
+  it('Cost: rule applies to the 7 original categories plus ammunition and weapon-attachments only', () => {
+    expect([...COSTED_CATEGORIES].sort()).toEqual(
+      ['ammunition', 'armor', 'cyberware', 'fashion', 'gear', 'programs', 'vehicles', 'weapon-attachments', 'weapons'],
+    );
+    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'skills']);
+  });
+});
+
+describe('parseCriticalInjuryTables', () => {
+  it('parses both tables under the real Docling heading form into 22 rows (11 per location, rolls 2-12)', () => {
+    const md = table('## ▶ Critical Injuries to the boDy', ALL_ROLLS, 'Body')
+      + '\n## Page 38\n\n## FRIDAY NIGHT FIREFIGHT\n\n'
+      + table('## ▶ Critical Injuries to the heAD', ALL_ROLLS, 'Head');
+    const rows = parseCriticalInjuryTables(md);
+    expect(rows).toHaveLength(22);
+    expect(rows.filter(r => r.location === 'body').map(r => r.roll)).toEqual(ALL_ROLLS);
+    expect(rows.filter(r => r.location === 'head').map(r => r.roll)).toEqual(ALL_ROLLS);
+    expect(rows[0]).toEqual({
+      name: 'Body 2', location: 'body', roll: 2, effect: 'Synthetic effect 2.', quick_fix: 'Paramedic DV13', treatment: 'Surgery DV15',
+    });
+  });
+
+  it('keeps the first row per location|roll when the table is printed twice', () => {
+    const md = table('## ▶ Critical Injuries to the boDy', [2, 3], 'First')
+      + table('## ▶ Critical Injuries to the boDy', [2, 3], 'Second');
+    const rows = parseCriticalInjuryTables(md);
+    expect(rows.map(r => r.name)).toEqual(['First 2', 'First 3']);
+  });
+
+  it('keeps the head location for a continuation table under an unrelated heading (## TRAUMA TEAM)', () => {
+    const md = table('## ▶ Critical Injuries to the heAD', [2, 3, 4, 5, 6], 'Head')
+      + '\n## Page 22\n\n## TRAUMA TEAM\n\n'
+      + [HEADER, SEP, ...[7, 8, 9, 10, 11, 12].map(r => row(r, `Head ${r}`))].join('\n');
+    const rows = parseCriticalInjuryTables(md);
+    expect(rows).toHaveLength(11);
+    expect(rows.every(r => r.location === 'head')).toBe(true);
+  });
+
+  it('ignores tables before any injuries heading and prose / table-cell mentions of the heading text', () => {
+    const md = [
+      HEADER, SEP, row(2, 'Orphan'), '',
+      'If you were not aiming, roll on the Critical Injuries to the Body Table.',
+      '| ## Critical Injuries to the Body | x |',
+      HEADER, SEP, row(3, 'Still orphan'),
+    ].join('\n');
+    expect(parseCriticalInjuryTables(md)).toEqual([]);
+  });
+
+  it('skips rows with a roll outside 2-12 or a non-integer roll', () => {
+    const md = ['## Critical Injuries to the Body', HEADER, SEP, row(1, 'One'), row(13, 'Thirteen'), '| 7.5 | Half | e | q | t |', row(7, 'Seven')].join('\n');
+    expect(parseCriticalInjuryTables(md).map(r => r.name)).toEqual(['Seven']);
+  });
+
+  it('requires all five header columns (roll, injury, effect, quick fix, treatment)', () => {
+    const md = ['## Critical Injuries to the Body', '| Roll | Injury | Injury Effect | Quick Fix |', '|---|---|---|---|', '| 2 | A | e | q |'].join('\n');
+    expect(parseCriticalInjuryTables(md)).toEqual([]);
+  });
+
+  it('skips lines longer than 2000 chars', () => {
+    const md = ['## Critical Injuries to the Body', HEADER, SEP, row(2, 'Long', 'x'.repeat(2100)), row(3, 'Short')].join('\n');
+    expect(parseCriticalInjuryTables(md).map(r => r.name)).toEqual(['Short']);
+  });
+
+  it('runs on 1 MB of adversarial input in < 100 ms', () => {
+    const inputs = [
+      '#'.repeat(1_000_000),
+      ('# ' + 'critical injuries to the '.repeat(70) + '\n').repeat(500),
+      ('|' + ' |'.repeat(999) + '\n').repeat(500),
+    ];
+    for (const md of inputs) {
+      const t0 = performance.now();
+      parseCriticalInjuryTables(md);
+      expect(performance.now() - t0).toBeLessThan(100);
+    }
+  });
+});
+
+describe('hasEvidence / evidenceLineIndices', () => {
+  it('skills: "Concentration ..... WILL" is evidence; prose is not', () => {
+    expect(hasEvidence('skills', '## Concentration ..... WILL')).toBe(true);
+    expect(hasEvidence('skills', 'Conversation....................................... EMP')).toBe(true);
+    expect(hasEvidence('skills', 'Roll your WILL against the DV.')).toBe(false);
+  });
+
+  it('critical-injuries: only a markdown heading counts', () => {
+    expect(hasEvidence('critical-injuries', '## ▶ Critical Injuries to the boDy')).toBe(true);
+    expect(hasEvidence('critical-injuries', 'roll on the Critical Injuries to the Body Table.')).toBe(false);
+    expect(hasEvidence('critical-injuries', '| ## Critical Injuries to the heAD |')).toBe(false);
+  });
+
+  it('costed categories have no evidence regex', () => {
+    expect(hasEvidence('weapons', '## Concentration ..... WILL')).toBe(false);
+  });
+
+  it('returns the matching line indices', () => {
+    const lines = ['intro', 'Stealth ......... DEX', 'text', '## Critical Injuries to the Head'];
+    expect(evidenceLineIndices('skills', lines)).toEqual([1]);
+    expect(evidenceLineIndices('critical-injuries', lines)).toEqual([3]);
+  });
+
+  it('skips lines over 2000 chars', () => {
+    expect(hasEvidence('skills', 'x'.repeat(2001) + '... WILL')).toBe(false);
+  });
+
+  it('ReDoS: 1 MB of "." and ". . ." (one line and 2000-char lines) evaluates in < 100 ms', () => {
+    const inputs = [
+      '.'.repeat(1_000_000),
+      '. '.repeat(500_000),
+      ('.'.repeat(1999) + '\n').repeat(500),
+      ('. '.repeat(999) + '\n').repeat(500),
+      ('...' + ' '.repeat(1990) + '\n').repeat(500),
+    ];
+    for (const md of inputs) {
+      for (const cat of EVIDENCE_CATEGORIES) {
+        const t0 = performance.now();
+        hasEvidence(cat, md);
+        expect(performance.now() - t0).toBeLessThan(100);
+      }
+    }
+  });
+});
+
+describe('dedupKey', () => {
+  it('uses location|roll for injuries, lowercase name for skills, raw name otherwise', () => {
+    expect(dedupKey('critical-injuries', { name: 'Foreign Object', location: 'body', roll: 7 })).toBe('body|7');
+    expect(dedupKey('skills', { name: 'Martial Arts' })).toBe('martial arts');
+    expect(dedupKey('weapons', { name: 'Heavy Pistol' })).toBe('Heavy Pistol');
+  });
+
+  it('returns undefined for object-valued key parts and non-objects', () => {
+    expect(dedupKey('critical-injuries', { name: 'x', location: { toString: () => 'body' }, roll: [7] })).toBeUndefined();
+    expect(dedupKey('skills', { name: {} })).toBeUndefined();
+    expect(dedupKey('weapons', { name: 5 })).toBeUndefined();
+    expect(dedupKey('weapons', null)).toBeUndefined();
+  });
+});
+
+describe('collapseX2Names', () => {
+  it('strips a trailing (x2) and records the lowercased name', () => {
+    const { items, x2Names } = collapseX2Names([{ name: 'Martial Arts (x2)' }, { name: 'Brawling' }, { name: 'Paramedic  (X2) ' }]);
+    expect(items.map(i => i.name)).toEqual(['Martial Arts', 'Brawling', 'Paramedic']);
+    expect([...x2Names].sort()).toEqual(['martial arts', 'paramedic']);
+  });
+
+  it('leaves non-string names untouched', () => {
+    const { items, x2Names } = collapseX2Names([{ name: 7 }]);
+    expect(items[0].name).toBe(7);
+    expect(x2Names.size).toBe(0);
+  });
+
+  it('ReDoS: a 1 MB name of spaces before "(x2" evaluates in < 100 ms', () => {
+    const t0 = performance.now();
+    collapseX2Names([{ name: ' '.repeat(1_000_000) + '(x2' }, { name: '\t'.repeat(1_000_000) }]);
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+});
+
+describe('deriveFields', () => {
+  const injury = (effect: string, extra: Record<string, unknown> = {}) => ({
+    name: 'X', location: 'head', roll: 2, effect, quick_fix: 'N/A', treatment: 'Surgery DV17', ...extra,
+  });
+
+  it('injuries: "increased by 1 ." => 1, absent => 0, LLM value overwritten', () => {
+    const { items } = deriveFields('critical-injuries', [
+      injury('The Lost Eye is gone. Base Death Save Penalty is increased by 1 .'),
+      injury('-2 to Ranged Attacks & Perception Checks involving vision.', { death_save_penalty: 4 }),
+      injury('Base Death Save Penalty increased by 2'),
+    ]);
+    expect(items.map(i => (i as Record<string, unknown>).death_save_penalty)).toEqual([1, 0, 2]);
+  });
+
+  it('injuries: death save regex is bounded (1 MB effect < 100 ms)', () => {
+    const t0 = performance.now();
+    deriveFields('critical-injuries', [injury('Death Save Penalty is increased by '.repeat(30_000))]);
+    expect(performance.now() - t0).toBeLessThan(100);
+  });
+
+  it('coerces integer strings for the 4 new categories only', () => {
+    const inj = deriveFields('critical-injuries', [injury('e', { roll: '7' })]).items[0] as Record<string, unknown>;
+    expect(inj.roll).toBe(7);
+    const att = deriveFields('weapon-attachments', [{ name: 'Scope', slot_cost: '2', cost: '100' }]).items[0] as Record<string, unknown>;
+    expect(att.slot_cost).toBe(2);
+    expect(att.cost).toBe(100);
+    const weapon = deriveFields('weapons', [{ name: 'Pistol', cost: '50' }]).items[0] as Record<string, unknown>;
+    expect(weapon.cost).toBe('50');
+    const neg = deriveFields('ammunition', [{ name: 'A', cost: '-5' }, { name: 'B', cost: '1.5' }, { name: 'C', cost: '1234567' }]).items as Record<string, unknown>[];
+    expect(neg.map(i => i.cost)).toEqual(['-5', '1.5', '1234567']);
+  });
+
+  it('skills: cost_multiplier set on every row from x2Names, overwriting the LLM value', () => {
+    const { items } = deriveFields('skills', [
+      { name: 'Martial Arts', cost_multiplier: 1 },
+      { name: 'Brawling', cost_multiplier: 2 },
+      { name: 'Stealth' },
+    ], new Set(['martial arts']));
+    expect(items.map(i => (i as Record<string, unknown>).cost_multiplier)).toEqual([2, 1, 1]);
+  });
+
+  it('ammunition cost_unit: "for 10" => per_10_units, grenades-only => per_unit, default per_10_units; derived_fields reported', () => {
+    const { items, derivedFields } = deriveFields('ammunition', [
+      { name: 'Hollow Point', description: 'Sold for 10 rounds', compatible_ammo_types: ['grenade'] },
+      { name: 'Smoke', compatible_ammo_types: ['grenade'] },
+      { name: 'Frag Rocket', compatible_ammo_types: [] },
+      { name: 'Armor-Piercing', compatible_ammo_types: ['bullet', 'grenade', 'rocket'] },
+      { name: 'Rubber', compatible_ammo_types: ['bullet'], cost_unit: 'per_unit' },
+      { name: 'Boxed', effect: 'Comes in a box of 10' },
+    ]);
+    expect(items.map(i => (i as Record<string, unknown>).cost_unit)).toEqual([
+      'per_10_units', 'per_unit', 'per_unit', 'per_10_units', 'per_10_units', 'per_10_units',
+    ]);
+    expect(derivedFields).toEqual(['cost_unit']);
+  });
+
+  it('passes non-object items through unchanged and never throws', () => {
+    expect(() => deriveFields('skills', [null, 5, 'x', [1]] as unknown[])).not.toThrow();
+    expect(deriveFields('ammunition', [null]).items).toEqual([null]);
+  });
+
+  it('original categories pass through untouched with no derived fields', () => {
+    const item = { name: 'Pistol', cost: 50 };
+    const { items, derivedFields } = deriveFields('weapons', [item]);
+    expect(items[0]).toEqual(item);
+    expect(derivedFields).toEqual([]);
+  });
+});
