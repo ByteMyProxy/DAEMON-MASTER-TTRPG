@@ -60,7 +60,7 @@ import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
-import { isDeleting } from './utils/extractionGuard.js';
+import { isDeleting, isDeletingName } from './utils/extractionGuard.js';
 import { claimForRenorm, strandedDoneStatus, type RenormJob } from './utils/startupExtraction.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
 
@@ -181,6 +181,16 @@ const llmRateLimit = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many LLM requests, please slow down' }
+});
+
+// #289: a sourcebook DELETE can start an LLM survivor re-extraction. Own instance with the LLM max, so DELETEs do not
+// spend the shared chat/NPC/netrunning/missions budget.
+const sourcebookDeleteRateLimit = rateLimit({
+  windowMs: 60000,
+  max: parseInt(process.env.RATE_LIMIT_LLM_MAX || '20', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many delete requests, please slow down' }
 });
 
 app.use('/api', generalRateLimit);
@@ -314,6 +324,9 @@ if (!isTestRun) void (async () => {
         }
         throw existErr;  // re-throw unexpected errors (EACCES, etc.)
       }
+      // SEC (#289 C-1): the readFile above awaited; a DELETE may have claimed this row or name since. extract() writes
+      // 'extracting' synchronously at entry, so no await lies between this check and that claim.
+      if (isDeleting(doc.id) || isDeletingName(doc.source_name)) continue;
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
       gameDataExtractor.extract(doc.id, stagingPath)
         .then(() => {
@@ -412,7 +425,8 @@ if (!isTestRun) void (async () => {
     const renormQueue: RenormJob[] = [];
 
     for (const doc of outdatedCandidates) {
-      if (isDeleting(doc.id)) continue; // SEC (#259): a DELETE is removing this book; extracting would re-create its file
+      // SEC (#259, #289): a DELETE is removing this book or its source_name; extracting would re-create its file
+      if (isDeleting(doc.id) || isDeletingName(doc.source_name)) continue;
       const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION);
       if (job) renormQueue.push(job);
     }
@@ -484,7 +498,7 @@ app.get('/api/sourcebooks', readRateLimit);
 app.get('/api/sourcebooks/cache', readRateLimit);
 app.get('/api/sourcebooks/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
-app.delete('/api/sourcebooks/:id', writeRateLimit);
+app.delete('/api/sourcebooks/:id', writeRateLimit, sourcebookDeleteRateLimit);
 app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
 app.patch('/api/sourcebooks/*', writeRateLimit);
 // SEC: Admin LLM endpoints — must precede wildcard writeRateLimit (LOW-2 from ralplan review)

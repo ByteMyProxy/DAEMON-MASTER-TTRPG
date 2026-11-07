@@ -1,0 +1,871 @@
+// #289 integration tests (plan: .omc/02_plans/resolved/issue-289.md, Phases 2-4).
+//
+// Harness: NO fs/promises mock. Real DatabaseService on a temp SQLite file under getDataDir()
+// (per-file DATA_DIR from vitest.setup.ts, never ./data); real files under <dataDir>/expansions,
+// <dataDir>/expansions/staging and <dataDir>/sourcebook-md, removed in afterEach. Substituted only at declared ports:
+// chromadb.deleteCollection, vectorService.removeDocument/syncGameData, gameDataExtractor.extract,
+// ragSearch.detectExpectedCategories (resolves new Set()), gameDataService.reloadGameData (vi.fn),
+// markdownExtractor.processUpload (vi.fn, import stubs only), markdownExtractor.reindexFromMarkdown (vi.fn, re-index stubs),
+// pdfExtractor.getDocument/getChunks and vectorService.vectorizeDocument (vi.fn, vectorize stubs), chromadb.isHealthy (vi.fn,
+// own-row vectorize case with the real VectorizationService). The vectorize stubs also import './rag.js' after
+// vi.resetModules() and mount it at /api/rag on the same app and services.
+// vi.mock('../services/pdf/index.js') as in the sibling test files. Per test: vi.stubEnv('ADMIN_TOKEN', ''),
+// vi.resetModules(), THEN await import('./sourcebooks.js'), '../../shared/errors.js' and
+// '../utils/extractionGuard.js' (and the real service classes), so the test sees the route's module instances.
+// Every fixture INSERT names status, game_data_status and enabled explicitly: the DB default status 'uploaded'
+// (sqlite.ts:264) would make a row look like an import in progress and turn DELETE into a 409.
+//
+// Fixture rows (source_name 'dup-book', scope 'global'):
+//   REAL        = '11111111-1111-4111-8111-111111111111', status 'ready', file_hash REAL_HASH, game_data_status 'extraction_complete',
+//                 md_cache_path 'dup-book.md', uploaded_at '2026-01-01T00:00:00.000Z', enabled 1
+//   PLACEHOLDER = '22222222-2222-4222-8222-222222222222', file_hash NULL, status 'error', game_data_status 'pending', enabled 1
+//   SURVIVOR    = '33333333-3333-4333-8333-333333333333', status 'ready', file_hash SURVIVOR_HASH, uploaded_at '2026-02-01T00:00:00.000Z',
+//                 game_data_status 'extraction_complete', enabled 1
+//   IMPORTING   = '44444444-4444-4444-8444-444444444444', file_hash NULL (status per test)
+//   THIRD       = '55555555-5555-4555-8555-555555555555', status 'ready', file_hash THIRD_HASH, uploaded_at '2026-03-01T00:00:00.000Z',
+//                 game_data_status 'extraction_complete', enabled 1 (newest data-owning row; only in the 3-row test)
+// Staging contents and their independently computed hashes (printf '<text>' | sha256sum, after \r\n -> \n):
+//   REAL_MD     = 'real book markdown\n'          REAL_HASH     = '0e01ed06f0b83a0e889655d03265d4fe24f1f03ad8f2aec7150b8d8518dbd320'
+//   SURVIVOR_MD = 'survivor book markdown\r\n'    SURVIVOR_HASH = 'fdd9ca35073c9bb3b6073f592b68d849b33052c19bb2491425d1b8cc726b16b5'
+//                 (CRLF on disk on purpose: the hash is of the LF-normalized text, as MarkdownExtractor stores it)
+//   THIRD_MD    = 'third book markdown\n'         THIRD_HASH    = 'a579c9d9ad91b2c70fdf16a2dd2f7e9fc5412fc381fca6580966e43d0483bfa2'
+//   FOREIGN_MD  = 'foreign book markdown\n'       (hash '36ebee48452ed74f783ff6926f17d3c0c9b5180fbcb8de223e9d7a4a75e5bae7', owned by no row)
+//   INVALID_MD  = Buffer.from([0xff, 0xfe, 0xfd]) (not valid UTF-8: no row can own it)
+// STAGING = path.join(<dataDir>/expansions/staging, 'dup-book.md')
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import request from 'supertest';
+import express from 'express';
+import fs from 'fs';
+import path from 'path';
+import { createHash } from 'crypto';
+import { getDataDir } from '../utils/dataDir.js';
+import { DatabaseService } from '../services/database/sqlite.js';
+
+vi.mock('../services/pdf/index.js', () => ({
+  createPdfConverter: vi.fn().mockResolvedValue({
+    convert: vi.fn().mockResolvedValue({ markdown: '# Mocked Markdown\n\nContent here.', imagePageAnalysis: [] }),
+  }),
+}));
+
+// rag.ts value-imports isValidUUID from '../server.js'; loading server.ts would start the whole app (see rag.test.ts)
+vi.mock('../server.js', () => ({
+  isValidUUID: (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v),
+}));
+
+const REAL = '11111111-1111-4111-8111-111111111111';
+const PLACEHOLDER = '22222222-2222-4222-8222-222222222222';
+const SURVIVOR = '33333333-3333-4333-8333-333333333333';
+const IMPORTING = '44444444-4444-4444-8444-444444444444';
+const CLAIM = '66666666-6666-4666-8666-666666666666';
+const REAL_HASH = '0e01ed06f0b83a0e889655d03265d4fe24f1f03ad8f2aec7150b8d8518dbd320';
+const SURVIVOR_HASH = 'fdd9ca35073c9bb3b6073f592b68d849b33052c19bb2491425d1b8cc726b16b5';
+const REAL_MD = 'real book markdown\n';
+const THIRD = '55555555-5555-4555-8555-555555555555';
+const THIRD_HASH = 'a579c9d9ad91b2c70fdf16a2dd2f7e9fc5412fc381fca6580966e43d0483bfa2';
+const SURVIVOR_MD = 'survivor book markdown\r\n';
+const FOREIGN_MD = 'foreign book markdown\n';
+const INVALID_MD = Buffer.from([0xff, 0xfe, 0xfd]);
+
+const DELETING_TEXT = 'Sourcebook is being deleted.';
+const IMPORTING_TEXT = 'A sourcebook with this name is being imported or re-indexed. Try again when it finishes.';
+const EXTRACTING_TEXT = 'Game data extraction in progress for this sourcebook. Try again when it finishes.';
+
+const DATA_DIR = getDataDir();
+const EXPANSIONS = path.join(DATA_DIR, 'expansions');
+const STAGING_DIR = path.join(EXPANSIONS, 'staging');
+const CACHE_DIR = path.join(DATA_DIR, 'sourcebook-md');
+const UPLOAD_DIR = path.join(DATA_DIR, 'issue289-uploads');
+const JSON_FILE = path.join(EXPANSIONS, 'dup-book.json');
+const DISABLED_FILE = path.join(EXPANSIONS, 'dup-book.json.disabled');
+const STAGING = path.join(STAGING_DIR, 'dup-book.md');
+const CACHE_FILE = path.join(CACHE_DIR, 'dup-book.md');
+const JSON_BYTES = '{"fixture":"enabled"}';
+const DISABLED_BYTES = '{"fixture":"disabled"}';
+const CACHE_BYTES = 'cached markdown\n';
+
+type Row = {
+  id: string; status: string; game_data_status: string; enabled?: number; file_hash?: string | null;
+  md_cache_path?: string | null; uploaded_at?: string; source_name?: string;
+};
+
+let db: DatabaseService;
+let dbFile: string;
+let dbCounter = 0;
+
+function insertRow(r: Row): void {
+  db.getDatabase().prepare(
+    `INSERT INTO documents (id, scope, source_name, filename, file_hash, file_size_bytes, uploaded_at, status,
+       game_data_status, enabled, md_cache_path, source_type)
+     VALUES (?, 'global', ?, 'dup-book.md', ?, 10, ?, ?, ?, ?, ?, 'markdown')`
+  ).run(r.id, r.source_name ?? 'dup-book', r.file_hash ?? null, r.uploaded_at ?? '2026-01-01T00:00:00.000Z',
+    r.status, r.game_data_status, r.enabled ?? 1, r.md_cache_path ?? null);
+}
+
+const realRow = (): Row => ({
+  id: REAL, status: 'ready', file_hash: REAL_HASH, game_data_status: 'extraction_complete',
+  md_cache_path: 'dup-book.md', uploaded_at: '2026-01-01T00:00:00.000Z', enabled: 1,
+});
+const placeholderRow = (): Row => ({ id: PLACEHOLDER, status: 'error', game_data_status: 'pending', file_hash: null, enabled: 1 });
+const survivorRow = (extra: Partial<Row> = {}): Row => ({
+  id: SURVIVOR, status: 'ready', file_hash: SURVIVOR_HASH, game_data_status: 'extraction_complete',
+  uploaded_at: '2026-02-01T00:00:00.000Z', enabled: 1, ...extra,
+});
+
+function rowOf(id: string): Record<string, unknown> | undefined {
+  return db.getDatabase().prepare('SELECT * FROM documents WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+}
+function countDupBook(): number {
+  return (db.getDatabase().prepare("SELECT COUNT(*) AS n FROM documents WHERE source_name = 'dup-book'").get() as { n: number }).n;
+}
+
+function writeAllFiles(stagingBytes: string = REAL_MD): void {
+  fs.writeFileSync(JSON_FILE, JSON_BYTES);
+  fs.writeFileSync(DISABLED_FILE, DISABLED_BYTES);
+  fs.writeFileSync(STAGING, stagingBytes);
+  fs.writeFileSync(CACHE_FILE, CACHE_BYTES);
+}
+function expectAllFilesIntact(stagingBytes: string = REAL_MD): void {
+  expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+  expect(fs.readFileSync(DISABLED_FILE, 'utf-8')).toBe(DISABLED_BYTES);
+  expect(fs.readFileSync(STAGING, 'utf-8')).toBe(stagingBytes);
+  expect(fs.readFileSync(CACHE_FILE, 'utf-8')).toBe(CACHE_BYTES);
+}
+
+function blocker<T = void>(): { promise: Promise<T>; release: (v: T) => void } {
+  let release!: (v: T) => void;
+  const promise = new Promise<T>(r => { release = r; });
+  return { promise, release };
+}
+
+type Guard = typeof import('../utils/extractionGuard.js');
+type Errors = typeof import('../../shared/errors.js');
+
+async function setup(opts: { rag?: boolean } = {}) {
+  vi.stubEnv('ADMIN_TOKEN', '');
+  vi.stubEnv('UPLOAD_TEMP_DIR', UPLOAD_DIR);
+  vi.resetModules();
+  const mod = await import('./sourcebooks.js');
+  const guard: Guard = await import('../utils/extractionGuard.js');
+  const errors: Errors = await import('../../shared/errors.js');
+  const { MarkdownExtractor } = await import('../services/markdown/MarkdownExtractor.js');
+  const { VectorizationService } = await import('../services/rag/VectorizationService.js');
+
+  const services = {
+    db,
+    chromadb: {
+      deleteCollection: vi.fn().mockResolvedValue(undefined),
+      isHealthy: vi.fn().mockResolvedValue(true),
+    },
+    vectorService: {
+      removeDocument: vi.fn().mockResolvedValue(undefined),
+      syncGameData: vi.fn().mockResolvedValue(undefined),
+      vectorizeDocument: vi.fn().mockResolvedValue(undefined),
+    } as Record<string, unknown>,
+    gameDataExtractor: { extract: vi.fn().mockResolvedValue(undefined) },
+    ragSearch: { detectExpectedCategories: vi.fn().mockResolvedValue(new Set()) },
+    gameDataService: { reloadGameData: vi.fn() },
+    markdownExtractor: { processUpload: vi.fn(), reindexFromMarkdown: vi.fn() } as Record<string, unknown>,
+    pdfExtractor: {
+      getDocument: vi.fn(async (id: string) => rowOf(id) ?? null),
+      getChunks: vi.fn().mockResolvedValue([]),
+    },
+  };
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { (req as unknown as { services: unknown }).services = services; next(); });
+  app.use('/api/sourcebooks', mod.default);
+  if (opts.rag) {
+    const rag = await import('./rag.js');
+    app.use('/api/rag', rag.default);
+  }
+  app.use((err: { statusCode?: number; message?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    res.status(typeof err.statusCode === 'number' ? err.statusCode : 500).json({ error: err.message || 'Internal server error' });
+  });
+  return { app, services, mod, guard, errors, MarkdownExtractor, VectorizationService };
+}
+
+beforeEach(() => {
+  for (const d of [EXPANSIONS, STAGING_DIR, CACHE_DIR, UPLOAD_DIR]) fs.mkdirSync(d, { recursive: true });
+  dbFile = path.join(DATA_DIR, `issue289-${process.pid}-${++dbCounter}.sqlite`);
+  db = new DatabaseService(dbFile);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  db.close();
+  for (const f of [dbFile, `${dbFile}-wal`, `${dbFile}-shm`]) fs.rmSync(f, { force: true });
+  for (const d of [EXPANSIONS, CACHE_DIR, UPLOAD_DIR]) fs.rmSync(d, { recursive: true, force: true });
+});
+
+describe('DELETE /api/sourcebooks/:id on a real SQLite DB (#289)', () => {
+  it('deleting the real book while a NULL-hash placeholder shares its source_name runs the full cleanup', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    writeAllFiles();
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.chromadb.deleteCollection).toHaveBeenCalledTimes(1);
+    expect(services.chromadb.deleteCollection).toHaveBeenCalledWith('global_dup-book_chunks');
+    for (const f of [JSON_FILE, DISABLED_FILE, STAGING, CACHE_FILE]) expect(fs.existsSync(f)).toBe(false);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(rowOf(PLACEHOLDER)).toBeDefined();
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+  });
+
+  it('deleting the NULL-hash placeholder keeps the shared data and starts no survivor run', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    writeAllFiles();
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${PLACEHOLDER}`);
+    expect(res.status).toBe(204);
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.vectorService.removeDocument).toHaveBeenCalledWith({ scope: 'global', sourceName: 'dup-book' }, PLACEHOLDER);
+    for (const f of [JSON_FILE, DISABLED_FILE, STAGING, CACHE_FILE]) expect(fs.existsSync(f)).toBe(true);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(REAL)?.game_data_status).toBe('extraction_complete');
+  });
+
+  it('full cleanup re-check: a same-name row that turns busy during deleteCollection keeps every shared file', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    writeAllFiles();
+    const { app, services } = await setup();
+    services.chromadb.deleteCollection.mockImplementationOnce(async () => {
+      insertRow({ id: IMPORTING, status: 'uploaded', game_data_status: 'pending', enabled: 1 });
+    });
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(rowOf(IMPORTING)?.status).toBe('uploaded');
+    expect(services.chromadb.deleteCollection).toHaveBeenCalledTimes(1);
+    expect(services.chromadb.deleteCollection).toHaveBeenCalledWith('global_dup-book_chunks');
+    expectAllFilesIntact(REAL_MD);
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+  });
+});
+
+describe('survivor re-extract after a shared source_name delete (#289 decision 2)', () => {
+  // Common: rows REAL (older) + SURVIVOR (newer); files expansions/dup-book.json (fixture bytes), STAGING, sourcebook-md/dup-book.md;
+  // NO dup-book.json.disabled unless stated. DELETE /REAL in every test.
+
+  const STAGING_ABS = path.resolve(STAGING);
+  const never = () => new Promise<void>(() => {});
+  const setStatus = (id: string, gds: string) =>
+    db.getDatabase().prepare('UPDATE documents SET game_data_status = ? WHERE id = ?').run(gds, id);
+
+  function survivorFixture(staging: string | Buffer | null, opts: { json?: boolean; disabled?: boolean } = {}): void {
+    insertRow(realRow());
+    insertRow(survivorRow());
+    if (opts.json !== false) fs.writeFileSync(JSON_FILE, JSON_BYTES);
+    if (opts.disabled) fs.writeFileSync(DISABLED_FILE, DISABLED_BYTES);
+    if (staging !== null) fs.writeFileSync(STAGING, staging);
+    fs.writeFileSync(CACHE_FILE, CACHE_BYTES);
+  }
+
+  async function realExtractor() {
+    const { GameDataExtractor } = await import('../services/GameDataExtractor.js');
+    const llm = { complete: vi.fn() };
+    return { extractor: new GameDataExtractor(db, llm as never), llm };
+  }
+
+  it('deleting a data-owning row re-extracts the surviving sibling when staging holds the survivor markdown', async () => {
+    survivorFixture(SURVIVOR_MD);
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockImplementation(never);
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extracting');
+    await vi.waitFor(() => expect(services.gameDataExtractor.extract).toHaveBeenCalledTimes(1));
+    expect(services.gameDataExtractor.extract).toHaveBeenCalledWith(SURVIVOR, STAGING_ABS, undefined, new Set(), { maxItemsPerCategory: undefined });
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.vectorService.removeDocument).toHaveBeenCalledWith({ scope: 'global', sourceName: 'dup-book' }, REAL);
+    expect(fs.existsSync(JSON_FILE)).toBe(true);
+    expect(fs.existsSync(STAGING)).toBe(true);
+  });
+
+  it('a successful survivor run reloads the catalog after the extractor writes its status', async () => {
+    survivorFixture(SURVIVOR_MD);
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockImplementation(async (id: string) => { setStatus(id, 'extraction_complete'); });
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    await vi.waitFor(() => {
+      expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+      expect(services.vectorService.syncGameData).toHaveBeenCalledTimes(2);
+    });
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extraction_complete');
+  });
+
+  it('a failed survivor run (mocked extract rejects) ends in status error with no raw error text persisted', async () => {
+    survivorFixture(SURVIVOR_MD);
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockRejectedValue(new Error("ENOENT: no such file or directory, open '/tmp/dm 289 x/dup-book.md'"));
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    await vi.waitFor(() => {
+      expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+      expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    });
+    const row = rowOf(SURVIVOR)!;
+    expect(row.error_message).toBeNull();
+    for (const v of Object.values(row)) expect(String(v)).not.toContain('dm 289 x');
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+  });
+
+  it('a failed survivor run with the REAL GameDataExtractor ends in error from the extractor finally, before any LLM call', async () => {
+    survivorFixture(SURVIVOR_MD);
+    const { app, services } = await setup();
+    const { extractor, llm } = await realExtractor();
+    (services as Record<string, unknown>).gameDataExtractor = extractor;
+    services.ragSearch.detectExpectedCategories.mockImplementation(async () => { fs.unlinkSync(STAGING); return new Set(); });
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    await vi.waitFor(() => {
+      expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+      expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    });
+    expect(rowOf(SURVIVOR)?.error_message).toBeNull();
+    expect(llm.complete).not.toHaveBeenCalled();
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+  });
+
+  it('with 3 data-owning rows the survivor run goes to the sibling whose hash matches staging, not the newest one', async () => {
+    survivorFixture(SURVIVOR_MD);
+    insertRow({ id: THIRD, status: 'ready', file_hash: THIRD_HASH, game_data_status: 'extraction_complete',
+      uploaded_at: '2026-03-01T00:00:00.000Z', enabled: 1 });
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockImplementation(never);
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    await vi.waitFor(() => expect(services.gameDataExtractor.extract).toHaveBeenCalledTimes(1));
+    expect(services.gameDataExtractor.extract.mock.calls[0][0]).toBe(SURVIVOR);
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extracting');
+    expect(rowOf(THIRD)?.game_data_status).toBe('extraction_complete');
+    expect(fs.existsSync(JSON_FILE)).toBe(true);
+    expect(fs.existsSync(STAGING)).toBe(true);
+  });
+
+  it('a reload that throws after the survivor CAS still starts the run, so the survivor never stays extracting', async () => {
+    survivorFixture(SURVIVOR_MD);
+    const { app, services } = await setup();
+    services.gameDataService.reloadGameData.mockImplementationOnce(() => { throw new Error('reload failed'); });
+    services.gameDataExtractor.extract.mockImplementation(async (id: string) => { setStatus(id, 'extraction_complete'); });
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(500);
+    expect(rowOf(REAL)).toBeUndefined();
+    await vi.waitFor(() => {
+      expect(rowOf(SURVIVOR)?.game_data_status).toBe('extraction_complete');
+      expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    });
+    expect(services.gameDataExtractor.extract).toHaveBeenCalledTimes(1);
+    expect(services.gameDataExtractor.extract.mock.calls[0][0]).toBe(SURVIVOR);
+  });
+
+  it('staging that holds the DELETED book markdown starts no run, marks the survivor error and removes the deleted book data', async () => {
+    survivorFixture(REAL_MD, { disabled: true });
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(services.ragSearch.detectExpectedCategories).not.toHaveBeenCalled();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+    expect(rowOf(SURVIVOR)?.error_message).toBeNull();
+    for (const f of [JSON_FILE, DISABLED_FILE, STAGING]) expect(fs.existsSync(f)).toBe(false);
+    expect(fs.existsSync(CACHE_FILE)).toBe(true);
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.vectorService.removeDocument).toHaveBeenCalledWith({ scope: 'global', sourceName: 'dup-book' }, REAL);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['third book', FOREIGN_MD],
+    ['not UTF-8', INVALID_MD],
+  ] as const)('staging that holds a third book (or is not UTF-8) is removed; the unattributable expansion file is kept (%s)', async (_label, staging) => {
+    survivorFixture(staging, { disabled: true });
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+    expect(rowOf(SURVIVOR)?.error_message).toBeNull();
+    expect(fs.existsSync(STAGING)).toBe(false);
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+    expect(fs.readFileSync(DISABLED_FILE, 'utf-8')).toBe(DISABLED_BYTES);
+    expect(fs.existsSync(CACHE_FILE)).toBe(true);
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+
+    const { extractor, llm } = await realExtractor();
+    (services as Record<string, unknown>).gameDataExtractor = extractor;
+    const again = await request(app).post(`/api/sourcebooks/${SURVIVOR}/re-extract`).send({});
+    expect(again.status).toBe(202);
+    await vi.waitFor(() => {
+      expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+      expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    });
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
+  it('a staging file larger than the import text cap is not read: handled as unreadable (staging removed, json kept)', async () => {
+    // Cap 1 MiB (real MarkdownExtractor, maxExtractedTextMB 1) = 1048576 bytes; staging is extended (sparse, zero-filled)
+    // to 1048577. The survivor's file_hash is the sha256 of exactly those bytes, so a staging file that WAS read would
+    // match the survivor and start a run; the cap must turn it into error-foreign instead.
+    survivorFixture('survivor book markdown\n', { disabled: true });
+    fs.truncateSync(STAGING, 1048577);
+    expect(fs.statSync(STAGING).size).toBe(1048577);
+    const paddedHash = createHash('sha256').update(fs.readFileSync(STAGING)).digest('hex');
+    db.getDatabase().prepare('UPDATE documents SET file_hash = ? WHERE id = ?').run(paddedHash, SURVIVOR);
+    const { app, services, MarkdownExtractor } = await setup();
+    services.markdownExtractor = new MarkdownExtractor(db, { maxExtractedTextMB: 1 }) as unknown as Record<string, unknown>;
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+    expect(rowOf(SURVIVOR)?.error_message).toBeNull();
+    expect(fs.existsSync(STAGING)).toBe(false);
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+    expect(fs.readFileSync(DISABLED_FILE, 'utf-8')).toBe(DISABLED_BYTES);
+    expect(fs.existsSync(CACHE_FILE)).toBe(true);
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+  });
+
+  it('a missing staging file starts no run, marks the survivor error and keeps the expansion file', async () => {
+    survivorFixture(null, { disabled: true });
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+    expect(rowOf(SURVIVOR)?.error_message).toBeNull();
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+    expect(fs.readFileSync(DISABLED_FILE, 'utf-8')).toBe(DISABLED_BYTES);
+    expect(fs.existsSync(CACHE_FILE)).toBe(true);
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a', 0],
+    ['b', 1],
+  ] as const)('a disabled survivor is not re-extracted and keeps its status and file (case %s, enabled %i)', async (_label, enabled) => {
+    survivorFixture(SURVIVOR_MD, { json: false, disabled: true });
+    db.getDatabase().prepare('UPDATE documents SET enabled = ? WHERE id = ?').run(enabled, SURVIVOR);
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extraction_complete');
+    expect(fs.readFileSync(DISABLED_FILE, 'utf-8')).toBe(DISABLED_BYTES);
+    expect(fs.existsSync(JSON_FILE)).toBe(false);
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe(SURVIVOR_MD);
+  });
+
+  it('a survivor with enabled=0 and NO .json.disabled file is not re-extracted and keeps its status and staging', async () => {
+    survivorFixture(SURVIVOR_MD);
+    db.getDatabase().prepare('UPDATE documents SET enabled = 0 WHERE id = ?').run(SURVIVOR);
+    expect(fs.existsSync(DISABLED_FILE)).toBe(false);
+    const { app, services } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extraction_complete');
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe(SURVIVOR_MD);
+  });
+
+  it.each([
+    ['run path', SURVIVOR_MD],
+    ['error-deleted path', REAL_MD],
+  ] as const)('a same-name import that becomes visible during the DELETE awaits wins: no run, no unlink, no status change (%s)', async (_label, staging) => {
+    survivorFixture(staging);
+    const { app, services } = await setup();
+    (services.vectorService.removeDocument as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      insertRow({ id: IMPORTING, status: 'uploaded', game_data_status: 'pending', enabled: 1 });
+    });
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extraction_complete');
+    expect(rowOf(IMPORTING)).toBeDefined();
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe(staging);
+  });
+});
+
+describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and review)', () => {
+  it('name race: re-extract, PATCH enabled and DELETE on the placeholder get 409 while the real book DELETE awaits ChromaDB', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    writeAllFiles();
+    const { app, services, guard } = await setup();
+    const block = blocker();
+    services.chromadb.deleteCollection.mockReturnValueOnce(block.promise);
+
+    const first = request(app).delete(`/api/sourcebooks/${REAL}`).then(r => r);
+    await vi.waitFor(() => expect(services.chromadb.deleteCollection).toHaveBeenCalled());
+
+    const reextract = await request(app).post(`/api/sourcebooks/${PLACEHOLDER}/re-extract`).send({});
+    expect(reextract.status).toBe(409);
+    expect(reextract.body).toEqual({ error: DELETING_TEXT });
+    expect(rowOf(PLACEHOLDER)?.game_data_status).toBe('pending');
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+
+    const patched = await request(app).patch(`/api/sourcebooks/${PLACEHOLDER}/enabled`).send({ enabled: false });
+    expect(patched.status).toBe(409);
+    expect(patched.body).toEqual({ error: 'Sourcebook is being deleted.' });
+    expect(fs.existsSync(JSON_FILE)).toBe(true);
+
+    const second = await request(app).delete(`/api/sourcebooks/${PLACEHOLDER}`);
+    expect(second.status).toBe(409);
+    expect(second.body).toEqual({ error: 'Sourcebook is being deleted.' });
+
+    block.release();
+    expect((await first).status).toBe(204);
+    expect(guard.isDeletingName('dup-book')).toBe(false);
+  });
+
+  it('import answers 409 while a DELETE holds the name and does no import work', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    writeAllFiles();
+    const { app, services } = await setup();
+    const processUpload = vi.fn().mockRejectedValue(new Error('processUpload stub'));
+    services.markdownExtractor.processUpload = processUpload;
+    const block = blocker();
+    services.chromadb.deleteCollection.mockReturnValueOnce(block.promise);
+
+    const first = request(app).delete(`/api/sourcebooks/${REAL}`).then(r => r);
+    await vi.waitFor(() => expect(services.chromadb.deleteCollection).toHaveBeenCalled());
+
+    const imported = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# Test'), { filename: 'test.md', contentType: 'text/markdown' });
+    expect(imported.status).toBe(409);
+    expect(imported.body).toEqual({ error: DELETING_TEXT });
+    expect(processUpload).not.toHaveBeenCalled();
+    expect(countDupBook()).toBe(2);
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe(REAL_MD);
+
+    const other = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'other-book')
+      .attach('file', Buffer.from('# Test'), { filename: 'test.md', contentType: 'text/markdown' });
+    expect(other.status).not.toBe(409);
+    expect(other.status).toBe(202);
+    await vi.waitFor(() => expect(processUpload).toHaveBeenCalledTimes(1));
+
+    block.release();
+    expect((await first).status).toBe(204);
+  });
+
+  it.each([
+    ['uploaded', 'pending'],
+    ['chunking', 'pending'],
+    ['vectorizing', 'pending'],
+    ['ready', 'staged'],
+  ])('import in progress: DELETE of the real book answers 409 while another same-name row is importing or re-indexing (status %s, game_data_status %s)', async (status, gds) => {
+    insertRow(realRow());
+    insertRow({ id: IMPORTING, status, game_data_status: gds, file_hash: null, enabled: 1 });
+    writeAllFiles();
+    const { app, services, guard } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: IMPORTING_TEXT });
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+    expectAllFilesIntact(REAL_MD);
+    expect(rowOf(REAL)).toBeDefined();
+    expect(guard.isDeletingName('dup-book')).toBe(false);
+
+    db.getDatabase().prepare("UPDATE documents SET status = 'error', game_data_status = 'pending' WHERE id = ?").run(IMPORTING);
+    const retry = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(retry.status).toBe(204);
+  });
+
+  it('re-extract while another same-name row is extracting answers 409 and changes nothing', async () => {
+    insertRow(survivorRow({ game_data_status: 'extracting' }));
+    insertRow(placeholderRow());
+    const { app, services } = await setup();
+
+    const res = await request(app).post(`/api/sourcebooks/${PLACEHOLDER}/re-extract`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: EXTRACTING_TEXT });
+    expect(rowOf(PLACEHOLDER)?.game_data_status).toBe('pending');
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+  });
+
+  it('row insert re-check: an import whose name is claimed after the route check leaves no row (real MarkdownExtractor)', async () => {
+    const { app, services, guard, errors, MarkdownExtractor } = await setup();
+    const realExtractor = new MarkdownExtractor(db);
+    const rejections: unknown[] = [];
+    let claimNext = true;
+    const processUpload = vi.fn((...a: Parameters<typeof realExtractor.processUpload>) => {
+      if (claimNext) {
+        claimNext = false;
+        guard.beginDelete(CLAIM, 'dup-book');
+      }
+      const p = realExtractor.processUpload(...a);
+      p.catch((e: unknown) => { rejections.push(e); });
+      return p;
+    });
+    services.markdownExtractor.processUpload = processUpload;
+
+    const res = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# Test\n'), { filename: 'test.md', contentType: 'text/markdown' });
+    expect(res.status).toBe(202);
+
+    await vi.waitFor(() => expect(rejections).toHaveLength(1));
+    expect(rejections[0]).toBeInstanceOf(errors.ConflictError);
+    expect((rejections[0] as Error).message).toBe(DELETING_TEXT);
+    expect(countDupBook()).toBe(0);
+    expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM documents WHERE error_message = ?')
+      .get('This sourcebook has already been imported.')).toEqual({ n: 0 });
+    const status = await request(app).get(`/api/sourcebooks/${res.body.id}/status`);
+    expect(status.status).toBe(404);
+    expect(fs.existsSync(STAGING)).toBe(false);
+    expect(services.vectorService.vectorizeDocument).not.toHaveBeenCalled();
+
+    guard.endDelete(CLAIM, 'dup-book');
+    const again = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# Test\n'), { filename: 'test.md', contentType: 'text/markdown' });
+    expect(again.status).toBe(202);
+    await vi.waitFor(() => expect(services.gameDataExtractor.extract).toHaveBeenCalledTimes(1));
+    expect(countDupBook()).toBe(1);
+  });
+
+  it('placeholder insert re-check: insertImportPlaceholder refuses a name being deleted', async () => {
+    const { mod, guard, errors } = await setup();
+    const ID = '77777777-7777-4777-8777-777777777777';
+    guard.beginDelete(CLAIM, 'dup-book');
+
+    let caught: unknown;
+    try { mod.insertImportPlaceholder(db, ID, 'dup-book', 'x.md', 10); } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(errors.ConflictError);
+    expect((caught as InstanceType<Errors['ConflictError']>).statusCode).toBe(409);
+    expect((caught as Error).message).toBe(DELETING_TEXT);
+    expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM documents WHERE id = ?').get(ID)).toEqual({ n: 0 });
+
+    guard.endDelete(CLAIM, 'dup-book');
+    mod.insertImportPlaceholder(db, ID, 'dup-book', 'x.md', 10);
+    const row = rowOf(ID);
+    expect(row?.status).toBe('uploaded');
+    expect(row?.file_hash).toBeNull();
+  });
+
+  it.each(['a', 'b'] as const)('re-index answers 409 while a DELETE holds the row or its name (case %s)', async (variant) => {
+    insertRow(realRow());
+    if (variant === 'b') insertRow(survivorRow({ md_cache_path: 'dup-book.md' }));
+    fs.writeFileSync(CACHE_FILE, CACHE_BYTES);
+    const { app, services } = await setup();
+    const block = blocker();
+    const blocked = variant === 'a' ? services.chromadb.deleteCollection : services.vectorService.removeDocument as ReturnType<typeof vi.fn>;
+    blocked.mockReturnValueOnce(block.promise);
+    const target = variant === 'a' ? REAL : SURVIVOR;
+
+    const first = request(app).delete(`/api/sourcebooks/${REAL}`).then(r => r);
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalled());
+
+    const res = await request(app).post(`/api/sourcebooks/${target}/re-index`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: DELETING_TEXT });
+    expect(rowOf(target)?.status).toBe('ready');
+    expect(services.markdownExtractor.reindexFromMarkdown).not.toHaveBeenCalled();
+
+    block.release();
+    expect((await first).status).toBe(204);
+  });
+
+  it.each(['a', 'b'] as const)('vectorize 409 while a DELETE holds the row/name (case %s)', async (variant) => {
+    insertRow(realRow());
+    if (variant === 'b') insertRow(survivorRow());
+    const { app, services, guard } = await setup({ rag: true });
+    const block = blocker();
+    const blocked = variant === 'a' ? services.chromadb.deleteCollection : services.vectorService.removeDocument as ReturnType<typeof vi.fn>;
+    blocked.mockReturnValueOnce(block.promise);
+    const target = variant === 'a' ? REAL : SURVIVOR;
+
+    const first = request(app).delete(`/api/sourcebooks/${REAL}`).then(r => r);
+    await vi.waitFor(() => expect(blocked).toHaveBeenCalled());
+
+    const res = await request(app).post(`/api/rag/documents/${target}/vectorize`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: DELETING_TEXT });
+    expect(services.vectorService.vectorizeDocument).not.toHaveBeenCalled();
+    expect(rowOf(target)?.status).toBe('ready');
+    expect(guard.isIngesting(target)).toBe(false);
+
+    block.release();
+    expect((await first).status).toBe(204);
+  });
+
+  describe('DELETE 409 while the row itself is ingesting (import, re-index, vectorize)', () => {
+    it('case (a) import', async () => {
+      const { app, services, guard, MarkdownExtractor } = await setup();
+      const realExtractor = new MarkdownExtractor(db);
+      services.markdownExtractor = realExtractor as unknown as Record<string, unknown>;
+      const block = blocker();
+      services.gameDataExtractor.extract.mockReturnValueOnce(block.promise);
+
+      const res = await request(app).post('/api/sourcebooks/import')
+        .field('source_name', 'dup-book')
+        .attach('file', Buffer.from('# Test\n'), { filename: 'test.md', contentType: 'text/markdown' });
+      expect(res.status).toBe(202);
+      const NEW = res.body.id as string;
+      await vi.waitFor(() => expect(services.gameDataExtractor.extract).toHaveBeenCalledWith(NEW, expect.anything(), undefined, expect.anything()));
+      expect(rowOf(NEW)?.game_data_status).toBe('staged');
+
+      const refused = await request(app).delete(`/api/sourcebooks/${NEW}`);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: IMPORTING_TEXT });
+      expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+      expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+      expect(rowOf(NEW)).toBeDefined();
+      expect(guard.isDeletingName('dup-book')).toBe(false);
+
+      block.release();
+      await vi.waitFor(async () => {
+        const ok = await request(app).delete(`/api/sourcebooks/${NEW}`);
+        expect(ok.status).toBe(204);
+      });
+      expect(rowOf(NEW)).toBeUndefined();
+    });
+
+    it('case (b) re-index', async () => {
+      insertRow(realRow());
+      fs.writeFileSync(CACHE_FILE, CACHE_BYTES);
+      const { app, services, guard } = await setup();
+      const block = blocker<unknown[]>();
+      const reindex = vi.fn().mockReturnValueOnce(block.promise);
+      services.markdownExtractor.reindexFromMarkdown = reindex;
+
+      const started = await request(app).post(`/api/sourcebooks/${REAL}/re-index`).send({});
+      expect(started.status).toBe(202);
+      await vi.waitFor(() => expect(reindex).toHaveBeenCalled());
+      expect(rowOf(REAL)?.status).toBe('chunking');
+
+      const refused = await request(app).delete(`/api/sourcebooks/${REAL}`);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: IMPORTING_TEXT });
+      expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+      expect(services.vectorService.removeDocument).toHaveBeenCalledTimes(1); // the re-index run's own stale-vector removal
+      expect(rowOf(REAL)).toBeDefined();
+      expect(guard.isDeletingName('dup-book')).toBe(false);
+
+      block.release([]);
+      await vi.waitFor(async () => {
+        const ok = await request(app).delete(`/api/sourcebooks/${REAL}`);
+        expect(ok.status).toBe(204);
+      });
+    });
+
+    it('case (c) vectorize', async () => {
+      insertRow(realRow());
+      insertRow(survivorRow());
+      const { app, services, guard, VectorizationService } = await setup({ rag: true });
+      const health = blocker<boolean>();
+      services.chromadb.isHealthy.mockReturnValueOnce(health.promise);
+      const vs = new VectorizationService(services.chromadb as never, db);
+      const removeDocument = vi.fn().mockResolvedValue(undefined);
+      Object.assign(vs, { removeDocument, syncGameData: vi.fn().mockResolvedValue(undefined) });
+      services.vectorService = vs as unknown as Record<string, unknown>;
+
+      const vectorize = request(app).post(`/api/rag/documents/${REAL}/vectorize`).send({}).then(r => r);
+      await vi.waitFor(() => expect(services.chromadb.isHealthy).toHaveBeenCalled());
+      expect(rowOf(REAL)?.status).toBe('vectorizing');
+
+      const own = await request(app).delete(`/api/sourcebooks/${REAL}`);
+      expect(own.status).toBe(409);
+      expect(own.body).toEqual({ error: IMPORTING_TEXT });
+      const sibling = await request(app).delete(`/api/sourcebooks/${SURVIVOR}`);
+      expect(sibling.status).toBe(409);
+      expect(sibling.body).toEqual({ error: IMPORTING_TEXT });
+      expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+      expect(removeDocument).not.toHaveBeenCalled();
+      expect(rowOf(REAL)).toBeDefined();
+      expect(rowOf(SURVIVOR)).toBeDefined();
+      expect(guard.isDeletingName('dup-book')).toBe(false);
+
+      health.release(false);
+      const vres = await vectorize;
+      expect(vres.status).toBe(503);
+      expect(rowOf(REAL)?.status).toBe('error');
+      expect(rowOf(REAL)?.error_message).toBe('ChromaDB is not available');
+      expect(guard.isIngesting(REAL)).toBe(false);
+
+      const ok = await request(app).delete(`/api/sourcebooks/${SURVIVOR}`);
+      expect(ok.status).toBe(204);
+    });
+
+    it('a same-name sibling DELETE answers 409 while another row\'s import is live but its row is ready/pending', async () => {
+      // The window between vectorizeDocument setting status 'ready' and the import setting game_data_status 'staged':
+      // the importing row matches no import status, so only the name-aware ingest claim can refuse the DELETE.
+      insertRow(realRow());
+      writeAllFiles();
+      const { app, services, guard, MarkdownExtractor } = await setup();
+      services.markdownExtractor = new MarkdownExtractor(db) as unknown as Record<string, unknown>;
+      const block = blocker();
+      let importId = '';
+      services.vectorService.vectorizeDocument = vi.fn(async (_t: unknown, id: string) => {
+        importId = id;
+        db.getDatabase().prepare("UPDATE documents SET status = 'ready' WHERE id = ?").run(id);
+        await block.promise;
+      });
+      services.gameDataExtractor.extract.mockImplementation(async (id: string) => {
+        db.getDatabase().prepare("UPDATE documents SET game_data_status = 'extraction_complete' WHERE id = ?").run(id);
+      });
+
+      const started = await request(app).post('/api/sourcebooks/import')
+        .field('source_name', 'dup-book')
+        .attach('file', Buffer.from('# Sibling\n'), { filename: 'sibling.md', contentType: 'text/markdown' });
+      expect(started.status).toBe(202);
+      await vi.waitFor(() => expect(services.vectorService.vectorizeDocument).toHaveBeenCalled());
+      expect(importId).toBe(started.body.id);
+      expect(rowOf(importId)?.status).toBe('ready');
+      expect(rowOf(importId)?.game_data_status).toBe('pending');
+      expect(guard.isIngesting(REAL)).toBe(false);
+
+      const refused = await request(app).delete(`/api/sourcebooks/${REAL}`);
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: IMPORTING_TEXT });
+      expect(guard.SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR).toBe(IMPORTING_TEXT);
+      expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+      expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+      expect(rowOf(REAL)).toBeDefined();
+      expectAllFilesIntact(REAL_MD);
+      expect(guard.isDeletingName('dup-book')).toBe(false);
+
+      block.release();
+      await vi.waitFor(() => expect(guard.isIngesting(importId)).toBe(false));
+      expect(services.gameDataExtractor.extract).toHaveBeenCalledWith(importId, path.resolve(STAGING), undefined, expect.anything());
+      const ok = await request(app).delete(`/api/sourcebooks/${REAL}`);
+      expect(ok.status).toBe(204);
+      expect(rowOf(REAL)).toBeUndefined();
+    });
+  });
+});

@@ -4,7 +4,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { ServiceRequest } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { rejectIfExtracting } from '../utils/extractionGuard.js';
+import { rejectIfExtracting, rejectIfDeletingName } from '../utils/extractionGuard.js';
 import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
@@ -335,6 +335,7 @@ function readExpansionSafe(filePath: string, res: Response): string | null {
  */
 function writeExpansionSafe(svc: ServiceRequest['services'], slug: string, filePath: string, parsed: unknown, res: Response): boolean {
   rejectIfExtracting(svc.db, slug);
+  rejectIfDeletingName(slug); // #289: a same-name DELETE is about to unlink this file
   // Safety net (#281): no admin write may leave extraction_metadata[cat].count different from the array
   // length. Metadata only; items are never touched, and a file without extraction_metadata stays as is.
   if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {

@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
-import { MarkdownExtractor } from './MarkdownExtractor.js';
+import { MarkdownExtractor, markdownFileHash } from './MarkdownExtractor.js';
 import { DatabaseService } from '../database/sqlite.js';
 
 const TEST_DB_DIR = './test-data-markdown';
@@ -390,5 +390,27 @@ describe('MarkdownExtractor - parent sections', () => {
     // Old parent_sections row must be gone
     const ids = after.map(r => r.id);
     expect(ids).not.toContain(originalParentId);
+  });
+});
+
+// #289: the DELETE survivor check hashes the staging file with markdownFileHash and compares it to the stored
+// file_hash, so both must be the same function. Expected values: printf '...' | sha256sum (computed independently).
+describe('markdownFileHash (#289)', () => {
+  const LF_HASH = 'e9024f1a07d29d52ad3aa5e1a18e94db1f3a9fd32b89e39d47c472cd99071e13'; // printf 'line one\nline two\n'
+  const RAW_CRLF_HASH = '6612d9c94c2da8d2544e1188348fc7baf717ffff1bacde51929a166404a41ffc'; // printf 'line one\r\nline two\r\n'
+
+  it('is the sha256 hex of the LF-normalized text', () => {
+    expect(markdownFileHash('line one\nline two\n')).toBe(LF_HASH);
+    expect(markdownFileHash('line one\r\nline two\r\n')).toBe(LF_HASH);
+    expect(markdownFileHash('line one\r\nline two\r\n')).not.toBe(RAW_CRLF_HASH);
+  });
+
+  it('processUpload stores the same file_hash for a CRLF upload', async () => {
+    const md = 'line one\r\nline two\r\n';
+    const tempFile = path.join(TEST_TEMP_DIR, 'hash.md');
+    await fsp.writeFile(tempFile, md);
+    const { document } = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'hash.md', Buffer.byteLength(md));
+    const row = db.getDatabase().prepare('SELECT file_hash FROM documents WHERE id = ?').get(document.id) as { file_hash: string };
+    expect(row.file_hash).toBe(LF_HASH);
   });
 });
