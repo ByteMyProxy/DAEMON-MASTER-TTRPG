@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type {
   CombatStatus, CombatResult, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult, StabilizeResult,
+  ShieldRepairResult,
 } from '@shared/types/combat';
 import { rollD10 } from '@shared/dice/index';
 import type { RngFn } from '@shared/dice/index';
@@ -11,7 +12,8 @@ import { orderInitiative } from '@shared/combat/rules';
 export const PLAYER_ID = 'player';
 
 export type CombatActionResult =
-  | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult;
+  | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult
+  | ShieldRepairResult;
 
 export interface NpcCombatant {
   id: string;
