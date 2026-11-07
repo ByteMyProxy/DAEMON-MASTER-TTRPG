@@ -19,6 +19,8 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
+import { isGameDataFinished } from '../../shared/types/rag.js';
+import { redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete } from '../utils/extractionGuard.js';
@@ -631,9 +633,7 @@ router.get('/extraction-summary', async (req: Request, res: Response, next: Next
       const batch = docs.slice(i, i + 10);
       const batchResults = await Promise.all(batch.map(async (doc) => {
         let extractionMetadata = null;
-        const isExtracted =
-          doc.game_data_status === 'extraction_complete' ||
-          doc.game_data_status === 'extraction_failed';
+        const isExtracted = isGameDataFinished(doc.game_data_status);
         if (isExtracted && doc.source_name) {
           try {
             const safeBaseName = path.basename(doc.source_name) + '.json';
@@ -644,7 +644,7 @@ router.get('/extraction-summary', async (req: Request, res: Response, next: Next
               const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename
               const parsed = JSON.parse(raw) as { extraction_metadata?: unknown };
               if (parsed.extraction_metadata && validateExtractionMetadata(parsed.extraction_metadata)) {
-                extractionMetadata = parsed.extraction_metadata as ExtractionMetadata;
+                extractionMetadata = redactCategoryErrors(parsed.extraction_metadata as ExtractionMetadata);
               }
             }
           } catch { /* file may not exist */ }
@@ -706,11 +706,7 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
 
     // Read extraction_metadata from expansion JSON (available after extraction_complete)
     let extractionMetadata: ExtractionMetadata | null = null;
-    if (
-      (doc.game_data_status === 'extraction_complete' ||
-       doc.game_data_status === 'extraction_failed') &&
-      doc.source_name
-    ) {
+    if (isGameDataFinished(doc.game_data_status) && doc.source_name) {
       try {
         const safeBaseName = path.basename(doc.source_name) + '.json';
         const expansionPath = path.resolve(EXPANSIONS_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
@@ -724,7 +720,7 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
           const parsed = JSON.parse(raw) as { extraction_metadata?: unknown };
           const meta = parsed.extraction_metadata ?? null;
           extractionMetadata = (meta && validateExtractionMetadata(meta))
-            ? meta as ExtractionMetadata
+            ? redactCategoryErrors(meta as ExtractionMetadata)
             : null;
         }
       } catch { /* file may not exist yet */ }

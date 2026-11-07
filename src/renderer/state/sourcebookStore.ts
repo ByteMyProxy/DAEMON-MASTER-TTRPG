@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient, resolvedBaseUrl, getAuthHeaders } from '@/lib/api';
 import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
+import { isGameDataFinished } from '@shared/types/rag';
 import { useCatalogStore } from './catalogStore';
 
 export interface SourcebookOverlapEntry {
@@ -60,10 +61,7 @@ const POLL_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
 
 function isTerminal(sourcebook: UploadedSourcebook): boolean {
   const ragDone = sourcebook.status === 'ready' || sourcebook.status === 'error';
-  const gameDone =
-    sourcebook.game_data_status === 'extraction_complete' ||
-    sourcebook.game_data_status === 'extraction_failed' ||
-    sourcebook.game_data_status === 'error';
+  const gameDone = isGameDataFinished(sourcebook.game_data_status) || sourcebook.game_data_status === 'error';
   return ragDone && gameDone;
 }
 
@@ -261,7 +259,9 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
         // Stop polling when both pipelines reach terminal state
         if (isTerminal(normalizedUpdated)) {
           get().stopPolling(id);
-          if (normalizedUpdated.game_data_status === 'extraction_complete') {
+          // Every finished extraction (complete, failed, no data) rewrites the expansion file and the backend reloads
+          // its catalog, so the renderer snapshot is refreshed for each; the 'error' path writes nothing (#285).
+          if (isGameDataFinished(normalizedUpdated.game_data_status)) {
             void useCatalogStore.getState().refresh();
           }
           // Surface background processing errors as a visible banner so the user

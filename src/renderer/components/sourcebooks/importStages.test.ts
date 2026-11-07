@@ -49,3 +49,26 @@ describe('getStages RAG vectorization stage (#107)', () => {
     expect(rag(s).errorMessage).toBe('boom');
   });
 });
+
+// Expected values are hand-written from the plan (#285), not copied from running the code.
+describe('getStages catalog extraction stage (#285)', () => {
+  const catalog = (s: UploadedSourcebook) => getStages(s)[2];
+
+  it('shows no_game_data as a complete (neutral) stage with no error message', () => {
+    const stage = catalog(sb({ status: 'ready', game_data_status: 'no_game_data' }));
+    expect(stage.label).toBe('Catalog Extraction');
+    expect(stage.state).toBe('complete');
+    expect(stage.errorMessage).toBeUndefined();
+  });
+
+  it('still shows extraction_failed as an error with the timeout hint', () => {
+    const stage = catalog(sb({ status: 'ready', game_data_status: 'extraction_failed' }));
+    expect(stage.state).toBe('error');
+    expect(stage.errorMessage).toBe('Catalog Extraction Failed (0 items — check timeout)');
+  });
+
+  it('keeps extraction_complete complete and extracting in progress', () => {
+    expect(catalog(sb({ status: 'ready', game_data_status: 'extraction_complete' })).state).toBe('complete');
+    expect(catalog(sb({ status: 'ready', game_data_status: 'extracting' })).state).toBe('in_progress');
+  });
+});
