@@ -190,11 +190,9 @@ router.post(
       });
 
       // Clone campaign inventory to new library character so exported copy reflects campaign state.
-      const campaignCharRow = svc.db.getDatabase()
-        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-        .get(campaignId) as { id: string } | undefined;
-      if (campaignCharRow) {
-        svc.inventoryService.cloneInventory(campaignCharRow.id, libraryCharacter.id);
+      const campaignCharId = svc.campaignManager.getCampaignCharacterId(campaignId);
+      if (campaignCharId) {
+        svc.inventoryService.cloneInventory(campaignCharId, libraryCharacter.id);
       }
 
       const duration = Date.now() - startTime;

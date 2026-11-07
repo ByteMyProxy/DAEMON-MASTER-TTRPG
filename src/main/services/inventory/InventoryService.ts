@@ -3,7 +3,10 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { isShield, shieldHp, equippedTwoHanded } from '../../../shared/data/shields.js';
+import { safeNumber } from '../../../shared/utils/math.js';
+import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
+import type { ShieldInterposeResult, ShieldSummary } from '../../../shared/types/combat.js';
 
 // Matches the wizard constant in compliance.ts
 const EQUIPMENT_BUDGET = 2550;
@@ -23,6 +26,17 @@ function safeParseCovers(itemData: string): ('head' | 'body')[] {
 
 // SEC: 4KB cap on item_data JSON snapshot per item (T4 from milestone)
 const MAX_ITEM_DATA_BYTES = 4096;
+
+/** A shield row is an armor row whose item_data passes isShield (issue #286). */
+function isShieldRow(item: { item_category: string; item_data: string }): boolean {
+  return item.item_category === 'armor' && shieldHp(item.item_data) !== null;
+}
+
+/** Catalog item JSON without a `current_hp` key. Strips from a copy: the catalog object is never mutated. */
+function catalogItemJson(item: Record<string, unknown>): string {
+  const { current_hp: _drop, ...clean } = item;
+  return JSON.stringify(clean);
+}
 
 export interface InventoryItem {
   id: string;
@@ -122,14 +136,15 @@ export class InventoryService {
     this.db.getDatabase().transaction(() => {
       // 1. Resolve all items and prices server-side
       let total = 0;
-      const resolved: Array<{ key: string; item: Record<string, unknown>; catalogCategory: string; quantity: number; cost: number }> = [];
+      const resolved: Array<{ key: string; item: Record<string, unknown>; itemJson: string; catalogCategory: string; quantity: number; cost: number }> = [];
       for (const req of items) {
         const result = this.gameDataService.getItemByKey(req.itemKey);
         if (!result) {
           throw new ValidationError(`Item not found: ${req.itemKey}`);
         }
-        // SEC: T4 — enforce 4KB cap on item_data JSON (milestone requirement)
-        const itemJson = JSON.stringify(result.item);
+        // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
+        // current_hp is stripped so a shield always starts at full HP (#286).
+        const itemJson = catalogItemJson(result.item);
         if (itemJson.length > MAX_ITEM_DATA_BYTES) {
           throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
         }
@@ -139,7 +154,7 @@ export class InventoryService {
         }
         const cost = result.item.cost;
         total += cost * req.quantity;
-        resolved.push({ key: req.itemKey, item: result.item, catalogCategory: result.catalogCategory, quantity: req.quantity, cost });
+        resolved.push({ key: req.itemKey, item: result.item, itemJson, catalogCategory: result.catalogCategory, quantity: req.quantity, cost });
       }
 
       // 2. Re-read balance inside the transaction (TOCTOU-safe)
@@ -158,12 +173,13 @@ export class InventoryService {
       // 4. Insert inventory items.
       // Cyberware is always inserted as individual quantity=1 rows so each unit
       // can be independently slotted (e.g. left/right cybereye) and equipped.
+      // Shields likewise get one row per unit so each has its own HP (#286).
       const itemIds: string[] = [];
       for (const r of resolved) {
-        const isCyberware = r.catalogCategory === 'cyberware';
-        const insertCount = isCyberware ? r.quantity : 1;
-        const unitQuantity = isCyberware ? 1 : r.quantity;
-        const itemData = JSON.stringify(r.item);
+        const perUnit = r.catalogCategory === 'cyberware' || (r.catalogCategory === 'armor' && isShield(r.item));
+        const insertCount = perUnit ? r.quantity : 1;
+        const unitQuantity = perUnit ? 1 : r.quantity;
+        const itemData = r.itemJson;
         const itemName = typeof r.item.name === 'string' ? r.item.name : r.key;
 
         for (let u = 0; u < insertCount; u++) {
@@ -240,15 +256,53 @@ export class InventoryService {
    * Toggle equipped state for an inventory item.
    * SEC: Filters by BOTH id AND character_id to prevent cross-character access.
    * When equipping armor, auto-unequips any existing armor that covers the same slot.
+   * Shields (#286) go to slot 'shield' (at most one equipped) and never evict or get evicted by head/body armor.
    */
-  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'left' | 'right'): { equipped: InventoryItem; unequipped: InventoryItem[] } {
+  setEquipped(characterId: string, inventoryId: string, equipped: boolean, forcedSlot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield'): { equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] } {
     // SEC: ownership check — item must belong to this character
     const item = this.db.getDatabase()
       .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
       .get(inventoryId, characterId) as InventoryItem | undefined;
     if (!item) throw new NotFoundError('Inventory item');
 
+    // SEC: reject bad forced slots BEFORE any slot assignment, on equip and unequip alike.
+    const shieldRow = isShieldRow(item);
+    if (forcedSlot === 'shield' && !shieldRow) {
+      throw new ValidationError('Only a shield fits the shield slot');
+    }
+    if (item.item_category === 'cyberware' && forcedSlot !== undefined && forcedSlot !== 'left' && forcedSlot !== 'right') {
+      throw new ValidationError('Cyberware slot must be left or right');
+    }
+
     const unequipped: InventoryItem[] = [];
+
+    if (equipped && shieldRow) {
+      // Shield: slot 'shield', evict other equipped shield rows (any slot), leave head/body armor alone.
+      return this.db.getDatabase().transaction(() => {
+        const equippedArmor = this.db.getDatabase()
+          .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
+          .all(characterId, inventoryId) as InventoryItem[];
+        for (const existing of equippedArmor) {
+          if (!isShieldRow(existing)) continue;
+          this.db.getDatabase()
+            .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ? AND character_id = ?')
+            .run(existing.id, characterId);
+          unequipped.push({ ...existing, equipped: 0, slot: null });
+        }
+        this.db.getDatabase()
+          .prepare(`UPDATE character_inventory SET equipped = 1, slot = 'shield' WHERE id = ? AND character_id = ?`)
+          .run(inventoryId, characterId);
+        const equippedRows = this.db.getDatabase()
+          .prepare('SELECT item_category, equipped, item_data FROM character_inventory WHERE character_id = ? AND equipped = 1')
+          .all(characterId) as Array<{ item_category: string; equipped: number; item_data: string }>;
+        const warnings = equippedTwoHanded(equippedRows) ? ['two_handed_weapon'] : [];
+        return {
+          equipped: { ...item, equipped: 1 as const, slot: 'shield' },
+          unequipped,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        };
+      })();
+    }
 
     // Determine the slot to assign when equipping
     const ARMOR_SLOT_VALUES = new Set<string>(['head', 'body', 'set']);
@@ -287,6 +341,8 @@ export class InventoryService {
           .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
           .all(characterId, inventoryId) as InventoryItem[];
         for (const existing of equippedArmor) {
+          // Shields are carried in addition to worn armor (p.723): never evicted by head/body armor.
+          if (isShieldRow(existing)) continue;
           const existingCovers = safeParseCovers(existing.item_data);
           const existingSlot = existing.slot as string | null;
           // A "set" in the existing slot covers both head and body — always conflicts
@@ -313,6 +369,69 @@ export class InventoryService {
     })();
 
     return result;
+  }
+
+  // ── Shields (#286) ─────────────────────────────────────────────────────────
+
+  /** Every owned shield row with its own HP (newest first). */
+  getShields(characterId: string): ShieldSummary[] {
+    const rows = this.db.getDatabase()
+      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' ORDER BY acquired_at DESC, id DESC`)
+      .all(characterId) as InventoryItem[];
+    const shields: ShieldSummary[] = [];
+    for (const row of rows) {
+      const hp = shieldHp(row.item_data);
+      if (!hp) continue;
+      shields.push({ inventory_id: row.id, name: row.item_name, current: hp.current, max: hp.max, equipped: row.equipped === 1 });
+    }
+    return shields;
+  }
+
+  /**
+   * Interpose the equipped shield: it takes the entire attack to its HP (Core Rulebook p.723).
+   * Damage is floored and never negative, so HP can only go down; excess over 0 HP is lost.
+   * The shield is read and written in one transaction. Throws ValidationError when no shield is
+   * equipped or the equipped shield is at 0 HP.
+   */
+  damageEquippedShield(characterId: string, amount: number): ShieldInterposeResult {
+    const dmg = Math.max(0, Math.floor(safeNumber(amount)));
+    return this.db.getDatabase().transaction(() => {
+      // Prefer slot 'shield', then newest; id breaks acquired_at ties (checkout rows share one timestamp).
+      // `slot IS 'shield'` (not `=`) so a NULL slot (restored snapshot) sorts as 0, not NULL.
+      const rows = this.db.getDatabase()
+        .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1
+                  ORDER BY (slot IS 'shield') DESC, acquired_at DESC, id DESC`)
+        .all(characterId) as InventoryItem[];
+      let shield: InventoryItem | undefined;
+      let hp: ReturnType<typeof shieldHp> = null;
+      for (const row of rows) {
+        hp = shieldHp(row.item_data);
+        if (hp) { shield = row; break; }
+      }
+      if (!shield || !hp) throw new ValidationError('No shield equipped');
+      if (hp.destroyed) throw new ValidationError('Shield is destroyed');
+
+      const hpAfter = Math.min(hp.max, Math.max(0, hp.current - dmg));
+      const parsed = JSON.parse(shield.item_data) as Record<string, unknown>;
+      const itemJson = JSON.stringify({ ...parsed, current_hp: hpAfter });
+      // SEC: T4 — re-check the 4KB cap on the stored string
+      if (itemJson.length > MAX_ITEM_DATA_BYTES) {
+        throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
+      }
+      this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+        .run(itemJson, shield.id, characterId);
+      return {
+        inventory_id: shield.id,
+        name: shield.item_name,
+        hp_before: hp.current,
+        hp_after: hpAfter,
+        hp_max: hp.max,
+        absorbed: hp.current - hpAfter,
+        excess_lost: Math.max(0, dmg - hp.current),
+        destroyed: hpAfter === 0,
+      };
+    })();
   }
 
   getTransactions(characterId: string): Transaction[] {
@@ -406,7 +525,8 @@ export class InventoryService {
 
       // Seed armor — one row per slot (head and body may be different items)
       if (data.armor && typeof data.armor === 'object') {
-        const armorData = data.armor as import('../../../shared/types/character.js').CharacterArmor;
+        // shield_name is destructured out so the head/body rows below never carry it (#286).
+        const { shield_name: shieldName, ...armorData } = data.armor as CharacterArmor;
         const headName = armorData.head_name;
         const bodyName = armorData.body_name;
 
@@ -443,6 +563,24 @@ export class InventoryService {
             INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, slot)
             VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?, ?)
           `).run(uuidv4(), characterId, armorItemKey, entry.name, entryJson, purchasePrice, now, entry.slot);
+        }
+
+        // Wizard shield: client sends only the name; the row is the server-resolved catalog shield,
+        // owned but not equipped (equipping is an Action, p.723). The wizard already deducted the
+        // cost from money, so there is no second charge here.
+        if (typeof shieldName === 'string' && shieldName.length > 0) {
+          const catalogShield = this.gameDataService.getItemByKey(`armor:${shieldName}`);
+          if (catalogShield && catalogShield.catalogCategory === 'armor' && isShield(catalogShield.item)) {
+            const shieldJson = catalogItemJson(catalogShield.item);
+            const catalogName = typeof catalogShield.item.name === 'string' ? catalogShield.item.name : shieldName;
+            const cost = validCost(catalogShield.item.cost) ? catalogShield.item.cost : null;
+            if (shieldJson.length <= MAX_ITEM_DATA_BYTES) {
+              this.db.getDatabase().prepare(`
+                INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
+                VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?)
+              `).run(uuidv4(), characterId, `armor:${catalogName}`, catalogName, shieldJson, cost, now);
+            }
+          }
         }
       }
 

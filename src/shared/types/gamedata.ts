@@ -9,6 +9,7 @@ export interface Weapon {
   concealable?: boolean;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   quality?: 'poor' | 'average' | 'excellent'; // Weapon quality tier (default: 'average')
+  hands?: 1 | 2;        // Hands required (p.638 column; not yet in catalog data)
   notes?: string;
   description?: string;
   flavorText?: string;

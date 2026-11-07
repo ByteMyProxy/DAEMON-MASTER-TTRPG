@@ -4,6 +4,7 @@ import type { CombatActionResult, NpcCombatant } from '@/state/combatStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
+import { useInventoryStore } from '@/state/inventoryStore';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -318,6 +319,33 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   const [damageLocation, setDamageLocation] = useState<'head' | 'body'>('body');
   const [damageLoading, setDamageLoading] = useState(false);
   const [damageError, setDamageError] = useState<string | null>(null);
+  const [interposeShield, setInterposeShield] = useState(false);
+  const [shieldBusy, setShieldBusy] = useState(false);
+  const [shieldError, setShieldError] = useState<string | null>(null);
+  const [shieldWarning, setShieldWarning] = useState<string | null>(null);
+  const setEquipped = useInventoryStore((s) => s.setEquipped);
+
+  // Shield state comes only from the combat status (the campaign character's inventory), never from
+  // inventoryStore.items, which may hold another character's inventory.
+  const shields = status?.shields ?? [];
+  const inventoryCharacterId = status?.inventory_character_id ?? null;
+  const equippedShield = shields.find((s) => s.equipped);
+  const canInterpose = equippedShield !== undefined && equippedShield.current > 0;
+
+  const handleShieldEquip = async (inventoryId: string, equip: boolean) => {
+    if (!inventoryCharacterId) return;
+    setShieldError(null);
+    setShieldBusy(true);
+    try {
+      const warnings = await setEquipped(inventoryCharacterId, inventoryId, equip);
+      setShieldWarning(warnings.includes('two_handed_weapon') ? 'Shield equipped while a two-handed weapon is equipped.' : null);
+    } catch (err) {
+      setShieldError(err instanceof Error ? err.message : 'Failed');
+    } finally {
+      await fetchStatus(campaignId);
+      setShieldBusy(false);
+    }
+  };
 
   const [healAmt, setHealAmt] = useState('');
   const [healLoading, setHealLoading] = useState(false);
@@ -362,12 +390,22 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
     setDamageError(null);
     setDamageLoading(true);
     try {
+      const interpose = interposeShield && canInterpose;
       const result = await apiClient.post<CombatResult>('/api/game/damage', {
         campaign_id: campaignId,
         amount: parsed,
         location: damageLocation,
+        interpose_shield: interpose,
       });
-      setLastResult(result, `${characterName} took ${parsed} damage (${damageLocation}): HP ${result.hp_before} → ${result.hp_after}`);
+      if (interpose && result.shield) {
+        const s = result.shield;
+        const tail = s.destroyed
+          ? `${s.excess_lost > 0 ? ` (${s.excess_lost} excess lost)` : ''} - destroyed`
+          : '';
+        setLastResult(result, `${s.name} absorbed ${s.absorbed}: HP ${s.hp_before} → ${s.hp_after}${tail}`);
+      } else {
+        setLastResult(result, `${characterName} took ${parsed} damage (${damageLocation}): HP ${result.hp_before} → ${result.hp_after}`);
+      }
       await fetchStatus(campaignId);
       setDamageAmt('');
     } catch (err) {
@@ -554,6 +592,32 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
         </Card>
       )}
 
+      {/* Shields (Core Rulebook p.723: equipping or dropping a shield takes an Action; Drop keeps the item) */}
+      {inventoryCharacterId && shields.length > 0 && (
+        <Card>
+          <CardContent className="p-4 space-y-2">
+            {shields.map((s) => (
+              <div key={s.inventory_id} className="flex items-center gap-2 text-sm">
+                <span className="flex-1 truncate">{s.name}</span>
+                <span className={`font-mono text-xs ${s.current === 0 ? 'text-danger' : 'text-muted-foreground'}`}>
+                  HP {s.current}/{s.max}{s.current === 0 ? ' destroyed' : ''}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={shieldBusy}
+                  onClick={() => void handleShieldEquip(s.inventory_id, !s.equipped)}
+                >
+                  {s.equipped ? 'Drop' : 'Equip'}
+                </Button>
+              </div>
+            ))}
+            {shieldWarning && <p className="text-warning text-sm" role="status">{shieldWarning}</p>}
+            {shieldError && <p className="text-danger text-sm" role="alert">{shieldError}</p>}
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardContent className="p-4">
           <Tabs defaultValue="damage">
@@ -575,17 +639,34 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                   aria-label="Damage amount"
                   className="w-24"
                 />
-                <Select value={damageLocation} onValueChange={(v) => setDamageLocation(v as 'head' | 'body')}>
-                  <SelectTrigger className="w-28" aria-label="Damage location"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="body">Body</SelectItem>
-                    <SelectItem value="head">Head</SelectItem>
-                  </SelectContent>
-                </Select>
+                {!(interposeShield && canInterpose) && (
+                  <Select value={damageLocation} onValueChange={(v) => setDamageLocation(v as 'head' | 'body')}>
+                    <SelectTrigger className="w-28" aria-label="Damage location"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="body">Body</SelectItem>
+                      <SelectItem value="head">Head</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
                 <Button onClick={handleDamage} disabled={damageLoading} variant="destructive">
                   {damageLoading ? '…' : 'Apply'}
                 </Button>
               </div>
+              {/* Interpose (Core Rulebook p.723): the shield takes the entire attack to its HP; no dodge */}
+              {equippedShield && (
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="interpose-shield"
+                    checked={interposeShield && canInterpose}
+                    disabled={!canInterpose}
+                    onCheckedChange={(v) => setInterposeShield(v === true)}
+                  />
+                  <label htmlFor="interpose-shield" className={`text-sm ${canInterpose ? '' : 'text-muted-foreground'}`}>
+                    Interpose shield ({equippedShield.name}, HP {equippedShield.current}/{equippedShield.max})
+                    {!canInterpose && <span className="text-danger"> - destroyed</span>}
+                  </label>
+                </div>
+              )}
               {damageError && <p className="text-danger text-sm">{damageError}</p>}
             </TabsContent>
 

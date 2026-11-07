@@ -27,7 +27,7 @@ export interface WizardState {
   locks: Record<string, boolean>;
   method: 'complete-package';
   equipmentBudget: { spent: number; fashionSpent: number };
-  armorSelections: { head?: string; body?: string };
+  armorSelections: { head?: string; body?: string; shield?: string };
   fashionItems: FashionItem[];
   programSelections: ProgramSelection[];
   sourcebookFilter: 'all' | string;
@@ -42,6 +42,7 @@ export type WizardAction =
   | { type: 'REMOVE_WEAPON'; index: number }
   | { type: 'SET_ARMOR'; armor: CyberpunkCharacter['armor'] }
   | { type: 'SELECT_ARMOR'; slot: 'head' | 'body'; armorName: string | null; sp: number }
+  | { type: 'SELECT_SHIELD'; shieldName: string | null }
   | { type: 'ADD_CYBERWARE'; cyberware: CharacterCyberware }
   | { type: 'ADD_CYBERWARE_PAIRED'; item: CharacterCyberware; pairedItem: CharacterCyberware }
   | { type: 'REMOVE_CYBERWARE'; index: number }
@@ -262,7 +263,7 @@ export function wizardReducer(
           : { current: 0, max: 0 };
       }
 
-      const hasArmor = newSelections.head || newSelections.body;
+      const hasArmor = newSelections.head || newSelections.body || newSelections.shield;
 
       return {
         ...state,
@@ -274,6 +275,33 @@ export function wizardReducer(
             body_sp: bodySp,
             head_name: newSelections.head,
             body_name: newSelections.body,
+            shield_name: newSelections.shield,
+          } : undefined,
+        },
+      };
+    }
+
+    case 'SELECT_SHIELD': {
+      // One shield at most (Core Rulebook p.725); carried in addition to head/body armor.
+      const newSelections = { ...state.armorSelections };
+      if (action.shieldName) {
+        newSelections.shield = action.shieldName;
+      } else {
+        delete newSelections.shield;
+      }
+      const currentArmor = state.character.armor as CharacterArmor | undefined;
+      const hasArmor = newSelections.head || newSelections.body || newSelections.shield;
+      return {
+        ...state,
+        armorSelections: newSelections,
+        character: {
+          ...state.character,
+          armor: hasArmor ? {
+            head_sp: currentArmor?.head_sp ?? { current: 0, max: 0 },
+            body_sp: currentArmor?.body_sp ?? { current: 0, max: 0 },
+            head_name: newSelections.head,
+            body_name: newSelections.body,
+            shield_name: newSelections.shield,
           } : undefined,
         },
       };
@@ -511,6 +539,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
     armorSelections: character.armor ? {
       head: character.armor.head_name,
       body: character.armor.body_name,
+      shield: character.armor.shield_name,
     } : {},
     fashionItems: (character.fashion || []),
     programSelections: (character.gear || [])

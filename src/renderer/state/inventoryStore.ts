@@ -49,7 +49,8 @@ interface InventoryState {
   fetchInventory: (characterId: string) => Promise<void>;
   checkout: (characterId: string, lineItems: CheckoutLineItem[]) => Promise<void>;
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
-  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') => Promise<void>;
+  /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
+  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield') => Promise<string[]>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   refreshBalance: (characterId: string) => Promise<void>;
@@ -153,11 +154,11 @@ export const useInventoryStore = create<InventoryState>((set) => ({
     }
   },
 
-  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') => {
+  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield') => {
     try {
-      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'left' | 'right' } = { equipped };
+      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield' } = { equipped };
       if (slot) body.slot = slot;
-      const result = await apiClient.patch<{ equipped: InventoryItem; unequipped: InventoryItem[] }>(
+      const result = await apiClient.patch<{ equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] }>(
         `/api/inventory/${encodeURIComponent(characterId)}/items/${encodeURIComponent(inventoryId)}`,
         body
       );
@@ -170,6 +171,7 @@ export const useInventoryStore = create<InventoryState>((set) => ({
           return i;
         }),
       }));
+      return Array.isArray(result.warnings) ? result.warnings : [];
     } catch (err) {
       console.error('[inventoryStore] setEquipped:', err);
       throw err;
