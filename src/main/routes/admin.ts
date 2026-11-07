@@ -501,6 +501,8 @@ router.delete('/corrections/:id', (req: Request, res: Response, next: NextFuncti
       res.status(404).json({ error: 'Correction not found' });
       return;
     }
+    // The overlay is applied at load time: without a reload the deleted correction keeps applying
+    svc.gameDataService.reloadGameData();
     res.json({ deleted: true });
   } catch (error) {
     next(error);
