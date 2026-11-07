@@ -8,6 +8,7 @@ import {
   EVIDENCE_CATEGORIES,
   collapseX2Names,
   dedupKey,
+  dedupNameKey,
   deriveFields,
   evidenceLineIndices,
   hasEvidence,
@@ -249,5 +250,39 @@ describe('deriveFields', () => {
     const { items, derivedFields } = deriveFields('weapons', [item]);
     expect(items[0]).toEqual(item);
     expect(derivedFields).toEqual([]);
+  });
+});
+
+// #282: gear-vs-other-category dedup key. Expected values are hand-written from the plan.
+describe('dedupNameKey', () => {
+  it('treats "Kevlar ®" and "Kevlar®" as the same name', () => {
+    expect(dedupNameKey('Kevlar ®')).toBe('kevlar');
+    expect(dedupNameKey('Kevlar®')).toBe('kevlar');
+  });
+
+  it('strips the trademark sign BEFORE NFKC: "Foo™" is "foo", while a literal "Foo TM" stays "foo tm"', () => {
+    expect(dedupNameKey('Foo™')).toBe('foo');
+    expect(dedupNameKey('Foo TM')).toBe('foo tm');
+    expect(dedupNameKey('Foo™')).not.toBe(dedupNameKey('Foo TM'));
+  });
+
+  it('strips ©, ℠ and ®', () => {
+    expect(dedupNameKey('Foo©')).toBe('foo');
+    expect(dedupNameKey('Foo℠')).toBe('foo');
+    expect(dedupNameKey('Foo ®')).toBe('foo');
+  });
+
+  it('collapses whitespace runs, trims and lowercases', () => {
+    expect(dedupNameKey('  Light   Armorjack ')).toBe('light armorjack');
+    expect(dedupNameKey('LIGHT ARMORJACK')).toBe('light armorjack');
+  });
+
+  it('folds fullwidth compatibility forms via NFKC', () => {
+    expect(dedupNameKey('Ｋｅｖｌａｒ')).toBe('kevlar');
+  });
+
+  it('keeps distinct names distinct', () => {
+    expect(dedupNameKey('Kevlar')).not.toBe(dedupNameKey('Kevlar Vest'));
+    expect(dedupNameKey('Light Armorjack')).not.toBe(dedupNameKey('Heavy Armorjack'));
   });
 });

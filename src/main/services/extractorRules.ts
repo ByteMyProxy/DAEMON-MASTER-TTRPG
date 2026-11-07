@@ -151,6 +151,21 @@ export function dedupKey(category: CatalogCategory, item: unknown): string | und
 }
 
 /**
+ * Key for the gear-vs-other-categories dedup (#282): names that differ only by a trademark sign, whitespace,
+ * case or a Unicode compatibility form collide ("Kevlar ®" in the armor pass vs "Kevlar®" in the gear pass).
+ * The signs are removed BEFORE NFKC, which would otherwise turn "™" into the letters "TM".
+ * Used only as a Map key, never as an object key.
+ */
+export function dedupNameKey(name: string): string {
+  return name
+    .replace(/[®™©℠]/g, '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
  * Skills: trim raw LLM names and strip a trailing "(x2)" (before dedup); collect the lowercased names that
  * carried it. deriveFields then sets cost_multiplier from this set, so "Martial Arts" and
  * "Martial Arts (x2)" collapse to one row with multiplier 2 in either order.
