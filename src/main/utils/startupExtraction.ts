@@ -1,0 +1,89 @@
+import fs from 'fs/promises';
+import path from 'path';
+import type Database from 'better-sqlite3';
+import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
+import { sanitizeLog } from './sanitizeLog.js';
+
+export type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number };
+
+/**
+ * Startup Phase C (auto re-normalization): claim one book and decide whether it needs re-extraction.
+ *
+ * - The claim is a compare-and-swap on the status the caller read (`game_data_status = ?`), so a row that changed
+ *   since the SELECT is skipped untouched, and a concurrent UI re-extract (which sets `extracting`) cannot be claimed.
+ * - Every skip path puts the book's OWN status back (guarded by `= 'extracting'`, so it never overwrites a status
+ *   another writer set in the meantime). Before #285 every skip wrote `extraction_complete`, which turned each
+ *   `extraction_failed` book into a "complete" one on every restart.
+ * - An unexpected throw after the claim also restores the status (the book must not stay `extracting`).
+ * - Path confinement is unchanged: the expansion JSON path and the staging path must stay inside their directories.
+ *
+ * Returns the job to queue, or `null` when the book was skipped.
+ */
+export async function claimForRenorm(
+  database: Database.Database,
+  doc: { id: string; source_name: string; game_data_status: string },
+  dirs: { expansionDir: string; stagingDir: string },
+  currentVersion: number,
+): Promise<RenormJob | null> {
+  const claimed = database
+    .prepare("UPDATE documents SET game_data_status='extracting' WHERE id=? AND game_data_status=?")
+    .run(doc.id, doc.game_data_status);
+  if (claimed.changes === 0) return null; // changed since it was read, or a UI re-extract is in flight
+
+  const restore = () => {
+    database
+      .prepare("UPDATE documents SET game_data_status=? WHERE id=? AND game_data_status='extracting'")
+      .run(doc.game_data_status, doc.id);
+  };
+
+  try {
+    const jsonPath = path.join(dirs.expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
+    if (!path.resolve(jsonPath).startsWith(dirs.expansionDir + path.sep)) {
+      restore();
+      return null;
+    }
+
+    let version = 0;
+    try {
+      const raw = await fs.readFile(jsonPath, 'utf-8');
+      version = (JSON.parse(raw) as { extraction_metadata?: { normalization_version?: number } })
+        ?.extraction_metadata?.normalization_version ?? 0;
+    } catch {
+      restore();
+      return null;
+    }
+
+    if (version >= currentVersion) {
+      restore();
+      return null;
+    }
+
+    const stagingFilePath = path.join(dirs.stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
+    if (!path.resolve(stagingFilePath).startsWith(path.resolve(dirs.stagingDir) + path.sep)) {
+      restore();
+      return null;
+    }
+
+    return { id: doc.id, source_name: doc.source_name, stagingFilePath, version };
+  } catch (err: unknown) {
+    restore();
+    console.warn(`[Server] Re-normalization check failed for ${sanitizeLog(String(doc.source_name))}; status restored:`, // nosemgrep: unsafe-formatstring
+      err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : 'unknown');
+    return null;
+  }
+}
+
+/**
+ * Startup Phase B, "all categories already done" branch: the status for a stranded book whose categories are all
+ * `success`. A file with no items at all is `no_game_data` (the text-only case), anything else `extraction_complete`.
+ * An unparsable shape never claims "no data".
+ */
+export function strandedDoneStatus(parsed: unknown): 'no_game_data' | 'extraction_complete' {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'extraction_complete';
+  const file = parsed as Record<string, unknown>;
+  const allEmpty = CATALOG_CATEGORIES.every(cat => {
+    const items = Object.hasOwn(file, cat) ? file[cat] : undefined;
+    return items === undefined || (Array.isArray(items) && items.length === 0);
+  });
+  return allEmpty ? 'no_game_data' : 'extraction_complete';
+}

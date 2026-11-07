@@ -341,8 +341,8 @@ describe('catalogStore (#250 phase 4)', () => {
 });
 
 describe('sourcebookStore -> catalogStore refresh triggers (#250 phase 4)', () => {
-  const sourcebookRow = (game_data_status: string) => ({
-    id: 'sb-1', source_name: 'test-book', status: 'ready', game_data_status, enabled: 1,
+  const sourcebookRow = (game_data_status: string, status = 'ready') => ({
+    id: 'sb-1', source_name: 'test-book', status, game_data_status, enabled: 1,
     error_message: null, uploaded_at: '2026-11-03T00:00:00.000Z',
     extraction_categories_done: null, extraction_categories_total: null,
   });
@@ -374,11 +374,46 @@ describe('sourcebookStore -> catalogStore refresh triggers (#250 phase 4)', () =
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('a non-complete terminal state (extraction_failed) does not trigger refresh()', async () => {
+  // A finished extraction (complete, failed, or no data) rewrites the expansion file and the backend reloads its
+  // catalog either way, so the renderer snapshot is refreshed once for each (#285). The 'error' path does not.
+  it.each(['extraction_failed', 'no_game_data'])('a finished state (%s) stops polling and triggers refresh() once', async (finished) => {
     vi.useFakeTimers();
     const { useSourcebookStore, refresh } = await setup();
     get.mockImplementation(async (path: string) => {
-      if (path === '/api/sourcebooks') return { sourcebooks: [sourcebookRow('extraction_failed')] };
+      if (path === '/api/sourcebooks') return { sourcebooks: [sourcebookRow(finished)] };
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    useSourcebookStore.getState().startPolling('sb-1');
+    await vi.advanceTimersByTimeAsync(3000);
+    await flush();
+
+    expect(useSourcebookStore.getState().pollingIds.has('sb-1')).toBe(false);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('no_game_data does not show an import-failed banner', async () => {
+    vi.useFakeTimers();
+    const { useSourcebookStore } = await setup();
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/sourcebooks') return { sourcebooks: [sourcebookRow('no_game_data')] };
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    useSourcebookStore.getState().startPolling('sb-1');
+    await vi.advanceTimersByTimeAsync(3000);
+    await flush();
+
+    expect(useSourcebookStore.getState().error).toBeNull();
+  });
+
+  it('the error state stops polling but does not trigger refresh()', async () => {
+    vi.useFakeTimers();
+    const { useSourcebookStore, refresh } = await setup();
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/sourcebooks') return { sourcebooks: [sourcebookRow('error')] };
       throw new Error(`unexpected GET ${path}`);
     });
 
@@ -388,6 +423,23 @@ describe('sourcebookStore -> catalogStore refresh triggers (#250 phase 4)', () =
 
     expect(useSourcebookStore.getState().pollingIds.has('sb-1')).toBe(false);
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('keeps polling while RAG is not done, even when game data already reports no_game_data', async () => {
+    vi.useFakeTimers();
+    const { useSourcebookStore, refresh } = await setup();
+    get.mockImplementation(async (path: string) => {
+      if (path === '/api/sourcebooks') return { sourcebooks: [sourcebookRow('no_game_data', 'vectorizing')] };
+      throw new Error(`unexpected GET ${path}`);
+    });
+
+    useSourcebookStore.getState().startPolling('sb-1');
+    await vi.advanceTimersByTimeAsync(3000);
+    await flush();
+
+    expect(useSourcebookStore.getState().pollingIds.has('sb-1')).toBe(true);
+    expect(refresh).not.toHaveBeenCalled();
+    useSourcebookStore.getState().stopPolling('sb-1');
   });
 
   it('deleteSourcebook success triggers refresh(); failure does not', async () => {

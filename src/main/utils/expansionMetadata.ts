@@ -78,3 +78,28 @@ export function reconcileExpansionMetadata(
   }
   return corrections;
 }
+
+/** The only `error` texts the extractor writes (#285): fixed, with numbers only. */
+const FIXED_CATEGORY_ERROR = /^(?:Category extraction failed|LLM extraction failed for \d+ of \d+ chunks)$/;
+
+/**
+ * Metadata is returned unauthenticated (`/api/sourcebooks/:id/status`, `/extraction-summary`, the admin
+ * expansion-metadata read). Files written before #285 may still hold the raw exception message (LLM or CLI text,
+ * paths) in a category's `error`; replace any free-form text with the fixed text on the way out. Returns the same
+ * object when nothing changes, otherwise a copy (inputs may be frozen); only the fixed category names are read,
+ * as own properties.
+ */
+export function redactCategoryErrors<T>(metadata: T): T {
+  if (!isPlainObject(metadata)) return metadata;
+  const replaced: Array<[string, Record<string, unknown>]> = [];
+  for (const cat of CATALOG_CATEGORIES) {
+    if (!Object.hasOwn(metadata, cat)) continue;
+    const entry = metadata[cat];
+    if (!isPlainObject(entry)) continue;
+    if (typeof entry.error === 'string' && !FIXED_CATEGORY_ERROR.test(entry.error)) {
+      replaced.push([cat, { ...entry, error: 'Category extraction failed' }]);
+    }
+  }
+  if (replaced.length === 0) return metadata;
+  return { ...metadata, ...Object.fromEntries(replaced) } as T;
+}

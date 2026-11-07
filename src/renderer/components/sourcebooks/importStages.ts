@@ -33,7 +33,8 @@ export function getStages(sourcebook: UploadedSourcebook): StageRow[] {
   const gameDataState: StageState =
     game_data_status === 'pending' || game_data_status === 'staged' ? 'pending'
     : game_data_status === 'extracting' ? 'in_progress'
-    : game_data_status === 'extraction_complete' ? 'complete'
+    // no_game_data is a clean, neutral outcome (a text-only book): the stage is done, not failed (#285)
+    : game_data_status === 'extraction_complete' || game_data_status === 'no_game_data' ? 'complete'
     : 'error';  // covers extraction_failed and error
 
   return [

@@ -14,8 +14,17 @@ export type GameDataStatus =
   | 'staged'
   | 'extracting'
   | 'extraction_complete'
-  | 'extraction_failed'   // all categories returned count=0
+  | 'extraction_failed'   // all arrays empty and at least one category failed or looked suspicious
+  | 'no_game_data'        // all categories ran clean and found 0 items (text-only book, #285)
   | 'error';
+
+/** Terminal outcomes of the game-data extraction that wrote an expansion file (the book is done, whatever the result). */
+const GAME_DATA_FINISHED: readonly string[] = ['extraction_complete', 'extraction_failed', 'no_game_data'];
+
+/** True when the extraction reached a terminal outcome (complete, failed, or no game data). 'error' is not included. */
+export function isGameDataFinished(status: string | null | undefined): boolean {
+  return typeof status === 'string' && GAME_DATA_FINISHED.includes(status);
+}
 
 export type ExtractionCategoryStatus = 'success' | 'failed' | 'suspicious';
 
@@ -41,6 +50,7 @@ export interface ExtractionCategoryMetadata {
   truncated_count?: number;      // items silently cut by mergeTableAndLlmItems cap
   incomplete_reason?: string;    // fewer rows than the source is known to hold (22 injuries, 66 core skills)
   derived_fields?: string[];     // fields computed in code rather than read from the source (e.g. ['cost_unit'])
+  failed_chunks?: number;        // LLM chunks that threw, returned unparsable output, or a non-array answer (#285)
   carried_from_snapshot?: boolean; // untouched category copied from the previous file by a targeted re-extract (#281)
   count_corrected_from?: number;   // stale recorded count replaced by the real array length at write time (#281)
 }

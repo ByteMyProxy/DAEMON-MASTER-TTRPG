@@ -217,6 +217,73 @@ describe('targeted re-extract (real fs)', () => {
     ]);
   });
 
+  // ── #285: the final status is judged on the reconciled, written metadata of all 11 categories ──────────────
+  const ELEVEN = [
+    'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
+    'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  ];
+  /** A consistent expansion with all 11 arrays empty and all 11 metadata entries `success`, count 0. */
+  function cleanExpansion(metaOverrides: Record<string, unknown> = {}, arrayOverrides: Record<string, unknown[]> = {}) {
+    const meta: Record<string, unknown> = { extracted_at: '2026-01-01T00:00:00.000Z', normalization_version: 2 };
+    const file: Record<string, unknown> = { sourcebook: slug, version: '1.0' };
+    for (const c of ELEVEN) { meta[c] = { status: 'success', count: 0 }; file[c] = []; }
+    Object.assign(meta, metaOverrides);
+    Object.assign(file, arrayOverrides);
+    file.extraction_metadata = meta;
+    return file;
+  }
+  const lastStatus = (db: ReturnType<typeof createMockDb>) => {
+    const runs = db._runMock.mock.calls as unknown[][];
+    return runs[runs.length - 1][0];
+  };
+
+  it('(H1) a targeted run that leaves a carried failed category ends extraction_failed, not no_game_data', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(cleanExpansion({ weapons: { status: 'failed', count: 0, error: 'Category extraction failed' } })), 'utf-8');
+
+    const { db } = await extract(['vehicles']);
+
+    expect(lastStatus(db)).toBe('extraction_failed');
+  });
+
+  it('(H2) a targeted run over a fully clean snapshot with a clean run ends no_game_data', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(cleanExpansion()), 'utf-8');
+
+    const { db } = await extract(['vehicles']);
+
+    expect(lastStatus(db)).toBe('no_game_data');
+  });
+
+  it('(H3) a carried success entry that lost its data (count 1, empty array) is written suspicious and ends extraction_failed', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(cleanExpansion({ weapons: { status: 'success', count: 1 } })), 'utf-8');
+
+    const { db } = await extract(['vehicles']);
+
+    expect(lastStatus(db)).toBe('extraction_failed');
+    const out = await readOutput();
+    expect(out.extraction_metadata.weapons).toMatchObject({ status: 'suspicious', count: 0, count_corrected_from: 1 });
+  });
+
+  it('(S1) a whole-category failure persists fixed text only: the thrown message never reaches the written file', async () => {
+    const proto = GameDataExtractor.prototype as any;
+    const original = proto.extractCategory;
+    const spy = vi.spyOn(proto, 'extractCategory').mockImplementation(function (this: unknown, ...args: unknown[]) {
+      if (args[0] === 'weapons') throw new Error('CLI error: SECRET-MARKER');
+      return original.apply(this, args);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const { db } = await extract(undefined as unknown as string[]);
+
+      expect(lastStatus(db)).toBe('extraction_failed');
+      const raw = await fs.readFile(outputPath, 'utf-8');
+      expect(raw).not.toContain('SECRET-MARKER');
+      expect(JSON.parse(raw).extraction_metadata.weapons).toEqual({ status: 'failed', count: 0, error: 'Category extraction failed' });
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
   it('corrupt existing JSON fails the run before any write; file unchanged, no LLM call', async () => {
     await fs.writeFile(outputPath, '{"weapons": [', 'utf-8');
     const db = createMockDb();
