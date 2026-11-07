@@ -176,7 +176,7 @@ describe('targeted re-extract (real fs)', () => {
     expect(JSON.parse(await fs.readFile(outputPath, 'utf-8')).weapons).toEqual([WEAPON]);
   });
 
-  it('gear-routed items for a non-target category are ignored and its prevMeta is kept', async () => {
+  it('gear-routed items for a non-target category are recorded in dropped_routing_items; the category and its prevMeta are kept', async () => {
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     const routed = { name: 'Routed Implant', category: 'Cyberware', type: 'neuralware', humanity_loss: '2', cost: 500, availability: 'expensive', install: 'clinic', description: 'Passes the cyberware schema.' };
     const llm = createRoutedLlm(cat => (cat === 'gear' ? [routed, { name: 'Torch', category: 'Gear', cost: 10, availability: 'cheap' }] : []));
@@ -187,6 +187,34 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.cyberware).toEqual([CYBERWARE]);
     expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3, carried_from_snapshot: true });
     expect(out.gear.map((g: any) => g.name)).toEqual(['Torch']);
+    // the routed row is not lost silently: it is listed with the reason (#282)
+    expect(out.extraction_metadata.gear.dropped_routing_items).toEqual([
+      expect.objectContaining({ name: 'Routed Implant', target: 'cyberware', ajv_errors: 'target category not in this run' }),
+    ]);
+  });
+
+  it('a gear-only run keeps the armor snapshot (items, metadata) and records a routed armor row as not in this run (#282)', async () => {
+    const KEPT_VEST = { name: 'Kept Vest', sp: 7, penalty: 0, covers: ['body'], cost: 100, availability: 'everyday' };
+    const base = existingExpansion();
+    await fs.writeFile(outputPath, JSON.stringify({
+      ...base,
+      armor: [KEPT_VEST],
+      extraction_metadata: { ...base.extraction_metadata, armor: { status: 'success', count: 1 } },
+    }), 'utf-8');
+    const routed = { name: 'Routed Vest', category: 'Armor', sp: 5, penalty: 0, cost: 50, availability: 'costly' };
+    const llm = createRoutedLlm(cat => (cat === 'gear' ? [routed, { name: 'Torch', category: 'Gear', cost: 10, availability: 'cheap' }] : []));
+
+    await extract(['gear'], llm);
+
+    const out = await readOutput();
+    expect(out.armor).toEqual([KEPT_VEST]);
+    // snapshot metadata plus the carried flag; no derived_fields leaked from the discarded routing bucket
+    expect(out.extraction_metadata.armor).toEqual({ status: 'success', count: 1, carried_from_snapshot: true });
+    expect(out.gear.map((g: any) => g.name)).toEqual(['Torch']);
+    expect(out.extraction_metadata.gear.count).toBe(out.gear.length);
+    expect(out.extraction_metadata.gear.dropped_routing_items).toEqual([
+      expect.objectContaining({ name: 'Routed Vest', target: 'armor', ajv_errors: 'target category not in this run' }),
+    ]);
   });
 
   it('corrupt existing JSON fails the run before any write; file unchanged, no LLM call', async () => {

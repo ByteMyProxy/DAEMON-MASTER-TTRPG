@@ -172,7 +172,9 @@ function isGear(i: unknown): i is CatalogItemMap['gear'] {
     optOneOf(i.quality, GEAR_QUALITIES) &&
     // cross-category optional numerics retained by the extractor's gear schema
     optNum(i.sp) && optNum(i.penalty) && optNum(i.rof) && optNum(i.magazine) &&
-    optNum(i.slot_cost) && optNum(i.seats))) {
+    optNum(i.slot_cost) && optNum(i.seats) &&
+    // shield hit points (#282): same 0-200 bound as GEAR_SCHEMA.hp, so an out-of-range value cannot load
+    (i.hp === undefined || (num(i.hp) && (i.hp as number) >= 0 && (i.hp as number) <= 200)))) {
     return false;
   }
   if (i.skill_bonus !== undefined) {
