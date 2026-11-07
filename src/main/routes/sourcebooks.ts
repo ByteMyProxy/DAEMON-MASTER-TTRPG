@@ -1060,6 +1060,13 @@ router.delete('/:id',
     beginDelete(doc.id);
     try {
 
+    // #283: cleanup below is keyed by source_name. When another row shares it (e.g. the red "already imported"
+    // card left by a duplicate upload), this row owns no vectors, files or cache of its own: drop only the row.
+    const sibling = svc.db.getDatabase()
+      .prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? LIMIT 1")
+      .get(doc.source_name, doc.id);
+    if (sibling == null) {
+
     // Clean up ChromaDB vectors to prevent orphaned data polluting RAG search.
     // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
     // Wrap in try/catch -- ChromaDB errors should not block the delete operation.
@@ -1097,6 +1104,7 @@ router.delete('/:id',
       if (cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
         try { await fs.unlink(cp); } catch { /* file may not exist */ }
       }
+    }
     }
 
     svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
