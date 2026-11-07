@@ -12,6 +12,7 @@ import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
 import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/rag.js';
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
+import { rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest } from '../utils/extractionGuard.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 
@@ -195,12 +196,24 @@ router.post('/documents/:id/vectorize',
 
       const chunks = await svc.pdfExtractor.getChunks(documentId);
 
-      await svc.vectorService.vectorizeDocument(
-        collectionTarget,
-        documentId,
-        chunks,
-        document.filename
-      );
+      // SEC (#289 N-1/N-2): no await from here to vectorizeDocument's synchronous status claim, so either a DELETE
+      // claimed the row or name first (409) or the row is 'vectorizing' and claimed as ingesting before DELETE checks it.
+      const isGlobal = document.scope === 'global';
+      if (isGlobal) {
+        rejectIfDeleting(document.id);
+        rejectIfDeletingName(document.source_name!);
+        beginIngest(document.id, document.source_name!);
+      }
+      try {
+        await svc.vectorService.vectorizeDocument(
+          collectionTarget,
+          documentId,
+          chunks,
+          document.filename
+        );
+      } finally {
+        if (isGlobal) endIngest(document.id);
+      }
 
       res.json({
         vectorized_chunks: chunks.length,

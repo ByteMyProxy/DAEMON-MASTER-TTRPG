@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 
@@ -27,6 +27,7 @@ vi.mock('fs', async (importOriginal) => {
 
 import adminRoutes from './admin.js';
 import fs from 'fs';
+import { beginDelete, endDelete } from '../utils/extractionGuard.js';
 
 beforeEach(() => { vi.clearAllMocks(); });
 
@@ -481,6 +482,39 @@ describe('DELETE /api/admin/corrections/:id', () => {
       .set('Authorization', bearerHeader());
 
     expect(res.status).toBe(404);
+    expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
+  });
+});
+
+// #289 (plan: .omc/02_plans/resolved/issue-289.md, Phase 2): admin rewrites refuse while a DELETE holds the slug.
+describe('expansion rewrites during a sourcebook DELETE (#289)', () => {
+  const DELETE_CLAIM_ID = '66666666-6666-4666-8666-666666666666';
+  const replacementItem = { name: 'Medium Pistol', damage: '2d6+1', cost: 60, description: 'Improved sidearm', availability: 'everyday', source: SLUG };
+
+  beforeEach(() => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 1024 } as any);
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion());
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+    vi.mocked(fs.renameSync).mockImplementation(() => undefined);
+    beginDelete(DELETE_CLAIM_ID, SLUG);
+  });
+
+  afterEach(() => {
+    endDelete(DELETE_CLAIM_ID, SLUG);
+  });
+
+  it('replace-gamedata-item answers 409 and writes nothing while a DELETE holds the slug', async () => {
+    const services = createMockServices();
+    const res = await request(buildApp(services))
+      .post('/api/admin/replace-gamedata-item')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'weapons', item_name: 'Medium Pistol', item: replacementItem });
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'Sourcebook is being deleted.' });
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
+    expect(fs.renameSync).not.toHaveBeenCalled();
     expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
   });
 });

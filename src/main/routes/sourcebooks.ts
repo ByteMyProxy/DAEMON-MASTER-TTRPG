@@ -13,6 +13,7 @@ import type { ServiceRequest } from '../server.js';
 import { createPdfConverter } from '../services/pdf/index.js';
 import Ajv from 'ajv';
 import { getDataDir } from '../utils/dataDir.js';
+import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 
 // Inline UUID regex to avoid circular import with server.ts
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -23,7 +24,11 @@ import { isGameDataFinished } from '../../shared/types/rag.js';
 import { redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
-import { rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete } from '../utils/extractionGuard.js';
+import {
+  rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete, rejectIfDeletingName, rejectIfNameBusyForDelete,
+  deleteBlocker, beginIngest, endIngest, SOURCEBOOK_DELETING_ERROR,
+} from '../utils/extractionGuard.js';
+import type Database from 'better-sqlite3';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 const EXPANSIONS_DIR = `${getDataDir()}/expansions`;
@@ -141,6 +146,9 @@ router.post('/import',
       if (RESERVED_IMPORT_NAMES.has(source_name)) {
         throw new ValidationError('source_name cannot be a reserved word');
       }
+      // SEC (#289 NEW-1): a DELETE holding this name is removing its shared files and collection; refuse before any work.
+      // The row INSERT re-checks synchronously (insertImportPlaceholder, MarkdownExtractor) for a claim made after this.
+      rejectIfDeletingName(source_name);
 
       if (!req.file) {
         throw new ValidationError('file required');
@@ -185,6 +193,8 @@ router.post('/import',
       // Fire-and-forget background processing
       // SEC: Outer catch updates document status to 'error' so status polling
       // reflects failure (prevents documents stuck in intermediate states)
+      // SEC (#289 N-2): the row's own run (extraction included) is claimed until it settles, so a DELETE of this row 409s.
+      beginIngest(sourcebookId, source_name);
       processSourcebook({
         svc,
         sourcebookId,
@@ -194,6 +204,12 @@ router.post('/import',
         fileSize: req.file.size,
         fileExt
       }).catch(err => {
+        // #289: the row INSERT lost to a DELETE claim on this name. No row, staging, cache or vector write exists for
+        // this id; the user re-imports after the DELETE.
+        if (err instanceof ConflictError && err.message === SOURCEBOOK_DELETING_ERROR) {
+          console.log(`[Sourcebooks] Import for ${sanitizeLog(source_name)} abandoned: the name is being deleted`); // nosemgrep: console-log-express
+          return;
+        }
         // SECURITY MEDIUM: Concurrent duplicate upload is benign. The error may be
         // either ConflictError (from processUpload) or SqliteError with code
         // SQLITE_CONSTRAINT_UNIQUE (from idx_documents_global_dedup when two
@@ -225,7 +241,7 @@ router.post('/import',
         } catch (dbErr) {
           console.error(`[Sourcebooks] Failed to update error status for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
         }
-      });
+      }).finally(() => endIngest(sourcebookId));
 
       // Clear tempFilePath so the catch block doesn't clean up prematurely
       // (background task owns the file now)
@@ -239,6 +255,21 @@ router.post('/import',
     }
   }
 );
+
+/**
+ * Insert the import placeholder row (status 'uploaded', file_hash NULL) shown while Docling converts.
+ * SEC (#289 L-1): the name check and the INSERT are one synchronous block, so a DELETE that claimed the name after the
+ * route's check either wins here (409, no row) or sees this row as an import in progress.
+ */
+export function insertImportPlaceholder(
+  db: { getDatabase(): Database.Database }, id: string, sourceName: string, filename: string, fileSize: number,
+): void {
+  rejectIfDeletingName(sourceName);
+  db.getDatabase().prepare(
+    `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
+     VALUES (?, 'global', ?, ?, ?, ?, 'uploaded')`
+  ).run(id, sourceName, filename, fileSize, new Date().toISOString());
+}
 
 /** Stream-hash a file with SHA-256. Returns hex digest. */
 async function hashFile(filePath: string): Promise<string> {
@@ -313,10 +344,13 @@ async function processSourcebook(params: {
       // converts. 'uploaded' = conversion pending (a valid DocumentStatus; an out-of-type value
       // here made the UI show "Vectorization failed", #107). The outer catch flips it to 'error'
       // if Docling fails. file_hash is NULL until MarkdownExtractor completes (Phase 4).
-      svc.db.getDatabase().prepare(
-        `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
-         VALUES (?, 'global', ?, ?, ?, ?, 'uploaded')`
-      ).run(sourcebookId, sourceName, filename.replace(/\.pdf$/i, '.md'), fileSize, new Date().toISOString());
+      try {
+        insertImportPlaceholder(svc.db, sourcebookId, sourceName, filename.replace(/\.pdf$/i, '.md'), fileSize);
+      } catch (err) {
+        // Step 1 runs outside the pipeline try below: remove the uploaded PDF here.
+        await fs.unlink(filePath).catch(() => {});
+        throw err;
+      }
 
       const converter = await createPdfConverter();
       const conversionResult = await converter.convert(filePath);
@@ -856,6 +890,53 @@ router.get('/:id/items', async (req: Request, res: Response, next: NextFunction)
   } catch (err) { next(err); }
 });
 
+/**
+ * Background extraction of a row already CAS-set to 'extracting' (re-extract, DELETE survivor run). Never rejects and
+ * never leaves the row 'extracting': any throw ends in a guarded 'error' (a no-op when the extractor's finally already
+ * wrote a status) plus a reload. Raw error text goes to the server log only (#289).
+ */
+async function startExtraction(
+  svc: ServiceRequest['services'], id: string, sourceName: string, stagingPath: string,
+  targetCategories?: CatalogCategory[], maxItemsPerCategory?: number,
+): Promise<void> {
+  try {
+    // Non-fatal RAG category detection before extraction
+    let expectedCategories: Set<string> | undefined;
+    try {
+      expectedCategories = await svc.ragSearch.detectExpectedCategories(id, sourceName);
+      console.log(
+        `[Sourcebooks] RAG category detection for re-extract ${sanitizeLog(sourceName)}: ` +
+        `[${[...expectedCategories].join(', ')}]`
+      );
+    } catch (err) {
+      console.warn(`[Sourcebooks] RAG category detection failed (non-fatal):`, err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200));
+    }
+
+    // extract() manages game_data_status internally via try/finally; no await between its final write and the reload (#250)
+    await svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories, { maxItemsPerCategory });
+    svc.gameDataService.reloadGameData();
+    svc.vectorService.syncGameData().catch(err =>
+      console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
+    );
+  } catch (err) {
+    console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(sourceName)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
+    try {
+      svc.db.getDatabase().prepare(
+        "UPDATE documents SET game_data_status = 'error' WHERE id = ? AND scope = 'global' AND game_data_status = 'extracting'"
+      ).run(id);
+    } catch (dbErr) {
+      console.error(`[Sourcebooks] Failed to set game_data_status=error for ${sanitizeLog(sourceName)}:`, // nosemgrep: console-log-express, unsafe-formatstring
+        dbErr instanceof Error ? dbErr.message : String(dbErr));
+    }
+    try {
+      svc.gameDataService.reloadGameData();
+    } catch (reloadErr) {
+      console.error(`[Sourcebooks] Game data reload failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: console-log-express, unsafe-formatstring
+        reloadErr instanceof Error ? reloadErr.message : String(reloadErr));
+    }
+  }
+}
+
 // POST /api/sourcebooks/:id/re-extract
 // Triggers re-extraction of game data from the staged markdown file.
 // Requires importAuthMiddleware to prevent unauthorized LLM calls.
@@ -900,6 +981,19 @@ router.post('/:id/re-extract',
       }
 
       rejectIfDeleting(doc.id);
+      // SEC (#289): a DELETE of a same-name row is removing the shared files; and two extractors must never write
+      // one <name>.json. All checks run before the CAS, with no await before it.
+      rejectIfDeletingName(doc.source_name!);
+      rejectIfExtracting(svc.db, doc.source_name!);
+
+      // Derive staging path from source_name (must exist from prior import)
+      const safeBaseName = path.basename(doc.source_name!) + '.md';
+      const stagingPath = path.join(STAGING_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
+      // SEC: defense-in-depth confinement check (source_name validated by SOURCE_NAME_REGEX at import, but belt-and-suspenders).
+      // Checked before the CAS so a throw here cannot leave the row 'extracting'.
+      if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
+        throw new ValidationError('Invalid sourcebook path');
+      }
 
       // Atomic concurrency guard: only proceed if not already extracting
       const result = svc.db.getDatabase().prepare(
@@ -910,39 +1004,9 @@ router.post('/:id/re-extract',
         throw new ConflictError('Re-extraction already in progress');
       }
 
-      // Derive staging path from source_name (must exist from prior import)
-      const safeBaseName = path.basename(doc.source_name!) + '.md';
-      const stagingPath = path.join(STAGING_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
-      // SEC: defense-in-depth confinement check (source_name validated by SOURCE_NAME_REGEX at import, but belt-and-suspenders).
-      if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
-        throw new ValidationError('Invalid sourcebook path');
-      }
-
       res.status(202).json({ message: 'Re-extraction started', id: id });
 
-      // Non-fatal RAG category detection before re-extraction
-      let expectedCategories: Set<string> | undefined;
-      try {
-        expectedCategories = await svc.ragSearch.detectExpectedCategories(id, doc.source_name!);
-        console.log(
-          `[Sourcebooks] RAG category detection for re-extract ${sanitizeLog(doc.source_name ?? id)}: ` +
-          `[${[...expectedCategories].join(', ')}]`
-        );
-      } catch (err) {
-        console.warn(`[Sourcebooks] RAG category detection failed (non-fatal):`, err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200));
-      }
-
-      // Fire-and-forget: extract() manages game_data_status internally via try/finally
-      svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories, { maxItemsPerCategory })
-        .then(() => {
-          svc.gameDataService.reloadGameData();
-          svc.vectorService.syncGameData().catch(err =>
-            console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
-          );
-        })
-        .catch(err => {
-          console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(doc.source_name ?? id)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
-        });
+      void startExtraction(svc, id, doc.source_name!, stagingPath, targetCategories, maxItemsPerCategory);
     } catch (error) {
       next(error);
     }
@@ -995,6 +1059,11 @@ router.post('/:id/re-index',
         });
       }
 
+      // SEC (#289): re-vectorizing a row or name being deleted would re-create the dropped collection. No await between
+      // these checks and the CAS below.
+      rejectIfDeleting(doc.id);
+      rejectIfDeletingName(doc.source_name);
+
       // Concurrency guard: only proceed if not already chunking or vectorizing
       const guard = svc.db.getDatabase().prepare(
         "UPDATE documents SET status = 'chunking' WHERE id = ? AND scope = 'global' AND status NOT IN ('chunking', 'vectorizing')"
@@ -1006,6 +1075,8 @@ router.post('/:id/re-index',
 
       res.status(202).json({ message: 'Re-index started', id });
 
+      // SEC (#289 N-2): claim the row's own run until the IIFE settles, so a DELETE of this row 409s
+      beginIngest(id, doc.source_name);
       // Fire-and-forget: manage status internally
       (async () => {
         try {
@@ -1028,6 +1099,8 @@ router.post('/:id/re-index',
             "UPDATE documents SET status = 'error', error_message = ? WHERE id = ?"
           ).run(sanitizedMessage, id);
           console.error(`[Sourcebooks] Re-index error for ${sanitizeLog(doc.source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
+        } finally {
+          endIngest(id);
         }
       })();
     } catch (error) {
@@ -1045,81 +1118,180 @@ router.delete('/:id',
     if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
     const svc = (req as ServiceRequest).services;
     const doc = svc.db.getDatabase()
-      .prepare("SELECT id, source_name, md_cache_path FROM documents WHERE id = ? AND scope = 'global'")
-      .get(id) as { id: string; source_name: string; md_cache_path: string | null } | undefined;
+      .prepare("SELECT id, source_name, md_cache_path, file_hash FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string; md_cache_path: string | null; file_hash?: string | null } | undefined;
     if (!doc) throw new NotFoundError('Sourcebook');
     const sourceName = path.basename(doc.source_name ?? '');
     if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
-    // SEC (#259): a running extraction would re-create <slug>.json after the unlink below (orphaned rows the UI cannot remove)
-    rejectIfExtracting(svc.db, doc.source_name);
-    // No await between the guard and the claim, so a re-extract cannot interleave
-    beginDelete(doc.id);
+    // SEC (#259, #289): a running extraction would re-create <slug>.json after the unlink below (orphaned rows the UI
+    // cannot remove), and a same-name import/re-index (or this row's own live ingest run) would write into the shared
+    // files and collection. One query, then the claim by id and name.
+    rejectIfNameBusyForDelete(svc.db, doc.source_name, doc.id);
+    // No await between the guard and the claim, so a re-extract, import or sibling DELETE cannot interleave
+    beginDelete(doc.id, doc.source_name);
     try {
 
-    // #283: cleanup below is keyed by source_name. When another row that owns data (file_hash set) shares it,
-    // e.g. the real book behind the red "already imported" card left by a duplicate upload, keep the shared
-    // collection, files and cache and drop only this row (and its own chunks). A placeholder (file_hash NULL)
-    // owns nothing, so it never protects the data of the real book being deleted.
-    const sibling = svc.db.getDatabase()
-      .prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? AND file_hash IS NOT NULL LIMIT 1")
-      .get(doc.source_name, doc.id);
-    if (sibling != null) {
-      try {
-        await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
-      } catch (chromaErr) {
-        console.warn(`[Sourcebooks] Chunk cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
-          chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
+      // SEC: belt-and-suspenders confinement checks (mirrors pattern at sourcebooks.ts:404), run before any destructive
+      // step and inside this try so a throw releases the claim
+      const jsonPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
+      const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
+      const stagingPath = path.join(STAGING_DIR_RESOLVED, path.basename(sourceName) + '.md'); // nosemgrep: path-join-resolve-traversal
+      for (const p of [jsonPath, disabledPath]) {
+        if (!path.resolve(p).startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
+          throw new ValidationError('Path escapes allowed directory');
+        }
       }
-    } else {
-
-    // Clean up ChromaDB vectors to prevent orphaned data polluting RAG search.
-    // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
-    // Wrap in try/catch -- ChromaDB errors should not block the delete operation.
-    try {
-      // SEC (#265): a legacy row whose source_name is now reserved (e.g. 'gamedata', imported before the reservation)
-      // shares an internal collection. Drop only this document's chunks, never the whole collection.
-      if (RESERVED_IMPORT_NAMES.has(sourceName)) {
-        await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
-      } else {
-        await svc.chromadb.deleteCollection(`global_${sourceName}_chunks`);
-      }
-    } catch (chromaErr) {
-      console.warn(`[Sourcebooks] ChromaDB collection cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
-        chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
-    }
-
-    // Remove expansion files (both enabled and disabled variants)
-    // SEC: belt-and-suspenders confinement check (mirrors pattern at sourcebooks.ts:259, :404)
-    for (const ext of ['.json', '.json.disabled']) {
-      const p = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + ext); // nosemgrep: path-join-resolve-traversal
-      if (!path.resolve(p).startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
+      if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
         throw new ValidationError('Path escapes allowed directory');
       }
-      try { await fs.unlink(p); } catch { /* file may not exist */ }
-    }
-    const stagingPath = path.join(STAGING_DIR_RESOLVED, path.basename(sourceName) + '.md'); // nosemgrep: path-join-resolve-traversal
-    if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
-      throw new ValidationError('Path escapes allowed directory');
-    }
-    try { await fs.unlink(stagingPath); } catch { /* file may not exist */ }
 
-    // Clean up markdown cache file
-    if (doc.md_cache_path) {
-      const cp = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
-      if (cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
-        try { await fs.unlink(cp); } catch { /* file may not exist */ }
+      // #283: cleanup below is keyed by source_name. When another row that owns data (file_hash set) shares it,
+      // e.g. the real book behind the red "already imported" card left by a duplicate upload, keep the shared
+      // collection, files and cache and drop only this row (and its own chunks). A placeholder (file_hash NULL)
+      // owns nothing, so it never protects the data of the real book being deleted.
+      // `sibling` is the newest data-owning sibling (#289: it gets the `error` bookkeeping when no survivor run starts).
+      type DataRow = { id: string; file_hash: string; enabled: number };
+      const sibling = svc.db.getDatabase()
+        .prepare("SELECT id, file_hash, enabled FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? AND file_hash IS NOT NULL ORDER BY uploaded_at DESC, id LIMIT 1")
+        .get(doc.source_name, doc.id) as DataRow | null | undefined;
+      // #289 decision 2: set by the survivor checks below, applied in the synchronous section after the row DELETE
+      let errorSiblingId: string | null = null;
+      let runCandidateId: string | null = null;
+      if (sibling != null) {
+        try {
+          await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
+        } catch (chromaErr) {
+          console.warn(`[Sourcebooks] Chunk cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
+            chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
+        }
+        // #289 decision 2: the deleted row owned data, so the shared <name>.json may hold its items. Only the markdown in
+        // staging can be re-extracted, and only for the remaining row whose file_hash equals the staging hash.
+        if (doc.file_hash != null) {
+          // 1. Hash the staging file exactly as MarkdownExtractor stored file_hash (fatal UTF-8 decode, LF-normalized)
+          let staging: { kind: 'hash'; hash: string } | { kind: 'missing' } | { kind: 'unreadable' };
+          try {
+            // SEC (#289 review): never read a staging file larger than the import's text cap into memory; it is handled
+            // as unreadable (error-foreign: staging removed, json kept)
+            const { size } = await fs.stat(stagingPath);
+            if (size > svc.markdownExtractor.maxExtractedTextBytes) {
+              staging = { kind: 'unreadable' };
+              console.warn(`[Sourcebooks] Staging file for ${sanitizeLog(sourceName)} exceeds the extracted text limit`);
+            } else {
+              const buf = await fs.readFile(stagingPath);
+              staging = { kind: 'hash', hash: markdownFileHash(new TextDecoder('utf-8', { fatal: true }).decode(buf)) };
+            }
+          } catch (readErr) {
+            if ((readErr as NodeJS.ErrnoException).code === 'ENOENT') {
+              staging = { kind: 'missing' };
+            } else {
+              staging = { kind: 'unreadable' };
+              console.warn(`[Sourcebooks] Staging file for ${sanitizeLog(sourceName)} is unreadable:`, // nosemgrep: unsafe-formatstring
+                readErr instanceof Error ? readErr.message : String(readErr));
+            }
+          }
+          // 2.
+          const disabledExists = await fs.access(disabledPath).then(() => true, () => false);
+          // 3. No await from here to the step 5 re-check
+          const matched = staging.kind === 'hash'
+            ? svc.db.getDatabase()
+              .prepare("SELECT id, file_hash, enabled FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? AND file_hash = ? LIMIT 1")
+              .get(doc.source_name, doc.id, staging.hash) as DataRow | undefined
+            : undefined;
+          // 4. First match wins
+          let action: 'skip-disabled' | 'run' | 'error-deleted' | 'error-foreign' | 'error-missing' | 'skip-busy';
+          if (matched && (matched.enabled === 0 || disabledExists)) action = 'skip-disabled';
+          else if (matched) action = 'run';
+          else if (staging.kind === 'hash' && staging.hash === doc.file_hash) action = 'error-deleted';
+          else if (staging.kind === 'missing') action = 'error-missing';
+          else action = 'error-foreign';
+          // 5. SEC (#289 NEW-1): synchronous re-check after the last read await, before the first unlink or the CAS. A
+          // same-name import or extraction that became visible during the awaits owns staging: change nothing.
+          if (action !== 'skip-disabled' && deleteBlocker(svc.db, doc.source_name, doc.id) !== null) action = 'skip-busy';
+          // 6. <name>.json is removed only when staging proves it is the deleted book's; a foreign or unreadable staging
+          // file is removed so a later Re-extract never extracts another book
+          if (action === 'error-deleted' || action === 'error-foreign') {
+            for (const p of action === 'error-deleted' ? [jsonPath, disabledPath, stagingPath] : [stagingPath]) {
+              try {
+                await fs.unlink(p);
+              } catch (unlinkErr) {
+                if ((unlinkErr as NodeJS.ErrnoException).code !== 'ENOENT') {
+                  console.warn(`[Sourcebooks] Cleanup unlink failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
+                    unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr));
+                }
+              }
+            }
+          }
+          if (action === 'run') runCandidateId = matched!.id;
+          else if (action === 'error-deleted' || action === 'error-foreign' || action === 'error-missing') errorSiblingId = sibling.id;
+          else if (action === 'skip-disabled') console.log(`[Sourcebooks] Survivor ${sanitizeLog(sourceName)} is disabled; not re-extracted`); // nosemgrep: console-log-express
+          else console.warn(`[Sourcebooks] Survivor handling skipped for ${sanitizeLog(sourceName)}: a same-name import or extraction is in progress`);
+        }
+      } else {
+
+        // Clean up ChromaDB vectors to prevent orphaned data polluting RAG search.
+        // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
+        // Wrap in try/catch -- ChromaDB errors should not block the delete operation.
+        try {
+          // SEC (#265): a legacy row whose source_name is now reserved (e.g. 'gamedata', imported before the reservation)
+          // shares an internal collection. Drop only this document's chunks, never the whole collection.
+          if (RESERVED_IMPORT_NAMES.has(sourceName)) {
+            await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
+          } else {
+            await svc.chromadb.deleteCollection(`global_${sourceName}_chunks`);
+          }
+        } catch (chromaErr) {
+          console.warn(`[Sourcebooks] ChromaDB collection cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
+            chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
+        }
+
+        // SEC (#289 L-1): synchronous re-check after the ChromaDB await and before the first unlink. A same-name row that
+        // became busy meanwhile now owns the shared files (staging, expansion, md cache): leave them all in place.
+        if (deleteBlocker(svc.db, doc.source_name, doc.id) !== null) {
+          console.warn(`[Sourcebooks] Cleanup skipped for ${sanitizeLog(sourceName)}: a same-name import or extraction is in progress`);
+        } else {
+          // Remove expansion files (both enabled and disabled variants)
+          for (const p of [jsonPath, disabledPath]) {
+            try { await fs.unlink(p); } catch { /* file may not exist */ }
+          }
+          try { await fs.unlink(stagingPath); } catch { /* file may not exist */ }
+
+          // Clean up markdown cache file
+          if (doc.md_cache_path) {
+            const cp = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
+            if (cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
+              try { await fs.unlink(cp); } catch { /* file may not exist */ }
+            }
+          }
+        }
       }
-    }
-    }
 
-    svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
-    svc.gameDataService.reloadGameData();
-    svc.vectorService.syncGameData().catch(err =>
-      console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
-    );
-    res.status(204).send();
+      // Synchronous from the row DELETE to the reload (#250): no request can see a status written here before the reload
+      svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+      let survivorId: string | null = null;
+      if (errorSiblingId) {
+        svc.db.getDatabase().prepare(
+          "UPDATE documents SET game_data_status = 'error' WHERE id = ? AND scope = 'global' AND game_data_status != 'extracting'"
+        ).run(errorSiblingId);
+      } else if (runCandidateId) {
+        const cas = svc.db.getDatabase().prepare(
+          "UPDATE documents SET game_data_status = 'extracting' WHERE id = ? AND scope = 'global' AND game_data_status != 'extracting'"
+        ).run(runCandidateId);
+        if (cas.changes === 1) survivorId = runCandidateId;
+        else console.warn(`[Sourcebooks] Survivor re-extract for ${sanitizeLog(sourceName)} skipped: already extracting`);
+      }
+      try {
+        svc.gameDataService.reloadGameData();
+        svc.vectorService.syncGameData().catch(err =>
+          console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
+        );
+        res.status(204).send();
+      } finally {
+        // Started after the DELETE's own reload; if that reload throws, the run still starts so the survivor never stays
+        // 'extracting' (startExtraction ends it in 'error' at worst)
+        if (survivorId) void startExtraction(svc, survivorId, doc.source_name, stagingPath);
+      }
     } finally {
-      endDelete(doc.id);
+      endDelete(doc.id, doc.source_name);
     }
   } catch (err) { next(err); }
 });
@@ -1143,6 +1315,7 @@ router.patch('/:id/enabled',
     // #259: renaming the expansion file mid-extraction would race the extractor's checkpoint writes
     rejectIfExtracting(svc.db, doc.source_name);
     rejectIfDeleting(doc.id); // a rename in the gap between DELETE's two unlinks would resurrect the file
+    rejectIfDeletingName(doc.source_name); // #289: the expansion file is shared by name, a sibling DELETE removes it too
     const activePath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
     const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
 
