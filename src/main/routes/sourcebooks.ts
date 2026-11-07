@@ -1060,12 +1060,21 @@ router.delete('/:id',
     beginDelete(doc.id);
     try {
 
-    // #283: cleanup below is keyed by source_name. When another row shares it (e.g. the red "already imported"
-    // card left by a duplicate upload), this row owns no vectors, files or cache of its own: drop only the row.
+    // #283: cleanup below is keyed by source_name. When another row that owns data (file_hash set) shares it,
+    // e.g. the real book behind the red "already imported" card left by a duplicate upload, keep the shared
+    // collection, files and cache and drop only this row (and its own chunks). A placeholder (file_hash NULL)
+    // owns nothing, so it never protects the data of the real book being deleted.
     const sibling = svc.db.getDatabase()
-      .prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? LIMIT 1")
+      .prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? AND file_hash IS NOT NULL LIMIT 1")
       .get(doc.source_name, doc.id);
-    if (sibling == null) {
+    if (sibling != null) {
+      try {
+        await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
+      } catch (chromaErr) {
+        console.warn(`[Sourcebooks] Chunk cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
+          chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
+      }
+    } else {
 
     // Clean up ChromaDB vectors to prevent orphaned data polluting RAG search.
     // Collection name format: global_${sourceName}_chunks (see VectorizationService.ts:43).
