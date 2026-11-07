@@ -18,6 +18,7 @@ import { CORE_SLUG, precedenceKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { AMMO_COST_UNITS, AMMO_TYPES, CHARACTER_STATS, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { reconcileExpansionMetadata } from '../utils/expansionMetadata.js';
 import {
   COSTED_CATEGORIES,
   CORE_SKILL_COUNT,
@@ -1379,6 +1380,11 @@ export class GameDataExtractor {
       // and in the final merge. Only ENOENT means "no file yet"; any other failure throws here.
       const snapshot = targetCategories ? await readExpansionSnapshot(outputPath) : null;
       const prevMeta = snapshot?.metadata ?? {};
+      // Categories this run does not extract but keeps from the snapshot. Their metadata is flagged
+      // carried_from_snapshot and count-checked against the carried items at every write (#281).
+      const carriedCategories: ReadonlySet<string> = new Set(
+        snapshot ? VALID_CATEGORIES.filter(c => !runCategories.has(c) && (prevMeta[c] || snapshot.items[c])) : [],
+      );
 
       // Initialise category progress counters so the frontend can show N/total in real time.
       const total = categories.length;
@@ -1430,6 +1436,7 @@ export class GameDataExtractor {
             }
             meta.extracted_at = new Date().toISOString();
             ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
+            reconcileExpansionMetadata(ckpt, { carried: carriedCategories });
             const json = JSON.stringify(ckpt);
             if (Buffer.byteLength(json, 'utf8') > MAX_EXPANSION_FILE_BYTES) return; // never write an oversized file
             await fs.mkdir(path.dirname(outputPath), { recursive: true });
@@ -1701,6 +1708,12 @@ export class GameDataExtractor {
         normalization_version: NORMALIZATION_VERSION,
         normalization_warnings: normWarnings,
       } as ExtractionMetadata;
+
+      // Invariant: every metadata count equals the written array length, and carried categories are
+      // flagged. Fresh categories are already consistent, so this repairs what a snapshot carried (#281).
+      for (const fix of reconcileExpansionMetadata(expansion, { carried: carriedCategories })) {
+        console.warn('[GameDataExtractor] extraction_metadata.%s.count %d did not match %d items; corrected', fix.category, fix.recorded, fix.actual);
+      }
 
       // Drain all pending checkpoint writes before the final authoritative write.
       // Prevents a late-arriving checkpoint from clobbering the fully-processed output.

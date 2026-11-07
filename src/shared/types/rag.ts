@@ -41,6 +41,8 @@ export interface ExtractionCategoryMetadata {
   truncated_count?: number;      // items silently cut by mergeTableAndLlmItems cap
   incomplete_reason?: string;    // fewer rows than the source is known to hold (22 injuries, 66 core skills)
   derived_fields?: string[];     // fields computed in code rather than read from the source (e.g. ['cost_unit'])
+  carried_from_snapshot?: boolean; // untouched category copied from the previous file by a targeted re-extract (#281)
+  count_corrected_from?: number;   // stale recorded count replaced by the real array length at write time (#281)
 }
 
 export interface NormalizationWarning {
