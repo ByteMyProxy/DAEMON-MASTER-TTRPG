@@ -452,3 +452,35 @@ describe('#258 admin template handling', () => {
     expect(systemPrompt).not.toContain('[EXAMPLE]');
   });
 });
+
+// ---------------------------------------------------------------------------
+// DELETE /api/admin/corrections/:id
+// ---------------------------------------------------------------------------
+
+describe('DELETE /api/admin/corrections/:id', () => {
+  const CID = '11111111-1111-4111-8111-111111111111';
+
+  it('reloads game data after deleting so the removed correction stops applying', async () => {
+    const services = createMockServices();
+    const res = await request(buildApp(services))
+      .delete(`/api/admin/corrections/${CID}`)
+      .set('Authorization', bearerHeader());
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ deleted: true });
+    expect(services.correctionStore.delete).toHaveBeenCalledWith(CID);
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledOnce();
+  });
+
+  it('does not reload when the correction does not exist', async () => {
+    const services = createMockServices({
+      correctionStore: { insert: vi.fn(), list: vi.fn(), delete: vi.fn().mockReturnValue(false) },
+    });
+    const res = await request(buildApp(services))
+      .delete(`/api/admin/corrections/${CID}`)
+      .set('Authorization', bearerHeader());
+
+    expect(res.status).toBe(404);
+    expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
+  });
+});
