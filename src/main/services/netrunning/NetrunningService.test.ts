@@ -152,6 +152,83 @@ describe('NetrunningService', () => {
       expect(floors[2].ice.length).toBeGreaterThan(0);
     });
 
+    // #280: floor_count is only a prompt hint; the model may return a flat or a branched result
+    const mockFloors = (levels: string[]): NetFloor[] =>
+      levels.map((level) => ({
+        level,
+        floor_type: 'empty' as const,
+        description: `Floor ${level}`,
+        ice: [],
+      }));
+
+    it('returns a flat 3-floor result and dives with floor_count 3', async () => {
+      const campaign = await createCampaign();
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+        text: JSON.stringify(mockFloors(['0', '1', '2'])),
+        provider: 'cli',
+      });
+
+      const floors = await service.generateArchitecture(campaign.id, 3, 'flat-net');
+      expect(floors).toHaveLength(3);
+
+      const dive = await service.initiateDive(campaign.id, 'flat-net');
+      expect(dive.floor_count).toBe(3);
+      expect(dive.floors).toHaveLength(3);
+      expect(dive.terminal_floor_levels).toEqual(['2']);
+    });
+
+    it('does not trim a branched result: 4 elements for a 3-floor request', async () => {
+      const campaign = await createCampaign();
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+        text: JSON.stringify(mockFloors(['0', '1', '2a', '2b'])),
+        provider: 'cli',
+      });
+
+      const floors = await service.generateArchitecture(campaign.id, 3, 'branch-net');
+      expect(floors.map((f) => f.level)).toEqual(['0', '1', '2a', '2b']);
+
+      const loaded = await service.loadArchitecture(campaign.id, 'branch-net');
+      expect(loaded?.map((f) => f.level)).toEqual(['0', '1', '2a', '2b']);
+
+      const dive = await service.initiateDive(campaign.id, 'branch-net');
+      expect(dive.floor_count).toBe(4);
+      expect(dive.floors).toHaveLength(4);
+      // Characterisation of the current rule (last element is terminal), not a spec: both 2a and 2b
+      // could arguably be terminal. Update if branch terminals are ever modelled.
+      expect(dive.terminal_floor_levels).toEqual(['2b']);
+    });
+
+    it('template fallback honours floor_count over difficulty', async () => {
+      const campaign = await createCampaign();
+      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('LLM timeout'));
+
+      const floors = await service.generateArchitecture(campaign.id, 2, undefined, undefined, 5);
+
+      // The fallback is not normalised, so assert count and levels only
+      expect(floors).toHaveLength(5);
+      expect(floors.map((f) => f.level)).toEqual(['0', '1', '2', '3', '4']);
+    });
+
+    it.each([0, 21, 2.5, '5' as unknown as number, NaN])(
+      'rejects an invalid floor_count (%s) without calling the LLM',
+      async (bad) => {
+        const campaign = await createCampaign();
+
+        await expect(
+          service.generateArchitecture(campaign.id, 2, undefined, undefined, bad)
+        ).rejects.toThrow('floor_count must be an integer between 1 and 20');
+        expect(mockLLMClient.complete).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([2.5, NaN])('rejects a non-integer difficulty (%s)', async (bad) => {
+      const campaign = await createCampaign();
+
+      await expect(service.generateArchitecture(campaign.id, bad)).rejects.toThrow(
+        'Difficulty must be between 1 and 10'
+      );
+    });
+
     it('should sanitize context parameter (SEC-2)', async () => {
       const campaign = await createCampaign();
 
