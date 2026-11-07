@@ -113,6 +113,7 @@ function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
     optBool(i.concealable) &&
     optNum(i.magazine) &&
     optOneOf(i.quality, WEAPON_QUALITIES) &&
+    (i.hands === undefined || i.hands === 1 || i.hands === 2) &&
     optStr(i.category, 100) &&
     optStr(i.notes, 1000) &&
     optStr(i.description, 2000) &&

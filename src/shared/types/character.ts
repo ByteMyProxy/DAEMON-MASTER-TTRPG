@@ -54,6 +54,8 @@ export interface CharacterArmor {
   body_sp: { current: number; max: number };
   head_name?: string;
   body_name?: string;
+  /** Wizard-selected shield (catalog armor name); seeded to inventory server-side, not equipped. */
+  shield_name?: string;
 }
 
 export interface CharacterSkill {

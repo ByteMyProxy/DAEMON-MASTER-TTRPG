@@ -10,6 +10,7 @@ import {
   FASHION_BUDGET,
 } from './compliance';
 import { STAT_NAMES } from './wizardState';
+import { getArmor } from '@shared/data/GameDataLoader';
 import type { StepProps } from './WizardShell';
 import type {
   CharacterWeapon,
@@ -268,6 +269,17 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
                 </span>
               )}
             </div>
+            {state.armorSelections.shield && (
+              <div className="bg-surface rounded-none px-3 py-1.5 col-span-2">
+                <span className="text-text-muted text-xs">Shield HP:</span>{' '}
+                <span className="font-medium">
+                  {getArmor().find((a) => a.name === state.armorSelections.shield)?.hp ?? '—'}
+                </span>
+                <span className="text-text-muted text-xs ml-1">
+                  ({state.armorSelections.shield})
+                </span>
+              </div>
+            )}
           </div>
         ) : (
           <p className="text-text-muted text-sm">No armor selected</p>

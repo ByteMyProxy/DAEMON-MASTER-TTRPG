@@ -34,6 +34,7 @@ import {
 } from '../../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
+import { InventoryService } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
@@ -91,17 +92,20 @@ export class CombatService {
   private campaignManager: CampaignManager;
   private gameDataService: GameDataService;
   private dataDir: string;
+  private inventoryService: InventoryService;
 
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
     gameDataService: GameDataService,
     dataDir: string = getDataDir(),
+    inventoryService: InventoryService = new InventoryService(db, gameDataService),
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
     this.gameDataService = gameDataService;
     this.dataDir = dataDir;
+    this.inventoryService = inventoryService;
   }
 
   private getWorldStatePath(campaignId: string): string {
@@ -385,9 +389,37 @@ export class CombatService {
     campaignId: string,
     amount: number,
     location: 'head' | 'body' = 'body',
+    opts: { interposeShield?: boolean } = {},
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
+
+    if (opts.interposeShield === true) {
+      // Core Rulebook p.723: the shield takes the entire attack to its HP; the character takes none.
+      // World state is only read, never written, so no lock is needed; the shield read and write
+      // happen in one SQLite transaction inside damageEquippedShield. `location` is ignored.
+      const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
+      if (!state.character) throw new ValidationError('No character in campaign');
+      const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+      if (!characterId) throw new ValidationError('No shield equipped');
+      const dmg = Math.max(0, Math.floor(safeNumber(amount)));
+      const shield = this.inventoryService.damageEquippedShield(characterId, dmg);
+      const hpNow = this.getCharacterHp(state).current;
+      return {
+        attack: { hit: true, rollResult: 0, dv: 0, critical: false },
+        damage: {
+          raw_damage: dmg,
+          armor_sp: 0,
+          sp_after_ablation: 0,
+          penetrating_damage: 0,
+          location,
+        },
+        hp_before: hpNow,
+        hp_after: hpNow,
+        death_save_required: false,
+        shield,
+      };
+    }
 
     let result: CombatResult | undefined;
 
@@ -796,6 +828,7 @@ export class CombatService {
 
     const hp = this.getCharacterHp(state);
     const armorSp = this.getArmorSp(state);
+    const inventoryCharacterId = this.campaignManager.getCampaignCharacterId(campaignId);
 
     return {
       hp: { current: hp.current, max: hp.max },
@@ -805,6 +838,8 @@ export class CombatService {
       },
       critical_injuries: this.getInjuries(state),
       death_save_penalty: this.getDeathSavePenalty(state),
+      inventory_character_id: inventoryCharacterId,
+      shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
     };
   }
 }
