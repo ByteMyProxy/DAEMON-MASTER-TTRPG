@@ -100,10 +100,46 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.cyberware).toEqual([CYBERWARE]);
     expect(out.skills).toEqual([{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hit things.', cost_multiplier: 1 }]);
     expect(out['critical-injuries']).toEqual([]);
-    expect(out.extraction_metadata.weapons).toEqual({ status: 'success', count: 1 });
-    expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3 });
+    expect(out.extraction_metadata.weapons).toEqual({ status: 'success', count: 1, carried_from_snapshot: true });
+    expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3, carried_from_snapshot: true });
     expect(out.extraction_metadata.skills).toMatchObject({ status: 'success', count: 1 });
+    // categories this run extracted are fresh, not carried
+    expect(out.extraction_metadata.skills).not.toHaveProperty('carried_from_snapshot');
+    expect(out.extraction_metadata['critical-injuries']).not.toHaveProperty('carried_from_snapshot');
     expect(out.extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z');
+  });
+
+  it('a stale snapshot (metadata count 16, no weapons array) is repaired and flagged in every write, never written as-is (#281)', async () => {
+    const stale = existingExpansion({ weapons: undefined });
+    stale.extraction_metadata = { ...stale.extraction_metadata, weapons: { status: 'success', count: 16 } };
+    await fs.writeFile(outputPath, JSON.stringify(stale), 'utf-8');
+    const writeSpy = vi.spyOn(fs, 'writeFile');
+    const llm = createRoutedLlm(cat => (cat === 'skills'
+      ? [{ name: 'Brawling', stat: 'DEX', category: 'fighting', description: 'Hit things.' }]
+      : []));
+
+    await extract(['skills'], llm);
+
+    const expectedWeapons = {
+      status: 'suspicious', count: 0, count_corrected_from: 16, carried_from_snapshot: true,
+      suspicious_reason: 'recorded count did not match items; re-extract',
+    };
+    const writes = writeSpy.mock.calls.filter(c => String(c[0]).startsWith(`${outputPath}.tmp.`)).map(c => JSON.parse(c[1] as string));
+    expect(writes.length).toBeGreaterThanOrEqual(2); // >= 1 checkpoint + final
+    for (const w of writes) {
+      expect(w.weapons).toEqual([]);
+      expect(w.extraction_metadata.weapons).toEqual(expectedWeapons);
+      // the untouched, consistent category is only flagged
+      expect(w.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3, carried_from_snapshot: true });
+      expect(passesMetadataShape(w.extraction_metadata)).toBe(true);
+    }
+    const out = await readOutput();
+    expect(out.weapons).toEqual([]);
+    expect(out.extraction_metadata.weapons).toEqual(expectedWeapons);
+    // the category this run extracted is untouched by the reconcile step
+    expect(out.extraction_metadata.skills).toMatchObject({ status: 'success', count: 1 });
+    expect(out.extraction_metadata.skills).not.toHaveProperty('count_corrected_from');
+    expect(out.extraction_metadata.skills).not.toHaveProperty('carried_from_snapshot');
   });
 
   it('every checkpoint keeps untouched categories, has extracted_at and passes the metadata shape check', async () => {
@@ -149,7 +185,7 @@ describe('targeted re-extract (real fs)', () => {
 
     const out = await readOutput();
     expect(out.cyberware).toEqual([CYBERWARE]);
-    expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3 });
+    expect(out.extraction_metadata.cyberware).toEqual({ status: 'success', count: 1, low_confidence_count: 3, carried_from_snapshot: true });
     expect(out.gear.map((g: any) => g.name)).toEqual(['Torch']);
   });
 
@@ -191,6 +227,10 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.skills).toHaveLength(1);
     expect(out.weapons).toEqual([]);
     expect(Object.keys(out.extraction_metadata)).toEqual(expect.arrayContaining(['weapons', 'skills', 'weapon-attachments', 'extracted_at']));
+    // no snapshot, nothing carried: no category is flagged (#281)
+    for (const [key, meta] of Object.entries<any>(out.extraction_metadata)) {
+      if (meta && typeof meta === 'object' && 'status' in meta) expect(meta, key).not.toHaveProperty('carried_from_snapshot');
+    }
   });
 
   it('0 new items is not allEmpty when the merged expansion still has items', async () => {

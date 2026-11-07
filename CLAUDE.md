@@ -149,6 +149,7 @@ Pipeline: cache check → Docling/web extraction → reference doc → human val
 - **Template**: `.omc/reference/_template.md` (category field mappings for all 7 data types)
 - **PDF cache**: `.omc/cache/{sourcebook}.md` (persisted Docling markdown exports)
 - **JSON output**: `src/shared/data/cyberpunk-red/{category}.json`
+- **Metadata invariant**: `extraction_metadata[cat].count` always equals the written array length. `reconcileExpansionMetadata` (`src/main/utils/expansionMetadata.ts`) enforces it at every write point (extractor checkpoint and final merge, admin `writeExpansionSafe`): a stale count is replaced and the old value kept in `count_corrected_from`; a `success` category left with no items becomes `suspicious`. Categories a targeted re-extract keeps from the previous file carry `carried_from_snapshot: true`. Entries are copied, never mutated (snapshot entries are frozen).
 
 Note: The extraction command produces JSON files only. Extracted data is picked up automatically by `GameDataService` (reload after extraction) and reaches the renderer through `/api/catalog`; there is no per-category integration step in `GameDataLoader.ts`.
 

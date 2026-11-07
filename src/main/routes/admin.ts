@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'crypto';
 import type { ServiceRequest } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { rejectIfExtracting } from '../utils/extractionGuard.js';
+import { reconcileExpansionMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
@@ -334,6 +335,13 @@ function readExpansionSafe(filePath: string, res: Response): string | null {
  */
 function writeExpansionSafe(svc: ServiceRequest['services'], slug: string, filePath: string, parsed: unknown, res: Response): boolean {
   rejectIfExtracting(svc.db, slug);
+  // Safety net (#281): no admin write may leave extraction_metadata[cat].count different from the array
+  // length. Metadata only; items are never touched, and a file without extraction_metadata stays as is.
+  if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+    for (const fix of reconcileExpansionMetadata(parsed as Record<string, unknown>)) {
+      console.warn('[admin] extraction_metadata.%s.count %d did not match %d items; corrected', fix.category, fix.recorded, fix.actual);
+    }
+  }
   const out = JSON.stringify(parsed);
   if (Buffer.byteLength(out, 'utf-8') > MAX_EXPANSION_FILE_BYTES) {
     res.status(413).json({ error: EXPANSION_TOO_LARGE_ERROR });
@@ -864,6 +872,7 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
     }
     // Upsert: replace existing item with same name rather than appending a duplicate.
     const arr = parsed[category] as unknown[];
+    const lengthBefore = arr.length;
     // Correction key of the approved item (`location:name` for critical injuries)
     const safeKey = catalogItemKey(category as CatalogCategory, safe);
     const existingIdx = safeKey !== undefined
@@ -873,6 +882,17 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
       arr[existingIdx] = safe;
     } else {
       arr.push(safe);
+    }
+
+    // Keep the recorded count in step with the edit, but only when it was consistent before it:
+    // an already drifted count is left for writeExpansionSafe to record in count_corrected_from (#281).
+    const approveMeta = parsed.extraction_metadata;
+    if (approveMeta && typeof approveMeta === 'object' && !Array.isArray(approveMeta)) {
+      const catMeta = (approveMeta as Record<string, unknown>)[category];
+      if (catMeta && typeof catMeta === 'object' && !Array.isArray(catMeta)
+        && (catMeta as Record<string, unknown>).count === lengthBefore) {
+        (catMeta as Record<string, unknown>).count = arr.length;
+      }
     }
 
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
