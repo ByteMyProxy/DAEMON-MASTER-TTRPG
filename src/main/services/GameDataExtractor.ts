@@ -19,6 +19,7 @@ import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { AMMO_COST_UNITS, AMMO_TYPES, CHARACTER_STATS, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { reconcileExpansionMetadata } from '../utils/expansionMetadata.js';
+import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import {
   COSTED_CATEGORIES,
   CORE_SKILL_COUNT,
@@ -26,6 +27,7 @@ import {
   INJURY_ROWS_PER_LOCATION,
   collapseX2Names,
   dedupKey,
+  dedupNameKey,
   deriveFields,
   evidenceLineIndices,
   hasEvidence,
@@ -846,6 +848,7 @@ const GEAR_SCHEMA = {
     // Cross-category optional fields — retained when gear items are routed to other buckets.
     // Armor
     sp:      { type: 'number', minimum: 0 },
+    hp:      { type: 'number', minimum: 0, maximum: 200 },  // shields only (#282); same bound as ARMOR_SCHEMA.hp
     penalty: { type: 'number', minimum: -10, maximum: 0 },
     covers:  { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
     // Weapons
@@ -1131,6 +1134,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   notes?: string;
   // Armor fields — populate if this item is protective armor:
   sp?: number;           // Stopping Power
+  hp?: number;           // Hit Points (shields only; use hp instead of sp)
   penalty?: number;      // EV penalty as a negative integer (e.g., -2); use 0 if none
   covers?: ('head' | 'body')[];
   // Weapon fields — populate if this item is a weapon:
@@ -1530,7 +1534,7 @@ export class GameDataExtractor {
         for (const cat of COSTED_CATEGORIES.filter(c => c !== 'gear')) {
           for (const item of catResults[cat]?.items ?? []) {
             const name = (item as { name?: string }).name;
-            if (name) claimedNames.set(name.toLowerCase(), cat);
+            if (name) claimedNames.set(dedupNameKey(name), cat);
           }
         }
         if (claimedNames.size > 0) {
@@ -1538,8 +1542,8 @@ export class GameDataExtractor {
           const before = catResults.gear.items.length;
           catResults.gear.items = catResults.gear.items.filter(item => {
             const name = (item as { name?: string }).name;
-            if (name && claimedNames.has(name.toLowerCase())) {
-              dedupDropped.push({ name, winning_category: claimedNames.get(name.toLowerCase())! });
+            if (name && claimedNames.has(dedupNameKey(name))) {
+              dedupDropped.push({ name, winning_category: claimedNames.get(dedupNameKey(name))! });
               return false;
             }
             return true;
@@ -1613,6 +1617,7 @@ export class GameDataExtractor {
         const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
         const routingDrops: Array<{ name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> }> = [];
         const remainingGear: unknown[] = [];
+        let armorCoversInferred = false;
         for (const item of catResults.gear.items) {
           const raw = (item as { category?: string }).category ?? '';
           const key = raw.trim().toLowerCase();
@@ -1631,6 +1636,41 @@ export class GameDataExtractor {
           // fieldTarget only fires when labelTarget is absent (no recognisable category label).
           const target = (labelTarget !== undefined ? labelTarget : fieldTarget) ?? null;
           if (target && target !== 'gear') {
+            const itemName = typeof (item as Record<string, unknown>).name === 'string'
+              ? (item as Record<string, unknown>).name as string
+              : 'unknown';
+            // Preserve sanitized original item so the re-extract LLM has context (e.g. original category label).
+            // Built from the row as the gear pass produced it, never from the normalised copy (#282).
+            const buildOriginalItem = (): Record<string, unknown> => {
+              const originalItem: Record<string, unknown> = {};
+              for (const k of Object.keys(item as Record<string, unknown>)) {
+                if (!PROTO_KEYS.has(k)) originalItem[k] = (item as Record<string, unknown>)[k];
+              }
+              return originalItem;
+            };
+
+            // A targeted run discards a bucket for a category it does not extract (final merge), so a row routed
+            // there would vanish. List it with a reason instead (#282). Full runs hold every category: no effect.
+            if (!runCategories.has(target)) {
+              routingDrops.push({ name: itemName, target, ajv_errors: 'target category not in this run', original_item: buildOriginalItem() });
+              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' not kept: ${target} is not part of this run`);
+              continue;
+            }
+
+            // Armor needs `covers`, which the gear schema leaves optional: infer it from the row's name (#282).
+            let candidate: unknown = item;
+            let coversInferred = false;
+            if (target === 'armor') {
+              const normalized = normalizeRoutedArmor(item as Record<string, unknown>);
+              if (normalized.dropReason) {
+                routingDrops.push({ name: itemName, target, ajv_errors: normalized.dropReason, original_item: buildOriginalItem() });
+                console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: shield row without hp`);
+                continue;
+              }
+              candidate = normalized.item;
+              coversInferred = normalized.coversInferred;
+            }
+
             // Ensure target bucket exists in catResults
             if (!catResults[target]) {
               catResults[target] = { metadata: { status: 'success', count: 0 }, items: [] };
@@ -1641,19 +1681,12 @@ export class GameDataExtractor {
             // false rejections. Items failing destination validation are dropped — #146
             // provides the remediation path for recovering these items via audit.
             const destValidate = VALIDATORS[target];
-            if (destValidate(item)) {
-              catResults[target]!.items.push(item);
+            if (destValidate(candidate)) {
+              catResults[target]!.items.push(candidate);
+              if (coversInferred) armorCoversInferred = true;
             } else {
-              const itemName = typeof (item as Record<string, unknown>).name === 'string'
-                ? (item as Record<string, unknown>).name as string
-                : 'unknown';
               const ajvErrors = (destValidate.errors ?? []).map(e => `${e.instancePath || '(root)'} ${e.message}`).join('; ');
-              // Preserve sanitized original item so the re-extract LLM has context (e.g. original category label)
-              const originalItem: Record<string, unknown> = {};
-              for (const k of Object.keys(item as Record<string, unknown>)) {
-                if (!PROTO_KEYS.has(k)) originalItem[k] = (item as Record<string, unknown>)[k];
-              }
-              routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500), original_item: originalItem });
+              routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500), original_item: buildOriginalItem() });
               console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
             }
           } else {
@@ -1669,6 +1702,14 @@ export class GameDataExtractor {
           count: remainingGear.length,
           ...(routingDrops.length > 0 ? { dropped_routing_items: routingDrops } : {}),
         };
+        // Zones set in code (not read from the source) are announced like the other derived fields (#282).
+        if (armorCoversInferred && catResults.armor) {
+          const existing = catResults.armor.metadata.derived_fields ?? [];
+          catResults.armor.metadata = {
+            ...catResults.armor.metadata,
+            derived_fields: existing.includes('covers') ? existing : [...existing, 'covers'],
+          };
+        }
         if (routedCount > 0) {
           // Update routed-to buckets' metadata counts. Routing (GEAR_ROUTING_MAP, inferCategoryFromFields)
           // never targets skills, critical-injuries, ammunition or weapon-attachments, so this list
