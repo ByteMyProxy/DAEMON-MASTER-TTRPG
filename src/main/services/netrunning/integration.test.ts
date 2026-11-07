@@ -15,6 +15,9 @@ const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
 
 const HAS_CLAUDE_CLI = (() => { try { execSync('which claude', { stdio: 'pipe' }); return true; } catch { return false; } })();
 
+// Live-LLM test: opt-in only, so the default suite makes no LLM calls and stays deterministic
+const RUN_LIVE = process.env.RUN_LIVE_LLM_TESTS === '1' && HAS_CLAUDE_CLI;
+
 function sanitizeOutput(text: string): string {
   return text.replace(/sk-[a-zA-Z0-9-_]{20,}/g, '[REDACTED]');
 }
@@ -43,7 +46,7 @@ async function createCampaignWithCharacter(campaignManager: CampaignManager) {
   return campaign;
 }
 
-describe.skipIf(!HAS_CLAUDE_CLI)('NetrunningService Integration', () => {
+describe.skipIf(!RUN_LIVE)('NetrunningService Integration', () => {
   let db: DatabaseService;
   let campaignManager: CampaignManager;
   let llmClient: LLMClient;
@@ -75,21 +78,26 @@ describe.skipIf(!HAS_CLAUDE_CLI)('NetrunningService Integration', () => {
     try {
       const campaign = await createCampaignWithCharacter(campaignManager);
 
-      // Generate architecture with difficulty 3
+      // Generate architecture with difficulty 3. The floor count is only a prompt hint and branching
+      // levels (e.g. 2a/2b) are valid, so assert invariants, never an exact count (#280).
       console.log('Generating architecture with LLM...');
       const floors = await service.generateArchitecture(campaign.id, 3);
 
       expect(floors).toBeDefined();
-      expect(floors.length).toBe(3);
+      expect(floors.length).toBeGreaterThanOrEqual(1);
+      expect(floors.length).toBeLessThanOrEqual(20);
       console.log(`Generated ${floors.length} floors`);
 
       for (let i = 0; i < floors.length; i++) {
         const floor = floors[i];
-        expect(floor.level).toBe(String(i));
+        expect(floor.level).toBeTruthy();
         expect(floor.description).toBeTruthy();
         console.log(`Floor ${i}: ${floor.description}`);
         console.log(`  ICE count: ${floor.ice?.length || 0}`);
       }
+      // Model-quality check: the service does not dedupe levels, so this can fail on odd model output
+      const levels = floors.map((f) => f.level);
+      expect(new Set(levels).size).toBe(floors.length);
 
       // Save architecture
       await service.saveArchitecture(campaign.id, 'test-net', floors);
@@ -99,23 +107,25 @@ describe.skipIf(!HAS_CLAUDE_CLI)('NetrunningService Integration', () => {
       const diveState = await service.initiateDive(campaign.id, 'test-net');
       expect(diveState.active).toBe(true);
       expect(diveState.current_floor).toBe(0);
-      expect(diveState.floor_count).toBe(3);
-      expect(diveState.floors).toHaveLength(3);
+      expect(diveState.floor_count).toBe(floors.length);
+      expect(diveState.floors).toHaveLength(floors.length);
       console.log('Dive initiated on floor 0');
 
       // Check ICE on current floor
       const currentFloor = diveState.floors[diveState.current_floor];
       console.log(`Current floor ICE count: ${currentFloor.ice?.length || 0}`);
 
-      // Move up to floor 1
-      const movedState = await service.moveFloor(campaign.id, 'up');
-      expect(movedState.current_floor).toBe(1);
-      expect(movedState.encounter_log).toContain('Moved up to floor 1');
-      console.log('Moved up to floor 1');
+      // Move up to floor 1 (only possible when the architecture has more than one floor)
+      if (floors.length > 1) {
+        const movedState = await service.moveFloor(campaign.id, 'up');
+        expect(movedState.current_floor).toBe(1);
+        expect(movedState.encounter_log).toContain('Moved up to floor 1');
+        console.log('Moved up to floor 1');
 
-      // Check ICE on floor 1
-      const floor1 = movedState.floors[1];
-      console.log(`Floor 1 ICE count: ${floor1.ice?.length || 0}`);
+        // Check ICE on floor 1
+        const floor1 = movedState.floors[1];
+        console.log(`Floor 1 ICE count: ${floor1.ice?.length || 0}`);
+      }
 
       // End dive
       const endedState = await service.endDive(campaign.id);
