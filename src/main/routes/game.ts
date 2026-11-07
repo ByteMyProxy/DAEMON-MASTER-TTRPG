@@ -22,6 +22,12 @@ function validateCampaignId(id: unknown): string {
   return id;
 }
 
+function validateInventoryId(id: unknown): string {
+  if (!id || typeof id !== 'string') throw new ValidationError('inventory_id required');
+  if (!isValidUUID(id)) throw new ValidationError('Invalid inventory_id format');
+  return id;
+}
+
 function validateStat(value: unknown, name: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > 10) {
     throw new ValidationError(`${name} must be a number between 1 and 10`);
@@ -283,6 +289,26 @@ router.post('/repair-armor', async (req: Request, res: Response, next: NextFunct
     }
 
     const result = await svc.combatService.repairArmor(validCampaignId, validLocation, validAmount);
+
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 6b. POST /repair-shield - Repair one owned shield to max HP (Core Rulebook PDF p.723, p.480 Item Repair).
+// Reads only campaign_id and inventory_id; any HP/amount in the body is ignored. A foreign row, an unknown
+// row and a campaign without a campaign character all return 404 'Inventory item' (unlike interpose's 400
+// 'No shield equipped', which targets "the equipped shield" rather than a named row).
+router.post('/repair-shield', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
+
+    const validCampaignId = validateCampaignId(campaign_id);
+    const validInventoryId = validateInventoryId(inventory_id);
+
+    const result = await svc.combatService.repairShield(validCampaignId, validInventoryId);
 
     res.json(result);
   } catch (error) {
