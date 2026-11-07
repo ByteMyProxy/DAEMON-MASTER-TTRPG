@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
+import { slotArmors } from './armorSlots';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
 import { apiClient } from '@/lib/api';
 import { useSourcebookStore } from '@/state/sourcebookStore';
@@ -28,14 +29,8 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   const budget = useMemo(() => computeEquipmentBudget(state), [state]);
   const remaining = EQUIPMENT_BUDGET - budget.spent;
 
-  const headArmors = useMemo(
-    () => filteredArmor.filter((a) => a.covers?.includes('head')),
-    [filteredArmor]
-  );
-  const bodyArmors = useMemo(
-    () => filteredArmor.filter((a) => a.covers?.includes('body')),
-    [filteredArmor]
-  );
+  const headArmors = useMemo(() => slotArmors(filteredArmor, 'head'), [filteredArmor]);
+  const bodyArmors = useMemo(() => slotArmors(filteredArmor, 'body'), [filteredArmor]);
 
   const selectedHead = state.armorSelections.head;
   const selectedBody = state.armorSelections.body;

@@ -81,7 +81,7 @@ function makeDb(opts: { doc?: unknown; extracting?: boolean } = {}) {
     get: vi.fn().mockReturnValue(
       sql.includes("game_data_status = 'extracting'") && sql.includes('source_name = ?')
         ? (opts.extracting ? { 1: 1 } : undefined)
-        : opts.doc,
+        : sql.includes('id != ?') ? undefined /* #283 sibling lookup: no other row shares the source_name */ : opts.doc,
     ),
     run,
   }));

@@ -181,6 +181,31 @@ describe('DELETE /api/sourcebooks/:id reserved source names (#265 Phase B2)', ()
   });
 });
 
+describe('DELETE /api/sourcebooks/:id shared source_name (#283)', () => {
+  const ID = '44444444-4444-4444-8444-444444444444';
+  const OTHER = '55555555-5555-4555-8555-555555555555';
+
+  it('deleting an orphan row that shares source_name with a real book keeps the real book collection, files and cache', async () => {
+    const services = createMockServices();
+    const db = services.db.getDatabase();
+    const get = db.prepare('x').get as ReturnType<typeof vi.fn>;
+    // 1st get = this row; 2nd = rejectIfExtracting (none); 3rd = sibling row with the same source_name
+    get.mockReturnValueOnce({ id: ID, source_name: 'my-book', md_cache_path: 'my-book.md' });
+    get.mockReturnValueOnce(null);
+    get.mockReturnValueOnce({ id: OTHER });
+    const fsp = (await import('fs/promises')).default;
+    (fsp.unlink as ReturnType<typeof vi.fn>).mockClear();
+    const res = await request(buildApp(services)).delete(`/api/sourcebooks/${ID}`);
+    expect(res.status).toBe(204);
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+    expect(fsp.unlink).not.toHaveBeenCalled();
+    // the orphan row itself is still removed
+    const run = db.prepare('x').run as ReturnType<typeof vi.fn>;
+    expect(run).toHaveBeenCalledWith(ID);
+  });
+});
+
 describe('DELETE vs re-extract race (#259 security)', () => {
   const ID = '77777777-7777-4777-8777-777777777777';
 
@@ -188,8 +213,8 @@ describe('DELETE vs re-extract race (#259 security)', () => {
     const services = createMockServices();
     const get = services.db.getDatabase().prepare('x').get as ReturnType<typeof vi.fn>;
     const row = { id: ID, source_name: 'my-book', md_cache_path: null, game_data_status: 'extraction_complete' };
-    // DELETE: doc lookup, extraction guard (none running); then re-extract lookup, second DELETE lookup + guard
-    get.mockReturnValueOnce(row).mockReturnValueOnce(null).mockReturnValueOnce(row).mockReturnValueOnce(row).mockReturnValueOnce(null);
+    // DELETE: doc lookup, extraction guard (none running), sibling lookup (#283, none); then re-extract lookup, second DELETE lookup + guard
+    get.mockReturnValueOnce(row).mockReturnValueOnce(null).mockReturnValueOnce(null).mockReturnValueOnce(row).mockReturnValueOnce(row).mockReturnValueOnce(null);
     let release!: () => void;
     (services.chromadb.deleteCollection as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise<void>(r => { release = r; }));
     const app = buildApp(services);
