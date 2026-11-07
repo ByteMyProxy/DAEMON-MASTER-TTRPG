@@ -36,6 +36,29 @@ export interface CombatResult {
   critical_injury?: ActiveCriticalInjury;
   death_save_required: boolean;
   weapon_jammed?: boolean;
+  /** Present only when the hit was interposed with a shield (issue #286). */
+  shield?: ShieldInterposeResult;
+}
+
+/** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */
+export interface ShieldInterposeResult {
+  inventory_id: string;
+  name: string;
+  hp_before: number;
+  hp_after: number;
+  hp_max: number;
+  absorbed: number;
+  excess_lost: number;
+  destroyed: boolean;
+}
+
+/** One owned shield row with its own HP. */
+export interface ShieldSummary {
+  inventory_id: string;
+  name: string;
+  current: number;
+  max: number;
+  equipped: boolean;
 }
 
 export interface DeathSaveResult {
@@ -92,4 +115,8 @@ export interface CombatStatus {
   critical_injuries: ActiveCriticalInjury[];
   /** Total: running penalty (0-50) + death_save_penalty of every injury whose effect is active. */
   death_save_penalty: number;
+  /** Campaign character's inventory id (null when the campaign has no character row). */
+  inventory_character_id: string | null;
+  /** Owned shields of the campaign character (empty without a character row). */
+  shields: ShieldSummary[];
 }

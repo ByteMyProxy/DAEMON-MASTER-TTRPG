@@ -65,6 +65,12 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
       if (cat) spent += cat.cost;
     }
   }
+  // Shield (one at most, carried in addition to head/body armor)
+  const shieldName = state.armorSelections?.shield;
+  if (shieldName) {
+    const cat = armorCatalog.find((a) => a.name === shieldName);
+    if (cat) spent += cat.cost;
+  }
 
   // Cyberware (fashionware → fashion budget, rest → equipment budget)
   for (const c of state.character.cyberware || []) {
