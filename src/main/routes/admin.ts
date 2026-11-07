@@ -5,7 +5,7 @@ import { timingSafeEqual } from 'crypto';
 import type { ServiceRequest } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { rejectIfExtracting } from '../utils/extractionGuard.js';
-import { reconcileExpansionMetadata } from '../utils/expansionMetadata.js';
+import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
@@ -374,7 +374,7 @@ router.get('/expansion-metadata/:slug', async (req: Request, res: Response, next
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     res.json({
       slug,
-      extraction_metadata: parsed.extraction_metadata ?? null,
+      extraction_metadata: redactCategoryErrors(parsed.extraction_metadata ?? null),
       normalization_warnings: (parsed.extraction_metadata as Record<string, unknown> | undefined)?.normalization_warnings ?? [],
     });
   } catch (error) {

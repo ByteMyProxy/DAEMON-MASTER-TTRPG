@@ -4,6 +4,7 @@ import type { UploadedSourcebook } from '@/state/sourcebookStore';
 import { ImportProgressCard } from './ImportProgressCard';
 import registryData from '@shared/data/cyberpunk-red/sourcebook-registry.json';
 import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry';
+import { isGameDataFinished } from '@shared/types/rag';
 
 const registry = registryData as SourcebookRegistryEntry[];
 
@@ -13,7 +14,7 @@ interface ImportProgressPanelProps {
 
 function isImportInProgress(s: UploadedSourcebook): boolean {
   if (s.status === 'error' || s.game_data_status === 'error') return false;
-  if (s.status === 'ready' && s.game_data_status === 'extraction_complete') return false;
+  if (s.status === 'ready' && isGameDataFinished(s.game_data_status)) return false;
   return true;
 }
 

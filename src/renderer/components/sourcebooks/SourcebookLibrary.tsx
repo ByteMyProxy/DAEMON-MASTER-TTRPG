@@ -10,16 +10,14 @@ import { ImportProgressCard } from './ImportProgressCard';
 import { ImportProgressPanel } from './ImportProgressPanel';
 import { ExtractionReviewCard } from './ExtractionReviewCard';
 import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry';
+import { isGameDataFinished } from '@shared/types/rag';
 import registryData from '@shared/data/cyberpunk-red/sourcebook-registry.json';
 
 const registry = registryData as SourcebookRegistryEntry[];
 
 function isImportInProgress(s: UploadedSourcebook): boolean {
   if (s.status === 'error' || s.game_data_status === 'error') return false;
-  if (s.status === 'ready' && (
-    s.game_data_status === 'extraction_complete' ||
-    s.game_data_status === 'extraction_failed'
-  )) return false;
+  if (s.status === 'ready' && isGameDataFinished(s.game_data_status)) return false;
   return true;
 }
 
@@ -142,7 +140,9 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
 
   const isBaseline = entry?.slug === 'cyberpunk-red';
   const displayName = entry?.display_name ?? uploaded?.source_name ?? 'Unknown';
-  const isReady = uploaded?.status === 'ready' && uploaded?.game_data_status === 'extraction_complete';
+  // A text-only book (no_game_data) is ready too: its rules text is searchable, it just has no catalog items (#285)
+  const isReady = uploaded?.status === 'ready'
+    && (uploaded?.game_data_status === 'extraction_complete' || uploaded?.game_data_status === 'no_game_data');
 
   useEffect(() => {
     if (!uploaded || !isReady || isBaseline) return;

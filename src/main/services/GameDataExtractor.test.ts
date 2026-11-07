@@ -1735,6 +1735,129 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
   });
 });
 
+// #285: a clean zero-item run ends no_game_data; real failures stay extraction_failed. Expected values are
+// hand-written from the approved plan/milestone (.omc/02_plans/resolved/issue-285.md), never from running the code.
+describe('no_game_data status (#285)', () => {
+  const ALL_CATEGORIES = [
+    'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
+    'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  ];
+  const FAILED_WEAPONS = { status: 'failed', count: 0, error: 'LLM extraction failed for 1 of 1 chunks', failed_chunks: 1 };
+  const PROSE = '# Errata\nClarifications about armor and weapons, with no prices and no tables.';
+  const categoryOf = (sys: string) => /Extract only (\S+) items/.exec(sys)?.[1] ?? '?';
+
+  beforeEach(() => {
+    vi.mocked(fs.readFile).mockReset();
+    vi.mocked(fs.writeFile).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.mkdir).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.rename).mockReset().mockResolvedValue(undefined);
+    vi.mocked(fs.unlink).mockReset().mockResolvedValue(undefined);
+  });
+
+  /** `answer(category, callIndexForThatCategory)` returns text, or throws to simulate a failing LLM call. */
+  async function run(markdown: string, answer: (category: string, call: number) => string) {
+    const db = createMockDb();
+    const calls: Record<string, number> = {};
+    const llm = {
+      complete: vi.fn().mockImplementation(async (sys: string) => {
+        const cat = categoryOf(sys);
+        calls[cat] = (calls[cat] ?? 0) + 1;
+        return { text: answer(cat, calls[cat]), provider: 'cli' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue(markdown);
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+    const runs = db._runMock.mock.calls as unknown[][];
+    const writes = vi.mocked(fs.writeFile).mock.calls;
+    return {
+      status: runs[runs.length - 1][0],
+      written: JSON.parse(writes[writes.length - 1][1] as string),
+      calls,
+    };
+  }
+  const reject = (message = 'LLM CLI timeout'): never => { throw new Error(message); };
+
+  it('(A) every category clean with 0 items ends no_game_data', async () => {
+    const { status, written } = await run(PROSE, () => '[]');
+
+    expect(status).toBe('no_game_data');
+    for (const cat of ALL_CATEGORIES) {
+      expect(written.extraction_metadata[cat], cat).toEqual({ status: 'success', count: 0 });
+      expect(written[cat], cat).toEqual([]);
+    }
+  });
+
+  it('(B) every LLM call rejecting ends extraction_failed and marks the category failed', async () => {
+    const { status, written } = await run('# Sourcebook\nContent here.', () => reject());
+
+    expect(status).toBe('extraction_failed');
+    expect(written.extraction_metadata.weapons).toMatchObject(FAILED_WEAPONS);
+    // evidence categories have no evidence in this text: no LLM call, so they are clean
+    expect(written.extraction_metadata.skills).toEqual({ status: 'success', count: 0 });
+    expect(written.extraction_metadata['critical-injuries']).toEqual({ status: 'success', count: 0 });
+  });
+
+  it('(C) empty and non-JSON LLM output end extraction_failed', async () => {
+    for (const text of ['', 'not json']) {
+      const { status, written } = await run('# Sourcebook\nContent here.', () => text);
+      expect(status, JSON.stringify(text)).toBe('extraction_failed');
+      expect(written.extraction_metadata.weapons, JSON.stringify(text)).toMatchObject(FAILED_WEAPONS);
+    }
+  });
+
+  it('(D) one failing category among clean ones ends extraction_failed, not no_game_data', async () => {
+    const { status, written } = await run(PROSE, cat => (cat === 'weapons' ? reject() : '[]'));
+
+    expect(status).toBe('extraction_failed');
+    expect(written.extraction_metadata.weapons).toMatchObject(FAILED_WEAPONS);
+    expect(written.extraction_metadata.gear).toEqual({ status: 'success', count: 0 });
+  });
+
+  it('(E1) 0 items although the markdown has Cost: lines is suspicious, retried, and ends extraction_failed', async () => {
+    const { status, written } = await run('# Gear\nWidget Cost: 10eb\nDescription.', () => '[]');
+
+    expect(status).toBe('extraction_failed');
+    expect(written.extraction_metadata.weapons).toMatchObject({ status: 'suspicious', auto_retried: true });
+    expect(written.extraction_metadata.weapons).not.toHaveProperty('error');
+    expect(written.extraction_metadata.weapons).not.toHaveProperty('failed_chunks');
+  });
+
+  it('(E2) a suspicious category whose chunks also fail stays suspicious (so the auto-retry runs) and keeps the error', async () => {
+    const { status, written, calls } = await run('# Gear\nWidget Cost: 10eb\nDescription.', () => reject());
+
+    expect(status).toBe('extraction_failed');
+    expect(written.extraction_metadata.weapons).toMatchObject({
+      status: 'suspicious', auto_retried: true, error: 'LLM extraction failed for 1 of 1 chunks', failed_chunks: 1,
+    });
+    expect(calls.weapons).toBe(2); // first pass and the auto-retry
+  });
+
+  it('(F) a failed chunk next to a chunk with items keeps the category success, records failed_chunks, and the run completes', async () => {
+    // Two prose pages of about 16.8 KB each (> MAX_CHUNK_BYTES 25 KB together): 2 chunks, neither has a price or a table row
+    const page = 'lorem ipsum dolor sit amet '.repeat(620);
+    const { status, written, calls } = await run(
+      `## Page 1\n${page}\n## Page 2\n${page}\n`,
+      (cat, call) => {
+        if (cat !== 'weapons') return '[]';
+        return call === 1 ? JSON.stringify([VALID_WEAPON]) : reject();
+      },
+    );
+
+    expect(calls.weapons).toBe(2);
+    expect(status).toBe('extraction_complete');
+    expect(written.weapons).toHaveLength(1);
+    expect(written.extraction_metadata.weapons).toEqual({ status: 'success', count: 1, failed_chunks: 1 });
+  });
+
+  it('(G) a valid non-array answer counts as a failed chunk', async () => {
+    const { status, written } = await run('# Sourcebook\nContent here.', () => '{}');
+
+    expect(status).toBe('extraction_failed');
+    expect(written.extraction_metadata.weapons).toMatchObject(FAILED_WEAPONS);
+  });
+});
+
 describe('buildSystemPrompt verbatim guard (Phase 1)', () => {
   const db = { prepare: vi.fn(() => ({ run: vi.fn(), all: vi.fn(() => []), get: vi.fn() })) };
   const llm = { complete: vi.fn(), parseJSON: vi.fn() };

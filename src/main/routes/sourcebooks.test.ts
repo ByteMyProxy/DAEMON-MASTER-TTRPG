@@ -368,6 +368,82 @@ describe('GET /api/sourcebooks/:id/status', () => {
     });
   });
 
+  it('returns extraction_metadata for a no_game_data book (same as complete/failed) (#285)', async () => {
+    const metadata = {
+      weapons: { status: 'success', count: 0 }, cyberware: { status: 'success', count: 0 },
+      gear: { status: 'success', count: 0 }, armor: { status: 'success', count: 0 },
+      fashion: { status: 'success', count: 0 }, extracted_at: '2026-01-01T00:00:00.000Z',
+    };
+    vi.mocked(fs.stat).mockResolvedValueOnce({ size: 1024 } as any);
+    vi.mocked(fs.readFile).mockResolvedValueOnce(JSON.stringify({
+      sourcebook: 'test-book', version: '1.0', extraction_metadata: metadata,
+      weapons: [], cyberware: [], gear: [], armor: [], fashion: [],
+    }) as any);
+    const services = createMockServices({
+      db: {
+        getDatabase: vi.fn().mockReturnValue({
+          prepare: vi.fn().mockReturnValue({
+            all: vi.fn().mockReturnValue([]),
+            get: vi.fn().mockReturnValue({
+              id: '12345678-1234-4234-8234-123456789012',
+              source_name: 'test-book',
+              status: 'ready',
+              game_data_status: 'no_game_data',
+              error_message: null,
+              processing_started_at: null,
+              stage_timings_json: null,
+            }),
+            run: vi.fn(),
+          }),
+        }),
+      },
+    });
+    const res = await request(buildApp(services)).get('/api/sourcebooks/12345678-1234-4234-8234-123456789012/status');
+
+    expect(res.status).toBe(200);
+    expect(res.body.game_data_status).toBe('no_game_data');
+    expect(res.body.extraction_metadata).toEqual(metadata);
+  });
+
+  it('redacts a raw legacy category error in /status metadata (#285)', async () => {
+    const metadata: Record<string, unknown> = Object.fromEntries(
+      ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'skills',
+        'critical-injuries', 'ammunition', 'weapon-attachments'].map(c => [c, { status: 'success', count: 0 }]),
+    );
+    metadata.weapons = { status: 'failed', count: 0, error: 'SECRET-MARKER at /app/data/x' };
+    metadata.gear = { status: 'failed', count: 0, error: 'LLM extraction failed for 2 of 3 chunks' };
+    metadata.extracted_at = '2026-01-01T00:00:00.000Z';
+    vi.mocked(fs.stat).mockResolvedValueOnce({ size: 1024 } as any);
+    vi.mocked(fs.readFile).mockResolvedValueOnce(JSON.stringify({
+      sourcebook: 'test-book', version: '1.0', extraction_metadata: metadata, weapons: [], gear: [],
+    }) as any);
+    const services = createMockServices({
+      db: {
+        getDatabase: vi.fn().mockReturnValue({
+          prepare: vi.fn().mockReturnValue({
+            all: vi.fn().mockReturnValue([]),
+            get: vi.fn().mockReturnValue({
+              id: '12345678-1234-4234-8234-123456789012',
+              source_name: 'test-book',
+              status: 'ready',
+              game_data_status: 'extraction_failed',
+              error_message: null,
+              processing_started_at: null,
+              stage_timings_json: null,
+            }),
+            run: vi.fn(),
+          }),
+        }),
+      },
+    });
+    const res = await request(buildApp(services)).get('/api/sourcebooks/12345678-1234-4234-8234-123456789012/status');
+
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(res.body)).not.toContain('SECRET-MARKER');
+    expect(res.body.extraction_metadata.weapons.error).toBe('Category extraction failed');
+    expect(res.body.extraction_metadata.gear.error).toBe('LLM extraction failed for 2 of 3 chunks');
+  });
+
   it('returns game_data_status=error on partial failure (RAG ok, GameData failed)', async () => {
     const services = createMockServices({
       db: {

@@ -4,7 +4,7 @@
  * Pure module (no React) so it is testable without a component harness.
  */
 import type { CatalogCategory } from '@shared/types/gamedata';
-import type { ExtractionCategoryMetadata } from '@shared/types/rag';
+import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/types/rag';
 
 /** Extractor order (GameDataExtractor VALID_CATEGORIES): the original 7, then the #259 categories. */
 export const EXTRACTION_ORDER: readonly CatalogCategory[] = [
@@ -28,6 +28,28 @@ const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCat
 
 export function categoryLabel(category: CatalogCategory): string {
   return CATEGORY_LABELS.get(category) ?? category;
+}
+
+/** "<n> chunk(s) failed" for a category whose LLM chunks threw, were unparsable, or answered a non-array (#285). */
+export function failedChunksNote(meta: Pick<ExtractionCategoryMetadata, 'failed_chunks'> | null | undefined): string | null {
+  const n = meta?.failed_chunks;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) return null;
+  return `${n} ${n === 1 ? 'chunk' : 'chunks'} failed`;
+}
+
+/**
+ * True when some category dropped items (schema validation or gear routing) or carries validation warnings:
+ * a book with no catalog items still shows its per-category table then, so the loss stays visible (#285).
+ */
+export function hasExtractionLoss(metadata: ExtractionMetadata | null | undefined): boolean {
+  if (!metadata) return false;
+  return EXTRACTION_ORDER.some(cat => {
+    const meta = metadata[cat];
+    if (!meta) return false;
+    return (typeof meta.dropped_count === 'number' && meta.dropped_count > 0)
+      || (Array.isArray(meta.dropped_routing_items) && meta.dropped_routing_items.length > 0)
+      || (Array.isArray(meta.validation_warnings) && meta.validation_warnings.length > 0);
+  });
 }
 
 export type CategoryBadgeKind = 'incomplete' | 'derived' | 'dropped';

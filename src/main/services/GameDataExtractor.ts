@@ -1333,8 +1333,9 @@ export class GameDataExtractor {
    * Extract game data items from a staged markdown sourcebook.
    *
    * Sets game_data_status='extracting' at entry. The try/finally block guarantees
-   * status is set to 'extraction_complete' on success or 'error' on any exit path,
-   * preventing the document from getting stuck in 'extracting' state.
+   * a terminal status on any exit path, preventing the document from getting stuck in 'extracting' state:
+   * 'extraction_complete' (items found), 'no_game_data' (every category ran clean and found nothing),
+   * 'extraction_failed' (nothing found and a category failed or looked suspicious), or 'error'.
    *
    * @param sourcebookId - Document UUID in the documents table
    * @param stagingPath - Absolute path to the staged markdown file
@@ -1348,7 +1349,7 @@ export class GameDataExtractor {
     options?: { maxItemsPerCategory?: number },
   ): Promise<void> {
     const database = this.db.getDatabase();
-    let finalStatus: 'extraction_complete' | 'extraction_failed' | 'error' = 'error';
+    let finalStatus: 'extraction_complete' | 'extraction_failed' | 'no_game_data' | 'error' = 'error';
 
     // Mark as extracting at entry. The re-extract route also sets this atomically
     // before calling extract(), but the main pipeline relies on this write.
@@ -1458,12 +1459,15 @@ export class GameDataExtractor {
               if (warnings.length > 0) result.metadata.validation_warnings = warnings;
             } catch (err) {
               console.warn(`[GameDataExtractor] validateExtractedItems failed for ${sanitizeLog(cat)}, continuing without validation:`, // nosemgrep: unsafe-formatstring
-                err instanceof Error ? err.message : String(err));
+                err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : sanitizeLog(String(err).slice(0, 200)));
             }
             catResults[cat] = result;
           } catch (err: unknown) {
-            const errMsg = err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200);
-            catResults[cat] = { metadata: { status: 'failed', count: 0, error: errMsg }, items: [] };
+            // The detail (it can carry CLI output) goes to the server log only; the persisted metadata is served
+            // unauthenticated by /status and /extraction-summary, so it holds fixed text (#285).
+            console.warn('[GameDataExtractor] Category extraction failed for %s:', sanitizeLog(cat), // nosemgrep: unsafe-formatstring
+              err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : sanitizeLog(String(err).slice(0, 200)));
+            catResults[cat] = { metadata: { status: 'failed', count: 0, error: 'Category extraction failed' }, items: [] };
           }
           done++;
           database
@@ -1771,9 +1775,16 @@ export class GameDataExtractor {
       // allEmpty is judged on the merged expansion: a targeted run that found nothing new still
       // completes when untouched categories hold items.
       const allEmpty = VALID_CATEGORIES.every(cat => expansion[cat].length === 0);
-      finalStatus = allEmpty ? 'extraction_failed' : 'extraction_complete';
+      // A clean zero (no_game_data) needs every WRITTEN entry to be `success`: read the metadata after
+      // reconcileExpansionMetadata, not metaByCategory, so a carried entry that lost its data (success with a
+      // count but an empty array, downgraded to suspicious by the reconcile) is a failure, not "no data" (#285).
+      const writtenMeta = expansion.extraction_metadata as unknown as Record<string, ExtractionCategoryMetadata | undefined>;
+      const allClean = VALID_CATEGORIES.every(cat => writtenMeta[cat]?.status === 'success');
+      finalStatus = !allEmpty ? 'extraction_complete' : allClean ? 'no_game_data' : 'extraction_failed';
 
-      if (allEmpty) {
+      if (allEmpty && allClean) {
+        console.log(`[GameDataExtractor] No game data in ${sanitizeLog(sourceName)}: all categories ran clean with 0 items`);
+      } else if (allEmpty) {
         const expectedButEmpty = [...(expectedCategories ?? [])].filter(
           cat => (catResults[cat as ValidCategory]?.metadata.count ?? 0) === 0
         );
@@ -2349,6 +2360,9 @@ export class GameDataExtractor {
 
     // Pass 2: LLM extraction (pre-filtered chunks only).
     const allRaw: Record<string, unknown>[] = [];
+    // Chunks whose call threw, whose output could not be parsed, or whose answer was not an array. A category with
+    // no items and failed chunks is "could not read", not "found nothing" (#285).
+    let failedChunks = 0;
     for (const chunk of chunks) {
       try {
         const response = await this.llmClient.complete(systemPrompt, chunk);
@@ -2360,12 +2374,16 @@ export class GameDataExtractor {
           // SEC: keep only plain objects; malformed entries (null, numbers, strings, arrays) never reach the pipeline.
           allRaw.push(...parsed.filter(isPlainObject).slice(0, remaining));
           if (allRaw.length >= maxItemsPerCategory) { break; }
+        } else {
+          failedChunks++;
+          console.warn('[GameDataExtractor] Non-array answer for %s in %s', category, sanitizeLog(sourceName));
         }
       } catch (err) {
         // Chunk-level failure: log and continue with remaining chunks.
+        failedChunks++;
         console.warn(
           `[GameDataExtractor] Chunk extraction failed for ${category} in ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
-          err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200),
+          err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : sanitizeLog(String(err).slice(0, 200)),
         );
       }
     }
@@ -2424,6 +2442,7 @@ export class GameDataExtractor {
       : (markdown.includes('Cost:') || (category === 'armor' && this.hasTableHeader(markdown, category)));
     let status: ExtractionCategoryStatus = 'success';
     let suspicious_reason: string | undefined;
+    let error: string | undefined;
 
     if (valid.length === 0 && suspiciousSignal) {
       status = 'suspicious';
@@ -2431,6 +2450,13 @@ export class GameDataExtractor {
         ? '0 items extracted although the document contains this category\'s table or list'
         : '0 items extracted for category that may cover priced items in document';
       console.warn('[GameDataExtractor] %s: 0 valid items for %s (suspicious)', category, sanitizeLog(sourceName));
+    }
+
+    // Nothing usable and at least one chunk failed: record it. A suspicious category stays suspicious (the
+    // auto-retry only looks at suspicious ones); otherwise it is failed. Fixed text, numbers only (#285).
+    if (failedChunks > 0 && valid.length === 0) {
+      error = `LLM extraction failed for ${failedChunks} of ${chunks.length} chunks`;
+      if (status === 'success') status = 'failed';
     }
 
     let incomplete_reason: string | undefined;
@@ -2447,6 +2473,8 @@ export class GameDataExtractor {
       ...(lowConfidenceCount > 0 ? { low_confidence_count: lowConfidenceCount } : {}),
       ...(tableOnlyCount > 0 ? { table_only_count: tableOnlyCount } : {}),
       ...(truncatedCount > 0 ? { truncated_count: truncatedCount } : {}),
+      ...(failedChunks > 0 ? { failed_chunks: failedChunks } : {}),
+      ...(error ? { error } : {}),
       ...(suspicious_reason ? { suspicious_reason } : {}),
       ...(incomplete_reason ? { incomplete_reason } : {}),
       ...(derivedFields.length > 0 ? { derived_fields: derivedFields } : {}),
