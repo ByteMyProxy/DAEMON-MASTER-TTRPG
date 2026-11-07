@@ -167,3 +167,18 @@ describe('catalog key helpers', () => {
     expect(CATEGORY_ERROR).toBe(`category must be one of: ${CATALOG_CATEGORIES.join(', ')}`);
   });
 });
+
+// #282: a gear row may carry shield hit points (GEAR_SCHEMA.hp 0-200); the load-time guard enforces the same bound.
+describe('CATALOG_VALIDATORS.gear hp', () => {
+  const isGear = CATALOG_VALIDATORS.gear;
+  const GEAR = { name: 'Riot Plate', category: 'Armor', cost: 100, availability: 'everyday' };
+
+  it('accepts a row without hp and hp 0, 10 and 200', () => {
+    expect(isGear(GEAR)).toBe(true);
+    for (const hp of [0, 10, 200]) expect(isGear({ ...GEAR, hp }), `hp ${hp}`).toBe(true);
+  });
+
+  it('rejects negative, over-limit, string and NaN hp', () => {
+    for (const hp of [-1, 201, '10', Number.NaN]) expect(isGear({ ...GEAR, hp }), `hp ${String(hp)}`).toBe(false);
+  });
+});

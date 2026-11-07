@@ -1139,6 +1139,121 @@ describe('category-label routing', () => {
     expect(written.gear).toHaveLength(0);
   });
 
+  // ── #282: armor rows routed from gear keep their rows ─────────────────────
+  // Expected values are hand-written from the approved plan/milestone (name-only covers inference,
+  // shield guard, normalised dedup key), never copied from running the code.
+  const SHIELD_REASON = 'shield row has sp and no hp; shields use hp (not converted)';
+  const armorGear = (over: Record<string, unknown>) => ({ category: 'Armor', penalty: 0, cost: 100, availability: 'everyday', ...over });
+
+  async function extractWith(responses: Record<number, unknown[]>) {
+    const db = createMockDb();
+    let callCount = 0;
+    const llm = {
+      complete: vi.fn().mockImplementation(async () => {
+        callCount++;
+        return { text: JSON.stringify(responses[callCount] ?? []), provider: 'cli' };
+      }),
+      parseJSON: vi.fn().mockImplementation((text: string) => JSON.parse(text)),
+    };
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+    return JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+  }
+  const gearOnly = (items: unknown[]) => extractWith({ 3: items });
+
+  it('armor-labelled gear row without covers is kept with an inferred zone and flagged in derived_fields', async () => {
+    const written = await gearOnly([armorGear({ name: 'Kevlar Vest', sp: 7 })]);
+
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0]).toMatchObject({ name: 'Kevlar Vest', sp: 7, penalty: 0, covers: ['body'] });
+    expect(written.gear).toHaveLength(0);
+    expect(written.extraction_metadata.armor.count).toBe(1);
+    expect(written.extraction_metadata.armor.derived_fields).toContain('covers');
+    expect(written.extraction_metadata.gear.dropped_routing_items).toBeUndefined();
+  });
+
+  it('a helmet-named routed row without covers lands in the head zone', async () => {
+    const written = await gearOnly([armorGear({ name: 'Combat Helmet', sp: 7 })]);
+
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].covers).toEqual(['head']);
+  });
+
+  it('a routed row that already has valid covers is unchanged and does not flag derived_fields', async () => {
+    const written = await gearOnly([armorGear({ name: 'Esporma Suit', sp: 8, covers: ['body', 'head'] })]);
+
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].covers).toEqual(['body', 'head']);
+    expect(written.extraction_metadata.armor.derived_fields).toBeUndefined();
+  });
+
+  it('shield row (hp, no sp, no covers) routed from gear is kept as a shield', async () => {
+    const written = await gearOnly([armorGear({ name: 'Bulletproof Shield', hp: 10 })]);
+
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].hp).toBe(10);
+    expect(written.armor[0]).not.toHaveProperty('sp');
+    expect(written.armor[0].covers).toEqual(['body']);
+    expect(written.gear).toHaveLength(0);
+  });
+
+  it('a shield that arrives with sp and no hp is dropped with a reason, sp is not converted, original_item has no covers', async () => {
+    const written = await gearOnly([armorGear({ name: 'Bulletproof Shield', sp: 10 })]);
+
+    expect(written.armor).toHaveLength(0);
+    const dropped = written.extraction_metadata.gear.dropped_routing_items;
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toMatchObject({ name: 'Bulletproof Shield', target: 'armor', ajv_errors: SHIELD_REASON });
+    expect(dropped[0].original_item).toMatchObject({ sp: 10 });
+    expect(dropped[0].original_item).not.toHaveProperty('hp');
+    expect(dropped[0].original_item).not.toHaveProperty('covers');
+    expect(written.extraction_metadata.armor.derived_fields).toBeUndefined();
+  });
+
+  it('a row with both sp and hp now reaches routing and is recorded in dropped_routing_items, not in armor', async () => {
+    const written = await gearOnly([armorGear({ name: 'Odd Plate', sp: 7, hp: 10, covers: ['body'] })]);
+
+    expect(written.armor).toHaveLength(0);
+    const dropped = written.extraction_metadata.gear.dropped_routing_items;
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]).toMatchObject({ name: 'Odd Plate', target: 'armor' });
+    expect(dropped[0].ajv_errors.length).toBeGreaterThan(0);
+  });
+
+  it('a row with neither sp nor hp is not given covers and is recorded as dropped', async () => {
+    const written = await gearOnly([armorGear({ name: 'Mystery Plate' })]);
+
+    expect(written.armor).toHaveLength(0);
+    const dropped = written.extraction_metadata.gear.dropped_routing_items;
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0].original_item).not.toHaveProperty('covers');
+    expect(written.extraction_metadata.armor.derived_fields).toBeUndefined();
+  });
+
+  it('a label-less row with sp and covers [] routes through field inference and gets an inferred zone', async () => {
+    const written = await gearOnly([{ name: 'Mystery Plate', category: 'Gear', sp: 5, penalty: -1, covers: [], cost: 100, availability: 'everyday' }]);
+
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0]).toMatchObject({ name: 'Mystery Plate', sp: 5, penalty: -1, covers: ['body'] });
+    expect(written.gear).toHaveLength(0);
+    expect(written.extraction_metadata.armor.derived_fields).toContain('covers');
+  });
+
+  it('armor pass "Kevlar ®" wins over a routed gear "Kevlar®": exactly one armor row and one dedup entry', async () => {
+    const armorRow = { name: 'Kevlar ®', sp: 7, penalty: 0, covers: ['head', 'body'], cost: 100, availability: 'everyday' };
+    const written = await extractWith({
+      3: [armorGear({ name: 'Kevlar®', sp: 7 })], // gear: routed armor row without covers
+      4: [armorRow],                                // armor pass
+    });
+
+    expect(written.armor).toHaveLength(1);
+    expect(written.armor[0].name).toBe('Kevlar ®');
+    expect(written.armor[0].covers).toEqual(['head', 'body']);
+    expect(written.gear).toHaveLength(0);
+    expect(written.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'Kevlar®', winning_category: 'armor' }]);
+    expect(written.extraction_metadata.gear.dropped_routing_items).toBeUndefined();
+  });
+
   it('gear item routed to cyberware missing required fields is dropped', async () => {
     const db = createMockDb();
     // CYBERWARE_SCHEMA requires: name, type, humanity_loss, cost, description, install.
