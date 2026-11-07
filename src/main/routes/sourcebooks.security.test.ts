@@ -198,8 +198,14 @@ describe('DELETE /api/sourcebooks/:id shared source_name (#283)', () => {
     const res = await request(buildApp(services)).delete(`/api/sourcebooks/${ID}`);
     expect(res.status).toBe(204);
     expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
-    expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
+    // only this row's own chunks are dropped (a no-op for a placeholder), never the shared collection
+    expect(services.vectorService.removeDocument).toHaveBeenCalledWith({ scope: 'global', sourceName: 'my-book' }, ID);
     expect(fsp.unlink).not.toHaveBeenCalled();
+    // Only a row that owns data (file_hash set) protects it. The orphan placeholder has file_hash NULL, so
+    // deleting the REAL book while the orphan card exists must still run the full cleanup.
+    const siblingSql = (db.prepare as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => String(c[0])).find((s) => s.includes('id != ?'));
+    expect(siblingSql).toContain('file_hash IS NOT NULL');
     // the orphan row itself is still removed
     const run = db.prepare('x').run as ReturnType<typeof vi.fn>;
     expect(run).toHaveBeenCalledWith(ID);
