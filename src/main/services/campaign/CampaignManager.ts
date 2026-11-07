@@ -188,6 +188,14 @@ export class CampaignManager {
    * @param libraryCharacterId - UUID of the originating library character (enables Market tab)
    * @throws Error if path validation fails or file I/O errors
    */
+  /** Id of the campaign-scoped character row (inventory owner), or null when the campaign has none. */
+  getCampaignCharacterId(campaignId: string): string | null {
+    const row = this.db.getDatabase()
+      .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
   async assignCharacter(campaignId: string, character: CyberpunkCharacter, libraryCharacterId?: string): Promise<void> {
     const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId is a UUID validated upstream; validatePath() call below enforces path confinement
 

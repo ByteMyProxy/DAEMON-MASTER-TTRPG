@@ -8,6 +8,7 @@ import { useInventoryStore } from '@/state/inventoryStore';
 import { useCartStore } from '@/state/cartStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
+import { armorSections } from './armorSections';
 
 /* ── Interfaces ─────────────────────────────────────────────────────────────── */
 
@@ -24,6 +25,7 @@ interface CatalogEntry {
   damage?: string;
   rof?: number;
   sp?: number;
+  hp?: number;
   humanity_loss?: string;
   install?: string;
   cyberware_type?: string;
@@ -134,6 +136,7 @@ function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
         // armor
         ...(category === 'armor' && {
           sp: typeof item.sp === 'number' ? item.sp : undefined,
+          hp: typeof item.hp === 'number' ? item.hp : undefined,
         }),
         // cyberware
         ...(category === 'cyberware' && {
@@ -281,6 +284,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   let statValue = '—';
   if (statLabel === 'Damage' && entry.damage) statValue = entry.damage;
   else if (statLabel === 'SP' && entry.sp !== undefined) statValue = String(entry.sp);
+  else if (statLabel === 'HP' && entry.hp !== undefined) statValue = String(entry.hp);
   else if (statLabel === 'HL' && entry.humanity_loss) statValue = entry.humanity_loss;
 
   return (
@@ -361,6 +365,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
             )}
             {entry.sp !== undefined && statLabel !== 'SP' && (
               <span className="text-text-muted">SP: <span className="text-text font-mono">{entry.sp}</span></span>
+            )}
+            {entry.hp !== undefined && statLabel !== 'HP' && (
+              <span className="text-text-muted">HP: <span className="text-text font-mono">{entry.hp}</span></span>
             )}
             {entry.humanity_loss && statLabel !== 'HL' && (
               <span className="text-text-muted">HL: <span className="text-danger font-mono">{entry.humanity_loss}</span></span>
@@ -512,6 +519,8 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
       && (search.trim() === '' || e.name.toLowerCase().includes(search.toLowerCase()))
     );
   }, [catalog, selectedFoundation, installFilter, search]);
+
+  const armorBySection = useMemo(() => armorSections(filtered), [filtered]);
 
   // Effective balance after existing cart (affordability)
   const remaining = balance !== null ? balance - cartTotal : null;
@@ -761,24 +770,25 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
               {filtered.length} item{filtered.length !== 1 ? 's' : ''}
             </p>
 
-            {/* A3: Preserve armor head/body subsection split */}
+            {/* A3: Preserve armor head/body subsection split; shields (HP, no SP) get their own (#286) */}
             {selectedCategory === 'armor' && filtered.length > 0 ? (
               <div className="space-y-4">
-                {(['head', 'body'] as const).map((slot) => {
-                  const slotItems = filtered.filter((e) => e.covers?.includes(slot));
-                  if (slotItems.length === 0) return null;
+                {(['head', 'body', 'shields'] as const).map((section) => {
+                  const sectionItems = armorBySection[section];
+                  if (sectionItems.length === 0) return null;
+                  const sectionStat = section === 'shields' ? 'HP' : 'SP';
                   return (
-                    <div key={slot}>
+                    <div key={section}>
                       <p className="text-xs font-semibold uppercase tracking-wider text-text-muted mb-1">
-                        {slot === 'head' ? 'Head Armor' : 'Body Armor'}
+                        {section === 'head' ? 'Head Armor' : section === 'body' ? 'Body Armor' : 'Shields'}
                       </p>
-                      <ColumnHeader statLabel="SP" />
-                      {slotItems.map((entry) => (
+                      <ColumnHeader statLabel={sectionStat} />
+                      {sectionItems.map((entry) => (
                         <CatalogRow
                           key={entry.itemKey}
                           entry={entry}
                           characterId={characterId}
-                          statLabel="SP"
+                          statLabel={sectionStat}
                           remaining={remaining}
                           isExpanded={expandedItemKey === entry.itemKey}
                           onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}

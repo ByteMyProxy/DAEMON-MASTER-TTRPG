@@ -69,8 +69,10 @@ export const EquipSchema = {
   required: ['equipped'] as const,
   properties: {
     equipped: { type: 'boolean' as const },
-    // Optional: caller-specified slot. Armor: 'head' | 'body' | 'set'. Cyberware: 'left' | 'right'. Ignored when equipped=false.
-    slot: { type: 'string' as const, enum: ['head', 'body', 'set', 'left', 'right'] as const },
+    // Optional: caller-specified slot. Armor: 'head' | 'body' | 'set'. Shields: 'shield'. Cyberware: 'left' | 'right'.
+    // Not used to place the item when equipped=false, but a bad value ('shield' on a non-shield,
+    // a non left/right value on cyberware) is rejected on unequip too.
+    slot: { type: 'string' as const, enum: ['head', 'body', 'set', 'left', 'right', 'shield'] as const },
   },
   additionalProperties: false,
 };

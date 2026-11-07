@@ -162,13 +162,14 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 router.post('/damage', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, amount, location } = req.body as Record<string, unknown>;
+    const { campaign_id, amount, location, interpose_shield } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validAmount = validateNonNegativeNumber(amount, 'amount');
     const validLocation = validateLocation(location);
+    const interposeShield = validateOptionalBoolean(interpose_shield, 'interpose_shield');
 
-    const result = await svc.combatService.applyDamage(validCampaignId, validAmount, validLocation);
+    const result = await svc.combatService.applyDamage(validCampaignId, validAmount, validLocation, { interposeShield });
 
     res.json(result);
   } catch (error) {

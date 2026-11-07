@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
-import { slotArmors } from './armorSlots';
+import { shieldArmors, slotArmors } from './armorSlots';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
 import { apiClient } from '@/lib/api';
 import { useSourcebookStore } from '@/state/sourcebookStore';
@@ -31,9 +31,14 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
 
   const headArmors = useMemo(() => slotArmors(filteredArmor, 'head'), [filteredArmor]);
   const bodyArmors = useMemo(() => slotArmors(filteredArmor, 'body'), [filteredArmor]);
+  const shields = useMemo(() => shieldArmors(filteredArmor), [filteredArmor]);
 
   const selectedHead = state.armorSelections.head;
   const selectedBody = state.armorSelections.body;
+  const selectedShield = state.armorSelections.shield;
+  const selectedShieldItem = selectedShield
+    ? armorCatalog.find((a) => a.name === selectedShield)
+    : undefined;
 
   // Use full catalog for tooltip/detail lookups so selected items remain visible
   // even when a sourcebook filter is active
@@ -150,6 +155,59 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
 
       {renderSlot('head', 'Head', headArmors, selectedHead, selectedHeadItem)}
       {renderSlot('body', 'Body', bodyArmors, selectedBody, selectedBodyItem)}
+
+      {/* Shield (optional, one at most; HP instead of SP, Core Rulebook p.725) */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Shield className="w-4 h-4 text-text-muted" />
+          <h4 className="text-sm font-semibold">Shield</h4>
+        </div>
+
+        {selectedShieldItem ? (
+          <div className="flex items-center justify-between px-3 py-2 bg-neon-cyan/5 border border-neon-cyan rounded-none text-sm">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">{selectedShieldItem.name}</span>
+              <Badge variant="outline" className="text-xs">
+                HP {selectedShieldItem.hp}
+              </Badge>
+              <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
+                {selectedShieldItem.cost}eb
+              </Badge>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => dispatch({ type: 'SELECT_SHIELD', shieldName: null })}
+              className="h-6 w-6 p-0 text-danger hover:text-danger"
+              title="Remove"
+            >
+              <X className="w-3 h-3" />
+            </Button>
+          </div>
+        ) : (
+          <p className="text-xs text-text-muted italic px-3">No shield selected</p>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          {shields.map((a) => {
+            const isSelected = a.name === selectedShield;
+            return (
+              <CatalogCard
+                key={a.name}
+                name={a.name}
+                cost={a.cost}
+                selected={isSelected}
+                onAdd={isSelected ? undefined : () => dispatch({ type: 'SELECT_SHIELD', shieldName: a.name })}
+                onRemove={isSelected ? () => dispatch({ type: 'SELECT_SHIELD', shieldName: null }) : undefined}
+                notes={a.notes}
+                costVariant={isSelected ? 'default' : getAffordabilityVariant(a.cost, remaining)}
+              >
+                <p>HP {a.hp}</p>
+              </CatalogCard>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

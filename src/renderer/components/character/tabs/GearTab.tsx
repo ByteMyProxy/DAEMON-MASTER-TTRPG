@@ -8,6 +8,7 @@ import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
+import { isShield, shieldHp } from '@shared/data/shields';
 
 interface GearTabProps {
   character: CyberpunkCharacter;
@@ -24,6 +25,9 @@ const CATEGORY_STYLE: Record<string, { label: string; className: string }> = {
   programs:  { label: 'Program',   className: 'text-neon-green border-neon-green/40 bg-neon-green/10' },
   gear:      { label: 'Gear',      className: 'text-text-muted border-border    bg-surface-elevated' },
 };
+
+/** Fixed text for the server's 'two_handed_weapon' equip warning (#286, dormant until weapons carry `hands`). */
+const TWO_HANDED_WARNING = 'Shield equipped while a two-handed weapon is equipped.';
 
 // ── Category normalisation ─────────────────────────────────────────────────
 // item_category is inconsistent: seeded items use singular ('weapon', 'armor', 'cyberware')
@@ -76,6 +80,11 @@ function isAmmoItem(parsed: Record<string, unknown>): boolean {
   return Array.isArray(parsed.compatible_ammo_types);
 }
 
+/** A shield row is always an armor row whose item data passes isShield (#286). */
+function isShieldRow(item: InventoryItem, parsed: Record<string, unknown>): boolean {
+  return item.item_category === 'armor' && isShield(parsed);
+}
+
 function effectiveCategory(item: InventoryItem): string {
   const parsed = safeParseItemData(item.item_data);
   return isAmmoItem(parsed) ? 'ammo' : normalizeCategory(item.item_category);
@@ -125,8 +134,22 @@ function StatChips({ item }: { item: InventoryItem }) {
   }
 
   if (cat === 'armor') {
-    const entry = getArmor().find(a => a.name === item.item_name);
     const p = safeParseItemData(item.item_data);
+    // Shield rows (HP, no SP; Core Rulebook p.723/p.725): HP from the row's own item data
+    const shield = isShieldRow(item, p) ? shieldHp(p) : null;
+    if (shield) {
+      return (
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className={`text-[10px] font-semibold ${shield.destroyed ? 'text-danger' : 'text-warning'}`} style={mono}>
+            HP {shield.current}/{shield.max}{shield.destroyed ? ' destroyed' : ''}
+          </span>
+          <span className="text-[9px] font-semibold px-1 py-0.5 rounded-none border border-warning/30 text-warning/70 tracking-wide uppercase">
+            SHIELD
+          </span>
+        </div>
+      );
+    }
+    const entry = getArmor().find(a => a.name === item.item_name);
     const sp = entry?.sp ?? (typeof p.sp === 'number' ? p.sp : null);
     if (sp === null) return null;
 
@@ -229,8 +252,12 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
     rows.push(<StatRow key="sk"   label="Skill"    value={weapon.skill} />);
     rows.push(<StatRow key="con"  label="Conceal"  value={weapon.concealable ? 'Yes' : 'No'} />);
   }
+  const shield = isShieldRow(item, p) ? shieldHp(p) : null;
+  if (shield) {
+    rows.push(<StatRow key="hp" label="HP" value={`${shield.current}/${shield.max}${shield.destroyed ? ' destroyed' : ''}`} />);
+  }
   if (armor) {
-    rows.push(<StatRow key="sp"  label="SP"     value={armor.sp} />);
+    if (armor.sp !== undefined) rows.push(<StatRow key="sp"  label="SP"     value={armor.sp} />);
     rows.push(<StatRow key="cov" label="Covers" value={armor.covers.join(' / ')} />);
     if (armor.penalty)
       rows.push(<StatRow key="pen" label="Penalty" value={`-${armor.penalty} REF/DEX`} />);
@@ -291,7 +318,9 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, t
   const isAmmo = isAmmoItem(parsed);
   const showQty = item.quantity > 1 || isAmmo;
   // "Either-slot" armor: covers both head and body but is not a set (player picks the slot)
+  const isShieldItem = isShieldRow(item, parsed);
   const isEitherSlotArmor = item.item_category === 'armor'
+    && !isShieldItem
     && parsed.is_set !== true
     && Array.isArray(parsed.covers)
     && (parsed.covers as string[]).includes('head')
@@ -357,6 +386,19 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, t
                   R
                 </Button>
               </div>
+            ) : isShieldItem ? (
+              // Shield: equipping or dropping it takes an Action (Core Rulebook p.723); Drop keeps the item
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`h-7 px-2 text-[10px] font-semibold transition-colors ${
+                  isEquipped ? 'text-neon-cyan hover:text-neon-cyan/70' : 'text-text-muted hover:text-neon-cyan'
+                }`}
+                title={isEquipped ? 'Drop shield' : 'Equip shield'}
+                onClick={() => onEquip(item.id, !isEquipped)}
+              >
+                {isEquipped ? 'Drop' : 'Equip'}
+              </Button>
             ) : isEitherSlotArmor && !isEquipped ? (
               // Either-slot armor: show HEAD / BODY slot picker instead of generic equip
               <div className="flex gap-0.5">
@@ -435,6 +477,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [equipWarning, setEquipWarning] = useState<string | null>(null);
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId);
@@ -471,7 +514,8 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
 
   async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') {
     if (!characterId) return;
-    await setEquipped(characterId, inventoryId, equipped, slot);
+    const warnings = await setEquipped(characterId, inventoryId, equipped, slot);
+    setEquipWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
   }
 
   async function handleSell(inventoryId: string) {
@@ -537,6 +581,10 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
             ))}
           </div>
         </div>
+
+        {equipWarning && (
+          <p className="text-xs text-warning px-1" role="status">{equipWarning}</p>
+        )}
 
         {isFiltering ? (
           /* Flat filtered list */

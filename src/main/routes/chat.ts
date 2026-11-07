@@ -3,6 +3,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
+import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
@@ -162,10 +163,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     ]);
     ragContext = beatRagContext ? `${playerRagContext}\n${beatRagContext}` : playerRagContext;
     const character = await svc.campaignManager.exportCharacter(campaignId);
-    const campaignCharRow = svc.db.getDatabase()
-      .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-      .get(campaignId) as { id: string } | undefined;
-    const inventoryCharId = campaignCharRow?.id ?? null;
+    const inventoryCharId = svc.campaignManager.getCampaignCharacterId(campaignId);
     const inventory = inventoryCharId ? svc.inventoryService.getInventory(inventoryCharId) : [];
     // Inject live balance from character_money table so the GM always sees the current
     // eurobuck value after any prior mutations this session have been applied.
@@ -297,12 +295,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       // Non-fatal — chat proceeds without active NPC enrichment
     }
 
-    // O2: Project inventory to GM-relevant fields only. item_data is a full
-    // JSON blob (up to 4KB per item) — the GM needs name/category/qty/equipped,
-    // not the raw item definition. Saves ~1,000-1,500 tokens per turn.
-    const inventoryCompact = inventory.map(({ item_name, item_category, quantity, equipped }) => ({
-      item_name, item_category, quantity, equipped: equipped === 1,
-    }));
+    // O2: GM-relevant inventory fields only (see projectInventoryForGM).
+    const inventoryCompact = projectInventoryForGM(inventory);
 
     // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
     // regardless of the 20-message context window.
