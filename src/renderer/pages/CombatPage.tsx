@@ -23,8 +23,9 @@ import { STABILIZE_SKILLS } from '@shared/combat/rules';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
   CombatResult, CombatStatus, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult,
-  StabilizeResult,
+  ShieldRepairResult, StabilizeResult,
 } from '@shared/types/combat';
+import { formatRepairHint } from '@shared/data/shieldRepair';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge,
@@ -356,6 +357,16 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   const [repairLoading, setRepairLoading] = useState(false);
   const [repairError, setRepairError] = useState<string | null>(null);
 
+  // Shield repair (Core Rulebook PDF p.723, p.480): the selection is derived from status.shields, so a
+  // picked id that leaves the list falls back to the equipped (or first) shield.
+  const [pickedShieldId, setPickedShieldId] = useState<string | null>(null);
+  const [shieldRepairLoading, setShieldRepairLoading] = useState(false);
+  const [shieldRepairError, setShieldRepairError] = useState<string | null>(null);
+  const selectedShield = shields.find((s) => s.inventory_id === pickedShieldId) ?? equippedShield ?? shields[0];
+  const selectedShieldHint = selectedShield
+    ? status?.shield_repair?.find((e) => e.inventory_id === selectedShield.inventory_id)?.hint ?? null
+    : null;
+
   const [selectedInjury, setSelectedInjury] = useState(''); // injuryKey: `${body_part}:${name}`
   const [treatKind, setTreatKind] = useState<TreatmentKind>('quick_fix');
   const [treatSkill, setTreatSkill] = useState<HealSkill | ''>('');
@@ -457,6 +468,24 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
       setRepairError(err instanceof Error ? err.message : 'Failed');
     } finally {
       setRepairLoading(false);
+    }
+  };
+
+  const handleShieldRepair = async () => {
+    if (!selectedShield) return;
+    setShieldRepairError(null);
+    setShieldRepairLoading(true);
+    try {
+      const result = await apiClient.post<ShieldRepairResult>('/api/game/repair-shield', {
+        campaign_id: campaignId,
+        inventory_id: selectedShield.inventory_id,
+      });
+      setLastResult(result, `Repaired ${result.name}: HP ${result.hp_before} → ${result.hp_after}`);
+      await fetchStatus(campaignId);
+    } catch (err) {
+      setShieldRepairError(err instanceof Error ? err.message : 'Failed');
+    } finally {
+      setShieldRepairLoading(false);
     }
   };
 
@@ -707,6 +736,31 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                 </Button>
               </div>
               {repairError && <p className="text-danger text-sm">{repairError}</p>}
+              {inventoryCharacterId && shields.length > 0 && selectedShield && (
+                <div className="space-y-1 pt-2">
+                  <div className="flex gap-2 items-center">
+                    <span className="text-sm w-14">Shield</span>
+                    <Select value={selectedShield.inventory_id} onValueChange={(v) => setPickedShieldId(v)}>
+                      <SelectTrigger className="flex-1" aria-label="Shield to repair"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {shields.map((s) => (
+                          <SelectItem key={s.inventory_id} value={s.inventory_id}>
+                            {s.name} HP {s.current}/{s.max}{s.current === 0 ? ' destroyed' : ''}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      onClick={handleShieldRepair}
+                      disabled={shieldRepairLoading || selectedShield.current === selectedShield.max}
+                    >
+                      {shieldRepairLoading ? '…' : 'Repair shield'}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{formatRepairHint(selectedShieldHint)}</p>
+                  {shieldRepairError && <p className="text-danger text-sm">{shieldRepairError}</p>}
+                </div>
+              )}
             </TabsContent>
 
             <TabsContent value="treat" className="space-y-2">
