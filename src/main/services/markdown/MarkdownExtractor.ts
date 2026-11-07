@@ -6,12 +6,18 @@ import { DocumentChunker, type Section } from '../../utils/chunking.js';
 import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
+import { isDeletingName, SOURCEBOOK_DELETING_ERROR } from '../../utils/extractionGuard.js';
 
 export interface MarkdownExtractorConfig {
   maxFileSizeMB: number;
   maxExtractedTextMB: number;
   chunkSize: number;
   chunkOverlap: number;
+}
+
+/** The stored documents.file_hash: sha256 hex of the LF-normalized markdown (#289 DELETE compares staging to it). */
+export function markdownFileHash(markdownText: string): string {
+  return crypto.createHash('sha256').update(markdownText.replace(/\r\n/g, '\n')).digest('hex');
 }
 
 const DEFAULT_CONFIG: MarkdownExtractorConfig = {
@@ -33,6 +39,11 @@ export class MarkdownExtractor {
       chunkSize: this.config.chunkSize,
       chunkOverlap: this.config.chunkOverlap
     });
+  }
+
+  /** The import's extracted-text cap in bytes (#289: DELETE refuses to read a larger staging file). */
+  get maxExtractedTextBytes(): number {
+    return this.config.maxExtractedTextMB * 1024 * 1024;
   }
 
   /**
@@ -188,7 +199,7 @@ export class MarkdownExtractor {
     }
 
     // 7. Calculate file hash for deduplication
-    const fileHash = crypto.createHash('sha256').update(markdownText).digest('hex');
+    const fileHash = markdownFileHash(markdownText);
 
     // 8. Check for duplicate
     let existing: { id: string } | undefined;
@@ -250,6 +261,12 @@ export class MarkdownExtractor {
       `).run(document.filename, document.file_hash, document.file_size_bytes,
              document.uploaded_at, document.source_type, document.id);
     } else {
+      // SEC (#289 L-1): synchronous name re-check with no await before the INSERT, so a DELETE that claimed the name
+      // while this upload was being read or hashed either wins here (no row) or sees the new row as an import (409).
+      if (scope === 'global' && isDeletingName(sourceName!)) {
+        await fs.unlink(filePath).catch(() => {});
+        throw new ConflictError(SOURCEBOOK_DELETING_ERROR);
+      }
       this.db.getDatabase().prepare(`
         INSERT INTO documents (
           id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes,

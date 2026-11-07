@@ -5,6 +5,7 @@ import type { DatabaseService } from './database/sqlite.js';
 import type { MarkdownExtractor } from './markdown/MarkdownExtractor.js';
 import type { VectorizationService } from './rag/VectorizationService.js';
 import type { ChromaDBService } from './rag/chromadb.js';
+import { rejectIfDeletingName, beginIngest, endIngest } from '../utils/extractionGuard.js';
 
 const CORE_RULEBOOK_SOURCE = '.omc/cache/core-rulebook.md';
 const SOURCE_NAME = 'core-rulebook';
@@ -80,11 +81,18 @@ async function seed(services: BootstrapServices): Promise<void> {
     return;
   }
 
+  // SEC (#289 N-3): a DELETE holding the name is removing its collection; refuse before making the temp copy
+  rejectIfDeletingName(SOURCE_NAME);
+
   // Copy to temp (do NOT use the cache file directly — MarkdownExtractor.processUpload deletes it)
   await fs.mkdir(UPLOAD_TEMP_DIR, { recursive: true });
   const tempFile = path.join(UPLOAD_TEMP_DIR, `bootstrap-${uuidv4()}.md`);
   await fs.copyFile(CORE_RULEBOOK_SOURCE, tempFile);
 
+  // SEC (#289 N-3): preassigned id claimed as ingesting for the whole run, so a DELETE of the new row 409s until the
+  // vectors are written (processUpload re-checks the name synchronously before its INSERT).
+  const docId = uuidv4();
+  beginIngest(docId, SOURCE_NAME);
   try {
     const stat = await fs.stat(tempFile);
 
@@ -94,21 +102,23 @@ async function seed(services: BootstrapServices): Promise<void> {
       SOURCE_NAME,
       tempFile,
       'core-rulebook.md',
-      stat.size
+      stat.size,
+      docId
     );
 
+    // Synchronous re-check directly before vectorizeDocument's synchronous status claim (no await between)
+    rejectIfDeletingName(SOURCE_NAME);
     await vectorService.vectorizeDocument(
       { scope: 'global', sourceName: SOURCE_NAME },
-      result.document.id,
+      docId,
       result.chunks,
       'core-rulebook.md'
     );
 
     console.log(`[Bootstrap] Core rulebook ready: ${result.chunks.length} chunks vectorized`);
-  } catch (err) {
+  } finally {
     // MarkdownExtractor.processUpload cleans up tempFile on both success and error paths
-    // So we do NOT need a finally block to unlink — just rethrow for the outer handler
-    throw err;
+    endIngest(docId);
   }
 }
 

@@ -19,18 +19,28 @@ export function rejectIfExtracting(db: { getDatabase(): Database.Database }, slu
 /** Fixed 409 text for a sourcebook with a DELETE in flight. */
 export const SOURCEBOOK_DELETING_ERROR = 'Sourcebook is being deleted.';
 
-// SEC (#259): ids with a DELETE in flight. DELETE awaits ChromaDB between its guard and the file unlinks, so anything that
-// would claim, rename or re-create the book's expansion file in that window must refuse. Single process: a Set is atomic.
-const deletingIds = new Set<string>();
+/** Fixed 409 text for a DELETE refused while a same-name row (or the row itself) is importing or re-indexing (#289). */
+export const SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR = 'A sourcebook with this name is being imported or re-indexed. Try again when it finishes.';
 
-/** Claim a delete. Throws if one is already in flight; call synchronously right after rejectIfExtracting (no await between). */
-export function beginDelete(id: string): void {
-  if (deletingIds.has(id)) throw new ConflictError(SOURCEBOOK_DELETING_ERROR);
+// SEC (#259, #289): DELETEs in flight, claimed by row id and by source_name. DELETE awaits ChromaDB between its guard and
+// the file unlinks, and the cleanup is keyed by source_name, so anything that would claim, rename or re-create the name's
+// expansion file, staging file or collection in that window must refuse. The name map is refcounted so an unmatched
+// endDelete never clears another holder's claim. Single process: Set/Map operations are atomic.
+const deletingIds = new Set<string>();
+const deletingNames = new Map<string, number>();
+
+/** Claim a delete. Throws if the id or the name is already claimed; call synchronously right after the busy check (no await between). */
+export function beginDelete(id: string, sourceName: string): void {
+  if (deletingIds.has(id) || deletingNames.has(sourceName)) throw new ConflictError(SOURCEBOOK_DELETING_ERROR);
   deletingIds.add(id);
+  deletingNames.set(sourceName, (deletingNames.get(sourceName) ?? 0) + 1);
 }
 
-export function endDelete(id: string): void {
-  deletingIds.delete(id);
+export function endDelete(id: string, sourceName: string): void {
+  if (!deletingIds.delete(id)) return;
+  const count = (deletingNames.get(sourceName) ?? 0) - 1;
+  if (count > 0) deletingNames.set(sourceName, count);
+  else deletingNames.delete(sourceName);
 }
 
 export function isDeleting(id: string): boolean {
@@ -39,4 +49,71 @@ export function isDeleting(id: string): boolean {
 
 export function rejectIfDeleting(id: string): void {
   if (deletingIds.has(id)) throw new ConflictError(SOURCEBOOK_DELETING_ERROR);
+}
+
+export function isDeletingName(sourceName: string): boolean {
+  return deletingNames.has(sourceName);
+}
+
+export function rejectIfDeletingName(sourceName: string): void {
+  if (deletingNames.has(sourceName)) throw new ConflictError(SOURCEBOOK_DELETING_ERROR);
+}
+
+// SEC (#289 N-2): row ids whose own import, re-index or manual vectorize run is live in THIS process (refcounted, so
+// overlapping runs on one row cannot clear each other's claim). In-process by design: the map is empty after a restart,
+// so a row stranded by a crash in an import status is not in it and stays deletable.
+// Each id keeps the name of every live claim (one entry per beginIngest), so endIngest(id) releases exactly the name its
+// matching beginIngest counted. The name index lets a DELETE of a same-name sibling see a live run whose row is in no
+// import status (e.g. 'ready' + game_data_status 'pending' between vectorize and staging, #289 security review).
+const activeIngestIds = new Map<string, string[]>();
+const activeIngestNames = new Map<string, number>();
+
+export function beginIngest(id: string, sourceName: string): void {
+  const names = activeIngestIds.get(id);
+  if (names) names.push(sourceName);
+  else activeIngestIds.set(id, [sourceName]);
+  activeIngestNames.set(sourceName, (activeIngestNames.get(sourceName) ?? 0) + 1);
+}
+
+export function endIngest(id: string): void {
+  const names = activeIngestIds.get(id);
+  if (names === undefined) return;
+  const sourceName = names.pop()!;
+  if (names.length === 0) activeIngestIds.delete(id);
+  const count = (activeIngestNames.get(sourceName) ?? 0) - 1;
+  if (count > 0) activeIngestNames.set(sourceName, count);
+  else activeIngestNames.delete(sourceName);
+}
+
+export function isIngesting(id: string): boolean {
+  return activeIngestIds.has(id);
+}
+
+/**
+ * Why a DELETE of row `exceptId` must wait (non-throwing, one query): 'extract' when any same-name global row is
+ * extracting (the row itself included), 'import' when the row's own ingest run or any run for the same name is live in
+ * this process, or another same-name row is in an import/re-index state, else null.
+ */
+export function deleteBlocker(
+  db: { getDatabase(): Database.Database }, slug: string, exceptId: string,
+): 'extract' | 'import' | null {
+  if (isIngesting(exceptId) || activeIngestNames.has(slug)) return 'import';
+  // `id <> ?` (not `!=`): sourcebooks.security.test.ts locates the DELETE sibling query by the text 'id != ?'
+  const row = db.getDatabase().prepare(
+    "SELECT CASE WHEN game_data_status = 'extracting' THEN 'extract' ELSE 'import' END AS busy FROM documents " +
+    "WHERE scope = 'global' AND source_name = ? AND (game_data_status = 'extracting' OR (id <> ? AND " +
+    "(status IN ('uploaded','chunking','vectorizing') OR game_data_status = 'staged'))) " +
+    "ORDER BY (game_data_status = 'extracting') DESC LIMIT 1"
+  ).get(slug, exceptId) as { busy?: string } | null | undefined;
+  if (!row) return null;
+  return row.busy === 'import' ? 'import' : 'extract';
+}
+
+/** Throw the fixed 409 for whatever deleteBlocker reports. */
+export function rejectIfNameBusyForDelete(
+  db: { getDatabase(): Database.Database }, slug: string, exceptId: string,
+): void {
+  const busy = deleteBlocker(db, slug, exceptId);
+  if (busy === 'extract') throw new ConflictError(EXTRACTION_IN_PROGRESS_ERROR);
+  if (busy === 'import') throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
 }

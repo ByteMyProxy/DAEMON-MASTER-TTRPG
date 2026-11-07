@@ -67,17 +67,16 @@ export class VectorizationService {
     chunks: TextChunk[],
     filename: string
   ): Promise<void> {
-    const healthy = await this.chromadb.isHealthy();
-    if (!healthy) {
-      throw new ServiceUnavailableError('ChromaDB is not available');
-    }
+    // SEC (#289 N-1): the synchronous prefix (collection name, then the status claim) runs in the caller's tick, before
+    // the first await, so a caller's delete guard and this status write form one await-free block. A reserved name throws
+    // before any write; the health check sits inside the try so an unhealthy ChromaDB ends the row 'error'.
+    const collectionName = this.getCollectionName(target);
 
     // Update status to vectorizing
     this.db.getDatabase().prepare(
       'UPDATE documents SET status = ? WHERE id = ?'
     ).run('vectorizing', documentId);
 
-    const collectionName = this.getCollectionName(target);
     const BATCH_SIZE = 100;
     // Ollama /api/embed is called with at most EMBED_BATCH_SIZE texts per request.
     // Sending all 100 at once can exceed the 120s timeout for large sourcebooks like
@@ -85,6 +84,11 @@ export class VectorizationService {
     const EMBED_BATCH_SIZE = 25;
 
     try {
+      const healthy = await this.chromadb.isHealthy();
+      if (!healthy) {
+        throw new ServiceUnavailableError('ChromaDB is not available');
+      }
+
       for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
         const batch = chunks.slice(i, i + BATCH_SIZE);
 
