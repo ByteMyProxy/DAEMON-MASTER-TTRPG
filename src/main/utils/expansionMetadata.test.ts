@@ -1,7 +1,7 @@
 // #281: extraction_metadata[cat].count must equal the written array length. Expected values are
 // hand-written from the approved plan/milestone, never copied from running the code.
 import { describe, it, expect } from 'vitest';
-import { reconcileExpansionMetadata } from './expansionMetadata.js';
+import { reconcileExpansionMetadata, redactCategoryErrors } from './expansionMetadata.js';
 
 const WEAPON = { name: 'Pistol' };
 const REASON = 'recorded count did not match items; re-extract';
@@ -133,5 +133,47 @@ describe('reconcileExpansionMetadata', () => {
     const g: Record<string, unknown> = { extraction_metadata: inherited, weapons: [] };
     expect(reconcileExpansionMetadata(g)).toEqual([]);
     expect(Object.keys(g.extraction_metadata as object)).toEqual([]);
+  });
+});
+
+// #285 (security): metadata is served unauthenticated; files written before the fixed-text change may still hold the
+// raw exception message (LLM/CLI text) in `error`. Expected values are hand-written.
+describe('redactCategoryErrors', () => {
+  it('replaces free-form error text with the fixed text, keeping every other field', () => {
+    const meta = {
+      weapons: { status: 'failed', count: 0, error: 'CLI process exited with code 1: /home/user/.claude token=abc' },
+      gear: { status: 'success', count: 2 },
+      extracted_at: 't',
+    };
+    const out = redactCategoryErrors(meta);
+    expect(out).toEqual({
+      weapons: { status: 'failed', count: 0, error: 'Category extraction failed' },
+      gear: { status: 'success', count: 2 },
+      extracted_at: 't',
+    });
+    expect(JSON.stringify(out)).not.toContain('/home/user');
+  });
+
+  it('keeps the two fixed texts the extractor writes', () => {
+    const meta = {
+      weapons: { status: 'failed', count: 0, error: 'Category extraction failed' },
+      gear: { status: 'failed', count: 0, error: 'LLM extraction failed for 2 of 3 chunks', failed_chunks: 2 },
+    };
+    expect(redactCategoryErrors(meta)).toEqual(meta);
+  });
+
+  it('does not mutate the input and returns the same object when nothing changes', () => {
+    const dirty = Object.freeze({ weapons: Object.freeze({ status: 'failed', count: 0, error: 'raw' }) });
+    expect(() => redactCategoryErrors(dirty)).not.toThrow();
+    expect(dirty.weapons.error).toBe('raw');
+    const clean = { weapons: { status: 'success', count: 0 } };
+    expect(redactCategoryErrors(clean)).toBe(clean);
+  });
+
+  it('ignores non-object values and own-property tricks', () => {
+    expect(redactCategoryErrors(null)).toBeNull();
+    expect(redactCategoryErrors('x' as never)).toBe('x');
+    const inherited = Object.create({ weapons: { error: 'raw' } });
+    expect(redactCategoryErrors(inherited)).toBe(inherited);
   });
 });

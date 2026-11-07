@@ -61,6 +61,8 @@ import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
 import { isDeleting } from './utils/extractionGuard.js';
+import { claimForRenorm, strandedDoneStatus, type RenormJob } from './utils/startupExtraction.js';
+import { sanitizeLog } from './utils/sanitizeLog.js';
 
 // I-4: Typed service request interface (replaces `any` on req)
 export interface ServiceRequest extends Request {
@@ -358,16 +360,16 @@ if (!isTestRun) void (async () => {
       if (path.resolve(jsonPath).startsWith(expansionDir + path.sep)) {
         try {
           const raw = await fs.readFile(jsonPath, 'utf-8');
-          const meta = (JSON.parse(raw) as { extraction_metadata?: Record<string, { status?: string }> })
-            ?.extraction_metadata ?? {};
+          const parsedFile = JSON.parse(raw) as { extraction_metadata?: Record<string, { status?: string }> };
+          const meta = parsedFile?.extraction_metadata ?? {};
           const doneCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status === 'success');
           const pendingCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status !== 'success');
           if (pendingCats.length === 0) {
-            // All categories already done — just fix the stuck status.
+            // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285).
             db.getDatabase()
-              .prepare("UPDATE documents SET game_data_status = 'extraction_complete' WHERE id = ?")
-              .run(doc.id);
-            console.log(`[Server] Stranded-extracting ${doc.source_name}: all categories already complete, status corrected`);
+              .prepare("UPDATE documents SET game_data_status = ? WHERE id = ?")
+              .run(strandedDoneStatus(parsedFile), doc.id);
+            console.log(`[Server] Stranded-extracting ${sanitizeLog(doc.source_name)}: all categories already complete, status corrected`); // nosemgrep: unsafe-formatstring
             continue;
           }
           if (doneCats.length > 0) {
@@ -395,59 +397,24 @@ if (!isTestRun) void (async () => {
 
     // ── Phase C: Auto-re-normalization ───────────────────────────────────────
     // Scan extraction_complete/failed sourcebooks whose expansion JSON has
-    // normalization_version < NORMALIZATION_VERSION and re-extract them.
+    // normalization_version < NORMALIZATION_VERSION and re-extract them. no_game_data books are not selected:
+    // they hold no items, so an LLM pass per normalization bump is not worth it (Re-extract re-checks one).
     //
-    // TOCTOU fix (S1): atomic UPDATE first, THEN read JSON version. If version is already
-    // current, reset status back to extraction_complete and skip. This eliminates the
-    // race window between reading version and claiming the document.
-    //
-    // Path confinement: same stagingDir + path.resolve + startsWith pattern as the
-    // stranded-book loop above (see nosemgrep comments on lines 248-249).
+    // claimForRenorm (utils/startupExtraction.ts): compare-and-swap claim on the status that was read, then read the
+    // JSON version. On every skip the book's OWN status is put back (it used to be forced to extraction_complete,
+    // which turned each extraction_failed book into "complete" on every restart, #285). Path confinement is kept
+    // there (stagingDir + path.resolve + startsWith).
     const outdatedCandidates = db.getDatabase()
-      .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
-      .all() as Array<{ id: string; source_name: string }>;
+      .prepare("SELECT id, source_name, game_data_status FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
+      .all() as Array<{ id: string; source_name: string; game_data_status: string }>;
 
     // Build work queue: claim each document atomically and check version before queueing.
-    type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number };
     const renormQueue: RenormJob[] = [];
 
     for (const doc of outdatedCandidates) {
       if (isDeleting(doc.id)) continue; // SEC (#259): a DELETE is removing this book; extracting would re-create its file
-      // Atomic guard — same pattern as re-extract route (sourcebooks.ts).
-      // Claim before reading version; prevents race with UI re-extract button.
-      const claimed = db.getDatabase()
-        .prepare("UPDATE documents SET game_data_status='extracting' WHERE id=? AND game_data_status!='extracting'")
-        .run(doc.id);
-      if (claimed.changes === 0) continue; // already extracting (UI re-extract in flight)
-
-      const jsonPath = path.join(expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
-      if (!path.resolve(jsonPath).startsWith(expansionDir + path.sep)) {
-        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
-        continue;
-      }
-
-      let version = 0;
-      try {
-        const raw = await fs.readFile(jsonPath, 'utf-8');
-        version = (JSON.parse(raw) as { extraction_metadata?: { normalization_version?: number } })
-          ?.extraction_metadata?.normalization_version ?? 0;
-      } catch {
-        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
-        continue;
-      }
-
-      if (version >= NORMALIZATION_VERSION) {
-        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
-        continue;
-      }
-
-      const stagingFilePath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
-      if (!path.resolve(stagingFilePath).startsWith(path.resolve(stagingDir) + path.sep)) {
-        db.getDatabase().prepare("UPDATE documents SET game_data_status='extraction_complete' WHERE id=?").run(doc.id);
-        continue;
-      }
-
-      renormQueue.push({ id: doc.id, source_name: doc.source_name, stagingFilePath, version });
+      const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION);
+      if (job) renormQueue.push(job);
     }
 
     if (renormQueue.length > 0) {

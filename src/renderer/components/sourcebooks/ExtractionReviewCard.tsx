@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { useSourcebookStore, type UploadedSourcebook } from '@/state/sourcebookStore';
 import { apiClient } from '@/lib/api';
 import type { ExtractionMetadata, ExtractionCategoryMetadata } from '@shared/types/rag';
-import { EXTRACTION_ORDER, categoryBadges, categoryLabel } from './extractionCategories';
+import { EXTRACTION_ORDER, categoryBadges, categoryLabel, failedChunksNote, hasExtractionLoss } from './extractionCategories';
 
 interface ExtractionReviewCardProps {
   sourcebook: UploadedSourcebook;
@@ -20,6 +20,8 @@ function CategoryNotesCell({ meta }: { meta: ExtractionCategoryMetadata }) {
   if (meta.low_confidence_count) parts.push(`${meta.low_confidence_count} low-conf`);
   if (meta.dropped_count) parts.push(`${meta.dropped_count} dropped`);
   if (meta.suspicious_reason) parts.push(meta.suspicious_reason);
+  const failedChunks = failedChunksNote(meta);
+  if (failedChunks) parts.push(failedChunks);
   if (meta.auto_retried) parts.push('auto-retried');
   // Short extractions and code-derived fields (dropped_count is already listed above)
   const notes = categoryBadges(meta).filter(b => b.kind !== 'dropped');
@@ -123,7 +125,9 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
   const [reIndexing, setReIndexing] = useState(false);
 
   const isFailed = sourcebook.game_data_status === 'extraction_failed';
-  const canReExtract = isFailed || sourcebook.game_data_status === 'extraction_complete';
+  // A text-only book ended cleanly with no catalog items: neutral, not a failure (#285)
+  const isNoGameData = sourcebook.game_data_status === 'no_game_data';
+  const canReExtract = isFailed || isNoGameData || sourcebook.game_data_status === 'extraction_complete';
   const canReIndex = sourcebook.status === 'ready';
 
   useEffect(() => {
@@ -194,6 +198,13 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
               Extraction Failed — 0 items extracted
             </Badge>
           </>
+        ) : isNoGameData ? (
+          <>
+            <Badge variant="outline" className="text-xs">No item data</Badge>
+            <span className="text-xs text-text-muted">
+              Reference only: this book has no items for the catalog, its rules text is still searchable.
+            </span>
+          </>
         ) : (
           <>
             <Badge variant="heroic" className="text-xs">Extraction Complete</Badge>
@@ -203,7 +214,7 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
       </div>
 
       {/* Per-category table */}
-      {metaLoading ? (
+      {isNoGameData && (metaLoading || !hasExtractionLoss(metadata)) ? null : metaLoading ? (
         <p className="text-xs text-text-muted">Loading extraction details…</p>
       ) : (
         <ExtractionTable

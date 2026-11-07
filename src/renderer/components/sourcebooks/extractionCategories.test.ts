@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { CATALOG_CATEGORIES } from '@shared/types/gamedata';
-import { EXTRACTION_ORDER, categoryBadges, categoryLabel } from './extractionCategories';
+import { EXTRACTION_ORDER, categoryBadges, categoryLabel, failedChunksNote, hasExtractionLoss } from './extractionCategories';
 
 describe('EXTRACTION_ORDER', () => {
   it('lists the original 7 in their previous order, then the 4 new categories', () => {
@@ -74,5 +74,40 @@ describe('categoryBadges', () => {
     expect(categoryBadges(bad)).toEqual([]);
     expect(categoryBadges({ dropped_count: Number.NaN })).toEqual([]);
     expect(categoryBadges({ derived_fields: 'cost_unit' as unknown as string[] })).toEqual([]);
+  });
+});
+
+// #285 expected values are hand-written from the plan
+describe('failedChunksNote', () => {
+  it('describes failed chunks, singular and plural', () => {
+    expect(failedChunksNote({ failed_chunks: 1 })).toBe('1 chunk failed');
+    expect(failedChunksNote({ failed_chunks: 3 })).toBe('3 chunks failed');
+  });
+
+  it('returns null for missing, zero, negative, non-integer or malformed values', () => {
+    expect(failedChunksNote(undefined)).toBeNull();
+    expect(failedChunksNote({})).toBeNull();
+    expect(failedChunksNote({ failed_chunks: 0 })).toBeNull();
+    expect(failedChunksNote({ failed_chunks: -2 })).toBeNull();
+    expect(failedChunksNote({ failed_chunks: 1.5 })).toBeNull();
+    expect(failedChunksNote({ failed_chunks: '2' as unknown as number })).toBeNull();
+  });
+});
+
+describe('hasExtractionLoss', () => {
+  it('is false for no metadata and for clean empty categories', () => {
+    expect(hasExtractionLoss(null)).toBe(false);
+    expect(hasExtractionLoss({} as never)).toBe(false);
+    expect(hasExtractionLoss({ weapons: { status: 'success', count: 0 } } as never)).toBe(false);
+  });
+
+  it('is true when any category dropped items, dropped routed items, or has validation warnings', () => {
+    expect(hasExtractionLoss({ gear: { status: 'success', count: 0, dropped_count: 2 } } as never)).toBe(true);
+    expect(hasExtractionLoss({ gear: { status: 'success', count: 0, dropped_routing_items: [{ name: 'x', target: 'armor', ajv_errors: 'y' }] } } as never)).toBe(true);
+    expect(hasExtractionLoss({ gear: { status: 'success', count: 0, validation_warnings: [{ item_name: 'x', field: 'effect', discrepancies: 'y' }] } } as never)).toBe(true);
+  });
+
+  it('ignores malformed values from the metadata file', () => {
+    expect(hasExtractionLoss({ gear: { status: 'success', count: 0, dropped_count: '2', dropped_routing_items: 'x', validation_warnings: {} } } as never)).toBe(false);
   });
 });
