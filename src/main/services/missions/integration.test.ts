@@ -17,6 +17,9 @@ const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
 
 const HAS_CLAUDE_CLI = (() => { try { execSync('which claude', { stdio: 'pipe' }); return true; } catch { return false; } })();
 
+// Live-LLM test: opt-in only, so the default suite makes no LLM calls and stays deterministic
+const RUN_LIVE = process.env.RUN_LIVE_LLM_TESTS === '1' && HAS_CLAUDE_CLI;
+
 function sanitizeOutput(text: string): string {
   return text.replace(/sk-[a-zA-Z0-9-_]{20,}/g, '[REDACTED]');
 }
@@ -45,7 +48,7 @@ async function createCampaignWithCharacter(campaignManager: CampaignManager) {
   return campaign;
 }
 
-describe.skipIf(!HAS_CLAUDE_CLI)('MissionService Integration', () => {
+describe.skipIf(!RUN_LIVE)('MissionService Integration', () => {
   let db: DatabaseService;
   let campaignManager: CampaignManager;
   let llmClient: LLMClient;

@@ -284,10 +284,10 @@ export class NetrunningService {
   }
 
 
-  private generateTemplateLLMResponse(difficulty: number): NetFloor[] {
+  private generateTemplateLLMResponse(floorCount: number): NetFloor[] {
     // Template fallback: generate basic floors with ICE
     const floors: NetFloor[] = [];
-    for (let i = 0; i < difficulty; i++) {
+    for (let i = 0; i < floorCount; i++) {
       const iceCount = Math.min(1 + Math.floor(i / 2), 3);
       const ice: ICENode[] = [];
       const floorType: FloorType = i < 2 ? 'password' : 'black_ice';
@@ -328,8 +328,13 @@ export class NetrunningService {
   ): Promise<NetFloor[]> {
     await this.validateCampaign(campaignId);
 
-    if (difficulty < 1 || difficulty > 10) {
+    if (!Number.isInteger(difficulty) || difficulty < 1 || difficulty > 10) {
       throw new ValidationError('Difficulty must be between 1 and 10');
+    }
+
+    // Bounds the template fallback loop for every caller, not only the route
+    if (floor_count !== undefined && (!Number.isInteger(floor_count) || floor_count < 1 || floor_count > 20)) {
+      throw new ValidationError('floor_count must be an integer between 1 and 20');
     }
 
     // SEC-2: Sanitize context if provided
@@ -391,7 +396,7 @@ Return ONLY the JSON array, no markdown fences.`;
     } catch (error) {
       // Fallback to template generation
       console.warn('LLM generation failed, using template fallback:', error instanceof Error ? error.message : 'Unknown error');
-      const fallback = this.generateTemplateLLMResponse(difficulty);
+      const fallback = this.generateTemplateLLMResponse(floorTarget);
 
       if (name) {
         await this.saveArchitecture(campaignId, name, fallback);
