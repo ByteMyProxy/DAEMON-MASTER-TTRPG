@@ -106,6 +106,25 @@ export interface RepairResult {
   sp_after: number;
 }
 
+/** Repair DV and time for an item's Price Category (Core Rulebook PDF p.480 "Item Repair"). */
+export interface ItemRepairHint {
+  category: string;
+  dv: number;
+  time: string;
+}
+
+/** Outcome of repairing one owned shield to max HP (Core Rulebook PDF p.723, p.480). */
+export interface ShieldRepairResult {
+  inventory_id: string;
+  name: string;
+  hp_before: number;
+  hp_after: number;
+  hp_max: number;
+  /** False when the shield was already at max HP (no write). */
+  repaired: boolean;
+  hint: ItemRepairHint | null;
+}
+
 export interface CombatStatus {
   hp: { current: number; max: number };
   armor: {
@@ -119,4 +138,6 @@ export interface CombatStatus {
   inventory_character_id: string | null;
   /** Owned shields of the campaign character (empty without a character row). */
   shields: ShieldSummary[];
+  /** Repair hint per owned shield, same order as `shields` (empty without a character row). */
+  shield_repair: Array<{ inventory_id: string; hint: ItemRepairHint | null }>;
 }

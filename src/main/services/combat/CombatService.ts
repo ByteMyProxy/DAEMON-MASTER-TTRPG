@@ -12,6 +12,7 @@ import type {
   DeathSaveResult,
   HealResult,
   RepairResult,
+  ShieldRepairResult,
   CombatStatus,
   DamageBreakdown,
   AttackResolution,
@@ -736,6 +737,18 @@ export class CombatService {
     return result!;
   }
 
+  /**
+   * Repair one shield row owned by the campaign character to max HP (Core Rulebook PDF p.723, p.480).
+   * No world-state read or write. Without a campaign character this is the same 404 as a foreign row
+   * (it targets a named row id), unlike interpose's 400 'No shield equipped'.
+   */
+  async repairShield(campaignId: string, inventoryId: string): Promise<ShieldRepairResult> {
+    await this.validateCampaign(campaignId);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new NotFoundError('Inventory item');
+    return this.inventoryService.repairShield(characterId, inventoryId);
+  }
+
   async deathSave(campaignId: string, rng?: RngFn): Promise<DeathSaveResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -829,6 +842,9 @@ export class CombatService {
     const hp = this.getCharacterHp(state);
     const armorSp = this.getArmorSp(state);
     const inventoryCharacterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const shieldStatus = inventoryCharacterId
+      ? this.inventoryService.getShieldStatus(inventoryCharacterId)
+      : { shields: [], shield_repair: [] };
 
     return {
       hp: { current: hp.current, max: hp.max },
@@ -839,7 +855,8 @@ export class CombatService {
       critical_injuries: this.getInjuries(state),
       death_save_penalty: this.getDeathSavePenalty(state),
       inventory_character_id: inventoryCharacterId,
-      shields: inventoryCharacterId ? this.inventoryService.getShields(inventoryCharacterId) : [],
+      shields: shieldStatus.shields,
+      shield_repair: shieldStatus.shield_repair,
     };
   }
 }
