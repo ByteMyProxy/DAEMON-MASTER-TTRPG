@@ -647,7 +647,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
         getDatabase: vi.fn().mockReturnValue({
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
-            get: vi.fn().mockReturnValue({
+            get: vi.fn().mockReturnValueOnce({
               id: REEXTRACT_UUID,
               source_name: 'test-book',
               game_data_status: 'extracting',
@@ -672,7 +672,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
         getDatabase: vi.fn().mockReturnValue({
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
-            get: vi.fn().mockReturnValue({
+            get: vi.fn().mockReturnValueOnce({
               id: REEXTRACT_UUID,
               source_name: 'test-book',
               game_data_status: 'extraction_complete',
@@ -699,7 +699,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
         getDatabase: vi.fn().mockReturnValue({
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
-            get: vi.fn().mockReturnValue({
+            get: vi.fn().mockReturnValueOnce({
               id: REEXTRACT_UUID,
               source_name: 'test-book',
               game_data_status: 'extraction_complete',
