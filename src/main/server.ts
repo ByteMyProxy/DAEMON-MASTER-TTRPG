@@ -63,6 +63,7 @@ import { getDataDir } from './utils/dataDir.js';
 import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
 import { claimForRenorm, strandedDoneStatus, pickRenormRows, readStagingHash, type RenormJob } from './utils/startupExtraction.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
+import { createRequestOriginGuard, parseAllowedHosts, parseAllowedOrigins } from './middleware/requestOrigin.js';
 
 // I-4: Typed service request interface (replaces `any` on req)
 export interface ServiceRequest extends Request {
@@ -110,14 +111,28 @@ const PORT = parseInt(process.env.PORT || '3000', 10);
 // L-5: Trust first proxy for correct client IP in rate limiters (Docker/reverse proxy)
 app.set('trust proxy', 1);
 
-// TIER 1 Fix #6: CORS Validation - Explicit origin whitelist
+// TIER 1 Fix #6: CORS Validation - Explicit origin whitelist. #319: entries are normalised to scheme://host[:port]
+// by the helper the origin guard uses too; ignored entries are only counted, never logged.
+const { origins: allowedOrigins, dropped: droppedOrigins } = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+if (droppedOrigins > 0) {
+  console.warn(`[origin-guard] ALLOWED_ORIGINS: ${droppedOrigins} entries ignored (not an http(s) origin)`);
+}
+const allowedHosts = parseAllowedHosts(process.env.ALLOWED_HOSTS);
+const droppedHosts = (process.env.ALLOWED_HOSTS ?? '').split(',').filter(s => s.trim() !== '').length - allowedHosts.length;
+if (droppedHosts > 0) {
+  console.warn(`[origin-guard] ALLOWED_HOSTS: ${droppedHosts} entries ignored (not a hostname)`);
+}
 const corsOptions: cors.CorsOptions = {
-  origin: process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:3000'],
+  origin: allowedOrigins,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
   allowedHeaders: ['Content-Type', 'Authorization']
 };
 app.use(cors(corsOptions));
+
+// #319: Host allowlist (DNS rebinding), Fetch-Metadata on /api, Origin on non-safe methods. Before body parsing,
+// every limiter and route, /health and static included.
+app.use(createRequestOriginGuard({ allowedOrigins, allowedHosts }));
 
 // M-3: Tighter body size limit (no endpoint needs more than 64kb)
 app.use(express.json({ limit: '64kb' }));
@@ -191,6 +206,16 @@ const sourcebookDeleteRateLimit = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many delete requests, please slow down' }
+});
+
+// #319: GET /api/chat/:campaignId/export-training-data is a read; own instance with the write max (it used to spend
+// writeRateLimit), so export GETs never drain the write budget.
+const trainingExportRateLimit = rateLimit({
+  windowMs: 60000,
+  max: parseInt(process.env.RATE_LIMIT_WRITE_MAX || '100', 10),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many export requests, please slow down' }
 });
 
 app.use('/api', generalRateLimit);
@@ -534,7 +559,7 @@ app.post('/api/inventory/:characterId/cyberware/:inventoryId/repair', writeRateL
 app.post('/api/inventory/:characterId/cyberware/:inventoryId/medical-grade', writeRateLimit);
 app.post('/api/chat/*/message', llmRateLimit);
 app.get('/api/chat/:campaignId/messages', readRateLimit);
-app.get('/api/chat/:campaignId/export-training-data', writeRateLimit);
+app.get('/api/chat/:campaignId/export-training-data', trainingExportRateLimit);
 app.patch('/api/chat/*', writeRateLimit);
 // SEC: NPC generate/preview endpoints — must precede wildcard writeRateLimit
 app.post('/api/campaigns/*/npcs/generate', llmRateLimit);
@@ -674,7 +699,15 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-// I-1: No CSRF middleware needed - JSON content type + CORS preflight provides protection.
+// I-1: No CSRF tokens because there are no cookies or sessions. Cross-site writes, cross-site /api reads and DNS
+//      rebinding are blocked by createRequestOriginGuard (src/main/middleware/requestOrigin.ts, #319): Host allowlist
+//      on every request; Fetch-Metadata (Sec-Fetch-Site) on /api; Origin or Sec-Fetch-Site on every method other than
+//      GET/HEAD/OPTIONS. JSON is NOT required (express.json leaves {} for text/plain and bodiless POSTs), so the CORS
+//      preflight is not the protection. Accepted residuals: local non-browser processes and pages on an
+//      ALLOWED_ORIGINS origin are trusted; SPA XSS is same-origin (CSP is the control); a browser that sends neither
+//      Origin nor Sec-Fetch-Site is covered by the Host rule only (its cross-site GETs can spend the general/read/
+//      export budgets, never the write budget); the guard's 403 carries no CSP/XFO/HSTS (fixed JSON body); OPTIONS
+//      preflights are answered by cors() before the guard. GET routes must stay side-effect free.
 //      If cookie-based auth is added later, implement CSRF tokens.
 // I-2: No authentication layer for local single-player play. When ADMIN_TOKEN is set, sourcebook
 //      import/delete/enable/re-index and every global-scope /api/rag write (upload, vectorize, delete,

@@ -27,7 +27,8 @@ services:
       - PORT=3000
       - CHROMADB_URL=http://chromadb:8000
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS}  # Set by worktree-create.sh to match PORT
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:${PORT:-3002}}  # Set by worktree-create.sh to match PORT
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - CLAUDE_API_KEY=${CLAUDE_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
@@ -54,6 +55,12 @@ services:
     networks:
       - primary_internal  # Join primary stack's network for chromadb/tei-embed/tei-rerank/docling access
     restart: unless-stopped
+    # #319: bounds the log volume (the origin guard's rejection lines are also throttled in-process)
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
       interval: 30s
