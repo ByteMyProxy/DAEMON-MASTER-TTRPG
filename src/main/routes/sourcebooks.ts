@@ -1141,7 +1141,7 @@ router.delete('/:id',
     beginDelete(doc.id, doc.source_name);
     try {
 
-      // SEC: belt-and-suspenders confinement checks (mirrors pattern at sourcebooks.ts:404), run before any destructive
+      // SEC: belt-and-suspenders confinement checks, run before any destructive
       // step and inside this try so a throw releases the claim
       const jsonPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
       const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
@@ -1199,7 +1199,7 @@ router.delete('/:id',
                 readErr instanceof Error ? readErr.message : String(readErr));
             }
           }
-          // 2.
+          // 2. Whether the expansion is disabled (<name>.json.disabled exists)
           const disabledExists = await fs.access(disabledPath).then(() => true, () => false);
           // 3. No await from here to the step 5 re-check
           const matched = staging.kind === 'hash'
@@ -1329,7 +1329,7 @@ router.patch('/:id/enabled',
     const activePath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
     const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
 
-    // SEC: belt-and-suspenders confinement check (mirrors pattern at sourcebooks.ts:404)
+    // SEC: belt-and-suspenders confinement check
     if (!path.resolve(activePath).startsWith(EXPANSIONS_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal
       throw new ValidationError('Path escapes allowed directory');
     }

@@ -1,4 +1,4 @@
-import { shieldHp } from '../../../shared/data/shields.js';
+import { shieldRowHp } from '../../../shared/data/shields.js';
 
 export interface GMInventoryItem {
   item_name: string;
@@ -19,10 +19,8 @@ export function projectInventoryForGM(
 ): GMInventoryItem[] {
   return items.map(({ item_name, item_category, quantity, equipped, item_data }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
-    if (item_category === 'armor') {
-      const hp = shieldHp(item_data);
-      if (hp) projected.shield_hp = { current: hp.current, max: hp.max };
-    }
+    const hp = shieldRowHp({ item_category, item_data });
+    if (hp) projected.shield_hp = { current: hp.current, max: hp.max };
     return projected;
   });
 }
