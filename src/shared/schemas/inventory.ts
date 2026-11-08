@@ -113,6 +113,13 @@ export const CyberwareUninstallSchema = {
   additionalProperties: false,
 };
 
+// #293: destroy / repair / medical-grade take no input (body `{}` only).
+export const CyberwareConditionSchema = {
+  type: 'object' as const,
+  properties: {},
+  additionalProperties: false,
+};
+
 const ajv = new Ajv();
 export const validateCheckout = ajv.compile(CheckoutSchema);
 export const validateWishlist = ajv.compile(WishlistSchema);
@@ -123,6 +130,9 @@ export const validateCyberwareInstall = ajv.compile(CyberwareInstallSchema);
 export const validateCyberwareUninstall = ajv.compile(CyberwareUninstallSchema);
 export const validateCyberwareHlRoll = ajv.compile(CyberwareHlRollSchema);
 export const validateHumanityTherapy = ajv.compile(HumanityTherapySchema);
+export const validateCyberwareDestroy = ajv.compile(CyberwareConditionSchema);
+export const validateCyberwareRepair = ajv.compile(CyberwareConditionSchema);
+export const validateCyberwareMedicalGrade = ajv.compile(CyberwareConditionSchema);
 
 export function formatInventoryValidationErrors(errors: typeof validateCheckout.errors): string {
   if (!errors || errors.length === 0) return 'Unknown validation error';

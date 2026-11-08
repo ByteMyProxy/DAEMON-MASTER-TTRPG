@@ -9,6 +9,7 @@
  * is just a name. All functions are pure.
  */
 import { FOUNDATION_SLOTS } from '../utils/cyberware.js';
+import { isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
 
 export interface CyberwareRowInput {
   id: string;
@@ -27,7 +28,7 @@ export type InactiveReason =
 export type InstallError =
   | 'already_installed' | 'side_required' | 'side_not_allowed' | 'side_taken' | 'max_per_character'
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
-  | 'duplicate_in_parent' | 'limb_options_overflow';
+  | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 export interface CyberwareRules {
@@ -64,6 +65,10 @@ export interface CyberwareState {
   working: boolean;
   inactiveReason?: InactiveReason;
   acquired_at: string;
+  /** `item_data.destroyed === true` (own key), or the `isDestroyed` option (#293). */
+  destroyed: boolean;
+  /** `isMedicalGradeRow`: 0 option slots, hosts no option (#293, Core p.893). */
+  medicalGrade: boolean;
 }
 
 export interface FoundationInstance {
@@ -77,6 +82,10 @@ export interface FoundationInstance {
   ownerIds: string[];
   /** True for a Chipware Socket pool (exempt from the duplicate-in-parent rule). */
   pooled: boolean;
+  /** True when an owner is medical-grade (0 option slots, hosts no option). */
+  medicalGrade: boolean;
+  /** True when EVERY owner is destroyed (a pooled socket degrades only when all sockets are). */
+  destroyed: boolean;
 }
 
 export type InstallResult = { ok: true; side: Side | null } | { ok: false; reason: InstallError };
@@ -187,6 +196,8 @@ function otherSide(side: Side): Side {
 }
 
 interface Work {
+  /** Rules before the medical-grade slot override (parent rules by name). */
+  baseRules: CyberwareRules;
   state: CyberwareState;
   invalid: boolean;
   badSlot: boolean;
@@ -203,6 +214,7 @@ interface Inst {
   children: Work[];
   pooled: boolean;
   working: boolean;
+  medicalGrade: boolean;
 }
 
 /**
@@ -218,20 +230,21 @@ export function readCyberware(
   const sorted = [...rows].sort(compareRows);
 
   const works: Work[] = sorted.map(row => {
-    let rules = lookup(row.item_name);
-    if (!rules) {
-      let parsed: unknown = null;
-      if (typeof row.item_data === 'string') {
-        try { parsed = JSON.parse(row.item_data); } catch { parsed = null; }
-      }
-      rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {});
+    let parsed: unknown = null;
+    if (typeof row.item_data === 'string') {
+      try { parsed = JSON.parse(row.item_data); } catch { parsed = null; }
     }
+    let rules = lookup(row.item_name);
+    if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {});
+    const medicalGrade = isMedicalGradeRow(row.item_name, parsed);
     const side: Side | null = row.slot === 'left' || row.slot === 'right' ? row.slot : null;
     return {
+      baseRules: rules,
       state: {
         id: row.id,
         name: rules.name,
-        rules,
+        // A COPY: the lookup returns one shared rules object per name.
+        rules: medicalGrade ? { ...rules, slots_provided: 0 } : rules,
         installed: row.equipped === 1,
         side,
         needsSide: false,
@@ -240,6 +253,8 @@ export function readCyberware(
         crossKeys: [],
         working: false,
         acquired_at: row.acquired_at ?? '',
+        destroyed: readCyberwareCondition(parsed).destroyed || isDestroyed(row.id),
+        medicalGrade,
       },
       invalid: false,
       badSlot: row.slot !== null && row.slot !== undefined && side === null,
@@ -253,7 +268,7 @@ export function readCyberware(
   const rowRulesByName = new Map<string, CyberwareRules>();
   for (const w of works) {
     const lower = w.state.name.toLowerCase();
-    if (!rowRulesByName.has(lower)) rowRulesByName.set(lower, w.state.rules);
+    if (!rowRulesByName.has(lower)) rowRulesByName.set(lower, w.baseRules);
   }
   const parentRules = (name: string) => lookup(name) ?? rowRulesByName.get(name.toLowerCase());
 
@@ -282,10 +297,11 @@ export function readCyberware(
     const lowerKey = key.toLowerCase();
     let inst = instances.get(lowerKey);
     if (!inst) {
-      inst = { key, owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false };
+      inst = { key, owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
       instances.set(lowerKey, inst);
     }
     inst.owners.push(w);
+    if (w.state.medicalGrade) inst.medicalGrade = true;
     inst.capacity += capacityOf(r);
     w.state.instanceKey = inst.key;
   };
@@ -326,7 +342,9 @@ export function readCyberware(
       w.invalid = true;
       continue;
     }
-    const inst = r.requires !== undefined ? instances.get(sideKey(r.requires, s.side).toLowerCase()) : undefined;
+    const found = r.requires !== undefined ? instances.get(sideKey(r.requires, s.side).toLowerCase()) : undefined;
+    // A medical-grade instance hosts no option (Core p.893).
+    const inst = found && !found.medicalGrade ? found : undefined;
     if (inst) {
       s.parentKey = inst.key;
       const lower = s.name.toLowerCase();
@@ -363,15 +381,15 @@ export function readCyberware(
     const want = otherSide(s.side);
     const lower = s.name.toLowerCase();
     return works.some(p => p !== w && p.state.installed && !p.invalid && !p.parentMissing
-      && p.state.side === want && p.state.name.toLowerCase() === lower
-      && (p.parent === null || p.parent.owners.some(o => !isDestroyed(o.state.id))));
+      && p.state.side === want && p.state.name.toLowerCase() === lower && !p.state.destroyed
+      && (p.parent === null || p.parent.owners.some(o => !o.state.destroyed)));
   };
   const setWorking = (w: Work) => {
     const s = w.state;
     let reason: InactiveReason | undefined;
     if (!s.installed) { s.working = false; return; }
     if (w.invalid) reason = 'invalid_placement';
-    else if (isDestroyed(s.id)) reason = 'destroyed';
+    else if (s.destroyed) reason = 'destroyed';
     else if (w.parentMissing) reason = 'parent_missing';
     else if (w.parent && !w.parent.working) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';
@@ -412,11 +430,15 @@ export function foundationInstances(states: readonly CyberwareState[]): Foundati
         children: [],
         ownerIds: [],
         pooled: s.rules.chipware_socket === true,
+        medicalGrade: false,
+        destroyed: true,
       };
       byKey.set(s.instanceKey, inst);
     }
     inst.capacity += capacityOf(s.rules);
     inst.ownerIds.push(s.id);
+    if (s.medicalGrade) inst.medicalGrade = true;
+    if (!s.destroyed) inst.destroyed = false;
   }
   for (const s of states) {
     if (s.parentKey !== null && isValidInstalled(s)) {
@@ -461,13 +483,13 @@ export function foundationSlotSummary(
   });
 }
 
-/** Owned, uninstalled options whose `requires` names the given parent. */
+/** Owned, uninstalled, non-destroyed options whose `requires` names the given parent. */
 export function installCandidates(
   states: readonly CyberwareState[],
   target: { parentName: string; side: Side | null },
 ): CyberwareState[] {
   const lower = target.parentName.toLowerCase();
-  return states.filter(s => !s.installed && s.rules.requires !== undefined && s.rules.requires.toLowerCase() === lower);
+  return states.filter(s => !s.installed && !s.destroyed && s.rules.requires !== undefined && s.rules.requires.toLowerCase() === lower);
 }
 
 /** Checks whether an owned, uninstalled item may be installed (on `side`). */
@@ -475,6 +497,7 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
   const t = states.find(s => s.id === itemId);
   if (!t) throw new Error('Unknown cyberware item');
   if (t.installed) return { ok: false, reason: 'already_installed' };
+  if (t.destroyed) return { ok: false, reason: 'destroyed' };
   const r = t.rules;
   const lower = t.name.toLowerCase();
   const insts = instancesByLowerKey(states);
@@ -494,7 +517,8 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
         .filter(s => isValidInstalled(s) && s.rules.meat_limb === true && s.parentKey === null && s.side === want
           && s.rules.requires !== undefined && s.rules.requires.toLowerCase() === lower)
         .reduce((sum, s) => sum + costOf(s.rules), 0);
-      if (limbUsed > capacityOf(r)) return { ok: false, reason: 'limb_options_overflow' };
+      // A medical-grade limb has 0 slots, which is not a limb limit: skip the overflow check (A1).
+      if (!t.medicalGrade && limbUsed > capacityOf(r)) return { ok: false, reason: 'limb_options_overflow' };
     }
     return { ok: true, side: want };
   }
@@ -504,9 +528,18 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
   if (r.requires !== undefined) {
     const reqLower = r.requires.toLowerCase();
     inst = insts.get(sideKey(reqLower, want));
+    if (inst?.medicalGrade) {
+      // A medical-grade host has no option slots; a meat_limb option is placed as on a natural limb.
+      if (r.meat_limb !== true) return { ok: false, reason: 'parent_medical_grade' };
+      inst = undefined;
+    }
     if (!inst && r.meat_limb !== true) return { ok: false, reason: 'parent_missing' };
-    if (r.paired === true && r.meat_limb !== true && t.needsSide
-      && !(insts.has(sideKey(reqLower, 'left')) && insts.has(sideKey(reqLower, 'right')))) {
+    if (inst?.destroyed) return { ok: false, reason: 'parent_destroyed' };
+    const usable = (which: Side) => {
+      const i = insts.get(sideKey(reqLower, which));
+      return i !== undefined && !i.medicalGrade && !i.destroyed;
+    };
+    if (r.paired === true && r.meat_limb !== true && t.needsSide && !(usable('left') && usable('right'))) {
       return { ok: false, reason: 'pair_needs_two' };
     }
   }

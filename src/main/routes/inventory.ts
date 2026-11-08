@@ -12,6 +12,9 @@ import {
   validateCyberwareUninstall,
   validateCyberwareHlRoll,
   validateHumanityTherapy,
+  validateCyberwareDestroy,
+  validateCyberwareRepair,
+  validateCyberwareMedicalGrade,
   formatInventoryValidationErrors,
 } from '../../shared/schemas/inventory.js';
 
@@ -168,6 +171,45 @@ router.post('/:characterId/cyberware/:inventoryId/uninstall', (req: Request, res
     }
     const svc = (req as ServiceRequest).services;
     res.json(svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/destroy — mark destroyed (#293)
+router.post('/:characterId/cyberware/:inventoryId/destroy', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCyberwareDestroy(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareDestroy.errors));
+    }
+    const svc = (req as ServiceRequest).services;
+    res.json(svc.inventoryService.markCyberwareDestroyed(req.params.characterId, req.params.inventoryId));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/repair — clear destroyed, Cybertech hint shown, not rolled (#293)
+router.post('/:characterId/cyberware/:inventoryId/repair', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCyberwareRepair(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareRepair.errors));
+    }
+    const svc = (req as ServiceRequest).services;
+    res.json(svc.inventoryService.repairCyberware(req.params.characterId, req.params.inventoryId));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/medical-grade — 50eb medical-grade replacement (#293, Core p.893)
+router.post('/:characterId/cyberware/:inventoryId/medical-grade', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCyberwareMedicalGrade(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareMedicalGrade.errors));
+    }
+    const svc = (req as ServiceRequest).services;
+    res.json(svc.inventoryService.replaceWithMedicalGrade(req.params.characterId, req.params.inventoryId));
   } catch (error) { next(error); }
 });
 

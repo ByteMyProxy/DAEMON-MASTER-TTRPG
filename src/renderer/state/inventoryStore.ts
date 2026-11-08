@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { CyberpsychosisTier } from '@shared/rules/humanity';
+import type { ItemRepairHint } from '@shared/types/combat';
 
 export interface InventoryItem {
   id: string;
@@ -73,6 +74,27 @@ export interface HumanityTherapyResult {
   balance: number;
 }
 
+/** `POST .../cyberware/:inventoryId/destroy` answer (#293); `changed` is false when it was already destroyed. */
+export interface CyberwareDestroyResult {
+  item: InventoryItem;
+  changed: boolean;
+}
+
+/** `POST .../cyberware/:inventoryId/repair` answer (#293); the Cybertech hint is shown, not rolled. */
+export interface CyberwareRepairResult {
+  item: InventoryItem;
+  repaired: boolean;
+  hint: ItemRepairHint | null;
+}
+
+/** `POST .../cyberware/:inventoryId/medical-grade` answer (#293, Core p.893). */
+export interface MedicalGradeResult {
+  item: InventoryItem;
+  uninstalled: InventoryItem[];
+  cost: number;
+  balance: number;
+}
+
 interface CheckoutLineItem {
   itemKey: string;
   quantity: number;
@@ -97,6 +119,12 @@ interface InventoryState {
   therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
   uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
+  /** Marks one cyberware row destroyed (#293); refetches the inventory afterwards. */
+  destroyCyberware: (characterId: string, inventoryId: string) => Promise<CyberwareDestroyResult>;
+  /** Repairs one destroyed cyberware row (#293); refetches the inventory afterwards. */
+  repairCyberware: (characterId: string, inventoryId: string) => Promise<CyberwareRepairResult>;
+  /** 50eb medical-grade replacement of a destroyed installed Cybereye/Cyberarm/Cyberleg (#293); refetches inventory and balance. */
+  replaceWithMedicalGrade: (characterId: string, inventoryId: string) => Promise<MedicalGradeResult>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   refreshBalance: (characterId: string) => Promise<void>;
@@ -281,6 +309,52 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
       throw err;
     }
     await get().fetchInventory(characterId);
+  },
+
+  destroyCyberware: async (characterId: string, inventoryId: string) => {
+    let res: CyberwareDestroyResult;
+    try {
+      res = await apiClient.post<CyberwareDestroyResult>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/destroy`,
+        {}
+      );
+    } catch (err) {
+      console.error('[inventoryStore] destroyCyberware:', err);
+      throw err;
+    }
+    await get().fetchInventory(characterId);
+    return res;
+  },
+
+  repairCyberware: async (characterId: string, inventoryId: string) => {
+    let res: CyberwareRepairResult;
+    try {
+      res = await apiClient.post<CyberwareRepairResult>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/repair`,
+        {}
+      );
+    } catch (err) {
+      console.error('[inventoryStore] repairCyberware:', err);
+      throw err;
+    }
+    await get().fetchInventory(characterId);
+    return res;
+  },
+
+  replaceWithMedicalGrade: async (characterId: string, inventoryId: string) => {
+    let res: MedicalGradeResult;
+    try {
+      res = await apiClient.post<MedicalGradeResult>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/medical-grade`,
+        {}
+      );
+    } catch (err) {
+      console.error('[inventoryStore] replaceWithMedicalGrade:', err);
+      throw err;
+    }
+    set({ balance: res.balance });
+    await get().fetchInventory(characterId);
+    return res;
   },
 
   addToWishlist: async (characterId: string, itemKey: string) => {
