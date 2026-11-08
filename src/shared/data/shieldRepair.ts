@@ -6,6 +6,7 @@
  */
 import type { ItemRepairHint } from '../types/combat.js';
 import { parseItemData } from './shields.js';
+import { validCost } from './catalogGuards.js';
 
 type RepairRow = Readonly<{ dv: number; time: string }>;
 
@@ -34,8 +35,44 @@ export function itemRepairHint(itemData: string | object | null): ItemRepairHint
   return { category: availability, dv: row.dv, time: row.time };
 }
 
+export type PriceCategory =
+  | 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
+
+/** Market Price per category, highest first (Core "Buying and Selling", printed p.385). */
+const PRICE_CATEGORY_FLOORS: readonly (readonly [number, PriceCategory])[] = [
+  [10_000, 'super_luxury'],
+  [5_000, 'luxury'],
+  [1_000, 'very_expensive'],
+  [500, 'expensive'],
+  [100, 'premium'],
+  [50, 'costly'],
+  [20, 'everyday'],
+];
+
+/** Highest category whose Market Price is <= cost (below 20eb: Cheap); null for an invalid cost (#293). */
+export function priceCategoryForCost(cost: unknown): PriceCategory | null {
+  if (!validCost(cost)) return null;
+  for (const [floor, category] of PRICE_CATEGORY_FLOORS) if (cost >= floor) return category;
+  return 'cheap';
+}
+
+/** Super Luxury months are computed only up to this cost; above it the fixed table text is shown. */
+const SUPER_LUXURY_MONTHS_MAX_COST = 1_000_000;
+
+/** Repair DV/time from an item's cost via its price category (#293). Super Luxury: 1 Month per 10,000eb, rounded up. */
+export function repairHintForCost(cost: unknown): ItemRepairHint | null {
+  const category = priceCategoryForCost(cost);
+  if (category === null) return null;
+  const row = ITEM_REPAIR_TABLE[category];
+  if (category === 'super_luxury' && (cost as number) <= SUPER_LUXURY_MONTHS_MAX_COST) {
+    const months = Math.ceil((cost as number) / 10_000);
+    return { category, dv: row.dv, time: `${months} ${months === 1 ? 'Month' : 'Months'}` };
+  }
+  return { category, dv: row.dv, time: row.time };
+}
+
 /** Fixed text for the UI; built from the table's `dv`/`time` only, never from the category or raw input. */
-export function formatRepairHint(hint: ItemRepairHint | null): string {
+export function formatRepairHint(hint: ItemRepairHint | null, skill: 'TECH skill' | 'Cybertech' = 'TECH skill'): string {
   if (!hint) return 'DV and time by price category (Core Rulebook p.480)';
-  return `TECH skill check DV${hint.dv}, ${hint.time} (Core Rulebook p.480)`;
+  return `${skill} check DV${hint.dv}, ${hint.time} (Core Rulebook p.480)`;
 }

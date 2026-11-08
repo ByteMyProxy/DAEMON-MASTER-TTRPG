@@ -1,0 +1,140 @@
+// Issue #293 Phase 4: Cyberware tab view model for destroyed / repair / medical-grade. Expected values are
+// hand-computed from the rules (Item Repair PDF p.480: Costly DV13 6 Hours, Premium DV17 1 Day, Expensive DV21
+// 1 Week; Price Categories Costly 50, Premium 100, Expensive 500; medical-grade 50eb p.925; p.895 sell 0), not
+// from the implementation.
+import { describe, it, expect } from 'vitest';
+import { makeCyberwareLookup, readCyberware, type CyberwareRowInput } from '@shared/data/cyberwareInstall';
+import {
+  canReplaceWithMedicalGrade,
+  destroyConfirmText,
+  inactiveLabel,
+  injuryHints,
+  medicalGradeConfirmText,
+  pooledDestroyedLabel,
+  repairHintLine,
+  sellLabel,
+} from './cyberwareConditionView';
+
+const lookup = makeCyberwareLookup([
+  { name: 'Cybereye', foundational: true, slots_provided: 3, max_per_character: 2 },
+  { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
+  { name: 'Neural Link', foundational: true, slots_provided: 5 },
+  { name: 'MicroOptics', requires: 'Cybereye' },
+]);
+
+let tick = 0;
+function row(id: string, item_name: string, equipped: 0 | 1, slot: string | null, item_data: string | null = null): CyberwareRowInput {
+  tick += 1;
+  return { id, item_name, item_data, equipped, slot, acquired_at: `2026-01-01T00:00:${String(tick).padStart(2, '0')}.000Z` };
+}
+const D = '{"destroyed":true}';
+
+function stateOf(rows: CyberwareRowInput[], id: string) {
+  const s = readCyberware(rows, lookup).find((x) => x.id === id);
+  if (!s) throw new Error(`no state ${id}`);
+  return s;
+}
+
+describe('repairHintLine', () => {
+  it('Cyberarm cost 500 -> Expensive: Cybertech DV21, 1 Week', () => {
+    expect(repairHintLine({ item_name: 'Cyberarm', item_data: '{"cost":500,"destroyed":true}', purchase_price: 500 }))
+      .toBe('Repair: Cybertech check DV21, 1 Week (Core Rulebook p.480); not rolled here.');
+  });
+
+  it('Cybereye cost 100 -> Premium: DV17, 1 Day', () => {
+    expect(repairHintLine({ item_name: 'Cybereye', item_data: '{"cost":100}', purchase_price: 100 }))
+      .toBe('Repair: Cybertech check DV17, 1 Day (Core Rulebook p.480); not rolled here.');
+  });
+
+  it('medical-grade Cybereye repairs as 50eb -> Costly: DV13, 6 Hours', () => {
+    expect(repairHintLine({ item_name: 'Cybereye', item_data: '{"cost":100,"medical_grade":true}', purchase_price: 50 }))
+      .toBe('Repair: Cybertech check DV13, 6 Hours (Core Rulebook p.480); not rolled here.');
+  });
+
+  it('no valid cost -> the generic table text', () => {
+    expect(repairHintLine({ item_name: 'Cybereye', item_data: '{}', purchase_price: null }))
+      .toBe('Repair: DV and time by price category (Core Rulebook p.480); not rolled here.');
+  });
+});
+
+describe('labels', () => {
+  it('pooled "k of N destroyed" only when 0 < k < N', () => {
+    expect(pooledDestroyedLabel(0, 2)).toBeNull();
+    expect(pooledDestroyedLabel(1, 2)).toBe('1 of 2 destroyed');
+    expect(pooledDestroyedLabel(2, 2)).toBeNull();
+  });
+
+  it('sell label pays 0 for a destroyed row', () => {
+    expect(sellLabel(true)).toBe('Sell (0eb, destroyed)');
+    expect(sellLabel(false)).toBe('Sell');
+  });
+
+  it('confirm texts', () => {
+    expect(destroyConfirmText('Cybereye', 'left'))
+      .toBe('Mark Cybereye (left) destroyed? It stops working until repaired; its options stay installed but inactive.');
+    expect(medicalGradeConfirmText('Cyberarm', 'right', 2))
+      .toBe('Replace Cyberarm (right) with medical-grade for 50eb? 2 options go back to the inventory; no option slots; no Humanity Loss.');
+    expect(medicalGradeConfirmText('Cybereye', 'left', 1))
+      .toBe('Replace Cybereye (left) with medical-grade for 50eb? 1 option goes back to the inventory; no option slots; no Humanity Loss.');
+    expect(medicalGradeConfirmText('Cybereye', 'left', 0))
+      .toBe('Replace Cybereye (left) with medical-grade for 50eb? No options to return; no option slots; no Humanity Loss.');
+  });
+});
+
+describe('inactiveLabel', () => {
+  it('option of a destroyed Cybereye reads "foundation destroyed"; the eye reads "destroyed"', () => {
+    tick = 0;
+    const rows = [row('eye-l', 'Cybereye', 1, 'left', D), row('micro-l', 'MicroOptics', 1, 'left')];
+    expect(inactiveLabel(stateOf(rows, 'eye-l'))).toBe('inactive: destroyed');
+    expect(inactiveLabel(stateOf(rows, 'micro-l'), true)).toBe('inactive: foundation destroyed');
+    expect(inactiveLabel(stateOf(rows, 'micro-l'), false)).toBe('inactive: needs Cybereye');
+  });
+
+  it('working and uninstalled rows have no label', () => {
+    tick = 0;
+    const rows = [row('eye-l', 'Cybereye', 1, 'left'), row('eye-x', 'Cybereye', 0, null, D)];
+    expect(inactiveLabel(stateOf(rows, 'eye-l'))).toBeNull();
+    expect(inactiveLabel(stateOf(rows, 'eye-x'))).toBeNull();
+  });
+});
+
+describe('canReplaceWithMedicalGrade', () => {
+  it('installed destroyed Cybereye / Cyberarm yes; intact, uninstalled or Neural Link no', () => {
+    tick = 0;
+    const rows = [
+      row('eye-l', 'Cybereye', 1, 'left', D),
+      row('eye-r', 'Cybereye', 1, 'right'),
+      row('arm-x', 'Cyberarm', 0, null, D),
+      row('arm-l', 'Cyberarm', 1, 'left', D),
+      row('nl', 'Neural Link', 1, null, D),
+    ];
+    expect(canReplaceWithMedicalGrade(stateOf(rows, 'eye-l'))).toBe(true);
+    expect(canReplaceWithMedicalGrade(stateOf(rows, 'arm-l'))).toBe(true);
+    expect(canReplaceWithMedicalGrade(stateOf(rows, 'eye-r'))).toBe(false);
+    expect(canReplaceWithMedicalGrade(stateOf(rows, 'arm-x'))).toBe(false);
+    expect(canReplaceWithMedicalGrade(stateOf(rows, 'nl'))).toBe(false);
+  });
+});
+
+describe('injuryHints', () => {
+  const LOST_EYE = 'Lost Eye (active): the Injury Effect still applies to cyberware (Core p.885); Cybertech can Quick Fix or Treat it; related cyberware cannot be installed until it is treated (Core p.319, not enforced here).';
+
+  it('active Lost Eye with two installed Cybereyes, left destroyed: one line, one shortcut (R)', () => {
+    tick = 0;
+    const states = readCyberware([row('eye-l', 'Cybereye', 1, 'left', D), row('eye-r', 'Cybereye', 1, 'right')], lookup);
+    expect(injuryHints([{ name: 'lost eye', treated: false }, { name: 'Lost Eye' }], states)).toEqual([
+      { foundation: 'Cybereye', lines: [LOST_EYE], targets: [{ id: 'eye-r', label: 'Mark destroyed (R)' }] },
+    ]);
+  });
+
+  it('treated injuries, unknown names and foundations not installed give no hint', () => {
+    tick = 0;
+    const states = readCyberware([row('eye-l', 'Cybereye', 1, 'left'), row('arm-x', 'Cyberarm', 0, null)], lookup);
+    expect(injuryHints([
+      { name: 'Lost Eye', treated: true },
+      { name: '<b>Lost Eye</b>' },
+      { name: 'Broken Arm' },
+    ], states)).toEqual([]);
+    expect(injuryHints(undefined, states)).toEqual([]);
+  });
+});

@@ -1,0 +1,99 @@
+/**
+ * Cyberware tab view model for destroyed, repaired and medical-grade cyberware (#293). Pure: the rules come from
+ * `@shared/data/cyberwareCondition`, `@shared/data/shieldRepair` and `@shared/data/cyberwareInstall`; this module
+ * only picks the fixed texts and which controls a row gets.
+ */
+import {
+  MEDICAL_GRADE_COST,
+  activeInjuryFoundations,
+  cyberwareRepairCost,
+  isMedicalGradeFoundation,
+} from '@shared/data/cyberwareCondition';
+import { formatRepairHint, repairHintForCost } from '@shared/data/shieldRepair';
+import { canonicalCyberwareName } from '@shared/utils/cyberware';
+import type { CyberwareState, Side } from '@shared/data/cyberwareInstall';
+
+/** Title of the disabled Install buttons of a destroyed row (same text as the server's install error). */
+export const DESTROYED_INSTALL_TITLE = 'Repair this cyberware before installing it';
+export const MEDICAL_GRADE_BUTTON = `Replace with medical-grade (${MEDICAL_GRADE_COST}eb)`;
+export const MEDICAL_GRADE_BADGE = 'Medical-grade (no slots, no HL)';
+export const DESTROYED_BADGE = 'Destroyed';
+
+function sideText(side: Side | null): string {
+  return side ? ` (${side})` : '';
+}
+
+/** Installed-row inactive label; a destroyed parent instance reads "foundation destroyed". */
+export function inactiveLabel(s: CyberwareState, parentDestroyed = false): string | null {
+  if (s.working || !s.installed) return null;
+  switch (s.inactiveReason) {
+    case 'needs_pair': return 'inactive: needs pair';
+    case 'invalid_placement': return 'inactive: invalid placement';
+    case 'destroyed': return 'inactive: destroyed';
+    case 'cross_slot_missing': return `inactive: needs ${(s.rules.cross_slots ?? []).join(', ')}`;
+    case 'parent_not_working':
+      if (parentDestroyed) return 'inactive: foundation destroyed';
+      return `inactive: needs ${s.rules.requires ?? 'foundation'}`;
+    default: return `inactive: needs ${s.rules.requires ?? 'foundation'}`;
+  }
+}
+
+/** Cybertech repair DV/time from the row's price category (Item Repair, PDF p.480); shown, never rolled. */
+export function repairHintLine(row: { item_name: unknown; item_data: unknown; purchase_price: unknown }): string {
+  return `Repair: ${formatRepairHint(repairHintForCost(cyberwareRepairCost(row)), 'Cybertech')}; not rolled here.`;
+}
+
+/** "k of N destroyed" for a pooled parent when some, but not all, owners are destroyed; else null. */
+export function pooledDestroyedLabel(destroyed: number, total: number): string | null {
+  return destroyed > 0 && destroyed < total ? `${destroyed} of ${total} destroyed` : null;
+}
+
+/** Destroyed cyberware has no market value (Core p.895). */
+export function sellLabel(destroyed: boolean): string {
+  return destroyed ? 'Sell (0eb, destroyed)' : 'Sell';
+}
+
+/** Mirrors the server: only an installed, destroyed Cybereye/Cyberarm/Cyberleg can be replaced (Core p.893). */
+export function canReplaceWithMedicalGrade(s: CyberwareState): boolean {
+  return s.installed && s.destroyed && s.rules.foundational === true && isMedicalGradeFoundation(s.name);
+}
+
+export function destroyConfirmText(name: string, side: Side | null): string {
+  return `Mark ${name}${sideText(side)} destroyed? It stops working until repaired; its options stay installed but inactive.`;
+}
+
+export function medicalGradeConfirmText(name: string, side: Side | null, options: number): string {
+  const back = options === 0 ? 'No options to return' : `${options} ${options === 1 ? 'option goes' : 'options go'} back to the inventory`;
+  return `Replace ${name}${sideText(side)} with medical-grade for ${MEDICAL_GRADE_COST}eb? ${back}; no option slots; no Humanity Loss.`;
+}
+
+export interface InjuryHint {
+  foundation: string;
+  /** One fixed line per canonical injury name (never the world-state string). */
+  lines: string[];
+  /** Installed, not yet destroyed owners of that foundation: one "Mark destroyed" shortcut each. */
+  targets: { id: string; label: string }[];
+}
+
+/**
+ * Read-only RAW hint for active Critical Injuries whose body section holds installed cyberware (Core ~p.885: the
+ * Effect still applies, the part is not destroyed). The p.319 install block is shown, not enforced.
+ */
+export function injuryHints(injuries: unknown, states: readonly CyberwareState[]): InjuryHint[] {
+  const hints: InjuryHint[] = [];
+  for (const [foundation, names] of activeInjuryFoundations(injuries)) {
+    const canonical = canonicalCyberwareName(foundation);
+    const owners = states.filter((s) => s.installed && s.instanceKey !== null && s.rules.foundational === true
+      && canonicalCyberwareName(s.name) === canonical);
+    if (owners.length === 0) continue;
+    hints.push({
+      foundation,
+      lines: names.map((n) => `${n} (active): the Injury Effect still applies to cyberware (Core p.885); Cybertech can Quick Fix or Treat it; related cyberware cannot be installed until it is treated (Core p.319, not enforced here).`),
+      targets: owners.filter((s) => !s.destroyed).map((s) => ({
+        id: s.id,
+        label: `Mark destroyed${s.side ? ` (${s.side === 'left' ? 'L' : 'R'})` : ''}`,
+      })),
+    });
+  }
+  return hints;
+}

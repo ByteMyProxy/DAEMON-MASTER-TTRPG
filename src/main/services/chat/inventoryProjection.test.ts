@@ -55,7 +55,7 @@ describe('projectInventoryForGM cyberware (#288)', () => {
 
   it('a seeded Virtuality on the left with no Cybereye is not projected as installed', () => {
     const lone = projectInventoryForGM([cw('v', 'Virtuality', 'left', '{"humanity_cost":3,"location":"left"}')], lookup);
-    expect(lone).toEqual([{ item_name: 'Virtuality', item_category: 'cyberware', quantity: 1, equipped: false, inactive: true }]);
+    expect(lone).toEqual([{ item_name: 'Virtuality', item_category: 'cyberware', quantity: 1, equipped: false, inactive: true, inactive_reason: 'parent_missing' }]);
 
     const full = projectInventoryForGM([
       cw('eye-l', 'Cybereye', 'left'),

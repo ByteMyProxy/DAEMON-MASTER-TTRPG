@@ -8,6 +8,8 @@
  *   -4 per borgware piece (p.920).
  */
 import { defaultRng, rollDice, type RngFn } from '../dice/index.js';
+import { canonicalCyberwareName } from '../utils/cyberware.js';
+import { isMedicalGradeRow } from '../data/cyberwareCondition.js';
 
 export const HUMANITY_MIN = -100;
 export const HUMANITY_MAX = 100;
@@ -84,10 +86,7 @@ export function sameHlDice(a: HlDice | null, b: HlDice | null): boolean {
   return a.count === b.count && a.sides === b.sides && a.divisor === b.divisor;
 }
 
-/** The one cyberware name canonicaliser (HL lookup, piece classification, pending key). */
-export function canonicalCyberwareName(s: string): string {
-  return s.normalize('NFKC').trim().toLowerCase();
-}
+export { canonicalCyberwareName };
 
 /** Server roll. Divided dice round up. */
 export function rollHumanityLoss(dice: HlDice, rng: RngFn = defaultRng): { dice: number[]; total: number } {
@@ -187,6 +186,8 @@ export function installedHlPieces(
   lookup: (n: string) => HlLookupEntry | undefined,
 ): { hl: number; borgware: boolean }[] {
   return rows.map(row => {
+    // Medical-grade replacement: no Humanity Loss (Core p.893), so not a piece for the maximum (#293).
+    if (isMedicalGradeRow(row.item_name, row.item_data)) return { hl: 0, borgware: false };
     const entry = typeof row.item_name === 'string' ? lookup(row.item_name) : undefined;
     const catalogHl = entry ? humanityLossAverage(entry.humanity_loss) : null;
     if (entry && catalogHl !== null) return { hl: catalogHl, borgware: entry.borgware };
