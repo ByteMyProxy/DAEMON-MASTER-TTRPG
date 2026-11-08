@@ -11,6 +11,8 @@ import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
 import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
+import { shieldRowHp } from '../../../shared/data/shields.js';
+import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 
 const MAX_SNAPSHOT_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
 
@@ -18,6 +20,70 @@ const MAX_SNAPSHOT_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
 const validateSnapshotEnvelope = ajv.compile(SnapshotEnvelopeSchema);
+
+// ── Snapshot inventory install columns (#288) ────────────────────────────────
+
+type RestoredItem = { item: Record<string, unknown>; equipped: 0 | 1; slot: string | null };
+
+function itemDataOf(item: Record<string, unknown>): string {
+  return typeof item.item_data === 'string' ? item.item_data : '';
+}
+
+/** Slot allowed for a restored row: left/right only on cyberware, head/body/set/shield only on armor
+ *  (shield only on a shield row), always NULL when unequipped. */
+function restoredSlot(category: unknown, slot: unknown, equipped: number, itemData: string): string | null {
+  if (equipped !== 1 || typeof slot !== 'string') return null;
+  if (category === 'cyberware') return slot === 'left' || slot === 'right' ? slot : null;
+  if (category === 'armor') {
+    if (slot === 'head' || slot === 'body' || slot === 'set') return slot;
+    if (slot === 'shield') return shieldRowHp({ item_category: 'armor', item_data: itemData }) ? 'shield' : null;
+  }
+  return null;
+}
+
+/** v4 trusts the captured columns (sanitized slot); older envelopes derive seeded cyberware from item_data. */
+function restoredInstallColumns(item: Record<string, unknown>, version: number): RestoredItem {
+  const equipped: 0 | 1 = item.equipped === 1 ? 1 : 0;
+  if (version >= 4) {
+    return { item, equipped, slot: restoredSlot(item.item_category, item.slot, equipped, itemDataOf(item)) };
+  }
+  if (item.item_category === 'cyberware') {
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(itemDataOf(item)); } catch { parsed = null; }
+    if (isSeededCyberwareShape(parsed)) return { item, ...seededInstallColumns(parsed) };
+  }
+  return { item, equipped, slot: null };
+}
+
+/**
+ * At most one equipped armor row per slot key: every equipped shield row keys on 'shield' whatever its slot,
+ * other equipped armor keys on a non-NULL slot; NULL-slot non-shield armor (head+body, not a set) is exempt.
+ * The earliest (acquired_at, id) is kept; the kept shield gets slot 'shield', the others are unequipped.
+ */
+function dedupeEquippedArmor(rows: RestoredItem[]): RestoredItem[] {
+  const groups = new Map<string, RestoredItem[]>();
+  for (const r of rows) {
+    if (r.item.item_category !== 'armor' || r.equipped !== 1) continue;
+    const key = shieldRowHp({ item_category: 'armor', item_data: itemDataOf(r.item) }) ? 'shield' : r.slot;
+    if (key === null) continue;
+    const group = groups.get(key) ?? [];
+    group.push(r);
+    groups.set(key, group);
+  }
+  const order = (r: RestoredItem) => `${String(r.item.acquired_at ?? '')}\u0000${String(r.item.id ?? '')}`;
+  for (const [key, group] of groups) {
+    group.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
+    group.forEach((r, i) => {
+      if (i === 0) {
+        if (key === 'shield') r.slot = 'shield';
+      } else {
+        r.equipped = 0;
+        r.slot = null;
+      }
+    });
+  }
+  return rows;
+}
 
 // Validate and re-serialize beat_chart from untrusted snapshot files before DB write.
 // Ensures valid JSON structure and strips unknown root properties.
@@ -154,7 +220,7 @@ export class SessionManager {
       const moneyRow = db.prepare('SELECT balance FROM character_money WHERE character_id = ?').get(charId) as { balance: number } | undefined;
       const balance = moneyRow?.balance ?? 0;
       const items = db.prepare(
-        'SELECT id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped FROM character_inventory WHERE character_id = ?'
+        'SELECT id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot FROM character_inventory WHERE character_id = ?'
       ).all(charId) as unknown[];
       const transactions = db.prepare(
         'SELECT id, character_id, type, amount, balance_after, description, item_ids, created_at FROM character_transactions WHERE character_id = ? ORDER BY created_at ASC'
@@ -194,7 +260,7 @@ export class SessionManager {
 
     const capturedAt = new Date().toISOString();
     const envelope: SnapshotEnvelope = {
-      snapshot_version: 3,
+      snapshot_version: 4,
       captured_at: capturedAt,
       world_state: worldState,
       session: sessionRow ?? null,
@@ -400,37 +466,47 @@ export class SessionManager {
 
         // Restore inventory if present
         if (envelope.inventory) {
-          const { character_id, balance, items, transactions, wishlist } = envelope.inventory;
+          // SEC (#288 LOW-3): the inventory must belong to the campaign's character (DB-verified campaign id).
+          // Throwing here rolls back the whole restoreTxn; world-state.json is written only after it.
+          const owner = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string } | undefined;
+          if (!owner || envelope.inventory.character_id !== owner.id) {
+            throw new ValidationError('Snapshot inventory does not belong to this campaign');
+          }
+          const characterId = owner.id;
+          const { balance, items, transactions, wishlist } = envelope.inventory;
 
-          db.prepare('DELETE FROM character_inventory WHERE character_id = ?').run(character_id);
-          db.prepare('DELETE FROM character_transactions WHERE character_id = ?').run(character_id);
-          db.prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(character_id);
+          db.prepare('DELETE FROM character_inventory WHERE character_id = ?').run(characterId);
+          db.prepare('DELETE FROM character_transactions WHERE character_id = ?').run(characterId);
+          db.prepare('DELETE FROM character_wishlist WHERE character_id = ?').run(characterId);
 
-          const insertItem = db.prepare(
-            'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          const restoredItems = dedupeEquippedArmor(
+            (items as Record<string, unknown>[]).map(item => restoredInstallColumns(item, envelope.snapshot_version))
           );
-          for (const item of items as Record<string, unknown>[]) {
-            insertItem.run(item.id, item.character_id, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price ?? null, item.acquired_at, item.equipped);
+          const insertItem = db.prepare(
+            'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          );
+          for (const { item, equipped, slot } of restoredItems) {
+            insertItem.run(item.id, characterId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price ?? null, item.acquired_at, equipped, slot);
           }
 
           const insertTx = db.prepare(
             'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
           );
           for (const tx of transactions as Record<string, unknown>[]) {
-            insertTx.run(tx.id, tx.character_id, tx.type, tx.amount, tx.balance_after, tx.description, tx.item_ids ?? null, tx.created_at);
+            insertTx.run(tx.id, characterId, tx.type, tx.amount, tx.balance_after, tx.description, tx.item_ids ?? null, tx.created_at);
           }
 
           const insertWish = db.prepare(
             'INSERT INTO character_wishlist (id, character_id, item_key, item_name, item_data, added_at) VALUES (?, ?, ?, ?, ?, ?)'
           );
           for (const w of wishlist as Record<string, unknown>[]) {
-            insertWish.run(w.id, w.character_id, w.item_key, w.item_name, w.item_data, w.added_at);
+            insertWish.run(w.id, characterId, w.item_key, w.item_name, w.item_data, w.added_at);
           }
 
           // Update character balance in character_money (updated_at = captured_at for restore point consistency)
           db.prepare(
             'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET balance = excluded.balance, updated_at = excluded.updated_at'
-          ).run(character_id, balance, envelope.captured_at);
+          ).run(characterId, balance, envelope.captured_at);
         }
       });
       restoreTxn();

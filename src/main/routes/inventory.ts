@@ -8,6 +8,8 @@ import {
   validateBalancePatch,
   validateSell,
   validateEquip,
+  validateCyberwareInstall,
+  validateCyberwareUninstall,
   formatInventoryValidationErrors,
 } from '../../shared/schemas/inventory.js';
 
@@ -92,6 +94,33 @@ router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, n
     const svc = (req as ServiceRequest).services;
     const result = svc.inventoryService.setEquipped(req.params.characterId, req.params.inventoryId, equipped, slot);
     res.json(result);
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/install — the only write path for install state (#288)
+router.post('/:characterId/cyberware/:inventoryId/install', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCyberwareInstall(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareInstall.errors));
+    }
+    const { side } = req.body as { side?: 'left' | 'right' };
+    const svc = (req as ServiceRequest).services;
+    res.json(svc.inventoryService.installCyberware(req.params.characterId, req.params.inventoryId, side));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/uninstall — uninstalls dependent options too (#288)
+router.post('/:characterId/cyberware/:inventoryId/uninstall', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCyberwareUninstall(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareUninstall.errors));
+    }
+    const svc = (req as ServiceRequest).services;
+    res.json(svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId));
   } catch (error) { next(error); }
 });
 

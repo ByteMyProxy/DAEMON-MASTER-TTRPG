@@ -13,7 +13,7 @@ import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 interface GearTabProps {
   character: CyberpunkCharacter;
   characterId?: string;
-  onNavigate?: (tab: ValidTab, category?: string, search?: string) => void;
+  onNavigate?: (tab: ValidTab, category?: string, search?: string, foundation?: string) => void;
 }
 
 // ── Category presentation ──────────────────────────────────────────────────
@@ -295,16 +295,14 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
 
 interface InventoryRowProps {
   item: InventoryItem;
-  onEquip: (id: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') => void;
+  onEquip: (id: string, equipped: boolean, slot?: 'head' | 'body' | 'set') => void;
   onSell: (id: string) => void;
   expanded: boolean;
   onToggle: () => void;
   onNavigate?: GearTabProps['onNavigate'];
-  /** Slots already occupied: item_name → set of 'left'|'right' taken by other equipped items */
-  takenSlots?: Map<string, Set<string>>;
 }
 
-function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, takenSlots }: InventoryRowProps) {
+function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }: InventoryRowProps) {
   const isEquipped = item.equipped === 1;
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
@@ -317,20 +315,8 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, t
     && Array.isArray(parsed.covers)
     && (parsed.covers as string[]).includes('head')
     && (parsed.covers as string[]).includes('body');
-  // L/R picker applies to: foundations with max_per_character=2 (Cybereye, Cyberarm, Cyberleg),
-  // and all non-foundation options that require a foundation (Chyron, TeleOptics, Virtuality, etc.)
-  const isFoundationWithPair = item.item_category === 'cyberware'
-    && parsed.foundational === true
-    && parsed.max_per_character === 2;
-  const isCyberwareOption = item.item_category === 'cyberware'
-    && parsed.foundational !== true
-    && typeof parsed.requires === 'string';
-  const isPairedCyberware = isFoundationWithPair || isCyberwareOption;
-  const cyberwareSlot = item.slot as 'left' | 'right' | null | undefined;
-  // For foundation L/R guard: disable a side if another item of the same name already occupies it
-  const occupied = takenSlots?.get(item.item_name);
-  const leftTaken  = isFoundationWithPair && (occupied?.has('left')  ?? false);
-  const rightTaken = isFoundationWithPair && (occupied?.has('right') ?? false);
+  // Cyberware install state is owned by the Cyberware tab (#288): no equip or sell here.
+  const isCyberware = item.item_category === 'cyberware';
   return (
     <div>
       <div
@@ -353,32 +339,17 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, t
               ×{item.quantity}
             </span>
           )}
-          {!isAmmo && (
-            isPairedCyberware && !isEquipped ? (
-              // Cyberware L/R slot picker — disabled when that side is already occupied
-              <div className="flex gap-0.5">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={leftTaken}
-                  className={`h-7 px-1.5 text-[10px] font-semibold transition-colors ${leftTaken ? 'text-[#1e3045] cursor-not-allowed' : 'text-text-muted hover:text-neon-cyan'}`}
-                  title={leftTaken ? 'Left slot already occupied' : 'Equip to left slot'}
-                  onClick={() => !leftTaken && onEquip(item.id, true, 'left')}
-                >
-                  L
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={rightTaken}
-                  className={`h-7 px-1.5 text-[10px] font-semibold transition-colors ${rightTaken ? 'text-[#1e3045] cursor-not-allowed' : 'text-text-muted hover:text-neon-cyan'}`}
-                  title={rightTaken ? 'Right slot already occupied' : 'Equip to right slot'}
-                  onClick={() => !rightTaken && onEquip(item.id, true, 'right')}
-                >
-                  R
-                </Button>
-              </div>
-            ) : isShieldItem ? (
+          {isCyberware ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[10px] text-text-muted hover:text-neon-cyan"
+              onClick={() => onNavigate?.('cyberware')}
+            >
+              Install from the Cyberware tab
+            </Button>
+          ) : !isAmmo && (
+            isShieldItem ? (
               // Shield: equipping or dropping it takes an Action (Core Rulebook p.723); Drop keeps the item
               <Button
                 variant="ghost"
@@ -422,21 +393,23 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, t
                     ? 'text-neon-cyan hover:text-neon-cyan/70'
                     : 'text-text-muted hover:text-neon-cyan'
                 }`}
-                title={isEquipped ? (cyberwareSlot ? `Unequip (${cyberwareSlot})` : 'Unequip') : 'Equip'}
+                title={isEquipped ? 'Unequip' : 'Equip'}
                 onClick={() => onEquip(item.id, !isEquipped)}
               >
                 {isEquipped ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
               </Button>
             )
           )}
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs text-text-muted hover:text-neon-cyan"
-            onClick={() => onSell(item.id)}
-          >
-            {item.purchase_price != null ? `${item.purchase_price}eb` : 'Sell'}
-          </Button>
+          {!isCyberware && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs text-text-muted hover:text-neon-cyan"
+              onClick={() => onSell(item.id)}
+            >
+              {item.purchase_price != null ? `${item.purchase_price}eb` : 'Sell'}
+            </Button>
+          )}
         </div>
         {expanded
           ? <ChevronDown className="w-3 h-3 text-[#3a5a6a] shrink-0" />
@@ -488,23 +461,11 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
     });
   }, [inventoryItems, search, activeCategory]);
 
-  // Map: item_name → set of L/R slots already occupied by equipped cyberware foundations
-  const takenSlots = useMemo(() => {
-    const map = new Map<string, Set<string>>();
-    for (const inv of inventoryItems) {
-      if (inv.item_category === 'cyberware' && inv.equipped === 1 && inv.slot) {
-        if (!map.has(inv.item_name)) map.set(inv.item_name, new Set());
-        map.get(inv.item_name)!.add(inv.slot);
-      }
-    }
-    return map;
-  }, [inventoryItems]);
-
   function handleToggle(id: string) {
     setExpandedId(prev => prev === id ? null : id);
   }
 
-  async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right') {
+  async function handleEquip(inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set') {
     if (!characterId) return;
     const warnings = await setEquipped(characterId, inventoryId, equipped, slot);
     setEquipWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
@@ -587,7 +548,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
                 <p className="text-xs text-[#2a4a5a] px-1 py-2">No items match</p>
               ) : (
                 sortItems(filteredItems).map(item => (
-                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} takenSlots={takenSlots} />
+                  <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                 ))
               )}
             </div>
@@ -602,7 +563,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
                   <p className="text-xs text-[#2a4a5a] px-1 py-2">Nothing equipped</p>
                 ) : (
                   equippedItems.map(item => (
-                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} takenSlots={takenSlots} />
+                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))
                 )}
               </div>
@@ -613,7 +574,7 @@ export function GearTab({ character, characterId, onNavigate }: GearTabProps) {
                 <SectionLabel label="Bag" sub={`${bagItems.length} items`} />
                 <div className="px-2 py-2 space-y-1">
                   {bagItems.map(item => (
-                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} takenSlots={takenSlots} />
+                    <InventoryRow key={item.id} item={item} onEquip={handleEquip} onSell={handleSell} expanded={expandedId === item.id} onToggle={() => handleToggle(item.id)} onNavigate={onNavigate} />
                   ))}
                 </div>
               </ScanPanel>

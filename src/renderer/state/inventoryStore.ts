@@ -50,7 +50,11 @@ interface InventoryState {
   checkout: (characterId: string, lineItems: CheckoutLineItem[]) => Promise<void>;
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
-  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield') => Promise<string[]>;
+  setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
+  /** Server-validated cyberware install (#288); refetches the inventory afterwards. */
+  installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right') => Promise<void>;
+  /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
+  uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
   removeFromWishlist: (characterId: string, wishlistId: string) => Promise<void>;
   refreshBalance: (characterId: string) => Promise<void>;
@@ -59,7 +63,7 @@ interface InventoryState {
   adjustBalance: (characterId: string, amount: number, description: string, source?: string) => Promise<void>;
 }
 
-export const useInventoryStore = create<InventoryState>((set) => ({
+export const useInventoryStore = create<InventoryState>((set, get) => ({
   balance: null,
   items: [],
   wishlist: [],
@@ -154,9 +158,9 @@ export const useInventoryStore = create<InventoryState>((set) => ({
     }
   },
 
-  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield') => {
+  setEquipped: async (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => {
     try {
-      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'left' | 'right' | 'shield' } = { equipped };
+      const body: { equipped: boolean; slot?: 'head' | 'body' | 'set' | 'shield' } = { equipped };
       if (slot) body.slot = slot;
       const result = await apiClient.patch<{ equipped: InventoryItem; unequipped: InventoryItem[]; warnings?: string[] }>(
         `/api/inventory/${encodeURIComponent(characterId)}/items/${encodeURIComponent(inventoryId)}`,
@@ -176,6 +180,32 @@ export const useInventoryStore = create<InventoryState>((set) => ({
       console.error('[inventoryStore] setEquipped:', err);
       throw err;
     }
+  },
+
+  installCyberware: async (characterId: string, inventoryId: string, side?: 'left' | 'right') => {
+    try {
+      await apiClient.post<{ installed: InventoryItem }>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/install`,
+        side ? { side } : {}
+      );
+    } catch (err) {
+      console.error('[inventoryStore] installCyberware:', err);
+      throw err;
+    }
+    await get().fetchInventory(characterId);
+  },
+
+  uninstallCyberware: async (characterId: string, inventoryId: string) => {
+    try {
+      await apiClient.post<{ uninstalled: InventoryItem[] }>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/uninstall`,
+        {}
+      );
+    } catch (err) {
+      console.error('[inventoryStore] uninstallCyberware:', err);
+      throw err;
+    }
+    await get().fetchInventory(characterId);
   },
 
   addToWishlist: async (characterId: string, itemKey: string) => {
