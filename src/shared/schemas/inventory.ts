@@ -77,12 +77,29 @@ export const EquipSchema = {
   additionalProperties: false,
 };
 
+// #288: cyberware install/uninstall bodies. No client-supplied parent, slot count or catalog field.
+export const CyberwareInstallSchema = {
+  type: 'object' as const,
+  properties: {
+    side: { type: 'string' as const, enum: ['left', 'right'] as const },
+  },
+  additionalProperties: false,
+};
+
+export const CyberwareUninstallSchema = {
+  type: 'object' as const,
+  properties: {},
+  additionalProperties: false,
+};
+
 const ajv = new Ajv();
 export const validateCheckout = ajv.compile(CheckoutSchema);
 export const validateWishlist = ajv.compile(WishlistSchema);
 export const validateBalancePatch = ajv.compile(BalancePatchSchema);
 export const validateSell = ajv.compile(SellSchema);
 export const validateEquip = ajv.compile(EquipSchema);
+export const validateCyberwareInstall = ajv.compile(CyberwareInstallSchema);
+export const validateCyberwareUninstall = ajv.compile(CyberwareUninstallSchema);
 
 export function formatInventoryValidationErrors(errors: typeof validateCheckout.errors): string {
   if (!errors || errors.length === 0) return 'Unknown validation error';

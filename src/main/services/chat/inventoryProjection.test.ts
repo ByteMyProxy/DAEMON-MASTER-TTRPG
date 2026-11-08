@@ -1,6 +1,9 @@
 // Issue #286 (plan: .omc/02_plans/resolved/issue-286.md, Phase 4).
 import { describe, it, expect } from 'vitest';
 import { projectInventoryForGM } from './inventoryProjection.js';
+import { makeCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
+
+const noCyberware = makeCyberwareLookup([]);
 
 const row = (over: { item_name: string; item_category: string; item_data: string; quantity?: number; equipped?: number }) => ({
   quantity: 1,
@@ -17,7 +20,7 @@ describe('projectInventoryForGM', () => {
         equipped: 1,
         item_data: '{"name":"Bulletproof Shield","hp":10,"current_hp":3,"covers":["body"]}',
       }),
-    ]);
+    ], noCyberware);
     expect(projected).toEqual([
       { item_name: 'Bulletproof Shield', item_category: 'armor', quantity: 1, equipped: true, shield_hp: { current: 3, max: 10 } },
     ]);
@@ -29,12 +32,41 @@ describe('projectInventoryForGM', () => {
       row({ item_name: 'Light Armorjack', item_category: 'armor', equipped: 1, item_data: '{"name":"Light Armorjack","sp":11,"covers":["body"]}' }),
       // hp-only data outside the armor category is not a shield row
       row({ item_name: 'Odd Gear', item_category: 'gear', item_data: '{"name":"Odd Gear","hp":10}' }),
-    ]);
+    ], noCyberware);
     expect(projected).toEqual([
       { item_name: 'Heavy Pistol', item_category: 'weapons', quantity: 2, equipped: false },
       { item_name: 'Light Armorjack', item_category: 'armor', quantity: 1, equipped: true },
       { item_name: 'Odd Gear', item_category: 'gear', quantity: 1, equipped: false },
     ]);
     for (const p of projected) expect(p).not.toHaveProperty('item_data');
+  });
+});
+
+// Issue #288 (plan: .omc/02_plans/issue-288.md, Phase 2). Stub: fails until projectInventoryForGM takes a cyberware
+// lookup and projects cyberware as installed only when readCyberware(...).working === true.
+describe('projectInventoryForGM cyberware (#288)', () => {
+  const lookup = makeCyberwareLookup([
+    { name: 'Cybereye', foundational: true, slots_provided: 3, max_per_character: 2 },
+    { name: 'Virtuality', requires: 'Cybereye', paired: true },
+  ]);
+  const cw = (id: string, item_name: string, slot: string | null, item_data = '{}') => ({
+    id, item_name, item_category: 'cyberware', quantity: 1, equipped: 1, slot, acquired_at: '2026-01-01T00:00:00.000Z', item_data,
+  });
+
+  it('a seeded Virtuality on the left with no Cybereye is not projected as installed', () => {
+    const lone = projectInventoryForGM([cw('v', 'Virtuality', 'left', '{"humanity_cost":3,"location":"left"}')], lookup);
+    expect(lone).toEqual([{ item_name: 'Virtuality', item_category: 'cyberware', quantity: 1, equipped: false, inactive: true }]);
+
+    const full = projectInventoryForGM([
+      cw('eye-l', 'Cybereye', 'left'),
+      cw('eye-r', 'Cybereye', 'right'),
+      cw('v-l', 'Virtuality', 'left'),
+      cw('v-r', 'Virtuality', 'right'),
+    ], lookup);
+    expect(full).toHaveLength(4);
+    for (const p of full) {
+      expect(p.equipped).toBe(true);
+      expect(p).not.toHaveProperty('inactive');
+    }
   });
 });

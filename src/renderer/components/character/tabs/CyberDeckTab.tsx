@@ -82,14 +82,16 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
 
   // Derive cyberdecks and programs from inventory if characterId available, else fall back to gear
   const gear = (character.gear ?? []).map(g => typeof g === 'string' ? g : g.name)
+  // Cyberware rows are implants, never decks or programs, even when named like one (#288)
+  const deckInventory = inventoryItems.filter(i => i.item_category !== 'cyberware')
   const cyberdeckItems = characterId
-    ? inventoryItems.filter(i => getProgramByName(i.item_name)?.type === 'cyberdeck')
+    ? deckInventory.filter(i => getProgramByName(i.item_name)?.type === 'cyberdeck')
     : gear
         .filter(item => getProgramByName(item)?.type === 'cyberdeck')
         .map(name => ({ id: name, item_name: name }))
 
   const programEntries = characterId
-    ? inventoryItems.filter(i => { const e = getProgramByName(i.item_name); return e && e.type !== 'cyberdeck'; })
+    ? deckInventory.filter(i => { const e = getProgramByName(i.item_name); return e && e.type !== 'cyberdeck'; })
     : gear
         .filter(item => { const e = getProgramByName(item); return e && e.type !== 'cyberdeck'; })
         .map(name => ({ id: name, item_name: name }))
