@@ -217,6 +217,63 @@ describe('global-scope /api/rag document auth (#265 Phase B1, decision 8 item 1)
   });
 });
 
+describe('DELETE /documents/:id vs same-name ingest/delete claims (epic #291 architect A1)', () => {
+  const OTHER_ID = '55555555-5555-4555-8555-555555555555';
+
+  it('a global document answers 409 with the fixed import text while a same-name ingest claim is held', async () => {
+    const guard = await import('../utils/extractionGuard.js');
+    const s = makeServices(globalDoc);
+    guard.beginIngest(OTHER_ID, 'my-book');
+    try {
+      const res = await request(buildApp(s)).delete(`/api/rag/documents/${DOC_ID}`);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('A sourcebook with this name is being imported or re-indexed. Try again when it finishes.');
+      expect(s.vectorService.removeDocument).not.toHaveBeenCalled();
+      expect(sqlCalls(s).some(q => q.includes('DELETE FROM documents'))).toBe(false);
+    } finally {
+      guard.endIngest(OTHER_ID);
+    }
+  });
+
+  it('a global document answers 409 with the fixed extraction text while a same-name row is extracting', async () => {
+    const s = makeServices(globalDoc);
+    s.get.mockReturnValueOnce({ busy: 1 });
+    const res = await request(buildApp(s)).delete(`/api/rag/documents/${DOC_ID}`);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('Game data extraction in progress for this sourcebook. Try again when it finishes.');
+    expect(s.vectorService.removeDocument).not.toHaveBeenCalled();
+  });
+
+  it('a global document answers 409 while a same-name DELETE is in flight, and a finished DELETE releases its claim', async () => {
+    const guard = await import('../utils/extractionGuard.js');
+    const s = makeServices(globalDoc);
+    guard.beginDelete(OTHER_ID, 'my-book');
+    try {
+      const res = await request(buildApp(s)).delete(`/api/rag/documents/${DOC_ID}`);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('Sourcebook is being deleted.');
+    } finally {
+      guard.endDelete(OTHER_ID, 'my-book');
+    }
+    const ok = await request(buildApp(s)).delete(`/api/rag/documents/${DOC_ID}`);
+    expect(ok.status).toBe(204);
+    expect(guard.isDeleting(DOC_ID)).toBe(false);
+    expect(guard.isDeletingName('my-book')).toBe(false);
+  });
+
+  it('a campaign document is not blocked by a same-name ingest claim', async () => {
+    const guard = await import('../utils/extractionGuard.js');
+    const s = makeServices({ ...campaignDoc, source_name: 'my-book' });
+    guard.beginIngest(OTHER_ID, 'my-book');
+    try {
+      const res = await request(buildApp(s)).delete(`/api/rag/documents/${DOC_ID}`);
+      expect(res.status).toBe(204);
+    } finally {
+      guard.endIngest(OTHER_ID);
+    }
+  });
+});
+
 describe('global-scope /api/rag entity auth (#265 Phase B1, S-LOW-1)', () => {
   it('POST /documents/:id/extract-entities on a global document returns 401 without a Bearer header when ADMIN_TOKEN is set', async () => {
     vi.stubEnv('ADMIN_TOKEN', AUTH_VALUE);

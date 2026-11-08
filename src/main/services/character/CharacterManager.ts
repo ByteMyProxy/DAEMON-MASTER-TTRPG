@@ -32,7 +32,11 @@ export class CharacterManager {
     this.db = db;
   }
 
-  async create(input: CreateCharacterInput): Promise<LibraryCharacter> {
+  /**
+   * `options` is server-only: never build it from request data. `skipInventorySeed` is for the campaign export, which
+   * replaces the inventory with `cloneInventory` right after (seeding would also reject a shield that left the catalog).
+   */
+  async create(input: CreateCharacterInput, options: { skipInventorySeed?: boolean } = {}): Promise<LibraryCharacter> {
     // Normalize legacy armor shapes before validation
     normalizeArmorShape(input.data as unknown as Record<string, unknown>);
     // Validate character data with Ajv
@@ -64,7 +68,7 @@ export class CharacterManager {
     this.db.getDatabase().transaction(() => {
       stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
       // Seed normalized inventory and EB from creation data (Phase 5)
-      this.inventoryService.seedFromCreation(character.id, character.data);
+      if (!options.skipInventorySeed) this.inventoryService.seedFromCreation(character.id, character.data);
     })();
     return character;
   }
