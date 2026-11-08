@@ -184,13 +184,14 @@ router.post(
         return res.status(200).json(recentDup);
       }
 
-      const libraryCharacter = await svc.characterManager.create({
-        data: exported,
-        origin: 'exported',
-      });
-
-      // Clone campaign inventory to new library character so exported copy reflects campaign state.
+      // Clone campaign inventory to new library character so exported copy reflects campaign state. The clone replaces
+      // the whole inventory, so creation seeding is skipped then; a legacy campaign with no character row still seeds.
       const campaignCharId = svc.campaignManager.getCampaignCharacterId(campaignId);
+      const libraryCharacter = await svc.characterManager.create(
+        { data: exported, origin: 'exported' },
+        { skipInventorySeed: campaignCharId !== null },
+      );
+
       if (campaignCharId) {
         svc.inventoryService.cloneInventory(campaignCharId, libraryCharacter.id);
       }

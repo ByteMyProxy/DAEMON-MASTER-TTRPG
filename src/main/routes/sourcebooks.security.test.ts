@@ -242,6 +242,36 @@ describe('DELETE vs re-extract race (#259 security)', () => {
   });
 });
 
+describe('DELETE /api/sourcebooks/:id/cache vs a same-name ingest (epic #291 architect A2)', () => {
+  const ID = '88888888-8888-4888-8888-888888888888';
+  const OTHER = '99999999-9999-4999-8999-999999999999';
+
+  it('answers 409 with the fixed import text and keeps the cache while the name is ingesting, then deletes it', async () => {
+    const guard = await import('../utils/extractionGuard.js');
+    const services = createMockServices();
+    const get = services.db.getDatabase().prepare('x').get as ReturnType<typeof vi.fn>;
+    const row = { id: ID, source_name: 'my-book', md_cache_path: 'my-book.md' };
+    get.mockReturnValueOnce(row).mockReturnValueOnce(row);
+    const fsp = (await import('fs/promises')).default;
+    (fsp.unlink as ReturnType<typeof vi.fn>).mockClear();
+    const app = buildApp(services);
+
+    guard.beginIngest(OTHER, 'my-book');
+    try {
+      const res = await request(app).delete(`/api/sourcebooks/${ID}/cache`);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toBe('A sourcebook with this name is being imported or re-indexed. Try again when it finishes.');
+      expect(fsp.unlink).not.toHaveBeenCalled();
+    } finally {
+      guard.endIngest(OTHER);
+    }
+
+    const ok = await request(app).delete(`/api/sourcebooks/${ID}/cache`);
+    expect(ok.status).toBe(204);
+    expect(fsp.unlink).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('POST /api/sourcebooks/:id/re-index error_message (#265 Phase B3)', () => {
   it('a re-index failure with a path containing spaces persists the fixed message', async () => {
     const ID = '55555555-5555-4555-8555-555555555555';
