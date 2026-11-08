@@ -6,7 +6,8 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { claimForRenorm, strandedDoneStatus } from './startupExtraction.js';
+import { claimForRenorm, strandedDoneStatus, pickRenormRows, readStagingHash } from './startupExtraction.js';
+import { getDataDir } from './dataDir.js';
 
 const CURRENT = 5;
 
@@ -124,6 +125,136 @@ describe('claimForRenorm', () => {
 
     expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT)).toBeNull();
     expect(statusOf('1')).toBe('error'); // not rewritten back to extraction_failed
+  });
+});
+
+// Final epic review (M2): Phase C used to claim and run every same-name row, so two extractors ran on one
+// staging/<name>.md -> <name>.json. At most one row per source_name is queued now.
+// Hashes are independent literals: printf '<text>' | sha256sum (the LF form, which markdownFileHash also uses for CRLF).
+const V1_MD = 'renorm staging v1\n';
+const V1_HASH = '12166e0e6aa0e54e69e128bd9853f76b1f8da6eac34848e3641cdc70a0368ec8';
+const V2_HASH = '93eb6fc1a94d26cebb29bdc708c679c56af2aa2c2eebc636182bf55769e00019';
+
+describe('pickRenormRows', () => {
+  const row = (id: string, source_name: string, file_hash: string | null, uploaded_at: string | null) =>
+    ({ id, source_name, game_data_status: 'extraction_complete', file_hash, uploaded_at });
+
+  it('keeps the row whose file_hash matches the staging hash, even when it is not the newest', () => {
+    const rows = [
+      row('a', 'dup-book', V1_HASH, '2026-01-01T00:00:00.000Z'),
+      row('b', 'dup-book', V2_HASH, '2026-02-01T00:00:00.000Z'),
+    ];
+    const picked = pickRenormRows(rows, name => (name === 'dup-book' ? V1_HASH : null));
+    expect(picked.map(r => r.id)).toEqual(['a']);
+  });
+
+  it('falls back to the newest row (uploaded_at DESC, then id) when no hash matches or the staging file is unreadable', () => {
+    const rows = [
+      row('b', 'dup-book', V1_HASH, '2026-01-01T00:00:00.000Z'),
+      row('d', 'dup-book', null, '2026-03-01T00:00:00.000Z'),
+      row('c', 'dup-book', null, '2026-03-01T00:00:00.000Z'),
+      row('e', 'dup-book', null, null),
+    ];
+    expect(pickRenormRows(rows, () => V2_HASH).map(r => r.id)).toEqual(['c']);
+    expect(pickRenormRows(rows, () => null).map(r => r.id)).toEqual(['c']);
+  });
+
+  it('a NULL file_hash never matches an unreadable staging file', () => {
+    const rows = [row('a', 'dup-book', null, '2026-01-01T00:00:00.000Z'), row('b', 'dup-book', V1_HASH, '2026-02-01T00:00:00.000Z')];
+    expect(pickRenormRows(rows, () => null).map(r => r.id)).toEqual(['b']);
+  });
+
+  it('picks one row per source_name and keeps the input order of names', () => {
+    const rows = [
+      row('x', 'book-x', null, '2026-01-01T00:00:00.000Z'),
+      row('a', 'dup-book', V1_HASH, '2026-01-01T00:00:00.000Z'),
+      row('y', 'book-y', null, '2026-01-01T00:00:00.000Z'),
+      row('b', 'dup-book', V2_HASH, '2026-02-01T00:00:00.000Z'),
+    ];
+    const hashes: Record<string, string | null> = { 'dup-book': V2_HASH, 'book-x': null, 'book-y': null };
+    expect(pickRenormRows(rows, name => hashes[name] ?? null).map(r => r.id)).toEqual(['x', 'b', 'y']);
+  });
+});
+
+describe('readStagingHash', () => {
+  const ONE_MIB = 1048576;
+  let root: string;
+  beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'staging-hash-')); });
+  afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+  it('hashes the LF-normalized staging text (a CRLF file hashes like its LF form)', async () => {
+    fs.writeFileSync(path.join(root, 'dup-book.md'), V1_MD);
+    fs.writeFileSync(path.join(root, 'crlf-book.md'), V1_MD.replace(/\n/g, '\r\n'));
+    expect(await readStagingHash(root, 'dup-book', ONE_MIB)).toBe(V1_HASH);
+    expect(await readStagingHash(root, 'crlf-book', ONE_MIB)).toBe(V1_HASH);
+  });
+
+  it('is null for a missing file or bytes that are not valid UTF-8', async () => {
+    fs.writeFileSync(path.join(root, 'bad-book.md'), Buffer.from([0xff, 0xfe, 0xfd]));
+    expect(await readStagingHash(root, 'missing-book', ONE_MIB)).toBeNull();
+    expect(await readStagingHash(root, 'bad-book', ONE_MIB)).toBeNull();
+  });
+
+  // Second fix pass (security INFO): the same size cap as DELETE (MarkdownExtractor maxExtractedTextBytes); a file above
+  // it is never read and never matches. V1_MD is 18 bytes.
+  it('hashes a file exactly at the cap and is null one byte above it', async () => {
+    fs.writeFileSync(path.join(root, 'dup-book.md'), V1_MD);
+    expect(await readStagingHash(root, 'dup-book', 18)).toBe(V1_HASH);
+    expect(await readStagingHash(root, 'dup-book', 17)).toBeNull();
+  });
+
+  it('is null for a sparse staging file larger than the cap (temp file under getDataDir())', async () => {
+    const dir = fs.mkdtempSync(path.join(getDataDir(), 'staging-cap-'));
+    try {
+      const file = path.join(dir, 'big-book.md');
+      fs.writeFileSync(file, V1_MD);
+      await fs.promises.truncate(file, ONE_MIB + 1);
+      expect(fs.statSync(file).size).toBe(1048577);
+      expect(await readStagingHash(dir, 'big-book', ONE_MIB)).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Phase C selection + claim (pickRenormRows then claimForRenorm on the picked row only)', () => {
+  let raw: Database.Database;
+  let root: string;
+  let expansionDir: string;
+  let stagingDir: string;
+
+  beforeEach(() => {
+    raw = new Database(':memory:');
+    raw.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, scope TEXT, source_name TEXT, game_data_status TEXT, file_hash TEXT, uploaded_at TEXT)');
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-renorm-pick-'));
+    expansionDir = path.join(root, 'expansions');
+    stagingDir = path.join(expansionDir, 'staging');
+    fs.mkdirSync(stagingDir, { recursive: true });
+  });
+
+  afterEach(() => {
+    raw.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('two same-name outdated rows: only the staging owner is claimed; the other keeps its own status', async () => {
+    const insert = raw.prepare("INSERT INTO documents VALUES (?, 'global', 'dup-book', ?, ?, ?)");
+    insert.run('owner', 'extraction_failed', V1_HASH, '2026-01-01T00:00:00.000Z');
+    insert.run('newer', 'extraction_complete', V2_HASH, '2026-02-01T00:00:00.000Z');
+    fs.writeFileSync(path.join(expansionDir, 'dup-book.json'), JSON.stringify({ extraction_metadata: { normalization_version: CURRENT - 1 } }));
+    fs.writeFileSync(path.join(stagingDir, 'dup-book.md'), V1_MD);
+
+    const candidates = raw.prepare('SELECT id, source_name, game_data_status, file_hash, uploaded_at FROM documents').all() as
+      Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null }>;
+    const hash = await readStagingHash(stagingDir, 'dup-book', 1048576);
+    const picked = pickRenormRows(candidates, () => hash);
+    const jobs = [];
+    for (const doc of picked) jobs.push(await claimForRenorm(raw, doc, { expansionDir, stagingDir }, CURRENT));
+
+    expect(jobs.map(j => j?.id)).toEqual(['owner']);
+    const status = (id: string) => (raw.prepare('SELECT game_data_status AS s FROM documents WHERE id = ?').get(id) as { s: string }).s;
+    expect(status('owner')).toBe('extracting');
+    expect(status('newer')).toBe('extraction_complete');
   });
 });
 

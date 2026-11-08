@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import {
   rejectIfExtracting, EXTRACTION_IN_PROGRESS_ERROR,
   beginDelete, endDelete, isDeleting, isDeletingName, rejectIfDeletingName,
-  deleteBlocker, rejectIfNameBusyForDelete, beginIngest, endIngest, isIngesting,
+  deleteBlocker, rejectIfNameBusyForDelete, beginIngest, endIngest, isIngesting, isIngestingName,
 } from './extractionGuard.js';
 import { ConflictError } from '../../shared/errors.js';
 
@@ -109,7 +109,7 @@ describe('name-keyed delete tracking (#289)', () => {
     expect(() => rejectIfDeletingName('b-book')).not.toThrow();
   });
 
-  it('rejectIfNameBusyForDelete: extracting row, other-row import states, own row excluded', () => {
+  it('rejectIfNameBusyForDelete: extracting row (DB-based), import states only with a live ingest claim', () => {
     // extracting row: the row itself counts (as in rejectIfExtracting)
     {
       const { raw, db } = makeDb();
@@ -118,20 +118,25 @@ describe('name-keyed delete tracking (#289)', () => {
       expectConflict(() => rejectIfNameBusyForDelete(db, 'dup-book', '2'), EXTRACTING_TEXT);
       expect(deleteBlocker(db, 'dup-book', '1')).toBe('extract');
     }
-    // import states of another row
+    // Import states of another row. CHANGED (final epic review L4): they used to block on the DB status alone, so a row
+    // stranded by a crash blocked every sibling DELETE forever. After a restart nothing runs, so without a live ingest
+    // claim they are not busy; with a claim for the name they are.
     const importRows: Array<[string, string]> = [
       ['uploaded', 'pending'], ['chunking', 'pending'], ['vectorizing', 'pending'], ['ready', 'staged'],
     ];
     for (const [status, gds] of importRows) {
       const { raw, db } = makeDb();
       raw.prepare("INSERT INTO documents VALUES ('2', 'global', 'dup-book', ?, ?)").run(status, gds);
+      // stale (no live run in this process): not busy
+      expect(() => rejectIfNameBusyForDelete(db, 'dup-book', '1'), `${status}/${gds}`).not.toThrow();
+      expect(deleteBlocker(db, 'dup-book', '1')).toBeNull();
+      // live run for the name: busy
+      beginIngest('2', 'dup-book');
       expectConflict(() => rejectIfNameBusyForDelete(db, 'dup-book', '1'), IMPORTING_TEXT);
       expect(deleteBlocker(db, 'dup-book', '1')).toBe('import');
-      // own row excluded
-      expect(() => rejectIfNameBusyForDelete(db, 'dup-book', '2')).not.toThrow();
-      expect(deleteBlocker(db, 'dup-book', '2')).toBeNull();
+      endIngest('2');
     }
-    // both present: extracting wins
+    // both present: a stale import row does not mask the extracting row
     {
       const { raw, db } = makeDb();
       raw.prepare("INSERT INTO documents VALUES ('2', 'global', 'dup-book', 'uploaded', 'pending')").run();
@@ -191,7 +196,7 @@ describe('name-keyed delete tracking (#289)', () => {
     // other names are not affected: one query, no row, not busy
     expect(deleteBlocker(db, 'other-book', 'b')).toBeNull();
     expect(get).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenLastCalledWith('other-book', 'b');
+    expect(get).toHaveBeenLastCalledWith('other-book');
 
     // two overlapping claims on one id: the name stays busy until both are released
     beginIngest('a', 'dup-book');
@@ -204,11 +209,24 @@ describe('name-keyed delete tracking (#289)', () => {
     // released: back to the single query
     expect(deleteBlocker(db, 'dup-book', 'b')).toBeNull();
     expect(get).toHaveBeenCalledTimes(2);
-    expect(get).toHaveBeenLastCalledWith('dup-book', 'b');
+    expect(get).toHaveBeenLastCalledWith('dup-book');
     // an unmatched endIngest for another id never clears a live name claim
     beginIngest('a', 'dup-book');
     endIngest('c');
     expect(deleteBlocker(db, 'dup-book', 'b')).toBe('import');
     expect(get).toHaveBeenCalledTimes(2);
+    endIngest('a');
+  });
+
+  it('isIngestingName follows the refcounted name claims', () => {
+    expect(isIngestingName('dup-book')).toBe(false);
+    beginIngest('a', 'dup-book');
+    beginIngest('b', 'dup-book');
+    expect(isIngestingName('dup-book')).toBe(true);
+    expect(isIngestingName('other-book')).toBe(false);
+    endIngest('a');
+    expect(isIngestingName('dup-book')).toBe(true);
+    endIngest('b');
+    expect(isIngestingName('dup-book')).toBe(false);
   });
 });

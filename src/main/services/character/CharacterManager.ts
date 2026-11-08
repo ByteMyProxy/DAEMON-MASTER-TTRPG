@@ -59,9 +59,13 @@ export class CharacterManager {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `);
 
-    stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
-    // Seed normalized inventory and EB from creation data (Phase 5)
-    this.inventoryService.seedFromCreation(character.id, character.data);
+    // One transaction: seeding can reject the create (an unknown wizard shield), which must not leave a character row
+    // without money or inventory. The seed's own transaction nests as a savepoint.
+    this.db.getDatabase().transaction(() => {
+      stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
+      // Seed normalized inventory and EB from creation data (Phase 5)
+      this.inventoryService.seedFromCreation(character.id, character.data);
+    })();
     return character;
   }
 

@@ -89,24 +89,28 @@ export function isIngesting(id: string): boolean {
   return activeIngestIds.has(id);
 }
 
+/** True while an import, re-index or manual vectorize run for `sourceName` is live in this process. */
+export function isIngestingName(sourceName: string): boolean {
+  return activeIngestNames.has(sourceName);
+}
+
 /**
- * Why a DELETE of row `exceptId` must wait (non-throwing, one query): 'extract' when any same-name global row is
- * extracting (the row itself included), 'import' when the row's own ingest run or any run for the same name is live in
- * this process, or another same-name row is in an import/re-index state, else null.
+ * Why a DELETE of row `exceptId` must wait (non-throwing, at most one query): 'import' when the row's own ingest run or
+ * any run for the same name is live in this process, 'extract' when any same-name global row is extracting (the row
+ * itself included), else null.
+ * The DB statuses uploaded/chunking/vectorizing and game_data_status 'staged' are only meaningful while an ingest run is
+ * live, which the registry already answers: after a restart nothing runs, so a row stranded in one of them must not
+ * block a sibling's DELETE forever. 'extracting' stays DB-based (survivor, re-extract and startup runs hold it without an
+ * ingest claim).
  */
 export function deleteBlocker(
   db: { getDatabase(): Database.Database }, slug: string, exceptId: string,
 ): 'extract' | 'import' | null {
   if (isIngesting(exceptId) || activeIngestNames.has(slug)) return 'import';
-  // `id <> ?` (not `!=`): sourcebooks.security.test.ts locates the DELETE sibling query by the text 'id != ?'
   const row = db.getDatabase().prepare(
-    "SELECT CASE WHEN game_data_status = 'extracting' THEN 'extract' ELSE 'import' END AS busy FROM documents " +
-    "WHERE scope = 'global' AND source_name = ? AND (game_data_status = 'extracting' OR (id <> ? AND " +
-    "(status IN ('uploaded','chunking','vectorizing') OR game_data_status = 'staged'))) " +
-    "ORDER BY (game_data_status = 'extracting') DESC LIMIT 1"
-  ).get(slug, exceptId) as { busy?: string } | null | undefined;
-  if (!row) return null;
-  return row.busy === 'import' ? 'import' : 'extract';
+    "SELECT 1 AS busy FROM documents WHERE scope = 'global' AND source_name = ? AND game_data_status = 'extracting' LIMIT 1"
+  ).get(slug);
+  return row ? 'extract' : null;
 }
 
 /** Throw the fixed 409 for whatever deleteBlocker reports. */

@@ -10,6 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { InventoryService, type InventoryItem } from './InventoryService.js';
+import { CharacterManager } from '../character/CharacterManager.js';
 import { ValidationError } from '../../../shared/errors.js';
 import { isShield } from '../../../shared/data/shields.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -361,17 +362,79 @@ describe('InventoryService shields: purchase and seeding', () => {
     for (const r of others) expect(JSON.parse(r.item_data)).not.toHaveProperty('shield_name');
   });
 
-  it('seedFromCreation skips an unknown or non-shield shield_name', () => {
-    const c1 = insertCharacter();
-    svc.seedFromCreation(c1, makeChar({
-      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Nope' },
-    }));
-    expect(svc.getInventory(c1)).toEqual([]);
-
-    const c2 = insertCharacter();
-    svc.seedFromCreation(c2, makeChar({
+  // Final epic review (L2): the wizard charges the shield before submit. A shield_name that does not resolve to a
+  // catalog shield used to be dropped silently, so the money was lost.
+  it('seedFromCreation refunds a catalog non-shield shield_name (cost known) and seeds no row for it', () => {
+    const c = insertCharacter();
+    // wizard: 2550 - 100 (the item it charged as a shield)
+    svc.seedFromCreation(c, makeChar({
+      money: 2450,
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
     }));
-    expect(svc.getInventory(c2)).toEqual([]);
+    expect(svc.getInventory(c)).toEqual([]);
+    expect(svc.getBalance(c)).toBe(2550);
+  });
+
+  // Second fix pass (security L): the refund never lifts the balance above the schema's money cap (100,000,000).
+  it('seedFromCreation caps a refunded balance at the money schema maximum', () => {
+    const c = insertCharacter();
+    svc.seedFromCreation(c, makeChar({
+      money: 100000000,
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
+    }));
+    expect(svc.getBalance(c)).toBe(100000000);
+  });
+
+  it('seedFromCreation refunds exactly up to the cap (99,999,950 + 100 -> 100,000,000; 99,999,850 + 100 -> 99,999,950)', () => {
+    const a = insertCharacter();
+    svc.seedFromCreation(a, makeChar({
+      money: 99999950,
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
+    }));
+    expect(svc.getBalance(a)).toBe(100000000);
+    const b = insertCharacter();
+    svc.seedFromCreation(b, makeChar({
+      money: 99999850,
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
+    }));
+    expect(svc.getBalance(b)).toBe(99999950);
+  });
+
+  it('MAX_CHARACTER_MONEY is the money schema maximum (100,000,000)', async () => {
+    const { MAX_CHARACTER_MONEY, LibraryCharacterSchema } = await import('../../../shared/schemas/character-library.js');
+    expect(MAX_CHARACTER_MONEY).toBe(100000000);
+    expect(LibraryCharacterSchema.properties.money.maximum).toBe(100000000);
+  });
+
+  it('seedFromCreation rejects a shield_name missing from the catalog (cost unknown) and writes nothing', () => {
+    const c = insertCharacter();
+    let caught: unknown;
+    try {
+      svc.seedFromCreation(c, makeChar({
+        money: 2450,
+        armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Nope' },
+      }));
+    } catch (e) { caught = e; }
+    expect(caught).toBeInstanceOf(ValidationError);
+    expect((caught as Error).message).toBe('Selected shield is not in the catalog. Choose the shield again.');
+    expect(svc.getInventory(c)).toEqual([]);
+    const money = db.getDatabase().prepare('SELECT COUNT(*) AS n FROM character_money WHERE character_id = ?').get(c) as { n: number };
+    expect(money.n).toBe(0);
+  });
+
+  it('CharacterManager.create with an unknown shield_name rejects and leaves no character row', async () => {
+    const manager = new CharacterManager(db, svc);
+    const count = () => (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM characters').get() as { n: number }).n;
+    const before = count();
+    await expect(manager.create({
+      data: makeChar({ armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Nope' } }),
+    })).rejects.toThrow('Selected shield is not in the catalog. Choose the shield again.');
+    expect(count()).toBe(before);
+
+    const ok = await manager.create({
+      data: makeChar({ armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Bulletproof Shield' } }),
+    });
+    expect(count()).toBe(before + 1);
+    expect(svc.getInventory(ok.id).map(r => r.item_key)).toEqual([SHIELD_KEY]);
   });
 });

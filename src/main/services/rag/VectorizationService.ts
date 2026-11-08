@@ -65,13 +65,19 @@ export class VectorizationService {
     target: CollectionTarget,
     documentId: string,
     chunks: TextChunk[],
-    filename: string
+    filename: string,
+    options: { restoreStatusIfUnavailable?: boolean } = {}
   ): Promise<void> {
     // SEC (#289 N-1): the synchronous prefix (collection name, then the status claim) runs in the caller's tick, before
     // the first await, so a caller's delete guard and this status write form one await-free block. A reserved name throws
-    // before any write; the health check sits inside the try so an unhealthy ChromaDB ends the row 'error'.
+    // before any write. With restoreStatusIfUnavailable (manual vectorize route only), an unhealthy ChromaDB puts a
+    // previous 'ready' status back (read in the same synchronous block), so a searchable document is not turned into
+    // 'error' by a failed health check. Import and re-index do not opt in: their row ends 'error' with the fixed text.
     const collectionName = this.getCollectionName(target);
 
+    const previous = this.db.getDatabase()
+      .prepare('SELECT status FROM documents WHERE id = ?')
+      .get(documentId) as { status?: string } | undefined;
     // Update status to vectorizing
     this.db.getDatabase().prepare(
       'UPDATE documents SET status = ? WHERE id = ?'
@@ -83,9 +89,11 @@ export class VectorizationService {
     // the Core Rulebook. Smaller sub-batches keep each Ollama call well within the limit.
     const EMBED_BATCH_SIZE = 25;
 
+    let unhealthy = false;
     try {
       const healthy = await this.chromadb.isHealthy();
       if (!healthy) {
+        unhealthy = true;
         throw new ServiceUnavailableError('ChromaDB is not available');
       }
 
@@ -166,6 +174,13 @@ export class VectorizationService {
         'UPDATE documents SET status = ? WHERE id = ?'
       ).run('ready', documentId);
     } catch (error) {
+      if (unhealthy && options.restoreStatusIfUnavailable && previous?.status === 'ready') {
+        // Guarded on 'vectorizing' so a status another writer set in the meantime is never overwritten
+        this.db.getDatabase().prepare(
+          "UPDATE documents SET status = 'ready' WHERE id = ? AND status = 'vectorizing'"
+        ).run(documentId);
+        throw error;
+      }
       // SEC: error_message is returned by unauthenticated endpoints; persist only our own AppError text. The error is
       // rethrown and logged by the caller.
       const sanitizedMessage = publicErrorMessage(error, 'Vectorization failed. See server logs for details.');

@@ -60,8 +60,8 @@ import ipRoutes from './routes/ip.js';
 import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
-import { isDeleting, isDeletingName } from './utils/extractionGuard.js';
-import { claimForRenorm, strandedDoneStatus, type RenormJob } from './utils/startupExtraction.js';
+import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
+import { claimForRenorm, strandedDoneStatus, pickRenormRows, readStagingHash, type RenormJob } from './utils/startupExtraction.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
 
 // I-4: Typed service request interface (replaces `any` on req)
@@ -418,15 +418,25 @@ if (!isTestRun) void (async () => {
     // which turned each extraction_failed book into "complete" on every restart, #285). Path confinement is kept
     // there (stagingDir + path.resolve + startsWith).
     const outdatedCandidates = db.getDatabase()
-      .prepare("SELECT id, source_name, game_data_status FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
-      .all() as Array<{ id: string; source_name: string; game_data_status: string }>;
+      .prepare("SELECT id, source_name, game_data_status, file_hash, uploaded_at FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
+      .all() as Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null }>;
+
+    // At most one row per source_name (pickRenormRows): same-name rows share staging/<name>.md and <name>.json, so two
+    // extractors must never run for one name. Rows not picked are never claimed and keep their own status.
+    const stagingHashes = new Map<string, string | null>();
+    for (const name of new Set(outdatedCandidates.map(d => d.source_name))) {
+      stagingHashes.set(name, await readStagingHash(stagingDir, name, markdownExtractor.maxExtractedTextBytes));
+    }
+    const renormCandidates = pickRenormRows(outdatedCandidates, name => stagingHashes.get(name) ?? null);
 
     // Build work queue: claim each document atomically and check version before queueing.
     const renormQueue: RenormJob[] = [];
 
-    for (const doc of outdatedCandidates) {
-      // SEC (#259, #289): a DELETE is removing this book or its source_name; extracting would re-create its file
-      if (isDeleting(doc.id) || isDeletingName(doc.source_name)) continue;
+    for (const doc of renormCandidates) {
+      // SEC (#259, #289): a DELETE is removing this book or its source_name; extracting would re-create its file.
+      // deleteBlocker: a same-name row is extracting (e.g. resumed by Phase B) or an ingest run holds the name.
+      // Synchronous, right before claimForRenorm's synchronous CAS.
+      if (isDeleting(doc.id) || isDeletingName(doc.source_name) || deleteBlocker(db, doc.source_name, doc.id) !== null) continue;
       const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION);
       if (job) renormQueue.push(job);
     }

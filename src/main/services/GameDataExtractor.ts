@@ -14,6 +14,7 @@ import type {
   ValidationWarning,
 } from '../../shared/types/rag.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { CORE_SLUG, precedenceKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { AMMO_COST_UNITS, AMMO_TYPES, CHARACTER_STATS, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
@@ -779,7 +780,7 @@ const ARMOR_SCHEMA = {
     name: { type: 'string', maxLength: 200 },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     sp: { type: 'number', minimum: 0, maximum: 50 },   // Stopping Power (standard armor)
-    hp: { type: 'number', minimum: 0, maximum: 200 },  // Hit Points (shields only)
+    hp: { type: 'integer', minimum: 0, maximum: MAX_SHIELD_HP },  // Hit Points (shields only); the isShield bound
     penalty: { type: 'number', minimum: -10, maximum: 0 },
     // minItems 1: the catalog guard (isArmor) rejects covers: [], so the extractor must not write it (#266).
     covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, minItems: 1, maxItems: 2 },
@@ -848,7 +849,7 @@ const GEAR_SCHEMA = {
     // Cross-category optional fields — retained when gear items are routed to other buckets.
     // Armor
     sp:      { type: 'number', minimum: 0 },
-    hp:      { type: 'number', minimum: 0, maximum: 200 },  // shields only (#282); same bound as ARMOR_SCHEMA.hp
+    hp:      { type: 'integer', minimum: 0, maximum: MAX_SHIELD_HP },  // shields only (#282); same bound as ARMOR_SCHEMA.hp
     penalty: { type: 'number', minimum: -10, maximum: 0 },
     covers:  { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, maxItems: 2 },
     // Weapons
@@ -1752,6 +1753,8 @@ export class GameDataExtractor {
         extracted_at: new Date().toISOString(),
         normalization_version: NORMALIZATION_VERSION,
         normalization_warnings: normWarnings,
+        // Set before the final write so it is persisted (it used to be assigned after the write and lost).
+        ...(expectedCategories?.size ? { expected_categories: [...expectedCategories] } : {}),
       } as ExtractionMetadata;
 
       // Invariant: every metadata count equals the written array length, and carried categories are
@@ -1797,12 +1800,6 @@ export class GameDataExtractor {
         );
       }
 
-      if (expectedCategories?.size) {
-        expansion.extraction_metadata = {
-          ...expansion.extraction_metadata,
-          expected_categories: [...expectedCategories],
-        };
-      }
     } finally {
       // Guaranteed to run on ALL exit paths — success, throw, or unhandled rejection.
       // Ordering (#250): 'extraction_complete' is written here, BEFORE callers run

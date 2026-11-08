@@ -168,17 +168,43 @@ describe('catalog key helpers', () => {
   });
 });
 
-// #282: a gear row may carry shield hit points (GEAR_SCHEMA.hp 0-200); the load-time guard enforces the same bound.
+// #282: a gear row may carry shield hit points; the load-time guard enforces the same bound as GEAR_SCHEMA.hp and
+// isShield (integer 0-100, final epic review: the old 0-200 any-number bound let rows through that isShield rejects).
 describe('CATALOG_VALIDATORS.gear hp', () => {
   const isGear = CATALOG_VALIDATORS.gear;
   const GEAR = { name: 'Riot Plate', category: 'Armor', cost: 100, availability: 'everyday' };
 
-  it('accepts a row without hp and hp 0, 10 and 200', () => {
+  it('accepts a row without hp and hp 0, 10 and 100', () => {
     expect(isGear(GEAR)).toBe(true);
-    for (const hp of [0, 10, 200]) expect(isGear({ ...GEAR, hp }), `hp ${hp}`).toBe(true);
+    for (const hp of [0, 10, 100]) expect(isGear({ ...GEAR, hp }), `hp ${hp}`).toBe(true);
   });
 
-  it('rejects negative, over-limit, string and NaN hp', () => {
-    for (const hp of [-1, 201, '10', Number.NaN]) expect(isGear({ ...GEAR, hp }), `hp ${String(hp)}`).toBe(false);
+  it('rejects negative, over-limit, non-integer, string and NaN hp', () => {
+    for (const hp of [-1, 101, 150, 200, 12.5, '10', Number.NaN]) expect(isGear({ ...GEAR, hp }), `hp ${String(hp)}`).toBe(false);
+  });
+});
+
+// Final epic review (L1): an armor row is either standard armor (sp) or a shield (integer hp 0-100, no sp), the same
+// rule as ARMOR_SCHEMA (`not: { required: ['sp','hp'] }`) and isShield, so a loaded shield is always shown as a shield.
+describe('CATALOG_VALIDATORS.armor sp/hp', () => {
+  const isArmor = CATALOG_VALIDATORS.armor;
+  const ARMOR = { name: 'Bulletproof Shield', penalty: 0, covers: ['body'], cost: 100, availability: 'premium' };
+
+  it('accepts standard armor with sp and a shield with hp 0, 10 and 100', () => {
+    expect(isArmor({ ...ARMOR, sp: 11 })).toBe(true);
+    for (const hp of [0, 10, 100]) expect(isArmor({ ...ARMOR, hp }), `hp ${hp}`).toBe(true);
+  });
+
+  it('rejects a shield hp of 101, 150 or 12.5', () => {
+    for (const hp of [101, 150, 12.5]) expect(isArmor({ ...ARMOR, hp }), `hp ${hp}`).toBe(false);
+  });
+
+  it('rejects a row carrying both sp and hp (sp 0 included)', () => {
+    expect(isArmor({ ...ARMOR, sp: 0, hp: 10 })).toBe(false);
+    expect(isArmor({ ...ARMOR, sp: 11, hp: 10 })).toBe(false);
+  });
+
+  it('rejects a row with neither sp nor hp', () => {
+    expect(isArmor(ARMOR)).toBe(false);
   });
 });

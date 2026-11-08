@@ -26,7 +26,8 @@ import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import {
   rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete, rejectIfDeletingName, rejectIfNameBusyForDelete,
-  deleteBlocker, beginIngest, endIngest, SOURCEBOOK_DELETING_ERROR,
+  deleteBlocker, beginIngest, endIngest, isIngesting, isIngestingName, SOURCEBOOK_DELETING_ERROR,
+  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
 } from '../utils/extractionGuard.js';
 import type Database from 'better-sqlite3';
 
@@ -477,6 +478,9 @@ async function processSourcebook(params: {
       if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
         throw new Error(`[Sourcebooks] Staging path escapes staging directory`);
       }
+      // SEC: a same-name row is extracting from staging/<name>.md; never overwrite it under that extractor. Synchronous,
+      // no await before the write starts. The 409 text lands in the catch below (fixed text, game_data_status 'error').
+      rejectIfExtracting(svc.db, sourceName);
       await fs.writeFile(stagingPath, markdownContent, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
       // NOTE: staging file is intentionally retained — POST /:id/re-extract reads this path for subsequent re-extractions.
 
@@ -507,7 +511,9 @@ async function processSourcebook(params: {
         );
       }
 
-      // Step 4: Trigger automatic game data extraction
+      // Step 4: Trigger automatic game data extraction. Re-check synchronously: extract() claims 'extracting' at entry
+      // with no await before it, so two extractors never write one <name>.json.
+      rejectIfExtracting(svc.db, sourceName);
       await svc.gameDataExtractor.extract(result.document.id, stagingPath, undefined, expectedCategories);
       svc.gameDataService.reloadGameData();
       svc.vectorService.syncGameData().catch(err =>
@@ -985,6 +991,10 @@ router.post('/:id/re-extract',
       // one <name>.json. All checks run before the CAS, with no await before it.
       rejectIfDeletingName(doc.source_name!);
       rejectIfExtracting(svc.db, doc.source_name!);
+      // A live import/re-index of this row or name is about to (re)write staging/<name>.md or start its own extractor
+      if (isIngesting(doc.id) || isIngestingName(doc.source_name!)) {
+        throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
+      }
 
       // Derive staging path from source_name (must exist from prior import)
       const safeBaseName = path.basename(doc.source_name!) + '.md';
