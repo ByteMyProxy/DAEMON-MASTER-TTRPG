@@ -104,6 +104,17 @@ function intIn(v: unknown, min: number, max: number): number | undefined {
   return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : undefined;
 }
 
+/**
+ * Core Rulebook: a character has two eyes, two arms and two legs. The extracted catalog can omit
+ * `max_per_character` on these foundations (the base JSON carries it), which would make them unsided
+ * and pool both copies into one slot counter, so the sided foundations get a default of 2.
+ */
+const SIDED_FOUNDATION_NAMES: ReadonlySet<string> = new Set(['cybereye', 'cyberarm', 'cyberleg']);
+
+function defaultMaxPerCharacter(name: string, foundational: boolean): number | undefined {
+  return foundational && SIDED_FOUNDATION_NAMES.has(name.toLowerCase()) ? 2 : undefined;
+}
+
 /** Copies only valid rule fields; an invalid field counts as absent. */
 function sanitizeRules(name: string, src: RawObject): CyberwareRules {
   const r: CyberwareRules = { name };
@@ -116,7 +127,7 @@ function sanitizeRules(name: string, src: RawObject): CyberwareRules {
   if (slotCost !== undefined) r.slot_cost = slotCost;
   const slotsProvided = intIn(src.slots_provided, 0, 10);
   if (slotsProvided !== undefined) r.slots_provided = slotsProvided;
-  const max = intIn(src.max_per_character, 1, 10);
+  const max = intIn(src.max_per_character, 1, 10) ?? defaultMaxPerCharacter(name, r.foundational === true);
   if (max !== undefined) r.max_per_character = max;
   const requires = src.requires;
   if (typeof requires === 'string' && requires.length > 0 && requires.length <= 200) r.requires = requires;
