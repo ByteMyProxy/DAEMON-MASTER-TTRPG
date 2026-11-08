@@ -10,7 +10,8 @@ services:
       - PORT=3000
       - CHROMADB_URL=http://chromadb:8000
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:${PORT:-3000}}
+      - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
       - CLAUDE_API_KEY=${CLAUDE_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
@@ -54,6 +55,12 @@ services:
     networks:
       - internal
     restart: unless-stopped
+    # #319: bounds the log volume (the origin guard's rejection lines are also throttled in-process)
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
       interval: 30s
@@ -133,7 +140,6 @@ services:
   docling:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
     # To update: docker pull ghcr.io/docling-project/docling-serve-cu128:<new-tag> && docker inspect --format='{{index .RepoDigests 0}}' <image>
-    # TODO: Apply digest pinning to chromadb image for consistency.
     image: ghcr.io/docling-project/docling-serve-cu128:v1.13.0@sha256:c18adbccc4646de8bdf9cda9c33e09565438223c21d5bf50ddd065885811f76d  # CUDA 12.8; CPU-only: ghcr.io/docling-project/docling-serve:v1.13.0
     # PDF conversion sidecar — receives multipart uploads from daemon-master, returns markdown JSON.
     # PyTorch + all ML deps pre-installed in image. No host volume mounts needed.
