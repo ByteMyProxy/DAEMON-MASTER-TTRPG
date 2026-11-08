@@ -3,6 +3,7 @@ import path from 'path';
 import type Database from 'better-sqlite3';
 import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
 import { sanitizeLog } from './sanitizeLog.js';
+import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 
 export type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number };
 
@@ -69,6 +70,52 @@ export async function claimForRenorm(
     restore();
     console.warn(`[Server] Re-normalization check failed for ${sanitizeLog(String(doc.source_name))}; status restored:`, // nosemgrep: unsafe-formatstring
       err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : 'unknown');
+    return null;
+  }
+}
+
+/**
+ * Startup Phase C: at most ONE row per source_name, because every same-name row extracts from the same
+ * staging/<name>.md into the same <name>.json. Per name, the row whose `file_hash` equals the staging file's hash
+ * (`hashOf(name)`, null when unreadable: never a match) wins, else the newest (`uploaded_at DESC, id`). Rows not picked
+ * are never claimed, so they keep their own status. Order follows each name's first appearance in `rows`.
+ */
+export function pickRenormRows<T extends { id: string; source_name: string; file_hash: string | null; uploaded_at: string | null }>(
+  rows: readonly T[], hashOf: (sourceName: string) => string | null,
+): T[] {
+  const byName = new Map<string, T[]>();
+  for (const r of rows) {
+    const group = byName.get(r.source_name);
+    if (group) group.push(r);
+    else byName.set(r.source_name, [r]);
+  }
+  const newestFirst = (a: T, b: T): number => {
+    const ua = a.uploaded_at ?? '';
+    const ub = b.uploaded_at ?? '';
+    if (ua !== ub) return ua < ub ? 1 : -1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  };
+  const picked: T[] = [];
+  for (const [name, group] of byName) {
+    const hash = hashOf(name);
+    const sorted = [...group].sort(newestFirst);
+    picked.push((hash !== null && sorted.find(r => r.file_hash === hash)) || sorted[0]);
+  }
+  return picked;
+}
+
+/**
+ * sha256 of staging/<name>.md as MarkdownExtractor stores it (`markdownFileHash`); null when missing, not UTF-8 or
+ * larger than `maxBytes` (SEC: the same cap DELETE uses, MarkdownExtractor `maxExtractedTextBytes`; never read into memory).
+ */
+export async function readStagingHash(stagingDir: string, sourceName: string, maxBytes: number): Promise<string | null> {
+  try {
+    const file = path.join(stagingDir, path.basename(sourceName) + '.md'); // nosemgrep: path-join-resolve-traversal
+    const { size } = await fs.stat(file);
+    if (size > maxBytes) return null;
+    const buf = await fs.readFile(file);
+    return markdownFileHash(new TextDecoder('utf-8', { fatal: true }).decode(buf));
+  } catch {
     return null;
   }
 }

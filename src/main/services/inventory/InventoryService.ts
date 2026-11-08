@@ -6,6 +6,8 @@ import { validCost } from '../../../shared/data/catalogGuards.js';
 import { isShield, shieldHp, equippedTwoHanded } from '../../../shared/data/shields.js';
 import { itemRepairHint } from '../../../shared/data/shieldRepair.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import { MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
+import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
 import type { ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary } from '../../../shared/types/combat.js';
 
@@ -558,8 +560,32 @@ export class InventoryService {
         .get(characterId) as { count: number };
       if (existing.count > 0) return;
 
-      // Use data.money if the wizard set it; otherwise default to full equipment budget
-      const startingBalance = data.money ?? EQUIPMENT_BUDGET;
+      // Wizard shield: client sends only the name; the row is the server-resolved catalog shield, owned but not
+      // equipped (equipping is an Action, p.723). The wizard already deducted the cost from money, so there is no second
+      // charge. Resolved before the money row: a name that does not seed as a catalog shield is refunded at its catalog
+      // cost; with no catalog entry the cost the wizard charged is unknown, so the create is rejected (never dropped).
+      const shieldName = data.armor && typeof data.armor === 'object' ? (data.armor as CharacterArmor).shield_name : undefined;
+      let shieldSeed: { json: string; name: string; cost: number | null } | null = null;
+      let shieldRefund = 0;
+      if (typeof shieldName === 'string' && shieldName.length > 0) {
+        const catalogShield = this.gameDataService.getItemByKey(`armor:${shieldName}`);
+        const cost = catalogShield && validCost(catalogShield.item.cost) ? catalogShield.item.cost : null;
+        const shieldJson = catalogShield ? catalogItemJson(catalogShield.item) : '';
+        if (catalogShield && catalogShield.catalogCategory === 'armor' && isShield(catalogShield.item) && !exceedsItemDataCap(shieldJson)) {
+          const catalogName = typeof catalogShield.item.name === 'string' ? catalogShield.item.name : shieldName;
+          shieldSeed = { json: shieldJson, name: catalogName, cost };
+        } else if (cost !== null) {
+          console.warn(`[InventoryService] Wizard shield ${sanitizeLog(shieldName)} is not a catalog shield; not seeded, cost refunded`); // nosemgrep: unsafe-formatstring
+          shieldRefund = cost;
+        } else {
+          console.warn(`[InventoryService] Wizard shield ${sanitizeLog(shieldName)} is not in the catalog; character creation rejected`); // nosemgrep: unsafe-formatstring
+          throw new ValidationError('Selected shield is not in the catalog. Choose the shield again.');
+        }
+      }
+
+      // Use data.money if the wizard set it; otherwise default to full equipment budget. A shield refund never lifts the
+      // balance above the schema's money cap.
+      const startingBalance = Math.min((data.money ?? EQUIPMENT_BUDGET) + shieldRefund, MAX_CHARACTER_MONEY);
       const now = new Date().toISOString();
 
       // INSERT OR IGNORE: safe for lazy migration calls on pre-existing characters
@@ -585,7 +611,7 @@ export class InventoryService {
       // Seed armor — one row per slot (head and body may be different items)
       if (data.armor && typeof data.armor === 'object') {
         // shield_name is destructured out so the head/body rows below never carry it (#286).
-        const { shield_name: shieldName, ...armorData } = data.armor as CharacterArmor;
+        const { shield_name: _shieldName, ...armorData } = data.armor as CharacterArmor;
         const headName = armorData.head_name;
         const bodyName = armorData.body_name;
 
@@ -624,22 +650,12 @@ export class InventoryService {
           `).run(uuidv4(), characterId, armorItemKey, entry.name, entryJson, purchasePrice, now, entry.slot);
         }
 
-        // Wizard shield: client sends only the name; the row is the server-resolved catalog shield,
-        // owned but not equipped (equipping is an Action, p.723). The wizard already deducted the
-        // cost from money, so there is no second charge here.
-        if (typeof shieldName === 'string' && shieldName.length > 0) {
-          const catalogShield = this.gameDataService.getItemByKey(`armor:${shieldName}`);
-          if (catalogShield && catalogShield.catalogCategory === 'armor' && isShield(catalogShield.item)) {
-            const shieldJson = catalogItemJson(catalogShield.item);
-            const catalogName = typeof catalogShield.item.name === 'string' ? catalogShield.item.name : shieldName;
-            const cost = validCost(catalogShield.item.cost) ? catalogShield.item.cost : null;
-            if (!exceedsItemDataCap(shieldJson)) {
-              this.db.getDatabase().prepare(`
-                INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-                VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?)
-              `).run(uuidv4(), characterId, `armor:${catalogName}`, catalogName, shieldJson, cost, now);
-            }
-          }
+        // Wizard shield (resolved above, before the money row)
+        if (shieldSeed) {
+          this.db.getDatabase().prepare(`
+            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
+            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?)
+          `).run(uuidv4(), characterId, `armor:${shieldSeed.name}`, shieldSeed.name, shieldSeed.json, shieldSeed.cost, now);
         }
       }
 

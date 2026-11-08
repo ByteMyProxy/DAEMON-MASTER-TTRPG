@@ -135,14 +135,28 @@ router.post('/upload',
         throw new ValidationError('File required (Markdown)');
       }
 
-      const result = await svc.markdownExtractor.processUpload(
-        scope,
-        campaignId,
-        sourceName,
-        req.file.path,
-        req.file.originalname,
-        req.file.size
-      );
+      // SEC (#289, second fix pass): a global upload writes into the name's shared collection, so it holds an ingest claim
+      // (key = the preassigned row id) until it settles; a same-name DELETE then answers 409. No await between the
+      // deleting-name check and the claim.
+      const documentId = uuidv4();
+      if (sourceName) {
+        rejectIfDeletingName(sourceName);
+        beginIngest(documentId, sourceName);
+      }
+      let result: Awaited<ReturnType<typeof svc.markdownExtractor.processUpload>>;
+      try {
+        result = await svc.markdownExtractor.processUpload(
+          scope,
+          campaignId,
+          sourceName,
+          req.file.path,
+          req.file.originalname,
+          req.file.size,
+          documentId
+        );
+      } finally {
+        if (sourceName) endIngest(documentId);
+      }
 
       res.status(201).json({
         document: result.document,
@@ -209,7 +223,9 @@ router.post('/documents/:id/vectorize',
           collectionTarget,
           documentId,
           chunks,
-          document.filename
+          document.filename,
+          // a manual vectorize of a searchable ('ready') row keeps it 'ready' when ChromaDB is down (503)
+          { restoreStatusIfUnavailable: true }
         );
       } finally {
         if (isGlobal) endIngest(document.id);
