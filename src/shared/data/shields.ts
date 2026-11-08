@@ -5,15 +5,19 @@
  * whose item data passes `isShield`.
  */
 
-const MAX_SHIELD_HP = 100;
+/** The one shield HP bound, shared by isShield, the catalog guards and the extractor's GEAR/ARMOR schemas. */
+export const MAX_SHIELD_HP = 100;
+
+/** True for an integer in [0, MAX_SHIELD_HP]. */
+export function validShieldHp(hp: unknown): boolean {
+  return typeof hp === 'number' && Number.isInteger(hp) && hp >= 0 && hp <= MAX_SHIELD_HP;
+}
 
 /** True for item data with an integer `hp` in [0, 100] and no `sp`. */
 export function isShield(item: unknown): boolean {
   if (typeof item !== 'object' || item === null) return false;
   const rec = item as Record<string, unknown>;
-  const hp = rec.hp;
-  return rec.sp === undefined &&
-    typeof hp === 'number' && Number.isInteger(hp) && hp >= 0 && hp <= MAX_SHIELD_HP;
+  return rec.sp === undefined && validShieldHp(rec.hp);
 }
 
 function parseItemData(itemData: string | object): unknown {

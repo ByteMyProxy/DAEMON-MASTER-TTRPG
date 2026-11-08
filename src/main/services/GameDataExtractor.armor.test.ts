@@ -145,6 +145,15 @@ describe('armor table extraction (#266)', () => {
     expect(written.extraction_metadata.armor.dropped_count).toBe(1);
   });
 
+  // Final epic review (L1): ARMOR_SCHEMA.hp uses the isShield bound (integer 0-100), so a shield the catalog and the
+  // inventory would not treat as a shield is never written.
+  it('keeps an LLM-only shield with hp 100 and drops ones with hp 101 or 12.5', async () => {
+    const shield = (name: string, hp: number) => ({ name, hp, penalty: 0, covers: ['body'], cost: 100, availability: 'premium' });
+    const written = await run('Prose only.\n', [shield('Max Shield', 100), shield('Over Shield', 101), shield('Half Shield', 12.5)]);
+    expect((written.armor as Array<{ name: string }>).map(a => a.name)).toEqual(['Max Shield']);
+    expect(written.extraction_metadata.armor.dropped_count).toBe(2);
+  });
+
   it('keeps a zero result as success when the document has no armor table at all', async () => {
     const written = await run('Just some prose without any priced tables.\n');
     expect(written.armor).toEqual([]);

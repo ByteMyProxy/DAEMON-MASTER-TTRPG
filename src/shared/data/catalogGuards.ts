@@ -6,6 +6,7 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import { validShieldHp } from './shields.js';
 
 /** The 10 Cyberpunk Red stats. Shared with the character-library schema. */
 export const CHARACTER_STATS = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'] as const;
@@ -125,8 +126,9 @@ function isArmor(i: unknown): i is CatalogItemMap['armor'] {
     // covers is crash-critical (StepArmor calls covers.includes()); only head/body zones exist
     Array.isArray(i.covers) && i.covers.length > 0 && i.covers.length <= 2 &&
     i.covers.every(c => oneOf(c, COVER_ZONES)) &&
-    // sp OR hp: standard armor uses sp; shields (CPR p.195) use hp
-    (num(i.sp) || num(i.hp)) && optNum(i.sp) && optNum(i.hp) &&
+    // sp XOR hp (ARMOR_SCHEMA `not: { required: ['sp','hp'] }`): standard armor uses sp; a shield (CPR p.195) uses
+    // hp with the isShield bound (integer 0-100), so every loaded hp row is a shield the inventory recognises
+    (i.hp === undefined ? num(i.sp) : i.sp === undefined && validShieldHp(i.hp)) &&
     num(i.penalty) &&
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
@@ -174,8 +176,8 @@ function isGear(i: unknown): i is CatalogItemMap['gear'] {
     // cross-category optional numerics retained by the extractor's gear schema
     optNum(i.sp) && optNum(i.penalty) && optNum(i.rof) && optNum(i.magazine) &&
     optNum(i.slot_cost) && optNum(i.seats) &&
-    // shield hit points (#282): same 0-200 bound as GEAR_SCHEMA.hp, so an out-of-range value cannot load
-    (i.hp === undefined || (num(i.hp) && (i.hp as number) >= 0 && (i.hp as number) <= 200)))) {
+    // shield hit points (#282): same integer 0-100 bound as GEAR_SCHEMA.hp and isShield, so an out-of-range value cannot load
+    (i.hp === undefined || validShieldHp(i.hp)))) {
     return false;
   }
   if (i.skill_bonus !== undefined) {

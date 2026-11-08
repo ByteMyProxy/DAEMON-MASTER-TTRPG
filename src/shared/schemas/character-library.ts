@@ -91,6 +91,9 @@ const armorSchema = {
   additionalProperties: false
 };
 
+/** Upper bound of a character's money (schema maximum); the inventory seed caps a refunded balance at it too. */
+export const MAX_CHARACTER_MONEY = 100000000;
+
 export const LibraryCharacterSchema = {
   type: 'object' as const,
   required: ['name', 'role'] as const,
@@ -143,7 +146,7 @@ export const LibraryCharacterSchema = {
     } },
     weapons: { type: 'array' as const, maxItems: 50, items: weaponItemSchema },
     armor: armorSchema,
-    money: { type: 'number' as const, minimum: 0, maximum: 100000000 },
+    money: { type: 'number' as const, minimum: 0, maximum: MAX_CHARACTER_MONEY },
     lifepath: { type: 'string' as const, maxLength: 5000 },
     humanity: { type: 'number' as const, minimum: 0, maximum: 100 },
     // Death Save threshold = BODY, which can reach 14 (Implanted Linear Frame; "cannot increase to 15")
