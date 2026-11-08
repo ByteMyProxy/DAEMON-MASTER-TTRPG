@@ -461,3 +461,51 @@ describe('cyberwareInstall: shapes and shared helpers', () => {
     ]);
   });
 });
+
+describe('cyberwareInstall: extracted catalog without max_per_character (reported: "One copy per side")', () => {
+  // Shape of the live extracted catalog: the sided foundations carry no max_per_character, and a
+  // second, rule-less entry per name follows (first entry per name wins).
+  const liveLookup = makeCyberwareLookup([
+    { name: 'Cybereye', foundational: true, slots_provided: 3 },
+    { name: 'Virtuality', requires: 'Cybereye', paired: true },
+    { name: 'Cyberarm', foundational: true, slots_provided: 4 },
+    { name: 'Cyberleg', foundational: true, slots_provided: 3 },
+    { name: 'Virtuality' },
+    { name: 'Neural Link', foundational: true, slots_provided: 5 },
+  ]);
+
+  it('treats Cybereye, Cyberarm and Cyberleg as two-sided and Neural Link as a single foundation', () => {
+    const states = readCyberware([
+      row('eye', 'Cybereye', 0, null), row('arm', 'Cyberarm', 0, null),
+      row('leg', 'Cyberleg', 0, null), row('nl', 'Neural Link', 0, null),
+    ], liveLookup);
+    expect(byId(states, 'eye').needsSide).toBe(true);
+    expect(byId(states, 'arm').needsSide).toBe(true);
+    expect(byId(states, 'leg').needsSide).toBe(true);
+    expect(byId(states, 'nl').needsSide).toBe(false);
+  });
+
+  it('installs a paired Virtuality on each eye, one per side, and both become active', () => {
+    const base = [row('eye-l', 'Cybereye', 1, 'left'), row('eye-r', 'Cybereye', 1, 'right'),
+      row('v1', 'Virtuality', 1, 'left'), row('v2', 'Virtuality', 0, null)];
+    const states = readCyberware(base, liveLookup);
+    expect(validateInstall(states, 'v2')).toEqual({ ok: false, reason: 'side_required' });
+    expect(validateInstall(states, 'v2', 'left')).toEqual({ ok: false, reason: 'already_on_side' });
+    expect(validateInstall(states, 'v2', 'right')).toEqual({ ok: true, side: 'right' });
+    const after = readCyberware(base.map(r => (r.id === 'v2' ? { ...r, equipped: 1 as const, slot: 'right' } : r)), liveLookup);
+    expect(byId(after, 'v1').working).toBe(true);
+    expect(byId(after, 'v2').working).toBe(true);
+  });
+
+  it('an explicit max_per_character in the catalog still wins over the default', () => {
+    const one = makeCyberwareLookup([{ name: 'Cybereye', foundational: true, slots_provided: 3, max_per_character: 1 }]);
+    const states = readCyberware([row('eye', 'Cybereye', 0, null)], one);
+    expect(byId(states, 'eye').needsSide).toBe(false);
+  });
+
+  it('a Cybereye row stored without a side is invalid_placement and can still be uninstalled', () => {
+    const states = readCyberware([row('eye', 'Cybereye', 1, null)], liveLookup);
+    expect(byId(states, 'eye').inactiveReason).toBe('invalid_placement');
+    expect(uninstallCascade(states, 'eye')).toEqual(['eye']);
+  });
+});
