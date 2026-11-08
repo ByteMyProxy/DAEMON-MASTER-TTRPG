@@ -635,13 +635,15 @@ router.delete('/:id/cache',
     if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
     const svc = (req as ServiceRequest).services;
     const doc = svc.db.getDatabase()
-      .prepare("SELECT id, md_cache_path FROM documents WHERE id = ? AND scope = 'global'")
-      .get(id) as { id: string; md_cache_path: string | null } | undefined;
+      .prepare("SELECT id, source_name, md_cache_path FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string | null; md_cache_path: string | null } | undefined;
     if (!doc) throw new NotFoundError('Sourcebook');
     if (!doc.md_cache_path) {
       res.status(204).send();
       return;
     }
+    // A same-name import or re-index reads or writes this cache file (#289)
+    if (doc.source_name && isIngestingName(doc.source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
     const cp = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
     if (!cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
       throw new ValidationError('Invalid sourcebook path');
