@@ -1,6 +1,21 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
+import { useCatalogStore } from '@/state/catalogStore';
+import { getCyberware } from '@shared/data/GameDataLoader';
+import { makeHumanityLossLookup, type CyberpsychosisTier } from '@shared/rules/humanity';
+import type { HlRollResult, TherapyKind } from '@/state/inventoryStore';
+import {
+  humanityPanelModel,
+  pieceHlLabel,
+  rowCatalogHl,
+  hlChoiceView,
+  therapyAvailability,
+  installResultLine,
+  therapyResultLine,
+  TIER_LABEL,
+  type HumanityPanelModel,
+} from './humanityView';
 import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 import {
   readCyberware,
@@ -34,12 +49,19 @@ interface RowDisplay {
 
 // SCAN_LINES, ScanPanel, SectionLabel imported from @/components/ui/scan-panel
 
-const HUMANITY_ZONES = [
-  { min: 41, label: 'NOMINAL',        color: '#00f0ff' },
-  { min: 21, label: 'DETACHED',       color: '#5ba4d8' },
-  { min: 11, label: 'DISSOCIATIVE',   color: '#ffb627' },
-  { min:  0, label: 'CYBERPSYCHOSIS', color: '#f03a47' },
-] as const;
+// Core p.937 cyberpsychosis tiers on effective EMP (labels and rules in humanityView / @shared/rules/humanity)
+const TIER_COLOR: Readonly<Record<CyberpsychosisTier, string>> = {
+  none:                      '#00f0ff',
+  borderline_dissociative:   '#5ba4d8',
+  borderline_cyberpsychosis: '#ffb627',
+  cyberpsychosis:            '#f03a47',
+  extreme:                   '#f03a47',
+};
+
+const THERAPY_KINDS: readonly { kind: TherapyKind; label: string; dv: number }[] = [
+  { kind: 'standard', label: 'Standard therapy 500eb (2d6)', dv: 15 },
+  { kind: 'extreme', label: 'Extreme therapy 1,000eb (4d6)', dv: 17 },
+];
 
 const VENUE_STYLE: Record<InstallVenue, string> = {
   mall:     'text-[#4a7a9a] border-[#4a7a9a]/50',
@@ -149,21 +171,28 @@ function ActionButton({ label, onClick, disabled, title, danger }: {
 
 /* ── Humanity Panel ─────────────────────────────────────────────────────────── */
 
+function Stat({ label, value, color }: { label: string; value: React.ReactNode; color?: string }) {
+  return (
+    <div>
+      <span className="text-[10px] tracking-[0.12em] uppercase text-[#5a8a9a] block" style={RAJ}>
+        {label}
+      </span>
+      <span className="text-xs tabular-nums" style={{ color: color ?? '#a8c4d4', ...MONO }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
 function HumanityPanel({
-  humanity,
-  maxHumanity,
-  totalHlCost,
-  baseEmp,
+  model,
+  therapy,
 }: {
-  humanity?: number;
-  maxHumanity: number;
-  totalHlCost: number;
-  baseEmp: number;
+  model: HumanityPanelModel;
+  /** Therapy controls; absent when Humanity Loss actions are not available. */
+  therapy?: React.ReactNode;
 }) {
-  const current = humanity ?? maxHumanity;
-  const pct = Math.max(0, Math.min(current / maxHumanity, 1));
-  const zone = HUMANITY_ZONES.find((z) => current > z.min) ?? HUMANITY_ZONES[3];
-  const effectiveEmp = Math.floor(current / 10);
+  const color = TIER_COLOR[model.tier];
 
   return (
     <ScanPanel>
@@ -174,51 +203,39 @@ function HumanityPanel({
             <div
               className="h-full rounded-none transition-all duration-500"
               style={{
-                width: `${pct * 100}%`,
-                backgroundColor: zone.color,
-                boxShadow: `0 0 8px ${zone.color}60`,
+                width: `${model.barPct * 100}%`,
+                backgroundColor: color,
+                boxShadow: `0 0 8px ${color}60`,
               }}
             />
           </div>
           <span
             className="text-sm font-bold tabular-nums min-w-[2.5ch] text-right"
-            style={{ color: zone.color, ...MONO }}
+            style={{ color, ...MONO }}
           >
-            {current}/{maxHumanity}
+            {model.current}/{model.max}
           </span>
         </div>
 
-        <div className="flex items-center justify-between">
-          <div className="flex gap-5">
-            <div>
-              <span className="text-[10px] tracking-[0.12em] uppercase text-[#5a8a9a] block" style={RAJ}>
-                HL Cost
-              </span>
-              <span className="text-xs tabular-nums text-[#f03a47]" style={MONO}>
-                -{totalHlCost}
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] tracking-[0.12em] uppercase text-[#5a8a9a] block" style={RAJ}>
-                Remaining
-              </span>
-              <span className="text-xs tabular-nums" style={{ color: zone.color, ...MONO }}>
-                {current}
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] tracking-[0.12em] uppercase text-[#5a8a9a] block" style={RAJ}>
-                EMP
-              </span>
-              <span className="text-xs tabular-nums text-[#a8c4d4]" style={MONO}>
-                {effectiveEmp}/{baseEmp}
-              </span>
-            </div>
+        {model.aboveMax && (
+          <p className="text-[10px] text-[#ffb627]" style={RAJ}>
+            Humanity is above the maximum (set before Humanity Loss tracking).
+          </p>
+        )}
+
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex gap-5 flex-wrap">
+            <Stat label="Humanity lost" value={`-${model.lost}`} color="#f03a47" />
+            <Stat label="HL from installed chrome" value={model.chromeHl} color="#f03a47" />
+            <Stat label="EMP" value={`${model.effectiveEmp}/${model.baseEmp}`} />
+            <Stat label="Therapy can restore up to" value={model.therapyCap} />
           </div>
-          <span className="text-[9px] font-semibold tracking-[0.16em] uppercase" style={{ color: zone.color, ...RAJ }}>
-            {zone.label}
+          <span className="text-[9px] font-semibold tracking-[0.16em] uppercase" style={{ color, ...RAJ }}>
+            {TIER_LABEL[model.tier]}
           </span>
         </div>
+
+        {therapy}
       </div>
     </ScanPanel>
   );
@@ -260,6 +277,7 @@ function ItemRow({
   slot,
   actions,
   confirm,
+  hlTaken,
 }: {
   state: CyberwareState;
   display: RowDisplay;
@@ -268,11 +286,15 @@ function ItemRow({
   slot?: { used: number; total: number };
   actions?: React.ReactNode;
   confirm?: React.ReactNode;
+  /** HL taken by an installed piece (#292); not-installed rows show the catalog expression. */
+  hlTaken?: { hl: number; note: string | null };
 }) {
   const inactive = inactiveLabel(state);
-  const hlDisplay = typeof display.humanityCost === 'number'
-    ? `-${display.humanityCost}HL`
-    : `-${display.humanityCost} HL`;
+  const hlDisplay = hlTaken
+    ? `-${hlTaken.hl}HL${hlTaken.note ? ` (${hlTaken.note})` : ''}`
+    : typeof display.humanityCost === 'number'
+      ? `-${display.humanityCost}HL`
+      : `-${display.humanityCost} HL`;
 
   return (
     <div className={inactive ? 'opacity-60' : undefined}>
@@ -348,6 +370,18 @@ interface CyberwareTabProps {
   character: CyberpunkCharacter;
   characterId?: string;
   onNavigate?: (tab: ValidTab, category?: string, search?: string, foundation?: string) => void;
+  /** Called after an install or therapy changed the character's Humanity (#292), so the page refetches it. */
+  onCharacterChanged?: () => void;
+  /** False on a campaign view without a campaign character row (legacy): HL install and therapy are hidden. */
+  hlActionsEnabled?: boolean;
+}
+
+/** An open roll-or-average choice for one dice-HL install (#292). */
+interface PendingChoice {
+  id: string;
+  side?: Side;
+  name: string;
+  roll: Extract<HlRollResult, { needs_choice: true }>;
 }
 
 /** A top-level entry of a type section: a foundation instance or an installed item outside any instance. */
@@ -359,9 +393,16 @@ function titleCase(type: string): string {
   return type.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
 }
 
-export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTabProps) {
-  const { items, fetchInventory, sellItem, installCyberware, uninstallCyberware } = useInventoryStore();
+export function CyberwareTab({ character, characterId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
+  const { items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware } = useInventoryStore();
   const lookup = useCyberwareLookup();
+  const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
+  // snapshotVersion is the cache key: getCyberware() reads the snapshot it identifies.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const hlLookup = useMemo(() => makeHumanityLossLookup(getCyberware()), [snapshotVersion]);
+  const [choice, setChoice] = useState<PendingChoice | null>(null);
+  const [therapyConfirm, setTherapyConfirm] = useState<TherapyKind | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [pickerKey, setPickerKey] = useState<string | null>(null);
@@ -371,6 +412,10 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
 
   useEffect(() => {
     if (characterId) void fetchInventory(characterId);
+    // A choice, confirm or result line belongs to the character it was opened for.
+    setChoice(null);
+    setTherapyConfirm(null);
+    setNotice(null);
   }, [characterId, fetchInventory]);
 
   /**
@@ -450,17 +495,23 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
   }
   const sortedTypes = [...byType.keys()].sort();
 
-  // Base EMP (never mutated by cyberware); effective EMP derived in HumanityPanel
+  // Base EMP (never mutated by cyberware); fallback 4 when the character has no EMP
   const baseEmp = character.stats?.EMP ?? 4;
 
-  // Max humanity derived from character's EMP stat; fallback 40 (EMP 4 default)
-  const maxHumanity = baseEmp * 10;
-
-  // Total HL cost (only numeric values; dice strings excluded until #292)
-  const totalHlCost = rows.reduce((sum, r) => {
-    const cost = display(r.id).humanityCost;
-    return typeof cost === 'number' ? sum + cost : sum;
-  }, 0);
+  // Installed = equipped (in the body, even when not working); the HL taken per piece and the derived maximum
+  // come from the shared rules (#292).
+  const installedRows = useMemo(() => {
+    const installedIds = new Set(states.filter((s) => s.installed).map((s) => s.id));
+    return rows.filter((r) => installedIds.has(r.id)).map((r) => ({ id: r.id, item_name: r.item_name, item_data: r.item_data }));
+  }, [rows, states]);
+  const humanityModel = useMemo(
+    () => humanityPanelModel({ humanity: character.humanity, baseEmp, installedRows, lookup: hlLookup }),
+    [character.humanity, baseEmp, installedRows, hlLookup],
+  );
+  const hlTakenById = useMemo(
+    () => new Map(installedRows.map((r) => [r.id, pieceHlLabel(r.item_data, rowCatalogHl(r, hlLookup))] as const)),
+    [installedRows, hlLookup],
+  );
 
   // Body slot count (internal + external + fashionware)
   const bodySlotUsed = countBodySlots(
@@ -468,11 +519,13 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
   );
 
   const canAct = !!characterId && !busy;
+  const canInstall = canAct && hlActionsEnabled && choice === null;
 
   async function run(action: () => Promise<void>) {
     if (!characterId) return;
     setBusy(true);
     setActionError(null);
+    setNotice(null);
     try {
       await action();
       setPickerKey(null);
@@ -484,7 +537,35 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
     }
   }
 
-  const install = (id: string, side?: Side) => run(() => installCyberware(characterId!, id, side));
+  /** Install with the chosen HL (or fixed HL), then show the result and refresh the character. */
+  async function applyInstall(id: string, side: Side | undefined, hl?: 'roll' | 'average') {
+    const result = await installCyberware(characterId!, id, side, hl);
+    setChoice(null);
+    setNotice(installResultLine(result));
+    onCharacterChanged?.();
+  }
+
+  /** Install step 1 (#292): the server rolls Humanity Loss first; fixed HL installs directly. */
+  const install = (id: string, side?: Side) => run(async () => {
+    const roll = await hlRoll(characterId!, id, side);
+    if (!roll.needs_choice) {
+      await applyInstall(id, side);
+      return;
+    }
+    const name = states.find((s) => s.id === id)?.name ?? 'Cyberware';
+    setChoice({ id, side, name, roll });
+  });
+  const takeChoice = (hl: 'roll' | 'average') => {
+    if (!choice) return;
+    const { id, side } = choice;
+    void run(() => applyInstall(id, side, hl));
+  };
+  const runTherapy = (kind: TherapyKind) => run(async () => {
+    const result = await therapy(characterId!, kind);
+    setTherapyConfirm(null);
+    setNotice(therapyResultLine(result));
+    onCharacterChanged?.();
+  });
   const uninstall = (id: string) => run(() => uninstallCyberware(characterId!, id));
   const sell = (id: string) => run(() => sellItem(characterId!, id));
 
@@ -545,6 +626,7 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
         <ItemRow
           state={ownerCount > 1 ? { ...owner, name: `${inst.name} ×${ownerCount}` } : owner}
           display={display(owner.id)}
+          hlTaken={ownerCount > 1 ? undefined : hlTakenById.get(owner.id)}
           isFoundation
           slot={{ used: inst.used, total: inst.capacity }}
           actions={ctl.actions}
@@ -559,13 +641,14 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
                   key={child.id}
                   state={child}
                   display={display(child.id)}
+                  hlTaken={hlTakenById.get(child.id)}
                   isLast={ci === children.length - 1 && inst.free === 0}
                   actions={childCtl.actions}
                   confirm={childCtl.confirm}
                 />
               );
             })}
-            {inst.free > 0 && characterId && (
+            {inst.free > 0 && characterId && hlActionsEnabled && (
               <div className="flex items-center gap-2 min-h-[22px]">
                 <span className="text-[#1e3045] text-xs select-none w-4 flex-shrink-0" style={MONO}>└─</span>
                 <button
@@ -597,7 +680,7 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
                     <span className="text-[10px] flex-1 truncate text-[#8ab4c4]" style={MONO}>{c.name}</span>
                     <ActionButton
                       label="Install"
-                      disabled={!canAct}
+                      disabled={!canInstall}
                       onClick={() => void install(c.id, c.needsSide && inst.side ? inst.side : undefined)}
                     />
                   </div>
@@ -615,7 +698,9 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
     if (characterId) {
       const isOption = s.rules.requires !== undefined && s.rules.foundational !== true;
       const installButtons: React.ReactNode[] = [];
-      if (isOption && s.rules.meat_limb !== true) {
+      if (!hlActionsEnabled) {
+        // Legacy campaign without a campaign character row: Humanity Loss cannot be tracked (plan F9).
+      } else if (isOption && s.rules.meat_limb !== true) {
         installButtons.push(
           <span key="from" className="text-[9px] text-[#3a6a80]" style={RAJ}>Install from {s.rules.requires}</span>,
         );
@@ -627,7 +712,7 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
             <ActionButton
               key={side}
               label={`Install ${side === 'left' ? 'L' : 'R'}`}
-              disabled={!canAct || taken}
+              disabled={!canInstall || taken}
               title={taken ? 'That side is already taken' : undefined}
               onClick={() => void install(s.id, side)}
             />,
@@ -635,7 +720,7 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
         }
       } else {
         installButtons.push(
-          <ActionButton key="install" label="Install" disabled={!canAct} onClick={() => void install(s.id)} />,
+          <ActionButton key="install" label="Install" disabled={!canInstall} onClick={() => void install(s.id)} />,
         );
       }
       actions = (
@@ -648,15 +733,81 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
     return <ItemRow key={s.id} state={s} display={display(s.id)} isFoundation actions={actions} />;
   }
 
+  /** Roll-or-average choice (#292). Cancel keeps the server's pending roll; the next Install shows it again. */
+  function renderChoice(c: PendingChoice) {
+    const v = hlChoiceView(c.roll, humanityModel.current);
+    const line = (o: { after: number; empAfter: number }) =>
+      `Humanity ${humanityModel.current} -> ${o.after}, EMP ${v.empBefore} -> ${o.empAfter}`;
+    return (
+      <ScanPanel>
+        <SectionLabel label={`Humanity Loss: ${c.name}${sideLabel(c.side ?? null)}`} />
+        <div className="px-3 py-2 space-y-1.5">
+          {v.blocked ? (
+            <p className="text-[10px] text-[#ffb627]" style={RAJ}>Humanity Loss changed, take the average or wait.</p>
+          ) : (
+            <p className="text-[11px] text-[#a8c4d4]" style={MONO}>{v.rollText}</p>
+          )}
+          <div className="grid gap-1 sm:grid-cols-2">
+            {v.roll && (
+              <div className="space-y-1">
+                <p className="text-[10px] text-[#8ab4c4]" style={MONO}>Roll: {line(v.roll)}</p>
+                <ActionButton label={`Take roll (${v.roll.amount})`} disabled={busy} onClick={() => takeChoice('roll')} />
+              </div>
+            )}
+            <div className="space-y-1">
+              <p className="text-[10px] text-[#8ab4c4]" style={MONO}>Average: {line(v.average)}</p>
+              <ActionButton label={`Take average (${v.average.amount})`} disabled={busy} onClick={() => takeChoice('average')} />
+            </div>
+          </div>
+          <ActionButton label="Cancel" disabled={busy} onClick={() => setChoice(null)} />
+        </div>
+      </ScanPanel>
+    );
+  }
+
+  const therapyControls = characterId && hlActionsEnabled ? (
+    <div className="pt-1 border-t border-[#1a2a3a] space-y-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {THERAPY_KINDS.map(({ kind, label }) => {
+          const { disabledReason } = therapyAvailability(kind, balance, humanityModel.current, humanityModel.max);
+          return (
+            <ActionButton
+              key={kind}
+              label={label}
+              disabled={!canAct || disabledReason !== null || therapyConfirm !== null}
+              title={disabledReason ?? undefined}
+              onClick={() => setTherapyConfirm(kind)}
+            />
+          );
+        })}
+      </div>
+      <p className="text-[9px] text-[#3a6a80]" style={RAJ}>
+        Medtech check DV15/DV17 and 1 week are not rolled here; materials are not charged.
+      </p>
+      {therapyConfirm && (
+        <div className="flex items-center gap-2 px-2 py-1.5 rounded-sm border border-[#ffb627]/40 bg-[#ffb627]/5">
+          <span className="text-[10px] tracking-[0.08em] flex-1 text-[#ffb627]" style={RAJ}>
+            {THERAPY_KINDS.find((t) => t.kind === therapyConfirm)?.label}: pay and roll? Restores up to {humanityModel.therapyCap} (Medtech DV{THERAPY_KINDS.find((t) => t.kind === therapyConfirm)?.dv} not enforced).
+          </span>
+          <ActionButton label={busy ? 'Working…' : 'Confirm'} disabled={busy} onClick={() => void runTherapy(therapyConfirm)} />
+          <ActionButton label="Cancel" disabled={busy} onClick={() => setTherapyConfirm(null)} />
+        </div>
+      )}
+    </div>
+  ) : undefined;
+
   return (
     <div className="space-y-2 pt-3">
       {/* Humanity */}
-      <HumanityPanel
-        humanity={character.humanity}
-        maxHumanity={maxHumanity}
-        totalHlCost={totalHlCost}
-        baseEmp={baseEmp}
-      />
+      <HumanityPanel model={humanityModel} therapy={therapyControls} />
+
+      {characterId && !hlActionsEnabled && (
+        <p className="text-[10px] text-[#ffb627] px-1" style={RAJ}>
+          Re-assign the character to this campaign to track Humanity Loss.
+        </p>
+      )}
+
+      {choice && renderChoice(choice)}
 
       {/* Filter chips + search */}
       <div className="space-y-1.5">
@@ -689,6 +840,9 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
       {actionError && (
         <p className="text-xs text-danger px-1" role="alert">{actionError}</p>
       )}
+      {notice && (
+        <p className="text-xs text-[#8ab4c4] px-1" role="status" style={MONO}>{notice}</p>
+      )}
 
       {/* No-results state when filter/search yields nothing */}
       {sortedTypes.length === 0 && visibleNotInstalled.length === 0 && (
@@ -715,6 +869,7 @@ export function CyberwareTab({ character, characterId, onNavigate }: CyberwareTa
                     key={n.key}
                     state={n.state}
                     display={display(n.state.id)}
+                    hlTaken={hlTakenById.get(n.state.id)}
                     isFoundation
                     actions={ctl.actions}
                     confirm={ctl.confirm}

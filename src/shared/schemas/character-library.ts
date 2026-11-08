@@ -148,7 +148,7 @@ export const LibraryCharacterSchema = {
     armor: armorSchema,
     money: { type: 'number' as const, minimum: 0, maximum: MAX_CHARACTER_MONEY },
     lifepath: { type: 'string' as const, maxLength: 5000 },
-    humanity: { type: 'number' as const, minimum: 0, maximum: 100 },
+    humanity: { type: 'number' as const, minimum: -100, maximum: 100 },
     // Death Save threshold = BODY, which can reach 14 (Implanted Linear Frame; "cannot increase to 15")
     death_save: { type: 'number' as const, minimum: 0, maximum: 14 },
     death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 50 },

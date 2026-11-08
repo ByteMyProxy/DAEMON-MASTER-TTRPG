@@ -527,7 +527,7 @@ describe('snapshot cyberware install state (#288)', () => {
     const eyeRight = { humanity_cost: 7, location: 'right' };
     insert.run('inactive', CHAR_A, 'k:i', 'Inactive', 'cyberware', JSON.stringify(inactive), 1, 1, '2026-01-01T00:00:00.000Z', 0, null);
     insert.run('eye-right', CHAR_A, 'k:e', 'Cybereye', 'cyberware', JSON.stringify(eyeRight), 1, 1, '2026-01-01T00:00:00.000Z', 1, null);
-    db.getDatabase().prepare('DELETE FROM schema_version WHERE version = 33').run();
+    db.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 33').run();
     // A pre-#288 build wrote v3 envelopes from these pre-V33 columns (no slot key).
     const id = await writeSnapshot(envelope(3, [item('inactive', 'cyberware', inactive, 0), item('eye-right', 'cyberware', eyeRight, 1)]));
 

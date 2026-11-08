@@ -86,6 +86,16 @@ function modifyWorldStateCharacter(campaignId: string, updates: Partial<Cyberpun
 
   worldState.character = { ...worldState.character, ...updates };
   fs.writeFileSync(wsPath, JSON.stringify(worldState, null, 2), 'utf-8');
+
+  // #292 (F8): exportCharacter overlays the fields characters.data is authoritative for (skills, ip,
+  // role_ability_rank, humanity); in play IpService writes them there, so the simulation does too.
+  const authoritative = (['skills', 'ip', 'role_ability_rank', 'humanity'] as const).filter(k => k in updates);
+  if (authoritative.length > 0) {
+    const row = db.getDatabase().prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string; data: string };
+    const data = JSON.parse(row.data) as Record<string, unknown>;
+    for (const k of authoritative) data[k] = updates[k];
+    db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify(data), row.id);
+  }
 }
 
 beforeEach(() => {
