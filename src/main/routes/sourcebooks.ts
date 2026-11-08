@@ -648,12 +648,21 @@ router.delete('/:id/cache',
     if (!cp.startsWith(CACHE_DIR_RESOLVED + path.sep)) {
       throw new ValidationError('Invalid sourcebook path');
     }
-    try { await fs.unlink(cp); } catch { /* file may already be gone */ }
-    // Only clear md_cache_path. Preserve pdf_source_hash so the
-    // already-imported check in POST /import still detects the same PDF on re-upload.
-    svc.db.getDatabase().prepare(
-      'UPDATE documents SET md_cache_path = NULL WHERE id = ?'
-    ).run(doc.id);
+    // Hold the name claim across the unlink await (no await since the ingest check above), so a same-name import
+    // answers 409 instead of rewriting the same cache path mid-delete.
+    const claimName = doc.source_name;
+    if (claimName) beginDelete(doc.id, claimName);
+    try {
+      try { await fs.unlink(cp); } catch { /* file may already be gone */ }
+      // Only clear md_cache_path. Preserve pdf_source_hash so the
+      // already-imported check in POST /import still detects the same PDF on re-upload.
+      // Conditional on the path we unlinked: an ingest that rewrote md_cache_path keeps its new one.
+      svc.db.getDatabase().prepare(
+        'UPDATE documents SET md_cache_path = NULL WHERE id = ? AND md_cache_path = ?'
+      ).run(doc.id, doc.md_cache_path);
+    } finally {
+      if (claimName) endDelete(doc.id, claimName);
+    }
     res.status(204).send();
   } catch (err) { next(err); }
 });
