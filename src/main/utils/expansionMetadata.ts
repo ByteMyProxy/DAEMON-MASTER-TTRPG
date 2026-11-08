@@ -3,7 +3,7 @@ import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
 /** Fixed text stored in suspicious_reason when a success category turns out to hold no items (#281). */
 const MISMATCH_REASON = 'recorded count did not match items; re-extract';
 
-export interface MetadataCorrection {
+interface MetadataCorrection {
   category: string;
   recorded: number;
   actual: number;
@@ -79,8 +79,11 @@ export function reconcileExpansionMetadata(
   return corrections;
 }
 
+/** Fixed metadata `error` text for a category whose extraction threw (#285). */
+export const CATEGORY_EXTRACTION_FAILED = 'Category extraction failed';
+
 /** The only `error` texts the extractor writes (#285): fixed, with numbers only. */
-const FIXED_CATEGORY_ERROR = /^(?:Category extraction failed|LLM extraction failed for \d+ of \d+ chunks)$/;
+const FIXED_CATEGORY_ERROR = new RegExp(`^(?:${CATEGORY_EXTRACTION_FAILED}|LLM extraction failed for \\d+ of \\d+ chunks)$`);
 
 /**
  * Metadata is returned unauthenticated (`/api/sourcebooks/:id/status`, `/extraction-summary`, the admin
@@ -97,7 +100,7 @@ export function redactCategoryErrors<T>(metadata: T): T {
     const entry = metadata[cat];
     if (!isPlainObject(entry)) continue;
     if (typeof entry.error === 'string' && !FIXED_CATEGORY_ERROR.test(entry.error)) {
-      replaced.push([cat, { ...entry, error: 'Category extraction failed' }]);
+      replaced.push([cat, { ...entry, error: CATEGORY_EXTRACTION_FAILED }]);
     }
   }
   if (replaced.length === 0) return metadata;

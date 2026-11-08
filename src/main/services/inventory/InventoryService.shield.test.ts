@@ -162,7 +162,7 @@ describe('InventoryService shields: setEquipped', () => {
     expect(row).toBeDefined();
     expect(row.equipped).toBe(0);
     expect(row.slot).toBeNull();
-    expect(svc.getShields(c)[0]).toMatchObject({ inventory_id: shield, current: 4, max: 10, equipped: false });
+    expect(svc.getShieldStatus(c).shields[0]).toMatchObject({ inventory_id: shield, current: 4, max: 10, equipped: false });
   });
 
   it('dropping a shield evicts nothing', () => {
@@ -214,7 +214,7 @@ describe('InventoryService shields: HP', () => {
       inventory_id: shield, name: 'Bulletproof Shield',
       hp_before: 10, hp_after: 3, hp_max: 10, absorbed: 7, excess_lost: 0, destroyed: false,
     });
-    expect(svc.getShields(c)[0]).toMatchObject({ current: 3, max: 10 });
+    expect(svc.getShieldStatus(c).shields[0]).toMatchObject({ current: 3, max: 10 });
   });
 
   it('damageEquippedShield rounds fractional damage down', () => {
@@ -266,12 +266,12 @@ describe('InventoryService shields: HP', () => {
     expect(getRow(shield).item_data).toBe(before);
   });
 
-  it('getShields lists every owned shield with its own HP', () => {
+  it('getShieldStatus lists every owned shield with its own HP', () => {
     const c = insertCharacter();
     insertRow(c, { data: { ...SHIELD, current_hp: 3 }, equipped: 1, slot: 'shield' });
     insertRow(c, { data: SHIELD });
     insertRow(c, { key: 'armor:Light Armorjack', name: 'Light Armorjack', data: BODY_ARMOR, equipped: 1, slot: 'body' });
-    const shields = svc.getShields(c);
+    const shields = svc.getShieldStatus(c).shields;
     expect(shields).toHaveLength(2);
     expect(shields).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: 'Bulletproof Shield', current: 3, max: 10, equipped: true }),
@@ -284,7 +284,7 @@ describe('InventoryService shields: HP', () => {
     const to = insertCharacter();
     insertRow(from, { data: { ...SHIELD, current_hp: 3 } });
     svc.cloneInventory(from, to);
-    expect(svc.getShields(to)).toEqual([expect.objectContaining({ current: 3, max: 10 })]);
+    expect(svc.getShieldStatus(to).shields).toEqual([expect.objectContaining({ current: 3, max: 10 })]);
   });
 });
 
@@ -294,7 +294,7 @@ describe('InventoryService shields: purchase and seeding', () => {
     svc.adjustBalance(c, 2550, 'start');
     const res = svc.checkout(c, [{ itemKey: SHIELD_KEY, quantity: 1 }], 'street');
     expect(res.newBalance).toBe(2450);
-    expect(svc.getShields(c)).toEqual([expect.objectContaining({ current: 10, max: 10, equipped: false })]);
+    expect(svc.getShieldStatus(c).shields).toEqual([expect.objectContaining({ current: 10, max: 10, equipped: false })]);
   });
 
   it('checkout of 2 shields inserts 2 rows, each its own 10/10 shield, for 200eb', () => {
@@ -304,13 +304,13 @@ describe('InventoryService shields: purchase and seeding', () => {
     expect(res.newBalance).toBe(2350);
     expect(res.items).toHaveLength(2);
     expect(res.items.every(i => i.quantity === 1)).toBe(true);
-    const shields = svc.getShields(c);
+    const shields = svc.getShieldStatus(c).shields;
     expect(shields).toHaveLength(2);
     expect(shields.every(s => s.current === 10 && s.max === 10)).toBe(true);
     // Damaging the equipped one leaves the other at full HP.
     svc.setEquipped(c, shields[0].inventory_id, true);
     svc.damageEquippedShield(c, 7);
-    const after = svc.getShields(c);
+    const after = svc.getShieldStatus(c).shields;
     expect(after.find(s => s.inventory_id === shields[0].inventory_id)?.current).toBe(3);
     expect(after.find(s => s.inventory_id === shields[1].inventory_id)?.current).toBe(10);
   });
