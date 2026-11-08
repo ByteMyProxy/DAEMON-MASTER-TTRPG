@@ -15,6 +15,10 @@ interface CharacterSheetProps {
   characterId?: string;
   campaignId?: string;
   defaultTab?: string;
+  /** Refetch the character after a Humanity change (cyberware install, therapy; #292). */
+  onCharacterChanged?: () => void;
+  /** False hides Humanity Loss install and therapy (campaign view without a campaign character row; #292). */
+  hlActionsEnabled?: boolean;
 }
 
 const VALID_TABS = ['overview', 'skills', 'gear', 'cyberware', 'cyberdeck', 'status', 'market'] as const;
@@ -46,7 +50,7 @@ function RoleBadge({ role }: { role: string }) {
   );
 }
 
-export function CharacterSheet({ character, characterId, campaignId, defaultTab }: CharacterSheetProps) {
+export function CharacterSheet({ character, characterId, campaignId, defaultTab, onCharacterChanged, hlActionsEnabled }: CharacterSheetProps) {
   // Show Cyberdeck tab for Netrunners (by role) or any character with a cyberdeck in gear
   const hasCyberdeck = (
     character.role === 'Netrunner' ||
@@ -104,6 +108,8 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
             character={character}
             characterId={characterId}
             onNavigate={handleNavigate}
+            onCharacterChanged={onCharacterChanged}
+            hlActionsEnabled={hlActionsEnabled}
           />
         </TabsContent>
         {hasCyberdeck && (

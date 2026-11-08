@@ -10,6 +10,8 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import DOMPurify from 'isomorphic-dompurify';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
+import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
+import { isValidHumanity } from '../../../shared/rules/humanity.js';
 
 export class CampaignManager {
   private db: DatabaseService;
@@ -375,7 +377,44 @@ export class CampaignManager {
     validatePath(wsPath, this.dataDir);
 
     const state = await readJson<WorldState>(wsPath, CampaignManager.DEFAULT_WORLD_STATE, this.dataDir);
-    return state.character || null;
+    if (!state.character) return null;
+    // #292 (F8): characters.data is authoritative for humanity and the IP fields (same overlay as getCharacterData).
+    const row = this.db.getDatabase()
+      .prepare('SELECT data FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { data: string } | undefined;
+    return row ? overlayAuthoritativeCharacterFields(state.character, row.data) : state.character;
+  }
+
+  /**
+   * Mirror the campaign character's authoritative Humanity (`characters.data`) into world-state.json (#292).
+   * Called after the DB commit. The DB is read INSIDE the synchronous updater, i.e. after every earlier queued
+   * update of this file, so the file always gets the latest committed value. Invalid or absent -> key removed.
+   */
+  async mirrorCharacterHumanity(campaignId: string): Promise<void> {
+    const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId comes from the DB-verified characters row; validatePath() below enforces path confinement
+    validatePath(wsPath, this.dataDir);
+    await updateJson<WorldState>(
+      wsPath,
+      (state) => {
+        const row = this.db.getDatabase()
+          .prepare('SELECT data FROM characters WHERE campaign_id = ?')
+          .get(campaignId) as { data: string } | undefined;
+        if (!state.character || !row) return state;
+        let humanity: unknown;
+        try {
+          const data: unknown = JSON.parse(row.data);
+          humanity = data !== null && typeof data === 'object' && !Array.isArray(data)
+            && Object.prototype.hasOwnProperty.call(data, 'humanity') ? (data as { humanity: unknown }).humanity : undefined;
+        } catch {
+          humanity = undefined;
+        }
+        if (isValidHumanity(humanity)) state.character.humanity = humanity;
+        else delete state.character.humanity;
+        return state;
+      },
+      CampaignManager.DEFAULT_WORLD_STATE,
+      this.dataDir
+    );
   }
 
 }

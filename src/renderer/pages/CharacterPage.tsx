@@ -143,6 +143,18 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
     return () => { unregisterContext('character'); };
   }, [activeCharacter, inventoryItems, registerContext, unregisterContext]);
 
+  // #292: install and therapy change Humanity on the server; refetch the character shown.
+  const refreshCampaignCharacter = useCallback(() => {
+    if (selectedCampaignId) void fetchCharacter(selectedCampaignId);
+  }, [selectedCampaignId, fetchCharacter]);
+  const refreshLibraryCharacter = useCallback(async () => {
+    const id = selectedLibraryChar?.id;
+    if (!id) return;
+    await fetchLibraryCharacters();
+    const fresh = useCharacterLibraryStore.getState().libraryCharacters.find((c) => c.id === id);
+    if (fresh) setSelectedLibraryChar(fresh);
+  }, [selectedLibraryChar?.id, fetchLibraryCharacters]);
+
   const displayError = error || libraryError;
   const isLoading = loading || libraryLoading;
   const selectedCampaign = campaigns.find(c => c.id === selectedCampaignId) ?? null;
@@ -265,6 +277,8 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
             characterId={characterIdForInventory ?? undefined}
             campaignId={selectedCampaignId ?? undefined}
             defaultTab={defaultTab}
+            onCharacterChanged={refreshCampaignCharacter}
+            hlActionsEnabled={campaignCharacterId != null}
           />
         </>
       )}
@@ -278,6 +292,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
         <CharacterSheet
           character={selectedLibraryChar!.data}
           characterId={selectedLibraryChar!.id}
+          onCharacterChanged={() => void refreshLibraryCharacter()}
         />
       )}
 

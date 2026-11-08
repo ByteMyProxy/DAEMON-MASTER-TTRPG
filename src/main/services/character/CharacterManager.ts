@@ -127,7 +127,7 @@ export class CharacterManager {
 
     const now = new Date().toISOString();
     const stmt = this.db.getDatabase().prepare(`
-      UPDATE characters SET name = ?, role = ?, data = ?, updated_at = ? WHERE id = ?
+      UPDATE characters SET name = ?, role = ?, data = ?, updated_at = ? WHERE id = ? AND campaign_id IS NULL
     `);
     const result = stmt.run(input.data.name, input.data.role, JSON.stringify(input.data), now, id);
     if (result.changes === 0) throw new NotFoundError('Character');

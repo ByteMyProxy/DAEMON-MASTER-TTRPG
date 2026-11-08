@@ -13,6 +13,29 @@ import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory
 import { getDataDir } from '../../utils/dataDir.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
+import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
+
+/**
+ * #292: write the restored Humanity to the DB-verified owner row (inside the caller's transaction). Only called when
+ * the restored world-state character is a non-null, non-array object; a valid value is set, anything else removes
+ * the key (absent = EMP x 10). Unreadable `characters.data` is left unchanged.
+ */
+function restoreCharacterHumanity(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object): void {
+  let data: unknown;
+  try { data = JSON.parse(owner.data); } catch { return; }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
+  const record = data as Record<string, unknown>;
+  const humanity = Object.prototype.hasOwnProperty.call(wsCharacter, 'humanity') ? (wsCharacter as { humanity: unknown }).humanity : undefined;
+  if (isValidHumanity(humanity)) record.humanity = humanity;
+  else delete record.humanity;
+  const json = JSON.stringify(record);
+  // characters.data CHECK(length(data) <= 65536); JS length (UTF-16 units) is the stricter count.
+  if (json.length > 65536) throw new ValidationError('Character data exceeds size limit');
+  db.prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?').run(json, new Date().toISOString(), owner.id);
+}
+
+const isCharacterObject = (v: unknown): v is object => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 const MAX_SNAPSHOT_SIZE_BYTES = 50 * 1024 * 1024; // 50MB
 
@@ -203,6 +226,11 @@ export class SessionManager {
       { character: null, npcs: [], locations: [], facts: [], reputation: { base: 0 }, corpo_heat: { level: 0, decay: 0.1 } },
       this.dataDir
     );
+    // #292: characters.data is authoritative for humanity and the IP fields; capture the overlaid character.
+    if (worldState.character) {
+      const owner = db.prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as { data: string } | undefined;
+      if (owner) overlayAuthoritativeCharacterFields(worldState.character, owner.data);
+    }
 
     // Capture active session and its messages
     const sessionRow = db.prepare(
@@ -464,11 +492,13 @@ export class SessionManager {
           }
         }
 
+        // DB-verified owner of the campaign (#288 LOW-3); #292 also writes its Humanity, with or without inventory.
+        const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
+
         // Restore inventory if present
         if (envelope.inventory) {
           // SEC (#288 LOW-3): the inventory must belong to the campaign's character (DB-verified campaign id).
           // Throwing here rolls back the whole restoreTxn; world-state.json is written only after it.
-          const owner = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string } | undefined;
           if (!owner || envelope.inventory.character_id !== owner.id) {
             throw new ValidationError('Snapshot inventory does not belong to this campaign');
           }
@@ -508,6 +538,11 @@ export class SessionManager {
             'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?) ON CONFLICT(character_id) DO UPDATE SET balance = excluded.balance, updated_at = excluded.updated_at'
           ).run(characterId, balance, envelope.captured_at);
         }
+
+        // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
+        if (owner && isCharacterObject(envelope.world_state.character)) {
+          restoreCharacterHumanity(db, owner, envelope.world_state.character);
+        }
       });
       restoreTxn();
 
@@ -524,6 +559,12 @@ export class SessionManager {
         );
       }
       const worldState = rawData as WorldState;
+      // #292: same Humanity write to the DB-verified owner row, in one transaction before the file write.
+      const db = this.db.getDatabase();
+      db.transaction(() => {
+        const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
+        if (owner && isCharacterObject(worldState.character)) restoreCharacterHumanity(db, owner, worldState.character);
+      })();
       await writeJsonAtomic(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
         worldState,

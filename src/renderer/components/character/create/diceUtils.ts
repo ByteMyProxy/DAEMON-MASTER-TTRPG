@@ -1,3 +1,5 @@
+import { humanityLossAverage } from '@shared/rules/humanity';
+
 /** CSPRNG integer in [0, max). Uses crypto.getRandomValues for uniform distribution. */
 export function secureRandomInt(max: number): number {
   const array = new Uint32Array(1);
@@ -16,12 +18,15 @@ export interface DiceResult {
 
 /**
  * Parse a dice expression into statistics.
- * Supports: "2d6", "1d6", "1d6/2", "4d6", plain numbers, "0"
+ * Supports: "2d6", "1d6", "1d6/2", "4d6", plain numbers, "0", and the catalog forms "7 (2d6)", "0 (N/A)",
+ * "1d6/2 Round up", "2 (1d6/2 Round up)". The preset (= average, #292) comes from the shared Humanity Loss parser
+ * whenever it parses the expression, so the wizard and the server agree.
  * @param expr - Dice expression string
  * @returns Parsed dice result with average, min, max, preset, and display string
  */
 export function parseDiceExpression(expr: string): DiceResult {
   const trimmed = expr.trim();
+  const sharedPreset = humanityLossAverage(trimmed);
 
   // Handle empty string or "0"
   if (!trimmed || trimmed === '0') {
@@ -39,7 +44,7 @@ export function parseDiceExpression(expr: string): DiceResult {
     const max = Math.ceil((numDice * numSides) / divisor);
     const average = numDice * (numSides + 1) / 2 / divisor;
     // Chargen preset: round up for divided expressions per CPR rules
-    const preset = Math.ceil(average);
+    const preset = sharedPreset ?? Math.ceil(average);
 
     return {
       average,
@@ -60,7 +65,7 @@ export function parseDiceExpression(expr: string): DiceResult {
     const max = numDice * numSides;
     const average = numDice * (numSides + 1) / 2;
     // Chargen preset: floor for whole-die expressions per CPR rules
-    const preset = Math.floor(average);
+    const preset = sharedPreset ?? Math.floor(average);
 
     return {
       average,
@@ -71,8 +76,8 @@ export function parseDiceExpression(expr: string): DiceResult {
     };
   }
 
-  // Plain number
-  const plainNumber = parseInt(trimmed, 10);
+  // Plain number, or a catalog form ("7 (2d6)", "1d6/2 Round up") the shared parser understands
+  const plainNumber = sharedPreset ?? parseInt(trimmed, 10);
   if (!isNaN(plainNumber)) {
     return {
       average: plainNumber,
