@@ -4,7 +4,7 @@ import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { useCatalogStore } from '@/state/catalogStore';
 import { getCyberware } from '@shared/data/GameDataLoader';
 import { makeHumanityLossLookup, type CyberpsychosisTier } from '@shared/rules/humanity';
-import type { HlRollResult, TherapyKind } from '@/state/inventoryStore';
+import type { HlRollResult, TherapyKind } from '@shared/types/humanity';
 import {
   humanityPanelModel,
   pieceHlLabel,
