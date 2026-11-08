@@ -1,5 +1,7 @@
 import { shieldRowHp } from '../../../shared/data/shields.js';
-import { readCyberware, type CyberwareLookup, type CyberwareState } from '../../../shared/data/cyberwareInstall.js';
+import {
+  readCyberware, type CyberwareLookup, type CyberwareState, type InactiveReason,
+} from '../../../shared/data/cyberwareInstall.js';
 
 export interface GMInventoryItem {
   item_name: string;
@@ -10,6 +12,10 @@ export interface GMInventoryItem {
   shield_hp?: { current: number; max: number };
   /** Present only on installed cyberware that is not working (issue #288). */
   inactive?: true;
+  /** Why it is not working; enum value only, set with `inactive` (issue #293). */
+  inactive_reason?: InactiveReason;
+  /** Destroyed or medical-grade cyberware (issue #293); medical-grade only via `isMedicalGradeRow`. */
+  condition?: 'destroyed' | 'medical_grade';
 }
 
 type ProjectionRow = {
@@ -28,7 +34,8 @@ type ProjectionRow = {
  * item); the GM needs name/category/qty/equipped, not the raw item definition. Saves ~1,000-1,500
  * tokens per turn. Shield rows add their own current/max HP; item_data is never projected.
  * Cyberware (#288) is projected as equipped only when its install state is working; an installed
- * row that is not working is projected `equipped: false, inactive: true`.
+ * row that is not working is projected `equipped: false, inactive: true` plus its enum `inactive_reason` (#293); a
+ * destroyed or medical-grade row carries `condition` (#293).
  */
 export function projectInventoryForGM(
   items: ReadonlyArray<ProjectionRow>,
@@ -48,7 +55,12 @@ export function projectInventoryForGM(
     if (item_category === 'cyberware') {
       const state = states.get(id);
       projected.equipped = state?.working === true;
-      if (equipped === 1 && !projected.equipped) projected.inactive = true;
+      if (equipped === 1 && !projected.equipped) {
+        projected.inactive = true;
+        if (state?.inactiveReason !== undefined) projected.inactive_reason = state.inactiveReason;
+      }
+      if (state?.destroyed) projected.condition = 'destroyed';
+      else if (state?.medicalGrade) projected.condition = 'medical_grade';
       return projected;
     }
     const hp = shieldRowHp({ item_category, item_data });
