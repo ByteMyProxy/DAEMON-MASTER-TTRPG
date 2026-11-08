@@ -167,7 +167,8 @@ Note: The extraction command produces JSON files only. Extracted data is picked 
 
 ### Security Hardening
 
-- CORS with explicit origin whitelist (from `ALLOWED_ORIGINS` env var)
+- CORS with explicit origin whitelist (from `ALLOWED_ORIGINS` env var, normalised by `parseAllowedOrigins`, shared with the origin guard)
+- Request origin guard (#319, `src/main/middleware/requestOrigin.ts`), mounted right after `cors()` and before `express.json`, every limiter, router, `/health` and static: raw `Host` hostname must be localhost/127.0.0.1/[::1], an `ALLOWED_ORIGINS` hostname or an `ALLOWED_HOSTS` entry (403 `Host not allowed`); `/api` requests with `Sec-Fetch-Site` cross-site/same-site/unknown and a non-allowlisted Origin, and any non-GET/HEAD/OPTIONS request whose Origin is neither allowlisted nor same-origin (scheme from `req.socket.encrypted`) or that has no Origin and a cross-site `Sec-Fetch-Site`, get 403 `Cross-origin request rejected`. Header-less clients (curl, supertest, healthcheck) pass. Never read `req.hostname`, `req.protocol`, `req.secure` or `X-Forwarded-*` there (`trust proxy` makes them attacker-settable). Non-localhost deployments: direct by name -> `ALLOWED_HOSTS`; Host-preserving proxy -> `ALLOWED_ORIGINS=<public origin>`; Host-rewriting proxy -> both; an https origin behind TLS termination is always listed in `ALLOWED_ORIGINS`. Rejection log lines are fixed text, throttled to one per reason per minute; compose `logging:` rotates at 10m x 3. `GET /api/chat/:campaignId/export-training-data` has its own limiter (`trainingExportRateLimit`)
 - CSP, HSTS, X-Content-Type-Options, X-Frame-Options headers
 - Tiered rate limiting: general (200/min), read (60/min), write (30/min), LLM (5/min)
 - 64kb body size limit, UUID validation on route params
