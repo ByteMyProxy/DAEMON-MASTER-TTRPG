@@ -12,7 +12,9 @@ import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
 import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/rag.js';
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
-import { rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest } from '../utils/extractionGuard.js';
+import {
+  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, rejectIfNameBusyForDelete, beginDelete, endDelete,
+} from '../utils/extractionGuard.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
 
@@ -325,16 +327,27 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
       deleteTarget = { scope: 'campaign', campaignId: document.campaign_id };
     }
 
-    await svc.vectorService.removeDocument(deleteTarget, documentId);
+    // SEC (#259, #289): same claim as DELETE /api/sourcebooks/:id for a global row, so a same-name import, re-index,
+    // extraction or sibling DELETE cannot interleave with the chunk removal. No await between the guard and the claim.
+    const claimName = deleteTarget.scope === 'global' ? deleteTarget.sourceName : null;
+    if (claimName !== null) {
+      rejectIfNameBusyForDelete(svc.db, claimName, documentId);
+      beginDelete(documentId, claimName);
+    }
+    try {
+      await svc.vectorService.removeDocument(deleteTarget, documentId);
 
-    // Type-aware deletion: PDFs have disk files, markdown documents don't
-    if (document.source_type === 'pdf') {
-      await svc.pdfExtractor.deleteDocument(documentId);
-    } else {
-      // Markdown documents: delete DB record only (no disk file to clean up)
-      svc.db.getDatabase().prepare(
-        'DELETE FROM documents WHERE id = ?'
-      ).run(documentId);
+      // Type-aware deletion: PDFs have disk files, markdown documents don't
+      if (document.source_type === 'pdf') {
+        await svc.pdfExtractor.deleteDocument(documentId);
+      } else {
+        // Markdown documents: delete DB record only (no disk file to clean up)
+        svc.db.getDatabase().prepare(
+          'DELETE FROM documents WHERE id = ?'
+        ).run(documentId);
+      }
+    } finally {
+      if (claimName !== null) endDelete(documentId, claimName);
     }
 
     res.status(204).send();

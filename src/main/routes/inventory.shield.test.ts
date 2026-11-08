@@ -129,4 +129,53 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
     expect(shieldRows).toHaveLength(1);
     expect(inventoryService.getShieldStatus(exportedId).shields).toEqual([expect.objectContaining({ current: 3, max: 10 })]);
   });
+
+  it('succeeds when the campaign shield left the catalog, and the library copy gets the cloned inventory', async () => {
+    const data = {
+      ...baseCharacter,
+      name: 'Orphan Shield Exporter',
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Bulletproof Shield' },
+    };
+    const libraryId = await createCharacter(data);
+    const campRes = await request(app).post('/api/campaigns').send({ name: 'Orphan Shield Export', tone: 'gritty' });
+    expect(campRes.status).toBe(201);
+    const campaignId = campRes.body.id as string;
+    await campaignManager.assignCharacter(campaignId, data as unknown as CyberpunkCharacter, libraryId);
+    const campaignCharId = campaignManager.getCampaignCharacterId(campaignId)!;
+    expect(campaignCharId).toBeTruthy();
+
+    // The shield leaves the catalog (sourcebook deleted or corrected away).
+    fs.writeFileSync(coreFile, JSON.stringify({ armor: [BODY_ARMOR] }));
+    gameDataService.reloadGameData();
+    try {
+      const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
+      expect(res.status).toBe(201);
+      const exportedId = res.body.id as string;
+      const rows = inventoryService.getInventory(exportedId);
+      expect(rows.map(r => r.item_key)).toEqual(['armor:Bulletproof Shield']);
+      expect(inventoryService.getBalance(exportedId)).toBe(2550);
+    } finally {
+      fs.writeFileSync(coreFile, JSON.stringify({ armor: [SHIELD, BODY_ARMOR] }));
+      gameDataService.reloadGameData();
+    }
+  });
+});
+
+describe('POST /api/characters unresolvable wizard shield', () => {
+  const data = {
+    ...baseCharacter,
+    name: 'No Such Shield',
+    armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Imaginary Shield' },
+  };
+
+  it('rejects with 400', async () => {
+    const res = await request(app).post('/api/characters').send({ data });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Selected shield is not in the catalog. Choose the shield again.');
+  });
+
+  it('ignores a body field skipInventorySeed: true and still rejects', async () => {
+    const res = await request(app).post('/api/characters').send({ data: { ...data, skipInventorySeed: true }, skipInventorySeed: true });
+    expect(res.status).toBe(400);
+  });
 });
