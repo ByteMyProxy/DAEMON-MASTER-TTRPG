@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
+import type { CyberpsychosisTier } from '@shared/rules/humanity';
 
 export interface InventoryItem {
   id: string;
@@ -35,6 +36,43 @@ export interface Transaction {
   created_at: string;
 }
 
+/** `POST .../cyberware/:inventoryId/hl-roll` answer (#292). Fixed HL needs no choice; `roll_blocked` has no dice. */
+export type HlRollResult =
+  | { needs_choice: false; average: number }
+  | { needs_choice: true; roll_blocked: true; expr: string; average: number }
+  | { needs_choice: true; roll_blocked?: undefined; expr: string; average: number; dice: number[]; total: number; expires_at: string };
+
+/** The `humanity` part of the install answer (#292). */
+export interface HlInstallSummary {
+  choice: 'roll' | 'average' | 'fixed';
+  expr: string;
+  dice: number[];
+  rolled: number | null;
+  total: number;
+  humanity_before: number;
+  humanity_after: number;
+  emp_before: number;
+  emp_after: number;
+  max_before: number;
+  max_after: number;
+  tier_after: CyberpsychosisTier;
+}
+
+export type TherapyKind = 'standard' | 'extreme';
+
+/** `POST .../humanity/therapy` answer (#292). */
+export interface HumanityTherapyResult {
+  kind: TherapyKind;
+  cost: number;
+  dice: number[];
+  rolled: number;
+  restored: number;
+  humanity_before: number;
+  humanity_after: number;
+  max: number;
+  balance: number;
+}
+
 interface CheckoutLineItem {
   itemKey: string;
   quantity: number;
@@ -51,8 +89,12 @@ interface InventoryState {
   sellItem: (characterId: string, inventoryId: string) => Promise<void>;
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
   setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
-  /** Server-validated cyberware install (#288); refetches the inventory afterwards. */
-  installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right') => Promise<void>;
+  /** Server-held Humanity Loss roll before install (#292); the server keeps it until install or expiry. */
+  hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right') => Promise<HlRollResult>;
+  /** Server-validated cyberware install (#288) with the Humanity Loss choice (#292); refetches the inventory afterwards. */
+  installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average') => Promise<HlInstallSummary>;
+  /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
+  therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
   uninstallCyberware: (characterId: string, inventoryId: string) => Promise<void>;
   addToWishlist: (characterId: string, itemKey: string) => Promise<void>;
@@ -182,17 +224,50 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     }
   },
 
-  installCyberware: async (characterId: string, inventoryId: string, side?: 'left' | 'right') => {
+  hlRoll: async (characterId: string, inventoryId: string, side?: 'left' | 'right') => {
     try {
-      await apiClient.post<{ installed: InventoryItem }>(
-        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/install`,
+      return await apiClient.post<HlRollResult>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/hl-roll`,
         side ? { side } : {}
+      );
+    } catch (err) {
+      console.error('[inventoryStore] hlRoll:', err);
+      throw err;
+    }
+  },
+
+  installCyberware: async (characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average') => {
+    let res: { installed: InventoryItem; humanity: HlInstallSummary };
+    try {
+      const body: { side?: 'left' | 'right'; choice?: 'roll' | 'average' } = {};
+      if (side) body.side = side;
+      if (choice) body.choice = choice;
+      res = await apiClient.post<{ installed: InventoryItem; humanity: HlInstallSummary }>(
+        `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/install`,
+        body
       );
     } catch (err) {
       console.error('[inventoryStore] installCyberware:', err);
       throw err;
     }
     await get().fetchInventory(characterId);
+    return res.humanity;
+  },
+
+  therapy: async (characterId: string, kind: TherapyKind) => {
+    let res: HumanityTherapyResult;
+    try {
+      res = await apiClient.post<HumanityTherapyResult>(
+        `/api/inventory/${encodeURIComponent(characterId)}/humanity/therapy`,
+        { kind }
+      );
+    } catch (err) {
+      console.error('[inventoryStore] therapy:', err);
+      throw err;
+    }
+    set({ balance: res.balance });
+    await get().fetchInventory(characterId);
+    return res;
   },
 
   uninstallCyberware: async (characterId: string, inventoryId: string) => {

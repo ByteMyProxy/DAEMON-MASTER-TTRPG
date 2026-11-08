@@ -78,10 +78,31 @@ export const EquipSchema = {
 };
 
 // #288: cyberware install/uninstall bodies. No client-supplied parent, slot count or catalog field.
+// #292: the client names only 'roll' or 'average'; the server holds the roll (no total, dice, amount or Humanity).
 export const CyberwareInstallSchema = {
   type: 'object' as const,
   properties: {
     side: { type: 'string' as const, enum: ['left', 'right'] as const },
+    choice: { type: 'string' as const, enum: ['roll', 'average'] as const },
+  },
+  additionalProperties: false,
+};
+
+// #292: hl-roll body (same side rule as install).
+export const CyberwareHlRollSchema = {
+  type: 'object' as const,
+  properties: {
+    side: { type: 'string' as const, enum: ['left', 'right'] as const },
+  },
+  additionalProperties: false,
+};
+
+// #292: Humanity Loss therapy (Core p.920).
+export const HumanityTherapySchema = {
+  type: 'object' as const,
+  required: ['kind'] as const,
+  properties: {
+    kind: { type: 'string' as const, enum: ['standard', 'extreme'] as const },
   },
   additionalProperties: false,
 };
@@ -100,6 +121,8 @@ export const validateSell = ajv.compile(SellSchema);
 export const validateEquip = ajv.compile(EquipSchema);
 export const validateCyberwareInstall = ajv.compile(CyberwareInstallSchema);
 export const validateCyberwareUninstall = ajv.compile(CyberwareUninstallSchema);
+export const validateCyberwareHlRoll = ajv.compile(CyberwareHlRollSchema);
+export const validateHumanityTherapy = ajv.compile(HumanityTherapySchema);
 
 export function formatInventoryValidationErrors(errors: typeof validateCheckout.errors): string {
   if (!errors || errors.length === 0) return 'Unknown validation error';

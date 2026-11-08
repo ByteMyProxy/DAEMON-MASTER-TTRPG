@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(33);
+    expect(version.version).toBe(34);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(33);
+    expect(version.version).toBe(34);
     db2.close();
   });
 
@@ -532,7 +532,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(33);
+    expect(ver.version).toBe(34);
     db.close();
   });
 
@@ -761,7 +761,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(33);
+    expect(version.version).toBe(34);
     db.close();
   });
 
@@ -907,7 +907,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(33);
+    expect(version.version).toBe(34);
     db.close();
   });
 
@@ -929,7 +929,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(33);
+    expect(version.version).toBe(34);
     db.close();
   });
 
@@ -953,7 +953,7 @@ describe('DatabaseService - migrations', () => {
 });
 
 // Issue #288 (plan: .omc/02_plans/issue-288.md, Phase 2). Stubs: fail until migrateToV33 exists.
-// Seam: open DatabaseService(TEST_DB), insert a character + rows, DELETE FROM schema_version WHERE version = 33,
+// Seam: open DatabaseService(TEST_DB), insert a character + rows, DELETE FROM schema_version WHERE version >= 33 (#292: V34 must re-run too),
 // close, reopen (migrate() re-runs V33 in the constructor).
 describe('V33: seeded cyberware rows move to equipped/slot (#288)', () => {
   type Row = { id: string; equipped: number; slot: string | null; item_data: string };
@@ -969,7 +969,7 @@ describe('V33: seeded cyberware rows move to equipped/slot (#288)', () => {
       VALUES (?, 'char-1', ?, ?, ?, ?, 1, 0, ?, ?, ?)
     `);
     for (const r of rows) insert.run(r.id, `k:${r.id}`, r.id, r.category ?? 'cyberware', r.data, now, r.equipped, r.slot);
-    raw.prepare('DELETE FROM schema_version WHERE version = 33').run();
+    raw.prepare('DELETE FROM schema_version WHERE version >= 33').run();
     db.close();
   }
 
@@ -1021,5 +1021,82 @@ describe('V33: seeded cyberware rows move to equipped/slot (#288)', () => {
     const second = new DatabaseService(TEST_DB);
     expect(readRow(second, 'eye')).toMatchObject({ equipped: 0, slot: null });
     second.close();
+  });
+});
+
+// Issue #292 (plan: .omc/02_plans/issue-292.md, Phase 2): V34 cyberware_hl_pending, PRIMARY KEY (character_id, item_key),
+// FK to characters only. On implementation the six toBe(33) schema-version assertions above become 34; the V33
+// re-run deletes above already use `version >= 33` so V33 and V34 both re-run (V34 is idempotent).
+describe('V34 cyberware_hl_pending (#292)', () => {
+  const now = '2026-01-01T00:00:00.000Z';
+  function addCharacter(db: DatabaseService, id: string): void {
+    db.getDatabase().prepare('INSERT INTO characters (id, name, role, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, 'Test', 'Solo', '{}', now, now);
+  }
+  function addPending(db: DatabaseService, over: Partial<Record<string, unknown>> = {}): void {
+    const r = { character_id: 'char-1', item_key: 'cyberware:neural link', inventory_id: 'inv-1', expr: '7 (2d6)',
+      dice: '[3,4]', total: 7, average: 7, created_at: now, expires_at: now, ...over };
+    db.getDatabase().prepare(`INSERT INTO cyberware_hl_pending (character_id, item_key, inventory_id, expr, dice, total, average, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(r.character_id, r.item_key, r.inventory_id, r.expr, r.dice, r.total, r.average, r.created_at, r.expires_at);
+  }
+  const countPending = (db: DatabaseService): number =>
+    (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM cyberware_hl_pending').get() as { n: number }).n;
+
+  // fresh DB -> schema_version 34; columns character_id, item_key, inventory_id, expr, dice, total, average,
+  // created_at, expires_at; PK (character_id, item_key)
+  it('creates the pending-roll table', () => {
+    const db = new DatabaseService(TEST_DB);
+    const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
+    expect(v.v).toBe(34);
+    const cols = db.getDatabase().prepare('PRAGMA table_info(cyberware_hl_pending)').all() as Array<{ name: string; pk: number }>;
+    expect(cols.map(c => c.name)).toEqual(['character_id', 'item_key', 'inventory_id', 'expr', 'dice', 'total', 'average', 'created_at', 'expires_at']);
+    expect(cols.filter(c => c.pk > 0).sort((a, b) => a.pk - b.pk).map(c => c.name)).toEqual(['character_id', 'item_key']);
+    db.close();
+  });
+  // insert a pending row, DELETE the character_inventory row named in inventory_id -> pending row still there
+  // (no inventory FK: sell/rebuy/restore keep the roll); DELETE the character -> pending row gone (cascade)
+  it('survives inventory row delete and cascades on character delete', () => {
+    const db = new DatabaseService(TEST_DB);
+    addCharacter(db, 'char-1');
+    db.getDatabase().prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
+      VALUES ('inv-1', 'char-1', 'cyberware:neural link', 'Neural Link', 'cyberware', '{}', 1, 0, ?)`).run(now);
+    addPending(db);
+    db.getDatabase().prepare("DELETE FROM character_inventory WHERE id = 'inv-1'").run();
+    expect(countPending(db)).toBe(1);
+    db.getDatabase().prepare("DELETE FROM characters WHERE id = 'char-1'").run();
+    expect(countPending(db)).toBe(0);
+    db.close();
+  });
+  // total 101, average -1, expr of 51 chars, item_key '' or 201 chars -> CHECK error; second row for the same
+  // (character_id, item_key) -> PK error; same item_key for another character -> allowed
+  it('enforces range/length checks and one row per (character, item_key)', () => {
+    const db = new DatabaseService(TEST_DB);
+    addCharacter(db, 'char-1');
+    addCharacter(db, 'char-2');
+    expect(() => addPending(db, { total: 101 })).toThrow(/CHECK/);
+    expect(() => addPending(db, { average: -1 })).toThrow(/CHECK/);
+    expect(() => addPending(db, { expr: 'x'.repeat(51) })).toThrow(/CHECK/);
+    expect(() => addPending(db, { item_key: '' })).toThrow(/CHECK/);
+    expect(() => addPending(db, { item_key: 'k'.repeat(201) })).toThrow(/CHECK/);
+    addPending(db);
+    expect(() => addPending(db)).toThrow(/UNIQUE|PRIMARY/);
+    addPending(db, { character_id: 'char-2' });
+    expect(countPending(db)).toBe(2);
+    db.close();
+  });
+  // DELETE FROM schema_version WHERE version >= 33, close, reopen -> no error, version 34, existing pending row kept
+  it('V34 re-runs idempotently', () => {
+    const first = new DatabaseService(TEST_DB);
+    addCharacter(first, 'char-1');
+    addPending(first);
+    first.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 33').run();
+    first.close();
+    let second: DatabaseService | undefined;
+    expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
+    const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
+    expect(v.v).toBe(34);
+    expect(countPending(second!)).toBe(1);
+    second!.close();
   });
 });

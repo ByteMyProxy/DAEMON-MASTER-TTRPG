@@ -10,10 +10,26 @@ import {
   validateEquip,
   validateCyberwareInstall,
   validateCyberwareUninstall,
+  validateCyberwareHlRoll,
+  validateHumanityTherapy,
   formatInventoryValidationErrors,
 } from '../../shared/schemas/inventory.js';
 
 const router = Router();
+
+/**
+ * #292: after the DB commit, mirror a campaign character's Humanity into world-state.json. The DB is already
+ * committed and every read overlays characters.data, so a failed mirror is logged (fixed text, no character data)
+ * and the request still succeeds.
+ */
+async function mirrorHumanity(svc: ServiceRequest['services'], campaignId: string | null): Promise<void> {
+  if (!campaignId) return;
+  try {
+    await svc.campaignManager.mirrorCharacterHumanity(campaignId);
+  } catch {
+    console.error('[inventory] world-state humanity mirror failed');
+  }
+}
 
 // ── Balance ──────────────────────────────────────────────────────────────────
 
@@ -98,16 +114,47 @@ router.patch('/:characterId/items/:inventoryId', (req: Request, res: Response, n
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/install — the only write path for install state (#288)
-router.post('/:characterId/cyberware/:inventoryId/install', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
     if (!validateCyberwareInstall(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareInstall.errors));
     }
+    const { side, choice } = req.body as { side?: 'left' | 'right'; choice?: 'roll' | 'average' };
+    const svc = (req as ServiceRequest).services;
+    const { campaignId, ...result } = svc.inventoryService.installCyberware(req.params.characterId, req.params.inventoryId, side, choice);
+    await mirrorHumanity(svc, campaignId);
+    res.json(result);
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/cyberware/:inventoryId/hl-roll — server-held Humanity Loss roll before install (#292)
+router.post('/:characterId/cyberware/:inventoryId/hl-roll', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
+    if (!validateCyberwareHlRoll(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateCyberwareHlRoll.errors));
+    }
     const { side } = req.body as { side?: 'left' | 'right' };
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.installCyberware(req.params.characterId, req.params.inventoryId, side));
+    res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side));
+  } catch (error) { next(error); }
+});
+
+// POST /api/inventory/:characterId/humanity/therapy — Humanity Loss therapy (#292, Core p.920)
+router.post('/:characterId/humanity/therapy', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
+    if (!validateHumanityTherapy(req.body)) {
+      throw new ValidationError(formatInventoryValidationErrors(validateHumanityTherapy.errors));
+    }
+    const { kind } = req.body as { kind: 'standard' | 'extreme' };
+    const svc = (req as ServiceRequest).services;
+    const { campaignId, ...result } = svc.inventoryService.humanityTherapy(req.params.characterId, kind);
+    await mirrorHumanity(svc, campaignId);
+    res.json(result);
   } catch (error) { next(error); }
 });
 
