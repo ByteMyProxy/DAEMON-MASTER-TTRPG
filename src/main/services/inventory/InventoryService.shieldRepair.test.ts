@@ -194,7 +194,6 @@ describe('InventoryService.getShieldStatus', () => {
     });
     insertRow(c, { key: 'armor:Light Armorjack', name: 'Light Armorjack', data: BODY_ARMOR });
     const status = svc.getShieldStatus(c);
-    expect(status.shields).toEqual(svc.getShields(c));
     expect(status.shields.map(s => s.inventory_id)).toEqual([premium, legacy]);
     expect(status.shield_repair).toEqual([
       { inventory_id: premium, hint: PREMIUM_HINT },

@@ -13,10 +13,9 @@ export type RenormJob = { id: string; source_name: string; stagingFilePath: stri
  * - The claim is a compare-and-swap on the status the caller read (`game_data_status = ?`), so a row that changed
  *   since the SELECT is skipped untouched, and a concurrent UI re-extract (which sets `extracting`) cannot be claimed.
  * - Every skip path puts the book's OWN status back (guarded by `= 'extracting'`, so it never overwrites a status
- *   another writer set in the meantime). Before #285 every skip wrote `extraction_complete`, which turned each
- *   `extraction_failed` book into a "complete" one on every restart.
+ *   another writer set in the meantime).
  * - An unexpected throw after the claim also restores the status (the book must not stay `extracting`).
- * - Path confinement is unchanged: the expansion JSON path and the staging path must stay inside their directories.
+ * - The expansion JSON path and the staging path must stay inside their directories.
  *
  * Returns the job to queue, or `null` when the book was skipped.
  */
@@ -37,12 +36,9 @@ export async function claimForRenorm(
       .run(doc.game_data_status, doc.id);
   };
 
-  try {
+  const check = async (): Promise<RenormJob | null> => {
     const jsonPath = path.join(dirs.expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
-    if (!path.resolve(jsonPath).startsWith(dirs.expansionDir + path.sep)) {
-      restore();
-      return null;
-    }
+    if (!path.resolve(jsonPath).startsWith(path.resolve(dirs.expansionDir) + path.sep)) return null;
 
     let version = 0;
     try {
@@ -50,22 +46,20 @@ export async function claimForRenorm(
       version = (JSON.parse(raw) as { extraction_metadata?: { normalization_version?: number } })
         ?.extraction_metadata?.normalization_version ?? 0;
     } catch {
-      restore();
       return null;
     }
-
-    if (version >= currentVersion) {
-      restore();
-      return null;
-    }
+    if (version >= currentVersion) return null;
 
     const stagingFilePath = path.join(dirs.stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
-    if (!path.resolve(stagingFilePath).startsWith(path.resolve(dirs.stagingDir) + path.sep)) {
-      restore();
-      return null;
-    }
+    if (!path.resolve(stagingFilePath).startsWith(path.resolve(dirs.stagingDir) + path.sep)) return null;
 
     return { id: doc.id, source_name: doc.source_name, stagingFilePath, version };
+  };
+
+  try {
+    const job = await check();
+    if (job === null) restore();
+    return job;
   } catch (err: unknown) {
     restore();
     console.warn(`[Server] Re-normalization check failed for ${sanitizeLog(String(doc.source_name))}; status restored:`, // nosemgrep: unsafe-formatstring

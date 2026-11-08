@@ -5,11 +5,12 @@
  * the item". The app does not roll the check or track time; it only shows these values.
  */
 import type { ItemRepairHint } from '../types/combat.js';
+import { parseItemData } from './shields.js';
 
 type RepairRow = Readonly<{ dv: number; time: string }>;
 
 /** Keyed by the catalog `availability` values. Core Rulebook PDF p.480 "Item Repair". */
-export const ITEM_REPAIR_TABLE: Readonly<Record<string, RepairRow>> = Object.freeze({
+const ITEM_REPAIR_TABLE: Readonly<Record<string, RepairRow>> = Object.freeze({
   cheap: Object.freeze({ dv: 9, time: '1 Hour' }),
   everyday: Object.freeze({ dv: 9, time: '1 Hour' }),
   costly: Object.freeze({ dv: 13, time: '6 Hours' }),
@@ -19,15 +20,6 @@ export const ITEM_REPAIR_TABLE: Readonly<Record<string, RepairRow>> = Object.fre
   luxury: Object.freeze({ dv: 29, time: '1 Month' }),
   super_luxury: Object.freeze({ dv: 29, time: '1 Month per 10,000eb of Item Price' }),
 });
-
-function parseItemData(itemData: string | object | null): unknown {
-  if (typeof itemData !== 'string') return itemData;
-  try {
-    return JSON.parse(itemData);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Repair DV/time from the item's `availability`. `item_data` is untrusted (snapshot restore writes it

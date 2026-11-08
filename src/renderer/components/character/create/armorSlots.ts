@@ -1,6 +1,6 @@
 import { isShield } from '@shared/data/shields';
 
-type SlotArmorLike = { sp?: number; hp?: number; covers?: readonly string[] };
+export type SlotArmorLike = { sp?: number; hp?: number; covers?: readonly string[] };
 
 /**
  * Armor offered for the head or body slot. Core Rulebook: armor is bought individually for the head or body.

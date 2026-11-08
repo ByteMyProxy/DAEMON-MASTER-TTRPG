@@ -19,7 +19,7 @@ import { CORE_SLUG, precedenceKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { AMMO_COST_UNITS, AMMO_TYPES, CHARACTER_STATS, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { reconcileExpansionMetadata } from '../utils/expansionMetadata.js';
+import { reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import {
   COSTED_CATEGORIES,
@@ -1468,7 +1468,7 @@ export class GameDataExtractor {
             // unauthenticated by /status and /extraction-summary, so it holds fixed text (#285).
             console.warn('[GameDataExtractor] Category extraction failed for %s:', sanitizeLog(cat), // nosemgrep: unsafe-formatstring
               err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : sanitizeLog(String(err).slice(0, 200)));
-            catResults[cat] = { metadata: { status: 'failed', count: 0, error: 'Category extraction failed' }, items: [] };
+            catResults[cat] = { metadata: { status: 'failed', count: 0, error: CATEGORY_EXTRACTION_FAILED }, items: [] };
           }
           done++;
           database

@@ -20,7 +20,8 @@ export function isShield(item: unknown): boolean {
   return rec.sp === undefined && validShieldHp(rec.hp);
 }
 
-function parseItemData(itemData: string | object): unknown {
+/** Parsed item data: a non-string is returned as is, bad JSON gives null. */
+export function parseItemData(itemData: string | object | null): unknown {
   if (typeof itemData !== 'string') return itemData;
   try {
     return JSON.parse(itemData);
@@ -29,11 +30,16 @@ function parseItemData(itemData: string | object): unknown {
   }
 }
 
+export type ShieldHp = { current: number; max: number; destroyed: boolean };
+
+/** Fixed text for the server's 'two_handed_weapon' equip warning (dormant until weapons carry `hands`). */
+export const TWO_HANDED_WARNING = 'Shield equipped while a two-handed weapon is equipped.';
+
 /**
  * Current/max HP of a shield's item data. A missing or invalid `current_hp` means full;
  * a present one is rounded down and clamped to [0, hp]. Returns null for non-shields or bad JSON.
  */
-export function shieldHp(itemData: string | object): { current: number; max: number; destroyed: boolean } | null {
+export function shieldHp(itemData: string | object): ShieldHp | null {
   const parsed = parseItemData(itemData);
   if (!isShield(parsed)) return null;
   const rec = parsed as Record<string, unknown>;
@@ -43,6 +49,11 @@ export function shieldHp(itemData: string | object): { current: number; max: num
     ? Math.min(max, Math.max(0, Math.floor(raw)))
     : max;
   return { current, max, destroyed: current === 0 };
+}
+
+/** Shield HP of an inventory row: only an `armor` row can be a shield row. Null otherwise. */
+export function shieldRowHp(row: { item_category: string; item_data: string | object }): ShieldHp | null {
+  return row.item_category === 'armor' ? shieldHp(row.item_data) : null;
 }
 
 /** True when an equipped weapon row carries `hands: 2` (dormant until catalog data has `hands`). */

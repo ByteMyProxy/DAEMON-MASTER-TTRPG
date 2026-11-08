@@ -3,7 +3,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
-import { isShield, shieldHp, equippedTwoHanded } from '../../../shared/data/shields.js';
+import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint } from '../../../shared/data/shieldRepair.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
@@ -31,9 +31,10 @@ function safeParseCovers(itemData: string): ('head' | 'body')[] {
 const MAX_ITEM_DATA_BYTES = 4096;
 const exceedsItemDataCap = (json: string): boolean => Buffer.byteLength(json, 'utf8') > MAX_ITEM_DATA_BYTES;
 
-/** A shield row is an armor row whose item_data passes isShield (issue #286). */
-function isShieldRow(item: { item_category: string; item_data: string }): boolean {
-  return item.item_category === 'armor' && shieldHp(item.item_data) !== null;
+function assertItemDataCap(json: string): void {
+  if (exceedsItemDataCap(json)) {
+    throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
+  }
 }
 
 /** Catalog item JSON without a `current_hp` key. Strips from a copy: the catalog object is never mutated. */
@@ -149,9 +150,7 @@ export class InventoryService {
         // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
         // current_hp is stripped so a shield always starts at full HP (#286).
         const itemJson = catalogItemJson(result.item);
-        if (exceedsItemDataCap(itemJson)) {
-          throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
-        }
+        assertItemDataCap(itemJson);
         // SEC (S1): never price a checkout from a negative/non-finite catalog cost
         if (!validCost(result.item.cost)) {
           throw new ValidationError('Invalid item price');
@@ -270,7 +269,7 @@ export class InventoryService {
     if (!item) throw new NotFoundError('Inventory item');
 
     // SEC: reject bad forced slots BEFORE any slot assignment, on equip and unequip alike.
-    const shieldRow = isShieldRow(item);
+    const shieldRow = shieldRowHp(item) !== null;
     if (forcedSlot === 'shield' && !shieldRow) {
       throw new ValidationError('Only a shield fits the shield slot');
     }
@@ -287,7 +286,7 @@ export class InventoryService {
           .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
           .all(characterId, inventoryId) as InventoryItem[];
         for (const existing of equippedArmor) {
-          if (!isShieldRow(existing)) continue;
+          if (!shieldRowHp(existing)) continue;
           this.db.getDatabase()
             .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ? AND character_id = ?')
             .run(existing.id, characterId);
@@ -346,7 +345,7 @@ export class InventoryService {
           .all(characterId, inventoryId) as InventoryItem[];
         for (const existing of equippedArmor) {
           // Shields are carried in addition to worn armor (p.723): never evicted by head/body armor.
-          if (isShieldRow(existing)) continue;
+          if (shieldRowHp(existing)) continue;
           const existingCovers = safeParseCovers(existing.item_data);
           const existingSlot = existing.slot as string | null;
           // A "set" in the existing slot covers both head and body — always conflicts
@@ -378,13 +377,13 @@ export class InventoryService {
   // ── Shields (#286) ─────────────────────────────────────────────────────────
 
   /** Every owned shield row with its parsed HP (newest first). */
-  private shieldRows(characterId: string): Array<{ row: InventoryItem; hp: NonNullable<ReturnType<typeof shieldHp>> }> {
+  private shieldRows(characterId: string): Array<{ row: InventoryItem; hp: ShieldHp }> {
     const rows = this.db.getDatabase()
       .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' ORDER BY acquired_at DESC, id DESC`)
       .all(characterId) as InventoryItem[];
-    const result: Array<{ row: InventoryItem; hp: NonNullable<ReturnType<typeof shieldHp>> }> = [];
+    const result: Array<{ row: InventoryItem; hp: ShieldHp }> = [];
     for (const row of rows) {
-      const hp = shieldHp(row.item_data);
+      const hp = shieldRowHp(row);
       if (hp) result.push({ row, hp });
     }
     return result;
@@ -404,11 +403,6 @@ export class InventoryService {
     return { shields, shield_repair };
   }
 
-  /** Every owned shield row with its own HP (newest first). */
-  getShields(characterId: string): ShieldSummary[] {
-    return this.getShieldStatus(characterId).shields;
-  }
-
   /**
    * Repair one owned shield to max HP (Core Rulebook PDF p.723 "until repaired if inorganic"; p.480 Item
    * Repair "to perfect condition"). The TECH check, DV and time are not enforced. Equip state is untouched.
@@ -420,7 +414,7 @@ export class InventoryService {
         .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
         .get(inventoryId, characterId) as InventoryItem | undefined;
       if (!row) throw new NotFoundError('Inventory item');
-      const hp = isShieldRow(row) ? shieldHp(row.item_data) : null;
+      const hp = shieldRowHp(row);
       if (!hp) throw new ValidationError('Item is not a shield');
 
       const parsed = JSON.parse(row.item_data) as Record<string, unknown>;
@@ -438,9 +432,7 @@ export class InventoryService {
       // Dropping current_hp means full HP (same shape as a fresh purchase).
       const itemJson = catalogItemJson(parsed);
       // SEC: T4 — re-check the 4KB cap (snapshot restore does not enforce it)
-      if (exceedsItemDataCap(itemJson)) {
-        throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
-      }
+      assertItemDataCap(itemJson);
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
         .run(itemJson, row.id, characterId);
@@ -464,9 +456,9 @@ export class InventoryService {
                   ORDER BY (slot IS 'shield') DESC, acquired_at DESC, id DESC`)
         .all(characterId) as InventoryItem[];
       let shield: InventoryItem | undefined;
-      let hp: ReturnType<typeof shieldHp> = null;
+      let hp: ShieldHp | null = null;
       for (const row of rows) {
-        hp = shieldHp(row.item_data);
+        hp = shieldRowHp(row);
         if (hp) { shield = row; break; }
       }
       if (!shield || !hp) throw new ValidationError('No shield equipped');
@@ -476,9 +468,7 @@ export class InventoryService {
       const parsed = JSON.parse(shield.item_data) as Record<string, unknown>;
       const itemJson = JSON.stringify({ ...parsed, current_hp: hpAfter });
       // SEC: T4 — re-check the 4KB cap on the stored string
-      if (exceedsItemDataCap(itemJson)) {
-        throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
-      }
+      assertItemDataCap(itemJson);
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
         .run(itemJson, shield.id, characterId);
@@ -516,9 +506,7 @@ export class InventoryService {
 
     // SEC: T4 — enforce 4KB cap on item_data JSON
     const itemJson = JSON.stringify(result.item);
-    if (exceedsItemDataCap(itemJson)) {
-      throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
-    }
+    assertItemDataCap(itemJson);
 
     const itemName = typeof result.item.name === 'string' ? result.item.name : itemKey;
     const now = new Date().toISOString();

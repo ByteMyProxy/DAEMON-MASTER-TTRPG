@@ -48,7 +48,7 @@ async function campaignWithShield(equip: boolean): Promise<{ campaignId: string;
   const characterId = campaignManager.getCampaignCharacterId(campaignId)!;
   expect(characterId).toBeTruthy();
   if (equip) {
-    const [shield] = inventoryService.getShields(characterId);
+    const [shield] = inventoryService.getShieldStatus(characterId).shields;
     inventoryService.setEquipped(characterId, shield.inventory_id, true);
   }
   return { campaignId, characterId };
@@ -89,7 +89,7 @@ describe('POST /api/game/damage interpose_shield', () => {
     expect(res.status).toBe(200);
     expect(res.body.hp_before - res.body.hp_after).toBe(7);
     expect(res.body.shield).toBeUndefined();
-    expect(inventoryService.getShields(characterId)).toEqual([expect.objectContaining({ current: 10, max: 10 })]);
+    expect(inventoryService.getShieldStatus(characterId).shields).toEqual([expect.objectContaining({ current: 10, max: 10 })]);
   });
 });
 

@@ -412,11 +412,7 @@ if (!isTestRun) void (async () => {
     // Scan extraction_complete/failed sourcebooks whose expansion JSON has
     // normalization_version < NORMALIZATION_VERSION and re-extract them. no_game_data books are not selected:
     // they hold no items, so an LLM pass per normalization bump is not worth it (Re-extract re-checks one).
-    //
-    // claimForRenorm (utils/startupExtraction.ts): compare-and-swap claim on the status that was read, then read the
-    // JSON version. On every skip the book's OWN status is put back (it used to be forced to extraction_complete,
-    // which turned each extraction_failed book into "complete" on every restart, #285). Path confinement is kept
-    // there (stagingDir + path.resolve + startsWith).
+    // claimForRenorm (utils/startupExtraction.ts) claims with a compare-and-swap and restores the book's own status on every skip.
     const outdatedCandidates = db.getDatabase()
       .prepare("SELECT id, source_name, game_data_status, file_hash, uploaded_at FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
       .all() as Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null }>;
