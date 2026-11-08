@@ -10,6 +10,12 @@ import {
   type CyberwareRowInput, type InstallError, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
+import {
+  canonicalCyberwareName, cyberpsychosisTier, effectiveEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
+  isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
+  THERAPY, therapyResult, type CyberpsychosisTier, type HlChoice, type HlInstallRecord, type ParsedHl,
+} from '../../../shared/rules/humanity.js';
 import { MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
@@ -57,10 +63,71 @@ function assertItemDataCap(json: string): void {
   }
 }
 
-/** Catalog item JSON without a `current_hp` key. Strips from a copy: the catalog object is never mutated. */
+/**
+ * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4).
+ * Strips from a copy: the catalog object is never mutated.
+ */
 function catalogItemJson(item: Record<string, unknown>): string {
-  const { current_hp: _drop, ...clean } = item;
+  const { current_hp: _hp, hl_install: _hl, humanity_cost: _cost, ...clean } = item;
   return JSON.stringify(clean);
+}
+
+// #292: characters.data CHECK(length(data) <= 65536). JS length counts UTF-16 units (>= SQLite characters): stricter.
+const MAX_CHARACTER_DATA_LENGTH = 65536;
+const MAX_PENDING_KEY_LENGTH = 200;
+
+/** The character row an inventory action works on (#292): parsed data, base EMP and current Humanity. */
+interface CharacterHumanity {
+  data: Record<string, unknown>;
+  campaignId: string | null;
+  baseEmp: number;
+  humanity: number;
+}
+
+interface PendingHlRow { expr: string; dice: string; total: number; expires_at: string }
+
+/** hl-roll answer (#292). Fixed HL needs no choice; `roll_blocked` carries the server average only. */
+export type HlRollResult =
+  | { needs_choice: false; average: number }
+  | { needs_choice: true; roll_blocked: true; expr: string; average: number }
+  | { needs_choice: true; expr: string; average: number; dice: number[]; total: number; expires_at: string };
+
+export interface HlInstallSummary {
+  choice: HlChoice;
+  expr: string;
+  dice: number[];
+  rolled: number | null;
+  total: number;
+  humanity_before: number;
+  humanity_after: number;
+  emp_before: number;
+  emp_after: number;
+  max_before: number;
+  max_after: number;
+  tier_after: CyberpsychosisTier;
+}
+
+export interface HumanityTherapyResult {
+  kind: 'standard' | 'extreme';
+  cost: number;
+  dice: number[];
+  rolled: number;
+  restored: number;
+  humanity_before: number;
+  humanity_after: number;
+  max: number;
+  balance: number;
+}
+
+/** Parsed pending dice array, or [] when the stored text is not a list of die values. */
+function pendingDice(json: string): number[] {
+  try {
+    const v: unknown = JSON.parse(json);
+    if (Array.isArray(v) && v.length <= 10 && v.every(d => typeof d === 'number' && Number.isInteger(d) && d >= 1 && d <= 20)) {
+      return [...(v as number[])];
+    }
+  } catch { /* fall through */ }
+  return [];
 }
 
 export interface InventoryItem {
@@ -103,10 +170,17 @@ interface CheckoutRequestItem {
 }
 
 export class InventoryService {
+  private readonly rng: RngFn;
+  private readonly now: () => number;
+
   constructor(
     private readonly db: DatabaseService,
     private readonly gameDataService: GameDataService,
-  ) {}
+    opts: { rng?: RngFn; now?: () => number } = {},
+  ) {
+    this.rng = opts.rng ?? defaultRng;
+    this.now = opts.now ?? Date.now;
+  }
 
   // ── Balance ────────────────────────────────────────────────────────────────
 
@@ -415,19 +489,218 @@ export class InventoryService {
     return item;
   }
 
+  // ── Humanity Loss (#292) ───────────────────────────────────────────────────
+
+  /** Character row for an HL action (inside the caller's transaction). Fixed-text errors only. */
+  private readCharacterHumanity(characterId: string): CharacterHumanity {
+    const row = this.db.getDatabase()
+      .prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
+      .get(characterId) as { data: string; campaign_id: string | null } | undefined;
+    if (!row) throw new NotFoundError('Character');
+    let data: unknown;
+    try { data = JSON.parse(row.data); } catch { data = null; }
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+      throw new ValidationError('Character data is unreadable');
+    }
+    const record = data as Record<string, unknown>;
+    const stats = Object.prototype.hasOwnProperty.call(record, 'stats') ? record.stats : undefined;
+    const emp = stats !== null && typeof stats === 'object' && !Array.isArray(stats)
+      && Object.prototype.hasOwnProperty.call(stats, 'EMP') ? (stats as Record<string, unknown>).EMP : undefined;
+    if (typeof emp !== 'number' || !Number.isInteger(emp) || emp < 1 || emp > 10) {
+      throw new ValidationError('Character EMP is not set');
+    }
+    const stored = Object.prototype.hasOwnProperty.call(record, 'humanity') ? record.humanity : undefined;
+    return { data: record, campaignId: row.campaign_id, baseEmp: emp, humanity: isValidHumanity(stored) ? stored : emp * 10 };
+  }
+
+  /** Write `characters.data` with a new Humanity (inside the caller's transaction). */
+  private writeCharacterHumanity(characterId: string, data: Record<string, unknown>, humanity: number): void {
+    const json = JSON.stringify({ ...data, humanity });
+    if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+    this.db.getDatabase()
+      .prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
+      .run(json, new Date(this.now()).toISOString(), characterId);
+  }
+
+  /** Derived maximum Humanity over the character's `equipped = 1` cyberware rows (catalog-first, S3). */
+  private characterMaxHumanity(characterId: string, baseEmp: number): number {
+    const rows = this.db.getDatabase()
+      .prepare(`SELECT item_name, item_data FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware' AND equipped = 1`)
+      .all(characterId) as Array<{ item_name: string; item_data: string }>;
+    return maxHumanity(baseEmp, installedHlPieces(rows, makeHumanityLossLookup(this.gameDataService.getCyberware())));
+  }
+
   /**
-   * Install one owned cyberware row (on `side` when it needs one). Validation and write happen in one
-   * synchronous transaction; no await may be added inside (that is what rules out a validate-then-write race).
+   * Current HL of a cyberware row and its canonical pending key. Order: catalog (canonical name), row
+   * `humanity_loss`, row `humanity_cost` (integer 0-100 after ceil), else reject. The key is validated first.
    */
-  installCyberware(characterId: string, inventoryId: string, side?: Side): { installed: InventoryItem } {
+  private resolveHumanityLoss(row: InventoryItem): { parsed: ParsedHl; key: string } {
+    const name = canonicalCyberwareName(row.item_name);
+    const key = `cyberware:${name}`;
+    if (name === '' || key.length > MAX_PENDING_KEY_LENGTH) throw new ValidationError('Cyberware name is invalid');
+    const entry = makeHumanityLossLookup(this.gameDataService.getCyberware())(row.item_name);
+    let parsed = entry ? parseHumanityLoss(entry.humanity_loss) : null;
+    if (!parsed) {
+      let itemData: unknown = null;
+      try { itemData = JSON.parse(row.item_data); } catch { itemData = null; }
+      const own = itemData !== null && typeof itemData === 'object' && !Array.isArray(itemData)
+        && Object.prototype.hasOwnProperty.call(itemData, 'humanity_loss')
+        ? (itemData as Record<string, unknown>).humanity_loss : undefined;
+      parsed = parseHumanityLoss(own);
+      if (!parsed) {
+        const cost = rowHumanityCost(itemData);
+        if (cost !== null) parsed = { expr: String(cost), average: cost, dice: null };
+      }
+    }
+    if (!parsed) throw new ValidationError('Humanity Loss for this cyberware is unknown');
+    return { parsed, key };
+  }
+
+  private pendingHl(characterId: string, key: string): PendingHlRow | undefined {
+    return this.db.getDatabase()
+      .prepare('SELECT expr, dice, total, expires_at FROM cyberware_hl_pending WHERE character_id = ? AND item_key = ?')
+      .get(characterId, key) as PendingHlRow | undefined;
+  }
+
+  /**
+   * Server-held Humanity Loss roll before an install (#292). One synchronous transaction; no await may be added
+   * inside. An unexpired roll for the same canonical key is returned unchanged (no re-roll); a different dice
+   * signature answers `roll_blocked` with the current average (no rng, row kept, SEC-3).
+   */
+  rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side): HlRollResult {
+    return this.db.getDatabase().transaction((): HlRollResult => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      this.readCharacterHumanity(characterId);
+      const nowIso = new Date(this.now()).toISOString();
+      this.db.getDatabase()
+        .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND expires_at <= ?')
+        .run(characterId, nowIso);
+      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
+      if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+      const { parsed, key } = this.resolveHumanityLoss(item);
+      if (!parsed.dice) return { needs_choice: false, average: parsed.average };
+
+      const pending = this.pendingHl(characterId, key);
+      if (pending) {
+        if (!sameHlDice(parseHumanityLoss(pending.expr)?.dice ?? null, parsed.dice)) {
+          return { needs_choice: true, roll_blocked: true, expr: parsed.expr, average: parsed.average };
+        }
+        return { needs_choice: true, expr: parsed.expr, average: parsed.average, dice: pendingDice(pending.dice), total: pending.total, expires_at: pending.expires_at };
+      }
+
+      const roll = rollHumanityLoss(parsed.dice, this.rng);
+      const expiresAt = new Date(this.now() + HL_PENDING_TTL_MS).toISOString();
+      this.db.getDatabase().prepare(`
+        INSERT INTO cyberware_hl_pending (character_id, item_key, inventory_id, expr, dice, total, average, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(characterId, key, inventoryId, parsed.expr, JSON.stringify(roll.dice), roll.total, parsed.average, nowIso, expiresAt);
+      return { needs_choice: true, expr: parsed.expr, average: parsed.average, dice: roll.dice, total: roll.total, expires_at: expiresAt };
+    })();
+  }
+
+  /**
+   * Install one owned cyberware row (on `side` when it needs one) and apply its Humanity Loss (#292). Validation,
+   * pending-roll consumption, the HL record, the install and the Humanity write happen in one synchronous transaction;
+   * no await may be added inside (that is what rules out a validate-then-write race). Every rejection is a plain
+   * throw, so nothing is written and a pending roll is kept. `campaignId` is for the route's mirror only.
+   */
+  installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average'): {
+    installed: InventoryItem; humanity: HlInstallSummary; campaignId: string | null;
+  } {
     return this.db.getDatabase().transaction(() => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+      const character = this.readCharacterHumanity(characterId);
+      const { parsed, key } = this.resolveHumanityLoss(item);
+
+      let record: Omit<HlInstallRecord, 'at'>;
+      if (!parsed.dice) {
+        record = { expr: parsed.expr, choice: 'fixed', dice: [], rolled: null, total: parsed.average };
+      } else {
+        if (choice !== 'roll' && choice !== 'average') throw new ValidationError('Choose the rolled or the average Humanity Loss');
+        const pending = this.pendingHl(characterId, key);
+        const nowIso = new Date(this.now()).toISOString();
+        const live = pending !== undefined && pending.expires_at > nowIso;
+        const matches = live && sameHlDice(parseHumanityLoss(pending.expr)?.dice ?? null, parsed.dice);
+        if (choice === 'roll') {
+          if (!pending) throw new ValidationError('Roll Humanity Loss first');
+          if (!live) throw new ValidationError('Humanity Loss roll expired, roll again');
+          if (!matches) throw new ValidationError('Humanity Loss changed, take the average or wait');
+          record = { expr: parsed.expr, choice: 'roll', dice: pendingDice(pending.dice), rolled: pending.total, total: pending.total };
+        } else {
+          record = matches
+            ? { expr: parsed.expr, choice: 'average', dice: pendingDice(pending!.dice), rolled: pending!.total, total: parsed.average }
+            : { expr: parsed.expr, choice: 'average', dice: [], rolled: null, total: parsed.average };
+        }
+        this.db.getDatabase()
+          .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND item_key = ?')
+          .run(characterId, key);
+      }
+
+      let itemData: unknown;
+      try { itemData = JSON.parse(item.item_data); } catch { itemData = null; }
+      if (itemData === null || typeof itemData !== 'object' || Array.isArray(itemData)) {
+        throw new ValidationError('Item data is unreadable');
+      }
+      const hlInstall: HlInstallRecord = { ...record, at: new Date(this.now()).toISOString() };
+      const itemJson = JSON.stringify({ ...(itemData as Record<string, unknown>), hl_install: hlInstall });
+      assertItemDataCap(itemJson);
+
+      const maxBefore = this.characterMaxHumanity(characterId, character.baseEmp);
       this.db.getDatabase()
-        .prepare('UPDATE character_inventory SET equipped = 1, slot = ? WHERE id = ? AND character_id = ?')
-        .run(check.side, inventoryId, characterId);
-      return { installed: { ...item, equipped: 1 as const, slot: check.side } };
+        .prepare('UPDATE character_inventory SET equipped = 1, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
+        .run(check.side, itemJson, inventoryId, characterId);
+      const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp);
+      const before = character.humanity;
+      const after = Math.max(HUMANITY_MIN, before - record.total);
+      this.writeCharacterHumanity(characterId, character.data, after);
+
+      return {
+        installed: { ...item, item_data: itemJson, equipped: 1 as const, slot: check.side },
+        humanity: {
+          choice: record.choice, expr: record.expr, dice: record.dice, rolled: record.rolled, total: record.total,
+          humanity_before: before, humanity_after: after,
+          emp_before: effectiveEmp(before), emp_after: effectiveEmp(after),
+          max_before: maxBefore, max_after: maxAfter, tier_after: cyberpsychosisTier(after),
+        },
+        campaignId: character.campaignId,
+      };
+    })();
+  }
+
+  /**
+   * Humanity Loss therapy (Core p.920): charges 500/1000eb and restores 2d6/4d6, capped at the derived maximum.
+   * One synchronous transaction (no await inside); funds and the maximum are checked before any roll or charge.
+   * The Medtech check, DV and week are not enforced; materials are not charged.
+   */
+  humanityTherapy(characterId: string, kind: 'standard' | 'extreme'): HumanityTherapyResult & { campaignId: string | null } {
+    return this.db.getDatabase().transaction(() => {
+      const character = this.readCharacterHumanity(characterId);
+      const max = this.characterMaxHumanity(characterId, character.baseEmp);
+      const { cost, dice } = THERAPY[kind];
+      const balance = this.getBalanceForUpdate(characterId);
+      if (balance < cost) throw new ValidationError('Insufficient funds');
+      const before = character.humanity;
+      if (before >= max) throw new ValidationError('Humanity is already at its maximum');
+
+      const roll = rollHumanityLoss(dice, this.rng);
+      const { after, restored } = therapyResult(before, max, roll.total);
+      const newBalance = balance - cost;
+      const nowIso = new Date(this.now()).toISOString();
+      this.db.getDatabase().prepare(
+        'INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
+      ).run(characterId, newBalance, nowIso);
+      this.db.getDatabase().prepare(`
+        INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+        VALUES (?, ?, 'adjustment', ?, ?, ?, NULL, ?)
+      `).run(uuidv4(), characterId, -cost, newBalance, `Humanity therapy (${kind})`, nowIso);
+      this.writeCharacterHumanity(characterId, character.data, after);
+      return {
+        kind, cost, dice: roll.dice, rolled: roll.total, restored,
+        humanity_before: before, humanity_after: after, max, balance: newBalance,
+        campaignId: character.campaignId,
+      };
     })();
   }
 

@@ -79,8 +79,8 @@ describe('InventoryService cyberware install (#288)', () => {
   it('regression: Virtuality cannot be installed without a Cybereye', () => {
     const c = insertCharacter();
     const [virt] = buy(svc, c, 'cyberware:Virtuality', 1);
-    expect(() => svc.installCyberware(c, virt, 'left')).toThrow(ValidationError);
-    expect(() => svc.installCyberware(c, virt, 'left')).toThrow('Install the required foundation first');
+    expect(() => svc.installCyberware(c, virt, 'left', 'average')).toThrow(ValidationError);
+    expect(() => svc.installCyberware(c, virt, 'left', 'average')).toThrow('Install the required foundation first');
     expect(getRow(virt).equipped).toBe(0);
     expect(getRow(virt).slot).toBeNull();
   });
@@ -89,10 +89,10 @@ describe('InventoryService cyberware install (#288)', () => {
     const c = insertCharacter();
     const [eyeA, eyeB] = buy(svc, c, 'cyberware:Cybereye', 2);
     const [virtA, virtB] = buy(svc, c, 'cyberware:Virtuality', 2);
-    expect(svc.installCyberware(c, eyeA, 'left').installed.slot).toBe('left');
-    svc.installCyberware(c, eyeB, 'right');
-    svc.installCyberware(c, virtA, 'left');
-    svc.installCyberware(c, virtB, 'right');
+    expect(svc.installCyberware(c, eyeA, 'left', 'average').installed.slot).toBe('left');
+    svc.installCyberware(c, eyeB, 'right', 'average');
+    svc.installCyberware(c, virtA, 'left', 'average');
+    svc.installCyberware(c, virtB, 'right', 'average');
     const rows = svc.getInventory(c);
     const eyes = rows.filter(r => r.item_name === 'Cybereye');
     const virts = rows.filter(r => r.item_name === 'Virtuality');
@@ -105,9 +105,9 @@ describe('InventoryService cyberware install (#288)', () => {
   it('installing an already-installed row is rejected', () => {
     const c = insertCharacter();
     const [eye] = buy(svc, c, 'cyberware:Cybereye', 1);
-    svc.installCyberware(c, eye, 'left');
-    expect(() => svc.installCyberware(c, eye, 'right')).toThrow(ValidationError);
-    expect(() => svc.installCyberware(c, eye, 'right')).toThrow('Already installed');
+    svc.installCyberware(c, eye, 'left', 'average');
+    expect(() => svc.installCyberware(c, eye, 'right', 'average')).toThrow(ValidationError);
+    expect(() => svc.installCyberware(c, eye, 'right', 'average')).toThrow('Already installed');
     expect(getRow(eye).slot).toBe('left');
   });
 
@@ -117,9 +117,9 @@ describe('InventoryService cyberware install (#288)', () => {
     const [eyeA, eyeB] = buy(upper, c, 'cyberware:CYBEREYE', 2);
     const [virt] = buy(upper, c, 'cyberware:Virtuality', 1);
     expect(getRow(eyeA).item_name).toBe('CYBEREYE');
-    upper.installCyberware(c, eyeA, 'left');
-    upper.installCyberware(c, eyeB, 'right');
-    expect(upper.installCyberware(c, virt, 'left').installed.slot).toBe('left');
+    upper.installCyberware(c, eyeA, 'left', 'average');
+    upper.installCyberware(c, eyeB, 'right', 'average');
+    expect(upper.installCyberware(c, virt, 'left', 'average').installed.slot).toBe('left');
   });
 
   it('PATCH-style setEquipped on a cyberware row is rejected', () => {
@@ -136,11 +136,11 @@ describe('InventoryService cyberware install (#288)', () => {
     const [eyeL, eyeR] = buy(svc, c, 'cyberware:Cybereye', 2);
     const [virtL, virtR] = buy(svc, c, 'cyberware:Virtuality', 2);
     const [teleL] = buy(svc, c, 'cyberware:TeleOptics', 1);
-    svc.installCyberware(c, eyeL, 'left');
-    svc.installCyberware(c, eyeR, 'right');
-    svc.installCyberware(c, virtL, 'left');
-    svc.installCyberware(c, virtR, 'right');
-    svc.installCyberware(c, teleL, 'left');
+    svc.installCyberware(c, eyeL, 'left', 'average');
+    svc.installCyberware(c, eyeR, 'right', 'average');
+    svc.installCyberware(c, virtL, 'left', 'average');
+    svc.installCyberware(c, virtR, 'right', 'average');
+    svc.installCyberware(c, teleL, 'left', 'average');
     const res = svc.uninstallCyberware(c, eyeL);
     expect(res.uninstalled).toHaveLength(3);
     expect(res.uninstalled[0].id).toBe(eyeL);
@@ -176,7 +176,7 @@ describe('InventoryService cyberware install (#288)', () => {
   it('selling an installed cyberware row is rejected', () => {
     const c = insertCharacter();
     const [eyeA, eyeB] = buy(svc, c, 'cyberware:Cybereye', 2);
-    svc.installCyberware(c, eyeA, 'left');
+    svc.installCyberware(c, eyeA, 'left', 'average');
     const before = svc.getBalance(c);
     expect(() => svc.sellItem(c, eyeA)).toThrow(ValidationError);
     expect(() => svc.sellItem(c, eyeA)).toThrow('Uninstall cyberware before selling');
@@ -190,8 +190,8 @@ describe('InventoryService cyberware install (#288)', () => {
     const c = insertCharacter();
     const other = insertCharacter();
     const [eye] = buy(svc, c, 'cyberware:Cybereye', 1);
-    expect(() => svc.installCyberware(other, eye, 'left')).toThrow(NotFoundError);
-    svc.installCyberware(c, eye, 'left');
+    expect(() => svc.installCyberware(other, eye, 'left', 'average')).toThrow(NotFoundError);
+    svc.installCyberware(c, eye, 'left', 'average');
     expect(() => svc.uninstallCyberware(other, eye)).toThrow(NotFoundError);
     expect(getRow(eye)).toMatchObject({ equipped: 1, slot: 'left' });
   });

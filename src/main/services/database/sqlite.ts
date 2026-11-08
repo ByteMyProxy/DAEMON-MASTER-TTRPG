@@ -134,6 +134,9 @@ export class DatabaseService {
     if (currentVersion < 33) {
       this.migrateToV33();
     }
+    if (currentVersion < 34) {
+      this.migrateToV34();
+    }
   }
 
   private migrateToV14(): void {
@@ -1122,6 +1125,32 @@ export class DatabaseService {
         update.run(cols.equipped, cols.slot, row.id);
       }
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(33);
+    })();
+  }
+
+  /**
+   * #292: server-held Humanity Loss rolls waiting for the player's roll/average choice. Keyed on the character and the
+   * canonical cyberware key ('cyberware:' + canonicalCyberwareName(item_name)); FK to characters only, so selling,
+   * rebuying or restoring an inventory row never deletes a living roll. `inventory_id` is informational.
+   * Idempotent (IF NOT EXISTS / OR IGNORE) because the V33 re-run seams delete `version >= 33`.
+   */
+  private migrateToV34(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS cyberware_hl_pending (
+          character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+          item_key TEXT NOT NULL CHECK(length(item_key) BETWEEN 11 AND 200),
+          inventory_id TEXT NOT NULL CHECK(length(inventory_id) <= 64),
+          expr TEXT NOT NULL CHECK(length(expr) BETWEEN 1 AND 50),
+          dice TEXT NOT NULL CHECK(length(dice) <= 64),
+          total INTEGER NOT NULL CHECK(total BETWEEN 0 AND 100),
+          average INTEGER NOT NULL CHECK(average BETWEEN 0 AND 100),
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          PRIMARY KEY (character_id, item_key)
+        )
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(34);
     })();
   }
 
