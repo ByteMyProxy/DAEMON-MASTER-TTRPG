@@ -1197,6 +1197,19 @@ describe('category-label routing', () => {
     expect(written.gear).toHaveLength(0);
   });
 
+  // Final epic review (L1): GEAR_SCHEMA.hp uses the isShield bound (integer 0-100); before, hp 150 or 12.5 was written
+  // as armor but isShield rejected it, so the item showed in neither the armor nor the shield section.
+  it('a routed shield row with hp 100 is kept; hp 150 or 12.5 is written to neither armor nor gear', async () => {
+    const written = await gearOnly([
+      armorGear({ name: 'Max Shield', hp: 100 }),
+      armorGear({ name: 'Over Shield', hp: 150 }),
+      armorGear({ name: 'Half Shield', hp: 12.5 }),
+    ]);
+
+    expect((written.armor as Array<{ name: string }>).map(a => a.name)).toEqual(['Max Shield']);
+    expect(written.gear).toHaveLength(0);
+  });
+
   it('a shield that arrives with sp and no hp is dropped with a reason, sp is not converted, original_item has no covers', async () => {
     const written = await gearOnly([armorGear({ name: 'Bulletproof Shield', sp: 10 })]);
 
@@ -1478,13 +1491,8 @@ describe('extraction_failed and expectedCategories', () => {
     expect(runCalls[runCalls.length - 1][0]).toBe('extraction_complete');
   });
 
-  it('accepts expectedCategories parameter without throwing (stub wired in Step 3C)', async () => {
-    // NOTE: The expectedCategories parameter is a stub; see the "stub; wired in Step 3C" comment
-    // in GameDataExtractor.ts. The in-memory expansion.extraction_metadata is updated with
-    // expected_categories AFTER writeFile is called, so the disk file does NOT currently contain
-    // expected_categories. This test verifies the parameter is accepted and the extract() call
-    // succeeds without errors — the disk-write assertion is intentionally omitted until Step 3C wires
-    // the second writeFile call.
+  it('persists expectedCategories as extraction_metadata.expected_categories in the final written file', async () => {
+    // Before the final-review fix the assignment ran AFTER the final write, so the file never held it.
     const db = createMockDb();
     const llm = createMockLlm('[]');
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent here.');
@@ -1499,8 +1507,19 @@ describe('extraction_failed and expectedCategories', () => {
       )
     ).resolves.toBeUndefined();
 
-    // writeFile called at least once (checkpoints + final write; no crash from the parameter)
-    expect(vi.mocked(fs.writeFile)).toHaveBeenCalled();
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.extraction_metadata.expected_categories).toEqual(['weapons', 'armor']);
+  });
+
+  it('omits expected_categories from the written file when no expectedCategories are given', async () => {
+    const db = createMockDb();
+    const llm = createMockLlm('[]');
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent here.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(Object.hasOwn(written.extraction_metadata, 'expected_categories')).toBe(false);
   });
 });
 

@@ -7,7 +7,8 @@
 // ragSearch.detectExpectedCategories (resolves new Set()), gameDataService.reloadGameData (vi.fn),
 // markdownExtractor.processUpload (vi.fn, import stubs only), markdownExtractor.reindexFromMarkdown (vi.fn, re-index stubs),
 // pdfExtractor.getDocument/getChunks and vectorService.vectorizeDocument (vi.fn, vectorize stubs), chromadb.isHealthy (vi.fn,
-// own-row vectorize case with the real VectorizationService). The vectorize stubs also import './rag.js' after
+// own-row vectorize case and the unhealthy import/re-index cases with the real VectorizationService; the global
+// /api/rag/upload claim cases stub markdownExtractor.processUpload). The vectorize stubs also import './rag.js' after
 // vi.resetModules() and mount it at /api/rag on the same app and services.
 // vi.mock('../services/pdf/index.js') as in the sibling test files. Per test: vi.stubEnv('ADMIN_TOKEN', ''),
 // vi.resetModules(), THEN await import('./sourcebooks.js'), '../../shared/errors.js' and
@@ -235,9 +236,11 @@ describe('DELETE /api/sourcebooks/:id on a real SQLite DB (#289)', () => {
     insertRow(realRow());
     insertRow(placeholderRow());
     writeAllFiles();
-    const { app, services } = await setup();
+    const { app, services, guard } = await setup();
     services.chromadb.deleteCollection.mockImplementationOnce(async () => {
       insertRow({ id: IMPORTING, status: 'uploaded', game_data_status: 'pending', enabled: 1 });
+      // a live import holds an ingest claim for its name (final epic review L4: the DB status alone no longer blocks)
+      guard.beginIngest(IMPORTING, 'dup-book');
     });
 
     const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
@@ -249,6 +252,7 @@ describe('DELETE /api/sourcebooks/:id on a real SQLite DB (#289)', () => {
     expectAllFilesIntact(REAL_MD);
     expect(services.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
     expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    guard.endIngest(IMPORTING);
   });
 });
 
@@ -500,9 +504,11 @@ describe('survivor re-extract after a shared source_name delete (#289 decision 2
     ['error-deleted path', REAL_MD],
   ] as const)('a same-name import that becomes visible during the DELETE awaits wins: no run, no unlink, no status change (%s)', async (_label, staging) => {
     survivorFixture(staging);
-    const { app, services } = await setup();
+    const { app, services, guard } = await setup();
     (services.vectorService.removeDocument as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
       insertRow({ id: IMPORTING, status: 'uploaded', game_data_status: 'pending', enabled: 1 });
+      // a live import holds an ingest claim for its name (final epic review L4: the DB status alone no longer blocks)
+      guard.beginIngest(IMPORTING, 'dup-book');
     });
 
     const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
@@ -513,6 +519,7 @@ describe('survivor re-extract after a shared source_name delete (#289 decision 2
     expect(rowOf(REAL)).toBeUndefined();
     expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
     expect(fs.readFileSync(STAGING, 'utf-8')).toBe(staging);
+    guard.endIngest(IMPORTING);
   });
 });
 
@@ -591,6 +598,8 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
     insertRow({ id: IMPORTING, status, game_data_status: gds, file_hash: null, enabled: 1 });
     writeAllFiles();
     const { app, services, guard } = await setup();
+    // CHANGED (final epic review L4): a live import holds an ingest claim for its name; the DB status alone no longer blocks
+    guard.beginIngest(IMPORTING, 'dup-book');
 
     const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
     expect(res.status).toBe(409);
@@ -602,8 +611,29 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
     expect(guard.isDeletingName('dup-book')).toBe(false);
 
     db.getDatabase().prepare("UPDATE documents SET status = 'error', game_data_status = 'pending' WHERE id = ?").run(IMPORTING);
+    guard.endIngest(IMPORTING);
     const retry = await request(app).delete(`/api/sourcebooks/${REAL}`);
     expect(retry.status).toBe(204);
+  });
+
+  // Final epic review (L4): after a restart the ingest registry is empty and nothing runs, so a sibling stranded in an
+  // import status by a crash must not block the DELETE forever.
+  it.each([
+    ['uploaded', 'pending'],
+    ['chunking', 'pending'],
+    ['vectorizing', 'pending'],
+    ['ready', 'staged'],
+  ])('a crash-stranded same-name row (status %s, game_data_status %s, no live ingest) does not block DELETE', async (status, gds) => {
+    insertRow(realRow());
+    insertRow({ id: IMPORTING, status, game_data_status: gds, file_hash: null, enabled: 1 });
+    writeAllFiles();
+    const { app, guard } = await setup();
+    expect(guard.isIngestingName('dup-book')).toBe(false);
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(rowOf(IMPORTING)).toBeDefined();
   });
 
   it('re-extract while another same-name row is extracting answers 409 and changes nothing', async () => {
@@ -814,8 +844,11 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
       health.release(false);
       const vres = await vectorize;
       expect(vres.status).toBe(503);
-      expect(rowOf(REAL)?.status).toBe('error');
-      expect(rowOf(REAL)?.error_message).toBe('ChromaDB is not available');
+      expect(vres.body).toEqual({ error: 'ChromaDB is not available' });
+      // Final epic review (L3): the unhealthy path puts the row's previous status back ('ready', untouched
+      // error_message) instead of ending a searchable book 'error'.
+      expect(rowOf(REAL)?.status).toBe('ready');
+      expect(rowOf(REAL)?.error_message).toBeNull();
       expect(guard.isIngesting(REAL)).toBe(false);
 
       const ok = await request(app).delete(`/api/sourcebooks/${SURVIVOR}`);
@@ -867,5 +900,214 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
       expect(ok.status).toBe(204);
       expect(rowOf(REAL)).toBeUndefined();
     });
+  });
+});
+
+// Final epic review (M1): the name registry used to be read only by DELETE. Re-extract now refuses while an import or
+// re-index of the row or name is live, and the import pipeline never overwrites staging/<name>.md or starts a second
+// extractor while a same-name row is 'extracting'.
+describe('re-extract and import vs live same-name work (final epic review M1)', () => {
+  it('re-extract answers 409 with the fixed import text while a same-name import claim is held, and runs after release', async () => {
+    insertRow(realRow());
+    writeAllFiles();
+    const { app, services, guard } = await setup();
+    guard.beginIngest(IMPORTING, 'dup-book');
+
+    const res = await request(app).post(`/api/sourcebooks/${REAL}/re-extract`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: IMPORTING_TEXT });
+    expect(rowOf(REAL)?.game_data_status).toBe('extraction_complete');
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expectAllFilesIntact(REAL_MD);
+
+    guard.endIngest(IMPORTING);
+    const ok = await request(app).post(`/api/sourcebooks/${REAL}/re-extract`).send({});
+    expect(ok.status).toBe(202);
+    await vi.waitFor(() => expect(services.gameDataExtractor.extract).toHaveBeenCalledTimes(1));
+    expect(services.gameDataExtractor.extract.mock.calls[0][0]).toBe(REAL);
+  });
+
+  it('re-extract answers 409 while the row\'s own ingest claim is held', async () => {
+    insertRow(realRow());
+    const { app, services, guard } = await setup();
+    guard.beginIngest(REAL, 'dup-book');
+
+    const res = await request(app).post(`/api/sourcebooks/${REAL}/re-extract`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: IMPORTING_TEXT });
+    expect(rowOf(REAL)?.game_data_status).toBe('extraction_complete');
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    guard.endIngest(REAL);
+  });
+
+  it('an import while a same-name row is extracting keeps the staging bytes, starts no extractor and ends its row error (fixed text); it runs after release', async () => {
+    insertRow(survivorRow({ game_data_status: 'extracting' }));
+    fs.writeFileSync(STAGING, SURVIVOR_MD);
+    const { app, services, guard, MarkdownExtractor } = await setup();
+    services.markdownExtractor = new MarkdownExtractor(db) as unknown as Record<string, unknown>;
+    services.gameDataExtractor.extract.mockImplementation(async (id: string) => {
+      db.getDatabase().prepare("UPDATE documents SET game_data_status = 'extraction_complete' WHERE id = ?").run(id);
+    });
+
+    const started = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# First import\n'), { filename: 'first.md', contentType: 'text/markdown' });
+    expect(started.status).toBe(202);
+    const importId = started.body.id as string;
+    await vi.waitFor(() => expect(guard.isIngesting(importId)).toBe(false));
+
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe(SURVIVOR_MD);
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(importId)?.game_data_status).toBe('error');
+    expect(rowOf(importId)?.error_message).toBe(EXTRACTING_TEXT);
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extracting');
+    expect(guard.isIngestingName('dup-book')).toBe(false);
+
+    // the other extractor finishes: a new import writes staging and extracts
+    db.getDatabase().prepare("UPDATE documents SET game_data_status = 'extraction_complete' WHERE id = ?").run(SURVIVOR);
+    const again = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# Second import\n'), { filename: 'second.md', contentType: 'text/markdown' });
+    expect(again.status).toBe(202);
+    const againId = again.body.id as string;
+    await vi.waitFor(() => expect(guard.isIngesting(againId)).toBe(false));
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe('# Second import\n');
+    expect(services.gameDataExtractor.extract).toHaveBeenCalledTimes(1);
+    expect(services.gameDataExtractor.extract).toHaveBeenCalledWith(againId, path.resolve(STAGING), undefined, expect.anything());
+    expect(rowOf(againId)?.game_data_status).toBe('extraction_complete');
+  });
+
+  it('an import whose same-name sibling starts extracting after the staging write does not start a second extractor', async () => {
+    insertRow(survivorRow());
+    const { app, services, guard, MarkdownExtractor } = await setup();
+    services.markdownExtractor = new MarkdownExtractor(db) as unknown as Record<string, unknown>;
+    services.ragSearch.detectExpectedCategories.mockImplementationOnce(async () => {
+      db.getDatabase().prepare("UPDATE documents SET game_data_status = 'extracting' WHERE id = ?").run(SURVIVOR);
+      return new Set();
+    });
+
+    const started = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# Late import\n'), { filename: 'late.md', contentType: 'text/markdown' });
+    expect(started.status).toBe(202);
+    const importId = started.body.id as string;
+    await vi.waitFor(() => expect(guard.isIngesting(importId)).toBe(false));
+
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(rowOf(importId)?.game_data_status).toBe('error');
+    expect(rowOf(importId)?.error_message).toBe(EXTRACTING_TEXT);
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('extracting');
+  });
+});
+
+// Second fix pass (verifier M): the unhealthy-ChromaDB status restore is opt-in (manual vectorize only). Import and
+// re-index end the row 'error' with the fixed text, as before #289.
+describe('ChromaDB unhealthy: import and re-index end the row error (second fix pass)', () => {
+  async function unhealthySetup() {
+    const ctx = await setup();
+    ctx.services.chromadb.isHealthy.mockResolvedValue(false);
+    const vs = new ctx.VectorizationService(ctx.services.chromadb as never, db);
+    Object.assign(vs, { removeDocument: vi.fn().mockResolvedValue(undefined), syncGameData: vi.fn().mockResolvedValue(undefined) });
+    ctx.services.vectorService = vs as unknown as Record<string, unknown>;
+    ctx.services.markdownExtractor = new ctx.MarkdownExtractor(db) as unknown as Record<string, unknown>;
+    return ctx;
+  }
+
+  it('an import while ChromaDB is unhealthy ends its row status error with the fixed text (not ready)', async () => {
+    const { app, services, guard } = await unhealthySetup();
+
+    const started = await request(app).post('/api/sourcebooks/import')
+      .field('source_name', 'dup-book')
+      .attach('file', Buffer.from('# Unhealthy import\n'), { filename: 'u.md', contentType: 'text/markdown' });
+    expect(started.status).toBe(202);
+    const importId = started.body.id as string;
+    await vi.waitFor(() => expect(guard.isIngesting(importId)).toBe(false));
+
+    expect(rowOf(importId)?.status).toBe('error');
+    expect(rowOf(importId)?.error_message).toBe('ChromaDB is not available');
+    expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
+    expect(fs.existsSync(STAGING)).toBe(false);
+  });
+
+  it('a re-index while ChromaDB is unhealthy ends the row status error with the fixed text', async () => {
+    insertRow(realRow());
+    fs.writeFileSync(CACHE_FILE, CACHE_BYTES);
+    const { app, guard } = await unhealthySetup();
+
+    const started = await request(app).post(`/api/sourcebooks/${REAL}/re-index`).send({});
+    expect(started.status).toBe(202);
+    await vi.waitFor(() => expect(guard.isIngesting(REAL)).toBe(false));
+
+    expect(rowOf(REAL)?.status).toBe('error');
+    expect(rowOf(REAL)?.error_message).toBe('ChromaDB is not available');
+  });
+});
+
+// Second fix pass (security L): the global-scope POST /api/rag/upload holds an ingest claim (key = the preassigned row id)
+// for its name, so a same-name DELETE answers 409 until the upload settles.
+describe('global /api/rag/upload holds an ingest claim (second fix pass)', () => {
+  it('a same-name sibling DELETE answers 409 while the upload runs and 204 after it settles', async () => {
+    insertRow(realRow());
+    writeAllFiles();
+    const { app, services, guard } = await setup({ rag: true });
+    const block = blocker<unknown>();
+    const processUpload = vi.fn(() => block.promise);
+    services.markdownExtractor.processUpload = processUpload;
+
+    const upload = request(app).post('/api/rag/upload')
+      .field('scope', 'global')
+      .field('source_name', 'dup-book')
+      .attach('document', Buffer.from('# Global upload\n'), { filename: 'g.md', contentType: 'text/markdown' })
+      .then(r => r);
+    await vi.waitFor(() => expect(processUpload).toHaveBeenCalledTimes(1));
+    const calls = processUpload.mock.calls as unknown as unknown[][];
+    const claimKey = calls[0][6] as string;
+    expect(claimKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(calls[0].slice(0, 3)).toEqual(['global', null, 'dup-book']);
+    expect(guard.isIngesting(claimKey)).toBe(true);
+    expect(guard.isIngestingName('dup-book')).toBe(true);
+
+    const refused = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({ error: IMPORTING_TEXT });
+    expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
+    expect(rowOf(REAL)).toBeDefined();
+
+    block.release({ document: { id: claimKey }, chunks: [] });
+    const done = await upload;
+    expect(done.status).toBe(201);
+    expect(guard.isIngestingName('dup-book')).toBe(false);
+
+    const ok = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(ok.status).toBe(204);
+  });
+
+  it('a failing upload releases its claim', async () => {
+    const { app, services, guard } = await setup({ rag: true });
+    services.markdownExtractor.processUpload = vi.fn().mockRejectedValue(new Error('upload stub failure'));
+
+    const res = await request(app).post('/api/rag/upload')
+      .field('scope', 'global')
+      .field('source_name', 'dup-book')
+      .attach('document', Buffer.from('# Global upload\n'), { filename: 'g.md', contentType: 'text/markdown' });
+    expect(res.status).toBe(500);
+    expect(guard.isIngestingName('dup-book')).toBe(false);
+  });
+
+  it('an upload while a DELETE holds the name answers 409 and does no upload work', async () => {
+    const { app, services, guard } = await setup({ rag: true });
+    const processUpload = vi.fn();
+    services.markdownExtractor.processUpload = processUpload;
+    guard.beginDelete(CLAIM, 'dup-book');
+
+    const res = await request(app).post('/api/rag/upload')
+      .field('scope', 'global')
+      .field('source_name', 'dup-book')
+      .attach('document', Buffer.from('# Global upload\n'), { filename: 'g.md', contentType: 'text/markdown' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: DELETING_TEXT });
+    expect(processUpload).not.toHaveBeenCalled();
+    expect(guard.isIngestingName('dup-book')).toBe(false);
+    guard.endDelete(CLAIM, 'dup-book');
   });
 });

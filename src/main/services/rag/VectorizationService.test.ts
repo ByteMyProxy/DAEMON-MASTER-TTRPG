@@ -4,6 +4,7 @@ import { RESERVED_SOURCE_NAMES as SHARED_RESERVED_SOURCE_NAMES } from '../../../
 import { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
+import { ServiceUnavailableError } from '../../../shared/errors.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -87,6 +88,74 @@ describe('VectorizationService - vectorize', () => {
     await expect(
       vectorService.vectorizeDocument({ scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', [], 'test.pdf')
     ).rejects.toThrow('not available');
+  });
+
+  // Final epic review (L3): #289 moved the health check after the synchronous 'vectorizing' claim, which turned a
+  // 'ready' document into 'error' when ChromaDB was down. Second fix pass: the restore is opt-in (manual vectorize route
+  // only); import and re-index keep the pre-#289 behaviour (row ends 'error' with the fixed text).
+  function insertDoc(status: string): void {
+    const now = new Date().toISOString();
+    db.getDatabase().prepare(
+      'INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('00000000-0000-4000-8000-000000000001', 'Test', now, 'gritty', 0.1, 0);
+    db.getDatabase().prepare(
+      'INSERT INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run('doc-1', '00000000-0000-4000-8000-000000000001', 'test.pdf', 'hash', now, status, 'pdf');
+  }
+  function docRow(): { status: string; error_message: string | null } {
+    return db.getDatabase().prepare('SELECT status, error_message FROM documents WHERE id = ?').get('doc-1') as
+      { status: string; error_message: string | null };
+  }
+
+  it('opted in: leaves a ready document ready (and its error_message untouched) when ChromaDB is down, and still throws the 503', async () => {
+    insertDoc('ready');
+    (mockChromadb.isHealthy as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+
+    const err = await vectorService.vectorizeDocument(
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', [], 'test.pdf',
+      { restoreStatusIfUnavailable: true },
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ServiceUnavailableError);
+    expect((err as Error).message).toBe('ChromaDB is not available');
+    expect(docRow()).toEqual({ status: 'ready', error_message: null });
+  });
+
+  it('not opted in (import / re-index): a ready document ends error with the fixed text when ChromaDB is down', async () => {
+    insertDoc('ready');
+    (mockChromadb.isHealthy as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+
+    const err = await vectorService.vectorizeDocument(
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', [], 'test.pdf',
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(ServiceUnavailableError);
+    expect(docRow()).toEqual({ status: 'error', error_message: 'ChromaDB is not available' });
+  });
+
+  it.each(['vectorizing', 'chunking', 'error'])('opted in: a non-ready previous status (%s) is not restored; the row ends error', async (status) => {
+    insertDoc(status);
+    (mockChromadb.isHealthy as ReturnType<typeof vi.fn>).mockResolvedValue(false);
+
+    await expect(vectorService.vectorizeDocument(
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', [], 'test.pdf',
+      { restoreStatusIfUnavailable: true },
+    )).rejects.toThrow('ChromaDB is not available');
+
+    expect(docRow()).toEqual({ status: 'error', error_message: 'ChromaDB is not available' });
+  });
+
+  it('opted in: still ends the row error when a later step fails after a healthy check', async () => {
+    insertDoc('ready');
+    (mockChromadb.addDocuments as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('boom /secret/path'));
+    const chunks = [{ id: 'c1', document_id: 'doc-1', chunk_index: 0, content: 'text 1', page_start: 1, page_end: 1, token_count: 2 }];
+
+    await expect(vectorService.vectorizeDocument(
+      { scope: 'campaign', campaignId: '00000000-0000-4000-8000-000000000001' }, 'doc-1', chunks, 'test.pdf',
+      { restoreStatusIfUnavailable: true },
+    )).rejects.toThrow('boom');
+
+    expect(docRow()).toEqual({ status: 'error', error_message: 'Vectorization failed. See server logs for details.' });
   });
 
   it('builds enriched text and passes pre-computed embeddings to addDocuments', async () => {
