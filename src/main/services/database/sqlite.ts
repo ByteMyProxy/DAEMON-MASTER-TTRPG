@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { getDataDir } from '../../utils/dataDir.js';
+import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 
 export class DatabaseService {
   private db: Database.Database;
@@ -129,6 +130,9 @@ export class DatabaseService {
     }
     if (currentVersion < 32) {
       this.migrateToV32();
+    }
+    if (currentVersion < 33) {
+      this.migrateToV33();
     }
   }
 
@@ -1091,6 +1095,33 @@ export class DatabaseService {
     this.db.transaction(() => {
       this.db.exec(`ALTER TABLE sessions ADD COLUMN beat_chart TEXT`);
       this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(32);
+    })();
+  }
+
+  /**
+   * #288: wizard-seeded cyberware kept its install state in item_data (`active`, `location`, `installed_in`)
+   * with `slot = NULL`. Move it to the columns (forward-only). Row by row in TS so a malformed item_data row
+   * is skipped instead of aborting boot; item_data is never modified; `equipped` is not filtered (the old
+   * GearTab toggle may have set it).
+   */
+  private migrateToV33(): void {
+    this.db.transaction(() => {
+      const rows = this.db
+        .prepare(`SELECT id, item_data FROM character_inventory WHERE item_category = 'cyberware' AND slot IS NULL`)
+        .all() as Array<{ id: string; item_data: string | null }>;
+      const update = this.db.prepare('UPDATE character_inventory SET equipped = ?, slot = ? WHERE id = ?');
+      for (const row of rows) {
+        let parsed: unknown;
+        try {
+          parsed = typeof row.item_data === 'string' ? JSON.parse(row.item_data) : null;
+        } catch {
+          continue;
+        }
+        if (!isSeededCyberwareShape(parsed)) continue;
+        const cols = seededInstallColumns(parsed);
+        update.run(cols.equipped, cols.slot, row.id);
+      }
+      this.db.prepare('INSERT INTO schema_version (version) VALUES (?)').run(33);
     })();
   }
 

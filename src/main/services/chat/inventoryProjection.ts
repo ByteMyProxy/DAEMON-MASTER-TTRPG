@@ -1,4 +1,5 @@
 import { shieldRowHp } from '../../../shared/data/shields.js';
+import { readCyberware, type CyberwareLookup, type CyberwareState } from '../../../shared/data/cyberwareInstall.js';
 
 export interface GMInventoryItem {
   item_name: string;
@@ -7,18 +8,49 @@ export interface GMInventoryItem {
   equipped: boolean;
   /** Present only on shield rows (armor rows whose item data is a shield, issue #286). */
   shield_hp?: { current: number; max: number };
+  /** Present only on installed cyberware that is not working (issue #288). */
+  inactive?: true;
 }
+
+type ProjectionRow = {
+  id: string;
+  item_name: string;
+  item_category: string;
+  quantity: number;
+  equipped: number;
+  item_data: string;
+  slot?: string | null;
+  acquired_at?: string;
+};
 
 /**
  * O2: Project inventory to GM-relevant fields only. item_data is a full JSON blob (up to 4KB per
  * item); the GM needs name/category/qty/equipped, not the raw item definition. Saves ~1,000-1,500
  * tokens per turn. Shield rows add their own current/max HP; item_data is never projected.
+ * Cyberware (#288) is projected as equipped only when its install state is working; an installed
+ * row that is not working is projected `equipped: false, inactive: true`.
  */
 export function projectInventoryForGM(
-  items: ReadonlyArray<{ item_name: string; item_category: string; quantity: number; equipped: number; item_data: string }>,
+  items: ReadonlyArray<ProjectionRow>,
+  cyberwareLookup: CyberwareLookup,
 ): GMInventoryItem[] {
-  return items.map(({ item_name, item_category, quantity, equipped, item_data }) => {
+  const cyberwareRows = items.filter(i => i.item_category === 'cyberware');
+  const states = new Map<string, CyberwareState>(
+    readCyberware(
+      cyberwareRows.map(i => ({
+        id: i.id, item_name: i.item_name, item_data: i.item_data, equipped: i.equipped, slot: i.slot ?? null, acquired_at: i.acquired_at,
+      })),
+      cyberwareLookup,
+    ).map(s => [s.id, s]),
+  );
+  return items.map(({ id, item_name, item_category, quantity, equipped, item_data }) => {
     const projected: GMInventoryItem = { item_name, item_category, quantity, equipped: equipped === 1 };
+    if (item_category === 'cyberware') {
+      const state = states.get(id);
+      projected.equipped = state?.working === true;
+      if (equipped === 1 && !projected.equipped) projected.inactive = true;
+      return projected;
+    }
     const hp = shieldRowHp({ item_category, item_data });
     if (hp) projected.shield_hp = { current: hp.current, max: hp.max };
     return projected;

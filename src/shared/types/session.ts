@@ -50,7 +50,7 @@ export interface SnapshotNpcState {
 }
 
 export interface SnapshotEnvelope {
-  snapshot_version: 2 | 3;
+  snapshot_version: 2 | 3 | 4;
   captured_at: string;
   world_state: WorldState;
   session: Session | null;

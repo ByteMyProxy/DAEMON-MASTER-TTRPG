@@ -55,11 +55,14 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
   const [marketCategory, setMarketCategory] = useState<string | undefined>();
   const [marketSearch, setMarketSearch] = useState<string | undefined>();
+  const [marketFoundation, setMarketFoundation] = useState<string | undefined>();
 
-  function handleNavigate(tab: ValidTab, category?: string, search?: string) {
+  function handleNavigate(tab: ValidTab, category?: string, search?: string, foundation?: string) {
     setActiveTab(tab);
     if (category !== undefined) setMarketCategory(category);
     if (search !== undefined) setMarketSearch(search);
+    // Cleared on every navigation without a foundation, so a stale "Buy more" hint is never re-applied.
+    setMarketFoundation(foundation);
   }
 
   useEffect(() => {
@@ -116,7 +119,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab 
         </TabsContent>
         {characterId && (
           <TabsContent value="market">
-            <MarketPage characterId={characterId} initialCategory={marketCategory} initialSearch={marketSearch} />
+            <MarketPage characterId={characterId} initialCategory={marketCategory} initialSearch={marketSearch} initialFoundation={marketFoundation} />
           </TabsContent>
         )}
       </Tabs>

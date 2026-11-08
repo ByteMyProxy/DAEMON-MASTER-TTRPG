@@ -42,7 +42,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(32);
+    expect(version.version).toBe(33);
     db.close();
   });
 
@@ -464,7 +464,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(32);
+    expect(version.version).toBe(33);
     db2.close();
   });
 
@@ -532,7 +532,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(32);
+    expect(ver.version).toBe(33);
     db.close();
   });
 
@@ -761,7 +761,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(32);
+    expect(version.version).toBe(33);
     db.close();
   });
 
@@ -907,7 +907,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(32);
+    expect(version.version).toBe(33);
     db.close();
   });
 
@@ -929,7 +929,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(32);
+    expect(version.version).toBe(33);
     db.close();
   });
 
@@ -949,5 +949,77 @@ describe('DatabaseService - migrations', () => {
     expect(row.beat_chart).toBeNull();
 
     db.close();
+  });
+});
+
+// Issue #288 (plan: .omc/02_plans/issue-288.md, Phase 2). Stubs: fail until migrateToV33 exists.
+// Seam: open DatabaseService(TEST_DB), insert a character + rows, DELETE FROM schema_version WHERE version = 33,
+// close, reopen (migrate() re-runs V33 in the constructor).
+describe('V33: seeded cyberware rows move to equipped/slot (#288)', () => {
+  type Row = { id: string; equipped: number; slot: string | null; item_data: string };
+
+  function setupRows(rows: Array<{ id: string; category?: string; data: string; equipped: 0 | 1; slot: string | null }>): void {
+    const db = new DatabaseService(TEST_DB);
+    const raw = db.getDatabase();
+    const now = '2026-01-01T00:00:00.000Z';
+    raw.prepare('INSERT INTO characters (id, name, role, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('char-1', 'Test', 'Solo', '{}', now, now);
+    const insert = raw.prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, 'char-1', ?, ?, ?, ?, 1, 0, ?, ?, ?)
+    `);
+    for (const r of rows) insert.run(r.id, `k:${r.id}`, r.id, r.category ?? 'cyberware', r.data, now, r.equipped, r.slot);
+    raw.prepare('DELETE FROM schema_version WHERE version = 33').run();
+    db.close();
+  }
+
+  function readRow(db: DatabaseService, id: string): Row {
+    return db.getDatabase().prepare('SELECT id, equipped, slot, item_data FROM character_inventory WHERE id = ?').get(id) as Row;
+  }
+
+  it('backfills seeded rows and leaves market rows and already-sided rows alone', () => {
+    const rows = [
+      { id: 'opt-right', data: JSON.stringify({ humanity_cost: 2, installed_in: 'Cybereye:right' }), equipped: 0 as const, slot: null },
+      { id: 'eye-toggled', data: JSON.stringify({ humanity_cost: 7, location: 'left' }), equipped: 1 as const, slot: null },
+      { id: 'inactive', data: JSON.stringify({ humanity_cost: 2, active: false, location: 'left' }), equipped: 1 as const, slot: null },
+      { id: 'market', data: JSON.stringify({ humanity_loss: '2d6' }), equipped: 0 as const, slot: null },
+      { id: 'sided', data: JSON.stringify({ humanity_cost: 7, location: 'right' }), equipped: 1 as const, slot: 'left' },
+      { id: 'armor', category: 'armor', data: JSON.stringify({ humanity_cost: 1 }), equipped: 0 as const, slot: null },
+    ];
+    setupRows(rows);
+    const db = new DatabaseService(TEST_DB);
+    expect(readRow(db, 'opt-right')).toMatchObject({ equipped: 1, slot: 'right' });
+    expect(readRow(db, 'eye-toggled')).toMatchObject({ equipped: 1, slot: 'left' });
+    expect(readRow(db, 'inactive')).toMatchObject({ equipped: 0, slot: null });
+    expect(readRow(db, 'market')).toMatchObject({ equipped: 0, slot: null });
+    expect(readRow(db, 'sided')).toMatchObject({ equipped: 1, slot: 'left' });
+    expect(readRow(db, 'armor')).toMatchObject({ equipped: 0, slot: null });
+    for (const r of rows) expect(readRow(db, r.id).item_data).toBe(r.data);
+    db.close();
+  });
+
+  it('a malformed item_data row does not abort boot and is left unchanged', () => {
+    setupRows([
+      { id: 'bad', data: 'not json', equipped: 0, slot: null },
+      { id: 'good', data: JSON.stringify({ humanity_cost: 7, location: 'left' }), equipped: 0, slot: null },
+    ]);
+    let db: DatabaseService | undefined;
+    expect(() => { db = new DatabaseService(TEST_DB); }).not.toThrow();
+    const v33 = db!.getDatabase().prepare('SELECT version FROM schema_version WHERE version = 33').get();
+    expect(v33).toBeDefined();
+    expect(readRow(db!, 'bad')).toMatchObject({ equipped: 0, slot: null, item_data: 'not json' });
+    expect(readRow(db!, 'good')).toMatchObject({ equipped: 1, slot: 'left' });
+    db!.close();
+  });
+
+  it('V33 runs once: a later uninstall of a seeded row survives a reopen', () => {
+    setupRows([{ id: 'eye', data: JSON.stringify({ humanity_cost: 7, location: 'left' }), equipped: 0, slot: null }]);
+    const first = new DatabaseService(TEST_DB);
+    expect(readRow(first, 'eye')).toMatchObject({ equipped: 1, slot: 'left' });
+    first.getDatabase().prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ?').run('eye');
+    first.close();
+    const second = new DatabaseService(TEST_DB);
+    expect(readRow(second, 'eye')).toMatchObject({ equipped: 0, slot: null });
+    second.close();
   });
 });

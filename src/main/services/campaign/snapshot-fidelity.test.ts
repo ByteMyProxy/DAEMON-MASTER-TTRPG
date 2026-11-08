@@ -6,6 +6,8 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import type { WorldState } from '../../../shared/types/session.js';
+import Ajv from 'ajv';
+import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
 
 const TEST_DIR = './test-data-snapshot-fidelity';
 const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
@@ -32,8 +34,8 @@ function seedInventory(db: DatabaseService, charId: string) {
     'INSERT INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
   ).run(charId, 1000, now);
   db.getDatabase().prepare(
-    'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run('item-1', charId, 'pistol', 'Pistol', 'weapon', '{}', 1, 500, now, 0);
+    'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run('item-1', charId, 'pistol', 'Pistol', 'weapon', '{}', 1, 500, now, 0, null);
   db.getDatabase().prepare(
     'INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).run('tx-1', charId, 'purchase', -500, 500, 'Bought pistol', null, now);
@@ -267,5 +269,278 @@ describe('Snapshot fidelity', () => {
     await expect(
       sessionManager.restoreSnapshot(snapshot.id, otherCampaign.id)
     ).rejects.toThrow('not found');
+  });
+});
+
+// Issue #288 (plan: .omc/02_plans/issue-288.md, Phase 2). Stubs: fail until snapshot_version 4 captures/restores `slot`
+// and restore of a version < 4 envelope normalizes seeded cyberware rows with seededInstallColumns.
+describe('snapshot cyberware install state (#288)', () => {
+  const CHAR_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const CHAR_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const validateEnvelope = new Ajv().compile(SnapshotEnvelopeSchema);
+  let snapCounter = 0;
+
+  type Row = { id: string; character_id: string; equipped: number; slot: string | null };
+
+  function assignA(): void {
+    insertCharacter(db, CHAR_A);
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = ? WHERE id = ?').run(campaignId, CHAR_A);
+  }
+
+  function item(id: string, category: string, data: unknown, equipped: 0 | 1, opts: { slot?: string | null; acquired_at?: string; character_id?: string } = {}) {
+    return {
+      id,
+      character_id: opts.character_id ?? CHAR_A,
+      item_key: `k:${id}`,
+      item_name: id,
+      item_category: category,
+      item_data: typeof data === 'string' ? data : JSON.stringify(data),
+      quantity: 1,
+      purchase_price: 100,
+      acquired_at: opts.acquired_at ?? '2026-01-01T00:00:00.000Z',
+      equipped,
+      ...(opts.slot !== undefined ? { slot: opts.slot } : {}),
+    };
+  }
+
+  function envelope(version: 2 | 3 | 4, items: unknown[], extra: Record<string, unknown> = {}) {
+    return {
+      snapshot_version: version,
+      captured_at: new Date().toISOString(),
+      world_state: BLANK_WORLD_STATE,
+      session: null,
+      messages: [],
+      inventory: { character_id: CHAR_A, balance: 1000, items, transactions: [], wishlist: [] },
+      ...extra,
+    };
+  }
+
+  async function writeSnapshot(env: unknown): Promise<string> {
+    const snap = await sessionManager.saveSnapshot(campaignId, `hand-${++snapCounter}`);
+    await fsp.writeFile(path.join(TEST_DIR, snap.data_path), JSON.stringify(env));
+    return snap.id;
+  }
+
+  async function restoreEnvelope(env: unknown): Promise<void> {
+    const id = await writeSnapshot(env);
+    await sessionManager.restoreSnapshot(id, campaignId);
+  }
+
+  function row(id: string): Row | undefined {
+    return db.getDatabase().prepare('SELECT id, character_id, equipped, slot FROM character_inventory WHERE id = ?').get(id) as Row | undefined;
+  }
+
+  function count(table: string, charId: string): number {
+    return (db.getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE character_id = ?`).get(charId) as { n: number }).n;
+  }
+
+  it('v4 round-trip keeps slot on a cyberware row', async () => {
+    assignA();
+    db.getDatabase().prepare(
+      'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('eye', CHAR_A, 'cyberware:Cybereye', 'Cybereye', 'cyberware', JSON.stringify({ name: 'Cybereye', humanity_loss: '2d6' }), 1, 100, '2026-01-01T00:00:00.000Z', 1, 'left');
+    const snap = await sessionManager.saveSnapshot(campaignId, 'v4-roundtrip');
+    const written = JSON.parse(await fsp.readFile(path.join(TEST_DIR, snap.data_path), 'utf8'));
+    expect(written.snapshot_version).toBe(4);
+    expect(written.inventory.items[0].slot).toBe('left');
+    expect(validateEnvelope(written)).toBe(true);
+    const { slot: _slot, ...noSlot } = written.inventory.items[0];
+    expect(validateEnvelope({ ...written, inventory: { ...written.inventory, items: [noSlot] } })).toBe(true);
+
+    db.getDatabase().prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ?').run('eye');
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(row('eye')).toMatchObject({ equipped: 1, slot: 'left' });
+  });
+
+  it('v4 envelope with a slot value outside the enum is rejected', async () => {
+    assignA();
+    seedInventory(db, CHAR_A);
+    const id = await writeSnapshot(envelope(4, [item('wing-item', 'cyberware', {}, 1, { slot: 'wing' })]));
+    await expect(sessionManager.restoreSnapshot(id, campaignId)).rejects.toThrow('Invalid snapshot envelope');
+    expect(row('item-1')).toMatchObject({ equipped: 0, slot: null });
+    expect(row('wing-item')).toBeUndefined();
+    // control: the same envelope with an enum slot is accepted
+    await restoreEnvelope(envelope(4, [item('wing-item', 'cyberware', {}, 1, { slot: 'left' })]));
+    expect(row('wing-item')).toMatchObject({ equipped: 1, slot: 'left' });
+  });
+
+  it('v4 restore drops a slot on the wrong category and keeps at most one equipped armor row per slot', async () => {
+    assignA();
+    const shield = { hp: 10, covers: ['body'] };
+    await restoreEnvelope(envelope(4, [
+      item('weapon', 'weapon', {}, 1, { slot: 'left' }),
+      item('cw', 'cyberware', {}, 1, { slot: 'shield' }),
+      item('armor-right', 'armor', { sp: 11, covers: ['body'] }, 1, { slot: 'right' }),
+      item('s1', 'armor', shield, 1, { slot: 'shield', acquired_at: '2026-01-01T00:00:00.000Z' }),
+      item('s2', 'armor', shield, 1, { slot: 'shield', acquired_at: '2026-01-02T00:00:00.000Z' }),
+      item('head-off', 'armor', { sp: 11, covers: ['head'] }, 0, { slot: 'head' }),
+    ]));
+    expect(row('weapon')).toMatchObject({ equipped: 1, slot: null });
+    expect(row('cw')).toMatchObject({ equipped: 1, slot: null });
+    expect(row('armor-right')).toMatchObject({ slot: null });
+    expect(row('s1')).toMatchObject({ equipped: 1, slot: 'shield' });
+    expect(row('s2')).toMatchObject({ equipped: 0, slot: null });
+    expect(row('head-off')).toMatchObject({ equipped: 0, slot: null });
+  });
+
+  it('v4 restore keeps equipped armor rows with a NULL slot (no dedupe on NULL)', async () => {
+    assignA();
+    await restoreEnvelope(envelope(4, [
+      item('a1', 'armor', { sp: 11, covers: ['head', 'body'] }, 1, { slot: null }),
+      item('a2', 'armor', { sp: 7, covers: ['head', 'body'] }, 1, { slot: null }),
+    ]));
+    expect(row('a1')).toMatchObject({ equipped: 1, slot: null });
+    expect(row('a2')).toMatchObject({ equipped: 1, slot: null });
+  });
+
+  it("v4 restore keeps slot 'shield' only on a shield row", async () => {
+    assignA();
+    await restoreEnvelope(envelope(4, [
+      item('not-shield', 'armor', { sp: 11, covers: ['body'] }, 1, { slot: 'shield' }),
+      item('real-shield', 'armor', { hp: 10, covers: ['body'] }, 1, { slot: 'shield' }),
+    ]));
+    expect(row('not-shield')).toMatchObject({ equipped: 1, slot: null });
+    expect(row('real-shield')).toMatchObject({ equipped: 1, slot: 'shield' });
+  });
+
+  it("equipped shields dedupe on key 'shield' whatever their slot (v3 and v4); NULL-slot non-shield armor is exempt", async () => {
+    assignA();
+    for (const version of [3, 4] as const) {
+      const slotOpt = version === 4 ? { slot: null } : {};
+      await restoreEnvelope(envelope(version, [
+        item('h1', 'armor', { hp: 10 }, 1, { ...slotOpt, acquired_at: '2026-01-01T00:00:00.000Z' }),
+        item('h2', 'armor', { hp: 10 }, 1, { ...slotOpt, acquired_at: '2026-01-02T00:00:00.000Z' }),
+        item('a1', 'armor', { sp: 11, covers: ['head', 'body'] }, 1, slotOpt),
+        item('a2', 'armor', { sp: 7, covers: ['head', 'body'] }, 1, slotOpt),
+      ]));
+      expect(row('h1')).toMatchObject({ equipped: 1, slot: 'shield' });
+      expect(row('h2')).toMatchObject({ equipped: 0, slot: null });
+      expect(row('a1')).toMatchObject({ equipped: 1, slot: null });
+      expect(row('a2')).toMatchObject({ equipped: 1, slot: null });
+    }
+  });
+
+  it('restore rejects an envelope whose inventory belongs to another character', async () => {
+    assignA();
+    seedInventory(db, CHAR_A);
+    const other = await campaignManager.create({ name: 'Other', tone: 'gritty' });
+    insertCharacter(db, CHAR_B);
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = ? WHERE id = ?').run(other.id, CHAR_B);
+    db.getDatabase().prepare(
+      'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('b-item', CHAR_B, 'k', 'B Item', 'gear', '{}', 1, 1, '2026-01-01T00:00:00.000Z', 0);
+
+    const session = await sessionManager.startSession(campaignId);
+    db.getDatabase().prepare(
+      'INSERT INTO messages (id, session_id, campaign_id, role, content, metadata_json, feedback_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('msg-keep', session.id, campaignId, 'player', 'hi', null, null, new Date().toISOString());
+
+    const env = envelope(4, [item('evil', 'gear', {}, 0, { character_id: CHAR_B })], {
+      session: { ...session, ended_at: null },
+      messages: [],
+    });
+    (env.inventory as { character_id: string }).character_id = CHAR_B;
+    const id = await writeSnapshot(env);
+    const worldStatePath = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json');
+    await fsp.writeFile(worldStatePath, JSON.stringify({ facts: ['before-restore'] }));
+    const sessionsBefore = db.getDatabase().prepare('SELECT id, ended_at FROM sessions WHERE campaign_id = ?').all(campaignId);
+
+    await expect(sessionManager.restoreSnapshot(id, campaignId))
+      .rejects.toThrow('Snapshot inventory does not belong to this campaign');
+
+    expect(row('b-item')).toBeDefined();
+    expect(row('evil')).toBeUndefined();
+    expect(row('item-1')).toMatchObject({ character_id: CHAR_A });
+    expect(count('character_transactions', CHAR_A)).toBe(1);
+    expect(db.getDatabase().prepare('SELECT id, ended_at FROM sessions WHERE campaign_id = ?').all(campaignId)).toEqual(sessionsBefore);
+    expect(db.getDatabase().prepare('SELECT id FROM messages WHERE session_id = ?').all(session.id)).toEqual([{ id: 'msg-keep' }]);
+    expect(JSON.parse(await fsp.readFile(worldStatePath, 'utf8'))).toEqual({ facts: ['before-restore'] });
+  });
+
+  it('ownership check runs only when envelope.inventory is present: a no-character campaign restores', async () => {
+    await restoreEnvelope({
+      ...envelope(4, []),
+      inventory: null,
+      world_state: { ...BLANK_WORLD_STATE, npcs: [{ name: 'Rogue' }] },
+    });
+    const restored = JSON.parse(await fsp.readFile(path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json'), 'utf8'));
+    expect(restored.npcs[0].name).toBe('Rogue');
+    expect((db.getDatabase().prepare('SELECT COUNT(*) AS n FROM character_inventory').get() as { n: number }).n).toBe(0);
+  });
+
+  it('restore ignores per-row character_id and writes every row to the verified campaign character', async () => {
+    assignA();
+    const other = await campaignManager.create({ name: 'Other', tone: 'gritty' });
+    insertCharacter(db, CHAR_B);
+    db.getDatabase().prepare('UPDATE characters SET campaign_id = ? WHERE id = ?').run(other.id, CHAR_B);
+    seedInventory(db, CHAR_B);
+    db.getDatabase().prepare(
+      'INSERT INTO character_wishlist (id, character_id, item_key, item_name, item_data, added_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run('b-wish', CHAR_B, 'k:b', 'B Wish', '{}', '2026-01-01T00:00:00.000Z');
+    const before = ['character_inventory', 'character_transactions', 'character_wishlist', 'character_money'].map(t => count(t, CHAR_B));
+
+    const env = envelope(4, [item('x-item', 'gear', {}, 0, { character_id: CHAR_B })]);
+    env.inventory.balance = 777;
+    (env.inventory as { transactions: unknown[] }).transactions = [{
+      id: 'x-tx', character_id: CHAR_B, type: 'adjustment', amount: 1, balance_after: 777, description: 'x', item_ids: null, created_at: '2026-01-01T00:00:00.000Z',
+    }];
+    (env.inventory as { wishlist: unknown[] }).wishlist = [{
+      id: 'x-wish', character_id: CHAR_B, item_key: 'k:x', item_name: 'X', item_data: '{}', added_at: '2026-01-01T00:00:00.000Z',
+    }];
+    await restoreEnvelope(env);
+
+    expect(row('x-item')).toMatchObject({ character_id: CHAR_A });
+    expect((db.getDatabase().prepare('SELECT character_id FROM character_transactions WHERE id = ?').get('x-tx') as { character_id: string }).character_id).toBe(CHAR_A);
+    expect((db.getDatabase().prepare('SELECT character_id FROM character_wishlist WHERE id = ?').get('x-wish') as { character_id: string }).character_id).toBe(CHAR_A);
+    expect((db.getDatabase().prepare('SELECT balance FROM character_money WHERE character_id = ?').get(CHAR_A) as { balance: number }).balance).toBe(777);
+    expect(['character_inventory', 'character_transactions', 'character_wishlist', 'character_money'].map(t => count(t, CHAR_B))).toEqual(before);
+    expect((db.getDatabase().prepare('SELECT balance FROM character_money WHERE character_id = ?').get(CHAR_B) as { balance: number }).balance).toBe(1000);
+  });
+
+  it('v4 restore trusts the columns: an uninstalled seeded row stays uninstalled', async () => {
+    assignA();
+    db.getDatabase().prepare(
+      'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run('seeded-eye', CHAR_A, 'cyberware:Cybereye', 'Cybereye', 'cyberware',
+      JSON.stringify({ name: 'Cybereye', humanity_cost: 7, active: true, location: 'left' }), 1, 100, '2026-01-01T00:00:00.000Z', 0, null);
+    const snap = await sessionManager.saveSnapshot(campaignId, 'v4-trust');
+    await sessionManager.restoreSnapshot(snap.id, campaignId);
+    expect(row('seeded-eye')).toMatchObject({ equipped: 0, slot: null });
+  });
+
+  it('v3 envelope: a seeded row installed_in Cybereye:left restores as equipped 1, slot left', async () => {
+    assignA();
+    await restoreEnvelope(envelope(3, [
+      item('seeded-opt', 'cyberware', { humanity_cost: 3, installed_in: 'Cybereye:left' }, 0),
+      item('market-eye', 'cyberware', { humanity_loss: '2d6' }, 1),
+    ]));
+    expect(row('seeded-opt')).toMatchObject({ equipped: 1, slot: 'left' });
+    expect(row('market-eye')).toMatchObject({ equipped: 1, slot: null });
+  });
+
+  it('chain: pre-V33 snapshot file -> DB upgrade -> restore gives the same columns as V33', async () => {
+    assignA();
+    const insert = db.getDatabase().prepare(
+      'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    const inactive = { humanity_cost: 2, active: false, location: 'right' };
+    const eyeRight = { humanity_cost: 7, location: 'right' };
+    insert.run('inactive', CHAR_A, 'k:i', 'Inactive', 'cyberware', JSON.stringify(inactive), 1, 1, '2026-01-01T00:00:00.000Z', 0, null);
+    insert.run('eye-right', CHAR_A, 'k:e', 'Cybereye', 'cyberware', JSON.stringify(eyeRight), 1, 1, '2026-01-01T00:00:00.000Z', 1, null);
+    db.getDatabase().prepare('DELETE FROM schema_version WHERE version = 33').run();
+    // A pre-#288 build wrote v3 envelopes from these pre-V33 columns (no slot key).
+    const id = await writeSnapshot(envelope(3, [item('inactive', 'cyberware', inactive, 0), item('eye-right', 'cyberware', eyeRight, 1)]));
+
+    db.close();
+    db = new DatabaseService(TEST_DB);
+    campaignManager = new CampaignManager(db, TEST_DIR);
+    sessionManager = new SessionManager(db, campaignManager, TEST_DIR);
+    const afterV33 = { inactive: row('inactive'), eye: row('eye-right') };
+    expect(afterV33.inactive).toMatchObject({ equipped: 0, slot: null });
+    expect(afterV33.eye).toMatchObject({ equipped: 1, slot: 'right' });
+
+    await sessionManager.restoreSnapshot(id, campaignId);
+    expect(row('inactive')).toEqual(afterV33.inactive);
+    expect(row('eye-right')).toEqual(afterV33.eye);
   });
 });

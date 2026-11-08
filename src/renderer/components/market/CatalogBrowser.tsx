@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Heart, ExternalLink, Search, ShoppingCart } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -7,8 +7,11 @@ import { apiClient } from '@/lib/api';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCartStore } from '@/state/cartStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
+import { readCyberware, foundationSlotSummary } from '@shared/data/cyberwareInstall';
 import { armorSections } from './armorSections';
+import { initialFoundationStep } from './initialFoundation';
 
 /* ── Interfaces ─────────────────────────────────────────────────────────────── */
 
@@ -34,6 +37,7 @@ interface CatalogEntry {
   slot_cost?: number;
   requires?: string;
   max_per_character?: number;
+  paired?: boolean;
 }
 
 interface CatalogData {
@@ -50,6 +54,8 @@ interface CatalogBrowserProps {
   characterId: string;
   initialCategory?: string;
   initialSearch?: string;
+  /** "Buy more" hint from the Cyberware tab; applied once per distinct value (#288). */
+  initialFoundation?: string;
 }
 
 /* ── Constants ──────────────────────────────────────────────────────────────── */
@@ -71,9 +77,6 @@ const SIDEBAR_LABELS: Record<string, string> = {
   ammunition: 'AMMO',
 };
 
-// T1-3: Prototype-pollution key stripping
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
 /* ── Data utilities ─────────────────────────────────────────────────────────── */
 
 function normalizeCost(item: Record<string, unknown>): number {
@@ -86,18 +89,6 @@ function normalizeAvailability(item: Record<string, unknown>): string | undefine
   const av = item.availability;
   if (typeof av === 'string') return av.replace(/_/g, ' ');
   return undefined;
-}
-
-/** T1-3: Safe JSON.parse that strips prototype-pollution keys */
-function safeParseItemData(raw: string): Record<string, unknown> {
-  try {
-    const result = JSON.parse(raw);
-    if (typeof result === 'object' && result !== null) {
-      for (const key of PROTO_KEYS) delete (result as Record<string, unknown>)[key];
-      return result as Record<string, unknown>;
-    }
-  } catch { /* ignore malformed JSON */ }
-  return {};
 }
 
 function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
@@ -148,6 +139,7 @@ function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
           slot_cost: typeof item.slot_cost === 'number' ? item.slot_cost : undefined,
           requires: typeof item.requires === 'string' ? item.requires : undefined,
           max_per_character: typeof item.max_per_character === 'number' ? item.max_per_character : undefined,
+          paired: item.paired === true ? true : undefined,
         }),
       });
     }
@@ -260,11 +252,17 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   const ownedCount = inventoryItems.filter((i) => i.item_key === entry.itemKey).length;
   const isOwned = entry.max_per_character !== undefined && ownedCount >= entry.max_per_character;
 
+  // Paired cyberware (one per eye/leg) is sold as a two-copy pair at the per-copy price (#288).
+  const isPaired = entry.category === 'cyberware' && entry.paired === true;
+
   const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
 
   function handleAddToCart(e: React.MouseEvent) {
     e.stopPropagation();
-    useCartStore.getState().addItem({ itemKey: entry.itemKey, name: entry.name, cost: entry.cost, category: entry.category });
+    useCartStore.getState().addItem({
+      itemKey: entry.itemKey, name: entry.name, cost: entry.cost, category: entry.category,
+      ...(isPaired && { paired: true }),
+    });
   }
 
   async function handleToggleWishlist(e: React.MouseEvent) {
@@ -296,7 +294,10 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
       >
         <span className={`font-medium truncate text-xs ${isExpanded ? 'text-neon-cyan' : 'text-text'}`}>{entry.name}</span>
         <span className="text-right text-danger font-mono text-[10px]">{statValue}</span>
-        <span className="text-right font-mono text-neon-cyan text-[11px]">{entry.cost}eb</span>
+        <span className="text-right font-mono text-neon-cyan text-[11px]">
+          {entry.cost}eb
+          {isPaired && <span className="block text-[9px] text-text-muted">per copy</span>}
+        </span>
         <div className="flex gap-1 items-center shrink-0">
           <Button
             variant="ghost"
@@ -336,10 +337,14 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
                 ${variant === 'danger' ? 'border-danger text-danger hover:border-danger hover:text-danger' : ''}
                 ${variant === 'default' ? 'text-text-muted hover:text-neon-cyan' : ''}
               `}
-              title="Add to cart"
+              title={isPaired ? 'Add a pair (one per side) to cart' : 'Add to cart'}
             >
-              <ShoppingCart className="w-3 h-3 mr-1" />
-              CART
+              {isPaired ? 'Add pair (2)' : (
+                <>
+                  <ShoppingCart className="w-3 h-3 mr-1" />
+                  CART
+                </>
+              )}
             </Button>
           )}
         </div>
@@ -392,7 +397,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
 
 /* ── Main component ─────────────────────────────────────────────────────────── */
 
-export function CatalogBrowser({ characterId, initialCategory, initialSearch }: CatalogBrowserProps) {
+export function CatalogBrowser({ characterId, initialCategory, initialSearch, initialFoundation }: CatalogBrowserProps) {
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -406,6 +411,10 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
 
   const { balance, items: inventoryItems } = useInventoryStore();
   const cartTotal = useCartStore((s) => s.total);
+  const lookup = useCyberwareLookup();
+  // Last applied "Buy more" foundation hint: each distinct value is applied once, so a catalog
+  // refresh (new lookup) never overrides the player's own foundation choice.
+  const appliedFoundation = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (initialCategory) {
@@ -413,6 +422,17 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
       if (initialCategory === 'cyberware') setCyberwareExpanded(true);
     }
   }, [initialCategory]);
+
+  useEffect(() => {
+    const step = initialFoundationStep(initialFoundation, appliedFoundation.current, lookup);
+    appliedFoundation.current = step.nextApplied;
+    if (step.apply && step.foundation !== undefined) {
+      setSelectedCategory('cyberware');
+      setCyberwareExpanded(true);
+      setSelectedBorgware(false);
+      setSelectedFoundation(step.foundation);
+    }
+  }, [initialFoundation, lookup]);
 
   useEffect(() => {
     if (initialSearch !== undefined) setSearch(initialSearch);
@@ -431,12 +451,15 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
       });
   }, []);
 
-  // T1-4: Parse all cyberware inventory items once, reuse in slot math
-  const parsedCyberwareInventory = useMemo(() =>
-    inventoryItems
-      .filter((i) => i.item_category === 'cyberware')
-      .map((i) => ({ ...i, parsed: safeParseItemData(i.item_data) })),
-    [inventoryItems]
+  // Install state of the owned cyberware, shared with the Cyberware tab (#288)
+  const cyberwareStates = useMemo(() =>
+    readCyberware(
+      inventoryItems
+        .filter((i) => i.item_category === 'cyberware')
+        .map((i) => ({ ...i, slot: i.slot ?? null })),
+      lookup,
+    ),
+    [inventoryItems, lookup]
   );
 
   // Distinct foundation names from catalog — restricted to FOUNDATION_SLOTS keys to
@@ -445,48 +468,13 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
     const seen = new Set<string>();
     const result: string[] = [];
     for (const e of catalog) {
-      if (e.category === 'cyberware' && e.foundational && e.name in FOUNDATION_SLOTS && !seen.has(e.name)) {
+      if (e.category === 'cyberware' && e.foundational && Object.prototype.hasOwnProperty.call(FOUNDATION_SLOTS, e.name) && !seen.has(e.name)) {
         seen.add(e.name);
         result.push(e.name);
       }
     }
     return result;
   }, [catalog]);
-
-  // Foundations with max_per_character=2 (Cybereye, Cyberarm, Cyberleg) — shown as L/R sub-items
-  const pairedFoundations = useMemo(() => {
-    const set = new Set<string>();
-    for (const e of catalog) {
-      if (e.category === 'cyberware' && e.foundational && e.max_per_character === 2) set.add(e.name);
-    }
-    return set;
-  }, [catalog]);
-
-  // Slot usage for a foundation, optionally scoped to a specific L/R slot
-  function getFoundationSlotInfo(
-    foundationName: string,
-    slot?: 'left' | 'right',
-  ): { usedSlots: number; totalSlots: number } {
-    const totalSlots =
-      catalog.find((e) => e.name === foundationName && e.foundational)?.slots_provided
-      ?? FOUNDATION_SLOTS[foundationName]
-      ?? 0;
-    const usedSlots = parsedCyberwareInventory
-      .filter((p) => {
-        // market items use `requires`; wizard-seeded items use `installed_in` (may be "Name:left")
-        const parentRef =
-          (p.parsed.requires as string | undefined) ??
-          (p.parsed.installed_in as string | undefined)?.split(':')[0];
-        if (parentRef !== foundationName) return false;
-        if (!slot) return true;
-        // Per-slot filter: check inv.slot (market) or installed_in suffix (seeded)
-        if (p.slot === slot) return true;
-        const installedInSuffix = (p.parsed.installed_in as string | undefined)?.split(':')[1];
-        return installedInSuffix === slot;
-      })
-      .reduce((sum, p) => sum + ((p.parsed.slot_cost as number | undefined) ?? 1), 0);
-    return { usedSlots, totalSlots };
-  }
 
   // Category item counts for sidebar badges
   const categoryCounts = useMemo(() => {
@@ -569,13 +557,15 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
     return <p className="text-sm text-danger py-4">{error}</p>;
   }
 
-  // Foundation detail panel state
-  const foundationSlotInfo = selectedFoundation ? getFoundationSlotInfo(selectedFoundation) : null;
-  const foundationIsPaired = selectedFoundation ? pairedFoundations.has(selectedFoundation) : false;
-  const foundationSlotInfoLeft  = foundationIsPaired && selectedFoundation ? getFoundationSlotInfo(selectedFoundation, 'left')  : null;
-  const foundationSlotInfoRight = foundationIsPaired && selectedFoundation ? getFoundationSlotInfo(selectedFoundation, 'right') : null;
+  // Foundation detail panel state: same counters as the sidebar and the Cyberware tab (#288)
+  const foundationSlots = selectedFoundation ? foundationSlotSummary(cyberwareStates, selectedFoundation, lookup) : [];
+  const foundationSlotInfo = foundationSlots.length === 1 ? foundationSlots[0] : null;
+  const foundationSlotInfoLeft = foundationSlots.find((s) => s.side === 'left') ?? null;
+  const foundationSlotInfoRight = foundationSlots.find((s) => s.side === 'right') ?? null;
+  const foundationIsPaired = foundationSlotInfoLeft !== null && foundationSlotInfoRight !== null;
   const foundationOwnedCount = selectedFoundation
-    ? inventoryItems.filter((i) => i.item_category === 'cyberware' && i.item_name === selectedFoundation).length
+    ? inventoryItems.filter((i) => i.item_category === 'cyberware'
+      && i.item_name.toLowerCase() === selectedFoundation.toLowerCase()).length
     : 0;
   const isFoundationOwned = foundationOwnedCount > 0;
   const foundationCatalogEntry = selectedFoundation
@@ -598,19 +588,18 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
             {cat === 'cyberware' && cyberwareExpanded && (
               <>
                 {foundations.flatMap((foundationName) => {
-                  if (pairedFoundations.has(foundationName)) {
-                    // Paired foundation (Cybereye, Cyberarm, Cyberleg): show L and R sub-items
-                    return (['left', 'right'] as const).map((side) => {
-                      const { usedSlots, totalSlots } = getFoundationSlotInfo(foundationName, side);
-                      const isOwnedThisSide = inventoryItems.some(
-                        (i) => i.item_category === 'cyberware' && i.item_name === foundationName && i.slot === side
-                      );
+                  const entries = foundationSlotSummary(cyberwareStates, foundationName, lookup);
+                  if (entries.length === 2) {
+                    // Sided foundation (Cybereye, Cyberarm, Cyberleg): one sub-item per side
+                    return entries.map((entry) => {
+                      // A valid installed instance on that side (not merely owned)
+                      const isOwnedThisSide = entry.installed;
                       return (
                         <FoundationSubItem
-                          key={`${foundationName}:${side}`}
-                          name={`${foundationName} (${side})`}
-                          usedSlots={usedSlots}
-                          totalSlots={totalSlots}
+                          key={entry.key}
+                          name={`${foundationName} (${entry.side})`}
+                          usedSlots={entry.used}
+                          totalSlots={entry.capacity}
                           isOwned={isOwnedThisSide}
                           isSelected={selectedFoundation === foundationName}
                           onClick={() => handleFoundationSelect(foundationName)}
@@ -618,16 +607,16 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
                       );
                     });
                   }
-                  const { usedSlots, totalSlots } = getFoundationSlotInfo(foundationName);
+                  const [entry] = entries;
                   const ownedCount = inventoryItems.filter(
-                    (i) => i.item_category === 'cyberware' && i.item_name === foundationName
+                    (i) => i.item_category === 'cyberware' && i.item_name.toLowerCase() === foundationName.toLowerCase()
                   ).length;
                   return [
                     <FoundationSubItem
                       key={foundationName}
                       name={foundationName}
-                      usedSlots={usedSlots}
-                      totalSlots={totalSlots}
+                      usedSlots={entry.used}
+                      totalSlots={entry.capacity}
                       isOwned={ownedCount > 0}
                       isSelected={selectedFoundation === foundationName}
                       onClick={() => handleFoundationSelect(foundationName)}
@@ -695,13 +684,13 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch }: 
                 {selectedFoundation}
                 {foundationIsPaired && foundationSlotInfoLeft && foundationSlotInfoRight ? (
                   <span className="ml-2 text-xs text-text-muted font-mono">
-                    L: {foundationSlotInfoLeft.usedSlots}/{foundationSlotInfoLeft.totalSlots}
+                    L: {foundationSlotInfoLeft.used}/{foundationSlotInfoLeft.capacity}
                     {' · '}
-                    R: {foundationSlotInfoRight.usedSlots}/{foundationSlotInfoRight.totalSlots}
+                    R: {foundationSlotInfoRight.used}/{foundationSlotInfoRight.capacity}
                   </span>
                 ) : foundationSlotInfo ? (
                   <span className="ml-2 text-xs text-text-muted font-mono">
-                    {foundationSlotInfo.usedSlots} / {foundationSlotInfo.totalSlots} Slots
+                    {foundationSlotInfo.used} / {foundationSlotInfo.capacity} Slots
                   </span>
                 ) : null}
               </h4>

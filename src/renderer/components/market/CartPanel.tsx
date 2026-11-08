@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { ShoppingCart, Trash2, Minus, Plus } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { useCartStore } from '@/state/cartStore';
+import { useCartStore, quantityStep } from '@/state/cartStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 
 interface CartPanelProps {
   characterId: string;
@@ -11,6 +12,7 @@ interface CartPanelProps {
 
 export function CartPanel({ characterId }: CartPanelProps) {
   const { items, total, updateQuantity, removeItem, clear } = useCartStore();
+  const lookup = useCyberwareLookup();
   const { balance, checkout } = useInventoryStore();
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,13 +54,18 @@ export function CartPanel({ characterId }: CartPanelProps) {
                 <div className="flex-1 min-w-0">
                   <p className="text-text truncate">{item.name}</p>
                   <p className="text-text-muted font-mono">{item.cost}eb each</p>
+                  {item.paired && (
+                    <p className="text-text-muted">
+                      {lookup(item.name)?.requires?.toLowerCase() === 'cyberleg' ? 'paired: one per leg' : 'paired: one per eye'}
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   <Button
                     variant="ghost"
                     size="sm"
                     className="h-5 w-5 p-0 text-text-muted"
-                    onClick={() => updateQuantity(item.itemKey, item.quantity - 1)}
+                    onClick={() => updateQuantity(item.itemKey, item.quantity - quantityStep(item))}
                   >
                     <Minus className="w-3 h-3" />
                   </Button>
@@ -67,7 +74,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                     variant="ghost"
                     size="sm"
                     className="h-5 w-5 p-0 text-text-muted"
-                    onClick={() => updateQuantity(item.itemKey, item.quantity + 1)}
+                    onClick={() => updateQuantity(item.itemKey, item.quantity + quantityStep(item))}
                   >
                     <Plus className="w-3 h-3" />
                   </Button>

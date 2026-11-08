@@ -4,6 +4,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
+import { makeCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
@@ -296,7 +297,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     }
 
     // O2: GM-relevant inventory fields only (see projectInventoryForGM).
-    const inventoryCompact = projectInventoryForGM(inventory);
+    const inventoryCompact = projectInventoryForGM(inventory, makeCyberwareLookup(svc.gameDataService.getCyberware()));
 
     // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
     // regardless of the 20-message context window.
