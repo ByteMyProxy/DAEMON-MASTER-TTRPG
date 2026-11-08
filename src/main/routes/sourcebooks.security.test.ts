@@ -270,6 +270,45 @@ describe('DELETE /api/sourcebooks/:id/cache vs a same-name ingest (epic #291 arc
     expect(ok.status).toBe(204);
     expect(fsp.unlink).toHaveBeenCalledTimes(1);
   });
+
+  it('holds the name delete claim only while unlinking, and answers 409 to a sibling delete (#309)', async () => {
+    const guard = await import('../utils/extractionGuard.js');
+    const services = createMockServices();
+    const get = services.db.getDatabase().prepare('x').get as ReturnType<typeof vi.fn>;
+    const row = { id: ID, source_name: 'my-book', md_cache_path: 'my-book.md' };
+    get.mockReturnValueOnce(row).mockReturnValueOnce(row);
+    const app = buildApp(services);
+
+    guard.beginDelete(OTHER, 'my-book');
+    try {
+      const res = await request(app).delete(`/api/sourcebooks/${ID}/cache`);
+      expect(res.status).toBe(409);
+    } finally {
+      guard.endDelete(OTHER, 'my-book');
+    }
+
+    const ok = await request(app).delete(`/api/sourcebooks/${ID}/cache`);
+    expect(ok.status).toBe(204);
+    expect(guard.isDeleting(ID)).toBe(false);
+    expect(guard.isDeletingName('my-book')).toBe(false);
+  });
+
+  it('clears md_cache_path only while it still holds the unlinked path (#309)', async () => {
+    const services = createMockServices();
+    const db = services.db.getDatabase();
+    const get = db.prepare('x').get as ReturnType<typeof vi.fn>;
+    get.mockReturnValueOnce({ id: ID, source_name: 'my-book', md_cache_path: 'my-book.md' });
+    const prepare = db.prepare as ReturnType<typeof vi.fn>;
+    prepare.mockClear();
+    const run = db.prepare('x').run as ReturnType<typeof vi.fn>;
+    run.mockClear();
+
+    const res = await request(buildApp(services)).delete(`/api/sourcebooks/${ID}/cache`);
+    expect(res.status).toBe(204);
+    const updateCall = prepare.mock.calls.map(c => String(c[0])).find(q => q.startsWith('UPDATE documents SET md_cache_path = NULL'));
+    expect(updateCall).toContain('AND md_cache_path = ?');
+    expect(run).toHaveBeenCalledWith(ID, 'my-book.md');
+  });
 });
 
 describe('POST /api/sourcebooks/:id/re-index error_message (#265 Phase B3)', () => {

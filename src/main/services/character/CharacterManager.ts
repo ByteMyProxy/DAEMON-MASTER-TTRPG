@@ -34,9 +34,13 @@ export class CharacterManager {
 
   /**
    * `options` is server-only: never build it from request data. `skipInventorySeed` is for the campaign export, which
-   * replaces the inventory with `cloneInventory` right after (seeding would also reject a shield that left the catalog).
+   * replaces the inventory with `cloneInventory` (seeding would also reject a shield that left the catalog).
+   * `afterInsert(id)` runs inside the create transaction, so a throw there leaves no character row behind.
    */
-  async create(input: CreateCharacterInput, options: { skipInventorySeed?: boolean } = {}): Promise<LibraryCharacter> {
+  async create(
+    input: CreateCharacterInput,
+    options: { skipInventorySeed?: boolean; afterInsert?: (characterId: string) => void } = {},
+  ): Promise<LibraryCharacter> {
     // Normalize legacy armor shapes before validation
     normalizeArmorShape(input.data as unknown as Record<string, unknown>);
     // Validate character data with Ajv
@@ -69,6 +73,12 @@ export class CharacterManager {
       stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
       // Seed normalized inventory and EB from creation data (Phase 5)
       if (!options.skipInventorySeed) this.inventoryService.seedFromCreation(character.id, character.data);
+      // A promise here would settle after the commit, outside the transaction: fail loudly and roll back instead.
+      const hookResult: unknown = options.afterInsert?.(character.id);
+      if (hookResult && typeof (hookResult as { then?: unknown }).then === 'function') {
+        (hookResult as Promise<unknown>).then(undefined, () => { /* the transaction is rolled back: nothing to settle into */ });
+        throw new Error('afterInsert must be synchronous (it runs inside a SQLite transaction)');
+      }
     })();
     return character;
   }

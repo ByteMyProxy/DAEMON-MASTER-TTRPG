@@ -261,6 +261,17 @@ describe('DELETE /documents/:id vs same-name ingest/delete claims (epic #291 arc
     expect(guard.isDeletingName('my-book')).toBe(false);
   });
 
+  it('releases the delete claim when removeDocument rejects', async () => {
+    const guard = await import('../utils/extractionGuard.js');
+    const s = makeServices(globalDoc);
+    s.vectorService.removeDocument.mockRejectedValueOnce(new Error('chroma down'));
+    const res = await request(buildApp(s)).delete(`/api/rag/documents/${DOC_ID}`);
+    expect(res.status).toBe(500);
+    expect(guard.isDeleting(DOC_ID)).toBe(false);
+    expect(guard.isDeletingName('my-book')).toBe(false);
+    expect(sqlCalls(s).some(q => q.includes('DELETE FROM documents'))).toBe(false);
+  });
+
   it('a campaign document is not blocked by a same-name ingest claim', async () => {
     const guard = await import('../utils/extractionGuard.js');
     const s = makeServices({ ...campaignDoc, source_name: 'my-book' });
