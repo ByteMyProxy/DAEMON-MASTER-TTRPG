@@ -149,8 +149,9 @@ describe('InventoryService shields: setEquipped', () => {
     expect(() => svc.setEquipped(c, cw, false, 'head')).toThrow(ValidationError);
     expect(getRow(cw).equipped).toBe(0);
     expect(getRow(cw).slot).toBeNull();
-    // left/right still work
-    expect(svc.setEquipped(c, cw, true, 'left').equipped.slot).toBe('left');
+    // #288: cyberware installs only through the install route, so left/right is rejected too
+    expect(() => svc.setEquipped(c, cw, true, 'left')).toThrow('Install cyberware from the Cyberware tab');
+    expect(getRow(cw).equipped).toBe(0);
   });
 
   it('drop (equipped=false) keeps the item owned', () => {

@@ -1372,7 +1372,8 @@ Return ONLY the JSON array, no markdown fences.`;
       const charId = campCharRow?.id;
       if (charId) {
         const rows = this.db.getDatabase()
-          .prepare('SELECT item_name FROM character_inventory WHERE character_id = ? AND equipped = 1')
+          // Installed cyberware is equipped = 1 too (#288); an implant named like a program is not a program.
+          .prepare("SELECT item_name FROM character_inventory WHERE character_id = ? AND equipped = 1 AND item_category != 'cyberware'")
           .all(charId) as { item_name: string }[];
         inventoryFallbackNames = rows
           .map(r => r.item_name)

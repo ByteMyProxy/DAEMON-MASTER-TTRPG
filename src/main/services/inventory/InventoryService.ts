@@ -5,6 +5,10 @@ import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint } from '../../../shared/data/shieldRepair.js';
+import {
+  makeCyberwareLookup, readCyberware, seededInstallColumns, uninstallCascade, validateInstall,
+  type CyberwareRowInput, type InstallError, type Side,
+} from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
@@ -26,6 +30,22 @@ function safeParseCovers(itemData: string): ('head' | 'body')[] {
     return [];
   }
 }
+
+// #288: fixed text per install error code (no item names, forwarded by ValidationError class).
+const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
+  already_installed: 'Already installed',
+  side_required: 'Choose left or right',
+  side_not_allowed: 'This cyberware has no side',
+  side_taken: 'That side is already taken',
+  max_per_character: 'Maximum installed for this cyberware',
+  parent_missing: 'Install the required foundation first',
+  no_free_slots: 'No free option slots',
+  cross_slot_missing: 'Needs a free slot in another foundation',
+  pair_needs_two: 'Paired cyberware needs both foundations installed',
+  already_on_side: 'One copy per side',
+  duplicate_in_parent: 'Already installed in this foundation',
+  limb_options_overflow: "Installed limb options exceed this limb's slots",
+};
 
 // SEC: 4KB cap on item_data JSON snapshot per item (T4 from milestone)
 const MAX_ITEM_DATA_BYTES = 4096;
@@ -232,6 +252,10 @@ export class InventoryService {
         .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
         .get(inventoryId, characterId) as InventoryItem | undefined;
       if (!item) throw new NotFoundError('Inventory item');
+      // #288: selling an installed foundation would orphan its options.
+      if (item.item_category === 'cyberware' && item.equipped === 1) {
+        throw new ValidationError('Uninstall cyberware before selling');
+      }
 
       // CP:R RAW: sell at full purchase price × quantity. NULL purchase_price defaults to 0.
       sellPrice = (item.purchase_price ?? 0) * item.quantity;
@@ -273,8 +297,9 @@ export class InventoryService {
     if (forcedSlot === 'shield' && !shieldRow) {
       throw new ValidationError('Only a shield fits the shield slot');
     }
-    if (item.item_category === 'cyberware' && forcedSlot !== undefined && forcedSlot !== 'left' && forcedSlot !== 'right') {
-      throw new ValidationError('Cyberware slot must be left or right');
+    // #288: cyberware install state is written only by installCyberware/uninstallCyberware.
+    if (item.item_category === 'cyberware') {
+      throw new ValidationError('Install cyberware from the Cyberware tab');
     }
 
     const unequipped: InventoryItem[] = [];
@@ -320,10 +345,6 @@ export class InventoryService {
         else if (covers.length === 1) newSlot = covers[0];
         // covers has both and !is_set and no forcedSlot → leave null
       } catch { /* keep existing slot */ }
-    } else if (equipped && forcedSlot && item.item_category === 'cyberware') {
-      // Cyberware L/R slot assignment — restricted to cyberware only so gear/weapons
-      // cannot receive a spurious slot value.
-      newSlot = forcedSlot;
     }
 
     const result = this.db.getDatabase().transaction(() => {
@@ -372,6 +393,61 @@ export class InventoryService {
     })();
 
     return result;
+  }
+
+  // ── Cyberware install (#288) ───────────────────────────────────────────────
+
+  /** The character's cyberware rows as install-state input (inside the caller's transaction). */
+  private cyberwareStates(characterId: string) {
+    const rows = this.db.getDatabase()
+      .prepare(`SELECT id, item_name, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware'`)
+      .all(characterId) as CyberwareRowInput[];
+    return readCyberware(rows, makeCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** Owned cyberware row by id AND character_id (404 otherwise, 400 for a non-cyberware row). */
+  private ownedCyberwareRow(characterId: string, inventoryId: string): InventoryItem {
+    const item = this.db.getDatabase()
+      .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?')
+      .get(inventoryId, characterId) as InventoryItem | undefined;
+    if (!item) throw new NotFoundError('Inventory item');
+    if (item.item_category !== 'cyberware') throw new ValidationError('Not a cyberware item');
+    return item;
+  }
+
+  /**
+   * Install one owned cyberware row (on `side` when it needs one). Validation and write happen in one
+   * synchronous transaction; no await may be added inside (that is what rules out a validate-then-write race).
+   */
+  installCyberware(characterId: string, inventoryId: string, side?: Side): { installed: InventoryItem } {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
+      if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
+      this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET equipped = 1, slot = ? WHERE id = ? AND character_id = ?')
+        .run(check.side, inventoryId, characterId);
+      return { installed: { ...item, equipped: 1 as const, slot: check.side } };
+    })();
+  }
+
+  /**
+   * Uninstall one cyberware row and every option that depends on it, in one synchronous transaction
+   * (no await inside). Ids are bound, one placeholder each; they are never interpolated into SQL text.
+   */
+  uninstallCyberware(characterId: string, inventoryId: string): { uninstalled: InventoryItem[] } {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      if (item.equipped !== 1) return { uninstalled: [] };
+      const ids = uninstallCascade(this.cyberwareStates(characterId), inventoryId);
+      const placeholders = ids.map(() => '?').join(', ');
+      this.db.getDatabase()
+        .prepare(`UPDATE character_inventory SET equipped = 0, slot = NULL WHERE character_id = ? AND id IN (${placeholders})`)
+        .run(characterId, ...ids);
+      const select = this.db.getDatabase()
+        .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?');
+      return { uninstalled: ids.map(id => select.get(id, characterId) as InventoryItem) };
+    })();
   }
 
   // ── Shields (#286) ─────────────────────────────────────────────────────────
@@ -655,10 +731,12 @@ export class InventoryService {
         const cwKey = `cyberware:${cw.name}`;
         const cwCatalogEntry = this.gameDataService.getItemByKey(cwKey);
         const cwPurchasePrice = cwCatalogEntry ? (cwCatalogEntry.item.cost as number | undefined) ?? null : null;
+        // #288: install state lives in the columns (same derivation as V33 and old-snapshot restore)
+        const cwColumns = seededInstallColumns(cw);
         this.db.getDatabase().prepare(`
-          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-          VALUES (?, ?, ?, ?, 'cyberware', ?, 1, ?, ?)
-        `).run(uuidv4(), characterId, cwKey, cw.name, cwJson, cwPurchasePrice, now);
+          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+          VALUES (?, ?, ?, ?, 'cyberware', ?, 1, ?, ?, ?, ?)
+        `).run(uuidv4(), characterId, cwKey, cw.name, cwJson, cwPurchasePrice, now, cwColumns.equipped, cwColumns.slot);
       }
 
       // gear is always string[] in CyberpunkCharacter — never seeded to inventory

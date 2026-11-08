@@ -2,7 +2,7 @@ export const SnapshotEnvelopeSchema = {
   type: 'object',
   required: ['snapshot_version', 'captured_at', 'world_state', 'messages'],
   properties: {
-    snapshot_version: { type: 'number', enum: [2, 3] },
+    snapshot_version: { type: 'number', enum: [2, 3, 4] },
     captured_at: { type: 'string' },
     world_state: { type: 'object' },
     session: { type: ['object', 'null'] },
@@ -42,7 +42,9 @@ export const SnapshotEnvelopeSchema = {
               quantity: { type: 'integer', minimum: 1 },
               purchase_price: { type: ['integer', 'null'] },
               acquired_at: { type: 'string' },
-              equipped: { type: 'integer', enum: [0, 1] }
+              equipped: { type: 'integer', enum: [0, 1] },
+              // v4 (#288); not required, v2/v3 files have no slot
+              slot: { type: ['string', 'null'], enum: ['head', 'body', 'set', 'left', 'right', 'shield', null] }
             },
             additionalProperties: false
           }

@@ -525,6 +525,8 @@ app.post('/api/inventory/:characterId/wishlist', writeRateLimit);
 app.delete('/api/inventory/:characterId/wishlist/:id', writeRateLimit);
 app.patch('/api/inventory/:characterId/balance', writeRateLimit);
 app.patch('/api/inventory/:characterId/items/:inventoryId', writeRateLimit);
+app.post('/api/inventory/:characterId/cyberware/:inventoryId/install', writeRateLimit);
+app.post('/api/inventory/:characterId/cyberware/:inventoryId/uninstall', writeRateLimit);
 app.post('/api/chat/*/message', llmRateLimit);
 app.get('/api/chat/:campaignId/messages', readRateLimit);
 app.get('/api/chat/:campaignId/export-training-data', writeRateLimit);

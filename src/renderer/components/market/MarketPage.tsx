@@ -12,9 +12,11 @@ interface MarketPageProps {
   characterId: string;
   initialCategory?: string;
   initialSearch?: string;
+  /** "Buy more" from a Cyberware tab foundation: pre-selects that foundation's options. */
+  initialFoundation?: string;
 }
 
-export function MarketPage({ characterId, initialCategory, initialSearch }: MarketPageProps) {
+export function MarketPage({ characterId, initialCategory, initialSearch, initialFoundation }: MarketPageProps) {
   const { balance, wishlist, transactions, fetchInventory, fetchTransactions, removeFromWishlist } = useInventoryStore();
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch }: Mark
             </TabsList>
 
             <TabsContent value="shop" className="mt-3">
-              <CatalogBrowser characterId={characterId} initialCategory={initialCategory} initialSearch={initialSearch} />
+              <CatalogBrowser characterId={characterId} initialCategory={initialCategory} initialSearch={initialSearch} initialFoundation={initialFoundation} />
             </TabsContent>
 
             <TabsContent value="wishlist" className="mt-3">
@@ -113,13 +115,16 @@ function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
   function handleAddToCart(item: WishlistItem) {
     let cost = 0;
     let category = 'gear';
+    let paired = false;
     try {
       const data = JSON.parse(item.item_data) as Record<string, unknown>;
       if (typeof data.cost === 'number') cost = data.cost;
       if (typeof data.category === 'string') category = data.category;
       else if (typeof data.type === 'string') category = data.type;
+      // Paired cyberware goes into the cart as a two-copy pair, as from the catalog (#288)
+      paired = item.item_key.startsWith('cyberware:') && data.paired === true;
     } catch { /* use defaults */ }
-    addToCart({ itemKey: item.item_key, name: item.item_name, cost, category });
+    addToCart({ itemKey: item.item_key, name: item.item_name, cost, category, ...(paired && { paired: true }) });
   }
 
   if (wishlist.length === 0) {
