@@ -19,6 +19,11 @@ export function countBodySlots(cyberware: (string | CharacterCyberware)[]): numb
   ).length;
 }
 
+/** The one cyberware name canonicaliser (HL lookup, piece classification, pending key). */
+export function canonicalCyberwareName(s: string): string {
+  return s.normalize('NFKC').trim().toLowerCase();
+}
+
 /** Foundation slots_provided per named foundation (fallback when item_data lacks the field) */
 export const FOUNDATION_SLOTS: Record<string, number> = {
   'Neural Link':      5,

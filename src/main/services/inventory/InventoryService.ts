@@ -4,7 +4,11 @@ import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
-import { itemRepairHint } from '../../../shared/data/shieldRepair.js';
+import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
+import {
+  CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, cyberwareRepairCost, isMedicalGradeFoundation,
+  isMedicalGradeRow, readCyberwareCondition,
+} from '../../../shared/data/cyberwareCondition.js';
 import {
   makeCyberwareLookup, readCyberware, seededInstallColumns, uninstallCascade, validateInstall,
   type CyberwareRowInput, type InstallError, type Side,
@@ -51,6 +55,9 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   already_on_side: 'One copy per side',
   duplicate_in_parent: 'Already installed in this foundation',
   limb_options_overflow: "Installed limb options exceed this limb's slots",
+  destroyed: 'Repair this cyberware before installing it',
+  parent_destroyed: 'Repair the foundation first',
+  parent_medical_grade: 'Medical-grade cyberware has no option slots',
 };
 
 // SEC: 4KB cap on item_data JSON snapshot per item (T4 from milestone)
@@ -64,12 +71,32 @@ function assertItemDataCap(json: string): void {
 }
 
 /**
- * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4).
- * Strips from a copy: the catalog object is never mutated.
+ * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4),
+ * `destroyed` and `medical_grade` (#293). Strips from a copy: the catalog object is never mutated.
  */
 function catalogItemJson(item: Record<string, unknown>): string {
-  const { current_hp: _hp, hl_install: _hl, humanity_cost: _cost, ...clean } = item;
+  const {
+    current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical, ...clean
+  } = item;
   return JSON.stringify(clean);
+}
+
+/** Parsed cyberware item_data as a plain object, else the fixed 400. */
+function parseCyberwareData(json: string): Record<string, unknown> {
+  let data: unknown;
+  try { data = JSON.parse(json); } catch { data = null; }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new ValidationError('Item data is unreadable');
+  return data as Record<string, unknown>;
+}
+
+/**
+ * The one medical-grade item_data (#293): `destroyed` dropped, `medical_grade: true`, fixed 0 `hl_install`. Used by the
+ * mark pre-check and by the replacement, so both measure the same bytes (S2).
+ */
+function medicalGradeItemJson(data: Record<string, unknown>, at: string): string {
+  const { [CYBERWARE_DESTROYED_KEY]: _destroyed, ...rest } = data;
+  const hlInstall: HlInstallRecord = { expr: '0', choice: 'fixed', dice: [], rolled: null, total: 0, at };
+  return JSON.stringify({ ...rest, [MEDICAL_GRADE_KEY]: true, hl_install: hlInstall });
 }
 
 // #292: characters.data CHECK(length(data) <= 65536). JS length counts UTF-16 units (>= SQLite characters): stricter.
@@ -332,7 +359,9 @@ export class InventoryService {
       }
 
       // CP:R RAW: sell at full purchase price × quantity. NULL purchase_price defaults to 0.
-      sellPrice = (item.purchase_price ?? 0) * item.quantity;
+      // Destroyed cyberware has no value on the market (Core p.895, #293).
+      const destroyed = item.item_category === 'cyberware' && readCyberwareCondition(item.item_data).destroyed;
+      sellPrice = destroyed ? 0 : (item.purchase_price ?? 0) * item.quantity;
 
       const balance = this.getBalanceForUpdate(characterId);
       newBalance = balance + sellPrice;
@@ -538,6 +567,8 @@ export class InventoryService {
     const name = canonicalCyberwareName(row.item_name);
     const key = `cyberware:${name}`;
     if (name === '' || key.length > MAX_PENDING_KEY_LENGTH) throw new ValidationError('Cyberware name is invalid');
+    // Medical-grade replacement: no Humanity Loss (Core p.893, #293); fixed 0, no roll.
+    if (isMedicalGradeRow(row.item_name, row.item_data)) return { parsed: { expr: '0', average: 0, dice: null }, key };
     const entry = makeHumanityLossLookup(this.gameDataService.getCyberware())(row.item_name);
     let parsed = entry ? parseHumanityLoss(entry.humanity_loss) : null;
     if (!parsed) {
@@ -720,6 +751,105 @@ export class InventoryService {
       const select = this.db.getDatabase()
         .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?');
       return { uninstalled: ids.map(id => select.get(id, characterId) as InventoryItem) };
+    })();
+  }
+
+  // ── Cyberware condition (#293) ─────────────────────────────────────────────
+
+  /**
+   * Mark one owned cyberware row destroyed (`item_data.destroyed = true`); install columns untouched. Idempotent. A row
+   * that could later be replaced with medical-grade is refused up front when that JSON would exceed the cap (S2). One
+   * synchronous transaction; no await may be added inside.
+   */
+  markCyberwareDestroyed(characterId: string, inventoryId: string): { item: InventoryItem; changed: boolean } {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const data = parseCyberwareData(item.item_data);
+      if (readCyberwareCondition(data).destroyed) return { item, changed: false };
+      const itemJson = JSON.stringify({ ...data, [CYBERWARE_DESTROYED_KEY]: true });
+      assertItemDataCap(itemJson);
+      const state = this.cyberwareStates(characterId).find(s => s.id === inventoryId);
+      if (state && state.rules.foundational === true && isMedicalGradeFoundation(state.name)) {
+        assertItemDataCap(medicalGradeItemJson(data, new Date(this.now()).toISOString()));
+      }
+      this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+        .run(itemJson, inventoryId, characterId);
+      return { item: { ...item, item_data: itemJson }, changed: true };
+    })();
+  }
+
+  /**
+   * Repair one owned cyberware row: removes only the `destroyed` key (medical_grade and hl_install stay). The Cybertech
+   * check, DV and time come from the price category (Core p.484, PDF p.480) and are shown, not enforced. Never touches
+   * options, Humanity, money or rng. One synchronous transaction; no await may be added inside.
+   */
+  repairCyberware(characterId: string, inventoryId: string): { item: InventoryItem; repaired: boolean; hint: ItemRepairHint | null } {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const data = parseCyberwareData(item.item_data);
+      const hint = repairHintForCost(cyberwareRepairCost(item));
+      if (!readCyberwareCondition(data).destroyed) return { item, repaired: false, hint };
+      const { [CYBERWARE_DESTROYED_KEY]: _destroyed, ...rest } = data;
+      const itemJson = JSON.stringify(rest);
+      assertItemDataCap(itemJson);
+      this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+        .run(itemJson, inventoryId, characterId);
+      return { item: { ...item, item_data: itemJson }, repaired: true, hint };
+    })();
+  }
+
+  /**
+   * Replace an installed, destroyed Cybereye/Cyberarm/Cyberleg with medical-grade (Core p.893, 50eb p.925): the same row
+   * becomes medical-grade (0 option slots, fixed 0 HL, side kept), its options go back to inventory, 50eb is charged
+   * as an adjustment. No Humanity read or write. Read, validation, item_data, cascade, money and transaction record in
+   * one synchronous transaction; no await may be added inside. Cascade ids are bound placeholders.
+   */
+  replaceWithMedicalGrade(characterId: string, inventoryId: string): { item: InventoryItem; uninstalled: InventoryItem[]; cost: number; balance: number } {
+    return this.db.getDatabase().transaction(() => {
+      const item = this.ownedCyberwareRow(characterId, inventoryId);
+      const data = parseCyberwareData(item.item_data);
+      if (!readCyberwareCondition(data).destroyed) throw new ValidationError('Only destroyed cyberware can be replaced');
+      const states = this.cyberwareStates(characterId);
+      const state = states.find(s => s.id === inventoryId);
+      if (!state || !state.installed || state.rules.foundational !== true || !isMedicalGradeFoundation(state.name)) {
+        throw new ValidationError('Only an installed Cybereye, Cyberarm or Cyberleg can be replaced');
+      }
+      const balance = this.getBalanceForUpdate(characterId);
+      if (balance < MEDICAL_GRADE_COST) throw new ValidationError('Insufficient funds');
+
+      const ids = uninstallCascade(states, inventoryId).filter(id => id !== inventoryId);
+      const nowIso = new Date(this.now()).toISOString();
+      const itemJson = medicalGradeItemJson(data, nowIso);
+      assertItemDataCap(itemJson);
+
+      this.db.getDatabase()
+        .prepare('UPDATE character_inventory SET item_data = ?, purchase_price = ? WHERE id = ? AND character_id = ?')
+        .run(itemJson, MEDICAL_GRADE_COST, inventoryId, characterId);
+      if (ids.length > 0) {
+        const placeholders = ids.map(() => '?').join(', ');
+        this.db.getDatabase()
+          .prepare(`UPDATE character_inventory SET equipped = 0, slot = NULL WHERE character_id = ? AND id IN (${placeholders})`)
+          .run(characterId, ...ids);
+      }
+      const newBalance = balance - MEDICAL_GRADE_COST;
+      this.db.getDatabase().prepare(
+        'INSERT OR REPLACE INTO character_money (character_id, balance, updated_at) VALUES (?, ?, ?)'
+      ).run(characterId, newBalance, nowIso);
+      this.db.getDatabase().prepare(`
+        INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
+        VALUES (?, ?, 'adjustment', ?, ?, 'Medical-grade replacement', ?, ?)
+      `).run(uuidv4(), characterId, -MEDICAL_GRADE_COST, newBalance, JSON.stringify([inventoryId]), nowIso);
+
+      const select = this.db.getDatabase()
+        .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?');
+      return {
+        item: select.get(inventoryId, characterId) as InventoryItem,
+        uninstalled: ids.map(id => select.get(id, characterId) as InventoryItem),
+        cost: MEDICAL_GRADE_COST,
+        balance: newBalance,
+      };
     })();
   }
 

@@ -16,6 +16,22 @@ import {
   TIER_LABEL,
   type HumanityPanelModel,
 } from './humanityView';
+import {
+  DESTROYED_BADGE,
+  DESTROYED_INSTALL_TITLE,
+  MEDICAL_GRADE_BADGE,
+  MEDICAL_GRADE_BUTTON,
+  canReplaceWithMedicalGrade,
+  destroyConfirmText,
+  inactiveLabel,
+  injuryHints,
+  medicalGradeConfirmText,
+  pooledDestroyedLabel,
+  repairHintLine,
+  sellLabel,
+} from './cyberwareConditionView';
+import { MEDICAL_GRADE_COST, isMedicalGradeRow } from '@shared/data/cyberwareCondition';
+import { formatRepairHint } from '@shared/data/shieldRepair';
 import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 import {
   readCyberware,
@@ -74,7 +90,7 @@ const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 
 /* ── Row display helpers ────────────────────────────────────────────────────── */
 
-function readDisplay(itemData: string | null): RowDisplay {
+function readDisplay(name: string, itemData: string | null): RowDisplay {
   let parsed: unknown = null;
   try {
     parsed = itemData ? JSON.parse(itemData) : null;
@@ -87,7 +103,9 @@ function readDisplay(itemData: string | null): RowDisplay {
   const install = p.install === 'mall' || p.install === 'clinic' || p.install === 'hospital' ? p.install : undefined;
   return {
     type: typeof p.type === 'string' && p.type !== '' ? p.type : 'Other',
-    humanityCost: typeof p.humanity_cost === 'number' ? p.humanity_cost
+    // Medical-grade: no Humanity Loss (Core p.893).
+    humanityCost: isMedicalGradeRow(name, itemData) ? 0
+      : typeof p.humanity_cost === 'number' ? p.humanity_cost
       : typeof p.humanity_loss === 'string' ? p.humanity_loss : '?',
     install,
   };
@@ -99,17 +117,6 @@ function displayOf(map: ReadonlyMap<string, RowDisplay>, id: string): RowDisplay
 
 function sideLabel(side: Side | null): string {
   return side ? ` (${side})` : '';
-}
-
-function inactiveLabel(s: CyberwareState): string | null {
-  if (s.working || !s.installed) return null;
-  switch (s.inactiveReason) {
-    case 'needs_pair': return 'inactive: needs pair';
-    case 'invalid_placement': return 'inactive: invalid placement';
-    case 'destroyed': return 'inactive: destroyed';
-    case 'cross_slot_missing': return `inactive: needs ${(s.rules.cross_slots ?? []).join(', ')}`;
-    default: return `inactive: needs ${s.rules.requires ?? 'foundation'}`;
-  }
 }
 
 function errorText(err: unknown): string {
@@ -128,6 +135,32 @@ function VenueBadge({ venue }: { venue: InstallVenue }) {
     >
       {venue}
     </span>
+  );
+}
+
+function ConditionBadge({ label, danger }: { label: string; danger?: boolean }) {
+  return (
+    <span
+      className={`text-[8px] font-semibold tracking-[0.12em] uppercase border px-1 py-0.5 rounded-sm ${
+        danger ? 'text-[#f03a47] border-[#f03a47]/50' : 'text-[#5ba4d8] border-[#5ba4d8]/50'
+      }`}
+      style={RAJ}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** Inline confirm for Mark destroyed / medical-grade replacement (#293). */
+function ConditionConfirm({ text, busy, onConfirm, onCancel }: {
+  text: string; busy: boolean; onConfirm: () => void; onCancel: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-2 px-2 py-1.5 rounded-sm border border-[#f03a47]/40 bg-[#f03a47]/5 mt-0.5">
+      <span className="text-[10px] tracking-[0.08em] flex-1 text-[#f03a47]" style={RAJ}>{text}</span>
+      <ActionButton label={busy ? 'Working…' : 'Confirm'} danger disabled={busy} onClick={onConfirm} />
+      <ActionButton label="Cancel" disabled={busy} onClick={onCancel} />
+    </div>
   );
 }
 
@@ -278,6 +311,9 @@ function ItemRow({
   actions,
   confirm,
   hlTaken,
+  parentDestroyed = false,
+  destroyed = state.destroyed,
+  destroyedNote = null,
 }: {
   state: CyberwareState;
   display: RowDisplay;
@@ -288,8 +324,14 @@ function ItemRow({
   confirm?: React.ReactNode;
   /** HL taken by an installed piece (#292); not-installed rows show the catalog expression. */
   hlTaken?: { hl: number; note: string | null };
+  /** The parent instance is destroyed (#293): "inactive: foundation destroyed". */
+  parentDestroyed?: boolean;
+  /** DESTROYED badge; a pooled parent passes `inst.destroyed` (every owner destroyed). */
+  destroyed?: boolean;
+  /** "k of N destroyed" for a pooled parent. */
+  destroyedNote?: string | null;
 }) {
-  const inactive = inactiveLabel(state);
+  const inactive = inactiveLabel(state, parentDestroyed);
   const hlDisplay = hlTaken
     ? `-${hlTaken.hl}HL${hlTaken.note ? ` (${hlTaken.note})` : ''}`
     : typeof display.humanityCost === 'number'
@@ -322,6 +364,9 @@ function ItemRow({
               {inactive}
             </span>
           )}
+          {destroyed && <ConditionBadge label={DESTROYED_BADGE} danger />}
+          {destroyedNote && <ConditionBadge label={destroyedNote} danger />}
+          {state.medicalGrade && <ConditionBadge label={MEDICAL_GRADE_BADGE} />}
           {display.install && <VenueBadge venue={display.install} />}
           <span className="text-[9px] tabular-nums text-[#f03a47]" style={MONO}>
             {hlDisplay}
@@ -394,7 +439,10 @@ function titleCase(type: string): string {
 }
 
 export function CyberwareTab({ character, characterId, onNavigate, onCharacterChanged, hlActionsEnabled = true }: CyberwareTabProps) {
-  const { items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware } = useInventoryStore();
+  const {
+    items, balance, fetchInventory, sellItem, hlRoll, installCyberware, therapy, uninstallCyberware,
+    destroyCyberware, repairCyberware, replaceWithMedicalGrade,
+  } = useInventoryStore();
   const lookup = useCyberwareLookup();
   const snapshotVersion = useCatalogStore((st) => st.snapshotVersion);
   // snapshotVersion is the cache key: getCyberware() reads the snapshot it identifies.
@@ -407,6 +455,10 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   const [searchQuery, setSearchQuery] = useState('');
   const [pickerKey, setPickerKey] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  /** Open Mark destroyed / medical-grade confirm (#293); `origin` keeps it in the panel where it was asked. */
+  const [conditionConfirm, setConditionConfirm] = useState<
+    { id: string; kind: 'destroy' | 'medical'; origin: 'row' | 'injury' } | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -415,6 +467,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
     // A choice, confirm or result line belongs to the character it was opened for.
     setChoice(null);
     setTherapyConfirm(null);
+    setConditionConfirm(null);
     setNotice(null);
   }, [characterId, fetchInventory]);
 
@@ -437,9 +490,14 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
 
   const states = useMemo(() => readCyberware(rows, lookup), [rows, lookup]);
   const instances = useMemo(() => foundationInstances(states), [states]);
+  const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
+  const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
+  // Inventory rows by id (with purchase_price) for the repair hint; empty for fallback rows.
+  const itemById = useMemo(() => new Map(characterId ? items.map((i) => [i.id, i]) : []), [characterId, items]);
+  const injuryPanel = useMemo(() => injuryHints(character.critical_injuries, states), [character.critical_injuries, states]);
 
   const displayById = useMemo(
-    () => new Map(rows.map((r) => [r.id, readDisplay(r.item_data)])),
+    () => new Map(rows.map((r) => [r.id, readDisplay(r.item_name, r.item_data)])),
     [rows],
   );
   const display = (id: string): RowDisplay => displayOf(displayById, id);
@@ -530,6 +588,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
       await action();
       setPickerKey(null);
       setConfirmId(null);
+      setConditionConfirm(null);
     } catch (err) {
       setActionError(errorText(err));
     } finally {
@@ -594,6 +653,102 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
     };
   }
 
+  /* ── Destroyed / repair / medical-grade (#293) ── */
+
+  const nameOf = (id: string): string => {
+    const s = stateById.get(id);
+    return s ? `${s.name}${sideLabel(s.side)}` : 'Cyberware';
+  };
+  const markDestroyed = (id: string) => run(async () => {
+    const res = await destroyCyberware(characterId!, id);
+    if (res.changed) setNotice(`${nameOf(id)} marked destroyed.`);
+  });
+  const repair = (id: string) => run(async () => {
+    const res = await repairCyberware(characterId!, id);
+    if (res.repaired) setNotice(`${nameOf(id)} repaired. ${formatRepairHint(res.hint, 'Cybertech')}: not rolled here.`);
+  });
+  const replaceMedical = (id: string) => run(async () => {
+    const name = nameOf(id);
+    const res = await replaceWithMedicalGrade(characterId!, id);
+    const n = res.uninstalled.length;
+    setNotice(`${name} replaced with medical-grade for ${res.cost}eb; ${n} ${n === 1 ? 'option' : 'options'} back in the inventory.`);
+    // Max Humanity is derived from the installed pieces: refresh the character like install/therapy do.
+    onCharacterChanged?.();
+  });
+
+  /** Repair hint for a destroyed inventory row; null for fallback rows (no inventory row). */
+  function repairText(id: string): string | null {
+    const item = itemById.get(id);
+    return item ? repairHintLine(item) : null;
+  }
+
+  function conditionConfirmFor(s: CyberwareState, origin: 'row' | 'injury'): React.ReactNode {
+    if (!conditionConfirm || conditionConfirm.id !== s.id || conditionConfirm.origin !== origin) return undefined;
+    const text = conditionConfirm.kind === 'destroy'
+      ? destroyConfirmText(s.name, s.side)
+      : medicalGradeConfirmText(s.name, s.side, uninstallCascade(states, s.id).length - 1);
+    return (
+      <ConditionConfirm
+        text={text}
+        busy={busy}
+        onConfirm={() => void (conditionConfirm.kind === 'destroy' ? markDestroyed(s.id) : replaceMedical(s.id))}
+        onCancel={() => setConditionConfirm(null)}
+      />
+    );
+  }
+
+  /**
+   * Mark destroyed (installed, intact), Repair (destroyed, any install state) and medical-grade replacement
+   * (installed destroyed Cybereye/Cyberarm/Cyberleg). Only with a characterId: fallback rows have non-UUID ids.
+   */
+  function conditionControls(s: CyberwareState): { actions: React.ReactNode; confirm: React.ReactNode } {
+    if (!characterId) return { actions: undefined, confirm: undefined };
+    const asking = conditionConfirm !== null;
+    const hint = s.destroyed ? repairText(s.id) : null;
+    const lowFunds = balance === null || balance < MEDICAL_GRADE_COST;
+    return {
+      actions: (
+        <>
+          {s.installed && !s.destroyed && (
+            <ActionButton
+              label="Mark destroyed"
+              danger
+              disabled={!canAct || asking}
+              onClick={() => setConditionConfirm({ id: s.id, kind: 'destroy', origin: 'row' })}
+            />
+          )}
+          {s.destroyed && (
+            <ActionButton label="Repair" disabled={!canAct || asking} title={hint ?? undefined} onClick={() => void repair(s.id)} />
+          )}
+          {canReplaceWithMedicalGrade(s) && (
+            <ActionButton
+              label={MEDICAL_GRADE_BUTTON}
+              disabled={!canAct || asking || lowFunds}
+              title={lowFunds ? 'Insufficient funds' : undefined}
+              onClick={() => setConditionConfirm({ id: s.id, kind: 'medical', origin: 'row' })}
+            />
+          )}
+        </>
+      ),
+      confirm: (
+        <>
+          {hint && <p className="text-[9px] text-[#3a6a80] pl-1" style={RAJ}>{hint}</p>}
+          {conditionConfirmFor(s, 'row')}
+        </>
+      ),
+    };
+  }
+
+  /** Uninstall plus condition controls of one installed row. */
+  function installedControls(s: CyberwareState): { actions: React.ReactNode; confirm: React.ReactNode } {
+    const ctl = uninstallControls(s);
+    const cond = conditionControls(s);
+    return {
+      actions: <>{cond.actions}{ctl.actions}</>,
+      confirm: <>{ctl.confirm}{cond.confirm}</>,
+    };
+  }
+
   /* Empty state — no augmentations at all */
   if (rows.length === 0) {
     return (
@@ -620,22 +775,48 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
     const candidates = pickerOpen ? installCandidates(states, { parentName: inst.name, side: inst.side }) : [];
     const typeLabel = titleCase(n.type).toUpperCase();
     const ownerCount = inst.ownerIds.length;
-    const ctl = uninstallControls(owner);
+    const pooledOwners = ownerCount > 1
+      ? inst.ownerIds.map((id) => stateById.get(id)).filter((s): s is CyberwareState => s !== undefined)
+      : [];
+    // Pooled parent: one header (DESTROYED only when every owner is), then one Mark/Repair line per owner.
+    const ctl = ownerCount > 1 ? uninstallControls(owner) : installedControls(owner);
+    const headerState = ownerCount > 1
+      ? { ...owner, name: `${inst.name} ×${ownerCount}`, ...(pooledOwners.some((o) => o.working) ? { working: true } : {}) }
+      : owner;
+    const destroyedCount = pooledOwners.filter((o) => o.destroyed).length;
     return (
       <div key={inst.key}>
         <ItemRow
-          state={ownerCount > 1 ? { ...owner, name: `${inst.name} ×${ownerCount}` } : owner}
+          state={headerState}
           display={display(owner.id)}
           hlTaken={ownerCount > 1 ? undefined : hlTakenById.get(owner.id)}
           isFoundation
           slot={{ used: inst.used, total: inst.capacity }}
           actions={ctl.actions}
           confirm={ctl.confirm}
+          destroyed={ownerCount > 1 ? inst.destroyed : owner.destroyed}
+          destroyedNote={ownerCount > 1 ? pooledDestroyedLabel(destroyedCount, ownerCount) : null}
         />
+        {characterId && pooledOwners.map((o, oi) => {
+          const cond = conditionControls(o);
+          return (
+            <div key={o.id} className="pl-6">
+              <div className="flex items-center gap-2 min-h-[20px]">
+                <span className="text-[10px] flex-1 text-[#5a7a8a]" style={MONO}>
+                  {inst.pooled ? 'Socket' : inst.name} {oi + 1}
+                </span>
+                {o.destroyed && <ConditionBadge label={DESTROYED_BADGE} danger />}
+                {cond.actions}
+              </div>
+              {cond.confirm}
+            </div>
+          );
+        })}
         {(children.length > 0 || inst.free > 0) && (
           <div className="pl-1 mt-0.5 space-y-0.5">
             {children.map((child, ci) => {
-              const childCtl = uninstallControls(child);
+              const childCtl = installedControls(child);
+              const parent = child.parentKey !== null ? instanceByKey.get(child.parentKey) : undefined;
               return (
                 <ItemRow
                   key={child.id}
@@ -645,10 +826,11 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
                   isLast={ci === children.length - 1 && inst.free === 0}
                   actions={childCtl.actions}
                   confirm={childCtl.confirm}
+                  parentDestroyed={parent?.destroyed === true}
                 />
               );
             })}
-            {inst.free > 0 && characterId && hlActionsEnabled && (
+            {inst.free > 0 && characterId && hlActionsEnabled && !inst.destroyed && (
               <div className="flex items-center gap-2 min-h-[22px]">
                 <span className="text-[#1e3045] text-xs select-none w-4 flex-shrink-0" style={MONO}>└─</span>
                 <button
@@ -702,7 +884,9 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
         // Legacy campaign without a campaign character row: Humanity Loss cannot be tracked (plan F9).
       } else if (isOption && s.rules.meat_limb !== true) {
         installButtons.push(
-          <span key="from" className="text-[9px] text-[#3a6a80]" style={RAJ}>Install from {s.rules.requires}</span>,
+          <span key="from" className="text-[9px] text-[#3a6a80]" style={RAJ}>
+            {s.destroyed ? 'Repair before installing' : `Install from ${s.rules.requires}`}
+          </span>,
         );
       } else if (s.needsSide) {
         for (const side of ['left', 'right'] as const) {
@@ -712,25 +896,44 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
             <ActionButton
               key={side}
               label={`Install ${side === 'left' ? 'L' : 'R'}`}
-              disabled={!canInstall || taken}
-              title={taken ? 'That side is already taken' : undefined}
+              disabled={!canInstall || taken || s.destroyed}
+              title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : undefined}
               onClick={() => void install(s.id, side)}
             />,
           );
         }
       } else {
         installButtons.push(
-          <ActionButton key="install" label="Install" disabled={!canInstall} onClick={() => void install(s.id)} />,
+          <ActionButton
+            key="install"
+            label="Install"
+            disabled={!canInstall || s.destroyed}
+            title={s.destroyed ? DESTROYED_INSTALL_TITLE : undefined}
+            onClick={() => void install(s.id)}
+          />,
         );
       }
       actions = (
         <>
           {installButtons}
-          <ActionButton label="Sell" disabled={!canAct} onClick={() => void sell(s.id)} />
+          {s.destroyed && (
+            <ActionButton label="Repair" disabled={!canAct} title={repairText(s.id) ?? undefined} onClick={() => void repair(s.id)} />
+          )}
+          <ActionButton label={sellLabel(s.destroyed)} disabled={!canAct} onClick={() => void sell(s.id)} />
         </>
       );
     }
-    return <ItemRow key={s.id} state={s} display={display(s.id)} isFoundation actions={actions} />;
+    const hint = characterId && s.destroyed ? repairText(s.id) : null;
+    return (
+      <ItemRow
+        key={s.id}
+        state={s}
+        display={display(s.id)}
+        isFoundation
+        actions={actions}
+        confirm={hint ? <p className="text-[9px] text-[#3a6a80] pl-1" style={RAJ}>{hint}</p> : undefined}
+      />
+    );
   }
 
   /** Roll-or-average choice (#292). Cancel keeps the server's pending roll; the next Install shows it again. */
@@ -844,6 +1047,40 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
         <p className="text-xs text-[#8ab4c4] px-1" role="status" style={MONO}>{notice}</p>
       )}
 
+      {/* Critical Injuries on cyber body sections (#293): read-only RAW hint, never destroys anything by itself */}
+      {injuryPanel.length > 0 && (
+        <ScanPanel>
+          <SectionLabel label="Critical Injuries and cyberware" />
+          <div className="px-3 py-2 space-y-1.5">
+            {injuryPanel.map((h) => (
+              <div key={h.foundation} className="space-y-1">
+                {h.lines.map((line) => (
+                  <p key={line} className="text-[10px] text-[#ffb627]" style={RAJ}>{line}</p>
+                ))}
+                {characterId && h.targets.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[9px] text-[#3a6a80]" style={RAJ}>{h.foundation}:</span>
+                    {h.targets.map((t) => (
+                      <ActionButton
+                        key={t.id}
+                        label={t.label}
+                        danger
+                        disabled={!canAct || conditionConfirm !== null}
+                        onClick={() => setConditionConfirm({ id: t.id, kind: 'destroy', origin: 'injury' })}
+                      />
+                    ))}
+                  </div>
+                )}
+                {h.targets.map((t) => {
+                  const s = stateById.get(t.id);
+                  return s ? <div key={t.id}>{conditionConfirmFor(s, 'injury')}</div> : null;
+                })}
+              </div>
+            ))}
+          </div>
+        </ScanPanel>
+      )}
+
       {/* No-results state when filter/search yields nothing */}
       {sortedTypes.length === 0 && visibleNotInstalled.length === 0 && (
         <div className="pt-4 text-center">
@@ -863,7 +1100,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
             <div className="px-3 py-2 space-y-2">
               {members.map((n) => {
                 if (n.kind === 'instance') return renderInstance(n);
-                const ctl = uninstallControls(n.state);
+                const ctl = installedControls(n.state);
                 return (
                   <ItemRow
                     key={n.key}
