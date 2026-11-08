@@ -204,7 +204,7 @@ describe('DELETE /api/sourcebooks/:id shared source_name (#283)', () => {
     // Only a row that owns data (file_hash set) protects it. The orphan placeholder has file_hash NULL, so
     // deleting the REAL book while the orphan card exists must still run the full cleanup.
     const siblingSql = (db.prepare as ReturnType<typeof vi.fn>).mock.calls
-      .map((c) => String(c[0])).find((s) => s.includes('id != ?'));
+      .map((c) => String(c[0])).find((s) => s.includes('ORDER BY uploaded_at DESC, id LIMIT 1'));
     expect(siblingSql).toContain('file_hash IS NOT NULL');
     // the orphan row itself is still removed
     const run = db.prepare('x').run as ReturnType<typeof vi.fn>;

@@ -8,7 +8,7 @@ import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
-import { isShield, shieldHp } from '@shared/data/shields';
+import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 
 interface GearTabProps {
   character: CyberpunkCharacter;
@@ -25,9 +25,6 @@ const CATEGORY_STYLE: Record<string, { label: string; className: string }> = {
   programs:  { label: 'Program',   className: 'text-neon-green border-neon-green/40 bg-neon-green/10' },
   gear:      { label: 'Gear',      className: 'text-text-muted border-border    bg-surface-elevated' },
 };
-
-/** Fixed text for the server's 'two_handed_weapon' equip warning (#286, dormant until weapons carry `hands`). */
-const TWO_HANDED_WARNING = 'Shield equipped while a two-handed weapon is equipped.';
 
 // ── Category normalisation ─────────────────────────────────────────────────
 // item_category is inconsistent: seeded items use singular ('weapon', 'armor', 'cyberware')
@@ -78,11 +75,6 @@ function safeParseItemData(raw: string): Record<string, unknown> {
 function isAmmoItem(parsed: Record<string, unknown>): boolean {
   // compatible_ammo_types exists exclusively on ammunition items (ammunition.json), not on weapons
   return Array.isArray(parsed.compatible_ammo_types);
-}
-
-/** A shield row is always an armor row whose item data passes isShield (#286). */
-function isShieldRow(item: InventoryItem, parsed: Record<string, unknown>): boolean {
-  return item.item_category === 'armor' && isShield(parsed);
 }
 
 function effectiveCategory(item: InventoryItem): string {
@@ -136,7 +128,7 @@ function StatChips({ item }: { item: InventoryItem }) {
   if (cat === 'armor') {
     const p = safeParseItemData(item.item_data);
     // Shield rows (HP, no SP; Core Rulebook p.723/p.725): HP from the row's own item data
-    const shield = isShieldRow(item, p) ? shieldHp(p) : null;
+    const shield = shieldRowHp({ item_category: item.item_category, item_data: p });
     if (shield) {
       return (
         <div className="flex items-center gap-1.5 shrink-0">
@@ -252,7 +244,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
     rows.push(<StatRow key="sk"   label="Skill"    value={weapon.skill} />);
     rows.push(<StatRow key="con"  label="Conceal"  value={weapon.concealable ? 'Yes' : 'No'} />);
   }
-  const shield = isShieldRow(item, p) ? shieldHp(p) : null;
+  const shield = shieldRowHp({ item_category: item.item_category, item_data: p });
   if (shield) {
     rows.push(<StatRow key="hp" label="HP" value={`${shield.current}/${shield.max}${shield.destroyed ? ' destroyed' : ''}`} />);
   }
@@ -318,7 +310,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate, t
   const isAmmo = isAmmoItem(parsed);
   const showQty = item.quantity > 1 || isAmmo;
   // "Either-slot" armor: covers both head and body but is not a set (player picks the slot)
-  const isShieldItem = isShieldRow(item, parsed);
+  const isShieldItem = shieldRowHp({ item_category: item.item_category, item_data: parsed }) !== null;
   const isEitherSlotArmor = item.item_category === 'armor'
     && !isShieldItem
     && parsed.is_set !== true

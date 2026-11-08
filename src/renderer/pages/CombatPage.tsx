@@ -26,6 +26,7 @@ import type {
   ShieldRepairResult, StabilizeResult,
 } from '@shared/types/combat';
 import { formatRepairHint } from '@shared/data/shieldRepair';
+import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge,
@@ -339,7 +340,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
     setShieldBusy(true);
     try {
       const warnings = await setEquipped(inventoryCharacterId, inventoryId, equip);
-      setShieldWarning(warnings.includes('two_handed_weapon') ? 'Shield equipped while a two-handed weapon is equipped.' : null);
+      setShieldWarning(warnings.includes('two_handed_weapon') ? TWO_HANDED_WARNING : null);
     } catch (err) {
       setShieldError(err instanceof Error ? err.message : 'Failed');
     } finally {

@@ -49,7 +49,7 @@ async function campaignWithShield(equip: boolean): Promise<{ campaignId: string;
   await campaignManager.assignCharacter(campaignId, data as unknown as CyberpunkCharacter, charRes.body.id as string);
   const characterId = campaignManager.getCampaignCharacterId(campaignId)!;
   expect(characterId).toBeTruthy();
-  const [shield] = inventoryService.getShields(characterId);
+  const [shield] = inventoryService.getShieldStatus(characterId).shields;
   if (equip) inventoryService.setEquipped(characterId, shield.inventory_id, true);
   return { campaignId, characterId, shieldId: shield.inventory_id };
 }
