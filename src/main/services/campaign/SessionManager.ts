@@ -20,15 +20,17 @@ import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverla
 
 /**
  * #292: write the restored Humanity to the DB-verified owner row (inside the caller's transaction). Only called when
- * the restored world-state character is a non-null, non-array object; a valid value is set, anything else removes
- * the key (absent = EMP x 10). Unreadable `characters.data` is left unchanged.
+ * the restored world-state character is a non-null, non-array object; a valid value is set. Anything else removes
+ * the key (absent = EMP x 10) only for `snapshot_version >= 4` envelopes (`exactRewind`); older snapshots leave the
+ * stored Humanity untouched (#294). Unreadable `characters.data` is left unchanged.
  */
-function restoreCharacterHumanity(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object): void {
+function restoreCharacterHumanity(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, exactRewind: boolean): void {
+  const humanity = Object.prototype.hasOwnProperty.call(wsCharacter, 'humanity') ? (wsCharacter as { humanity: unknown }).humanity : undefined;
+  if (!isValidHumanity(humanity) && !exactRewind) return;
   let data: unknown;
   try { data = JSON.parse(owner.data); } catch { return; }
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
   const record = data as Record<string, unknown>;
-  const humanity = Object.prototype.hasOwnProperty.call(wsCharacter, 'humanity') ? (wsCharacter as { humanity: unknown }).humanity : undefined;
   if (isValidHumanity(humanity)) record.humanity = humanity;
   else delete record.humanity;
   const json = JSON.stringify(record);
@@ -65,7 +67,8 @@ function restoredSlot(category: unknown, slot: unknown, equipped: number, itemDa
   return null;
 }
 
-/** v4 trusts the captured columns (sanitized slot); older envelopes derive seeded cyberware from item_data. */
+/** v4 trusts the captured columns (sanitized slot); older envelopes derive seeded cyberware from item_data and
+ *  restore other cyberware owned but uninstalled (no side was captured, #294). */
 function restoredInstallColumns(item: Record<string, unknown>, version: number): RestoredItem {
   const equipped: 0 | 1 = item.equipped === 1 ? 1 : 0;
   if (version >= 4) {
@@ -74,6 +77,7 @@ function restoredInstallColumns(item: Record<string, unknown>, version: number):
   if (item.item_category === 'cyberware') {
     const parsed = parseJsonObject(itemDataOf(item));
     if (isSeededCyberwareShape(parsed)) return { item, ...seededInstallColumns(parsed) };
+    return { item, equipped: 0, slot: null };
   }
   return { item, equipped, slot: null };
 }
@@ -541,7 +545,7 @@ export class SessionManager {
 
         // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
         if (owner && isCharacterObject(envelope.world_state.character)) {
-          restoreCharacterHumanity(db, owner, envelope.world_state.character);
+          restoreCharacterHumanity(db, owner, envelope.world_state.character, envelope.snapshot_version >= 4);
         }
       });
       restoreTxn();
@@ -563,7 +567,7 @@ export class SessionManager {
       const db = this.db.getDatabase();
       db.transaction(() => {
         const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
-        if (owner && isCharacterObject(worldState.character)) restoreCharacterHumanity(db, owner, worldState.character);
+        if (owner && isCharacterObject(worldState.character)) restoreCharacterHumanity(db, owner, worldState.character, false);
       })();
       await writeJsonAtomic(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
