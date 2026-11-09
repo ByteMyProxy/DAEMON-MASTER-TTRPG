@@ -6,9 +6,10 @@
  * (via `makeCyberwareLookup`), else from validated row `item_data` fields.
  *
  * Every name- or key-indexed structure here is a Map, so a row named `constructor` or `__proto__`
- * is just a name. All functions are pure.
+ * is just a name. Names are compared and keyed by `canonicalCyberwareName` (NFKC, trim, lowercase),
+ * the same form the Humanity Loss lookup uses. All functions are pure.
  */
-import { FOUNDATION_SLOTS } from '../utils/cyberware.js';
+import { FOUNDATION_SLOTS, canonicalCyberwareName as canon } from '../utils/cyberware.js';
 import { isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
 
 export interface CyberwareRowInput {
@@ -91,7 +92,7 @@ export interface FoundationInstance {
 type InstallResult = { ok: true; side: Side | null } | { ok: false; reason: InstallError };
 
 const FOUNDATION_SLOT_MAP: ReadonlyMap<string, number> = new Map(
-  Object.entries(FOUNDATION_SLOTS).map(([k, v]) => [k.toLowerCase(), v]),
+  Object.entries(FOUNDATION_SLOTS).map(([k, v]) => [canon(k), v]),
 );
 
 interface RawObject { readonly [field: string]: unknown }
@@ -112,7 +113,7 @@ function intIn(v: unknown, min: number, max: number): number | undefined {
 const SIDED_FOUNDATION_NAMES: ReadonlySet<string> = new Set(['cybereye', 'cyberarm', 'cyberleg']);
 
 function defaultMaxPerCharacter(name: string, foundational: boolean): number | undefined {
-  return foundational && SIDED_FOUNDATION_NAMES.has(name.toLowerCase()) ? 2 : undefined;
+  return foundational && SIDED_FOUNDATION_NAMES.has(canon(name)) ? 2 : undefined;
 }
 
 /** Copies only valid rule fields; an invalid field counts as absent. */
@@ -138,15 +139,15 @@ function sanitizeRules(name: string, src: RawObject): CyberwareRules {
   return r;
 }
 
-/** Case-insensitive catalog lookup; first entry per lowercase name wins; junk entries are skipped. */
+/** Catalog lookup by canonical name; first entry per canonical name wins; junk entries are skipped. */
 export function makeCyberwareLookup(items: readonly unknown[]): CyberwareLookup {
   const map = new Map<string, CyberwareRules>();
   for (const item of items) {
     if (!isRawObject(item) || typeof item.name !== 'string') continue;
-    const lower = item.name.toLowerCase();
-    if (!map.has(lower)) map.set(lower, sanitizeRules(item.name, item));
+    const key = canon(item.name);
+    if (!map.has(key)) map.set(key, sanitizeRules(item.name, item));
   }
-  return (name: string) => (typeof name === 'string' ? map.get(name.toLowerCase()) : undefined);
+  return (name: string) => (typeof name === 'string' ? map.get(canon(name)) : undefined);
 }
 
 /** Wizard/creation shape: numeric `humanity_cost` and no `humanity_loss`. */
@@ -171,7 +172,7 @@ export function seededInstallColumns(itemData: unknown): { equipped: 0 | 1; slot
 }
 
 function capacityOf(r: CyberwareRules): number {
-  return r.slots_provided ?? FOUNDATION_SLOT_MAP.get(r.name.toLowerCase()) ?? (r.chipware_socket ? 1 : 0);
+  return r.slots_provided ?? FOUNDATION_SLOT_MAP.get(canon(r.name)) ?? (r.chipware_socket ? 1 : 0);
 }
 
 function costOf(r: CyberwareRules): number {
@@ -200,6 +201,11 @@ function compareRows(a: CyberwareRowInput, b: CyberwareRowInput): number {
 
 function sideKey(name: string, side: Side | null): string {
   return side ? `${name}:${side}` : name;
+}
+
+/** Map key of an instance: the canonical name plus the side. */
+function instKey(name: string, side: Side | null): string {
+  return sideKey(canon(name), side);
 }
 
 function otherSide(side: Side): Side {
@@ -278,10 +284,10 @@ export function readCyberware(
   // Rules of a parent by name: catalog first, else the earliest owned row of that name.
   const rowRulesByName = new Map<string, CyberwareRules>();
   for (const w of works) {
-    const lower = w.state.name.toLowerCase();
-    if (!rowRulesByName.has(lower)) rowRulesByName.set(lower, w.baseRules);
+    const key = canon(w.state.name);
+    if (!rowRulesByName.has(key)) rowRulesByName.set(key, w.baseRules);
   }
-  const parentRules = (name: string) => lookup(name) ?? rowRulesByName.get(name.toLowerCase());
+  const parentRules = (name: string) => lookup(name) ?? rowRulesByName.get(canon(name));
 
   for (const w of works) {
     const r = w.state.rules;
@@ -289,27 +295,27 @@ export function readCyberware(
     else if (isOption(r)) w.state.needsSide = r.meat_limb === true || (r.requires !== undefined && isSidedFoundation(parentRules(r.requires)));
   }
 
-  const instances = new Map<string, Inst>(); // keyed by lowercase instance key
-  const validCount = new Map<string, number>(); // keyed by lowercase name
+  const instances = new Map<string, Inst>(); // keyed by instKey
+  const validCount = new Map<string, number>(); // keyed by canonical name
   const naturalLimb = new Map<string, Work[]>(); // keyed by side
 
   const overMax = (w: Work) => {
     const max = w.state.rules.max_per_character;
-    return max !== undefined && (validCount.get(w.state.name.toLowerCase()) ?? 0) >= max;
+    return max !== undefined && (validCount.get(canon(w.state.name)) ?? 0) >= max;
   };
   const countValid = (w: Work) => {
-    const lower = w.state.name.toLowerCase();
-    validCount.set(lower, (validCount.get(lower) ?? 0) + 1);
+    const key = canon(w.state.name);
+    validCount.set(key, (validCount.get(key) ?? 0) + 1);
   };
   const addOwner = (w: Work) => {
     const r = w.state.rules;
     const sided = isSidedFoundation(r);
-    const key = sideKey(r.name, sided ? w.state.side : null);
-    const lowerKey = key.toLowerCase();
-    let inst = instances.get(lowerKey);
+    const side = sided ? w.state.side : null;
+    const mapKey = instKey(r.name, side);
+    let inst = instances.get(mapKey);
     if (!inst) {
-      inst = { key, owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
-      instances.set(lowerKey, inst);
+      inst = { key: sideKey(r.name, side), owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
+      instances.set(mapKey, inst);
     }
     inst.owners.push(w);
     if (w.state.medicalGrade) inst.medicalGrade = true;
@@ -328,7 +334,7 @@ export function readCyberware(
     const s = w.state;
     if (w.badSlot) { w.invalid = true; continue; }
     if (s.needsSide) {
-      if (s.side === null || overMax(w) || instances.has(sideKey(s.name, s.side).toLowerCase())) { w.invalid = true; continue; }
+      if (s.side === null || overMax(w) || instances.has(instKey(s.name, s.side))) { w.invalid = true; continue; }
     } else if (s.side !== null || overMax(w)) {
       w.invalid = true;
       continue;
@@ -353,20 +359,20 @@ export function readCyberware(
       w.invalid = true;
       continue;
     }
-    const found = r.requires !== undefined ? instances.get(sideKey(r.requires, s.side).toLowerCase()) : undefined;
+    const found = r.requires !== undefined ? instances.get(instKey(r.requires, s.side)) : undefined;
     // A medical-grade instance hosts no option (Core p.893).
     const inst = found && !found.medicalGrade ? found : undefined;
     if (inst) {
       s.parentKey = inst.key;
-      const lower = s.name.toLowerCase();
+      const name = canon(s.name);
       if (inst.used + costOf(r) > inst.capacity) { w.invalid = true; continue; }
-      if (!inst.pooled && inst.children.some(c => c.state.name.toLowerCase() === lower)) { w.invalid = true; continue; }
+      if (!inst.pooled && inst.children.some(c => canon(c.state.name) === name)) { w.invalid = true; continue; }
       inst.children.push(w);
       inst.used += costOf(r);
       w.parent = inst;
     } else if (r.meat_limb === true && s.side !== null) {
       const limb = naturalLimb.get(s.side) ?? [];
-      if (limb.some(c => c.state.name.toLowerCase() === s.name.toLowerCase())) { w.invalid = true; continue; }
+      if (limb.some(c => canon(c.state.name) === canon(s.name))) { w.invalid = true; continue; }
       limb.push(w);
       naturalLimb.set(s.side, limb);
     } else {
@@ -374,7 +380,7 @@ export function readCyberware(
     }
     countValid(w);
     for (const crossName of r.cross_slots ?? []) {
-      const cross = instances.get(sideKey(crossName, s.side).toLowerCase()) ?? instances.get(crossName.toLowerCase());
+      const cross = instances.get(instKey(crossName, s.side)) ?? instances.get(canon(crossName));
       if (cross && cross.used + 1 <= cross.capacity) {
         cross.used += 1;
         s.crossKeys.push(cross.key);
@@ -390,9 +396,9 @@ export function readCyberware(
     const s = w.state;
     if (s.side === null) return false;
     const want = otherSide(s.side);
-    const lower = s.name.toLowerCase();
+    const name = canon(s.name);
     return works.some(p => p !== w && p.state.installed && !p.invalid && !p.parentMissing
-      && p.state.side === want && p.state.name.toLowerCase() === lower && !p.state.destroyed
+      && p.state.side === want && canon(p.state.name) === name && !p.state.destroyed
       && (p.parent === null || p.parent.owners.some(o => !o.state.destroyed)));
   };
   const setWorking = (w: Work) => {
@@ -469,8 +475,8 @@ export function foundationInstances(states: readonly CyberwareState[]): Foundati
   return list;
 }
 
-function instancesByLowerKey(states: readonly CyberwareState[]): Map<string, FoundationInstance> {
-  return new Map(foundationInstances(states).map(i => [i.key.toLowerCase(), i]));
+function instancesByCanonKey(states: readonly CyberwareState[]): Map<string, FoundationInstance> {
+  return new Map(foundationInstances(states).map(i => [instKey(i.name, i.side), i]));
 }
 
 /** Slot counter for one foundation: two entries (left, right) for a sided foundation, else one. */
@@ -479,15 +485,15 @@ export function foundationSlotSummary(
   foundationName: string,
   lookup: CyberwareLookup,
 ): { key: string; side: Side | null; used: number; capacity: number; installed: boolean }[] {
-  const lower = foundationName.toLowerCase();
+  const name = canon(foundationName);
   const rules = lookup(foundationName)
-    ?? states.find(s => s.name.toLowerCase() === lower)?.rules
+    ?? states.find(s => canon(s.name) === name)?.rules
     ?? { name: foundationName };
-  const insts = instancesByLowerKey(states);
+  const insts = instancesByCanonKey(states);
   const sides: (Side | null)[] = isSidedFoundation(rules) ? ['left', 'right'] : [null];
   return sides.map(side => {
     const key = sideKey(rules.name, side);
-    const inst = insts.get(key.toLowerCase());
+    const inst = insts.get(instKey(rules.name, side));
     return inst
       ? { key: inst.key, side, used: inst.used, capacity: inst.capacity, installed: true }
       : { key, side, used: 0, capacity: capacityOf(rules), installed: false };
@@ -499,8 +505,8 @@ export function installCandidates(
   states: readonly CyberwareState[],
   target: { parentName: string; side: Side | null },
 ): CyberwareState[] {
-  const lower = target.parentName.toLowerCase();
-  return states.filter(s => !s.installed && !s.destroyed && s.rules.requires !== undefined && s.rules.requires.toLowerCase() === lower);
+  const parent = canon(target.parentName);
+  return states.filter(s => !s.installed && !s.destroyed && s.rules.requires !== undefined && canon(s.rules.requires) === parent);
 }
 
 /** Checks whether an owned, uninstalled item may be installed (on `side`). */
@@ -510,23 +516,23 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
   if (t.installed) return { ok: false, reason: 'already_installed' };
   if (t.destroyed) return { ok: false, reason: 'destroyed' };
   const r = t.rules;
-  const lower = t.name.toLowerCase();
-  const insts = instancesByLowerKey(states);
+  const name = canon(t.name);
+  const insts = instancesByCanonKey(states);
   const want: Side | null = side ?? null;
 
   if (t.needsSide && want === null) return { ok: false, reason: 'side_required' };
   if (!t.needsSide && want !== null) return { ok: false, reason: 'side_not_allowed' };
-  const installedCount = states.filter(s => isValidInstalled(s) && s.name.toLowerCase() === lower).length;
+  const installedCount = states.filter(s => isValidInstalled(s) && canon(s.name) === name).length;
   if (r.max_per_character !== undefined && installedCount >= r.max_per_character) {
     return { ok: false, reason: 'max_per_character' };
   }
 
   if (!isOption(r)) {
     if (isSidedFoundation(r) && want !== null) {
-      if (insts.has(sideKey(lower, want))) return { ok: false, reason: 'side_taken' };
+      if (insts.has(sideKey(name, want))) return { ok: false, reason: 'side_taken' };
       const limbUsed = states
         .filter(s => isValidInstalled(s) && s.rules.meat_limb === true && s.parentKey === null && s.side === want
-          && s.rules.requires !== undefined && s.rules.requires.toLowerCase() === lower)
+          && s.rules.requires !== undefined && canon(s.rules.requires) === name)
         .reduce((sum, s) => sum + costOf(s.rules), 0);
       // A medical-grade limb has 0 slots, which is not a limb limit: skip the overflow check (A1).
       if (!t.medicalGrade && limbUsed > capacityOf(r)) return { ok: false, reason: 'limb_options_overflow' };
@@ -537,8 +543,8 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
   // A sided option resolves to the parent instance on its side, a non-sided one to the pooled parent.
   let inst: FoundationInstance | undefined;
   if (r.requires !== undefined) {
-    const reqLower = r.requires.toLowerCase();
-    inst = insts.get(sideKey(reqLower, want));
+    const reqKey = canon(r.requires);
+    inst = insts.get(sideKey(reqKey, want));
     if (inst?.medicalGrade) {
       // A medical-grade host has no option slots; a meat_limb option is placed as on a natural limb.
       if (r.meat_limb !== true) return { ok: false, reason: 'parent_medical_grade' };
@@ -547,7 +553,7 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
     if (!inst && r.meat_limb !== true) return { ok: false, reason: 'parent_missing' };
     if (inst?.destroyed) return { ok: false, reason: 'parent_destroyed' };
     const usable = (which: Side) => {
-      const i = insts.get(sideKey(reqLower, which));
+      const i = insts.get(sideKey(reqKey, which));
       return i !== undefined && !i.medicalGrade && !i.destroyed;
     };
     if (r.paired === true && r.meat_limb !== true && t.needsSide && !(usable('left') && usable('right'))) {
@@ -558,14 +564,14 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
   if (inst && inst.free < costOf(r)) return { ok: false, reason: 'no_free_slots' };
 
   const duplicate = inst
-    ? !inst.pooled && inst.children.some(c => c.name.toLowerCase() === lower)
+    ? !inst.pooled && inst.children.some(c => canon(c.name) === name)
     : states.some(s => isValidInstalled(s) && s.parentKey === null && s.rules.meat_limb === true
-      && s.side === want && s.name.toLowerCase() === lower);
+      && s.side === want && canon(s.name) === name);
   if (duplicate) return { ok: false, reason: r.paired === true ? 'already_on_side' : 'duplicate_in_parent' };
 
   for (const crossName of r.cross_slots ?? []) {
-    const crossLower = crossName.toLowerCase();
-    const cross = (want ? insts.get(sideKey(crossLower, want)) : undefined) ?? insts.get(crossLower);
+    const crossKey = canon(crossName);
+    const cross = (want ? insts.get(sideKey(crossKey, want)) : undefined) ?? insts.get(crossKey);
     const needed = cross === inst ? costOf(r) + 1 : 1;
     if (!cross || cross.free < needed) return { ok: false, reason: 'cross_slot_missing' };
   }

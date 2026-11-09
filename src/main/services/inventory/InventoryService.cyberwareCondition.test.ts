@@ -538,3 +538,41 @@ describe('server-only flags (#293)', () => {
     expect(JSON.parse(rows[1].item_data).medical_grade).toBe(true);
   });
 });
+
+// Review round 2, finding 8: readCyberware keeps the earliest row by (acquired_at, id) on a tie, so the clone
+// must keep that order. Three left Cybereye rows (max one per side): 'keeps' (shared time, lowest id) is the
+// valid placement; 'overflow' (shared time, highest id) and 'later' (later time, lowest id of all) are invalid.
+describe('cloneInventory keeps the install tie-break order', () => {
+  const SHARED = '2026-01-01T00:00:00.000Z';
+  const LATER = '2026-01-02T00:00:00.000Z';
+
+  function insertFixed(c: string, id: string, tag: string, acquiredAt: string): void {
+    raw().prepare(`
+      INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, 'cyberware:Cybereye', 'Cybereye', 'cyberware', ?, 1, 100, ?, 1, 'left')
+    `).run(id, c, JSON.stringify({ ...CYBEREYE, tag }), acquiredAt);
+  }
+
+  function reasonsByTag(c: string): Record<string, string | undefined> {
+    const rows = raw().prepare('SELECT * FROM character_inventory WHERE character_id = ?').all(c) as InventoryItem[];
+    const states = readCyberware(rows, makeCyberwareLookup(CATALOG));
+    const out: Record<string, string | undefined> = {};
+    for (const r of rows) out[JSON.parse(r.item_data).tag] = states.find(s => s.id === r.id)?.inactiveReason;
+    return out;
+  }
+
+  it('the same row keeps the valid placement after every clone', () => {
+    const lib = insertCharacter();
+    insertFixed(lib, '00000000-0000-4000-8000-000000000000', 'later', LATER);
+    insertFixed(lib, '00000000-0000-4000-8000-000000000001', 'keeps', SHARED);
+    insertFixed(lib, 'ffffffff-ffff-4fff-bfff-ffffffffffff', 'overflow', SHARED);
+    const expected = { keeps: undefined, overflow: 'invalid_placement', later: 'invalid_placement' };
+    expect(reasonsByTag(lib)).toEqual(expected);
+    // Random ids would flip the shared-time pair half the time: 20 clones make a pass by chance ~1e-6.
+    for (let i = 0; i < 20; i++) {
+      const copy = insertCharacter();
+      svc.cloneInventory(lib, copy);
+      expect(reasonsByTag(copy)).toEqual(expected);
+    }
+  });
+});

@@ -203,23 +203,24 @@ describe('hl-roll: server-held pending roll (#292)', () => {
   });
 
   it('trailing-space and fullwidth spellings resolve to the catalog entry and lower the maximum', () => {
+    // Both spellings are the sided Cybereye foundation (review round 2, finding 5), so each install names a side.
     const c = insertCharacter();
     const spaced = insertCw(c, { name: 'Cybereye ', data: { name: 'Cybereye ', type: 'cyberoptics', humanity_cost: 0, active: false } });
     const wide = insertCw(c, { name: 'Ｃｙｂｅｒｅｙｅ', data: { name: 'Ｃｙｂｅｒｅｙｅ', type: 'cyberoptics', humanity_cost: 0, active: false } });
 
     queue = [1, 1];
-    expect(svc.rollHumanityLossForInstall(c, spaced)).toMatchObject({ needs_choice: true, expr: '7 (2d6)', dice: [1, 1], total: 2, average: 7 });
+    expect(svc.rollHumanityLossForInstall(c, spaced, 'left')).toMatchObject({ needs_choice: true, expr: '7 (2d6)', dice: [1, 1], total: 2, average: 7 });
     expect(pendingRows(c).map(r => r.item_key)).toEqual(['cyberware:cybereye']);
-    expect(() => svc.installCyberware(c, spaced)).toThrow('Choose the rolled or the average Humanity Loss');
-    const first = svc.installCyberware(c, spaced, undefined, 'average');
+    expect(() => svc.installCyberware(c, spaced, 'left')).toThrow('Choose the rolled or the average Humanity Loss');
+    const first = svc.installCyberware(c, spaced, 'left', 'average');
     expect(first.humanity).toMatchObject({ humanity_before: 40, humanity_after: 33, max_before: 40, max_after: 38 });
     expect(JSON.parse(getRow(spaced).item_data).hl_install).toMatchObject({ choice: 'average', dice: [1, 1], rolled: 2, total: 7 });
     expect(pendingRows(c)).toHaveLength(0);
 
     queue = [3, 4];
-    expect(svc.rollHumanityLossForInstall(c, wide)).toMatchObject({ dice: [3, 4], total: 7 });
+    expect(svc.rollHumanityLossForInstall(c, wide, 'right')).toMatchObject({ dice: [3, 4], total: 7 });
     expect(pendingRows(c).map(r => r.item_key)).toEqual(['cyberware:cybereye']);
-    const second = svc.installCyberware(c, wide, undefined, 'roll');
+    const second = svc.installCyberware(c, wide, 'right', 'roll');
     expect(second.humanity).toMatchObject({ humanity_before: 33, humanity_after: 26, max_before: 38, max_after: 36 });
     expect(pendingRows(c)).toHaveLength(0);
   });

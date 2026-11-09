@@ -9,6 +9,7 @@ import { writeJsonAtomic, readJson, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
+import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import type { Session, Snapshot, WorldState, SnapshotEnvelope, SnapshotInventory, SnapshotNpcState } from '../../../shared/types/session.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
@@ -31,8 +32,7 @@ function restoreCharacterHumanity(db: ReturnType<DatabaseService['getDatabase']>
   if (isValidHumanity(humanity)) record.humanity = humanity;
   else delete record.humanity;
   const json = JSON.stringify(record);
-  // characters.data CHECK(length(data) <= 65536); JS length (UTF-16 units) is the stricter count.
-  if (json.length > 65536) throw new ValidationError('Character data exceeds size limit');
+  if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
   db.prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?').run(json, new Date().toISOString(), owner.id);
 }
 
