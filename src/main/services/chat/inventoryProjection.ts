@@ -3,7 +3,7 @@ import {
   readCyberware, type CyberwareLookup, type CyberwareState, type InactiveReason,
 } from '../../../shared/data/cyberwareInstall.js';
 
-export interface GMInventoryItem {
+interface GMInventoryItem {
   item_name: string;
   item_category: string;
   quantity: number;
