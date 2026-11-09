@@ -21,7 +21,7 @@ import {
   isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
   THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
-import { MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
+import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
 import type { ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary } from '../../../shared/types/combat.js';
@@ -100,8 +100,6 @@ function medicalGradeItemJson(data: Record<string, unknown>, at: string): string
   return JSON.stringify({ ...rest, [MEDICAL_GRADE_KEY]: true, hl_install: hlInstall });
 }
 
-// #292: characters.data CHECK(length(data) <= 65536). JS length counts UTF-16 units (>= SQLite characters): stricter.
-const MAX_CHARACTER_DATA_LENGTH = 65536;
 const MAX_PENDING_KEY_LENGTH = 200;
 
 /** The character row an inventory action works on (#292): parsed data, base EMP and current Humanity. */
@@ -1134,14 +1132,18 @@ export class InventoryService {
 
       // Copy inventory items (including equipped/slot state)
       const items = this.db.getDatabase()
-        .prepare('SELECT item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at FROM character_inventory WHERE character_id = ?')
-        .all(fromId) as Array<{ item_key: string; item_name: string; item_category: string; item_data: string | null; quantity: number; purchase_price: number | null; slot: string | null; equipped: 0 | 1; acquired_at: string }>;
+        .prepare('SELECT id, item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at FROM character_inventory WHERE character_id = ?')
+        .all(fromId) as Array<{ id: string; item_key: string; item_name: string; item_category: string; item_data: string | null; quantity: number; purchase_price: number | null; slot: string | null; equipped: 0 | 1; acquired_at: string }>;
       const insertItem = this.db.getDatabase().prepare(
         'INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, slot, equipped, acquired_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
       );
-      for (const item of items) {
-        insertItem.run(uuidv4(), toId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price, item.slot, item.equipped, item.acquired_at);
-      }
+      // readCyberware breaks an acquired_at tie by id: hand out sorted fresh ids in (acquired_at, id) order so
+      // the copy keeps the same valid placement. acquired_at is copied unchanged.
+      items.sort((a, b) => (a.acquired_at !== b.acquired_at ? (a.acquired_at < b.acquired_at ? -1 : 1) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const newIds = items.map(() => uuidv4()).sort();
+      items.forEach((item, i) => {
+        insertItem.run(newIds[i], toId, item.item_key, item.item_name, item.item_category, item.item_data, item.quantity, item.purchase_price, item.slot, item.equipped, item.acquired_at);
+      });
 
       // Copy balance
       const money = this.db.getDatabase()

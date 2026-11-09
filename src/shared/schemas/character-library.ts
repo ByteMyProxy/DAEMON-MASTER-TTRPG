@@ -94,6 +94,9 @@ const armorSchema = {
 /** Upper bound of a character's money (schema maximum); the inventory seed caps a refunded balance at it too. */
 export const MAX_CHARACTER_MONEY = 100000000;
 
+/** characters.data CHECK(length(data) <= 65536). Compare with JS `length` (UTF-16 units >= SQLite characters): stricter. */
+export const MAX_CHARACTER_DATA_LENGTH = 65536;
+
 export const LibraryCharacterSchema = {
   type: 'object' as const,
   required: ['name', 'role'] as const,
