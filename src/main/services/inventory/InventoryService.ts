@@ -18,12 +18,13 @@ import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
   canonicalCyberwareName, cyberpsychosisTier, effectiveEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
   isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
-  THERAPY, therapyResult, type CyberpsychosisTier, type HlChoice, type HlInstallRecord, type ParsedHl,
+  THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
 import { MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
 import type { ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary } from '../../../shared/types/combat.js';
+import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../../../shared/types/humanity.js';
 
 // Matches the wizard constant in compliance.ts
 const EQUIPMENT_BUDGET = 2550;
@@ -81,12 +82,18 @@ function catalogItemJson(item: Record<string, unknown>): string {
   return JSON.stringify(clean);
 }
 
-/** Parsed cyberware item_data as a plain object, else the fixed 400. */
-function parseCyberwareData(json: string): Record<string, unknown> {
+/** Parsed cyberware item_data as a plain object, else null. */
+function cyberwareDataObject(json: string): Record<string, unknown> | null {
   let data: unknown;
   try { data = JSON.parse(json); } catch { data = null; }
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new ValidationError('Item data is unreadable');
-  return data as Record<string, unknown>;
+  return data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : null;
+}
+
+/** Parsed cyberware item_data as a plain object, else the fixed 400. */
+function parseCyberwareData(json: string): Record<string, unknown> {
+  const data = cyberwareDataObject(json);
+  if (!data) throw new ValidationError('Item data is unreadable');
+  return data;
 }
 
 /**
@@ -113,38 +120,7 @@ interface CharacterHumanity {
 
 interface PendingHlRow { expr: string; dice: string; total: number; expires_at: string }
 
-/** hl-roll answer (#292). Fixed HL needs no choice; `roll_blocked` carries the server average only. */
-export type HlRollResult =
-  | { needs_choice: false; average: number }
-  | { needs_choice: true; roll_blocked: true; expr: string; average: number }
-  | { needs_choice: true; expr: string; average: number; dice: number[]; total: number; expires_at: string };
-
-export interface HlInstallSummary {
-  choice: HlChoice;
-  expr: string;
-  dice: number[];
-  rolled: number | null;
-  total: number;
-  humanity_before: number;
-  humanity_after: number;
-  emp_before: number;
-  emp_after: number;
-  max_before: number;
-  max_after: number;
-  tier_after: CyberpsychosisTier;
-}
-
-export interface HumanityTherapyResult {
-  kind: 'standard' | 'extreme';
-  cost: number;
-  dice: number[];
-  rolled: number;
-  restored: number;
-  humanity_before: number;
-  humanity_after: number;
-  max: number;
-  balance: number;
-}
+type HlLookup = ReturnType<typeof makeHumanityLossLookup>;
 
 /** Parsed pending dice array, or [] when the stored text is not a list of die values. */
 function pendingDice(json: string): number[] {
@@ -552,31 +528,28 @@ export class InventoryService {
   }
 
   /** Derived maximum Humanity over the character's `equipped = 1` cyberware rows (catalog-first, S3). */
-  private characterMaxHumanity(characterId: string, baseEmp: number): number {
+  private characterMaxHumanity(characterId: string, baseEmp: number, hlLookup: HlLookup): number {
     const rows = this.db.getDatabase()
       .prepare(`SELECT item_name, item_data FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware' AND equipped = 1`)
       .all(characterId) as Array<{ item_name: string; item_data: string }>;
-    return maxHumanity(baseEmp, installedHlPieces(rows, makeHumanityLossLookup(this.gameDataService.getCyberware())));
+    return maxHumanity(baseEmp, installedHlPieces(rows, hlLookup));
   }
 
   /**
    * Current HL of a cyberware row and its canonical pending key. Order: catalog (canonical name), row
    * `humanity_loss`, row `humanity_cost` (integer 0-100 after ceil), else reject. The key is validated first.
    */
-  private resolveHumanityLoss(row: InventoryItem): { parsed: ParsedHl; key: string } {
+  private resolveHumanityLoss(row: InventoryItem, hlLookup: HlLookup): { parsed: ParsedHl; key: string } {
     const name = canonicalCyberwareName(row.item_name);
     const key = `cyberware:${name}`;
     if (name === '' || key.length > MAX_PENDING_KEY_LENGTH) throw new ValidationError('Cyberware name is invalid');
     // Medical-grade replacement: no Humanity Loss (Core p.893, #293); fixed 0, no roll.
     if (isMedicalGradeRow(row.item_name, row.item_data)) return { parsed: { expr: '0', average: 0, dice: null }, key };
-    const entry = makeHumanityLossLookup(this.gameDataService.getCyberware())(row.item_name);
+    const entry = hlLookup(row.item_name);
     let parsed = entry ? parseHumanityLoss(entry.humanity_loss) : null;
     if (!parsed) {
-      let itemData: unknown = null;
-      try { itemData = JSON.parse(row.item_data); } catch { itemData = null; }
-      const own = itemData !== null && typeof itemData === 'object' && !Array.isArray(itemData)
-        && Object.prototype.hasOwnProperty.call(itemData, 'humanity_loss')
-        ? (itemData as Record<string, unknown>).humanity_loss : undefined;
+      const itemData = cyberwareDataObject(row.item_data);
+      const own = itemData && Object.prototype.hasOwnProperty.call(itemData, 'humanity_loss') ? itemData.humanity_loss : undefined;
       parsed = parseHumanityLoss(own);
       if (!parsed) {
         const cost = rowHumanityCost(itemData);
@@ -608,7 +581,7 @@ export class InventoryService {
         .run(characterId, nowIso);
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
-      const { parsed, key } = this.resolveHumanityLoss(item);
+      const { parsed, key } = this.resolveHumanityLoss(item, makeHumanityLossLookup(this.gameDataService.getCyberware()));
       if (!parsed.dice) return { needs_choice: false, average: parsed.average };
 
       const pending = this.pendingHl(characterId, key);
@@ -643,7 +616,8 @@ export class InventoryService {
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       const character = this.readCharacterHumanity(characterId);
-      const { parsed, key } = this.resolveHumanityLoss(item);
+      const hlLookup = makeHumanityLossLookup(this.gameDataService.getCyberware());
+      const { parsed, key } = this.resolveHumanityLoss(item, hlLookup);
 
       let record: Omit<HlInstallRecord, 'at'>;
       if (!parsed.dice) {
@@ -669,20 +643,16 @@ export class InventoryService {
           .run(characterId, key);
       }
 
-      let itemData: unknown;
-      try { itemData = JSON.parse(item.item_data); } catch { itemData = null; }
-      if (itemData === null || typeof itemData !== 'object' || Array.isArray(itemData)) {
-        throw new ValidationError('Item data is unreadable');
-      }
+      const itemData = parseCyberwareData(item.item_data);
       const hlInstall: HlInstallRecord = { ...record, at: new Date(this.now()).toISOString() };
-      const itemJson = JSON.stringify({ ...(itemData as Record<string, unknown>), hl_install: hlInstall });
+      const itemJson = JSON.stringify({ ...itemData, hl_install: hlInstall });
       assertItemDataCap(itemJson);
 
-      const maxBefore = this.characterMaxHumanity(characterId, character.baseEmp);
+      const maxBefore = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       this.db.getDatabase()
         .prepare('UPDATE character_inventory SET equipped = 1, slot = ?, item_data = ? WHERE id = ? AND character_id = ?')
         .run(check.side, itemJson, inventoryId, characterId);
-      const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp);
+      const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       const before = character.humanity;
       const after = Math.max(HUMANITY_MIN, before - record.total);
       this.writeCharacterHumanity(characterId, character.data, after);
@@ -708,7 +678,7 @@ export class InventoryService {
   humanityTherapy(characterId: string, kind: 'standard' | 'extreme'): HumanityTherapyResult & { campaignId: string | null } {
     return this.db.getDatabase().transaction(() => {
       const character = this.readCharacterHumanity(characterId);
-      const max = this.characterMaxHumanity(characterId, character.baseEmp);
+      const max = this.characterMaxHumanity(characterId, character.baseEmp, makeHumanityLossLookup(this.gameDataService.getCyberware()));
       const { cost, dice } = THERAPY[kind];
       const balance = this.getBalanceForUpdate(characterId);
       if (balance < cost) throw new ValidationError('Insufficient funds');
