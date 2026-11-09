@@ -509,6 +509,24 @@ describe('installCyberware with Humanity Loss (#292)', () => {
   });
 });
 
+describe('install clamps the new Humanity to the maximum after the install (#294)', () => {
+  it('at full Humanity the result is min(humanity - HL, max after)', () => {
+    const c = insertCharacter({ emp: 6, humanity: 60 });
+    const one = insertCw(c, { name: 'Homebrew One', data: { humanity_cost: 1 } });
+    const res = svc.installCyberware(c, one);
+    expect(res.humanity).toMatchObject({ total: 1, humanity_before: 60, humanity_after: 58, emp_before: 6, emp_after: 5,
+      max_before: 60, max_after: 58, tier_after: 'none' });
+    expect(humanityOf(c)).toBe(58);
+  });
+
+  it('below the new maximum only the HL is subtracted', () => {
+    const c = insertCharacter({ emp: 6, humanity: 40 });
+    const one = insertCw(c, { name: 'Homebrew One', data: { humanity_cost: 1 } });
+    expect(svc.installCyberware(c, one).humanity).toMatchObject({ humanity_before: 40, humanity_after: 39, emp_after: 3, max_after: 58 });
+    expect(humanityOf(c)).toBe(39);
+  });
+});
+
 describe('uninstall and Humanity (#292)', () => {
   it('uninstall lifts the max reduction but restores no Humanity', () => {
     const c = insertCharacter();

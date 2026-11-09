@@ -515,7 +515,30 @@ describe('snapshot cyberware install state (#288)', () => {
       item('market-eye', 'cyberware', { humanity_loss: '2d6' }, 1),
     ]));
     expect(row('seeded-opt')).toMatchObject({ equipped: 1, slot: 'left' });
-    expect(row('market-eye')).toMatchObject({ equipped: 1, slot: null });
+    // #294: a pre-v4 non-seeded cyberware row has no captured side, so it restores owned but uninstalled.
+    expect(row('market-eye')).toMatchObject({ equipped: 0, slot: null });
+  });
+
+  it('pre-v4 envelope: an equipped non-seeded cyberware row restores owned but uninstalled; seeded rows and v4 are unchanged', async () => {
+    assignA();
+    await restoreEnvelope(envelope(3, [
+      item('market-cybereye', 'cyberware', { name: 'Cybereye', humanity_loss: '2d6' }, 1),
+      item('wizard-eye', 'cyberware', { name: 'Cybereye', humanity_cost: 7, location: 'left' }, 1),
+      item('gear-row', 'gear', {}, 1),
+    ]));
+    expect(row('market-cybereye')).toMatchObject({ equipped: 0, slot: null });
+    expect(row('wizard-eye')).toMatchObject({ equipped: 1, slot: 'left' });
+    expect(row('gear-row')).toMatchObject({ equipped: 1, slot: null });
+
+    await restoreEnvelope(envelope(2, [item('market-v2', 'cyberware', { humanity_loss: '2d6' }, 1)]));
+    expect(row('market-v2')).toMatchObject({ equipped: 0, slot: null });
+
+    await restoreEnvelope(envelope(4, [
+      item('market-v4', 'cyberware', { name: 'Cybereye', humanity_loss: '2d6' }, 1, { slot: 'right' }),
+      item('market-v4-noslot', 'cyberware', { humanity_loss: '2d6' }, 1, { slot: null }),
+    ]));
+    expect(row('market-v4')).toMatchObject({ equipped: 1, slot: 'right' });
+    expect(row('market-v4-noslot')).toMatchObject({ equipped: 1, slot: null });
   });
 
   it('chain: pre-V33 snapshot file -> DB upgrade -> restore gives the same columns as V33', async () => {

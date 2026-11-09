@@ -499,7 +499,8 @@ describe('replaceWithMedicalGrade (#293, Core p.893/p.925)', () => {
     expect(svc.rollHumanityLossForInstall(c, micro, 'left')).toMatchObject({ needs_choice: true, total: 2 });
     expect(rng).toHaveBeenCalledTimes(1);
     svc.installCyberware(c, micro, 'left', 'average');
-    expect(humanityOf(c)).toBe(38);
+    // #294 install clamp: 2 eyes + MicroOptics -> max 34; min(40 - 2, 34) = 34.
+    expect(humanityOf(c)).toBe(34);
     expect(dataOf(micro).hl_install).toMatchObject({ choice: 'average', total: 2 });
 
     // Forged Neural Link counts toward max: 2 eyes + Neural Link -> 40 - 6 = 34.
