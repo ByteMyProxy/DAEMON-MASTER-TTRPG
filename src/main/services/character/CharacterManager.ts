@@ -4,6 +4,7 @@ import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { validateCharacterData, formatValidationErrors } from '../../../shared/schemas/character-library.js';
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
+import { isValidHumanity } from '../../../shared/rules/humanity.js';
 
 function normalizeArmorShape(data: Record<string, unknown>): void {
   const armor = data.armor;
@@ -124,6 +125,8 @@ export class CharacterManager {
 
     const existing = await this.get(id);
     if (!existing) throw new NotFoundError('Character');
+    // Humanity is server-authoritative once stored (#294): a sheet save keeps it and ignores the client's value.
+    if (isValidHumanity(existing.data.humanity)) input.data.humanity = existing.data.humanity;
 
     const now = new Date().toISOString();
     const stmt = this.db.getDatabase().prepare(`
