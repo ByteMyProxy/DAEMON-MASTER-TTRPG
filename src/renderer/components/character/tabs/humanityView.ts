@@ -17,6 +17,7 @@ import {
   type HlLookupEntry,
 } from '@shared/rules/humanity';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@shared/types/humanity';
+import { ownValue, parseJsonObject } from '@shared/utils/rawObject';
 
 export const TIER_LABEL: Readonly<Record<CyberpsychosisTier, string>> = {
   none: 'Stable',
@@ -57,15 +58,7 @@ export interface HumanityPanelModel {
 export function rowCatalogHl(row: { item_name: string; item_data: string | null }, lookup: HumanityPanelInput['lookup']): unknown {
   const entry = lookup(row.item_name);
   if (entry) return entry.humanity_loss;
-  try {
-    const data: unknown = row.item_data ? JSON.parse(row.item_data) : null;
-    if (data !== null && typeof data === 'object' && !Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'humanity_loss')) {
-      return (data as { humanity_loss?: unknown }).humanity_loss;
-    }
-  } catch {
-    /* unreadable item_data: no HL expression */
-  }
-  return undefined;
+  return ownValue(parseJsonObject(row.item_data), 'humanity_loss');
 }
 
 export function humanityPanelModel(input: HumanityPanelInput): HumanityPanelModel {

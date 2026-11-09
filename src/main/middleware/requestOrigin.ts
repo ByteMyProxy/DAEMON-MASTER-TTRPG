@@ -5,12 +5,12 @@ import type { Request, Response, NextFunction, RequestHandler } from 'express';
 // forwarded-header based Express accessors can be set by a rebound page and are never used here.
 // Input classes: undefined = absent; any other non-string, '' or unparsable value = malformed (fail closed).
 
-export const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:3000'];
-export const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'] as const;
-export const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'] as const;
-export const HOST_REJECTED = 'Host not allowed';
-export const ORIGIN_REJECTED = 'Cross-origin request rejected';
-export type RejectReason = 'host' | 'origin';
+const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:3000'];
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'] as const;
+const SAFE_METHODS = ['GET', 'HEAD', 'OPTIONS'] as const;
+const HOST_REJECTED = 'Host not allowed';
+const ORIGIN_REJECTED = 'Cross-origin request rejected';
+type RejectReason = 'host' | 'origin';
 
 const SAFE_METHOD_SET: ReadonlySet<string> = new Set(SAFE_METHODS);
 const HOST_RE = /^(?:\[([0-9a-f:.]+)\]|([a-z0-9._-]+))(?::(\d{1,5}))?$/i;
