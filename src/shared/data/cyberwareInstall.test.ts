@@ -509,3 +509,76 @@ describe('cyberwareInstall: extracted catalog without max_per_character (reporte
     expect(uninstallCascade(states, 'eye')).toEqual(['eye']);
   });
 });
+
+// Review round 2, finding 5: the install rules key names the way the Humanity Loss lookup does
+// (NFKC + trim + lowercase), so a 'Cybereye ' or fullwidth 'Ｃｙｂｅｒｅｙｅ' row is a sided foundation.
+describe('cyberwareInstall: canonical name matching', () => {
+  const VARIANTS = ['Cybereye ', ' cybereye', 'Ｃｙｂｅｒｅｙｅ'];
+
+  it.each(VARIANTS)('a %j row resolves to the catalog Cybereye rules', name => {
+    const states = readCyberware([row('eye', name, 1, 'left')], lookup);
+    const eye = byId(states, 'eye');
+    expect(eye.name).toBe('Cybereye');
+    expect(eye.needsSide).toBe(true);
+    expect(eye.instanceKey).toBe('Cybereye:left');
+    expect(eye.working).toBe(true);
+  });
+
+  it.each(VARIANTS)('a %j row installed with no side is an invalid placement', name => {
+    const states = readCyberware([row('eye', name, 1, null)], lookup);
+    expect(byId(states, 'eye').inactiveReason).toBe('invalid_placement');
+  });
+
+  it.each(VARIANTS)('an uninstalled %j row needs a side, and a taken side is refused', name => {
+    const states = readCyberware([row('eye-l', 'Cybereye', 1, 'left'), row('eye', name, 0, null)], lookup);
+    expect(validateInstall(states, 'eye')).toEqual({ ok: false, reason: 'side_required' });
+    expect(validateInstall(states, 'eye', 'left')).toEqual({ ok: false, reason: 'side_taken' });
+    expect(validateInstall(states, 'eye', 'right')).toEqual({ ok: true, side: 'right' });
+  });
+
+  it.each(VARIANTS)('a %j row hosts a paired Virtuality like a Cybereye row', name => {
+    const states = readCyberware([
+      row('eye-l', name, 1, 'left'),
+      row('eye-r', 'Cybereye', 1, 'right'),
+      row('virt-l', 'Virtuality', 1, 'left'),
+      row('virt-r', 'Virtuality', 1, 'right'),
+    ], lookup);
+    expect(byId(states, 'virt-l').parentKey).toBe('Cybereye:left');
+    expect(byId(states, 'virt-l').working).toBe(true);
+    expect(byId(states, 'virt-r').working).toBe(true);
+  });
+
+  it.each(VARIANTS)('a third %j row is over max_per_character 2', name => {
+    const states = readCyberware([
+      row('eye-l', 'Cybereye', 1, 'left'),
+      row('eye-r', 'Cybereye', 1, 'right'),
+      row('eye', name, 0, null),
+    ], lookup);
+    expect(validateInstall(states, 'eye', 'left')).toEqual({ ok: false, reason: 'max_per_character' });
+  });
+
+  it.each(VARIANTS)('without a catalog entry, a foundational %j row gets the sided default', name => {
+    const data = JSON.stringify({ foundational: true });
+    const states = readCyberware([row('eye', name, 1, null, { item_data: data })], makeCyberwareLookup([]));
+    expect(byId(states, 'eye').needsSide).toBe(true);
+    expect(byId(states, 'eye').inactiveReason).toBe('invalid_placement');
+  });
+
+  it('requires and cross_slots names match on the canonical form', () => {
+    const odd = makeCyberwareLookup([
+      ...CATALOG,
+      { name: 'Odd Optic', requires: 'Ｃｙｂｅｒｅｙｅ ' },
+      { name: 'Odd Grip', requires: ' cyberarm', meat_limb: true, cross_slots: ['Neural Link '] },
+    ]);
+    const states = readCyberware([
+      row('eye-l', 'Cybereye', 1, 'left'),
+      row('nl', 'Neural Link', 1, null),
+      row('optic', 'Odd Optic', 1, 'left'),
+      row('grip', 'Odd Grip', 0, null),
+    ], odd);
+    expect(byId(states, 'optic').parentKey).toBe('Cybereye:left');
+    expect(byId(states, 'optic').working).toBe(true);
+    expect(installCandidates(states, { parentName: 'Cyberarm', side: 'left' }).map(s => s.id)).toEqual(['grip']);
+    expect(validateInstall(states, 'grip', 'left')).toEqual({ ok: true, side: 'left' });
+  });
+});

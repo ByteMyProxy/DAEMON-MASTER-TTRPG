@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { DatabaseService } from './sqlite.js';
+import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 import fs from 'fs';
 import path from 'path';
 
@@ -1098,5 +1099,21 @@ describe('V34 cyberware_hl_pending (#292)', () => {
     expect(v.v).toBe(34);
     expect(countPending(second!)).toBe(1);
     second!.close();
+  });
+});
+
+// Review round 2, finding 7: the one shared character data limit is the characters.data CHECK bound.
+describe('characters.data size limit', () => {
+  it('MAX_CHARACTER_DATA_LENGTH is the CHECK(length(data) <= 65536) bound', () => {
+    expect(MAX_CHARACTER_DATA_LENGTH).toBe(65536);
+    const db = new DatabaseService(TEST_DB);
+    const insert = db.getDatabase().prepare(
+      "INSERT INTO characters (id, name, role, data, created_at, updated_at) VALUES (?, 'T', 'Solo', ?, 'now', 'now')",
+    );
+    const json = (length: number) => JSON.stringify({ pad: 'x'.repeat(length - 10) });
+    expect(json(MAX_CHARACTER_DATA_LENGTH)).toHaveLength(65536);
+    expect(() => insert.run('at-limit', json(MAX_CHARACTER_DATA_LENGTH))).not.toThrow();
+    expect(() => insert.run('over-limit', json(MAX_CHARACTER_DATA_LENGTH + 1))).toThrow(/CHECK constraint failed/);
+    db.close();
   });
 });
