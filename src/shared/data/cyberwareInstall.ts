@@ -31,7 +31,7 @@ export type InstallError =
   | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
-export interface CyberwareRules {
+interface CyberwareRules {
   name: string;
   foundational?: true;
   paired?: true;
@@ -88,7 +88,7 @@ export interface FoundationInstance {
   destroyed: boolean;
 }
 
-export type InstallResult = { ok: true; side: Side | null } | { ok: false; reason: InstallError };
+type InstallResult = { ok: true; side: Side | null } | { ok: false; reason: InstallError };
 
 const FOUNDATION_SLOT_MAP: ReadonlyMap<string, number> = new Map(
   Object.entries(FOUNDATION_SLOTS).map(([k, v]) => [k.toLowerCase(), v]),

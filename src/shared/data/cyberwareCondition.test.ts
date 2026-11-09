@@ -10,7 +10,6 @@ import {
   MEDICAL_GRADE_COST,
   activeInjuryFoundations,
   cyberwareRepairCost,
-  injuryFoundation,
   isMedicalGradeFoundation,
   isMedicalGradeRow,
   readCyberwareCondition,
@@ -52,37 +51,39 @@ describe('readCyberwareCondition (#293)', () => {
   });
 });
 
-describe('injuryFoundation (#293, Map keyed by canonical injury name)', () => {
+describe('activeInjuryFoundations: injury -> foundation map (#293, keyed by canonical injury name)', () => {
+  const foundationOf = (name: unknown): string | undefined => [...activeInjuryFoundations([{ name }]).keys()][0];
+
   it('maps eye injuries to Cybereye', () => {
-    expect(injuryFoundation('Lost Eye')).toBe('Cybereye');
-    expect(injuryFoundation('Damaged Eye')).toBe('Cybereye');
+    expect(foundationOf('Lost Eye')).toBe('Cybereye');
+    expect(foundationOf('Damaged Eye')).toBe('Cybereye');
   });
 
   it('maps arm and hand injuries to Cyberarm', () => {
     for (const n of ['Dismembered Arm', 'Dismembered Hand', 'Broken Arm', 'Crushed Fingers']) {
-      expect(injuryFoundation(n)).toBe('Cyberarm');
+      expect(foundationOf(n)).toBe('Cyberarm');
     }
   });
 
   it('maps leg injuries to Cyberleg', () => {
-    expect(injuryFoundation('Dismembered Leg')).toBe('Cyberleg');
-    expect(injuryFoundation('Broken Leg')).toBe('Cyberleg');
+    expect(foundationOf('Dismembered Leg')).toBe('Cyberleg');
+    expect(foundationOf('Broken Leg')).toBe('Cyberleg');
   });
 
   it('maps ear injuries to Cyberaudio Suite', () => {
-    expect(injuryFoundation('Lost Ear')).toBe('Cyberaudio Suite');
-    expect(injuryFoundation('Damaged Ear')).toBe('Cyberaudio Suite');
+    expect(foundationOf('Lost Ear')).toBe('Cyberaudio Suite');
+    expect(foundationOf('Damaged Ear')).toBe('Cyberaudio Suite');
   });
 
   it('canonicalises the injury name (NFKC, trim, case)', () => {
-    expect(injuryFoundation('  lost eye ')).toBe('Cybereye');
-    expect(injuryFoundation('ＬＯＳＴ ＥＹＥ')).toBe('Cybereye');
-    expect(injuryFoundation('BROKEN LEG')).toBe('Cyberleg');
+    expect(foundationOf('  lost eye ')).toBe('Cybereye');
+    expect(foundationOf('ＬＯＳＴ ＥＹＥ')).toBe('Cybereye');
+    expect(foundationOf('BROKEN LEG')).toBe('Cyberleg');
   });
 
   it('unrelated, prototype-named and non-string names map to nothing', () => {
     for (const n of ['Concussion', 'Collapsed Lung', 'constructor', '__proto__', 'toString', '', 42, null]) {
-      expect(injuryFoundation(n)).toBeUndefined();
+      expect(foundationOf(n)).toBeUndefined();
     }
   });
 });

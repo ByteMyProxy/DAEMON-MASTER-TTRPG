@@ -11,26 +11,12 @@
  */
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { validCost } from './catalogGuards.js';
+import { asObject, ownValue } from '../utils/rawObject.js';
 
 export const CYBERWARE_DESTROYED_KEY = 'destroyed';
 export const MEDICAL_GRADE_KEY = 'medical_grade';
 /** Core p.925: "only 50eb to purchase separately". */
 export const MEDICAL_GRADE_COST = 50;
-
-const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
-
-/** item_data (object or JSON string) as a plain object, or null. */
-function asObject(itemData: unknown): object | null {
-  let v = itemData;
-  if (typeof v === 'string') {
-    try { v = JSON.parse(v); } catch { return null; }
-  }
-  return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : null;
-}
-
-function ownValue(o: object | null, key: string): unknown {
-  return o && hasOwn(o, key) ? (o as { readonly [k: string]: unknown })[key] : undefined;
-}
 
 /** The two condition flags of a row; anything but an own `true` is false. */
 export function readCyberwareCondition(itemData: unknown): { destroyed: boolean; medicalGrade: boolean } {
@@ -71,10 +57,6 @@ const INJURY_FOUNDATIONS: ReadonlyMap<string, { display: string; foundation: str
 
 function injuryEntry(injuryName: unknown): { display: string; foundation: string } | undefined {
   return typeof injuryName === 'string' ? INJURY_FOUNDATIONS.get(canonicalCyberwareName(injuryName)) : undefined;
-}
-
-export function injuryFoundation(injuryName: unknown): string | undefined {
-  return injuryEntry(injuryName)?.foundation;
 }
 
 /**

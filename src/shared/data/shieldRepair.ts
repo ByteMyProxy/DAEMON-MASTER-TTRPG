@@ -35,7 +35,7 @@ export function itemRepairHint(itemData: string | object | null): ItemRepairHint
   return { category: availability, dv: row.dv, time: row.time };
 }
 
-export type PriceCategory =
+type PriceCategory =
   | 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
 
 /** Market Price per category, highest first (Core "Buying and Selling", printed p.385). */
