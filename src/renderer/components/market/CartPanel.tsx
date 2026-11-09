@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useCartStore, quantityStep } from '@/state/cartStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
+import { pairedHint } from './pairedHint';
 
 interface CartPanelProps {
   characterId: string;
@@ -56,7 +57,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                   <p className="text-text-muted font-mono">{item.cost}eb each</p>
                   {item.paired && (
                     <p className="text-text-muted">
-                      {lookup(item.name)?.requires?.toLowerCase() === 'cyberleg' ? 'paired: one per leg' : 'paired: one per eye'}
+                      {pairedHint(lookup(item.name)?.requires)}
                     </p>
                   )}
                 </div>

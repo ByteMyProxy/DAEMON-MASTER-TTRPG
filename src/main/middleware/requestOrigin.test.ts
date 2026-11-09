@@ -95,6 +95,25 @@ describe('parseAllowedHosts / host allowlist', () => {
     expect(parseAllowedHosts(undefined)).toEqual([]);
   });
 
+  it('ALLOWED_HOSTS accepts an unbracketed IPv6 literal and strips a trailing dot', () => {
+    expect(parseAllowedHosts('fd00::5, myhost.lan.')).toEqual(['fd00::5', 'myhost.lan']);
+    expect(parseAllowedHosts('::1, FD00::A')).toEqual(['::1', 'fd00::a']);
+    expect(parseAllowedHosts('myhost.lan.:3000, ., fd00::5::6, fe80::1%eth0')).toEqual(['myhost.lan']);
+  });
+
+  it('an unbracketed IPv6 / trailing-dot ALLOWED_HOSTS entry admits the bracketed / dotless Host only', () => {
+    const hosts = parseAllowedHosts('fd00::5, myhost.lan.');
+    const config = { origins: new Set<string>(), hosts: buildHostAllowlist([], hosts) };
+    const run = (host: string) => checkRequest(
+      { method: 'GET', path: '/api/x', host, origin: undefined, secFetchSite: undefined, scheme: 'http:' }, config,
+    );
+    expect(run('[fd00::5]:3000')).toBe('ok');
+    expect(run('myhost.lan:3000')).toBe('ok');
+    expect(run('myhost.lan.')).toBe('host');
+    expect(run('myhost.lan.:3000')).toBe('host');
+    expect(run('fd00::5')).toBe('host');
+  });
+
   it('allowlist = loopback names + ALLOWED_ORIGINS hostnames + ALLOWED_HOSTS', () => {
     const set = buildHostAllowlist(['http://localhost:3000', 'https://gm.example:8443'], ['daemon.internal']);
     expect([...set].sort()).toEqual(['127.0.0.1', '::1', 'daemon.internal', 'gm.example', 'localhost'].sort());
