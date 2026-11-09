@@ -626,6 +626,15 @@ describe('humanityTherapy (#292, Core p.920)', () => {
     expect(rng).not.toHaveBeenCalled();
   });
 
+  it('reports the maximum before insufficient funds (same order as the client)', () => {
+    const c = insertCharacter({ humanity: 40 });
+    setBalance(c, 100);
+    expect(() => svc.humanityTherapy(c, 'standard')).toThrow('Humanity is already at its maximum');
+    expect(balanceOf(c)).toBe(100);
+    expect(txns(c)).toHaveLength(0);
+    expect(rng).not.toHaveBeenCalled();
+  });
+
   it('is scoped to the character', () => {
     const c = insertCharacter({ humanity: 30 });
     setBalance(c, 600);

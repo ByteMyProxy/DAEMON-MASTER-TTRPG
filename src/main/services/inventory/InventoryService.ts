@@ -675,10 +675,10 @@ export class InventoryService {
       const character = this.readCharacterHumanity(characterId);
       const max = this.characterMaxHumanity(characterId, character.baseEmp, makeHumanityLossLookup(this.gameDataService.getCyberware()));
       const { cost, dice } = THERAPY[kind];
-      const balance = this.getBalanceForUpdate(characterId);
-      if (balance < cost) throw new ValidationError('Insufficient funds');
       const before = character.humanity;
       if (before >= max) throw new ValidationError('Humanity is already at its maximum');
+      const balance = this.getBalanceForUpdate(characterId);
+      if (balance < cost) throw new ValidationError('Insufficient funds');
 
       const roll = rollHumanityLoss(dice, this.rng);
       const { after, restored } = therapyResult(before, max, roll.total);

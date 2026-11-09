@@ -1,3 +1,4 @@
+import { isIPv6 } from 'node:net';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 
 // #319: Host allowlist (DNS rebinding), Fetch-Metadata on /api and Origin check on every non-safe method.
@@ -59,13 +60,17 @@ export function parseHostHeader(raw: unknown): { hostname: string; port: string 
   return { hostname, port };
 }
 
-/** ALLOWED_HOSTS -> hostnames (lower-case, no port/brackets); malformed entries are dropped. */
+/**
+ * ALLOWED_HOSTS -> hostnames (lower-case, no port/brackets, one trailing dot stripped); malformed entries are dropped.
+ * Unlike the request Host, an entry may be an unbracketed IPv6 literal (`fd00::5`, no port).
+ */
 export function parseAllowedHosts(raw: string | undefined): string[] {
   if (raw === undefined) return [];
   const hosts: string[] = [];
   for (const entry of splitList(raw)) {
-    const parsed = parseHostHeader(entry);
-    if (parsed) hosts.push(parsed.hostname);
+    const parsed = parseHostHeader(isIPv6(entry) ? `[${entry}]` : entry);
+    const hostname = parsed?.hostname.replace(/\.$/, '');
+    if (hostname) hosts.push(hostname);
   }
   return hosts;
 }
