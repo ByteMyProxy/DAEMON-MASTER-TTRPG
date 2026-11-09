@@ -646,7 +646,10 @@ export class InventoryService {
         .run(check.side, itemJson, inventoryId, characterId);
       const maxAfter = this.characterMaxHumanity(characterId, character.baseEmp, hlLookup);
       const before = character.humanity;
-      const after = Math.max(HUMANITY_MIN, before - record.total);
+      // #294: an install that costs Humanity never leaves it above the new maximum (min(humanity - HL, max));
+      // a 0-HL install (medical-grade, fashionware) leaves Humanity alone.
+      const lowered = before - record.total;
+      const after = Math.max(HUMANITY_MIN, record.total > 0 ? Math.min(lowered, maxAfter) : lowered);
       this.writeCharacterHumanity(characterId, character.data, after);
 
       return {

@@ -240,6 +240,47 @@ describe('snapshots and humanity (#292)', () => {
     expect(rawData(other.rowId!)).toBe(otherBefore);
   });
 
+  it('pre-v4 restore without a valid humanity leaves the stored value; v4 without the key resets it (#294)', async () => {
+    const v4 = await sm.saveSnapshot(campaignId, 'v4-absent');
+    editSnapshot(v4.data_path, env => { delete (env.world_state as { character: Record<string, unknown> }).character.humanity; });
+    setData(d => { d.humanity = 35; });
+    await sm.restoreSnapshot(v4.id, campaignId);
+    expect(JSON.parse(rawData())).not.toHaveProperty('humanity');
+
+    for (const version of [2, 3] as const) {
+      for (const bad of ['absent', -500, '33'] as const) {
+        const snap = await sm.saveSnapshot(campaignId, `v${version}-${String(bad)}`);
+        editSnapshot(snap.data_path, env => {
+          env.snapshot_version = version;
+          const ch = (env.world_state as { character: Record<string, unknown> }).character;
+          if (bad === 'absent') delete ch.humanity; else ch.humanity = bad;
+        });
+        setData(d => { d.humanity = 35; });
+        await sm.restoreSnapshot(snap.id, campaignId);
+        expect(dataHumanity()).toBe(35);
+      }
+    }
+
+    const v1 = await sm.saveSnapshot(campaignId, 'v1-absent');
+    editSnapshot(v1.data_path, env => {
+      const ws = env.world_state as { character: Record<string, unknown> };
+      delete ws.character.humanity;
+      return ws;
+    });
+    setData(d => { d.humanity = 35; });
+    await sm.restoreSnapshot(v1.id, campaignId);
+    expect(dataHumanity()).toBe(35);
+
+    const v3 = await sm.saveSnapshot(campaignId, 'v3-valid');
+    editSnapshot(v3.data_path, env => {
+      env.snapshot_version = 3;
+      (env.world_state as { character: Record<string, unknown> }).character.humanity = 20;
+    });
+    setData(d => { d.humanity = 35; });
+    await sm.restoreSnapshot(v3.id, campaignId);
+    expect(dataHumanity()).toBe(20);
+  });
+
   it('restore leaves characters.data unchanged when the envelope has no character object', async () => {
     const snap = await sm.saveSnapshot(campaignId, 'null-char');
     editSnapshot(snap.data_path, env => { (env.world_state as { character: unknown }).character = null; });

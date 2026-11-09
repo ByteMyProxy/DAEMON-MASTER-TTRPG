@@ -234,6 +234,7 @@ describe('PUT /api/characters/:id is library-only (#292, F13/S2)', () => {
     const lib = await createCharacter();
     const ok = await request(app).put(`/api/characters/${lib}`).send({ data: { ...baseCharacter, humanity: 35 } });
     expect(ok.status).toBe(200);
-    expect(humanityOf(lib)).toBe(35);
+    // #294: the stored Humanity (40) is server-authoritative; the sheet save's value is ignored.
+    expect(humanityOf(lib)).toBe(40);
   });
 });
