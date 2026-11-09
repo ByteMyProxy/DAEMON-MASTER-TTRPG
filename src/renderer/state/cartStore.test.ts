@@ -57,6 +57,23 @@ describe('cartStore paired cyberware (#288)', () => {
     expect(line(key)).toBeUndefined();
   });
 
+  it('repeated adds of a paired item stop at 10 (checkout max)', () => {
+    for (let n = 0; n < 8; n++) useCartStore.getState().addItem(VIRTUALITY);
+    expect(line(VIRTUALITY.itemKey)!.quantity).toBe(10);
+    expect(useCartStore.getState().total).toBe(1000);
+  });
+
+  it('updateQuantity on a paired item never passes 10: 11 -> 10, 9 -> 10', () => {
+    const key = VIRTUALITY.itemKey;
+    useCartStore.getState().addItem(VIRTUALITY);
+    useCartStore.getState().updateQuantity(key, 11);
+    expect(line(key)!.quantity).toBe(10);
+    useCartStore.getState().updateQuantity(key, 2);
+    useCartStore.getState().updateQuantity(key, 9);
+    expect(line(key)!.quantity).toBe(10);
+    expect(useCartStore.getState().total).toBe(1000);
+  });
+
   it('non-paired items keep single-step quantities', () => {
     useCartStore.getState().addItem(TELEOPTICS);
     useCartStore.getState().addItem(TELEOPTICS);

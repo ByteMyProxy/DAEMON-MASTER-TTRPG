@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 
 // SEC: UUID pattern for validating itemKey UUIDs in request bodies
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
@@ -14,7 +15,7 @@ export const CheckoutItemSchema = {
   required: ['itemKey', 'quantity'] as const,
   properties: {
     itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN },
-    quantity: { type: 'integer' as const, minimum: 1, maximum: 10 },
+    quantity: { type: 'integer' as const, minimum: 1, maximum: CHECKOUT_MAX_QUANTITY },
   },
   additionalProperties: false,
 };
