@@ -45,14 +45,15 @@ function diceAverage(d: HlDice): number {
   return d.divisor === 1 ? Math.floor(mean) : Math.ceil(mean / d.divisor);
 }
 
-/** Parse any catalog HL format; null for non-strings, garbage and out-of-range values. */
+/** Parse any catalog HL format; null for non-strings, empty, garbage and out-of-range values. */
 export function parseHumanityLoss(raw: unknown): ParsedHl | null {
   if (typeof raw !== 'string') return null;
   // SEC: length cap before the regex (no backtracking on long input).
   if (raw.length > MAX_EXPR_LENGTH * 2) return null;
   const expr = raw.trim();
   if (expr.length > MAX_EXPR_LENGTH) return null;
-  if (expr === '') return { expr, average: 0, dice: null };
+  // Empty/whitespace-only says nothing about the HL: unknown, so callers fall back to the row HL or reject.
+  if (expr === '') return null;
   const m = HL_RE.exec(expr);
   if (!m) return null;
   if (m[8] !== undefined) {

@@ -468,6 +468,22 @@ describe('installCyberware with Humanity Loss (#292)', () => {
     expect(() => svc.rollHumanityLossForInstall(c, id)).toThrow('Humanity Loss for this cyberware is unknown');
   });
 
+  // A catalog entry with humanity_loss '' (or whitespace) is unknown, not a free install: the row's own HL is used,
+  // and with no row HL the install is rejected. Row '2d6' average -> floor(2*7/2) = 7; Humanity 40 - 7 = 33.
+  // ('' is already dropped by the catalog validator; whitespace-only passes it and reaches the lookup.)
+  it('an empty catalog HL falls back to the row HL, else rejects as unknown', () => {
+    svc = makeService([...CATALOG, { ...CW, name: 'Blank Implant', type: 'internal', humanity_loss: '' },
+      { ...CW, name: 'Space Implant', type: 'internal', humanity_loss: '   ' }]);
+    const c = insertCharacter();
+    const withRow = insertCw(c, { name: 'Space Implant', data: { name: 'Space Implant', humanity_loss: '2d6' } });
+    expect(svc.installCyberware(c, withRow, undefined, 'average').humanity).toMatchObject({ total: 7, humanity_after: 33 });
+    for (const name of ['Blank Implant', 'Space Implant']) {
+      const bare = insertCw(c, { name, data: { name } });
+      expect(() => svc.installCyberware(c, bare, undefined, 'average')).toThrow('Humanity Loss for this cyberware is unknown');
+      expect(() => svc.rollHumanityLossForInstall(c, bare)).toThrow('Humanity Loss for this cyberware is unknown');
+    }
+  });
+
   it('row humanity_cost fallback is an integer 0-100 (non-integers round up)', () => {
     const c = insertCharacter();
     const two = insertCw(c, { name: 'Homebrew A', data: { humanity_cost: 2 } });
