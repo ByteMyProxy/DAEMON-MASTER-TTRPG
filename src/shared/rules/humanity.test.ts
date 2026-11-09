@@ -47,12 +47,18 @@ describe('parseHumanityLoss / humanityLossAverage (#292)', () => {
     expect(parseHumanityLoss('30 (2d6)')).toEqual({ expr: '30 (2d6)', average: 7, dice: { count: 2, sides: 6, divisor: 1 } });
     expect(parseHumanityLoss('0 (1d6/2)')).toEqual({ expr: '0 (1d6/2)', average: 2, dice: { count: 1, sides: 6, divisor: 2 } });
   });
-  // '0' -> {average 0, dice null}; '0 (N/A)' -> {0, null}; '' -> {0, null}; '5' -> {5, null}
+  // '0' -> {average 0, dice null}; '0 (N/A)' -> {0, null}; '5' -> {5, null}
   it('zero, N/A and plain numbers have no dice', () => {
     expect(parseHumanityLoss('0')).toEqual({ expr: '0', average: 0, dice: null });
     expect(parseHumanityLoss('0 (N/A)')).toEqual({ expr: '0 (N/A)', average: 0, dice: null });
-    expect(parseHumanityLoss('')).toEqual({ expr: '', average: 0, dice: null });
     expect(parseHumanityLoss('5')).toEqual({ expr: '5', average: 5, dice: null });
+  });
+  // An empty or whitespace-only expression says nothing about the HL: unknown (null), not a free 0-HL install.
+  it('empty and whitespace-only expressions are unknown (null)', () => {
+    for (const s of ['', '  ', '\t\n']) {
+      expect(parseHumanityLoss(s)).toBeNull();
+      expect(humanityLossAverage(s)).toBeNull();
+    }
   });
   // null for: 42, null, {}, ['2d6'], '11d6' (count > 10), '1d100' (sides > 20), '1d6/5', '101', 'abc',
   // '2d6; DROP', a 51-char string, '__proto__', 'constructor'
@@ -176,6 +182,20 @@ describe('maxHumanity / pieceHl / installedHlPieces (#292, Core p.920)', () => {
     const lookup2 = makeHumanityLossLookup([{ name: 'Odd Implant', humanity_loss: '2d6', type: 'internal' }]);
     expect(installedHlPieces([{ item_name: 'Odd Implant', item_data: { humanity_cost: 0 } }], lookup2))
       .toEqual([{ hl: 7, borgware: false }]);
+  });
+  // An extracted catalog entry with humanity_loss '' is unknown, so the row's own HL counts. Hand-computed:
+  // row humanity_loss '2d6' -> average floor(2*7/2) = 7; EMP 4 -> 40 - 2 = 38. Whitespace-only: same, row cost 3 -> 38.
+  it('a catalog hit with an empty HL falls back to the row HL', () => {
+    const lookup = makeHumanityLossLookup([
+      { name: 'Blank Implant', humanity_loss: '', type: 'internal' },
+      { name: 'Space Implant', humanity_loss: '   ', type: 'internal' },
+    ]);
+    const pieces = installedHlPieces([
+      { item_name: 'Blank Implant', item_data: { humanity_loss: '2d6' } },
+      { item_name: 'Space Implant', item_data: { humanity_cost: 3 } },
+    ], lookup);
+    expect(pieces).toEqual([{ hl: 7, borgware: false }, { hl: 3, borgware: false }]);
+    expect(maxHumanity(4, pieces.slice(0, 1))).toBe(38);
   });
 });
 

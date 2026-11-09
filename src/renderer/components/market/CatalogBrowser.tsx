@@ -12,6 +12,7 @@ import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
 import { readCyberware, foundationSlotSummary } from '@shared/data/cyberwareInstall';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
+import { canAddPair } from './pairedAdd';
 
 /* ── Interfaces ─────────────────────────────────────────────────────────────── */
 
@@ -254,6 +255,8 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
 
   // Paired cyberware (one per eye/leg) is sold as a two-copy pair at the per-copy price (#288).
   const isPaired = entry.category === 'cyberware' && entry.paired === true;
+  // A pair is two copies: never offer it when only one more copy fits under the limit.
+  const pairBlocked = isPaired && !isOwned && !canAddPair(ownedCount, entry.max_per_character);
 
   const variant = isOwned ? 'default' : affordVariant(entry.cost, remaining);
 
@@ -327,6 +330,18 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
             >
               INSTALLED
             </Button>
+          ) : pairBlocked ? (
+            // Disabled buttons ignore pointer events, so the tooltip sits on a wrapper.
+            <span title={`A pair would exceed the limit of ${entry.max_per_character} per character`} onClick={(e) => e.stopPropagation()}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled
+                className="h-6 px-2 text-[10px] font-mono text-text-muted border-border/40 cursor-default"
+              >
+                Add pair (2)
+              </Button>
+            </span>
           ) : (
             <Button
               variant={variant === 'default' ? 'ghost' : 'outline'}
