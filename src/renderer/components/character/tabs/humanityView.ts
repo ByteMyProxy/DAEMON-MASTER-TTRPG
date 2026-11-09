@@ -16,7 +16,7 @@ import {
   type CyberpsychosisTier,
   type HlLookupEntry,
 } from '@shared/rules/humanity';
-import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@/state/inventoryStore';
+import type { HlInstallSummary, HlRollResult, HumanityTherapyResult, TherapyKind } from '@shared/types/humanity';
 
 export const TIER_LABEL: Readonly<Record<CyberpsychosisTier, string>> = {
   none: 'Stable',
@@ -119,7 +119,7 @@ function option(current: number, amount: number): HlOptionView {
 /** The roll-or-average choice for a dice-HL hl-roll answer, at the current Humanity. */
 export function hlChoiceView(roll: Extract<HlRollResult, { needs_choice: true }>, current: number): HlChoiceView {
   const average = option(current, roll.average);
-  if (roll.roll_blocked) {
+  if ('roll_blocked' in roll) {
     return { expr: roll.expr, blocked: true, rollText: null, empBefore: effectiveEmp(current), roll: null, average };
   }
   const divisor = parseHumanityLoss(roll.expr)?.dice?.divisor ?? 1;
