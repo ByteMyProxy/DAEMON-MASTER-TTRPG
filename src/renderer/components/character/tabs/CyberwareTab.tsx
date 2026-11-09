@@ -33,6 +33,7 @@ import {
 import { MEDICAL_GRADE_COST, isMedicalGradeRow } from '@shared/data/cyberwareCondition';
 import { formatRepairHint } from '@shared/data/shieldRepair';
 import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
+import { parseJsonObject } from '@shared/utils/rawObject';
 import {
   readCyberware,
   foundationInstances,
@@ -91,15 +92,7 @@ const MONO = { fontFamily: "'JetBrains Mono', monospace" };
 /* ── Row display helpers ────────────────────────────────────────────────────── */
 
 function readDisplay(name: string, itemData: string | null): RowDisplay {
-  let parsed: unknown = null;
-  try {
-    parsed = itemData ? JSON.parse(itemData) : null;
-  } catch {
-    /* malformed JSON: safe defaults */
-  }
-  const p = (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed))
-    ? parsed as { type?: unknown; humanity_cost?: unknown; humanity_loss?: unknown; install?: unknown }
-    : {};
+  const p: { type?: unknown; humanity_cost?: unknown; humanity_loss?: unknown; install?: unknown } = parseJsonObject(itemData) ?? {};
   const install = p.install === 'mall' || p.install === 'clinic' || p.install === 'hospital' ? p.install : undefined;
   return {
     type: typeof p.type === 'string' && p.type !== '' ? p.type : 'Other',

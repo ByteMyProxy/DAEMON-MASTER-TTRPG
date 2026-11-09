@@ -10,6 +10,7 @@
 import { defaultRng, rollDice, type RngFn } from '../dice/index.js';
 import { canonicalCyberwareName } from '../utils/cyberware.js';
 import { isMedicalGradeRow } from '../data/cyberwareCondition.js';
+import { asObject, ownValue } from '../utils/rawObject.js';
 
 export const HUMANITY_MIN = -100;
 export const HUMANITY_MAX = 100;
@@ -98,23 +99,9 @@ export type HlChoice = 'roll' | 'average' | 'fixed';
 export interface HlInstallRecord { expr: string; choice: HlChoice; dice: number[]; rolled: number | null; total: number; at: string }
 
 const HL_CHOICES: ReadonlySet<string> = new Set(['roll', 'average', 'fixed']);
-const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 function isHlTotal(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= HUMANITY_MAX;
-}
-
-/** item_data (object or JSON string) as a plain object, or null. */
-function asObject(itemData: unknown): object | null {
-  let v = itemData;
-  if (typeof v === 'string') {
-    try { v = JSON.parse(v); } catch { return null; }
-  }
-  return v !== null && typeof v === 'object' && !Array.isArray(v) ? v : null;
-}
-
-function ownValue(o: object | null, key: string): unknown {
-  return o && hasOwn(o, key) ? (o as { [k: string]: unknown })[key] : undefined;
 }
 
 /** `item_data.hl_install` when it is an own, well-formed record; null otherwise (untrusted input). */

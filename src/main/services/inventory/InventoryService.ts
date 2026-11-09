@@ -14,6 +14,7 @@ import {
   type CyberwareRowInput, type InstallError, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
   canonicalCyberwareName, cyberpsychosisTier, effectiveEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
@@ -82,16 +83,9 @@ function catalogItemJson(item: Record<string, unknown>): string {
   return JSON.stringify(clean);
 }
 
-/** Parsed cyberware item_data as a plain object, else null. */
-function cyberwareDataObject(json: string): Record<string, unknown> | null {
-  let data: unknown;
-  try { data = JSON.parse(json); } catch { data = null; }
-  return data !== null && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : null;
-}
-
 /** Parsed cyberware item_data as a plain object, else the fixed 400. */
 function parseCyberwareData(json: string): Record<string, unknown> {
-  const data = cyberwareDataObject(json);
+  const data = parseJsonObject(json);
   if (!data) throw new ValidationError('Item data is unreadable');
   return data;
 }
@@ -548,7 +542,7 @@ export class InventoryService {
     const entry = hlLookup(row.item_name);
     let parsed = entry ? parseHumanityLoss(entry.humanity_loss) : null;
     if (!parsed) {
-      const itemData = cyberwareDataObject(row.item_data);
+      const itemData = parseJsonObject(row.item_data);
       const own = itemData && Object.prototype.hasOwnProperty.call(itemData, 'humanity_loss') ? itemData.humanity_loss : undefined;
       parsed = parseHumanityLoss(own);
       if (!parsed) {

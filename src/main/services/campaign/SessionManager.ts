@@ -14,6 +14,7 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
 
 /**
@@ -71,8 +72,7 @@ function restoredInstallColumns(item: Record<string, unknown>, version: number):
     return { item, equipped, slot: restoredSlot(item.item_category, item.slot, equipped, itemDataOf(item)) };
   }
   if (item.item_category === 'cyberware') {
-    let parsed: unknown = null;
-    try { parsed = JSON.parse(itemDataOf(item)); } catch { parsed = null; }
+    const parsed = parseJsonObject(itemDataOf(item));
     if (isSeededCyberwareShape(parsed)) return { item, ...seededInstallColumns(parsed) };
   }
   return { item, equipped, slot: null };
