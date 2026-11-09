@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { CHECKOUT_MAX_QUANTITY } from '@shared/schemas/checkoutLimits';
 
 export interface CartItem {
   itemKey: string;
@@ -24,6 +25,9 @@ export function quantityStep(item: Pick<CartItem, 'paired'>): 1 | 2 {
   return item.paired ? 2 : 1;
 }
 
+/** Largest whole-pair quantity checkout accepts (the even number at or below its max). */
+const PAIRED_MAX_QUANTITY = CHECKOUT_MAX_QUANTITY - (CHECKOUT_MAX_QUANTITY % 2);
+
 export const useCartStore = create<CartState>((set, get) => ({
   items: [],
   total: 0,
@@ -34,7 +38,9 @@ export const useCartStore = create<CartState>((set, get) => ({
       const existing = state.items.find((i) => i.itemKey === item.itemKey);
       const items = existing
         ? state.items.map((i) =>
-            i.itemKey === item.itemKey ? { ...i, quantity: i.quantity + step } : i
+            i.itemKey === item.itemKey
+              ? { ...i, quantity: i.paired ? Math.min(i.quantity + step, PAIRED_MAX_QUANTITY) : i.quantity + step }
+              : i
           )
         : [...state.items, { ...item, quantity: step }];
       return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
@@ -56,8 +62,8 @@ export const useCartStore = create<CartState>((set, get) => ({
       }
       const items = state.items.map((i) => {
         if (i.itemKey !== itemKey) return i;
-        // Paired items stay whole pairs: an odd count rounds up to the next even one.
-        const q = i.paired && quantity % 2 !== 0 ? quantity + 1 : quantity;
+        // Paired items stay whole pairs: an odd count rounds up to the next even one, capped at the checkout max.
+        const q = i.paired ? Math.min(quantity % 2 !== 0 ? quantity + 1 : quantity, PAIRED_MAX_QUANTITY) : quantity;
         return { ...i, quantity: q };
       });
       return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
