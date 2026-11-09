@@ -618,7 +618,11 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
     setNotice(therapyResultLine(result));
     onCharacterChanged?.();
   });
-  const uninstall = (id: string) => run(() => uninstallCyberware(characterId!, id));
+  // Uninstalling lifts the piece's maximum-Humanity reduction, so the character page needs a refresh too.
+  const uninstall = (id: string) => run(async () => {
+    await uninstallCyberware(characterId!, id);
+    onCharacterChanged?.();
+  });
   const sell = (id: string) => run(() => sellItem(characterId!, id));
 
   /** Uninstall straight away, or ask first when options would be uninstalled with it. */
