@@ -48,4 +48,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
   CMD wget -qO- http://localhost:3000/health || exit 1
 
-CMD ["node", "dist/main/server.js"]
+# #273 (appendix §A.1): the main old space is bounded; the parent budget, slots and caps are sized against 1024 MiB.
+CMD ["node", "--max-old-space-size=1024", "dist/main/server.js"]

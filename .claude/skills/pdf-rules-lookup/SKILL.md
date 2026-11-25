@@ -42,8 +42,9 @@ Use `grep -n` first, then `sed -n 'A,Bp'` around the hit. Other sourcebooks are 
 
 ## 3. Known gaps (do not guess)
 
-- **Tables that are images in the PDF are not in the markdown or in RAG** (for example the Typical Skill Improvement table, printed p.411). Automated recovery is tracked in issue #273. If a rule depends on such a table and RAG does not return it, say so plainly and ask the user to read the printed page. Do not infer values and present them as verified.
-- Page numbers from RAG are PDF pages, which can differ from the printed page numbers in the book. Cite both when you know them.
+- **Recovered blocks:** tables, stat blocks and legends that Docling saw only as pictures are rebuilt from the PDF text layer at import. Each such block starts with a visible label line beginning `[Recovered `, which names the kind of block, its PDF page and a confidence level, for example `[Recovered table, PDF p.412, high confidence]`. **High** and **medium** blocks are rebuilt tables; treat their cells as PDF text but say they were recovered. A **low** block is the region's lines in reading order, not a table: column alignment is lost, so check the printed page before you rely on which value belongs to which row or column, and mark the claim as not verified until then.
+- A table that is still missing from RAG (not recovered, or truly an image) stays a gap: say so plainly and ask the user to read the printed page. Do not infer values and present them as verified.
+- Page numbers from RAG are PDF pages, which can differ from the printed page numbers in the book. Recovered books also carry `pdf_page_start`/`pdf_page_end` in the chunk metadata (absolute PDF pages); prefer them over `page_start` when present. Cite both PDF and printed page when you know them.
 - Headings and spacing are OCR-shaped ("boDy", "increased by 1 ."). Quote the rule, but clean up spacing when you write data or tests.
 
 ## 4. How to report

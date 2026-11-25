@@ -42,6 +42,24 @@ import { createHash } from 'crypto';
 import { getDataDir } from '../utils/dataDir.js';
 import { DatabaseService } from '../services/database/sqlite.js';
 
+// #273 (P5 harness): the recovery children never spawn here; compose answers with the Docling md unchanged.
+vi.mock('../services/recovery/compose.child.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/recovery/compose.child.js')>();
+  const fsSync = await import('fs');
+  return {
+    ...actual,
+    runComposeChild: vi.fn(async (req: { doclingMdPath: string; gzTmpPath?: string }) => {
+      const md = fsSync.readFileSync(req.doclingMdPath, 'utf8');
+      if (req.gzTmpPath) fsSync.writeFileSync(req.gzTmpPath, '');
+      return { status: 'ok', md, sidecarCounts: { counts: {}, hidden_counts: {}, page_box_mismatch_pages: 0 }, regions: [], suppressedContentWords: 0 };
+    }),
+  };
+});
+vi.mock('../services/pdf/textlayer/runTextLayer.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/pdf/textlayer/runTextLayer.js')>();
+  return { ...actual, runTextLayer: vi.fn(async () => ({ status: 'ok', reasons: [], pages: [], regions: [] })) };
+});
+
 vi.mock('../services/pdf/index.js', () => ({
   createPdfConverter: vi.fn().mockResolvedValue({
     convert: vi.fn().mockResolvedValue({ markdown: '# Mocked Markdown\n\nContent here.', imagePageAnalysis: [] }),
@@ -159,6 +177,8 @@ async function setup(opts: { rag?: boolean } = {}) {
     },
     vectorService: {
       removeDocument: vi.fn().mockResolvedValue(undefined),
+      // #273 (R2): rebuildDocument replaces vectors by document_id before re-chunking
+      removeVectorsByDocumentId: vi.fn().mockResolvedValue(undefined),
       syncGameData: vi.fn().mockResolvedValue(undefined),
       vectorizeDocument: vi.fn().mockResolvedValue(undefined),
     } as Record<string, unknown>,
@@ -803,7 +823,8 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
       expect(refused.status).toBe(409);
       expect(refused.body).toEqual({ error: IMPORTING_TEXT });
       expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
-      expect(services.vectorService.removeDocument).toHaveBeenCalledTimes(1); // the re-index run's own stale-vector removal
+      // #273 (R2): the rebuild removes the row's vectors by document_id (removeDocument is no longer used by re-index)
+      expect(services.vectorService.removeVectorsByDocumentId).toHaveBeenCalledTimes(1); // the re-index run's own stale-vector removal
       expect(rowOf(REAL)).toBeDefined();
       expect(guard.isDeletingName('dup-book')).toBe(false);
 
@@ -860,6 +881,9 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
       // the importing row matches no import status, so only the name-aware ingest claim can refuse the DELETE.
       insertRow(realRow());
       writeAllFiles();
+      // #273 (R10): a fresh import stages game data only when the row is enabled and no <name>.json.disabled exists;
+      // this fixture is about the DELETE window, so the stray disabled file goes.
+      fs.unlinkSync(DISABLED_FILE);
       const { app, services, guard, MarkdownExtractor } = await setup();
       services.markdownExtractor = new MarkdownExtractor(db) as unknown as Record<string, unknown>;
       const block = blocker();
@@ -890,7 +914,9 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
       expect(services.chromadb.deleteCollection).not.toHaveBeenCalled();
       expect(services.vectorService.removeDocument).not.toHaveBeenCalled();
       expect(rowOf(REAL)).toBeDefined();
-      expectAllFilesIntact(REAL_MD);
+      expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+      expect(fs.readFileSync(STAGING, 'utf-8')).toBe(REAL_MD);
+      expect(fs.readFileSync(CACHE_FILE, 'utf-8')).toBe(CACHE_BYTES);
       expect(guard.isDeletingName('dup-book')).toBe(false);
 
       block.release();
@@ -1029,17 +1055,18 @@ describe('ChromaDB unhealthy: import and re-index end the row error (second fix 
     expect(fs.existsSync(STAGING)).toBe(false);
   });
 
-  it('a re-index while ChromaDB is unhealthy ends the row status error with the fixed text', async () => {
+  it('a re-index while ChromaDB is unhealthy leaves the row ready and searchable (#273 H.3 step 1: chroma_unavailable, old chunks kept)', async () => {
     insertRow(realRow());
     fs.writeFileSync(CACHE_FILE, CACHE_BYTES);
+    db.getDatabase().prepare("INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES ('old-chunk', ?, 0, 'old', 1, 1, 1)").run(REAL);
     const { app, guard } = await unhealthySetup();
 
     const started = await request(app).post(`/api/sourcebooks/${REAL}/re-index`).send({});
     expect(started.status).toBe(202);
     await vi.waitFor(() => expect(guard.isIngesting(REAL)).toBe(false));
 
-    expect(rowOf(REAL)?.status).toBe('error');
-    expect(rowOf(REAL)?.error_message).toBe('ChromaDB is not available');
+    expect(rowOf(REAL)?.status).toBe('ready');
+    expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM text_chunks WHERE document_id = ?').get(REAL)).toEqual({ n: 1 });
   });
 });
 

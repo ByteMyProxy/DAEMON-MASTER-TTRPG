@@ -29,7 +29,7 @@ interface CardItem {
 
 export function SourcebookLibrary() {
   const { openWindow } = useWindowManagerStore();
-  const { sourcebooks, error, loading, fetchSourcebooks } = useSourcebookStore();
+  const { sourcebooks, error, importNotice, dismissImportNotice, loading, fetchSourcebooks } = useSourcebookStore();
 
   // Build set of enabled slugs for conflict detection
   const enabledSlugs = new Set(
@@ -62,6 +62,12 @@ export function SourcebookLibrary() {
       {error && (
         <div className="rounded-md border border-danger/50 bg-danger/10 p-3">
           <p className="text-sm text-danger">{error}</p>
+        </div>
+      )}
+      {importNotice && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-md border border-warning/50 bg-warning/10 p-3">
+          <p className="text-sm text-warning">{importNotice}</p>
+          <Button variant="ghost" size="sm" onClick={dismissImportNotice}>Dismiss</Button>
         </div>
       )}
 

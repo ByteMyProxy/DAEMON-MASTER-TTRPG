@@ -1,0 +1,244 @@
+// #273 Phase 0: every cap of appendix §A, the measured constants, the nine module-load assertions and the parent
+// budget (plan .omc/02_plans/resolved/issue-273.md Phase 0; appendix §A, §A.1). Read-only for P1-P6.
+//
+// Each cap is enforced where the data is produced and checked again by the receiver. The assertions below make the
+// writer <= reader <= compose chain and the heap arithmetic a property of this file: an inconsistent edit fails at
+// import, never at run time. The appendix §B.3 grep rule applies here (no locale comparison, Intl, Date or random).
+
+export const MiB = 1024 * 1024;
+
+// ---- Text-layer child and scheduler (appendix §A) ----
+/** Pages per book read from the text layer; pages above it are not read (`partial`, reason `pages`). */
+export const MAX_RECOVERY_PAGES = 1000;
+/** Child run time per import; semaphore wait is excluded (N17). */
+export const TEXTLAYER_IMPORT_BUDGET_MS = 15 * 60 * 1000;
+/** `childSemaphore` wait per job (one chunk or one compose), not cumulative; breach is the transient `queue_timeout`. */
+export const TEXTLAYER_QUEUE_WAIT_PER_JOB_MS = 10 * 60 * 1000;
+/** Per 50-page chunk: SIGKILL, reason `timeout`. */
+export const TEXTLAYER_CHUNK_TIMEOUT_MS = 90 * 1000;
+/** RSS per child (text-layer and compose), watchdog on `/proc/<pid>/status` VmRSS every 250 ms. */
+export const TEXTLAYER_RSS_CAP_BYTES = 1536 * MiB;
+/** `prlimit --as`, only when `prlimit` exists and the P2 spike passed (appendix §E.3). */
+export const TEXTLAYER_AS_CAP_BYTES = 3072 * MiB;
+/** `--max-old-space-size` of the text-layer child. */
+export const TEXTLAYER_HEAP_MB = 512;
+export const MAX_LINES_PER_PAGE = 5000;
+export const MAX_LINE_CHARS = 2000;
+export const MAX_CHARS_PER_CHUNK = 2_000_000;
+/** `v8.serialize(response).length` in the child before `process.send`. */
+export const MAX_RESPONSE_BYTES_PER_CHUNK = 32 * MiB;
+export const MAX_REGIONS_PER_PAGE = 200;
+export const MAX_REGIONS_PER_BOOK = 5000;
+/** One region encodes to at most this (appendix §B.1): over it `chars` is dropped, then lines and `error`. */
+export const MAX_REGION_ENCODED_BYTES = 1 * MiB;
+
+// ---- Book file and the parent (appendix §A, §A.1, O11, NEW-1) ----
+/** Encoded JSON for the whole `<name>.textlayer.json.gz` (header + pages + regions). */
+export const TEXTLAYER_BOOK_MAX_BYTES = 48 * MiB;
+/**
+ * V8 heap bytes per encoded JSON byte of the decoded regions the parent holds (integer tenths, decision (d)); the
+ * P0 test measures the retained heap on the realistic chars-heavy fixture and asserts <= 5.
+ */
+export const HEAP_PER_JSON_BYTE = 5;
+/**
+ * The transient `v8.serialize` copy when the regions go to the compose child as `EncodedRegion[]` (positional
+ * arrays, decision (d)); the P0 test measures it on the realistic chars-heavy fixture and asserts <= 1.
+ */
+export const IPC_COPY_PER_JSON_BYTE = 1;
+/** Summed over every live import accumulator in the process (`parentBudget`). 288 MiB = 48 MiB x (4 + 2), decision (d). */
+export const RECOVERY_PARENT_HEAP_MAX = 288 * MiB;
+
+// ---- Compose child (appendix §A, §B.5) ----
+export const COMPOSE_TIMEOUT_MS = 120 * 1000;
+export const COMPOSE_HEAP_MB = 1024;
+/** Docling markdown read by the compose child. */
+export const COMPOSE_DOCLING_MD_MAX_BYTES = 32 * MiB;
+/** Request, or decompressed file plus the Docling md. */
+export const COMPOSE_INPUT_MAX_BYTES = 96 * MiB;
+export const COMPOSE_OUTPUT_MAX_BYTES = 96 * MiB;
+export const COMPOSE_REGION_OPS = 2_000_000;
+/** Compressed bytes the compose child reader accepts. */
+export const TEXTLAYER_GZ_MAX_READ = 52 * MiB;
+/** `gunzipSync(buf, { maxOutputLength })`. */
+export const TEXTLAYER_GZ_MAX_OUTPUT = 64 * MiB;
+
+// ---- Indexing memory (O14-O19, O21, O22) ----
+/** UTF-8 markdown per indexing job, checked on arrival before any wait (O21). */
+export const MAX_INDEX_MD_BYTES = 32 * MiB;
+/** UTF-8 markdown per campaign-scope job (O17). */
+export const MAX_CAMPAIGN_MD_BYTES = 8 * MiB;
+/** Chunk-overlap factor of `chunkSections` (chunk 1024, advance 874): the stored chunk bytes of a cap-sized md. */
+const CHUNK_OVERLAP_NUM = 1024;
+const CHUNK_OVERLAP_DEN = 874;
+/** `ceil(MAX_INDEX_MD_BYTES x 1024/874)`: the global-scope manual-vectorize chunk-bytes limit (architect fix 2). */
+export const MAX_INDEX_CHUNK_BYTES = Math.ceil((MAX_INDEX_MD_BYTES * CHUNK_OVERLAP_NUM) / CHUNK_OVERLAP_DEN);
+/** `ceil(MAX_CAMPAIGN_MD_BYTES x 1024/874)`: the campaign-scope manual-vectorize chunk-bytes limit. */
+export const MAX_CAMPAIGN_CHUNK_BYTES = Math.ceil((MAX_CAMPAIGN_MD_BYTES * CHUNK_OVERLAP_NUM) / CHUNK_OVERLAP_DEN);
+/** `indexingSlot` wait for background jobs (O16). */
+export const INDEXING_SLOT_WAIT_MS = 2 * 60 * 60 * 1000;
+/** `indexingSlot` wait inside an HTTP request: the two global-scope rag routes (O18). */
+export const INDEXING_SLOT_ROUTE_WAIT_MS = 30 * 1000;
+/** `doclingSlot` wait per conversion (O22). */
+export const DOCLING_SLOT_WAIT_MS = 6 * 60 * 60 * 1000;
+/** V8 heap bytes per UTF-8 byte of md through `processUpload` + `chunkSections` + `vectorizeDocument` (P0, N5-1, N6-2). */
+export const HEAP_PER_MD_BYTE = 8;
+/** `--max-old-space-size` of the backend (Dockerfile CMD). Never raised (O25). */
+export const MAIN_HEAP_MB = 1024;
+
+// ---- Measured constants (O21, O25; .omc/state/issue-273-measurements.md) ----
+/**
+ * Always `ceil-MiB(1.3 x the largest measured chunk response with image_export_mode=placeholder)` over the Core
+ * Rulebook, Night City 2045 600 dpi and Black Chrome v1.5 (M-3). Replaces the 200 MB literal of
+ * `DoclingHttpConverter.convertChunk` (Opus A). The live gate records the size again and keeps the larger value.
+ */
+export const DOCLING_MAX_RESPONSE_BYTES = 5 * MiB;
+/**
+ * Heap delta per response byte of the whole per-chunk path after `arrayBuffer()` (decode, `JSON.parse`, marker
+ * replace, dominant-page filter, base64 strip; C11-2), rounded up to the next 0.5.
+ */
+export const DOCLING_RESPONSE_HEAP_PER_BYTE = 10.5; // measured 10.06 (P1 C11-2 test, real non-Latin-1 fixture; P0 measured 6 with a Latin-1 fixture)
+/** P, derived, never a literal: the heap peak of one chunk response's decode + parse at the enforced cap. */
+export const DOCLING_RESPONSE_PEAK_MB = Math.ceil((DOCLING_MAX_RESPONSE_BYTES * DOCLING_RESPONSE_HEAP_PER_BYTE) / MiB);
+/** B: backend `heapUsed` after module and catalog load, whole MiB, the larger of the P0 and live values. */
+export const BACKEND_BASELINE_HEAP_MB = 70;
+
+// ---- rag upload gate (O23, O26) ----
+/** Public pool of in-flight `POST /api/rag/upload` requests. */
+export const MAX_RAG_UPLOADS_IN_FLIGHT = 2;
+/** Reserved in-flight slot for a request whose `Authorization` header passes the import-token check. */
+export const RAG_UPLOAD_ADMIN_SLOTS = 1;
+/** From gate admission until multer has stored the file. */
+export const RAG_UPLOAD_BODY_TIMEOUT_MS = 120 * 1000;
+
+// ---- Startup and persistence (appendix §A) ----
+export const PHASE_S_CLEANUP_WAIT_MS = 30 * 1000;
+export const PHASE_R_MAX_ATTEMPTS = 3;
+export const SIDECAR_MAX_READ = 16 * MiB;
+export const ROW_LINES_JSON_MAX = 1 * MiB;
+export const ROW_FEATURES_JSON_MAX = 64 * 1024;
+export const DOC_REGION_BYTES_MAX = 64 * MiB;
+export const CHILD_STDERR_MAX_BYTES = 8 * 1024;
+export const CHILD_STDERR_LINE_MAX = 512;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Module-load assertions (appendix §A, R1, O11, O14, O17, O21, O25)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The values the assertions read. Tests pass an inverted copy to `assertCapInvariants`. */
+export interface CapValues {
+  TEXTLAYER_BOOK_MAX_BYTES: number;
+  TEXTLAYER_GZ_MAX_READ: number;
+  TEXTLAYER_GZ_MAX_OUTPUT: number;
+  COMPOSE_INPUT_MAX_BYTES: number;
+  COMPOSE_OUTPUT_MAX_BYTES: number;
+  COMPOSE_DOCLING_MD_MAX_BYTES: number;
+  COMPOSE_HEAP_MB: number;
+  MAX_RESPONSE_BYTES_PER_CHUNK: number;
+  HEAP_PER_JSON_BYTE: number;
+  IPC_COPY_PER_JSON_BYTE: number;
+  RECOVERY_PARENT_HEAP_MAX: number;
+  MAIN_HEAP_MB: number;
+  HEAP_PER_MD_BYTE: number;
+  MAX_INDEX_MD_BYTES: number;
+  MAX_CAMPAIGN_MD_BYTES: number;
+  DOCLING_MAX_RESPONSE_BYTES: number;
+  DOCLING_RESPONSE_HEAP_PER_BYTE: number;
+  BACKEND_BASELINE_HEAP_MB: number;
+}
+
+export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
+  TEXTLAYER_BOOK_MAX_BYTES,
+  TEXTLAYER_GZ_MAX_READ,
+  TEXTLAYER_GZ_MAX_OUTPUT,
+  COMPOSE_INPUT_MAX_BYTES,
+  COMPOSE_OUTPUT_MAX_BYTES,
+  COMPOSE_DOCLING_MD_MAX_BYTES,
+  COMPOSE_HEAP_MB,
+  MAX_RESPONSE_BYTES_PER_CHUNK,
+  HEAP_PER_JSON_BYTE,
+  IPC_COPY_PER_JSON_BYTE,
+  RECOVERY_PARENT_HEAP_MAX,
+  MAIN_HEAP_MB,
+  HEAP_PER_MD_BYTE,
+  MAX_INDEX_MD_BYTES,
+  MAX_CAMPAIGN_MD_BYTES,
+  DOCLING_MAX_RESPONSE_BYTES,
+  DOCLING_RESPONSE_HEAP_PER_BYTE,
+  BACKEND_BASELINE_HEAP_MB,
+});
+
+/** `ceil(DOCLING_MAX_RESPONSE_BYTES x DOCLING_RESPONSE_HEAP_PER_BYTE / MiB)` for any value set (O25). */
+export function doclingResponsePeakMb(c: Pick<CapValues, 'DOCLING_MAX_RESPONSE_BYTES' | 'DOCLING_RESPONSE_HEAP_PER_BYTE'>): number {
+  return Math.ceil((c.DOCLING_MAX_RESPONSE_BYTES * c.DOCLING_RESPONSE_HEAP_PER_BYTE) / MiB);
+}
+
+function assert(cond: boolean, name: string): void {
+  if (!cond) throw new Error(`recovery caps: assertion ${name} failed`);
+}
+
+/** The nine module-load assertions of appendix §A; throws on the first failure. Called at import on `CAP_VALUES`. */
+export function assertCapInvariants(c: CapValues): void {
+  // 1. writer <= reader <= compose
+  assert(c.TEXTLAYER_BOOK_MAX_BYTES <= c.TEXTLAYER_GZ_MAX_OUTPUT && c.TEXTLAYER_GZ_MAX_OUTPUT <= c.COMPOSE_INPUT_MAX_BYTES, '1 (writer <= reader <= compose)');
+  // 2. gzip worst-case expansion
+  assert(c.TEXTLAYER_GZ_MAX_READ >= c.TEXTLAYER_BOOK_MAX_BYTES + 2 * MiB, '2 (gz read >= book + 2 MiB)');
+  // 3. compose input holds the file and the Docling md
+  assert(c.COMPOSE_INPUT_MAX_BYTES >= c.TEXTLAYER_GZ_MAX_OUTPUT + c.COMPOSE_DOCLING_MD_MAX_BYTES, '3 (compose input)');
+  // 4. compose output holds the Docling md and every recovered line
+  assert(c.COMPOSE_OUTPUT_MAX_BYTES >= c.COMPOSE_DOCLING_MD_MAX_BYTES + c.TEXTLAYER_BOOK_MAX_BYTES, '4 (compose output)');
+  // 5. compose heap (UTF-16 output strings, hence x 2)
+  assert(c.COMPOSE_HEAP_MB * MiB >= c.COMPOSE_INPUT_MAX_BYTES * c.HEAP_PER_JSON_BYTE + c.COMPOSE_OUTPUT_MAX_BYTES * 2, '5 (compose heap)');
+  // 6. one chunk response fits the book
+  assert(c.MAX_RESPONSE_BYTES_PER_CHUNK <= c.TEXTLAYER_BOOK_MAX_BYTES, '6 (chunk response <= book)');
+  // 7. a lone import never hits parent_budget (decoded objects + the IPC copy)
+  assert(c.RECOVERY_PARENT_HEAP_MAX >= c.TEXTLAYER_BOOK_MAX_BYTES * (c.HEAP_PER_JSON_BYTE + c.IPC_COPY_PER_JSON_BYTE), '7 (parent budget >= book x (heap + ipc))');
+  // 8. the parent budget is at most a third of the main heap (1/4 until decision (d): 288 MiB = 28.1% of 1024)
+  assert(c.RECOVERY_PARENT_HEAP_MAX <= (c.MAIN_HEAP_MB * MiB) / 3, '8 (parent budget <= main heap / 3)');
+  // 9a. slot holders: one indexingSlot md, one campaignIndexSlot md and the parent budget
+  const slotHolders = c.HEAP_PER_MD_BYTE * (c.MAX_INDEX_MD_BYTES + c.MAX_CAMPAIGN_MD_BYTES) + c.RECOVERY_PARENT_HEAP_MAX;
+  assert(slotHolders <= (c.MAIN_HEAP_MB * MiB * 11) / 16, '9a (slot holders <= 11/16 of the main heap)');
+  // 9b. all bounded consumers: 9a + the compose md (4C) + the Docling peak max(4C, 2C + P) + the backend baseline B
+  const peakBytes = doclingResponsePeakMb(c) * MiB;
+  const composeMd = 4 * c.MAX_INDEX_MD_BYTES;
+  const doclingPeak = Math.max(4 * c.MAX_INDEX_MD_BYTES, 2 * c.MAX_INDEX_MD_BYTES + peakBytes);
+  const all = slotHolders + composeMd + doclingPeak + c.BACKEND_BASELINE_HEAP_MB * MiB;
+  assert(all <= c.MAIN_HEAP_MB * MiB, '9b (12C + 320 + max(4C, 2C + P) + B <= MAIN_HEAP_MB)');
+}
+
+assertCapInvariants(CAP_VALUES);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Parent budget (appendix §A `RECOVERY_PARENT_HEAP_MAX`, NEW-1)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * Process-wide reservation of decoded-region heap across every live import. The P5 accumulator reserves
+ * `encodedBytes x (HEAP_PER_JSON_BYTE + IPC_COPY_PER_JSON_BYTE)` before admitting a region and releases the same
+ * amount in `finally` after compose or `composeFallback`.
+ */
+export const parentBudget = {
+  _used: 0,
+  get used(): number {
+    return this._used;
+  },
+  /** False (and nothing changed) when `used + bytes` would exceed `RECOVERY_PARENT_HEAP_MAX`. */
+  reserve(bytes: number): boolean {
+    if (!Number.isFinite(bytes) || bytes < 0) throw new Error('parentBudget.reserve: invalid byte count');
+    if (this._used + bytes > RECOVERY_PARENT_HEAP_MAX) return false;
+    this._used += bytes;
+    return true;
+  },
+  release(bytes: number): void {
+    if (!Number.isFinite(bytes) || bytes < 0) throw new Error('parentBudget.release: invalid byte count');
+    this._used = Math.max(0, this._used - bytes);
+  },
+  /** Tests only. */
+  _reset(): void {
+    this._used = 0;
+  },
+};
+
+/** The bytes one region reserves from `parentBudget` for its decoded objects and the compose IPC copy. */
+export function regionReservationBytes(encodedBytes: number): number {
+  return encodedBytes * (HEAP_PER_JSON_BYTE + IPC_COPY_PER_JSON_BYTE);
+}
