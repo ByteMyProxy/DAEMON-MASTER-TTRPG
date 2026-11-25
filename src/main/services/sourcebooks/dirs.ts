@@ -1,0 +1,23 @@
+// #273 P5: the sourcebook directories every recovery module shares (appendix §G, §5.3). Resolved once at import
+// from the runtime data dir (`DATA_DIR`, see utils/dataDir.ts) and `PDF_DIR`; tests set both per file (vitest.setup.ts).
+import path from 'path';
+import { getDataDir } from '../../utils/dataDir.js';
+import type { SwapDirs } from './editionSwap.js';
+
+export function sourcebookDirs(): SwapDirs {
+  const data = getDataDir();
+  return {
+    cacheDir: path.resolve(`${data}/sourcebook-md`),
+    stagingDir: path.resolve(`${data}/expansions/staging`),
+    expansionsDir: path.resolve(`${data}/expansions`),
+    pdfDir: path.resolve(process.env.PDF_DIR || './pdfs'),
+  };
+}
+
+/** `path.resolve(dir, file)` confined to `dir`; throws on escape. */
+export function confinedPath(dir: string, file: string): string {
+  const root = path.resolve(dir); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
+  const p = path.resolve(root, file); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
+  if (!p.startsWith(root + path.sep)) throw new Error('sourcebooks: path outside its directory');
+  return p;
+}

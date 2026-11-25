@@ -12,6 +12,8 @@ services:
       - CHROMADB_TOKEN=${CHROMADB_TOKEN}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:${PORT:-3000}}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-}
+      # #273 (O20): X-Forwarded-For hops to trust for rate-limit keys; 0 (default) = no proxy, never trust the header
+      - TRUST_PROXY_HOPS=${TRUST_PROXY_HOPS:-0}
       - CLAUDE_API_KEY=${CLAUDE_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}

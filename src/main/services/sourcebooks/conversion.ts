@@ -1,0 +1,540 @@
+// #273 P5: one PDF conversion with picture-region recovery (plan §5.3; appendix §A, §B.4-B.6, §E.4, §E.5).
+//
+// `convertAndCompose` runs the Docling conversion inside `doclingSlot`, feeds each 50-page chunk to the text-layer
+// child through the import's `ImportScheduler` (one `childSemaphore` permit per job), accumulates the regions under
+// `TEXTLAYER_BOOK_MAX_BYTES` and the process-wide `parentBudget`, writes `<name>.docling.md.tmp`, releases the slot,
+// then composes (child, or `composeFallback` under its own permit) and writes `<name>.md.tmp`,
+// `staging/<name>.md.tmp` and `<name>.regions.json.tmp`. The derived md never crosses IPC over the cap and is dropped
+// before any `indexingSlot` wait; callers hold paths only (B.6). `composeFromFiles` is the H-path / Phase R file mode.
+import fs from 'fs';
+import path from 'path';
+import type Database from 'better-sqlite3';
+import { markdownFileHash } from '../markdown/MarkdownExtractor.js';
+import type { PdfConverter } from '../pdf/PdfConverter.js';
+import { DoclingMdOverCapError } from '../pdf/DoclingHttpConverter.js';
+import { runTextLayer, TEXTLAYER_REQUEST_CAPS } from '../pdf/textlayer/runTextLayer.js';
+import { encodeRegion, fitRegion } from '../recovery/codec.js';
+import {
+  DOC_REGION_BYTES_MAX,
+  DOCLING_SLOT_WAIT_MS,
+  MAX_INDEX_MD_BYTES,
+  MAX_RECOVERY_PAGES,
+  MAX_REGIONS_PER_BOOK,
+  ROW_FEATURES_JSON_MAX,
+  ROW_LINES_JSON_MAX,
+  TEXTLAYER_BOOK_MAX_BYTES,
+  parentBudget,
+  regionReservationBytes,
+} from '../recovery/caps.js';
+import { composeFallback, composePathFor } from '../recovery/compose.js';
+import { runComposeChild } from '../recovery/compose.child.js';
+import {
+  newNonce,
+  type ComposeImportRequest,
+  type ComposeRegionReport,
+  type ComposeResponse,
+  type EncodedRegion,
+  type PageSize,
+  type PartialReason,
+  type PictureRegion,
+  type RegionRecord,
+  type Sidecar,
+  type TextlayerRequest,
+} from '../recovery/types.js';
+import { DOCLING_FORMAT, RECOVERY_VERSION, SIDECAR_FORMAT, TEXTLAYER_FORMAT } from '../recovery/version.js';
+import { ImportScheduler, doclingSlot } from '../../utils/isolatedChild.js';
+import type { SwapDirs, SwapPaths } from './editionSwap.js';
+import { swapPaths } from './editionSwap.js';
+import type { PdfStore } from './pdfStore.js';
+import { runQueued } from './queuedIds.js';
+import { readSidecar, carryPhaseRFields } from './sidecar.js';
+
+export interface ConversionDeps {
+  db: { getDatabase(): Database.Database };
+  dirs: SwapDirs;
+  pdfStore: PdfStore;
+  converter: PdfConverter;
+  /** Fixed log lines only; default `console.log`. */
+  log?: (line: string) => void;
+}
+
+/** Synchronous: replaces the region rows of `docId` with this conversion's regions (called inside a transaction). */
+export type RegionRowsWriter = (docId: string) => void;
+
+export interface ConversionOk {
+  status: 'ok';
+  nonce: string;
+  textlayerStatus: 'ok' | 'partial';
+  partialReasons: PartialReason[];
+  compose: 'ok' | 'fallback';
+  /** UTF-8 bytes of the derived md at `paths.md.tmp`. */
+  derivedMdBytes: number;
+  paths: SwapPaths;
+  sidecar: Sidecar & Record<string, unknown>;
+  writeRegionRows: RegionRowsWriter;
+}
+
+export type ConversionOutcome = ConversionOk | { status: 'busy' } | { status: 'over_cap' };
+
+export type FileComposeOutcome =
+  | ConversionOk
+  | { status: 'unreadable' | 'over_cap' | 'timeout' | 'rss' | 'crash' | 'protocol' | 'queue_timeout' | 'budget' };
+
+// ---------------------------------------------------------------------------------------------------------------
+// Accumulator (appendix §A: book cap, parent budget, region cap)
+// ---------------------------------------------------------------------------------------------------------------
+
+class RegionAccumulator {
+  readonly regions = new Map<string, RegionRecord>();
+  readonly pages = new Map<number, PageSize>();
+  readonly reasons = new Set<PartialReason>();
+  readonly hiddenCounts: Record<string, number> = {};
+  readonly mismatchPages = new Set<number>();
+  private bookBytes = 0;
+  private reserved = 0;
+
+  admit(record: RegionRecord): void {
+    // A record-count cap (security run-1): past it a region is counted (partial reason) but never stored, so the
+    // records, the compose IPC request and the region rows stay at MAX_REGIONS_PER_BOOK whatever the PDF holds. Its
+    // dm:pic token, if any, is removed by compose like any token without a block.
+    if (this.regions.size >= MAX_REGIONS_PER_BOOK && !this.regions.has(record.id)) {
+      this.reasons.add('regions');
+      return;
+    }
+    const book = fitRegion(record, (bytes) => {
+      if (this.bookBytes + bytes > TEXTLAYER_BOOK_MAX_BYTES) return false;
+      this.bookBytes += bytes;
+      return true;
+    }, 'book');
+    if (book.partialReason) this.reasons.add(book.partialReason);
+    const budget = fitRegion(record, (bytes) => {
+      const r = regionReservationBytes(bytes);
+      if (!parentBudget.reserve(r)) return false;
+      this.reserved += r;
+      return true;
+    }, 'parent_budget');
+    if (budget.partialReason) this.reasons.add(budget.partialReason);
+    if (record.error === 'page_box_mismatch') this.mismatchPages.add(record.page);
+    this.regions.set(record.id, record);
+  }
+
+  addHidden(counts: Record<string, number>): void {
+    for (const [k, n] of Object.entries(counts)) {
+      if (typeof n === 'number' && Number.isInteger(n) && n > 0) this.hiddenCounts[k] = (this.hiddenCounts[k] ?? 0) + n;
+    }
+  }
+
+  releaseBudget(): void {
+    parentBudget.release(this.reserved);
+    this.reserved = 0;
+  }
+
+  get status(): 'ok' | 'partial' {
+    return this.reasons.size > 0 ? 'partial' : 'ok';
+  }
+}
+
+function toRecord(pr: PictureRegion, lines: RegionRecord['lines'], error: RegionRecord['error'], placement: RegionRecord['placement']): RegionRecord {
+  return { id: pr.id, page: pr.page, ordinal: pr.ordinal, bbox: pr.bbox, pageSize: pr.pageSize, placement, error, lines };
+}
+
+/** The `onChunk` hook (appendix §E.5): one text-layer job per chunk with regions; never throws. */
+function makeOnChunk(acc: RegionAccumulator, scheduler: ImportScheduler, log: (l: string) => void) {
+  return async (chunkBuffer: Buffer, pageOffset: number, regions: PictureRegion[], pageSizes: PageSize[]): Promise<void> => {
+    try {
+      for (const ps of pageSizes) if (!acc.pages.has(ps.page)) acc.pages.set(ps.page, ps);
+      if (regions.length === 0) return;
+      if (pageOffset >= MAX_RECOVERY_PAGES) {
+        acc.reasons.add('pages');
+        for (const r of regions) acc.admit(toRecord(r, [], 'pages', 'page_end'));
+        return;
+      }
+      const sizeOf = new Map(pageSizes.map((p) => [p.page, p]));
+      const byPage = new Map<number, PictureRegion[]>();
+      for (const r of regions) {
+        if (r.page - pageOffset > MAX_RECOVERY_PAGES - pageOffset || r.page > MAX_RECOVERY_PAGES) {
+          acc.reasons.add('pages');
+          acc.admit(toRecord(r, [], 'pages', 'page_end'));
+          continue;
+        }
+        let list = byPage.get(r.page);
+        if (!list) byPage.set(r.page, (list = []));
+        list.push(r);
+      }
+      if (byPage.size === 0) return;
+      const request: TextlayerRequest = {
+        chunk: chunkBuffer,
+        pageOffset,
+        pages: [...byPage.entries()].sort((a, b) => a[0] - b[0]).map(([page, list]) => {
+          const size = sizeOf.get(page) ?? acc.pages.get(page);
+          return {
+            page,
+            doclingWidth: size?.width ?? list[0].pageSize[0],
+            doclingHeight: size?.height ?? list[0].pageSize[1],
+            regions: list.map((r) => ({ id: r.id, bbox: r.bbox })),
+          };
+        }),
+        caps: TEXTLAYER_REQUEST_CAPS,
+      };
+      const result = await runTextLayer(request, { scheduler });
+      for (const reason of result.reasons) acc.reasons.add(reason);
+      for (const [page, w, h] of result.pages) acc.pages.set(page, { page, width: w, height: h });
+      const replies = new Map(result.regions.map((r) => [r.id, r]));
+      for (const list of byPage.values()) {
+        for (const pr of list) {
+          const reply = replies.get(pr.id);
+          if (!reply) {
+            acc.reasons.add('protocol');
+            acc.admit(toRecord(pr, [], 'protocol', 'page_end'));
+            continue;
+          }
+          acc.addHidden(reply.hidden_counts);
+          const error = reply.error ?? pr.error ?? null;
+          const placement = error !== null ? 'page_end' : pr.placement;
+          acc.admit(toRecord(pr, reply.lines, error, placement));
+        }
+      }
+    } catch {
+      acc.reasons.add('crash');
+      for (const r of regions) if (!acc.regions.has(r.id)) acc.admit(toRecord(r, [], 'crash', 'page_end'));
+      log('[import] text-layer chunk failed');
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Region rows (plan §5.3; appendix §A ROW_* caps)
+// ---------------------------------------------------------------------------------------------------------------
+
+function synthesizedReport(r: RegionRecord): ComposeRegionReport {
+  const visible = r.lines.filter((l) => l.hidden === 0).length;
+  return {
+    id: r.id,
+    page: r.page,
+    ordinal: r.ordinal,
+    cls: 'unknown',
+    confidence: 'low',
+    outcome: r.error !== null ? 'error' : visible > 0 ? 'lines_low' : 'no_text',
+    placement: r.error !== null ? 'page_end' : r.placement,
+    hidden_count: r.lines.length - visible,
+    features: null,
+  };
+}
+
+/** Builds the synchronous region-row writer for a conversion (replace semantics, caps re-checked in code). */
+export function makeRegionRowsWriter(
+  db: { getDatabase(): Database.Database },
+  encoded: EncodedRegion[],
+  reports: ComposeRegionReport[] | undefined,
+  records: Map<string, RegionRecord>,
+): RegionRowsWriter {
+  const reportById = new Map((reports ?? []).map((r) => [r.id, r]));
+  return (docId: string) => {
+    const database = db.getDatabase();
+    const del = database.prepare('DELETE FROM document_picture_regions WHERE document_id = ?');
+    const ins = database.prepare(
+      `INSERT INTO document_picture_regions
+         (document_id, id, page, ordinal, bbox_json, class, outcome, placement, hidden_count, features_json, lines_json, recovery_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    database.transaction(() => {
+      del.run(docId);
+      let total = 0;
+      for (const e of encoded) {
+        const record = records.get(e.id);
+        const report = reportById.get(e.id) ?? (record ? synthesizedReport(record) : null);
+        if (!report) continue;
+        let outcome: string = report.outcome;
+        let featuresJson = JSON.stringify(report.features ?? {});
+        if (Buffer.byteLength(featuresJson) > ROW_FEATURES_JSON_MAX) featuresJson = '{}';
+        let linesJson: string | null = JSON.stringify(e.lines);
+        if (Buffer.byteLength(linesJson) > ROW_LINES_JSON_MAX || total + Buffer.byteLength(linesJson) > DOC_REGION_BYTES_MAX) {
+          linesJson = null;
+          outcome = 'error';
+        } else {
+          total += Buffer.byteLength(linesJson);
+        }
+        ins.run(
+          docId, e.id, e.page, e.ordinal, JSON.stringify(e.bbox), report.cls, outcome, report.placement,
+          report.hidden_count, featuresJson, linesJson, RECOVERY_VERSION,
+        );
+      }
+    })();
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Companion files
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Unlinks the five `.tmp` companions of a name (exact suffixes, appendix §G.2); never throws. */
+export function unlinkTmpCompanions(dirs: SwapDirs, name: string): void {
+  const p = swapPaths(dirs, name);
+  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp]) {
+    try {
+      fs.unlinkSync(f);
+    } catch {
+      /* absent */
+    }
+  }
+}
+
+function writeDerived(p: SwapPaths, md: string): number {
+  const bytes = Buffer.byteLength(md);
+  if (bytes > MAX_INDEX_MD_BYTES) return bytes;
+  fs.mkdirSync(path.dirname(p.md.tmp), { recursive: true });
+  fs.mkdirSync(path.dirname(p.staging.tmp), { recursive: true });
+  fs.writeFileSync(p.md.tmp, md);
+  fs.writeFileSync(p.staging.tmp, md);
+  return bytes;
+}
+
+function buildSidecar(input: {
+  pdfSha: string;
+  nonce: string;
+  mdTmpPath: string;
+  counts: Record<string, number>;
+  hiddenCounts: Record<string, number>;
+  mismatchPages: number;
+  textlayerStatus: 'ok' | 'partial';
+  partialReasons: PartialReason[];
+  compose: 'ok' | 'fallback';
+  suppressed: number;
+  carry: Record<string, unknown> | null;
+}): Sidecar & Record<string, unknown> {
+  const md = fs.readFileSync(input.mdTmpPath, 'utf8');
+  const sc: Sidecar & Record<string, unknown> = {
+    format: SIDECAR_FORMAT,
+    pdf_sha256: input.pdfSha,
+    nonce: input.nonce,
+    recovery_version: RECOVERY_VERSION,
+    docling_format: DOCLING_FORMAT,
+    textlayer_format: TEXTLAYER_FORMAT,
+    md_sha: markdownFileHash(md),
+    counts: input.counts,
+    hidden_counts: input.hiddenCounts,
+    page_box_mismatch_pages: input.mismatchPages,
+    textlayer_status: input.textlayerStatus,
+    partial_reasons: input.partialReasons,
+    compose: input.compose,
+    suppressed_content_words: input.suppressed,
+  };
+  carryPhaseRFields(sc, input.carry);
+  return sc;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Full conversion (fresh import, H path full conversion, swap step 2, Phase R O10)
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface ConvertInput {
+  /** The row id (queued stage while waiting on `doclingSlot`). */
+  id: string;
+  name: string;
+  /** The uploaded (or kept) PDF; `pdfStore.stage` copies it into `<sha>.pdf.tmp` and retains the sha. */
+  pdfPath: string;
+  pdfSha: string;
+  /** The previous sidecar's `phase_r_*` fields when the hash is unchanged (R4); null resets them. */
+  carry?: Record<string, unknown> | null;
+  /** Tests: a scheduler with lowered caps. */
+  scheduler?: ImportScheduler;
+}
+
+/**
+ * Converts and composes into the `.tmp` companions. `busy` = `doclingSlot` wait timeout; `over_cap` = the Docling
+ * or derived md passed `MAX_INDEX_MD_BYTES` (or compose and its fallback both timed out in the queue). Throws on a
+ * converter failure. Always retains `pdfSha` in `pdfStore` (the caller releases) and releases the parent budget.
+ */
+export async function convertAndCompose(deps: ConversionDeps, input: ConvertInput): Promise<ConversionOutcome> {
+  const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
+  const p = swapPaths(deps.dirs, input.name);
+  const nonce = newNonce();
+  const scheduler = input.scheduler ?? new ImportScheduler();
+  const acc = new RegionAccumulator();
+  await deps.pdfStore.stage(input.pdfSha, input.pdfPath);
+  try {
+    // Docling + text layer under doclingSlot (O19); the md is written and dropped before the release.
+    const converted = await runQueued(input.id, doclingSlot, async () => {
+      let result;
+      try {
+        result = await deps.converter.convert(input.pdfPath, {
+          pdfSha256: input.pdfSha,
+          nonce,
+          onChunk: makeOnChunk(acc, scheduler, log),
+        });
+      } catch (err) {
+        if (err instanceof DoclingMdOverCapError) return { over: true as const };
+        throw err;
+      }
+      const md = result.markdown;
+      if (Buffer.byteLength(md) > MAX_INDEX_MD_BYTES) return { over: true as const };
+      for (const ps of result.pageSizes ?? []) if (!acc.pages.has(ps.page)) acc.pages.set(ps.page, ps);
+      for (const r of result.regions ?? []) if (!acc.regions.has(r.id)) acc.admit(toRecord(r, [], r.error, r.placement));
+      fs.mkdirSync(path.dirname(p.docling.tmp), { recursive: true });
+      fs.writeFileSync(p.docling.tmp, md);
+      return { over: false as const };
+    }, { waitMs: DOCLING_SLOT_WAIT_MS });
+    if (converted.status === 'timeout') return { status: 'busy' };
+    if (converted.value.over) return { status: 'over_cap' };
+    for (const r of scheduler.reasons) acc.reasons.add(r);
+
+    return await composeStage(deps, {
+      p, nonce, scheduler, acc, pdfSha: input.pdfSha, carry: input.carry ?? null, log,
+    });
+  } finally {
+    acc.releaseBudget();
+  }
+}
+
+async function composeStage(deps: ConversionDeps, s: {
+  p: SwapPaths; nonce: string; scheduler: ImportScheduler; acc: RegionAccumulator; pdfSha: string;
+  carry: Record<string, unknown> | null; log: (l: string) => void;
+}): Promise<ConversionOutcome> {
+  const { p, nonce, scheduler, acc } = s;
+  const records = [...acc.regions.values()];
+  const pageSet = new Set(acc.pages.keys());
+  for (const r of records) if (!pageSet.has(r.page)) acc.pages.set(r.page, { page: r.page, width: r.pageSize[0], height: r.pageSize[1] });
+  const pages = [...acc.pages.values()].sort((a, b) => a.page - b.page);
+  const encoded: EncodedRegion[] = records.map((r) => encodeRegion(r));
+  const doclingBytes = fs.statSync(p.docling.tmp).size;
+  const header = { pdf_sha256: s.pdfSha, nonce, status: acc.status, hidden_counts: acc.hiddenCounts };
+
+  let composed: { md: string; response: ComposeResponse; compose: 'ok' } | { md: string; counts: Record<string, number>; compose: 'fallback' } | null = null;
+  let derivedBytes = 0;
+  const choice = composePathFor(doclingBytes);
+  if (choice.run === 'fallback') acc.reasons.add(choice.partialReason);
+
+  if (choice.run === 'child') {
+    const request: ComposeImportRequest = {
+      mode: 'import', doclingMdPath: p.docling.tmp, header, pages, regions: encoded, gzTmpPath: p.textlayer.tmp, version: RECOVERY_VERSION, nonce,
+    };
+    const job = await scheduler.run(async () => {
+      const r = await runComposeChild(request);
+      if (r.status === 'ok' && typeof r.md === 'string') derivedBytes = writeDerived(p, r.md);
+      return r;
+    });
+    if (job.status === 'skipped') acc.reasons.add(job.reason);
+    if (job.status === 'ok') {
+      const r = job.value;
+      if (r.status === 'ok' && typeof r.md === 'string') {
+        if (derivedBytes > MAX_INDEX_MD_BYTES) return { status: 'over_cap' };
+        composed = { md: '', response: r, compose: 'ok' };
+      } else if (r.status === 'over_cap') {
+        return { status: 'over_cap' };
+      } else if (r.status === 'partial') {
+        acc.reasons.add(r.reason);
+      } else {
+        acc.reasons.add('protocol');
+      }
+    }
+    // a queue_timeout (job skipped) or a non-ok reply falls through to the fallback under its own permit
+  }
+
+  if (composed === null) {
+    const job = await scheduler.run(async () => {
+      const doclingMd = fs.readFileSync(p.docling.tmp, 'utf8');
+      const fb = composeFallback(doclingMd, encoded, nonce);
+      if (fb.status === 'over_cap') return fb;
+      derivedBytes = writeDerived(p, fb.md);
+      return fb;
+    });
+    if (job.status === 'skipped') return { status: 'over_cap' };
+    if (job.value.status === 'over_cap' || derivedBytes > MAX_INDEX_MD_BYTES) return { status: 'over_cap' };
+    composed = { md: '', counts: job.value.counts, compose: 'fallback' };
+  }
+
+  const response = composed.compose === 'ok' ? composed.response : null;
+  const counts = response?.sidecarCounts?.counts ?? (composed.compose === 'fallback' ? composed.counts : {});
+  const mismatch = response?.sidecarCounts?.page_box_mismatch_pages ?? acc.mismatchPages.size;
+  const sidecar = buildSidecar({
+    pdfSha: s.pdfSha, nonce, mdTmpPath: p.md.tmp, counts, hiddenCounts: response?.sidecarCounts?.hidden_counts ?? acc.hiddenCounts,
+    mismatchPages: mismatch, textlayerStatus: acc.status, partialReasons: [...acc.reasons], compose: composed.compose,
+    suppressed: response?.suppressedContentWords ?? 0, carry: s.carry,
+  });
+  fs.writeFileSync(p.sidecar.tmp, JSON.stringify(sidecar));
+  return {
+    status: 'ok',
+    nonce,
+    textlayerStatus: acc.status,
+    partialReasons: [...acc.reasons],
+    compose: composed.compose,
+    derivedMdBytes: derivedBytes,
+    paths: p,
+    sidecar,
+    writeRegionRows: makeRegionRowsWriter(deps.db, encoded, response?.regions, acc.regions),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// File mode (appendix §B.5, §H.2, §J.4): no Docling, no mupdf
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface FileComposeInput {
+  name: string;
+  /** The upload sha on the H path, the row's `pdf_source_hash` in Phase R. */
+  expectSha: string;
+  scheduler?: ImportScheduler;
+}
+
+/**
+ * Composes `<name>.docling.md` + `<name>.textlayer.json.gz` in the compose child (header bound to `expectSha` and the
+ * sidecar nonce) and writes `<name>.md.tmp`, `staging/<name>.md.tmp` and `<name>.regions.json.tmp`. A non-`ok`
+ * outcome releases its permit before returning, so the caller's full conversion never waits behind it (fix 3).
+ */
+export async function composeFromFiles(deps: ConversionDeps, input: FileComposeInput): Promise<FileComposeOutcome> {
+  const p = swapPaths(deps.dirs, input.name);
+  const previous = readSidecar(p.sidecar.final);
+  if (!previous || typeof previous.nonce !== 'string' || previous.pdf_sha256 !== input.expectSha) return { status: 'unreadable' };
+  if (!fs.existsSync(p.docling.final) || !fs.existsSync(p.textlayer.final)) return { status: 'unreadable' };
+  const nonce = previous.nonce;
+  const scheduler = input.scheduler ?? new ImportScheduler();
+  let derivedBytes = 0;
+  const job = await scheduler.run(async () => {
+    const r = await runComposeChild({
+      mode: 'file', doclingMdPath: p.docling.final, gzPath: p.textlayer.final, version: RECOVERY_VERSION, nonce, expectSha: input.expectSha,
+    });
+    if (r.status === 'ok' && typeof r.md === 'string') derivedBytes = writeDerived(p, r.md);
+    return r;
+  });
+  if (job.status === 'skipped') return { status: job.reason };
+  const r = job.value;
+  if (r.status === 'partial') return { status: r.reason };
+  if (r.status !== 'ok' || typeof r.md !== 'string') return { status: r.status === 'over_cap' ? 'over_cap' : 'unreadable' };
+  if (derivedBytes > MAX_INDEX_MD_BYTES) return { status: 'over_cap' };
+  const partialReasons = Array.isArray(previous.partial_reasons) ? previous.partial_reasons.filter((x): x is PartialReason => typeof x === 'string') : [];
+  const sidecar = buildSidecar({
+    pdfSha: input.expectSha, nonce, mdTmpPath: p.md.tmp, counts: r.sidecarCounts?.counts ?? {},
+    hiddenCounts: r.sidecarCounts?.hidden_counts ?? previous.hidden_counts ?? {},
+    mismatchPages: r.sidecarCounts?.page_box_mismatch_pages ?? previous.page_box_mismatch_pages ?? 0,
+    textlayerStatus: previous.textlayer_status === 'partial' ? 'partial' : 'ok', partialReasons, compose: 'ok',
+    suppressed: r.suppressedContentWords ?? 0, carry: previous,
+  });
+  fs.writeFileSync(p.sidecar.tmp, JSON.stringify(sidecar));
+  const reports = r.regions ?? [];
+  // File mode re-composes the same PDF: the region rows (bbox, lines) already exist for that row; only the
+  // classification columns are refreshed from the reports.
+  const writeRegionRows: RegionRowsWriter = (docId) => {
+    const upd = deps.db.getDatabase().prepare(
+      `UPDATE document_picture_regions SET class = ?, outcome = ?, placement = ?, hidden_count = ?, features_json = ?, recovery_version = ?
+       WHERE document_id = ? AND id = ?`,
+    );
+    deps.db.getDatabase().transaction(() => {
+      for (const rep of reports) {
+        let featuresJson = JSON.stringify(rep.features ?? {});
+        if (Buffer.byteLength(featuresJson) > ROW_FEATURES_JSON_MAX) featuresJson = '{}';
+        upd.run(rep.cls, rep.outcome, rep.placement, rep.hidden_count, featuresJson, RECOVERY_VERSION, docId, rep.id);
+      }
+    })();
+  };
+  return {
+    status: 'ok',
+    nonce,
+    textlayerStatus: sidecar.textlayer_status,
+    partialReasons,
+    compose: 'ok',
+    derivedMdBytes: derivedBytes,
+    paths: p,
+    sidecar,
+    writeRegionRows,
+  };
+}

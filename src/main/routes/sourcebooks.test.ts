@@ -3,6 +3,24 @@ import request from 'supertest';
 import express from 'express';
 
 // Mock pdf converter factory before importing the route
+// #273 (P5 harness): the recovery children never spawn here; compose answers with the Docling md unchanged.
+vi.mock('../services/recovery/compose.child.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/recovery/compose.child.js')>();
+  const fsSync = await import('fs');
+  return {
+    ...actual,
+    runComposeChild: vi.fn(async (req: { doclingMdPath: string; gzTmpPath?: string }) => {
+      const md = fsSync.readFileSync(req.doclingMdPath, 'utf8');
+      if (req.gzTmpPath) fsSync.writeFileSync(req.gzTmpPath, '');
+      return { status: 'ok', md, sidecarCounts: { counts: {}, hidden_counts: {}, page_box_mismatch_pages: 0 }, regions: [], suppressedContentWords: 0 };
+    }),
+  };
+});
+vi.mock('../services/pdf/textlayer/runTextLayer.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/pdf/textlayer/runTextLayer.js')>();
+  return { ...actual, runTextLayer: vi.fn(async () => ({ status: 'ok', reasons: [], pages: [], regions: [] })) };
+});
+
 vi.mock('../services/pdf/index.js', () => ({
   createPdfConverter: vi.fn().mockResolvedValue({
     convert: vi.fn().mockResolvedValue({
@@ -41,7 +59,7 @@ import fs from 'fs/promises';
 function createMockServices(overrides = {}) {
   return {
     db: {
-      getDatabase: vi.fn().mockReturnValue({
+      getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
         prepare: vi.fn().mockReturnValue({
           all: vi.fn().mockReturnValue([]),
           get: vi.fn().mockReturnValue(null),
@@ -119,7 +137,7 @@ describe('POST /api/sourcebooks/import', () => {
       run,
     });
     const services = createMockServices({
-      db: { getDatabase: vi.fn().mockReturnValue({ prepare }) },
+      db: { getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn, prepare }) },
       markdownExtractor: {
         processUpload: vi.fn().mockRejectedValue(new ConflictError('Duplicate document')),
       },
@@ -342,7 +360,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
   it('returns game_data_status alongside status', async () => {
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -381,7 +399,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
     }) as any);
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -419,7 +437,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
     }) as any);
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -447,7 +465,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
   it('returns game_data_status=error on partial failure (RAG ok, GameData failed)', async () => {
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -477,7 +495,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
     const startedAt = new Date(Date.now() - 30000).toISOString(); // 30 seconds ago
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -513,7 +531,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
     };
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -540,7 +558,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
   it('returns elapsed_seconds=null when processing_started_at is null', async () => {
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -569,7 +587,7 @@ describe('GET /api/sourcebooks/:id/status', () => {
     // (e.g. in test environment), the route gracefully returns null (ENOENT caught silently)
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValue({
@@ -644,7 +662,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
     // Atomic guard: run() returns { changes: 0 } → document already extracting
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValueOnce({
@@ -669,7 +687,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
     const extractMock = vi.fn().mockResolvedValue(undefined);
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValueOnce({
@@ -696,7 +714,7 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
     const extractMock = vi.fn().mockResolvedValue(undefined);
     const services = createMockServices({
       db: {
-        getDatabase: vi.fn().mockReturnValue({
+        getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
           prepare: vi.fn().mockReturnValue({
             all: vi.fn().mockReturnValue([]),
             get: vi.fn().mockReturnValueOnce({
@@ -752,7 +770,7 @@ const MALFORMED_METADATA_EXPANSION = JSON.stringify({
 function buildServicesForItems(gameDataStatus: string) {
   return createMockServices({
     db: {
-      getDatabase: vi.fn().mockReturnValue({
+      getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
         prepare: vi.fn().mockReturnValue({
           all: vi.fn().mockReturnValue([
             { id: VALID_UUID_FOR_ITEMS, source_name: 'test-book', game_data_status: gameDataStatus }

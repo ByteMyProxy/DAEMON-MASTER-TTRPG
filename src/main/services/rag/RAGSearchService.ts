@@ -79,9 +79,27 @@ interface BM25Result {
   filename: string;
   content_type: string | null;
   tags: string | null;
+  /** #273: absolute PDF pages (NULL for legacy chunks). */
+  pdf_page_start?: number | null;
+  pdf_page_end?: number | null;
 }
 
 export const RRF_K = 60;
+
+/** #273 (D6): a usable absolute PDF page: an integer >= 1. Anything else (NaN, 0, a string) is not a page. */
+export function isPdfPage(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+/** #273: `{ pdf_page_start, pdf_page_end }` when both are usable pages, else `{}` (absent, never 0). */
+function pdfPages(start: unknown, end: unknown): { pdf_page_start?: number; pdf_page_end?: number } {
+  return isPdfPage(start) && isPdfPage(end) ? { pdf_page_start: start, pdf_page_end: end } : {};
+}
+
+/** #273: cap of global sources queried per search (one Chroma query each), in `source_name` order. */
+export const MAX_GLOBAL_SOURCES = 32;
+
+const DOCUMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Per-source score multipliers applied after RRF merge.
@@ -126,6 +144,7 @@ export function rrfMerge(
             filename: result.filename,
             content_type: result.content_type ?? undefined,
             tags: result.tags ?? undefined,
+            ...pdfPages(result.pdf_page_start, result.pdf_page_end),
           },
         },
       });
@@ -289,15 +308,8 @@ export class RAGSearchService {
       ? Math.max(naturalCandidateCount, MMR_CANDIDATE_POOL)
       : naturalCandidateCount;
 
-    // Discover active global collections from DB — capped to prevent fan-out amplification.
-    // Each source triggers a separate ChromaDB query; unbounded growth is a DoS risk.
-    const MAX_GLOBAL_SOURCES = 10;
-    const globalSources = this.db.getDatabase().prepare(
-      `SELECT DISTINCT source_name FROM documents WHERE scope = 'global' AND status = 'ready' LIMIT ?`
-    ).all(MAX_GLOBAL_SOURCES) as Array<{ source_name: string }>;
-
     // Build vector search promises: one per global source + campaign (if provided)
-    const targets: CollectionTarget[] = globalSources.map(({ source_name }) => ({
+    const targets: CollectionTarget[] = this.globalSourceNames().map((source_name) => ({
       scope: 'global' as const,
       sourceName: source_name,
     }));
@@ -327,7 +339,7 @@ export class RAGSearchService {
             // Deduplicate vector results per sub-query
             const seenSubIds = new Set<string>();
             const subVectorChunks: ChunkResult[] = [];
-            for (const arr of subChunkArrays) {
+            for (const arr of this.dropNonReadyHits(subChunkArrays)) {
               for (const chunk of arr) {
                 if (!seenSubIds.has(chunk.chunk_id)) {
                   seenSubIds.add(chunk.chunk_id);
@@ -383,7 +395,7 @@ export class RAGSearchService {
     // Flatten and deduplicate vector results
     const seenIds = new Set<string>();
     const vectorChunks: ChunkResult[] = [];
-    for (const arr of chunkArrays) {
+    for (const arr of this.dropNonReadyHits(chunkArrays)) {
       for (const chunk of arr) {
         if (!seenIds.has(chunk.chunk_id)) {
           seenIds.add(chunk.chunk_id);
@@ -435,6 +447,83 @@ export class RAGSearchService {
       query: query.query,
       total_results: resolvedChunks.length + entities.length,
     };
+  }
+
+  /**
+   * #273: the global `source_name`s a search queries: `ready` rows, `ORDER BY source_name`, at most
+   * `MAX_GLOBAL_SOURCES` (each source is one Chroma query, so the fan-out stays bounded). The one definition, also
+   * used by the retrieval self-test ("is the book among the searched sources").
+   */
+  globalSourceNames(): string[] {
+    const rows = this.db.getDatabase().prepare(
+      `SELECT DISTINCT source_name FROM documents WHERE scope = 'global' AND status = 'ready'
+       ORDER BY source_name LIMIT ?`
+    ).all(MAX_GLOBAL_SOURCES) as Array<{ source_name: string }>;
+    return rows.map((r) => r.source_name);
+  }
+
+  /**
+   * #273: drop vector hits that name a document (a UUID `document_id`) whose row is missing or not `ready` (a
+   * placeholder, a row mid-rebuild, an errored row, or vectors orphaned by a cascade). Hits with no document (game
+   * data carries no UUID `document_id`) are kept. One prepared `IN (...)` per call.
+   */
+  private dropNonReadyHits(arrays: ChunkResult[][]): ChunkResult[][] {
+    const ids = new Set<string>();
+    for (const arr of arrays) {
+      for (const c of arr) {
+        const id = c.metadata?.document_id;
+        if (typeof id === 'string' && DOCUMENT_UUID_RE.test(id)) ids.add(id);
+      }
+    }
+    if (ids.size === 0) return arrays;
+    const list = [...ids];
+    const ready = new Set(
+      (this.db.getDatabase().prepare(
+        `SELECT id FROM documents WHERE status = 'ready' AND id IN (${list.map(() => '?').join(', ')})`
+      ).all(...list) as Array<{ id: string }>).map((r) => r.id)
+    );
+    return arrays.map((arr) => arr.filter((c) => {
+      const id = c.metadata?.document_id;
+      return !(typeof id === 'string' && DOCUMENT_UUID_RE.test(id)) || ready.has(id);
+    }));
+  }
+
+  /**
+   * #273 (P6 self-test): retrieval scoped to one document, whatever its status: a vector search of its collection
+   * filtered by `document_id`, plus BM25 over its chunks, merged by RRF. No HyDE, no decomposition, no reranker, no
+   * parent swap, so no LLM call. Returns at most `k` child chunks, best first; an unknown id gives `[]`.
+   */
+  async selfTestRetrieve(docId: string, query: string, k: number): Promise<ChunkResult[]> {
+    if (!DOCUMENT_UUID_RE.test(docId)) throw new ValidationError('Invalid document id');
+    const text = typeof query === 'string' ? query.trim().slice(0, 1000) : '';
+    if (!text) return [];
+    const limit = Math.min(Math.max(1, Math.floor(k) || 1), 20);
+    const row = this.db.getDatabase().prepare(
+      'SELECT scope, source_name, campaign_id FROM documents WHERE id = ?'
+    ).get(docId) as { scope: string; source_name: string | null; campaign_id: string | null } | undefined;
+    if (!row) return [];
+    const target: CollectionTarget | null = row.scope === 'global' && row.source_name
+      ? { scope: 'global', sourceName: row.source_name }
+      : row.scope === 'campaign' && row.campaign_id
+        ? { scope: 'campaign', campaignId: row.campaign_id }
+        : null;
+    if (!target) return [];
+    const vector = await this.vectorService.search(target, text, limit, docId).catch((): ChunkResult[] => []);
+    vector.sort((a, b) => b.score - a.score);
+    const bm25 = this.bm25Search({ query: text, document_filter: docId }, limit, { anyStatus: true });
+    return rrfMerge(vector, bm25, limit);
+  }
+
+  /**
+   * #273 (P6 self-test probe rule): BM25 over one document's chunks, whatever its status. Returns at most `k`
+   * (1..20) child chunk ids, best first; an unknown id gives `[]`; a non-UUID id throws `ValidationError`.
+   */
+  selfTestBm25(docId: string, query: string, k: number): string[] {
+    if (!DOCUMENT_UUID_RE.test(docId)) throw new ValidationError('Invalid document id');
+    const text = typeof query === 'string' ? query.trim().slice(0, 1000) : '';
+    if (!text) return [];
+    const limit = Math.min(Math.max(1, Math.floor(k) || 1), 20);
+    return this.bm25Search({ query: text, document_filter: docId }, limit, { anyStatus: true }).map((r) => r.chunk_id);
   }
 
   /**
@@ -549,7 +638,7 @@ export class RAGSearchService {
     const rows = this.db.getDatabase().prepare(`
       SELECT tc.id AS child_id, tc.chunk_index AS child_index,
              ps.id AS parent_id, ps.content AS parent_content,
-             ps.page_start, ps.page_end
+             ps.page_start, ps.page_end, ps.pdf_page_start, ps.pdf_page_end
       FROM text_chunks tc
       LEFT JOIN parent_sections ps ON tc.parent_chunk_id = ps.id
       WHERE tc.id IN (${placeholders})
@@ -557,6 +646,7 @@ export class RAGSearchService {
       child_id: string; child_index: number;
       parent_id: string | null; parent_content: string | null;
       page_start: number; page_end: number;
+      pdf_page_start: number | null; pdf_page_end: number | null;
     }>;
 
     const parentMap = new Map(rows.map(r => [r.child_id, r]));
@@ -587,6 +677,10 @@ export class RAGSearchService {
             ...chunk.metadata,
             page_start: row.page_start,
             page_end: row.page_end,
+            // #273: the parent section's PDF pages when known, else the child's (from the search metadata)
+            ...(isPdfPage(row.pdf_page_start) && isPdfPage(row.pdf_page_end)
+              ? { pdf_page_start: row.pdf_page_start, pdf_page_end: row.pdf_page_end }
+              : {}),
             child_chunk_id: chunk.chunk_id,
             child_chunk_index: row.child_index,
           },
@@ -693,7 +787,9 @@ export class RAGSearchService {
 
   private bm25Search(
     query: SearchQuery,
-    maxResults: number
+    maxResults: number,
+    // #273 (self-test only): any row status; the document filter is the whole scope.
+    selfTest?: { anyStatus: true }
   ): BM25Result[] {
     const ftsQuery = sanitizeFtsQuery(query.query);
     if (!ftsQuery) return [];
@@ -703,7 +799,10 @@ export class RAGSearchService {
     // All user-derived values MUST be in the params array as ? placeholders.
     let scopeFilter: string;
 
-    if (query.campaign_id) {
+    if (selfTest) {
+      // The document filter below is the whole scope
+      scopeFilter = '';
+    } else if (query.campaign_id) {
       // Campaign scope: global docs + this campaign's docs
       scopeFilter = `AND (d.scope = 'global' OR d.campaign_id = ?)`;
       params.push(query.campaign_id);
@@ -716,6 +815,8 @@ export class RAGSearchService {
       scopeFilter += ` AND tc.document_id = ?`;
       params.push(query.document_filter);
     }
+    // SECURITY: hardcoded fragment; the self-test reads a row that may not be 'ready' yet (swap step 4).
+    const statusFilter = selfTest ? '' : `AND d.status = 'ready'`;
 
     // Content type filter — inserted before maxResults (milestone note §4: LIMIT is always last param)
     let contentTypeFilter = '';
@@ -736,12 +837,12 @@ export class RAGSearchService {
       return this.db.getDatabase().prepare(`
         SELECT cf.chunk_id, cf.content, cf.document_id,
                tc.chunk_index, tc.page_start, tc.page_end, d.filename,
-               tc.content_type, tc.tags
+               tc.content_type, tc.tags, tc.pdf_page_start, tc.pdf_page_end
         FROM chunks_fts cf
         JOIN text_chunks tc ON cf.chunk_id = tc.id
         JOIN documents d ON tc.document_id = d.id
         WHERE chunks_fts MATCH ?
-          AND d.status = 'ready'
+          ${statusFilter}
           ${scopeFilter}
           ${contentTypeFilter}
           ${indexExcludeFilter}
@@ -821,9 +922,12 @@ export class RAGSearchService {
     for (const chunk of results.chunks) {
       const escapedContent = escapeXml(chunk.content);
       const escapedFilename = escapeXml(chunk.metadata.filename);
-      const pages = chunk.metadata.page_start === chunk.metadata.page_end
-        ? `${chunk.metadata.page_start}`
-        : `${chunk.metadata.page_start}-${chunk.metadata.page_end}`;
+      // #273 (D6): the absolute PDF pages only when both are integers >= 1 (metadata is never interpolated raw);
+      // otherwise the section values, as before.
+      const usePdf = isPdfPage(chunk.metadata.pdf_page_start) && isPdfPage(chunk.metadata.pdf_page_end);
+      const pageStart = usePdf ? chunk.metadata.pdf_page_start : chunk.metadata.page_start;
+      const pageEnd = usePdf ? chunk.metadata.pdf_page_end : chunk.metadata.page_end;
+      const pages = pageStart === pageEnd ? `${pageStart}` : `${pageStart}-${pageEnd}`;
       const typeAttr = chunk.metadata.content_type
         ? ` type="${escapeXml(chunk.metadata.content_type)}"`
         : '';

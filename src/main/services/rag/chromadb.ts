@@ -1,7 +1,26 @@
-import { ChromaClient, Collection, EmbeddingFunction } from 'chromadb';
+import { ChromaClient, ChromaClientError, ChromaNotFoundError, Collection, EmbeddingFunction } from 'chromadb';
 import { ValidationError } from '../../../shared/errors.js';
 
 const COLLECTION_NAME_REGEX = /^[a-zA-Z0-9_-]{1,63}$/;
+/** #273: page size of `countByDocumentId` (plan P4). */
+const COUNT_PAGE_LIMIT = 10_000;
+/** #273: largest page `listDocumentIds` accepts (plan P4). */
+export const LIST_DOCUMENT_IDS_MAX_LIMIT = 1000;
+
+/** SEC: a filter value is non-empty and at most 100 chars, so a malformed filter never matches unintended vectors. */
+function toChromaWhere(where: Record<string, string>, label: string): Record<string, unknown> {
+  const entries = Object.entries(where);
+  if (entries.length === 0) throw new Error(`Invalid ${label} filter: empty`);
+  for (const [key, value] of entries) {
+    if (typeof value !== 'string' || value === '' || value.length > 100) {
+      throw new Error(`Invalid ${label} filter: key "${key}" has empty or oversized value`);
+    }
+  }
+  // ChromaDB v2 requires $and for multi-field filters; single fields use direct equality
+  return entries.length === 1
+    ? { [entries[0][0]]: { $eq: entries[0][1] } }
+    : { $and: entries.map(([k, v]) => ({ [k]: { $eq: v } })) };
+}
 
 export interface ChromaQueryResult {
   ids: string[][];
@@ -140,6 +159,25 @@ export class ChromaDBService {
     return collection;
   }
 
+  /**
+   * #273 (R2): the collection if it exists, else `null`. Never creates one (unlike `getOrCreateCollection`).
+   * A missing collection is a 404 (`ChromaNotFoundError`); any other failure is thrown.
+   */
+  private async getExistingCollection(name: string): Promise<Collection | null> {
+    this.validateCollectionName(name);
+    const cached = this.collections.get(name);
+    if (cached) return cached;
+    try {
+      const collection = await this.client.getCollection({ name, embeddingFunction: this.embeddingFunction });
+      this.collections.set(name, collection);
+      return collection;
+    } catch (err) {
+      if (err instanceof ChromaNotFoundError) return null;
+      if (err instanceof ChromaClientError && /does not exist/i.test(err.message)) return null;
+      throw err;
+    }
+  }
+
   async addDocuments(
     collectionName: string,
     documents: string[],
@@ -178,18 +216,58 @@ export class ChromaDBService {
   ): Promise<void> {
     // SEC: Reject empty-string values and enforce max length to prevent
     // malformed ChromaDB filters from matching unintended documents.
-    for (const [key, value] of Object.entries(where)) {
-      if (value === '' || value.length > 100) {
-        throw new Error(`Invalid deleteWhere filter: key "${key}" has empty or oversized value`);
-      }
-    }
+    const chromaWhere = toChromaWhere(where, 'deleteWhere');
     const collection = await this.getOrCreateCollection(collectionName);
-    // ChromaDB v2 requires $and for multi-field filters; single fields use direct equality
-    const entries = Object.entries(where);
-    const chromaWhere = entries.length === 1
-      ? { [entries[0][0]]: { $eq: entries[0][1] } }
-      : { $and: entries.map(([k, v]) => ({ [k]: { $eq: v } })) };
     await collection.delete({ where: chromaWhere as never });
+  }
+
+  /**
+   * #273 (R2): `deleteWhere` without creating a missing collection. The filter is validated first (same rule);
+   * a missing collection is a no-op. Failures are thrown.
+   */
+  async deleteWhereIfExists(collectionName: string, where: Record<string, string>): Promise<void> {
+    const chromaWhere = toChromaWhere(where, 'deleteWhereIfExists');
+    const collection = await this.getExistingCollection(collectionName);
+    if (!collection) return;
+    await collection.delete({ where: chromaWhere as never });
+  }
+
+  /**
+   * #273 (R3): number of vectors whose metadata `document_id` equals `documentId`, paged with limit 10000.
+   * A missing collection counts 0 and is not created.
+   */
+  async countByDocumentId(collectionName: string, documentId: string): Promise<number> {
+    const where = toChromaWhere({ document_id: documentId }, 'countByDocumentId');
+    const collection = await this.getExistingCollection(collectionName);
+    if (!collection) return 0;
+    let total = 0;
+    for (let offset = 0; ; offset += COUNT_PAGE_LIMIT) {
+      const page = await collection.get({ where: where as never, include: [], limit: COUNT_PAGE_LIMIT, offset });
+      total += page.ids.length;
+      if (page.ids.length < COUNT_PAGE_LIMIT) return total;
+    }
+  }
+
+  /**
+   * #273 (orphan sweep): one page of the collection's records, as the distinct `document_id`s it holds and whether
+   * more records follow. `limit` is clamped to 1..1000. A missing collection gives `{ documentIds: [], hasMore: false }`
+   * and is not created.
+   */
+  async listDocumentIds(
+    collectionName: string,
+    opts: { offset: number; limit: number }
+  ): Promise<{ documentIds: string[]; hasMore: boolean }> {
+    const limit = Math.min(Math.max(1, Math.floor(opts.limit) || 1), LIST_DOCUMENT_IDS_MAX_LIMIT);
+    const offset = Math.max(0, Math.floor(opts.offset) || 0);
+    const collection = await this.getExistingCollection(collectionName);
+    if (!collection) return { documentIds: [], hasMore: false };
+    const page = await collection.get({ include: ['metadatas'] as never, limit, offset });
+    const ids = new Set<string>();
+    for (const meta of page.metadatas ?? []) {
+      const id = (meta as Record<string, unknown> | null)?.document_id;
+      if (typeof id === 'string' && id !== '') ids.add(id);
+    }
+    return { documentIds: [...ids], hasMore: page.ids.length === limit };
   }
 
   async generateEmbeddings(texts: string[]): Promise<number[][]> {

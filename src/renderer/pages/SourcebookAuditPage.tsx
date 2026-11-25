@@ -5,14 +5,14 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { apiClient, ApiError } from '@/lib/api';
+import { apiClient, ApiError, getSourcebookRecovery, type SourcebookRecovery } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CATALOG_CATEGORIES, type CatalogCategory } from '@shared/types/gamedata';
 import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/types/rag';
 import { categoryBadges } from '@/components/sourcebooks/extractionCategories';
 import {
   KNOWN_FIELD_NAMES, MULTILINE_FIELDS, applyFieldEdit, coerceFieldInput, correctionKey, displayItemKey,
-  dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries,
+  dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, recoveryRows,
 } from './auditHelpers';
 
 /** After a mutation that reloads server game data, refresh the client catalog if its version changed. */
@@ -118,8 +118,9 @@ const TABS = [
   { id: 'dedup' as const, label: 'Duplicates' },
   { id: 're-extract' as const, label: 'Re-extract' },
   { id: 'corrections' as const, label: 'Corrections' },
+  { id: 'recovery' as const, label: 'Recovery' },
 ];
-type TabId = 'audit-flags' | 'merged-rows' | 'drop-log' | 'dedup' | 're-extract' | 'corrections';
+type TabId = 'audit-flags' | 'merged-rows' | 'drop-log' | 'dedup' | 're-extract' | 'corrections' | 'recovery';
 
 // Only the core rulebook slug has a matching static base catalog to diff against.
 const LEGACY_SCAN_SLUGS = new Set(['cyberpunk-red']);
@@ -1754,6 +1755,48 @@ interface ReExtractTabProps {
   sourcebookId: string | null;
 }
 
+// ---------------------------------------------------------------------------
+// Recovery tab (#273 P6): read-only status of the picture-region recovery and the retrieval self-test.
+// Recovery is hands-off (the server retries by itself), so this tab has no action buttons.
+// ---------------------------------------------------------------------------
+
+function RecoveryTab({ sourcebookId, active }: { sourcebookId: string | null; active: boolean }) {
+  const [recovery, setRecovery] = useState<SourcebookRecovery | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (!active || !sourcebookId) return;
+    const controller = new AbortController();
+    setLoading(true);
+    setFailed(false);
+    setRecovery(null);
+    getSourcebookRecovery(sourcebookId, controller.signal)
+      .then(r => setRecovery(r))
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [sourcebookId, active]);
+
+  if (!sourcebookId) return <EmptySlugPrompt />;
+  if (loading) return <LoadingRow />;
+  if (failed) return <ErrorBanner message="Could not load the recovery status." />;
+  if (!recovery) return null;
+
+  return (
+    <table className="w-full max-w-xl text-xs">
+      <tbody>
+        {recoveryRows(recovery).map(row => (
+          <tr key={row.label} className="border-b border-border/50">
+            <td className="py-1.5 pr-4 text-text-muted">{row.label}</td>
+            <td className="py-1.5 text-text tabular-nums">{row.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 function ReExtractTab({ slug, sourcebookId }: ReExtractTabProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set(ALL_EXTRACT_CATEGORIES));
   const [maxItems, setMaxItems] = useState('');
@@ -2236,7 +2279,7 @@ export function SourcebookAuditPage() {
   // Audit flags and dedup are excluded — they use different/heavier endpoints and
   // handle their own per-selection loading rather than prefetching all sourcebooks.
   useEffect(() => {
-    if (activeTab === 'audit-flags' || activeTab === 'dedup' || activeTab === 're-extract' || activeTab === 'corrections' || sourcebooks.length === 0) return;
+    if (activeTab === 'audit-flags' || activeTab === 'dedup' || activeTab === 're-extract' || activeTab === 'corrections' || activeTab === 'recovery' || sourcebooks.length === 0) return;
     sourcebooks.forEach(async s => {
       if (!s.source_name) return;
       const slug = s.source_name;
@@ -2376,6 +2419,9 @@ export function SourcebookAuditPage() {
               slug={selectedSlug}
               onStatus={count => { if (selectedSlug) handleStatus(selectedSlug, 'corrections', count); }}
             />
+          </div>
+          <div className={activeTab !== 'recovery' ? 'hidden' : ''}>
+            <RecoveryTab sourcebookId={selectedBook?.id ?? null} active={activeTab === 'recovery'} />
           </div>
         </div>
       </div>

@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'path';
 import { execFile } from 'child_process';
-import { DoclingHttpConverter, computeImageDominantPages, filterImageDominantPages, stripBase64Images, splitPdf, normalizeDoclingHeadings } from './DoclingHttpConverter.js';
+import { DoclingHttpConverter, computeImageDominantPages, stripBase64Images, splitPdf, normalizeDoclingHeadings, PDF_CHUNK_SLACK_BYTES } from './DoclingHttpConverter.js';
 
 // ALLOWED_BASE_DIR is resolved at module load time from UPLOAD_TEMP_DIR || './temp-uploads'.
 // Tests must use a path inside that directory. We derive it the same way the module does.
 const TEST_UPLOAD_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
 const TEST_FILE = path.join(TEST_UPLOAD_DIR, 'test.pdf');
+// #273: the per-conversion page-break sentinel (opts.nonce); Docling emits it as its own paragraph.
+const NONCE = '0123456789abcdef';
+const SENTINEL = `__DM_PAGE_BREAK_${NONCE}__`;
 
 // ---- Minimal Docling response fixture ----
 // Page 2: picture covering 100% of 100x200 page → ratio = 1.0 → isImageDominant=true
@@ -48,6 +51,7 @@ vi.mock('fs/promises', () => ({
   default: {
     readFile: vi.fn().mockResolvedValue(Buffer.from('%PDF-fake')),
     unlink: vi.fn().mockResolvedValue(undefined),
+    stat: vi.fn().mockResolvedValue({ size: 9 }),
   },
 }));
 
@@ -133,7 +137,7 @@ describe('DoclingHttpConverter.convert()', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
       document: {
         // Page 1: picture covers 10x100 = 1000 of 100x100 = 10000 → ratio=0.1 → not dominant
-        md_content: '## Page 1\n\nMap content.\n\n## Page 2\n\nText content.',
+        md_content: `Map content.\n\n${SENTINEL}\n\nText content.`,
         json_content: {
           pictures: [
             {
@@ -150,7 +154,7 @@ describe('DoclingHttpConverter.convert()', () => {
     })));
 
     const converter = new DoclingHttpConverter();
-    const result = await converter.convert(TEST_FILE);
+    const result = await converter.convert(TEST_FILE, { nonce: NONCE });
 
     const page1 = result.imagePageAnalysis.find(p => p.pageNo === 1);
     expect(page1).toBeDefined();
@@ -161,17 +165,21 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).toContain('## Page 2');
   });
 
-  it('T5 – page-section stripping: dominant pages absent from markdown, non-dominant pages present', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse(MOCK_DOCLING_RESPONSE)));
+  it('T5 – #273: an image-dominant page and its neighbours are all kept (no page-section stripping)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
+      document: {
+        ...MOCK_DOCLING_RESPONSE.document,
+        md_content: `Text here.\n\n${SENTINEL}\n\nDominant page text.\n\n${SENTINEL}\n\nMore text.`,
+      },
+      status: 'success',
+    })));
 
     const converter = new DoclingHttpConverter();
-    const result = await converter.convert(TEST_FILE);
+    const result = await converter.convert(TEST_FILE, { nonce: NONCE });
 
-    // Page 2 is dominant (ratio=1.0) → must be removed
-    expect(result.markdown).not.toContain('## Page 2');
-    // Pages 1 and 3 are non-dominant → must be retained
-    expect(result.markdown).toContain('## Page 1');
-    expect(result.markdown).toContain('## Page 3');
+    // Page 2 is dominant (ratio=1.0) and keeps its section; pages 1 and 3 too (formula markers: no body in the mock)
+    expect(result.imagePageAnalysis.find(p => p.pageNo === 2)?.isImageDominant).toBe(true);
+    expect(result.markdown).toBe('## Page 1\n\nText here.\n\n## Page 2\n\nDominant page text.\n\n## Page 3\n\nMore text.');
   });
 
   it('T6 – pre-page preamble preserved: text before first ## Page N marker is retained', async () => {
@@ -213,18 +221,19 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).toContain('More text.');
   });
 
-  it('T8 – order of operations: page-section filter runs before base64 strip', async () => {
-    // Page 2 is dominant and contains base64. After filtering, page 2 section is dropped first.
-    // Then base64 strip runs on remaining content (page 1 and 3).
-    // If order was reversed, page 1 would lose its base64 but page 2 section would remain.
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse(MOCK_DOCLING_RESPONSE)));
+  it('T8 – #273: a dominant page holding base64 keeps its section; only the base64 literal is stripped', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
+      document: {
+        ...MOCK_DOCLING_RESPONSE.document,
+        md_content: `Text here.\n\n${SENTINEL}\n\nCaption ![img](data:image/png;base64,abc) end.\n\n${SENTINEL}\n\nMore text.`,
+      },
+      status: 'success',
+    })));
 
     const converter = new DoclingHttpConverter();
-    const result = await converter.convert(TEST_FILE);
+    const result = await converter.convert(TEST_FILE, { nonce: NONCE });
 
-    // Page 2 was dropped by section filter (not just stripped)
-    expect(result.markdown).not.toContain('## Page 2');
-    // No base64 anywhere in output
+    expect(result.markdown).toContain('## Page 2\n\nCaption  end.');
     expect(result.markdown).not.toContain('data:image/png;base64');
   });
 
@@ -273,7 +282,7 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).toContain('## Page 1');
   });
 
-  it('T11 – empty markdown after filtering: throws rather than returning empty string', async () => {
+  it('T11 – #273: a single image-dominant page is kept (no filtering, so no empty-markdown error)', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
       document: {
         // Only page 1 exists, and it's dominant → filtered out → empty
@@ -289,9 +298,9 @@ describe('DoclingHttpConverter.convert()', () => {
     })));
 
     const converter = new DoclingHttpConverter();
-    await expect(converter.convert(TEST_FILE)).rejects.toThrow(
-      'markdown is empty after filtering'
-    );
+    const result = await converter.convert(TEST_FILE);
+    expect(result.imagePageAnalysis[0].isImageDominant).toBe(true);
+    expect(result.markdown).toContain('Picture content.');
   });
 
   it('T12 – path validation: throws for paths outside UPLOAD_TEMP_DIR', async () => {
@@ -406,29 +415,6 @@ describe('computeImageDominantPages()', () => {
   });
 });
 
-describe('filterImageDominantPages()', () => {
-  it('returns original markdown when no dominant pages', () => {
-    const md = '## Page 1\n\nText.\n\n## Page 2\n\nMore.';
-    expect(filterImageDominantPages(md, new Set())).toBe(md);
-  });
-
-  it('removes dominant page sections', () => {
-    const md = '## Page 1\n\nKeep.\n\n## Page 2\n\nDrop.\n\n## Page 3\n\nKeep.';
-    const result = filterImageDominantPages(md, new Set([2]));
-    expect(result).toContain('## Page 1');
-    expect(result).not.toContain('## Page 2');
-    expect(result).toContain('## Page 3');
-  });
-
-  it('preserves pre-page preamble text', () => {
-    const md = '# Title\n\nIntro.\n\n## Page 1\n\nContent.';
-    const result = filterImageDominantPages(md, new Set([1]));
-    expect(result).toContain('# Title');
-    expect(result).toContain('Intro.');
-    expect(result).not.toContain('## Page 1');
-  });
-});
-
 describe('stripBase64Images()', () => {
   it('removes inline base64 data URIs', () => {
     const md = 'Before. ![alt](data:image/png;base64,iVBORw0KGgo=) After.';
@@ -503,6 +489,33 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
     vi.clearAllMocks();
   });
 
+  it('produces each qpdf chunk only after the previous chunk was sent (at most one chunk Buffer alive; security run-1 lead)', async () => {
+    const base = vi.mocked(execFile).getMockImplementation()!; // the default, captured before any Once is queued
+    const events: string[] = [];
+    vi.mocked(execFile).mockImplementation(((cmd: any, args: any, cb: any) => {
+      if (Array.isArray(args) && args.includes('--pages')) events.push('split');
+      if (Array.isArray(args) && args.includes('--show-npages')) return cb(null, '150\n', ''); // 3 chunks of 50
+      return (base as any)(cmd, args, cb);
+    }) as any);
+    try {
+      const page = { document: { md_content: '## Page 1\n\nx', json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } } } } }, status: 'success' };
+      vi.stubGlobal('fetch', vi.fn(async () => { events.push('send'); return makeFetchResponse(page); }));
+      await new DoclingHttpConverter().convert(TEST_FILE);
+      expect(events).toEqual(['split', 'send', 'split', 'send', 'split', 'send']);
+    } finally {
+      vi.mocked(execFile).mockImplementation(base as any);
+    }
+  });
+
+  it('rejects a qpdf chunk larger than the input PDF plus PDF_CHUNK_SLACK_BYTES (shared-resource amplification)', async () => {
+    const fsp = (await import('fs/promises')).default as unknown as { stat: ReturnType<typeof vi.fn> };
+    mockQpdfForChunks(100);
+    fsp.stat.mockResolvedValueOnce({ size: 1000 }).mockResolvedValueOnce({ size: 1000 + PDF_CHUNK_SLACK_BYTES + 1 });
+    vi.stubGlobal('fetch', vi.fn());
+    await expect(new DoclingHttpConverter().convert(TEST_FILE)).rejects.toThrow('chunk larger than the PDF itself');
+    expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+  });
+
   it('T30 – joins chunk markdowns with \\n\\n and merges imagePageAnalysis', async () => {
     mockQpdfForChunks(100); // 100 pages → 2 chunks of 50
 
@@ -534,7 +547,9 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
     const joinIndex = result.markdown.indexOf('Chunk one text.');
     const twoIndex = result.markdown.indexOf('Chunk two text.');
     expect(twoIndex).toBeGreaterThan(joinIndex);
-    expect(result.markdown.slice(joinIndex + 'Chunk one text.'.length, twoIndex)).toBe('\n\n## Page 1\n\n');
+    // #273: chunk 2 opens with its absolute marker (formula: pageOffset 50 + 1); the mock's own '## Page 1' line is
+    // Docling text, so it is neutralised to fullwidth.
+    expect(result.markdown.slice(joinIndex + 'Chunk one text.'.length, twoIndex)).toBe('\n\n## Page 51\n\n＃＃ Page 1\n\n');
   });
 
   it('T31 – FormData includes json format, do_picture_classification, md_page_break_placeholder', async () => {
@@ -552,12 +567,13 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
     }));
 
     const converter = new DoclingHttpConverter();
-    await converter.convert(TEST_FILE);
+    await converter.convert(TEST_FILE, { nonce: NONCE });
 
     expect(capturedFormData).toBeDefined();
     expect(capturedFormData!.getAll('to_formats')).toContain('json');
     expect(capturedFormData!.get('do_picture_classification')).toBe('false');
-    expect(capturedFormData!.get('md_page_break_placeholder')).toBe('\n__DM_PAGE_BREAK__\n');
+    // #273: the per-conversion nonce sentinel, sent bare (multipart turns newlines into \r\n)
+    expect(capturedFormData!.get('md_page_break_placeholder')).toBe(SENTINEL);
   });
 
   it('T32 – page offset: chunk 2 imagePageAnalysis pageNos are shifted by CHUNK_SIZE_PAGES (50)', async () => {
@@ -615,22 +631,21 @@ describe('DoclingHttpConverter.convert() – multi-chunk path', () => {
     expect(result.imagePageAnalysis).toHaveLength(2);
   });
 
-  it('T33 – sentinel replacement: __DM_PAGE_BREAK__ in md_content is replaced with ## Page N', async () => {
+  it('T33 – sentinel replacement: each __DM_PAGE_BREAK_<nonce>__ line in md_content is replaced with ## Page N', async () => {
     // Simulate Docling returning the sentinel verbatim (as it actually does)
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({
       document: {
-        md_content: '__DM_PAGE_BREAK__\n\nSection one.\n\n__DM_PAGE_BREAK__\n\nSection two.',
+        md_content: `Section one.\n\n${SENTINEL}\n\nSection two.`,
         json_content: { pictures: [], pages: { '1': { size: { width: 100, height: 200 } }, '2': { size: { width: 100, height: 200 } } } },
       },
       status: 'success',
     })));
 
     const converter = new DoclingHttpConverter();
-    const result = await converter.convert(TEST_FILE);
+    const result = await converter.convert(TEST_FILE, { nonce: NONCE });
 
-    expect(result.markdown).toContain('## Page 1');
-    expect(result.markdown).toContain('## Page 2');
-    expect(result.markdown).not.toContain('__DM_PAGE_BREAK__');
+    expect(result.markdown).toBe('## Page 1\n\nSection one.\n\n## Page 2\n\nSection two.');
+    expect(result.markdown).not.toContain('__DM_PAGE_BREAK');
   });
 
   it('N9 – mixed-case headers in merged multi-chunk output are normalized', async () => {

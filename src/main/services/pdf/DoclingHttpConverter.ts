@@ -2,8 +2,20 @@ import path from 'path';
 import fs from 'fs/promises';
 import { Agent } from 'undici';
 import { execFile } from 'child_process';
-import type { PdfConverter } from './PdfConverter.js';
-import type { ConversionResult, ImagePageMetadata } from './ConversionResult.js';
+import type { ConvertOptions, PdfConverter } from './PdfConverter.js';
+import type { ConversionChunkMeta, ConversionResult, ImagePageMetadata } from './ConversionResult.js';
+import { DOCLING_MAX_RESPONSE_BYTES, MAX_INDEX_MD_BYTES, MAX_REGIONS_PER_BOOK, MAX_REGIONS_PER_PAGE } from '../recovery/caps.js';
+import { flipBottomLeft, regionId, roundHalf, toTenths } from '../recovery/codec.js';
+import {
+  neutraliseDoclingMd,
+  newNonce,
+  pageBreakSentinel,
+  pageMarker,
+  picToken,
+  type Bbox,
+  type PageSize,
+  type PictureRegion,
+} from '../recovery/types.js';
 
 const ALLOWED_BASE_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
 const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1800; large PDFs (179MB+) need >10 min
@@ -14,10 +26,8 @@ const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1
 const httpAgent = new Agent({ headersTimeout: TIMEOUT_MS, bodyTimeout: TIMEOUT_MS, connections: 2 });
 
 const IMAGE_DOMINANT_THRESHOLD = 0.5;
-// Sentinel emitted by Docling at each page break (md_page_break_placeholder).
-// Docling does NOT expand {page_no} — use a static token, then replace with ## Page N in convertChunk().
-const PAGE_BREAK_SENTINEL = '__DM_PAGE_BREAK__';
-const PAGE_MARKER_REGEX = /^## Page (\d+)/m;
+// #273: Docling's markdown for each body picture in image_export_mode=placeholder (one whole line per picture).
+const IMAGE_PLACEHOLDER_LINE = '<!-- image -->';
 
 // SEC: Uses negated character class [^)] instead of .* to prevent ReDoS (A08)
 const BASE64_IMAGE_REGEX = /!\[[^\]]*\]\(data:[^)]+\)/g;
@@ -39,7 +49,7 @@ function runQpdf(args: string[]): Promise<string> {
 }
 
 // ---- Inline Docling JSON shape interfaces (not exported — internal to this module) ----
-interface BboxShape { l: number; t: number; r: number; b: number; }
+interface BboxShape { l: number; t: number; r: number; b: number; coord_origin?: string; }
 interface ProvShape { page_no: number; bbox: BboxShape; charspan: [number, number]; }
 interface PictureItemShape {
   prov: ProvShape[];
@@ -49,6 +59,15 @@ interface PictureItemShape {
 interface DoclingDocumentShape {
   pictures?: PictureItemShape[];
   pages?: Record<string, { size: { width: number; height: number } }>;
+  body?: unknown;
+}
+
+/** #273: the running total of converted markdown passed `MAX_INDEX_MD_BYTES`; no further Docling request was made. */
+export class DoclingMdOverCapError extends Error {
+  constructor() {
+    super('DoclingHttpConverter: converted markdown exceeds MAX_INDEX_MD_BYTES');
+    this.name = 'DoclingMdOverCapError';
+  }
 }
 
 /**
@@ -151,42 +170,8 @@ export function computeImageDominantPages(doc: unknown): ImagePageMetadata[] {
 }
 
 /**
- * Filter out image-dominant page sections from markdown.
- * Splits on "## Page N" markers (lookahead preserves the marker in each section).
- * Non-dominant pages and pre-page preamble are retained.
- *
- * NOTE (Verification Point #4): PAGE_MARKER_REGEX format `## Page N` inferred from
- * GameDataExtractor usage. Needs live sidecar verification before merge.
- */
-export function filterImageDominantPages(
-  markdown: string,
-  dominantPageNos: Set<number>
-): string {
-  if (dominantPageNos.size === 0) return markdown;
-
-  // Split on page markers, keeping the marker in each section via lookahead
-  const sections = markdown.split(/(?=^## Page \d+)/m);
-  const kept: string[] = [];
-
-  for (const section of sections) {
-    const match = section.match(PAGE_MARKER_REGEX);
-    if (!match) {
-      // Pre-page preamble (title, metadata before first ## Page marker) — always keep
-      kept.push(section);
-      continue;
-    }
-    const pageNo = parseInt(match[1], 10);
-    if (!dominantPageNos.has(pageNo)) {
-      kept.push(section);
-    }
-  }
-
-  return kept.join('');
-}
-
-/**
  * Strip inline base64 image literals from markdown.
- * Applied after page-section filtering to remove residual embedded images.
+ * #273: a no-op safety since the request uses image_export_mode=placeholder.
  */
 export function stripBase64Images(markdown: string): string {
   return markdown.replace(BASE64_IMAGE_REGEX, '');
@@ -201,6 +186,26 @@ export function stripBase64Images(markdown: string): string {
  * Exported for unit testing (consistent with computeImageDominantPages export pattern).
  */
 export async function splitPdf(filePath: string, chunkSizePages: number): Promise<Buffer[]> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of pdfChunks(filePath, chunkSizePages)) chunks.push(chunk.buffer);
+  return chunks;
+}
+
+/**
+ * Slack over the input size allowed for one qpdf chunk: a page subset re-serialises only objects the input already
+ * holds, so a chunk much larger than the whole file means a malformed or hostile PDF.
+ */
+export const PDF_CHUNK_SLACK_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The chunks of `filePath` one at a time (security run-1: never all at once). qpdf copies every object a page range
+ * references into its chunk, so a resource shared by all pages is duplicated per chunk; holding every chunk (the
+ * former `splitPdf` in `convert`) multiplied that off-heap memory by the chunk count. Here at most one chunk Buffer is
+ * alive per iteration, and a chunk over the input size + `PDF_CHUNK_SLACK_BYTES` is rejected.
+ */
+export async function* pdfChunks(
+  filePath: string, chunkSizePages: number,
+): AsyncGenerator<{ buffer: Buffer; index: number; count: number }> {
   const stdout = await runQpdf(['--show-npages', filePath]);
   const totalPages = parseInt(stdout.trim(), 10);
   if (isNaN(totalPages) || totalPages <= 0) {
@@ -212,26 +217,58 @@ export async function splitPdf(filePath: string, chunkSizePages: number): Promis
   }
 
   if (totalPages <= chunkSizePages) {
-    return [await fs.readFile(filePath)];
+    yield { buffer: await fs.readFile(filePath), index: 0, count: 1 };
+    return;
   }
 
+  const inputBytes = (await fs.stat(filePath)).size;
   const dir = path.dirname(filePath);
   const stem = path.basename(filePath, '.pdf');
-  const chunks: Buffer[] = [];
+  const count = Math.ceil(totalPages / chunkSizePages);
 
-  for (let start = 0; start < totalPages; start += chunkSizePages) {
+  for (let index = 0; index < count; index++) {
+    const start = index * chunkSizePages;
     const end = Math.min(start + chunkSizePages, totalPages);
     const chunkPath = path.join(dir, `${stem}-chunk-${start}.pdf`); // nosemgrep: path-join-resolve-traversal -- dir/stem derived from filePath, validated by validateFilePath() in convert() before splitPdf() is called (A01)
+    let buffer: Buffer;
     try {
       // qpdf page ranges are 1-based inclusive
       await runQpdf([filePath, '--pages', '.', `${start + 1}-${end}`, '--', chunkPath]);
-      chunks.push(await fs.readFile(chunkPath));
+      const size = (await fs.stat(chunkPath)).size;
+      if (size > inputBytes + PDF_CHUNK_SLACK_BYTES) throw new Error('splitPdf: chunk larger than the PDF itself');
+      buffer = await fs.readFile(chunkPath);
     } finally {
       await fs.unlink(chunkPath).catch(() => {});
     }
+    yield { buffer, index, count };
   }
+}
 
-  return chunks;
+// H1-H3 heading line: `#{1,3}`, a space and one or more characters other than line terminators, bounded by the string
+// start or `\n` and the string end or `\n`. The same matching set as the former per-line `/^(#{1,3}) (.+)$/` over
+// `split('\n')`, so a line ending in `\r` (or holding U+2028/U+2029) stays unmatched.
+const HEADING_LINE_SOURCE = '(?<![^\\n])(#{1,3}) ([^\\n\\r\\u2028\\u2029]+)(?![^\\n])';
+// Changed-heading output pieces are joined in batches of this many, so the transient piece array stays small (O25).
+const NORMALIZE_BATCH_PIECES = 4096;
+
+function normalizeHeadingText(text: string): string {
+  return text.split(' ').map(word => {
+    if (word.length <= 1) return word;                 // single-char token → skip
+    if (!/[a-z]/.test(word)) return word;              // all-caps (acronym) → skip
+    let changes = 0;
+    for (let i = 0; i < word.length - 1; i++) {
+      const a = word[i], b = word[i + 1];
+      if (/[a-zA-Z]/.test(a) && /[a-zA-Z]/.test(b)) {
+        // ASCII ordering: uppercase A-Z (65–90) all sort before lowercase a (97).
+        // So (ch >= 'a') is TRUE iff ch is lowercase, FALSE iff uppercase.
+        // Different case on both sides → count as one intra-word case-change point.
+        if ((a >= 'a') !== (b >= 'a')) changes++;
+      }
+    }
+    return changes >= 3
+      ? word[0].toUpperCase() + word.slice(1).toLowerCase()
+      : word;
+  }).join(' ');
 }
 
 /**
@@ -242,101 +279,323 @@ export async function splitPdf(filePath: string, chunkSizePages: number): Promis
  * Single-character tokens are skipped — drop-cap fragments handled downstream by
  * GameDataExtractor.normalizeDoclingMarkdown().
  * Applied to H1/H2/H3 lines only; body text is untouched.
- * SEC: Input is bounded by upstream MAX_MARKDOWN_BYTES (500MB) ceiling in
- * convertChunk(). Do not call on untrusted input without first validating size. (A05)
+ * #273 (O25): one regex pass over the whole string with no per-line array. Unchanged headings allocate nothing that
+ * survives the match, and changed ones are joined in bounded batches, so the heap peak stays within a few times the
+ * input for any line count (a `String.prototype.replace` with a callback keeps every match until it returns).
+ * SEC: Input is bounded by the `MAX_INDEX_MD_BYTES` running total in `convert()`. Do not call on untrusted input
+ * without first validating size. (A05)
  */
 export function normalizeDoclingHeadings(markdown: string): string {
-  return markdown
-    .split('\n')
-    .map(line => {
-      const m = line.match(/^(#{1,3}) (.+)$/);
-      if (!m) return line;
-      const [, hashes, text] = m;
-      const words = text.split(' ').map(word => {
-        if (word.length <= 1) return word;                 // single-char token → skip
-        if (!/[a-z]/.test(word)) return word;              // all-caps (acronym) → skip
-        let changes = 0;
-        for (let i = 0; i < word.length - 1; i++) {
-          const a = word[i], b = word[i + 1];
-          if (/[a-zA-Z]/.test(a) && /[a-zA-Z]/.test(b)) {
-            // ASCII ordering: uppercase A-Z (65–90) all sort before lowercase a (97).
-            // So (ch >= 'a') is TRUE iff ch is lowercase, FALSE iff uppercase.
-            // Different case on both sides → count as one intra-word case-change point.
-            if ((a >= 'a') !== (b >= 'a')) changes++;
-          }
-        }
-        return changes >= 3
-          ? word[0].toUpperCase() + word.slice(1).toLowerCase()
-          : word;
-      });
-      return `${hashes} ${words.join(' ')}`;
-    })
-    .join('\n');
+  const re = new RegExp(HEADING_LINE_SOURCE, 'g');
+  const batches: string[] = [];
+  let pieces: string[] = [];
+  let last = 0;
+  for (let m = re.exec(markdown); m !== null; m = re.exec(markdown)) {
+    const fixed = `${m[1]} ${normalizeHeadingText(m[2])}`;
+    if (fixed === m[0]) continue;
+    pieces.push(markdown.slice(last, m.index), fixed);
+    last = m.index + m[0].length;
+    if (pieces.length >= NORMALIZE_BATCH_PIECES) {
+      batches.push(pieces.join(''));
+      pieces = [];
+    }
+  }
+  if (last === 0) return markdown;
+  pieces.push(markdown.slice(last));
+  batches.push(pieces.join(''));
+  return batches.join('');
+}
+
+// ---- #273: Docling body walk, absolute page markers and picture regions (plan Phase 1, appendix §B.2, §C) ----
+
+const DOC_REF_RE = /^#\/(texts|pictures|tables|groups|key_value_items|form_items)\/(\d{1,7})$/;
+// Structural guard on the body walk (as the 10k picture/page guard below); over it the chunk uses the formula markers.
+const MAX_BODY_NODES = 200_000;
+const CHUNK_JOIN = '\n\n';
+
+type JsonObject = Record<string, unknown>;
+
+function isObject(v: unknown): v is JsonObject {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function refOf(v: unknown): string | null {
+  return isObject(v) && typeof v.$ref === 'string' ? v.$ref : null;
+}
+
+function provPage(node: JsonObject): number | null {
+  if (!Array.isArray(node.prov) || node.prov.length === 0) return null;
+  const first: unknown = node.prov[0];
+  const page = isObject(first) ? first.page_no : undefined;
+  return typeof page === 'number' && Number.isInteger(page) && page >= 1 ? page : null;
+}
+
+interface BodyWalk {
+  /** Chunk-relative page of the first body item with a provenance (null when there is none). */
+  firstPage: number | null;
+  /** Chunk-relative page after each page transition, in order: one per Docling page-break sentinel. */
+  transitions: number[];
+  /** Body pictures in reading order: the k-th is the k-th `<!-- image -->` line. */
+  pictures: JsonObject[];
+}
+
+/**
+ * Walks `json_content.body` the way docling-core's markdown serializer does (`iterate_items` with groups, body content
+ * layer only, picture children skipped except its captions): a page transition is a body item whose first `prov`
+ * page is greater than the previous one, which is exactly where Docling emits `md_page_break_placeholder`.
+ * Returns null on a missing or malformed body (the caller falls back to the formula markers).
+ */
+function walkBody(doc: JsonObject): BodyWalk | null {
+  const body = doc.body;
+  if (!isObject(body) || !Array.isArray(body.children)) return null;
+  const walk: BodyWalk = { firstPage: null, transitions: [], pictures: [] };
+  const seen = new Set<string>();
+  const stack: unknown[] = [...body.children].reverse();
+  let prev: number | null = null;
+  while (stack.length > 0) {
+    const ref = refOf(stack.pop());
+    const match = ref === null ? null : DOC_REF_RE.exec(ref);
+    if (ref === null || match === null) return null;
+    if (seen.has(ref)) continue;
+    seen.add(ref);
+    if (seen.size > MAX_BODY_NODES) return null;
+    const list = doc[match[1]];
+    const node: unknown = Array.isArray(list) ? list[Number(match[2])] : undefined;
+    if (!isObject(node)) return null;
+    const isPicture = match[1] === 'pictures';
+    if (node.content_layer === undefined || node.content_layer === 'body') {
+      const page = provPage(node);
+      if (page !== null) {
+        if (prev === null) walk.firstPage = page;
+        else if (page > prev) walk.transitions.push(page);
+        if (prev === null || page > prev) prev = page;
+      }
+      if (isPicture) walk.pictures.push(node);
+    }
+    if (!Array.isArray(node.children)) continue;
+    let children: unknown[] = node.children;
+    if (isPicture) {
+      const captions = new Set(Array.isArray(node.captions) ? node.captions.map(refOf) : []);
+      children = children.filter(c => captions.has(refOf(c)));
+    }
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+  }
+  return walk;
+}
+
+/** Docling's chunk-relative page sizes (finite, positive). */
+function docPageSizes(doc: JsonObject): Map<number, { width: number; height: number }> {
+  const sizes = new Map<number, { width: number; height: number }>();
+  if (!isObject(doc.pages)) return sizes;
+  for (const [key, page] of Object.entries(doc.pages)) {
+    const pageNo = Number(key);
+    const size = isObject(page) && isObject(page.size) ? page.size : null;
+    if (!Number.isInteger(pageNo) || pageNo < 1 || size === null) continue;
+    const { width, height } = size;
+    if (typeof width === 'number' && typeof height === 'number' && Number.isFinite(width) && Number.isFinite(height)
+        && width > 0 && height > 0) {
+      sizes.set(pageNo, { width, height });
+    }
+  }
+  return sizes;
+}
+
+/**
+ * The picture's first provenance in POINTS, top-left frame, rounded to 0.5 pt (appendix §B.2; the `regionId` frame):
+ * a `BOTTOMLEFT` bbox is flipped with the Docling page height first. Null when the page, its size or the bbox is
+ * unusable.
+ */
+function pictureFrame(
+  pic: JsonObject,
+  sizes: Map<number, { width: number; height: number }>,
+): { page: number; bbox: Bbox; size: { width: number; height: number } } | null {
+  const page = provPage(pic);
+  const size = page === null ? undefined : sizes.get(page);
+  if (page === null || size === undefined) return null;
+  const bbox = (pic.prov as unknown[])[0] as { bbox?: unknown };
+  if (!isObject(bbox.bbox)) return null;
+  const { l, t, r, b, coord_origin } = bbox.bbox;
+  if (![l, t, r, b].every(v => typeof v === 'number' && Number.isFinite(v))) return null;
+  let frame: Bbox = [l as number, t as number, r as number, b as number];
+  if (coord_origin === 'BOTTOMLEFT') frame = flipBottomLeft(frame, size.height);
+  else if (coord_origin !== 'TOPLEFT') return null;
+  const rounded = frame.map(roundHalf) as Bbox;
+  if (rounded[0] > rounded[2] || rounded[1] > rounded[3]) return null;
+  return { page, bbox: rounded, size };
+}
+
+interface ChunkConversion {
+  markdown: string;
+  imagePageAnalysis: ImagePageMetadata[];
+  regions: PictureRegion[];
+  pageSizes: PageSize[];
+  meta: ConversionChunkMeta;
+}
+
+/**
+ * One chunk's Docling markdown to the intermediate form: neutralised (appendix §C.3), `## Page <n>` (absolute) opening
+ * the chunk and replacing each page-break sentinel, and the k-th `<!-- image -->` line replaced by the k-th body
+ * picture's `<!-- dm:pic <regionId> -->` token. Markers come from the body page transitions; when the sentinel count
+ * differs from them (or the body is unusable) the formula `pageOffset + k + 1` is used. When the placeholder count
+ * differs from the picture count, every region of the chunk is placed `page_end` and no token is emitted. Regions
+ * need `pdfSha256` (the `regionId` key); without it none are built and the placeholder lines are dropped.
+ */
+function processChunk(
+  md: string,
+  doc: JsonObject | null,
+  pageOffset: number,
+  nonce: string,
+  pdfSha256: string | undefined,
+): Omit<ChunkConversion, 'imagePageAnalysis'> {
+  const sentinel = pageBreakSentinel(nonce);
+  // stripBase64Images is a no-op safety in placeholder mode; on the flat string it costs no copy.
+  const neutral = stripBase64Images(neutraliseDoclingMd(md.trim(), nonce));
+  // Whole lines equal to the sentinel or the placeholder. Both parts are escaped, so the pattern is literal even if
+  // the sentinel format changes (today: a constant prefix and a NONCE_RE-validated 16-hex nonce).
+  // A regex pass instead of a line array keeps the per-chunk heap within DOCLING_RESPONSE_HEAP_PER_BYTE (C11-2).
+  const lit = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // nosemgrep: detect-non-literal-regexp -- built only from escaped literals (no user-controlled pattern), linear
+  const markerLineRe = new RegExp(`(?<![^\\n])(?:${lit(sentinel)}|${lit(IMAGE_PLACEHOLDER_LINE)})(?![^\\n])`, 'g');
+  let sentinelCount = 0;
+  let placeholderCount = 0;
+  for (let m = markerLineRe.exec(neutral); m !== null; m = markerLineRe.exec(neutral)) {
+    if (m[0] === sentinel) sentinelCount++;
+    else placeholderCount++;
+  }
+
+  const walk = doc === null ? null : walkBody(doc);
+  const sizes = doc === null ? new Map<number, { width: number; height: number }>() : docPageSizes(doc);
+  const bodyMarkers = walk !== null && walk.firstPage !== null && walk.transitions.length === sentinelCount;
+  const pictures = walk?.pictures ?? [];
+  const tokenMismatch = pdfSha256 !== undefined && placeholderCount !== pictures.length;
+
+  // Region per body picture (index-aligned; null when its frame is unusable or there is no pdfSha256).
+  const pictureRegions: Array<PictureRegion | null> = [];
+  const ordinals = new Map<string, number>();
+  const perPage = new Map<number, number>();
+  for (const pic of pictures) {
+    const frame = pdfSha256 === undefined ? null : pictureFrame(pic, sizes);
+    if (frame === null) {
+      pictureRegions.push(null);
+      continue;
+    }
+    const page = pageOffset + frame.page;
+    const key = JSON.stringify([page, ...frame.bbox]);
+    const ordinal = ordinals.get(key) ?? 0;
+    ordinals.set(key, ordinal + 1);
+    const onPage = (perPage.get(page) ?? 0) + 1;
+    perPage.set(page, onPage);
+    const overPage = onPage > MAX_REGIONS_PER_PAGE;
+    pictureRegions.push({
+      id: regionId(pdfSha256 as string, page, frame.bbox, ordinal),
+      page,
+      ordinal,
+      // Stored in integer tenths of a point (types.ts); the id above hashes the 0.5 pt points.
+      bbox: frame.bbox.map(v => toTenths(v)) as Bbox,
+      pageSize: [toTenths(frame.size.width), toTenths(frame.size.height)],
+      placement: tokenMismatch || overPage ? 'page_end' : 'token',
+      error: overPage ? 'regions' : null,
+    });
+  }
+
+  const firstPage = bodyMarkers ? pageOffset + (walk!.firstPage as number) : pageOffset + 1;
+  let k = 0;
+  let p = 0;
+  // A placeholder without a token-placed region becomes an empty line.
+  const body = neutral.replace(markerLineRe, (line) => {
+    if (line === sentinel) {
+      return pageMarker(bodyMarkers ? pageOffset + walk!.transitions[k++] : pageOffset + 2 + k++);
+    }
+    const region = pictureRegions[p++];
+    return region && region.placement === 'token' ? picToken(region.id) : '';
+  });
+
+  const pageSizes = [...sizes.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([page, size]) => ({ page: pageOffset + page, width: toTenths(size.width), height: toTenths(size.height) }));
+  return {
+    markdown: `${pageMarker(firstPage)}\n\n${body}`,
+    regions: pictureRegions.filter((r): r is PictureRegion => r !== null),
+    pageSizes,
+    meta: { pageOffset, pageCount: pageSizes.length, markers: bodyMarkers ? 'body' : 'formula', tokenMismatch },
+  };
+}
+
+export interface DoclingHttpConverterOptions {
+  /** Running-total cap of the converted markdown (UTF-8 bytes); tests lower it. */
+  maxMdBytes?: number;
 }
 
 export class DoclingHttpConverter implements PdfConverter {
   private readonly baseUrl: string;
+  private readonly maxMdBytes: number;
 
-  constructor() {
+  constructor(options: DoclingHttpConverterOptions = {}) {
     this.baseUrl = (process.env.DOCLING_URL || 'http://docling:5001').replace(/\/$/, '');
+    this.maxMdBytes = options.maxMdBytes ?? MAX_INDEX_MD_BYTES;
   }
 
-  async convert(filePath: string): Promise<ConversionResult> {
+  /**
+   * #273: `opts.nonce` (or a fresh one) makes the page-break sentinel; `opts.pdfSha256` keys the region ids;
+   * `opts.onChunk` is awaited after each Docling response and before the next request (appendix §E.5).
+   * Throws `DoclingMdOverCapError` as soon as the joined markdown would pass `MAX_INDEX_MD_BYTES`.
+   */
+  async convert(filePath: string, opts: ConvertOptions = {}): Promise<ConversionResult> {
     // SEC: Validate path is within expected temp directory before sending to sidecar
     validateFilePath(filePath);
+    const nonce = opts.nonce ?? newNonce();
+    pageBreakSentinel(nonce); // throws on an invalid nonce before any request
 
     const filename = path.basename(filePath);
-    const chunks = await splitPdf(filePath, CHUNK_SIZE_PAGES);
 
-    if (chunks.length === 1) {
-      // Small PDF (≤ CHUNK_SIZE_PAGES pages) — single request, no join overhead
-      const result = await this.convertChunk(chunks[0], filename, 0);
-      if (!result.markdown.trim()) {
-        throw new Error('DoclingHttpConverter: markdown is empty after filtering');
-      }
-      return { ...result, markdown: normalizeDoclingHeadings(result.markdown) };
-    }
-
-    // Large PDF — process chunks sequentially, then merge results.
-    // Sequential matches DOCLING_SERVE_ENG_LOC_NUM_WORKERS=1; parallel requests would queue anyway.
+    // Chunks are produced and processed one at a time (security run-1: at most one chunk Buffer alive), sequentially (DOCLING_SERVE_ENG_LOC_NUM_WORKERS=1; parallel requests would queue anyway).
     const markdowns: string[] = [];
-    const allImageAnalysis: ImagePageMetadata[] = [];
+    const imagePageAnalysis: ImagePageMetadata[] = [];
+    const regions: PictureRegion[] = [];
+    const pageSizes: PageSize[] = [];
+    const chunkMeta: ConversionChunkMeta[] = [];
+    let totalBytes = 0;
 
-    for (let i = 0; i < chunks.length; i++) {
+    for await (const { buffer: chunkBuffer, index: i, count } of pdfChunks(filePath, CHUNK_SIZE_PAGES)) {
       const pageOffset = i * CHUNK_SIZE_PAGES;
-      const result = await this.convertChunk(chunks[i], `${filename}-chunk-${i + 1}`, pageOffset);
-      markdowns.push(result.markdown);
-      allImageAnalysis.push(...result.imagePageAnalysis);
+      const name = count === 1 ? filename : `${filename}-chunk-${i + 1}`;
+      const chunk = await this.convertChunk(chunkBuffer, name, pageOffset, nonce, opts.pdfSha256);
+      // Running total of the joined markdown (chunk md plus its join separator): over the cap, no further request.
+      totalBytes += Buffer.byteLength(chunk.markdown) + (i > 0 ? CHUNK_JOIN.length : 0);
+      if (totalBytes > this.maxMdBytes) throw new DoclingMdOverCapError();
+      markdowns.push(chunk.markdown);
+      imagePageAnalysis.push(...chunk.imagePageAnalysis);
+      // A record-count cap (security run-1): the book keeps at most MAX_REGIONS_PER_BOOK regions; onChunk still sees
+      // every chunk's regions, so the accumulator records the 'regions' partial reason for the overflow.
+      for (const r of chunk.regions) if (regions.length < MAX_REGIONS_PER_BOOK) regions.push(r);
+      pageSizes.push(...chunk.pageSizes);
+      chunkMeta.push(chunk.meta);
+      if (opts.onChunk) await opts.onChunk(chunkBuffer, pageOffset, chunk.regions, chunk.pageSizes);
     }
 
-    const combined = markdowns.join('\n\n');
-    if (!combined.trim()) {
-      throw new Error('DoclingHttpConverter: markdown is empty after chunked conversion');
-    }
-
-    return { markdown: normalizeDoclingHeadings(combined), imagePageAnalysis: allImageAnalysis };
+    const combined = markdowns.join(CHUNK_JOIN);
+    markdowns.length = 0;
+    return { markdown: normalizeDoclingHeadings(combined), imagePageAnalysis, regions, pageSizes, chunkMeta };
   }
 
   /**
    * Convert a single PDF buffer (one chunk) via the Docling sidecar.
    *
-   * Re-enables JSON format and md_page_break_placeholder now that per-chunk responses
-   * are ~75MB — well within V8's ~512MB string limit.
-   * do_picture_classification is kept false: confirmed to cause md_content=NULL for
+   * Requests md + JSON with image_export_mode=placeholder: one `<!-- image -->` line per body picture and no base64
+   * in either format. do_picture_classification is kept false: confirmed to cause md_content=NULL for
    * certain PDFs with the installed Docling version (2026-03-09 regression).
-   *
-   * B1 ordering (mandatory): filter using chunk-relative page numbers FIRST,
-   * then apply pageOffset to imagePageAnalysis for full-document page numbering.
    *
    * @param chunkBuffer  PDF bytes for this chunk
    * @param filename     Name sent to Docling (used in logs; chunk N uses `original-chunk-N`)
-   * @param pageOffset   i * CHUNK_SIZE_PAGES — added to each imagePageAnalysis.pageNo
+   * @param pageOffset   i * CHUNK_SIZE_PAGES — added to every chunk-relative Docling page number
    */
   private async convertChunk(
     chunkBuffer: Buffer,
     filename: string,
     pageOffset: number,
-  ): Promise<ConversionResult> {
+    nonce: string,
+    pdfSha256: string | undefined,
+  ): Promise<ChunkConversion> {
     const MAX_ATTEMPTS = 2;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const controller = new AbortController();
@@ -350,10 +609,10 @@ export class DoclingHttpConverter implements PdfConverter {
         // the narrower ArrayBuffer-backed type it requires.
         formData.append('files', new Blob([new Uint8Array(chunkBuffer)], { type: 'application/pdf' }), filename);
         formData.append('to_formats', 'md');
-        // JSON format re-enabled: per-chunk responses are ~75MB (vs 698MB full-doc),
-        // well within V8's ~512MB string limit. Enables computeImageDominantPages() and
-        // do_picture_classification per chunk.
+        // JSON: page sizes and pictures (computeImageDominantPages, regions) and the body reading order (markers).
         formData.append('to_formats', 'json');
+        // #273: one `<!-- image -->` line per body picture instead of embedded base64 (the picture tokens).
+        formData.append('image_export_mode', 'placeholder');
         formData.append('from_formats', 'pdf');
         // Publisher PDFs are digital-native — OCR is unnecessary and triggers a confirmed
         // EasyOCR upstream memory leak (github.com/docling-project/docling/issues/1343).
@@ -366,10 +625,10 @@ export class DoclingHttpConverter implements PdfConverter {
         // Root cause: the installed Docling version does not reliably support this flag.
         // isImageDominant falls back to area-ratio comparison; classifierLabel will be undefined.
         formData.append('do_picture_classification', 'false');
-        // Docling inserts this string verbatim at each page break — {page_no} is NOT expanded.
-        // We use a static sentinel here, then replace each occurrence with ## Page N in the
-        // post-processing step below, using an incrementing counter offset by pageOffset.
-        formData.append('md_page_break_placeholder', `\n${PAGE_BREAK_SENTINEL}\n`);
+        // Docling inserts this string verbatim at each page transition of the body ({page_no} is NOT expanded) as
+        // its own paragraph. Sent bare: newlines in a multipart field come back as `\r\n`. #273: the per-conversion
+        // nonce sentinel; only a whole line equal to it is a break (processChunk).
+        formData.append('md_page_break_placeholder', pageBreakSentinel(nonce));
         response = await fetch(`${this.baseUrl}/v1/convert/file`, {
           method: 'POST',
           body: formData,
@@ -392,14 +651,10 @@ export class DoclingHttpConverter implements PdfConverter {
         throw new Error(`DoclingHttpConverter: sidecar returned HTTP ${response.status}`);
       }
 
-      // Per-chunk JSON responses: ~75MB for 50-page illustrated chunk. 200MB ceiling
-      // gives >2× headroom. Raise proportionally only if CHUNK_SIZE_PAGES increases. (A05)
-      const MAX_RESPONSE_BYTES = 200 * 1024 * 1024;
+      // Measured cap (caps.ts, O25): 1.3x the largest placeholder-mode chunk response, counted in assertion 9b. (A05)
       const rawBuffer = await response.arrayBuffer();
-      if (rawBuffer.byteLength > MAX_RESPONSE_BYTES) {
-        throw new Error(
-          `DoclingHttpConverter: sidecar response too large (${rawBuffer.byteLength} bytes)`
-        );
+      if (rawBuffer.byteLength > DOCLING_MAX_RESPONSE_BYTES) {
+        throw new Error('DoclingHttpConverter: sidecar response too large');
       }
 
       const json = JSON.parse(new TextDecoder().decode(rawBuffer)) as {
@@ -426,7 +681,8 @@ export class DoclingHttpConverter implements PdfConverter {
       // Compute image-dominant pages from JSON (chunk-relative page numbers, e.g. 1..50)
       const chunkImageAnalysis: ImagePageMetadata[] = [];
       const jsonContent = json?.document?.json_content;
-      if (jsonContent && typeof jsonContent === 'object') {
+      let saneDoc: JsonObject | null = null;
+      if (isObject(jsonContent)) {
         // A1: Structural guard — avoid re-serializing to check size (memory efficiency)
         const pics = (jsonContent as DoclingDocumentShape).pictures;
         const pages = (jsonContent as DoclingDocumentShape).pages;
@@ -434,40 +690,19 @@ export class DoclingHttpConverter implements PdfConverter {
           (!pics || pics.length <= 10_000) &&
           (!pages || Object.keys(pages).length <= 10_000);
         if (hasSaneStructure) {
-          const computed = computeImageDominantPages(jsonContent);
-          chunkImageAnalysis.push(...computed);
+          chunkImageAnalysis.push(...computeImageDominantPages(jsonContent));
+          saneDoc = jsonContent;
         }
       }
 
-      // B1: Correct ordering — filter with chunk-relative page numbers FIRST,
-      // then apply pageOffset to imagePageAnalysis for full-document page numbering.
-      //
-      // Step 1: build dominantPageNos from chunk-relative numbers (match ## Page 1..50 markers)
-      const dominantPageNos = new Set(
-        chunkImageAnalysis
-          .filter(p => p.isImageDominant)
-          .map(p => p.pageNo)
-      );
-      // Step 2a: replace sentinels with accurate ## Page N markers (chunk-relative, 1-indexed).
-      // pageOffset is applied in Step 4; here we use 1..N so filterImageDominantPages() can match
-      // chunk-relative page numbers from computeImageDominantPages().
-      let markerCount = 0;
-      const withMarkers = md.trim().replace(
-        new RegExp(PAGE_BREAK_SENTINEL, 'g'),
-        () => `\n## Page ${++markerCount}\n`,
-      );
-      // Step 2b: filter markdown (chunk-relative ## Page N matches chunk-relative dominantPageNos)
-      const filtered = filterImageDominantPages(withMarkers, dominantPageNos);
-      // Step 3: strip residual base64 images
-      const cleaned = stripBase64Images(filtered);
-      // Step 4: apply pageOffset — converts chunk-relative page numbers to full-document numbers
-      // A1: allow empty per-chunk markdown (all-image chunk); empty check is on the merged result
+      // #273: every page is kept (the image-dominant page filter is gone); markers and tokens are absolute.
+      const processed = processChunk(md, saneDoc, pageOffset, nonce, pdfSha256);
       const imagePageAnalysis = chunkImageAnalysis.map(p => ({
         ...p,
         pageNo: p.pageNo + pageOffset,
       }));
 
-      return { markdown: cleaned, imagePageAnalysis };
+      return { ...processed, imagePageAnalysis };
     }
 
     // Unreachable — loop always returns or throws — required for TypeScript exhaustiveness

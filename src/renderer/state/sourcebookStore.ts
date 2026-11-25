@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiClient, resolvedBaseUrl, getAuthHeaders } from '@/lib/api';
+import { apiClient, resolvedBaseUrl, getAuthHeaders, type SourcebookStage, type SourcebookStatusReply } from '@/lib/api';
 import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
 import { isGameDataFinished } from '@shared/types/rag';
 import { useCatalogStore } from './catalogStore';
@@ -35,7 +35,12 @@ export interface UploadedSourcebook {
   uploaded_at: string;
   extraction_categories_done: number | null;
   extraction_categories_total: number | null;
+  /** #273 (O22, O24): 'queued' while waiting on a slot, 'active' while the ingest claim is held; absent otherwise. */
+  stage?: SourcebookStage;
 }
+
+/** #273 (appendix §D.7): the one fixed banner for every new edition that was not installed (never server text). */
+export const EDITION_NOT_INSTALLED_NOTICE = 'The new edition was not installed. The previous edition is kept.';
 
 interface SourcebookState {
   sourcebooks: UploadedSourcebook[];
@@ -43,6 +48,8 @@ interface SourcebookState {
   pollingStartTimes: Map<string, number>;
   loading: boolean;
   error: string | null;
+  /** Fixed-text notice for an import whose new edition was rejected (#273); null when there is nothing to show. */
+  importNotice: string | null;
   catalogVersion: number;
   fetchSourcebooks: () => Promise<void>;
   uploadSourcebook: (file: File, sourceName: string) => Promise<string>;
@@ -51,13 +58,35 @@ interface SourcebookState {
   startPolling: (id: string) => void;
   stopPolling: (id: string) => void;
   stopAllPolling: () => void;
+  dismissImportNotice: () => void;
 }
 
-// Module-level map so interval IDs are not stored in serializable Zustand state
+// Module-level maps so interval and timer IDs are not stored in serializable Zustand state
 const pollingIntervals = new Map<string, ReturnType<typeof setInterval>>();
+const pollingTimeouts = new Map<string, ReturnType<typeof setTimeout>>();
 
 const POLL_INTERVAL_MS = 3000;
-const POLL_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes
+const POLL_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes without progress
+
+type SourcebookListRow = Omit<UploadedSourcebook, 'enabled'> & { enabled: number };
+
+function isStage(value: unknown): value is SourcebookStage {
+  return value === 'queued' || value === 'active';
+}
+
+function normalizeRow(doc: SourcebookListRow): UploadedSourcebook {
+  const { stage, ...rest } = doc;
+  return { ...rest, enabled: !!doc.enabled, ...(isStage(stage) ? { stage } : {}) };
+}
+
+/** A status, game_data_status or extraction-progress change restarts the import timer (A6). */
+function progressChanged(prev: UploadedSourcebook | undefined, next: UploadedSourcebook): boolean {
+  if (!prev) return true;
+  return prev.status !== next.status
+    || prev.game_data_status !== next.game_data_status
+    || prev.extraction_categories_done !== next.extraction_categories_done
+    || prev.extraction_categories_total !== next.extraction_categories_total;
+}
 
 function isTerminal(sourcebook: UploadedSourcebook): boolean {
   const ragDone = sourcebook.status === 'ready' || sourcebook.status === 'error';
@@ -71,27 +100,15 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
   pollingStartTimes: new Map(),
   loading: false,
   error: null,
+  importNotice: null,
   catalogVersion: 0,
 
   fetchSourcebooks: async () => {
     set({ loading: true, error: null });
     try {
-      const data = await apiClient.get<{ sourcebooks: Array<{
-        id: string;
-        source_name: string | null;
-        status: DocumentStatus;
-        game_data_status: GameDataStatus;
-        enabled: number;
-        error_message: string | null;
-        uploaded_at: string;
-        extraction_categories_done: number | null;
-        extraction_categories_total: number | null;
-      }> }>('/api/sourcebooks');
+      const data = await apiClient.get<{ sourcebooks: SourcebookListRow[] }>('/api/sourcebooks');
       // Normalize enabled: SQLite returns 0/1 (number); normalize to boolean for consistency
-      const sourcebooks: UploadedSourcebook[] = (data.sourcebooks ?? []).map(doc => ({
-        ...doc,
-        enabled: !!doc.enabled,
-      }));
+      const sourcebooks: UploadedSourcebook[] = (data.sourcebooks ?? []).map(normalizeRow);
       set({ sourcebooks, loading: false });
     } catch (err) {
       console.error('[sourcebookStore] fetchSourcebooks:', err);
@@ -131,7 +148,8 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
       // replacement which would erase this placeholder (the backend 202 returns before the
       // DB INSERT runs). The polling loop started by the caller handles authoritative sync.
       const now = new Date().toISOString();
-      set(state => ({
+      // A1: a 202 can return an id already in the list (a same-hash upload that rebuilds the existing row).
+      set(state => state.sourcebooks.some(s => s.id === data.id) ? { loading: false } : ({
         sourcebooks: [
           ...state.sourcebooks,
           {
@@ -200,17 +218,12 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
     // Don't start a second interval if already polling
     if (pollingIntervals.has(id)) return;
 
-    set(state => ({
-      pollingIds: new Set([...state.pollingIds, id]),
-      pollingStartTimes: new Map([...state.pollingStartTimes, [id, Date.now()]]),
-    }));
-
-    const interval = setInterval(async () => {
-      const { pollingStartTimes, sourcebooks } = get();
-      const startTime = pollingStartTimes.get(id);
-
-      // Timeout check: 15 minutes
-      if (startTime && Date.now() - startTime > POLL_TIMEOUT_MS) {
+    // The timeout fires POLL_TIMEOUT_MS after the last sign of progress (A6, O24): a status, game_data_status or
+    // progress change, or any reply (list row or /:id/status) that carries `stage`.
+    const armTimeout = () => {
+      const previous = pollingTimeouts.get(id);
+      if (previous !== undefined) clearTimeout(previous);
+      pollingTimeouts.set(id, setTimeout(() => {
         get().stopPolling(id);
         const timedOut = get().sourcebooks.find(s => s.id === id);
         const name = timedOut?.source_name ?? 'Unknown';
@@ -222,30 +235,29 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
           ),
           error: `Import timed out for "${name}". Please retry.`,
         }));
-        return;
-      }
+      }, POLL_TIMEOUT_MS));
+      set(state => ({ pollingStartTimes: new Map([...state.pollingStartTimes, [id, Date.now()]]) }));
+    };
 
+    set(state => ({ pollingIds: new Set([...state.pollingIds, id]) }));
+    armTimeout();
+
+    const interval = setInterval(async () => {
       try {
-        const data = await apiClient.get<{ sourcebooks: Array<{
-          id: string;
-          source_name: string | null;
-          status: DocumentStatus;
-          game_data_status: GameDataStatus;
-          enabled: number;
-          error_message: string | null;
-          uploaded_at: string;
-          extraction_categories_done: number | null;
-          extraction_categories_total: number | null;
-        }> }>('/api/sourcebooks');
+        const data = await apiClient.get<{ sourcebooks: SourcebookListRow[] }>('/api/sourcebooks');
+        if (!pollingIntervals.has(id)) return;
 
         const updated = data.sourcebooks.find(s => s.id === id);
         if (!updated) {
-          // DB record not yet created (background processSourcebook still running).
-          // Keep polling — timeout handles cleanup if it never appears.
+          // The row is not in the list yet (the 202 returns before the INSERT), or it is gone because the new
+          // edition was adopted or rejected (#273 appendix §D.7): the status reply tells which.
+          await pollStatus(data.sourcebooks.map(normalizeRow));
           return;
         }
 
-        const normalizedUpdated: UploadedSourcebook = { ...updated, enabled: !!updated.enabled };
+        const normalizedUpdated = normalizeRow(updated);
+        const previous = get().sourcebooks.find(s => s.id === id);
+        if (normalizedUpdated.stage || progressChanged(previous, normalizedUpdated)) armTimeout();
 
         set(state => {
           const exists = state.sourcebooks.some(s => s.id === id);
@@ -282,10 +294,34 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
         console.error(`[sourcebookStore] poll tick for ${id}:`, err); // nosemgrep: unsafe-formatstring
         // Don't stop polling on transient errors; let timeout handle it
       }
-
-      // Suppress unused variable warning from closing over sourcebooks
-      void sourcebooks;
     }, POLL_INTERVAL_MS);
+
+    /** One `/:id/status` call for an id absent from the list (404 -> keep polling until the timeout). */
+    const pollStatus = async (listed: UploadedSourcebook[]) => {
+      let reply: SourcebookStatusReply;
+      try {
+        reply = await apiClient.get<SourcebookStatusReply>(`/api/sourcebooks/${encodeURIComponent(id)}/status`);
+      } catch {
+        return;
+      }
+      if (!pollingIntervals.has(id)) return;
+      if ('superseded_by' in reply && typeof reply.superseded_by === 'string') {
+        const keptId = reply.superseded_by;
+        get().stopPolling(id);
+        const kept = listed.find(s => s.id === keptId);
+        set(state => {
+          const others = state.sourcebooks.filter(s => s.id !== id);
+          const sourcebooks = kept
+            ? (others.some(s => s.id === keptId) ? others.map(s => s.id === keptId ? kept : s) : [...others, kept])
+            : others;
+          // ADOPT installs the same text under the kept row: nothing to tell. Any other word (rejected_* or
+          // unknown) gets the one fixed banner; the outcome word itself is never shown.
+          return reply.outcome === 'adopted_same_text' ? { sourcebooks } : { sourcebooks, importNotice: EDITION_NOT_INSTALLED_NOTICE };
+        });
+        return;
+      }
+      if (isStage((reply as { stage?: unknown }).stage)) armTimeout();
+    };
 
     pollingIntervals.set(id, interval);
   },
@@ -295,6 +331,11 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
     if (interval !== undefined) {
       clearInterval(interval);
       pollingIntervals.delete(id);
+    }
+    const timeout = pollingTimeouts.get(id);
+    if (timeout !== undefined) {
+      clearTimeout(timeout);
+      pollingTimeouts.delete(id);
     }
     set(state => {
       const newPollingIds = new Set(state.pollingIds);
@@ -311,4 +352,6 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => ({
       get().stopPolling(id);
     }
   },
+
+  dismissImportNotice: () => set({ importNotice: null }),
 }));

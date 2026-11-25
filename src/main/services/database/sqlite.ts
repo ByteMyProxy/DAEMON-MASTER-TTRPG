@@ -137,6 +137,9 @@ export class DatabaseService {
     if (currentVersion < 34) {
       this.migrateToV34();
     }
+    if (currentVersion < 35) {
+      this.migrateToV35();
+    }
   }
 
   private migrateToV14(): void {
@@ -1151,6 +1154,68 @@ export class DatabaseService {
         )
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(34);
+    })();
+  }
+
+  /**
+   * #273 (plan P4): picture-region recovery. Idempotent (`IF NOT EXISTS`, column-existence checks) so it re-runs.
+   * - `document_picture_regions`: capped projection of the textlayer gz (O4), PK (document_id, id).
+   * - `document_retrieval_checks`: the self-test attempts per recovery version.
+   * - `chunk_regions`: which recovered block(s) a chunk contains (R8).
+   * - `swap_journal`: the edition-swap phases (O8, appendix D.1); no foreign keys, both rows can vanish.
+   * - `pdf_page_start/end` on `text_chunks` and `parent_sections`: absolute PDF pages, NULL for legacy rows.
+   */
+  private migrateToV35(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS document_picture_regions (
+          document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+          id TEXT NOT NULL CHECK(length(id) = 64),
+          page INTEGER NOT NULL CHECK(page >= 1),
+          ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
+          bbox_json TEXT NOT NULL CHECK(length(bbox_json) <= 256),
+          class TEXT NOT NULL CHECK(length(class) BETWEEN 1 AND 32),
+          outcome TEXT NOT NULL CHECK(length(outcome) BETWEEN 1 AND 32),
+          placement TEXT NOT NULL CHECK(placement IN ('token', 'page_end', 'none')),
+          hidden_count INTEGER NOT NULL DEFAULT 0 CHECK(hidden_count >= 0),
+          features_json TEXT NOT NULL CHECK(length(features_json) <= 65536),
+          lines_json TEXT CHECK(lines_json IS NULL OR length(lines_json) <= 1048576),
+          recovery_version INTEGER NOT NULL,
+          PRIMARY KEY (document_id, id)
+        );
+        CREATE TABLE IF NOT EXISTS document_retrieval_checks (
+          document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+          recovery_version INTEGER NOT NULL,
+          attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 3),
+          result TEXT NOT NULL CHECK(length(result) BETWEEN 1 AND 32),
+          reason TEXT CHECK(reason IS NULL OR length(reason) <= 200),
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (document_id, recovery_version, attempt)
+        );
+        CREATE TABLE IF NOT EXISTS chunk_regions (
+          chunk_id TEXT NOT NULL REFERENCES text_chunks(id) ON DELETE CASCADE,
+          document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+          region_id TEXT NOT NULL CHECK(length(region_id) = 64),
+          PRIMARY KEY (chunk_id, region_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_chunk_regions_document ON chunk_regions(document_id);
+        CREATE TABLE IF NOT EXISTS swap_journal (
+          name TEXT PRIMARY KEY,
+          old_id TEXT NOT NULL,
+          new_id TEXT NOT NULL,
+          new_pdf_sha TEXT NOT NULL CHECK (length(new_pdf_sha) = 64),
+          phase TEXT NOT NULL CHECK (phase IN ('building','tested','adopting','committed','aborted')),
+          updated_at TEXT NOT NULL
+        );
+      `);
+      const hasColumn = (table: string, column: string): boolean =>
+        (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+      for (const table of ['text_chunks', 'parent_sections']) {
+        for (const column of ['pdf_page_start', 'pdf_page_end']) {
+          if (!hasColumn(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER`);
+        }
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(35);
     })();
   }
 

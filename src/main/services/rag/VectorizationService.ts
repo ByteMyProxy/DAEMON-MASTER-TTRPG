@@ -27,6 +27,18 @@ Use 'index' for table-of-contents, glossary, separator, and navigational chunks 
 tags must be from: combat, skill, cyberware, weapon, armor, vehicle, netrunning, equipment, character, social, economy, world
 Return JSON: {"results": [{"id": 0, "content_type": "rule", "tags": ["combat", "skill"]}]}`;
 
+/** #273: a usable absolute PDF page (integer >= 1). */
+function isPdfPage(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+/** #273: a Chroma metadata page string (`'1'`..`'99999'`) as a number, else undefined. */
+function parsePdfPage(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !/^[0-9]{1,5}$/.test(value)) return undefined;
+  const n = Number(value);
+  return isPdfPage(n) ? n : undefined;
+}
+
 export class VectorizationService {
   private chromadb: ChromaDBService;
   private db: DatabaseService;
@@ -66,8 +78,10 @@ export class VectorizationService {
     documentId: string,
     chunks: TextChunk[],
     filename: string,
-    options: { restoreStatusIfUnavailable?: boolean } = {}
+    options: { restoreStatusIfUnavailable?: boolean; leaveStatus?: boolean } = {}
   ): Promise<void> {
+    // #273 (A2, B-1): with leaveStatus the row stays 'vectorizing' on success; the caller sets 'ready' inside its own
+    // transaction (fresh import commit, rebuildDocument H.3 step 2). Without it the behaviour is unchanged.
     // SEC (#289 N-1): the synchronous prefix (collection name, then the status claim) runs in the caller's tick, before
     // the first await, so a caller's delete guard and this status write form one await-free block. A reserved name throws
     // before any write. With restoreStatusIfUnavailable (manual vectorize route only), an unhealthy ChromaDB puts a
@@ -107,6 +121,10 @@ export class VectorizationService {
           page_start: String(c.page_start),
           page_end: String(c.page_end),
           filename,
+          // #273 (D6): absolute PDF pages only when known (a recovered-nonce book); absent, never 0, otherwise.
+          ...(isPdfPage(c.pdf_page_start) && isPdfPage(c.pdf_page_end)
+            ? { pdf_page_start: String(c.pdf_page_start), pdf_page_end: String(c.pdf_page_end) }
+            : {}),
         }));
         const ids = batch.map(c => c.id);
 
@@ -169,10 +187,12 @@ export class VectorizationService {
         await this.classifyChunks(documentId, chunks);
       }
 
-      // Update status to ready
-      this.db.getDatabase().prepare(
-        'UPDATE documents SET status = ? WHERE id = ?'
-      ).run('ready', documentId);
+      // Update status to ready (unless the caller commits it itself, #273 leaveStatus)
+      if (!options.leaveStatus) {
+        this.db.getDatabase().prepare(
+          'UPDATE documents SET status = ? WHERE id = ?'
+        ).run('ready', documentId);
+      }
     } catch (error) {
       if (unhealthy && options.restoreStatusIfUnavailable && previous?.status === 'ready') {
         // Guarded on 'vectorizing' so a status another writer set in the meantime is never overwritten
@@ -270,21 +290,30 @@ export class VectorizationService {
       return [];
     }
 
-    return result.ids[0].map((id, index) => ({
-      chunk_id: id,
-      content: result.documents[0][index] || '',
-      score: (() => {
-        const distance = result.distances?.[0]?.[index];
-        return distance !== undefined ? 1 - distance : 0;
-      })(),  // Convert distance to similarity
-      metadata: {
-        document_id: result.metadatas[0][index]?.document_id || '',
-        chunk_index: parseInt(result.metadatas[0][index]?.chunk_index || '0', 10),
-        page_start: parseInt(result.metadatas[0][index]?.page_start || '0', 10),
-        page_end: parseInt(result.metadatas[0][index]?.page_end || '0', 10),
-        filename: result.metadatas[0][index]?.filename || '',
-      } as ChunkMetadata,
-    }));
+    return result.ids[0].map((id, index) => {
+      const meta = result.metadatas[0][index];
+      const pdfPageStart = parsePdfPage(meta?.pdf_page_start);
+      const pdfPageEnd = parsePdfPage(meta?.pdf_page_end);
+      return {
+        chunk_id: id,
+        content: result.documents[0][index] || '',
+        score: (() => {
+          const distance = result.distances?.[0]?.[index];
+          return distance !== undefined ? 1 - distance : 0;
+        })(),  // Convert distance to similarity
+        metadata: {
+          document_id: meta?.document_id || '',
+          chunk_index: parseInt(meta?.chunk_index || '0', 10),
+          page_start: parseInt(meta?.page_start || '0', 10),
+          page_end: parseInt(meta?.page_end || '0', 10),
+          filename: meta?.filename || '',
+          // #273 (D6): only a well-formed pair of pages >= 1 is passed on; anything else is dropped.
+          ...(pdfPageStart !== undefined && pdfPageEnd !== undefined
+            ? { pdf_page_start: pdfPageStart, pdf_page_end: pdfPageEnd }
+            : {}),
+        } as ChunkMetadata,
+      };
+    });
   }
 
   async removeDocument(target: CollectionTarget, documentId: string): Promise<void> {
@@ -300,6 +329,29 @@ export class VectorizationService {
         // ChromaDB may be unavailable - log but don't fail delete
       }
     }
+  }
+
+  /**
+   * #273 (R2): delete every vector whose metadata `document_id` is `documentId`, whether or not `text_chunks` rows
+   * still exist (after a row cascade `removeDocument` finds no ids and deletes nothing). Never creates a missing
+   * collection (no-op). Unlike `removeDocument`, a Chroma failure is thrown.
+   */
+  async removeVectorsByDocumentId(target: CollectionTarget, documentId: string): Promise<void> {
+    const collectionName = this.getCollectionName(target);
+    await this.chromadb.deleteWhereIfExists(collectionName, { document_id: documentId });
+  }
+
+  /** #273 (R3): vectors of one document in its collection (0 when the collection is missing; never creates it). */
+  async countByDocumentId(target: CollectionTarget, documentId: string): Promise<number> {
+    return this.chromadb.countByDocumentId(this.getCollectionName(target), documentId);
+  }
+
+  /** #273 (orphan sweep): one page (limit <= 1000) of the distinct `document_id`s in a collection. */
+  async listDocumentIds(
+    target: CollectionTarget,
+    opts: { offset: number; limit: number }
+  ): Promise<{ documentIds: string[]; hasMore: boolean }> {
+    return this.chromadb.listDocumentIds(this.getCollectionName(target), opts);
   }
 
   async removeCampaign(campaignId: string): Promise<void> {

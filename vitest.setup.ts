@@ -20,6 +20,8 @@ if (!realRoot.startsWith(tmp + path.sep) || !path.basename(realRoot).startsWith(
 
 const dir = fs.mkdtempSync(path.join(realRoot, FILE_PREFIX));
 process.env.DATA_DIR = dir;
+// #273: the kept-PDF store (`<PDF_DIR>/<sha>.pdf`) is per file too, so tests never touch ./pdfs.
+process.env.PDF_DIR = path.join(dir, 'pdfs');
 
 afterAll(() => {
   // Only ever remove the directory created above, after re-checking where it resolves.

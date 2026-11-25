@@ -2,8 +2,9 @@ import { isIPv6 } from 'node:net';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 
 // #319: Host allowlist (DNS rebinding), Fetch-Metadata on /api and Origin check on every non-safe method.
-// Reads only the raw Host / Origin / Sec-Fetch-Site headers and the socket's TLS flag: `trust proxy` is on, so the
-// forwarded-header based Express accessors can be set by a rebound page and are never used here.
+// Reads only the raw Host / Origin / Sec-Fetch-Site headers and the socket's TLS flag: `trust proxy` may be on
+// (`TRUST_PROXY_HOPS`, server.ts), so the forwarded-header based Express accessors can be set by a client and are
+// never used here.
 // Input classes: undefined = absent; any other non-string, '' or unparsable value = malformed (fail closed).
 
 const DEFAULT_ALLOWED_ORIGINS = ['http://localhost:3000'];

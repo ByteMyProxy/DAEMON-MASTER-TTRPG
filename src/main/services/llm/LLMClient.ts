@@ -20,6 +20,10 @@ const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_MAX_PROMPT_BYTES = 200 * 1024; // 200KB — system prompt can be large with history + RAG + netrun state
 const RATE_LIMIT_WINDOW_MS = 60000;
 const RATE_LIMIT_MAX_REQUESTS = 10;
+/** A request over the per-minute limit waits (FIFO) for a slot at most this long before the fixed error. */
+export const RATE_LIMIT_WAIT_MS = 5 * 60_000;
+/** Waiting requests beyond this cap get the fixed error at once (no unbounded queue). */
+export const RATE_LIMIT_MAX_WAITERS = 500;
 
 /**
  * Sanitize prompt content: strip null bytes, enforce size limit.
@@ -95,6 +99,43 @@ export function cliSettings(): string {
   });
 }
 
+/**
+ * #273 (O13, appendix §E.7): the kernel OOM killer picks a recovery child (1000) first, then a `claude` CLI (500),
+ * then the backend. Raising a child's own value is unprivileged; every error is ignored.
+ */
+export function setChildOomScoreAdj(pid: number | undefined, value = 500): void {
+  if (pid === undefined) return;
+  try {
+    fs.writeFileSync(`/proc/${pid}/oom_score_adj`, String(value));
+  } catch {
+    /* not Linux, no /proc, or the child already exited */
+  }
+}
+
+/**
+ * The first complete top-level JSON object or array in `text` (string-aware bracket matching), or null when there
+ * is none. Leading text before it is skipped; whatever follows it is ignored. Linear in `text`.
+ */
+export function firstJsonValue(text: string): string | null {
+  const start = text.search(/[{[]/);
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{' || c === '[') depth++;
+    else if (c === '}' || c === ']') {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
 export class LLMClient {
   private provider: LLMProvider;
   private cliTimeout: number;
@@ -102,6 +143,8 @@ export class LLMClient {
   private maxPromptBytes: number;
   private rateLimitMaxRequests: number;
   private requestTimestamps: number[] = [];
+  private rateLimitWaiters: Array<{ resolve: () => void; reject: (err: Error) => void; timer: NodeJS.Timeout }> = [];
+  private rateLimitDrainTimer: NodeJS.Timeout | null = null;
 
   constructor(config?: LLMClientConfig) {
     this.cliTimeout = config?.cliTimeout ?? DEFAULT_CLI_TIMEOUT;
@@ -129,21 +172,88 @@ export class LLMClient {
     return this.provider;
   }
 
-  private checkRateLimit(): void {
+  private rateLimitError(): Error {
+    return new Error(`Rate limit exceeded: maximum ${this.rateLimitMaxRequests} requests per minute`);
+  }
+
+  private pruneTimestamps(now: number): void {
+    this.requestTimestamps = this.requestTimestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+  }
+
+  /**
+   * Takes a slot synchronously when one is free and nobody is queued (so a request under the limit spawns in the
+   * same tick, as before). Returns false when the caller must wait.
+   */
+  private tryTakeRateLimitSlot(): boolean {
     const now = Date.now();
-    this.requestTimestamps = this.requestTimestamps.filter(
-      (ts) => now - ts < RATE_LIMIT_WINDOW_MS
-    );
-
-    if (this.requestTimestamps.length >= this.rateLimitMaxRequests) {
-      throw new Error(`Rate limit exceeded: maximum ${this.rateLimitMaxRequests} requests per minute`);
+    this.pruneTimestamps(now);
+    if (this.rateLimitWaiters.length === 0 && this.requestTimestamps.length < this.rateLimitMaxRequests) {
+      this.requestTimestamps.push(now);
+      return true;
     }
+    return false;
+  }
 
-    this.requestTimestamps.push(now);
+  /**
+   * Waits, FIFO, until the oldest timestamp leaves the 60 s window (the limiter no longer throws on a burst: the
+   * container's CLI answers in about a second, so an extraction burst overran 60/min and every later chunk failed).
+   * Bounded: `RATE_LIMIT_WAIT_MS` per request and `RATE_LIMIT_MAX_WAITERS` queued requests; both breaches throw the
+   * fixed rate-limit error so callers keep their failure path.
+   */
+  private waitForRateLimitSlot(): Promise<void> {
+    if (this.rateLimitWaiters.length >= RATE_LIMIT_MAX_WAITERS) return Promise.reject(this.rateLimitError());
+    return new Promise<void>((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const i = this.rateLimitWaiters.indexOf(waiter);
+          if (i < 0) return; // already granted
+          this.rateLimitWaiters.splice(i, 1);
+          reject(this.rateLimitError());
+        }, RATE_LIMIT_WAIT_MS),
+      };
+      waiter.timer.unref?.();
+      this.rateLimitWaiters.push(waiter);
+      this.scheduleRateLimitDrain();
+    });
+  }
+
+  private scheduleRateLimitDrain(): void {
+    if (this.rateLimitDrainTimer || this.rateLimitWaiters.length === 0) return;
+    if (this.rateLimitMaxRequests <= 0) return; // a slot never frees: waiters time out
+    const now = Date.now();
+    this.pruneTimestamps(now);
+    const oldest = this.requestTimestamps[0];
+    const delay = this.requestTimestamps.length < this.rateLimitMaxRequests || oldest === undefined
+      ? 0
+      : Math.max(0, oldest + RATE_LIMIT_WINDOW_MS - now);
+    this.rateLimitDrainTimer = setTimeout(() => {
+      this.rateLimitDrainTimer = null;
+      this.drainRateLimitWaiters();
+    }, delay);
+    this.rateLimitDrainTimer.unref?.();
+  }
+
+  private drainRateLimitWaiters(): void {
+    const now = Date.now();
+    this.pruneTimestamps(now);
+    while (this.rateLimitWaiters.length > 0 && this.requestTimestamps.length < this.rateLimitMaxRequests) {
+      const waiter = this.rateLimitWaiters.shift()!;
+      clearTimeout(waiter.timer);
+      this.requestTimestamps.push(now);
+      waiter.resolve();
+    }
+    this.scheduleRateLimitDrain();
+  }
+
+  /** Tests only. */
+  get rateLimitQueueLength(): number {
+    return this.rateLimitWaiters.length;
   }
 
   async complete(systemPrompt: string, userPrompt: string): Promise<LLMResponse> {
-    this.checkRateLimit();
+    if (!this.tryTakeRateLimitSlot()) await this.waitForRateLimitSlot();
 
     const sanitizedSystem = sanitizePrompt(systemPrompt, this.maxPromptBytes);
     const sanitizedUser = sanitizeUserPromptForCli(userPrompt, this.maxPromptBytes);
@@ -242,6 +352,7 @@ export class LLMClient {
         env: cliEnv(),
         cwd: cliCwd(),
       });
+      setChildOomScoreAdj(proc.pid);
 
       proc.stdin.write(userPrompt, 'utf8');
       proc.stdin.end();
@@ -323,7 +434,6 @@ export class LLMClient {
     userPrompt: string,
     onChunk: (text: string) => void,
   ): { promise: Promise<{ inputTokens: number; outputTokens: number }>; abort: () => void } {
-    this.checkRateLimit();
     const sanitizedSystem = sanitizePrompt(systemPrompt, this.maxPromptBytes);
     const sanitizedUser   = sanitizeUserPromptForCli(userPrompt, this.maxPromptBytes);
 
@@ -333,8 +443,19 @@ export class LLMClient {
         abort: () => {},
       };
     }
-
-    return this.completeStreamCLI(sanitizedSystem, sanitizedUser, onChunk);
+    if (this.tryTakeRateLimitSlot()) return this.completeStreamCLI(sanitizedSystem, sanitizedUser, onChunk);
+    // Over the limit: the stream starts once a slot frees; an abort before that cancels the wait.
+    let inner: { promise: Promise<{ inputTokens: number; outputTokens: number }>; abort: () => void } | null = null;
+    let aborted = false;
+    const promise = this.waitForRateLimitSlot().then(() => {
+      if (aborted) throw new Error('Stream aborted before it started');
+      inner = this.completeStreamCLI(sanitizedSystem, sanitizedUser, onChunk);
+      return inner.promise;
+    });
+    return {
+      promise,
+      abort: () => { aborted = true; inner?.abort(); },
+    };
   }
 
   private completeStreamCLI(
@@ -374,6 +495,7 @@ export class LLMClient {
         '--system-prompt', systemPromptForCliArg(systemPrompt),
       ];
       proc = spawn('claude', args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'], timeout: this.cliTimeout, env: cliEnv(), cwd: cliCwd() });
+      setChildOomScoreAdj(proc.pid);
       proc.stdin!.write(userPrompt, 'utf8');
       proc.stdin!.end();
 
@@ -434,6 +556,14 @@ export class LLMClient {
     if (fenceMatch) {
       cleaned = fenceMatch[1].trim();
     }
-    return JSON.parse(cleaned);
+    try {
+      return JSON.parse(cleaned);
+    } catch (err) {
+      // A model sometimes writes text or a second value after the JSON: parse the first complete top-level
+      // object/array instead. The original error is rethrown when there is none.
+      const first = firstJsonValue(cleaned);
+      if (first === null) throw err;
+      return JSON.parse(first);
+    }
   }
 }
