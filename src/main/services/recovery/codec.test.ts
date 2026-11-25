@@ -234,6 +234,22 @@ describe('byte caps (#273 P0, appendix §A)', () => {
     expect(() => assertCapInvariants({ ...CAP_VALUES, MAIN_HEAP_MB: 512 })).toThrow(/assertion 8|assertion 9/);
   });
 
+  it('#50 map caps: values per plan A4 and assertion 10 (MAX_MAPS_PER_BOOK <= MAX_REGIONS_PER_BOOK)', () => {
+    expect(caps.MAP_RENDER_TIMEOUT_MS).toBe(120_000);
+    expect(caps.MAP_RENDER_BATCH).toBe(16);
+    expect(caps.MAP_PASS_EXTRA_CHILDREN).toBe(20);
+    expect(caps.MAP_PNG_MAX_BYTES).toBe(8 * MiB);
+    expect(caps.MAX_MAPS_PER_BOOK).toBe(500);
+    expect(caps.MAP_RENDER_RSS_CAP_BYTES).toBe(768 * MiB);
+    expect(caps.MAP_RENDER_RSS_CAP_BYTES).toBeLessThan(caps.TEXTLAYER_RSS_CAP_BYTES);
+    expect(caps.MAP_RENDER_MAX_ATTEMPTS).toBe(2);
+    expect(CAP_VALUES.MAX_REGIONS_PER_BOOK).toBe(5000);
+    expect(CAP_VALUES.MAX_MAPS_PER_BOOK).toBe(500);
+    expect(() => assertCapInvariants({ ...CAP_VALUES, MAX_MAPS_PER_BOOK: 5000 })).not.toThrow();
+    expect(() => assertCapInvariants({ ...CAP_VALUES, MAX_MAPS_PER_BOOK: 5001 })).toThrow(/assertion 10/);
+    expect(() => assertCapInvariants({ ...CAP_VALUES, MAX_REGIONS_PER_BOOK: 499 })).toThrow(/assertion 10/);
+  });
+
   /** The realistic chars-heavy fixture (decision d): integer tenths of 3-4 digits, 40 glyphs per line. */
   const SHAPE_WORKER = `
 import v8 from 'node:v8';

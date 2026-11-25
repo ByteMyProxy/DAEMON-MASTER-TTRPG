@@ -2180,6 +2180,20 @@ describe('iteration-10 Docling wait cleanup and H.3 file size (#273 P5, architec
     expect(await rebuildDocument({ db, dirs: DIRS, markdownExtractor: s.markdownExtractor, vectorService: s.vectorService }, id, p.md.tmp, { writeStaging: false, nonce: null })).toBe('ok');
     expect(row(id)!.file_size_bytes).toBe(12345);
   });
+
+  it('#50: RebuildDeps.onRebuilt is called once with the id after an ok rebuild, never after busy', async () => {
+    const { id } = seedBook('hook');
+    const p = swapPaths(DIRS, 'hook');
+    fs.writeFileSync(p.md.tmp, '# hook\n\nsome text');
+    const s = svc as unknown as { markdownExtractor: MarkdownExtractor; vectorService: never };
+    const onRebuilt = vi.fn();
+    const deps = { db, dirs: DIRS, markdownExtractor: s.markdownExtractor, vectorService: s.vectorService, onRebuilt };
+    expect(await rebuildDocument(deps, id, p.md.tmp, { writeStaging: false, nonce: null })).toBe('ok');
+    expect(onRebuilt).toHaveBeenCalledTimes(1);
+    expect(onRebuilt).toHaveBeenCalledWith(id);
+    expect(await rebuildDocument(deps, id, path.join(DATA_DIR, 'missing.md'), { writeStaging: false, nonce: null })).toBe('busy');
+    expect(onRebuilt).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('iteration-11 stage on the polled list and boot drift warning (#273 P5, O24, O25, B10-1, F10-2)', () => {

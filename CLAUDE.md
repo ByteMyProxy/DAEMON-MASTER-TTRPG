@@ -167,6 +167,15 @@ Tables, stat blocks and legends that Docling sees only as pictures are rebuilt f
 - **Claims**: any path that starts an extraction holds `beginIngest(id, name)` until the extraction settles (import, PATCH `/:id/enabled`, re-index, swap, Phase R); `extractStaged` re-checks the delete guards right before `extract()`. Startup Phase A/B take their scans before `listen` and resume a row only if `strandedRowIdle` holds.
 - **Editions**: a new hash under an existing name is an edition swap (`sourcebooks/editionSwap.ts`, crash-safe via `swap_journal`); a same-hash re-upload rebuilds in place. A disabled book keeps `game_data_status = 'pending'` (no extraction) until enabled; enabling a pending own-staging row deletes the previous edition's `<name>.json.disabled` and extracts once.
 
+### Map ingestion (#50)
+
+Regions that #273's classifier labels `map` become maps automatically; the player only imports the PDF.
+
+- **Data**: schema v36 `document_maps` (title/labels/markers from the region's text-layer lines via `maps/mapMeta.ts`, `image_status` pending|ready|failed|too_large, `attempts`, `render_version`) and PNG crops at `$DATA_DIR/maps/<pdf_sha>/<region_id>.png`. Both are derived data; any change to crop output bumps `MAP_RENDER_VERSION` (`maps/version.ts`), never `RECOVERY_VERSION` (that re-extracts every book).
+- **Rendering**: only `maps/mapPass.ts`, after an import commit, a rebuild (`RebuildDeps.onRebuilt`), an edition swap, and startup Phase M (after Phase R). Passes go through `scheduleMapPass` (one at a time process-wide, import/rebuild ahead of Phase M); never call `runMapPass` directly from new code. Crops render in the isolated mupdf child `maps/render.child.ts` under `childSemaphore` with a per-pass child budget; a region failing twice at one render version stays `failed`. Never render on an HTTP request.
+- **Paths and cleanup**: build map paths only with `mapPngPath`/`mapDir` (64-hex + `confinedPath`). Map files are removed by `pdfStore.releaseIfUnreferenced` (the PDF's lifecycle), the pass's stale cleanup (union of region ids over every document sharing the sha) and `sweepOrphans` at startup.
+- **API**: `GET /api/maps[?q=&document_id=&limit=]`, `/:documentId/:regionId`, `/:documentId/:regionId/image`; every reader filters `status='ready' AND enabled=1`. `?q=` uses `RAGSearchService.mapRetrieve` (vector + BM25, no LLM) and has its own 60/min limiter. The GM context adds `map="<title> (<book> p.N)"` to chunks linked to a map (`mapsForChunks`).
+
 ### Error Hierarchy
 
 `src/shared/errors.ts` — `AppError` base with subclasses: `ValidationError` (400), `NotFoundError` (404), `ConflictError` (409), `PayloadTooLargeError` (413), `ServiceUnavailableError` (503). Server error handler uses class-based whitelist + message whitelist to prevent info leaks.

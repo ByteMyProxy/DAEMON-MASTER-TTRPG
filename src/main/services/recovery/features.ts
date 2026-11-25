@@ -187,8 +187,8 @@ export type RegionFeatures = {
   arrowHeads: number;
 };
 
-const BARE_NUM_RE = /^\d{1,3}[a-z]?$/;
-const LETTER_RE = /^[A-Z]$/;
+export const BARE_NUM_RE = /^\d{1,3}[a-z]?$/;
+export const LETTER_RE = /^[A-Z]$/;
 const LEGEND_RE = /^(#\d{1,3}[a-z]?\s+\S|(\d{1,2}[a-z]?|[A-Z])\s*[.:)]\s*[A-Za-z])/;
 const PAGE_REF_RE = /\(page \d+\)/gi;
 const SPACED_RE = /^(\S )+\S$/;
