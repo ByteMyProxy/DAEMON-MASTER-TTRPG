@@ -6,6 +6,8 @@ import type { MarkdownExtractor } from './markdown/MarkdownExtractor.js';
 import type { VectorizationService } from './rag/VectorizationService.js';
 import type { ChromaDBService } from './rag/chromadb.js';
 import { rejectIfDeletingName, beginIngest, endIngest } from '../utils/extractionGuard.js';
+import { indexingSlot } from '../utils/isolatedChild.js';
+import { INDEXING_SLOT_WAIT_MS } from './recovery/caps.js';
 
 const CORE_RULEBOOK_SOURCE = '.omc/cache/core-rulebook.md';
 const SOURCE_NAME = 'core-rulebook';
@@ -51,7 +53,7 @@ function handlePartialState(db: DatabaseService): void {
  * ChromaDB initialization is fire-and-forget in server.ts,
  * so bootstrap may start before it's ready.
  */
-async function waitForChromaDB(chromadb: ChromaDBService, maxRetries = 3, delayMs = 5000): Promise<boolean> {
+export async function waitForChromaDB(chromadb: ChromaDBService, maxRetries = 3, delayMs = 5000): Promise<boolean> {
   for (let i = 0; i < maxRetries; i++) {
     const healthy = await chromadb.isHealthy();
     if (healthy) return true;
@@ -94,28 +96,38 @@ async function seed(services: BootstrapServices): Promise<void> {
   const docId = uuidv4();
   beginIngest(docId, SOURCE_NAME);
   try {
-    const stat = await fs.stat(tempFile);
+    // #273 (O15): the whole indexing run holds indexingSlot (acquired before processUpload, released after vectorize);
+    // the temp copy is the only thing held while waiting.
+    const run = await indexingSlot.run(async () => {
+      const stat = await fs.stat(tempFile);
 
-    const result = await markdownExtractor.processUpload(
-      'global',
-      null,
-      SOURCE_NAME,
-      tempFile,
-      'core-rulebook.md',
-      stat.size,
-      docId
-    );
+      const result = await markdownExtractor.processUpload(
+        'global',
+        null,
+        SOURCE_NAME,
+        tempFile,
+        'core-rulebook.md',
+        stat.size,
+        docId,
+        { blockNonce: null }
+      );
 
-    // Synchronous re-check directly before vectorizeDocument's synchronous status claim (no await between)
-    rejectIfDeletingName(SOURCE_NAME);
-    await vectorService.vectorizeDocument(
-      { scope: 'global', sourceName: SOURCE_NAME },
-      docId,
-      result.chunks,
-      'core-rulebook.md'
-    );
-
-    console.log(`[Bootstrap] Core rulebook ready: ${result.chunks.length} chunks vectorized`);
+      // Synchronous re-check directly before vectorizeDocument's synchronous status claim (no await between)
+      rejectIfDeletingName(SOURCE_NAME);
+      await vectorService.vectorizeDocument(
+        { scope: 'global', sourceName: SOURCE_NAME },
+        docId,
+        result.chunks,
+        'core-rulebook.md'
+      );
+      return result.chunks.length;
+    }, { waitMs: INDEXING_SLOT_WAIT_MS });
+    if (run.status === 'timeout') {
+      await fs.unlink(tempFile).catch(() => {});
+      console.log('[Bootstrap] indexing busy, core rulebook skipped this boot');
+      return;
+    }
+    console.log(`[Bootstrap] Core rulebook ready: ${run.value} chunks vectorized`);
   } finally {
     // MarkdownExtractor.processUpload cleans up tempFile on both success and error paths
     endIngest(docId);

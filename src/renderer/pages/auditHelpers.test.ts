@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   KNOWN_FIELD_NAMES, NUMERIC_FIELDS, applyFieldEdit, coerceFieldInput, correctionKey, costToAvailability,
-  displayItemKey, dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, isCatalogCategory,
+  displayItemKey, dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, isCatalogCategory, recoveryRows,
 } from './auditHelpers';
 
 describe('isCatalogCategory', () => {
@@ -166,5 +166,56 @@ describe('drop log counts', () => {
     expect(hasDropLogEntries({ incomplete_reason: '9 of 22 critical injury rows extracted' })).toBe(true);
     expect(hasDropLogEntries({})).toBe(false);
     expect(hasDropLogEntries(undefined)).toBe(false);
+  });
+});
+
+describe('recoveryRows (#273 P6 Recovery tab)', () => {
+  const full = {
+    id: 'x', recovery: 'partial', recovery_version: 1, current: true, compose: 'ok', partial_reasons: ['queue_timeout', 'pages'],
+    counts: { table_high: 3 }, hidden_counts: { covered: 2, tiny: 0 }, regions: { table_high: 3, lines_low: 1 },
+    page_box_mismatch_pages: 1, suppressed_content_words: 0, last_upload: 'rejected_selftest',
+    self_test: { result: 'degraded', reason: 'page_box_mismatch', attempt: 2 },
+  };
+
+  it('a legacy book shows the status only: recovery not run', () => {
+    expect(recoveryRows({ id: 'x', recovery: 'not_run', regions: {}, self_test: null })).toEqual([{ label: 'Recovery', value: 'not run' }]);
+    expect(recoveryRows(null)).toEqual([{ label: 'Recovery', value: 'not run' }]);
+  });
+
+  it('emits fixed labels, allowlisted words and counts for a recovered book', () => {
+    expect(recoveryRows(full)).toEqual([
+      { label: 'Recovery', value: 'partial' },
+      { label: 'Recovery version', value: '1' },
+      { label: 'Up to date', value: 'yes' },
+      { label: 'Compose', value: 'ok' },
+      { label: 'Partial reasons', value: 'queue timeout, pages' },
+      { label: 'Self-test', value: 'degraded (page box mismatch), attempt 2' },
+      { label: 'Last upload', value: 'rejected selftest' },
+      { label: 'Page box mismatch pages', value: '1' },
+      { label: 'Suppressed content words', value: '0' },
+      { label: 'Regions: lines low', value: '1' },
+      { label: 'Regions: table high', value: '3' },
+      { label: 'Hidden lines: covered', value: '2' },
+      { label: 'Hidden lines: tiny', value: '0' },
+    ]);
+  });
+
+  it('never renders a non-word string or a negative or non-integer count', () => {
+    const rows = recoveryRows({
+      ...full, recovery: '<script>', compose: 'Exception: ENOENT /app/data', partial_reasons: ['ok', 'a b'],
+      regions: { 'bad key': 5, table_high: -1, stat_block: 1.5, lines_low: 2 }, hidden_counts: {},
+      self_test: { result: 'passed', reason: null, attempt: 1 }, last_upload: null, page_box_mismatch_pages: -3,
+    });
+    const text = JSON.stringify(rows);
+    for (const bad of ['<script>', 'ENOENT', 'a b', 'bad key', '-1', '1.5', '-3']) expect(text).not.toContain(bad);
+    expect(rows).toContainEqual({ label: 'Recovery', value: 'unknown' });
+    expect(rows).toContainEqual({ label: 'Partial reasons', value: 'ok, unknown' });
+    expect(rows).toContainEqual({ label: 'Self-test', value: 'passed, attempt 1' });
+    expect(rows).toContainEqual({ label: 'Regions: lines low', value: '2' });
+    expect(rows.find((r) => r.label === 'Last upload')).toBeUndefined();
+  });
+
+  it('shows self-test not run when no check is recorded', () => {
+    expect(recoveryRows({ ...full, self_test: null })).toContainEqual({ label: 'Self-test', value: 'not run' });
   });
 });

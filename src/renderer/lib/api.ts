@@ -78,6 +78,44 @@ export const apiClient = {
 
 const enc = encodeURIComponent;
 
+// --- Sourcebook import status and recovery (#273) ---
+
+/** 'queued' while the import waits on a slot, 'active' while it runs; absent otherwise (O22, O24). */
+export type SourcebookStage = 'queued' | 'active';
+
+/** `GET /api/sourcebooks/:id/status` for an id whose new edition was adopted or rejected (appendix §D.7). */
+export interface SourcebookSupersededReply {
+  id: string;
+  superseded_by: string;
+  /** A RECOVERY_WORDS word; never shown verbatim. */
+  outcome: string;
+}
+
+export type SourcebookStatusReply =
+  | SourcebookSupersededReply
+  | { id: string; status: string; game_data_status: string; stage?: SourcebookStage };
+
+/** `GET /api/sourcebooks/:id/recovery`: allowlisted words and counts only (plan Phase 6). */
+export interface SourcebookRecovery {
+  id: string;
+  recovery: string;
+  recovery_version?: number | null;
+  current?: boolean;
+  compose?: string;
+  partial_reasons?: string[];
+  counts?: Record<string, number>;
+  hidden_counts?: Record<string, number>;
+  regions: Record<string, number>;
+  page_box_mismatch_pages?: number;
+  suppressed_content_words?: number;
+  last_upload?: string | null;
+  self_test: { result: string; reason: string | null; attempt: number } | null;
+}
+
+export function getSourcebookRecovery(id: string, signal?: AbortSignal): Promise<SourcebookRecovery> {
+  return apiClient.get<SourcebookRecovery>(`/api/sourcebooks/${enc(id)}/recovery`, signal);
+}
+
 function toQS(params?: Record<string, string | undefined>): string {
   if (!params) return '';
   const sp = new URLSearchParams();

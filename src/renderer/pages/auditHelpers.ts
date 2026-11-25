@@ -5,6 +5,7 @@ import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategor
 import { AMMO_COST_UNITS, CHARACTER_STATS, SKILL_CATEGORIES } from '@shared/data/catalogGuards';
 import type { ExtractionCategoryMetadata } from '@shared/types/rag';
 import { categoryBadges } from '@/components/sourcebooks/extractionCategories';
+import type { SourcebookRecovery } from '@/lib/api';
 
 export function isCatalogCategory(value: string): value is CatalogCategory {
   return (CATALOG_CATEGORIES as readonly string[]).includes(value);
@@ -178,4 +179,65 @@ export function dropLogCount(meta: AuditCategoryMetadata | null | undefined): nu
 /** True when the drop log has anything to show for this category (entries or notes). */
 export function hasDropLogEntries(meta: AuditCategoryMetadata | null | undefined): boolean {
   return dropLogCount(meta) > 0 || categoryBadges(meta).length > 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Recovery tab (#273 P6): fixed labels, allowlisted words and counts only
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface RecoveryRow {
+  label: string;
+  value: string;
+}
+
+/** The server already maps every word through RECOVERY_WORDS; the renderer also only shows word-shaped values. */
+const WORD_RE = /^[a-z][a-z0-9_]{0,31}$/;
+
+function recoveryWordText(value: unknown): string {
+  return typeof value === 'string' && WORD_RE.test(value) ? value.replace(/_/g, ' ') : 'unknown';
+}
+
+function countText(value: unknown): string | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? String(value) : null;
+}
+
+function countRows(prefix: string, counts: Record<string, number> | undefined): RecoveryRow[] {
+  if (!counts || typeof counts !== 'object') return [];
+  const out: RecoveryRow[] = [];
+  for (const key of Object.keys(counts).filter((k) => WORD_RE.test(k)).sort()) {
+    const value = countText(counts[key]);
+    if (value !== null) out.push({ label: `${prefix}: ${recoveryWordText(key)}`, value });
+  }
+  return out;
+}
+
+/**
+ * Rows for the Audit "Recovery" tab. A book with no current recovery (a legacy book, D8) shows the status only.
+ * Never server text: every value is a word-shaped allowlisted word, a fixed phrase or a non-negative integer.
+ */
+export function recoveryRows(r: SourcebookRecovery | null): RecoveryRow[] {
+  if (!r || r.recovery === 'not_run') return [{ label: 'Recovery', value: 'not run' }];
+  const rows: RecoveryRow[] = [{ label: 'Recovery', value: recoveryWordText(r.recovery) }];
+  const version = countText(r.recovery_version);
+  if (version !== null) rows.push({ label: 'Recovery version', value: version });
+  if (typeof r.current === 'boolean') rows.push({ label: 'Up to date', value: r.current ? 'yes' : 'no' });
+  if (r.compose !== undefined) rows.push({ label: 'Compose', value: recoveryWordText(r.compose) });
+  if (Array.isArray(r.partial_reasons) && r.partial_reasons.length > 0) {
+    rows.push({ label: 'Partial reasons', value: r.partial_reasons.map(recoveryWordText).join(', ') });
+  }
+  const st = r.self_test;
+  if (!st) {
+    rows.push({ label: 'Self-test', value: 'not run' });
+  } else {
+    const reason = st.reason === null ? '' : ` (${recoveryWordText(st.reason)})`;
+    const attempt = countText(st.attempt);
+    rows.push({ label: 'Self-test', value: `${recoveryWordText(st.result)}${reason}${attempt === null ? '' : `, attempt ${attempt}`}` });
+  }
+  if (typeof r.last_upload === 'string') rows.push({ label: 'Last upload', value: recoveryWordText(r.last_upload) });
+  const mismatch = countText(r.page_box_mismatch_pages);
+  if (mismatch !== null) rows.push({ label: 'Page box mismatch pages', value: mismatch });
+  const suppressed = countText(r.suppressed_content_words);
+  if (suppressed !== null) rows.push({ label: 'Suppressed content words', value: suppressed });
+  rows.push(...countRows('Regions', r.regions), ...countRows('Hidden lines', r.hidden_counts));
+  return rows;
 }

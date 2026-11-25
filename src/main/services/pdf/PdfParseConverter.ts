@@ -1,10 +1,11 @@
 import { PDFParse } from 'pdf-parse';
 import fs from 'fs/promises';
-import type { PdfConverter } from './PdfConverter.js';
+import type { ConvertOptions, PdfConverter } from './PdfConverter.js';
 import type { ConversionResult } from './ConversionResult.js';
 
 export class PdfParseConverter implements PdfConverter {
-  async convert(filePath: string): Promise<ConversionResult> {
+  // #273: recovery options are ignored (no picture regions from this converter).
+  async convert(filePath: string, _opts?: ConvertOptions): Promise<ConversionResult> {
     const fileBuffer = await fs.readFile(filePath);
     const parser = new PDFParse({ data: fileBuffer });
 

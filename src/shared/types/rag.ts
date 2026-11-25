@@ -106,6 +106,15 @@ export interface RAGDocument {
   extraction_categories_done?: number | null;
   /** Total catalog categories to extract (currently 7: weapons, cyberware, gear, armor, fashion, programs, vehicles). */
   extraction_categories_total?: number | null;
+  /** Filesystem path of the persisted Docling markdown (`<name>.md`); null until a conversion completes. */
+  md_cache_path?: string | null;
+  /** SHA-256 hex of the source PDF; null for markdown uploads. */
+  pdf_source_hash?: string | null;
+  /**
+   * #273 (O24): on `GET /api/sourcebooks` rows and `GET /:id/status` only. `'queued'` while the import waits on
+   * `doclingSlot` or `indexingSlot`, `'active'` while its ingest claim is live, otherwise absent. Never stored.
+   */
+  stage?: 'queued' | 'active';
 }
 
 /** Per-stage wall-clock timings for the sourcebook import pipeline. */
@@ -133,6 +142,11 @@ export interface TextChunk {
   section_path?: string;    // "H1 > H2" full breadcrumb; undefined for PDFs
   content_type?: string;    // 'rule'|'table'|'example'|'lore'|'mechanic'|'other'|'index'
   tags?: string[];          // parsed from JSON; undefined until classified
+  /** #273: absolute PDF page range from `## Page N` markers; absent (never 0) for legacy and markdown uploads. */
+  pdf_page_start?: number;
+  pdf_page_end?: number;
+  /** #273: ids of the recovered blocks (`dm:block`) the chunk contains; persisted to `chunk_regions`. */
+  region_ids?: string[];
 }
 
 export interface ChunkMetadata {
@@ -148,6 +162,9 @@ export interface ChunkMetadata {
   // DAEMON//MASTER is self-hosted; these UUIDs carry no secret value.
   child_chunk_id?: string;    // child chunk that triggered this result (after parent swap)
   child_chunk_index?: number; // child chunk_index for tracing
+  /** #273 (D6): absolute PDF page range; absent (never 0) for legacy chunks. Flows through search and the GM context. */
+  pdf_page_start?: number;
+  pdf_page_end?: number;
 }
 
 export interface ChunkResult {

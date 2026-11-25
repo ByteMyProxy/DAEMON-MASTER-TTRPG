@@ -4,8 +4,14 @@ import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
-import { ValidationError, NotFoundError } from '../../shared/errors.js';
+import { ValidationError, NotFoundError, PayloadTooLargeError, ConflictError } from '../../shared/errors.js';
 import { getImportAuthFailure } from '../middleware/importAuth.js';
+import { statSync } from 'fs';
+import {
+  INDEXING_SLOT_ROUTE_WAIT_MS, MAX_CAMPAIGN_CHUNK_BYTES, MAX_CAMPAIGN_MD_BYTES, MAX_INDEX_CHUNK_BYTES, MAX_INDEX_MD_BYTES,
+  RAG_UPLOAD_BODY_TIMEOUT_MS,
+} from '../services/recovery/caps.js';
+import { campaignIndexSlot, indexingSlot, ragUploadGate } from '../utils/isolatedChild.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
@@ -13,7 +19,8 @@ import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import {
-  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, rejectIfNameBusyForDelete, beginDelete, endDelete,
+  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, rejectIfNameBusyForDelete, beginDelete, endDelete, isIngestingName,
+  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
 } from '../utils/extractionGuard.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
@@ -32,14 +39,13 @@ const storage = multer.diskStorage({
   }
 });
 
+/** #273 (O15, O21): one multer instance for both scopes at `MAX_INDEX_MD_BYTES` (32 MiB); `scope` is a multipart field
+ *  parsed after the file, so the scope-specific `statSync` check below is the campaign limit (`MAX_CAMPAIGN_MD_BYTES`). */
+export const RAG_UPLOAD_FILE_LIMIT = MAX_INDEX_MD_BYTES;
 const upload = multer({
   storage,
   limits: {
-    // 200 MB ceiling for large sourcebook markdown caches.
-    // NOTE: MarkdownExtractor loads the full file into memory before chunking;
-    // peak RSS for a max-size upload is ~600-800 MB. Rate limiting (5/min)
-    // prevents concurrent upload amplification on this self-hosted instance.
-    fileSize: 200 * 1024 * 1024,
+    fileSize: RAG_UPLOAD_FILE_LIMIT,
     files: 1
   },
   fileFilter: (_req, file, cb) => {
@@ -57,13 +63,13 @@ const upload = multer({
 
 const vectorizeRateLimit = rateLimit({
   windowMs: 60000,
-  max: 5,
+  max: parseInt(process.env.RATE_LIMIT_VECTORIZE_MAX || '5', 10),
   message: { error: 'Vectorization rate limit exceeded. Try again later.' }
 });
 
 const uploadRateLimit = rateLimit({
   windowMs: 60000,
-  max: 5,
+  max: parseInt(process.env.RATE_LIMIT_UPLOAD_MAX || '5', 10),
   message: { error: 'Upload rate limit exceeded. Try again later.' }
 });
 
@@ -81,11 +87,64 @@ const extractRateLimit = rateLimit({
 
 const router = Router();
 
+export const INDEXING_BUSY_MESSAGE = 'Indexing is busy, try again later';
+export const TOO_MANY_UPLOADS_MESSAGE = 'Too many uploads in progress, try again later';
+export const MD_TOO_LARGE_MESSAGE = 'Markdown file too large to index';
+
+type GatedRequest = Request & { ragUploadRelease?: () => void; ragUploadTimer?: NodeJS.Timeout | null };
+
+/**
+ * #273 (O23, O26, plan §5.10): the in-flight upload gate, mounted after `uploadRateLimit` and before `upload.single`.
+ * With `ADMIN_TOKEN` set, a request whose Authorization header passes the import-token check takes the reserved admin
+ * slot (else a free public one); every other request uses the public pool. A full pool answers 503 at once (multer
+ * never runs). The slot is released exactly once on `finish`/`close`; the release also clears the body timer, which
+ * destroys the request only while it is neither released nor answered.
+ */
+export function ragUploadGate_(req: Request, res: Response, next: NextFunction): void {
+  const admin = process.env.ADMIN_TOKEN ? getImportAuthFailure(req) === null : false;
+  const release = ragUploadGate.tryEnter({ admin });
+  if (!release) {
+    res.set('Retry-After', '60');
+    res.status(503).json({ error: TOO_MANY_UPLOADS_MESSAGE });
+    return;
+  }
+  const gated = req as GatedRequest;
+  let released = false;
+  const releaseOnce = (): void => {
+    if (released) return;
+    released = true;
+    if (gated.ragUploadTimer) { clearTimeout(gated.ragUploadTimer); gated.ragUploadTimer = null; }
+    release();
+  };
+  gated.ragUploadRelease = releaseOnce;
+  gated.ragUploadTimer = setTimeout(() => {
+    gated.ragUploadTimer = null;
+    if (!released && !res.headersSent) req.destroy();
+  }, RAG_UPLOAD_BODY_TIMEOUT_MS);
+  res.once('finish', releaseOnce);
+  res.once('close', releaseOnce);
+  next();
+}
+
+function clearBodyTimer(req: Request): void {
+  const gated = req as GatedRequest;
+  if (gated.ragUploadTimer) { clearTimeout(gated.ragUploadTimer); gated.ragUploadTimer = null; }
+}
+
+function busy(res: Response): void {
+  res.set('Retry-After', '60');
+  res.status(503).json({ error: INDEXING_BUSY_MESSAGE });
+}
+
 // POST /api/rag/upload
+// #273 pinned order (plan §5.1): uploadRateLimit -> gate -> multer -> timer cleared -> scope -> auth (global) ->
+// validation -> file -> statSync cap -> slot -> guards + claim -> processUpload.
 router.post('/upload',
   uploadRateLimit,
+  ragUploadGate_,
   upload.single('document'),
   async (req: Request, res: Response, next: NextFunction) => {
+    clearBodyTimer(req);
     try {
       const svc = (req as ServiceRequest).services;
       const rawScope = req.body.scope ?? 'campaign';
@@ -137,27 +196,46 @@ router.post('/upload',
         throw new ValidationError('File required (Markdown)');
       }
 
-      // SEC (#289, second fix pass): a global upload writes into the name's shared collection, so it holds an ingest claim
-      // (key = the preassigned row id) until it settles; a same-name DELETE then answers 409. No await between the
-      // deleting-name check and the claim.
+      // #273 (O15, O17): the scope cap by statSync before any read; over -> 413, temp file unlinked, never read.
+      const cap = scope === 'global' ? MAX_INDEX_MD_BYTES : MAX_CAMPAIGN_MD_BYTES;
+      if (statSync(req.file.path).size > cap) throw new PayloadTooLargeError(MD_TOO_LARGE_MESSAGE);
+
+      const filePath = req.file.path;
+      const originalname = req.file.originalname;
+      const fileSize = req.file.size;
       const documentId = uuidv4();
-      if (sourceName) {
-        rejectIfDeletingName(sourceName);
-        beginIngest(documentId, sourceName);
-      }
+      const doProcess = async (): Promise<Awaited<ReturnType<typeof svc.markdownExtractor.processUpload>>> => {
+        // SEC (#289, #273 §5.1): the guards and the claim run inside the slot, with no await before processUpload.
+        if (sourceName) {
+          if (isIngestingName(sourceName)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
+          rejectIfDeletingName(sourceName);
+          beginIngest(documentId, sourceName);
+        }
+        try {
+          return await svc.markdownExtractor.processUpload(scope, campaignId, sourceName, filePath, originalname, fileSize, documentId, { blockNonce: null });
+        } finally {
+          if (sourceName) endIngest(documentId);
+        }
+      };
       let result: Awaited<ReturnType<typeof svc.markdownExtractor.processUpload>>;
-      try {
-        result = await svc.markdownExtractor.processUpload(
-          scope,
-          campaignId,
-          sourceName,
-          req.file.path,
-          req.file.originalname,
-          req.file.size,
-          documentId
-        );
-      } finally {
-        if (sourceName) endIngest(documentId);
+      if (scope === 'global') {
+        const run = await indexingSlot.run(doProcess, { waitMs: INDEXING_SLOT_ROUTE_WAIT_MS });
+        if (run.status === 'timeout') {
+          await fs.unlink(filePath).catch(() => {});
+          busy(res);
+          return;
+        }
+        result = run.value;
+      } else {
+        const run = campaignIndexSlot.tryRun(doProcess);
+        if (!(run instanceof Promise)) {
+          await fs.unlink(filePath).catch(() => {});
+          busy(res);
+          return;
+        }
+        const r = await run;
+        if (r.status !== 'ok') { busy(res); return; }
+        result = r.value;
       }
 
       res.status(201).json({
@@ -210,31 +288,54 @@ router.post('/documents/:id/vectorize',
         collectionTarget = { scope: 'campaign', campaignId: document.campaign_id };
       }
 
-      const chunks = await svc.pdfExtractor.getChunks(documentId);
-
-      // SEC (#289 N-1/N-2): no await from here to vectorizeDocument's synchronous status claim, so either a DELETE
-      // claimed the row or name first (409) or the row is 'vectorizing' and claimed as ingesting before DELETE checks it.
+      // #273 (O15, O17, O18, architect fixes 2 and 6): acquire before getChunks; re-read the row after the acquire
+      // (404 if gone); check the stored chunk bytes against ceil(scope cap x 1024/874), never file_size_bytes.
       const isGlobal = document.scope === 'global';
+      const chunkCap = isGlobal ? MAX_INDEX_CHUNK_BYTES : MAX_CAMPAIGN_CHUNK_BYTES;
+      const doVectorize = async (): Promise<number> => {
+        const current = await svc.pdfExtractor.getDocument(documentId);
+        if (!current) throw new NotFoundError('Document');
+        const bytes = (svc.db.getDatabase().prepare(
+          'SELECT COALESCE(SUM(length(CAST(content AS BLOB))), 0) AS bytes FROM text_chunks WHERE document_id = ?'
+        ).get(documentId) as { bytes?: number } | undefined)?.bytes ?? 0;
+        if (bytes > chunkCap) throw new PayloadTooLargeError(MD_TOO_LARGE_MESSAGE);
+        const chunks = await svc.pdfExtractor.getChunks(documentId);
+        // SEC (#289 N-1/N-2): no await from here to vectorizeDocument's synchronous status claim
+        if (isGlobal) {
+          if (isIngestingName(current.source_name!)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
+          rejectIfDeleting(current.id);
+          rejectIfDeletingName(current.source_name!);
+          beginIngest(current.id, current.source_name!);
+        }
+        try {
+          await svc.vectorService.vectorizeDocument(
+            collectionTarget,
+            documentId,
+            chunks,
+            current.filename,
+            // a manual vectorize of a searchable ('ready') row keeps it 'ready' when ChromaDB is down (503)
+            { restoreStatusIfUnavailable: true }
+          );
+        } finally {
+          if (isGlobal) endIngest(current.id);
+        }
+        return chunks.length;
+      };
+      let vectorized: number;
       if (isGlobal) {
-        rejectIfDeleting(document.id);
-        rejectIfDeletingName(document.source_name!);
-        beginIngest(document.id, document.source_name!);
-      }
-      try {
-        await svc.vectorService.vectorizeDocument(
-          collectionTarget,
-          documentId,
-          chunks,
-          document.filename,
-          // a manual vectorize of a searchable ('ready') row keeps it 'ready' when ChromaDB is down (503)
-          { restoreStatusIfUnavailable: true }
-        );
-      } finally {
-        if (isGlobal) endIngest(document.id);
+        const run = await indexingSlot.run(doVectorize, { waitMs: INDEXING_SLOT_ROUTE_WAIT_MS });
+        if (run.status === 'timeout') { busy(res); return; }
+        vectorized = run.value;
+      } else {
+        const run = campaignIndexSlot.tryRun(doVectorize);
+        if (!(run instanceof Promise)) { busy(res); return; }
+        const r = await run;
+        if (r.status !== 'ok') { busy(res); return; }
+        vectorized = r.value;
       }
 
       res.json({
-        vectorized_chunks: chunks.length,
+        vectorized_chunks: vectorized,
         status: 'ready'
       });
     } catch (error) {

@@ -1,19 +1,27 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { createHash } from 'crypto';
 import { importAuthMiddleware } from '../middleware/importAuth.js';
-import { publicErrorMessage } from '../utils/publicError.js';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
-import { createReadStream } from 'fs';
 import { ValidationError, NotFoundError, ConflictError, PayloadTooLargeError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
-import { createPdfConverter } from '../services/pdf/index.js';
 import Ajv from 'ajv';
 import { getDataDir } from '../utils/dataDir.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
+import {
+  DIRS, claimSwapFor, dropUnadoptedPlaceholder, extractStaged, hashFile, pdfStoreFor, recordImportFailure, runFreshImport,
+  runStalePath, runSwapPath, sidecarNonceFor,
+} from '../services/sourcebooks/importPipeline.js';
+import { swapInFlight, swapPaths } from '../services/sourcebooks/editionSwap.js';
+import { supersededReply } from '../services/sourcebooks/importOutcomes.js';
+import { stageOf } from '../services/sourcebooks/queuedIds.js';
+import { rebuildDocument } from '../services/sourcebooks/rebuild.js';
+import { readSidecar } from '../services/sourcebooks/sidecar.js';
+import { isSidecarCurrent, recoveryWord } from '../services/recovery/types.js';
+import { RECOVERY_VERSION } from '../services/recovery/version.js';
+import { existsSync } from 'fs';
 
 // Inline UUID regex to avoid circular import with server.ts
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -113,12 +121,8 @@ const upload = multer({
   }
 });
 
-/** Fixed text stored in documents.error_message when the game-data step fails (#258): no paths, no JSON snippets. */
-const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs for details.';
 /** Fixed text stored in documents.error_message for a duplicate upload's orphan placeholder row. */
 const DUPLICATE_IMPORT_MESSAGE = 'This sourcebook has already been imported.';
-/** Fixed text stored in documents.error_message when background import processing fails: no paths, no raw error text. */
-const IMPORT_ERROR_MESSAGE = 'Sourcebook processing failed. See server logs for details.';
 
 const importRateLimit = rateLimit({
   windowMs: 60000,
@@ -155,31 +159,56 @@ router.post('/import',
         throw new ValidationError('file required');
       }
 
-      // ---- Early return: sourcebook already fully imported with same PDF ----
-      // Hash the PDF and check BEFORE sending the 202 response.
-      // If a document record exists with matching (source_name, pdf_source_hash),
-      // the sourcebook is already imported. Return 200 synchronously.
-      // This avoids both: (a) the ConflictError processUpload() would throw on
-      // duplicate (source_name, file_hash), and (b) ERR_HTTP_HEADERS_SENT from
-      // trying to send a second response after the 202.
+      // ---- #273 decision table (plan §5.2): same hash -> 200 (current) or 202 in-place rebuild (H path); new hash ->
+      // 202 swap when a kept edition exists; otherwise a fresh import. Every guard runs synchronously after the hash.
       const fileExt = path.extname(req.file.originalname).toLowerCase();
       if (fileExt === '.pdf') {
         const pdfHash = await hashFile(req.file.path);
-        const alreadyImported = svc.db.getDatabase().prepare(
-          "SELECT id FROM documents WHERE source_name = ? AND scope = 'global' AND pdf_source_hash = ? LIMIT 1"
-        ).get(source_name, pdfHash) as { id: string } | undefined;
-        if (alreadyImported) {
-          console.log(`[Sourcebooks] Already imported ${sanitizeLog(source_name)} with same PDF hash — skipping`); // nosemgrep: console-log-express
-          await fs.unlink(req.file.path).catch(() => {});
+        const sameHash = svc.db.getDatabase().prepare(
+          "SELECT id, status FROM documents WHERE source_name = ? AND scope = 'global' AND pdf_source_hash = ? ORDER BY uploaded_at DESC LIMIT 1"
+        ).get(source_name, pdfHash) as { id: string; status: string } | undefined;
+        if (sameHash) {
+          const p = swapPaths(DIRS, source_name);
+          const sc = readSidecar(p.sidecar.final);
+          if (sameHash.status === 'ready' && isSidecarCurrent(sc, pdfHash, { gzExists: existsSync(p.textlayer.final) })) { // nosemgrep: express-fs-filename -- p from swapPaths: source_name checked by SOURCE_NAME_REGEX here and in swapPaths, joined by confinedJoin
+            console.log(`[Sourcebooks] Already imported ${sanitizeLog(source_name)} with same PDF hash — skipping`); // nosemgrep: console-log-express
+            await fs.unlink(req.file.path).catch(() => {});
+            tempFilePath = undefined;
+            res.status(200).json({ message: 'Sourcebook already imported with identical PDF', id: sameHash.id, cached: true });
+            return;
+          }
+          // H path (appendix §H.1): no CAS, the row stays searchable during the conversion.
+          if (isIngestingName(source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
+          rejectIfExtracting(svc.db, source_name);
+          if (swapInFlight(svc.db.getDatabase(), source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
+          rejectIfDeleting(sameHash.id);
+          rejectIfDeletingName(source_name);
+          beginIngest(sameHash.id, source_name);
+          res.status(202).json({ id: sameHash.id, source_name, rag: { status: 'processing' }, game_data: { status: 'processing' } });
           tempFilePath = undefined;
-          res.status(200).json({
-            message: 'Sourcebook already imported with identical PDF',
-            id: alreadyImported.id,
-            cached: true,
+          void runStalePath({ svc, id: sameHash.id, sourceName: source_name, pdfPath: req.file.path, pdfHash })
+            .finally(() => endIngest(sameHash.id));
+          return;
+        }
+        const newId = uuidv4();
+        const oldId = claimSwapFor(svc, newId, source_name);
+        if (oldId !== null) {
+          res.status(202).json({ id: newId, source_name, rag: { status: 'processing' }, game_data: { status: 'processing' } });
+          tempFilePath = undefined;
+          void runSwapPath({
+            svc, newId, oldId, sourceName: source_name, pdfPath: req.file.path, pdfHash,
+            filename: req.file.originalname.replace(/\.pdf$/i, '.md'), fileSize: req.file.size,
           });
           return;
         }
+      } else {
+        // L4: a markdown upload never replaces or parses next to a PDF edition.
+        const pdfRow = svc.db.getDatabase().prepare(
+          "SELECT 1 FROM documents WHERE source_name = ? AND scope = 'global' AND pdf_source_hash IS NOT NULL LIMIT 1"
+        ).get(source_name);
+        if (pdfRow) throw new ConflictError('A PDF edition of this sourcebook exists; upload a PDF to replace it');
       }
+      if (isIngestingName(source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
 
       const sourcebookId = uuidv4();
 
@@ -191,12 +220,10 @@ router.post('/import',
         game_data: { status: 'processing' }
       });
 
-      // Fire-and-forget background processing
-      // SEC: Outer catch updates document status to 'error' so status polling
-      // reflects failure (prevents documents stuck in intermediate states)
+      // Fire-and-forget background processing. The catch writes fixed text only.
       // SEC (#289 N-2): the row's own run (extraction included) is claimed until it settles, so a DELETE of this row 409s.
       beginIngest(sourcebookId, source_name);
-      processSourcebook({
+      runFreshImport({
         svc,
         sourcebookId,
         sourceName: source_name,
@@ -204,24 +231,17 @@ router.post('/import',
         filename: req.file.originalname,
         fileSize: req.file.size,
         fileExt
-      }).catch(err => {
+      }).catch((err: unknown) => {
         // #289: the row INSERT lost to a DELETE claim on this name. No row, staging, cache or vector write exists for
         // this id; the user re-imports after the DELETE.
         if (err instanceof ConflictError && err.message === SOURCEBOOK_DELETING_ERROR) {
           console.log(`[Sourcebooks] Import for ${sanitizeLog(source_name)} abandoned: the name is being deleted`); // nosemgrep: console-log-express
+          dropUnadoptedPlaceholder(svc, sourcebookId);
           return;
         }
-        // SECURITY MEDIUM: Concurrent duplicate upload is benign. The error may be
-        // either ConflictError (from processUpload) or SqliteError with code
-        // SQLITE_CONSTRAINT_UNIQUE (from idx_documents_global_dedup when two
-        // concurrent processSourcebook() calls both pass the SELECT at
-        // MarkdownExtractor.ts:199-201 before either INSERT completes at
-        // MarkdownExtractor.ts:234-244). Handle both gracefully.
         if (err instanceof ConflictError ||
             (err instanceof Error && 'code' in err && err.code === 'SQLITE_CONSTRAINT_UNIQUE')) {
           console.log(`[Sourcebooks] Duplicate upload detected for ${sanitizeLog(source_name)} — ignoring`); // nosemgrep: console-log-express
-          // The placeholder row (file_hash IS NULL) was never adopted by an extractor; mark it failed
-          // so the client does not show it as converting forever. Rows with a hash are untouched.
           try {
             svc.db.getDatabase().prepare(
               "UPDATE documents SET status = 'error', error_message = ? WHERE id = ? AND scope = 'global' AND file_hash IS NULL"
@@ -231,17 +251,7 @@ router.post('/import',
           }
           return;
         }
-        console.error(`[Sourcebooks] Background processing error for ${sanitizeLog(source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
-        // Update any document in intermediate state to 'error' for this source_name
-        try {
-          // SEC: error_message is returned by unauthenticated GET /api/sourcebooks and /:id/status; Node fs errors
-          // can carry absolute paths. Persist fixed text only; the full error is logged above.
-          svc.db.getDatabase().prepare(
-            "UPDATE documents SET status = 'error', error_message = ? WHERE id = ? AND scope = 'global' AND status NOT IN ('ready', 'error')"
-          ).run(publicErrorMessage(err, IMPORT_ERROR_MESSAGE), sourcebookId);
-        } catch (dbErr) {
-          console.error(`[Sourcebooks] Failed to update error status for ${sanitizeLog(source_name)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
-        }
+        recordImportFailure(svc, sourcebookId, source_name, err);
       }).finally(() => endIngest(sourcebookId));
 
       // Clear tempFilePath so the catch block doesn't clean up prematurely
@@ -270,299 +280,6 @@ export function insertImportPlaceholder(
     `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
      VALUES (?, 'global', ?, ?, ?, ?, 'uploaded')`
   ).run(id, sourceName, filename, fileSize, new Date().toISOString());
-}
-
-/** Stream-hash a file with SHA-256. Returns hex digest. */
-async function hashFile(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256');
-    const stream = createReadStream(filePath);
-    stream.on('error', reject);
-    stream.on('data', (chunk: string | Buffer) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
-}
-
-async function processSourcebook(params: {
-  svc: ServiceRequest['services'];
-  sourcebookId: string;
-  sourceName: string;
-  filePath: string;
-  filename: string;
-  fileSize: number;
-  fileExt: string;
-}): Promise<void> {
-  const { svc, sourcebookId, sourceName, filePath, filename, fileSize, fileExt } = params;
-
-  const pipelineStart = Date.now();
-  let pdfMs = 0;
-  let markdownContent = '';
-  let workingFilePath = filePath;
-  let processUploadCompleted = false;
-  let stagingPath = '';
-  const pipelineState: {
-    cachePath?: string;
-    pdfHash?: string;
-    imagePageAnalysis?: import('../services/pdf/ConversionResult.js').ImagePageMetadata[];
-  } = {};
-
-  // Step 1: Convert PDF to markdown (or read markdown directly).
-  if (fileExt === '.pdf') {
-    const pdfStart = Date.now();
-
-    // Hash PDF for cache invalidation (also used for DB metadata below)
-    const pdfHash = await hashFile(filePath);
-
-    // ---- Cache-hit check: filesystem only ----
-    // After document deletion, the DB row is gone but the cache file may remain.
-    // No DB query needed — just check if the cache file exists on disk.
-    const cachePath = path.join(CACHE_DIR_RESOLVED, path.basename(sourceName) + '.md');  // nosemgrep: path-join-resolve-traversal -- confinement check immediately below
-    if (!path.resolve(cachePath).startsWith(CACHE_DIR_RESOLVED + path.sep)) {  // nosemgrep: path-join-resolve-traversal -- resolve() IS the traversal check; false positive
-      throw new ValidationError('Invalid sourcebook path');
-    }
-
-    const MAX_CACHE_READ_BYTES = 500 * 1024 * 1024; // 500MB — matches MAX_EXTRACTED_TEXT_MB and DoclingHttpConverter MAX_MARKDOWN_BYTES (SEC: A05 defence-in-depth)
-    let cacheHit = false;
-    try {
-      // SEC: Read directly and catch ENOENT — eliminates TOCTOU window that a separate fs.access() would create
-      const cached = await fs.readFile(cachePath, 'utf-8');
-      if (cached.length > MAX_CACHE_READ_BYTES) {
-        console.warn(`[Sourcebooks] Cache file for ${sanitizeLog(sourceName)} exceeds size limit — re-converting`); // nosemgrep: console-log-express
-      } else if (cached.includes('## Page {page_no}')) {
-        console.warn(`[Sourcebooks] Cache file for ${sanitizeLog(sourceName)} contains stale page markers — re-converting`); // nosemgrep: console-log-express
-      } else {
-        markdownContent = cached;
-        cacheHit = true;
-        console.log(`[Sourcebooks] Cache hit for ${sanitizeLog(sourceName)} — skipping Docling`); // nosemgrep: console-log-express
-      }
-    } catch (err: unknown) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      // Cache file missing on disk — fall through to convert
-    }
-
-    if (!cacheHit) {
-      // Insert placeholder record so the status endpoint returns a row (not 404) while Docling
-      // converts. 'uploaded' = conversion pending (a valid DocumentStatus; an out-of-type value
-      // here made the UI show "Vectorization failed", #107). The outer catch flips it to 'error'
-      // if Docling fails. file_hash is NULL until MarkdownExtractor completes (Phase 4).
-      try {
-        insertImportPlaceholder(svc.db, sourcebookId, sourceName, filename.replace(/\.pdf$/i, '.md'), fileSize);
-      } catch (err) {
-        // Step 1 runs outside the pipeline try below: remove the uploaded PDF here.
-        await fs.unlink(filePath).catch(() => {});
-        throw err;
-      }
-
-      const converter = await createPdfConverter();
-      const conversionResult = await converter.convert(filePath);
-      markdownContent = conversionResult.markdown;
-      pipelineState.imagePageAnalysis = conversionResult.imagePageAnalysis;
-
-      // Persist markdown cache — atomic write via temp file
-      await fs.mkdir(CACHE_DIR_RESOLVED, { recursive: true });
-      const tmpPath = cachePath + '.tmp';
-      await fs.writeFile(tmpPath, markdownContent, 'utf-8');
-      await fs.rename(tmpPath, cachePath);
-    }
-
-    // Store cache path + pdf hash for DB update after document record is created
-    pipelineState.cachePath = cachePath;
-    pipelineState.pdfHash = pdfHash;
-
-    pdfMs = Date.now() - pdfStart;
-
-    // Write converted markdown to temp file for MarkdownExtractor
-    const mdTempPath = filePath.replace(/\.pdf$/i, '.md');
-    await fs.writeFile(mdTempPath, markdownContent, 'utf-8');
-    await fs.unlink(filePath).catch(() => {});  // clean up original PDF temp
-
-    workingFilePath = mdTempPath;
-  } else {
-    markdownContent = await fs.readFile(filePath, 'utf-8');
-  }
-
-  try {
-    // Step 2: RAG pipeline — MarkdownExtractor → VectorizationService
-    const chunkStart = Date.now();
-    const stat = await fs.stat(workingFilePath);
-    const result = await svc.markdownExtractor.processUpload(
-      'global',
-      null,
-      sourceName,
-      workingFilePath,
-      filename.replace(/\.pdf$/i, '.md'),
-      stat.size,
-      sourcebookId
-    );
-    const chunkMs = Date.now() - chunkStart;
-    // MarkdownExtractor.processUpload deletes workingFilePath on both success and error paths
-    processUploadCompleted = true;
-
-    // Persist pipeline start time now that the document record exists
-    svc.db.getDatabase().prepare(
-      'UPDATE documents SET processing_started_at = ? WHERE id = ?'
-    ).run(new Date(pipelineStart).toISOString(), result.document.id);
-
-    // Persist cache metadata to DB after document record is created.
-    // SEC: Store relative path (relative to CACHE_DIR_RESOLVED) to avoid exposing internal filesystem paths in the DB.
-    if (pipelineState.cachePath && pipelineState.pdfHash) {
-      const relativeCachePath = path.relative(CACHE_DIR_RESOLVED, pipelineState.cachePath);
-      svc.db.getDatabase().prepare(
-        'UPDATE documents SET md_cache_path = ?, pdf_source_hash = ? WHERE id = ?'
-      ).run(relativeCachePath, pipelineState.pdfHash, result.document.id);
-    }
-
-    // Persist image page metadata for #50 (map ingestion).
-    // Only populated when DoclingHttpConverter was used (cache-miss path only).
-    // On cache-hit, imagePageAnalysis stays undefined — metadata was persisted on original import.
-    if (pipelineState.imagePageAnalysis?.length) {
-      const insertImagePage = svc.db.getDatabase().prepare(`
-        INSERT OR REPLACE INTO document_image_pages
-          (id, document_id, page_no, picture_area_ratio, is_image_dominant,
-           classifier_label, bbox_l, bbox_t, bbox_r, bbox_b, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      const insertMany = svc.db.getDatabase().transaction(
-        (pages: typeof pipelineState.imagePageAnalysis) => {
-          for (const p of pages!) {
-            // A5: Guard bbox values against non-finite before DB storage (defence-in-depth)
-            const bboxL = p.bbox?.l != null && Number.isFinite(p.bbox.l) ? p.bbox.l : null;
-            const bboxT = p.bbox?.t != null && Number.isFinite(p.bbox.t) ? p.bbox.t : null;
-            const bboxR = p.bbox?.r != null && Number.isFinite(p.bbox.r) ? p.bbox.r : null;
-            const bboxB = p.bbox?.b != null && Number.isFinite(p.bbox.b) ? p.bbox.b : null;
-            insertImagePage.run(
-              uuidv4(),
-              result.document.id,
-              p.pageNo,
-              p.pictureAreaRatio,
-              p.isImageDominant ? 1 : 0,
-              null,  // classifier_label: reserved for future map classification (issue #50)
-              bboxL,
-              bboxT,
-              bboxR,
-              bboxB,
-              new Date().toISOString()
-            );
-          }
-        }
-      );
-      insertMany(pipelineState.imagePageAnalysis);
-      console.log(
-        `[Sourcebooks] Persisted ${pipelineState.imagePageAnalysis.length} image page records for ${sanitizeLog(sourceName)}`
-      ); // nosemgrep: console-log-express
-    }
-
-    const vecStart = Date.now();
-    await svc.vectorService.vectorizeDocument(
-      { scope: 'global', sourceName },
-      result.document.id,
-      result.chunks,
-      filename
-    );
-    const vecMs = Date.now() - vecStart;
-
-    console.log(`[Sourcebooks] RAG pipeline complete for ${sanitizeLog(sourceName)}: ${result.chunks.length} chunks`);
-
-    // Step 3: GameData pipeline — independent of RAG; partial success is valid.
-    // RAG and GameData are tracked via separate status fields (status + game_data_status).
-    // A GameData failure here does NOT rethrow — the document stays at status='ready'
-    // with game_data_status='error', and the caller can see which pipeline failed.
-    let gameDataMs = 0;
-    const gameDataStart = Date.now();
-    try {
-      await fs.mkdir(STAGING_DIR, { recursive: true });
-      // SEC: sourceName validated by SOURCE_NAME_REGEX ([a-z0-9-]{1,45}). path.basename() +
-      // path confinement check add defense-in-depth against traversal (A03 mitigation).
-      const safeBaseName = path.basename(sourceName) + '.md';
-      stagingPath = path.join(STAGING_DIR_RESOLVED, safeBaseName); // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
-      if (!path.resolve(stagingPath).startsWith(STAGING_DIR_RESOLVED + path.sep)) { // nosemgrep: path-join-resolve-traversal, express-path-join-resolve-traversal
-        throw new Error(`[Sourcebooks] Staging path escapes staging directory`);
-      }
-      // SEC: a same-name row is extracting from staging/<name>.md; never overwrite it under that extractor. Synchronous,
-      // no await before the write starts. The 409 text lands in the catch below (fixed text, game_data_status 'error').
-      rejectIfExtracting(svc.db, sourceName);
-      await fs.writeFile(stagingPath, markdownContent, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
-      // NOTE: staging file is intentionally retained — POST /:id/re-extract reads this path for subsequent re-extractions.
-
-      // CONTRACT (Issue #74): game_data_status lifecycle:
-      //   pending → staged (set here, signals GameDataExtractor that extraction is needed)
-      //   staged → <extracted/complete> (set by #74 after extraction completes)
-      svc.db.getDatabase().prepare(
-        "UPDATE documents SET game_data_status = 'staged' WHERE id = ?"
-      ).run(result.document.id);
-
-      console.log(`[Sourcebooks] GameData staging complete for ${sanitizeLog(sourceName)} at ${stagingPath}`);
-
-      // Step 3b: RAG category detection — non-fatal enrichment for extractor
-      let expectedCategories: Set<string> | undefined;
-      try {
-        expectedCategories = await svc.ragSearch.detectExpectedCategories(
-          result.document.id,
-          sourceName,
-        );
-        console.log(
-          `[Sourcebooks] RAG category detection for ${sanitizeLog(sourceName)}: ` +
-          `[${[...expectedCategories].join(', ')}]`
-        );
-      } catch (err) {
-        console.warn(
-          `[Sourcebooks] RAG category detection failed (non-fatal):`,
-          err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200)
-        );
-      }
-
-      // Step 4: Trigger automatic game data extraction. Re-check synchronously: extract() claims 'extracting' at entry
-      // with no await before it, so two extractors never write one <name>.json.
-      rejectIfExtracting(svc.db, sourceName);
-      await svc.gameDataExtractor.extract(result.document.id, stagingPath, undefined, expectedCategories);
-      svc.gameDataService.reloadGameData();
-      svc.vectorService.syncGameData().catch(err =>
-        console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
-      );
-
-    } catch (gameDataErr) {
-      // SEC: error_message is returned by unauthenticated GET /api/sourcebooks, /:id/status and /api/rag/documents.
-      // Never persist raw error text (file paths, JSON snippets); the full error is logged below.
-      // GameData failure after RAG success — update game_data_status independently.
-      // RAG data is still in ChromaDB; partial success is valid per issue #56 design.
-      try {
-        svc.db.getDatabase().prepare(
-          "UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?"
-        ).run(publicErrorMessage(gameDataErr, GAME_DATA_ERROR_MESSAGE), result.document.id);
-      } catch (dbErr) {
-        console.error(`[Sourcebooks] Failed to update game_data_status=error for ${sanitizeLog(sourceName)}:`, dbErr); // nosemgrep: console-log-express, unsafe-formatstring
-      }
-      // SEC: Warn operators that staging file may contain sensitive content (A05 data retention)
-      if (stagingPath) {
-        console.warn(`[Sourcebooks] Staging file retained after GameData error: ${stagingPath}. May contain sensitive content. Will be overwritten on next import of ${sanitizeLog(sourceName)}.`);
-      }
-      console.error(`[Sourcebooks] GameData pipeline failed for ${sanitizeLog(sourceName)} (RAG succeeded):`, gameDataErr); // nosemgrep: console-log-express, unsafe-formatstring
-      // Do NOT rethrow — RAG pipeline succeeded; document is usable for search
-    }
-    gameDataMs = Date.now() - gameDataStart;
-
-    // Persist per-stage timings — available immediately via the status endpoint
-    const totalMs = Date.now() - pipelineStart;
-    svc.db.getDatabase().prepare(
-      'UPDATE documents SET stage_timings_json = ? WHERE id = ?'
-    ).run(JSON.stringify({
-      pdf_conversion_ms: pdfMs,
-      chunking_ms: chunkMs,
-      vectorization_ms: vecMs,
-      game_data_ms: gameDataMs,
-      total_ms: totalMs,
-    }), result.document.id);
-    console.log(`[Sourcebooks] Pipeline timings for ${sanitizeLog(sourceName)}: pdf=${pdfMs}ms chunk=${chunkMs}ms vec=${vecMs}ms gameData=${gameDataMs}ms total=${totalMs}ms`);
-
-  } catch (err) {
-    // RAG pipeline failure (GameData errors are caught above and do not propagate here).
-    // Only clean up workingFilePath if processUpload hasn't consumed it yet.
-    // MarkdownExtractor.processUpload deletes its input file on both success and error paths.
-    if (!processUploadCompleted) {
-      await fs.unlink(workingFilePath).catch(() => {});
-    }
-    throw err;
-  }
 }
 
 // GET /api/sourcebooks/catalog?category=<one of CATALOG_CATEGORIES>
@@ -654,6 +371,11 @@ router.delete('/:id/cache',
     if (claimName) beginDelete(doc.id, claimName);
     try {
       try { await fs.unlink(cp); } catch { /* file may already be gone */ }
+      // #273 (plan §5.7): the recovery companions go with the cache
+      if (doc.source_name && SOURCE_NAME_REGEX.test(doc.source_name)) {
+        const cps = swapPaths(DIRS, doc.source_name);
+        for (const p of [cps.docling.final, cps.textlayer.final, cps.sidecar.final]) { try { await fs.unlink(p); } catch { /* absent */ } }
+      }
       // Only clear md_cache_path. Preserve pdf_source_hash so the
       // already-imported check in POST /import still detects the same PDF on re-upload.
       // Conditional on the path we unlinked: an ingest that rewrote md_cache_path keeps its new one.
@@ -717,7 +439,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const documents = svc.db.getDatabase().prepare(
       "SELECT id, source_name, status, game_data_status, enabled, error_message, uploaded_at, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
     ).all() as Pick<RAGDocument, 'id' | 'source_name' | 'status' | 'game_data_status' | 'enabled' | 'error_message' | 'uploaded_at' | 'extraction_categories_done' | 'extraction_categories_total'>[];
-    res.json({ sourcebooks: documents });
+    // #273 (O24): `stage` is 'queued' while the id waits on doclingSlot/indexingSlot, 'active' while its ingest claim
+    // is live, else absent; only these two fixed words are ever emitted.
+    res.json({ sourcebooks: documents.map((d) => { const stage = stageOf(d.id); return stage ? { ...d, stage } : d; }) });
   } catch (error) {
     next(error);
   }
@@ -738,6 +462,9 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
     ).get(id) as RAGDocument | undefined;
 
     if (!doc) {
+      // #273 (appendix §D.7, B3): a swapped-away or rejected new edition answers with its outcome while the entry lives.
+      const superseded = supersededReply(id);
+      if (superseded) { res.json(superseded); return; }
       throw new NotFoundError('Sourcebook');
     }
 
@@ -786,6 +513,60 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
       elapsed_seconds,
       stage_timings: stageTimings,
       extraction_metadata: extractionMetadata,
+      ...(stageOf(doc.id) ? { stage: stageOf(doc.id) } : {}),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/sourcebooks/:id/recovery (#273 P6 route, plan Phase 6): fixed words and counts only. Every word goes
+// through RECOVERY_WORDS (unknown -> 'unknown'); never lines_json, features_json, region text or exception text.
+router.get('/:id/recovery', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { id } = req.params;
+    if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
+    const doc = svc.db.getDatabase().prepare(
+      "SELECT id, source_name, pdf_source_hash FROM documents WHERE id = ? AND scope = 'global'"
+    ).get(id) as { id: string; source_name: string | null; pdf_source_hash: string | null } | undefined;
+    if (!doc) throw new NotFoundError('Sourcebook');
+    const sc = doc.source_name && SOURCE_NAME_REGEX.test(doc.source_name) ? readSidecar(swapPaths(DIRS, doc.source_name).sidecar.final) : null;
+    const counts = (obj: unknown): Record<string, number> => {
+      const out: Record<string, number> = Object.create(null) as Record<string, number>;
+      if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+        for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[recoveryWord(k)] = (out[recoveryWord(k)] ?? 0) + v;
+        }
+      }
+      return { ...out };
+    };
+    const check = svc.db.getDatabase().prepare(
+      'SELECT result, reason, attempt FROM document_retrieval_checks WHERE document_id = ? ORDER BY recovery_version DESC, attempt DESC LIMIT 1'
+    ).get(id) as { result: string; reason: string | null; attempt: number } | undefined;
+    const regionRows = (svc.db.getDatabase().prepare(
+      'SELECT outcome, COUNT(*) AS n FROM document_picture_regions WHERE document_id = ? GROUP BY outcome'
+    ).all(id) as Array<{ outcome: string; n: number }>);
+    const regionCounts: Record<string, number> = {};
+    for (const r of regionRows) regionCounts[recoveryWord(r.outcome)] = (regionCounts[recoveryWord(r.outcome)] ?? 0) + r.n;
+    if (!sc || sc.pdf_sha256 !== doc.pdf_source_hash) {
+      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null });
+      return;
+    }
+    res.json({
+      id: doc.id,
+      recovery: recoveryWord(sc.textlayer_status),
+      recovery_version: typeof sc.recovery_version === 'number' ? sc.recovery_version : null,
+      current: isSidecarCurrent(sc as unknown, doc.pdf_source_hash as string, { gzExists: existsSync(swapPaths(DIRS, doc.source_name!).textlayer.final) }) && sc.recovery_version === RECOVERY_VERSION,
+      compose: recoveryWord(sc.compose),
+      partial_reasons: Array.isArray(sc.partial_reasons) ? sc.partial_reasons.map(recoveryWord) : [],
+      counts: counts(sc.counts),
+      hidden_counts: counts(sc.hidden_counts),
+      regions: regionCounts,
+      page_box_mismatch_pages: typeof sc.page_box_mismatch_pages === 'number' ? sc.page_box_mismatch_pages : 0,
+      suppressed_content_words: typeof sc.suppressed_content_words === 'number' ? sc.suppressed_content_words : 0,
+      last_upload: sc.last_upload === undefined ? null : recoveryWord(sc.last_upload),
+      self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null,
     });
   } catch (error) {
     next(error);
@@ -1080,45 +861,29 @@ router.post('/:id/re-index',
         });
       }
 
-      // SEC (#289): re-vectorizing a row or name being deleted would re-create the dropped collection. No await between
-      // these checks and the CAS below.
+      // #273 (plan §5.1, H.3): the guards run synchronously; `rebuildDocument` does the only CAS after its slot acquire.
+      // A concurrent re-index of the name is refused by `isIngestingName`, never by a route CAS.
       rejectIfDeleting(doc.id);
       rejectIfDeletingName(doc.source_name);
-
-      // Concurrency guard: only proceed if not already chunking or vectorizing
-      const guard = svc.db.getDatabase().prepare(
-        "UPDATE documents SET status = 'chunking' WHERE id = ? AND scope = 'global' AND status NOT IN ('chunking', 'vectorizing')"
-      ).run(id);
-
-      if (guard.changes === 0) {
-        throw new ConflictError('Re-index already in progress');
-      }
+      rejectIfExtracting(svc.db, doc.source_name);
+      if (swapInFlight(svc.db.getDatabase(), doc.source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
+      if (isIngestingName(doc.source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
 
       res.status(202).json({ message: 'Re-index started', id });
 
-      // SEC (#289 N-2): claim the row's own run until the IIFE settles, so a DELETE of this row 409s
+      // SEC (#289 N-2): claim the row's own run until the rebuild settles, so a DELETE of this row 409s
       beginIngest(id, doc.source_name);
-      // Fire-and-forget: manage status internally
-      (async () => {
+      void (async () => {
         try {
-          const markdownText = await fs.readFile(cachePath, 'utf-8');
-
-          // Remove stale ChromaDB vectors before inserting new chunk IDs
-          const target = { scope: 'global' as const, sourceName: doc.source_name };
-          await svc.vectorService.removeDocument(target, id);
-
-          // Rechunk from cached markdown (updates text_chunks table + sets status='chunking')
-          const chunks = await svc.markdownExtractor.reindexFromMarkdown(id, markdownText);
-
-          // Re-embed into ChromaDB (sets status='vectorizing' → 'ready')
-          await svc.vectorService.vectorizeDocument(target, id, chunks, doc.filename);
-
-          console.log(`[Sourcebooks] Re-index complete for ${sanitizeLog(doc.source_name)}: ${chunks.length} chunks`);
+          const row = svc.db.getDatabase().prepare('SELECT pdf_source_hash FROM documents WHERE id = ?').get(id) as { pdf_source_hash: string | null } | undefined;
+          const nonce = sidecarNonceFor(doc.source_name, row?.pdf_source_hash ?? null, cachePath);
+          const result = await rebuildDocument(
+            { db: svc.db, dirs: DIRS, markdownExtractor: svc.markdownExtractor, vectorService: svc.vectorService, pdfStore: pdfStoreFor(svc.db) },
+            id, cachePath, { writeStaging: false, nonce },
+          );
+          if (result === 'busy') console.log('[re-index] skipped: indexing busy'); // nosemgrep: console-log-express
+          else if (result === 'ok') console.log(`[Sourcebooks] Re-index complete for ${sanitizeLog(doc.source_name)}`); // nosemgrep: console-log-express
         } catch (err) {
-          const sanitizedMessage = publicErrorMessage(err, 'Re-index failed. See server logs for details.');
-          svc.db.getDatabase().prepare(
-            "UPDATE documents SET status = 'error', error_message = ? WHERE id = ?"
-          ).run(sanitizedMessage, id);
           console.error(`[Sourcebooks] Re-index error for ${sanitizeLog(doc.source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
         } finally {
           endIngest(id);
@@ -1139,10 +904,15 @@ router.delete('/:id',
     if (!isValidUUID(id)) throw new ValidationError('Invalid sourcebook ID format');
     const svc = (req as ServiceRequest).services;
     const doc = svc.db.getDatabase()
-      .prepare("SELECT id, source_name, md_cache_path, file_hash FROM documents WHERE id = ? AND scope = 'global'")
-      .get(id) as { id: string; source_name: string; md_cache_path: string | null; file_hash?: string | null } | undefined;
+      .prepare("SELECT id, source_name, md_cache_path, file_hash, pdf_source_hash FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string; md_cache_path: string | null; file_hash?: string | null; pdf_source_hash?: string | null } | undefined;
     if (!doc) throw new NotFoundError('Sourcebook');
     const sourceName = path.basename(doc.source_name ?? '');
+    // #273 (plan §5.7): the recovery companions share the name; the kept PDF is released by hash after the row DELETE.
+    const companions = SOURCE_NAME_REGEX.test(sourceName)
+      ? (() => { const cp = swapPaths(DIRS, sourceName); return [cp.docling.final, cp.textlayer.final, cp.sidecar.final]; })()
+      : [];
+    const sidecarForDeleted = SOURCE_NAME_REGEX.test(sourceName) ? readSidecar(swapPaths(DIRS, sourceName).sidecar.final) : null;
     if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
     // SEC (#259, #289): a running extraction would re-create <slug>.json after the unlink below (orphaned rows the UI
     // cannot remove), and a same-name import/re-index (or this row's own live ingest run) would write into the shared
@@ -1242,6 +1012,10 @@ router.delete('/:id',
               }
             }
           }
+          // #273: companions belong to the deleted row only when the sidecar carries its PDF hash (two-row rule)
+          if (sidecarForDeleted && doc.pdf_source_hash && sidecarForDeleted.pdf_sha256 === doc.pdf_source_hash) {
+            for (const p of companions) { try { await fs.unlink(p); } catch { /* absent */ } }
+          }
           if (action === 'run') runCandidateId = matched!.id;
           else if (action === 'error-deleted' || action === 'error-foreign' || action === 'error-missing') errorSiblingId = sibling.id;
           else if (action === 'skip-disabled') console.log(`[Sourcebooks] Survivor ${sanitizeLog(sourceName)} is disabled; not re-extracted`); // nosemgrep: console-log-express
@@ -1276,6 +1050,8 @@ router.delete('/:id',
           }
           try { await fs.unlink(stagingPath); } catch { /* file may not exist */ }
 
+          // #273: the three recovery companions of the name
+          for (const p of companions) { try { await fs.unlink(p); } catch { /* absent */ } }
           // Clean up markdown cache file
           if (doc.md_cache_path) {
             const cp = path.resolve(CACHE_DIR_RESOLVED, doc.md_cache_path);  // nosemgrep: path-join-resolve-traversal -- relative DB path anchored to CACHE_DIR_RESOLVED; startsWith confinement check immediately below
@@ -1288,6 +1064,8 @@ router.delete('/:id',
 
       // Synchronous from the row DELETE to the reload (#250): no request can see a status written here before the reload
       svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+      // #273 (appendix §G.1): the kept PDF goes when no row references its hash and no import retains it
+      if (doc.pdf_source_hash) pdfStoreFor(svc.db).releaseIfUnreferenced(doc.pdf_source_hash);
       let survivorId: string | null = null;
       if (errorSiblingId) {
         svc.db.getDatabase().prepare(
@@ -1328,15 +1106,23 @@ router.patch('/:id/enabled',
     const { enabled } = req.body as { enabled: boolean };
     if (typeof enabled !== 'boolean') throw new ValidationError('enabled must be boolean');
     const doc = svc.db.getDatabase()
-      .prepare("SELECT id, source_name, enabled FROM documents WHERE id = ? AND scope = 'global'")
-      .get(id) as { id: string; source_name: string; enabled: number } | undefined;
+      .prepare("SELECT id, source_name, enabled, game_data_status, file_hash FROM documents WHERE id = ? AND scope = 'global'")
+      .get(id) as { id: string; source_name: string; enabled: number; game_data_status: string; file_hash: string | null } | undefined;
     if (!doc) throw new NotFoundError('Sourcebook');
     const sourceName = path.basename(doc.source_name ?? '');
     if (!sourceName) throw new ValidationError('Sourcebook missing source_name');
     // #259: renaming the expansion file mid-extraction would race the extractor's checkpoint writes
     rejectIfExtracting(svc.db, doc.source_name);
+    // #273 (plan §5.1, N12): enabling may start an extraction, so an ingesting name refuses
+    if (isIngestingName(doc.source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
     rejectIfDeleting(doc.id); // a rename in the gap between DELETE's two unlinks would resurrect the file
     rejectIfDeletingName(doc.source_name); // #289: the expansion file is shared by name, a sibling DELETE removes it too
+    // #273 (security run-1): the guards above are checked once, before awaits; the ingest claim taken here in the same
+    // synchronous block makes every DELETE / re-index / import of this name answer 409 until the request ends, or
+    // until the extraction it starts ends (that path hands the claim to the extraction's finally).
+    beginIngest(doc.id, doc.source_name);
+    let claimHandedOff = false;
+    try {
     const activePath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json'); // nosemgrep: path-join-resolve-traversal
     const disabledPath = path.join(EXPANSIONS_DIR_RESOLVED, path.basename(sourceName) + '.json.disabled'); // nosemgrep: path-join-resolve-traversal
 
@@ -1348,9 +1134,24 @@ router.patch('/:id/enabled',
       throw new ValidationError('Path escapes allowed directory');
     }
 
+    // #273 (N12, §K): a 'pending' row whose staging text is its own (hash === file_hash) was never extracted (an
+    // edition swap or import while disabled), so any <name>.json.disabled is a previous edition's data: it is
+    // deleted, never renamed to active, and the row is extracted once.
+    let ownPendingStaging = false;
+    const stagingPath = path.join(STAGING_DIR_RESOLVED, path.basename(sourceName) + '.md'); // nosemgrep: path-join-resolve-traversal
+    if (enabled && doc.game_data_status === 'pending' && doc.file_hash) {
+      try {
+        const buf = await fs.readFile(stagingPath);
+        ownPendingStaging = markdownFileHash(new TextDecoder('utf-8', { fatal: true }).decode(buf)) === doc.file_hash;
+      } catch { ownPendingStaging = false; }
+    }
+
     // TOCTOU-safe rename: attempt directly, catch ENOENT and ignore.
     // This eliminates the existsSync-then-rename race window.
-    if (enabled) {
+    if (enabled && ownPendingStaging) {
+      try { await fs.unlink(disabledPath); }
+      catch (e: unknown) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    } else if (enabled) {
       try { await fs.rename(disabledPath, activePath); }
       catch (e: unknown) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     } else {
@@ -1360,11 +1161,30 @@ router.patch('/:id/enabled',
 
     svc.db.getDatabase()
       .prepare('UPDATE documents SET enabled = ? WHERE id = ?').run(enabled ? 1 : 0, doc.id);
+    let extractId: string | null = null;
+    if (ownPendingStaging) {
+      const cas = svc.db.getDatabase().prepare(
+        "UPDATE documents SET game_data_status = 'staged' WHERE id = ? AND game_data_status = 'pending'"
+      ).run(doc.id);
+      if (cas.changes === 1) extractId = doc.id;
+    }
     svc.gameDataService.reloadGameData();
     svc.vectorService.syncGameData().catch(err =>
       console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
     );
+    if (extractId) {
+      claimHandedOff = true;
+      void extractStaged(svc, extractId, doc.source_name, stagingPath).catch(() => {
+        try {
+          svc.db.getDatabase().prepare("UPDATE documents SET game_data_status = 'error' WHERE id = ? AND game_data_status IN ('staged', 'extracting')").run(extractId);
+        } catch { /* logged below */ }
+        console.error(`[Sourcebooks] Extraction after enable failed for ${sanitizeLog(sourceName)}`); // nosemgrep: console-log-express
+      }).finally(() => endIngest(doc.id));
+    }
     res.json({ id: doc.id, enabled });
+    } finally {
+      if (!claimHandedOff) endIngest(doc.id);
+    }
   } catch (err) { next(err); }
 });
 
