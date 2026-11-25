@@ -120,6 +120,22 @@ export const DOC_REGION_BYTES_MAX = 64 * MiB;
 export const CHILD_STDERR_MAX_BYTES = 8 * 1024;
 export const CHILD_STDERR_LINE_MAX = 512;
 
+// ---- Map rendering (#50, plan .omc/02_plans/resolved/issue-50.md Phase 1, assumption A4) ----
+/** Per render child (one batch): SIGKILL, reason `timeout`. */
+export const MAP_RENDER_TIMEOUT_MS = 120 * 1000;
+/** Regions per render child. */
+export const MAP_RENDER_BATCH = 16;
+/** Children per map-pass trigger beyond `ceil(N / MAP_RENDER_BATCH)` (retries, bisection, singles). */
+export const MAP_PASS_EXTRA_CHILDREN = 20;
+/** Rendered PNG size; over it the region is `too_large`. */
+export const MAP_PNG_MAX_BYTES = 8 * MiB;
+/** `class = 'map'` regions read per book; at most `MAX_REGIONS_PER_BOOK` (assertion 10). */
+export const MAX_MAPS_PER_BOOK = 500;
+/** RSS per render child (same watchdog as the text-layer child; stays under `TEXTLAYER_RSS_CAP_BYTES`). */
+export const MAP_RENDER_RSS_CAP_BYTES = 768 * MiB;
+/** Failed render attempts at one `MAP_RENDER_VERSION` before a region is `failed`. */
+export const MAP_RENDER_MAX_ATTEMPTS = 2;
+
 // ---------------------------------------------------------------------------------------------------------------
 // Module-load assertions (appendix §A, R1, O11, O14, O17, O21, O25)
 // ---------------------------------------------------------------------------------------------------------------
@@ -144,6 +160,8 @@ export interface CapValues {
   DOCLING_MAX_RESPONSE_BYTES: number;
   DOCLING_RESPONSE_HEAP_PER_BYTE: number;
   BACKEND_BASELINE_HEAP_MB: number;
+  MAX_REGIONS_PER_BOOK: number;
+  MAX_MAPS_PER_BOOK: number;
 }
 
 export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
@@ -165,6 +183,8 @@ export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
   DOCLING_MAX_RESPONSE_BYTES,
   DOCLING_RESPONSE_HEAP_PER_BYTE,
   BACKEND_BASELINE_HEAP_MB,
+  MAX_REGIONS_PER_BOOK,
+  MAX_MAPS_PER_BOOK,
 });
 
 /** `ceil(DOCLING_MAX_RESPONSE_BYTES x DOCLING_RESPONSE_HEAP_PER_BYTE / MiB)` for any value set (O25). */
@@ -176,7 +196,7 @@ function assert(cond: boolean, name: string): void {
   if (!cond) throw new Error(`recovery caps: assertion ${name} failed`);
 }
 
-/** The nine module-load assertions of appendix §A; throws on the first failure. Called at import on `CAP_VALUES`. */
+/** The module-load assertions of appendix §A (1-9) and #50 (10); throws on the first failure. Called at import on `CAP_VALUES`. */
 export function assertCapInvariants(c: CapValues): void {
   // 1. writer <= reader <= compose
   assert(c.TEXTLAYER_BOOK_MAX_BYTES <= c.TEXTLAYER_GZ_MAX_OUTPUT && c.TEXTLAYER_GZ_MAX_OUTPUT <= c.COMPOSE_INPUT_MAX_BYTES, '1 (writer <= reader <= compose)');
@@ -203,6 +223,8 @@ export function assertCapInvariants(c: CapValues): void {
   const doclingPeak = Math.max(4 * c.MAX_INDEX_MD_BYTES, 2 * c.MAX_INDEX_MD_BYTES + peakBytes);
   const all = slotHolders + composeMd + doclingPeak + c.BACKEND_BASELINE_HEAP_MB * MiB;
   assert(all <= c.MAIN_HEAP_MB * MiB, '9b (12C + 320 + max(4C, 2C + P) + B <= MAIN_HEAP_MB)');
+  // 10. a book never has more maps than regions (#50)
+  assert(c.MAX_MAPS_PER_BOOK <= c.MAX_REGIONS_PER_BOOK, '10 (maps per book <= regions per book)');
 }
 
 assertCapInvariants(CAP_VALUES);

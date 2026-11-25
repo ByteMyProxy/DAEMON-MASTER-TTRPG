@@ -6,6 +6,7 @@
 import fs from 'fs';
 import { pipeline } from 'stream/promises';
 import type Database from 'better-sqlite3';
+import { removeMapsFor } from '../maps/mapStore.js';
 import { SHA256_RE } from '../recovery/types.js';
 import { confinedPath } from './dirs.js';
 
@@ -22,7 +23,7 @@ export interface PdfStore {
   renameTmp(sha: string): void;
   /** `<sha>.pdf` exists, or this process holds a completed copy in `<sha>.pdf.tmp`. */
   canCommit(sha: string): boolean;
-  /** No claim and no row with the hash -> unlink `<sha>.pdf` and `<sha>.pdf.tmp` (synchronous). */
+  /** No claim and no row with the hash -> unlink `<sha>.pdf` and `<sha>.pdf.tmp`, and `<mapsDir>/<sha>/` when `mapsDir` is set (synchronous). */
   releaseIfUnreferenced(sha: string): void;
   /** Startup (G.3): every `<64hex>.pdf.tmp`, and every `<64hex>.pdf` no row references. */
   sweepSync(): void;
@@ -37,6 +38,8 @@ export interface PdfStore {
 export interface PdfStoreDeps {
   pdfDir: string;
   db: { getDatabase(): Database.Database };
+  /** #50: the map crops root; when set, `releaseIfUnreferenced` also removes `<mapsDir>/<sha>/`. */
+  mapsDir?: string;
   /** Tests: the copy implementation (default: a read -> write stream pipeline). */
   copyImpl?: (src: string, dst: string) => Promise<void>;
 }
@@ -130,6 +133,7 @@ export function createPdfStore(deps: PdfStoreDeps): PdfStore {
       if (referenced(sha)) return;
       unlinkQuiet(pdfPath(sha));
       unlinkQuiet(tmpPath(sha));
+      if (deps.mapsDir) removeMapsFor(deps.mapsDir, sha);
       copied.delete(sha);
     },
     sweepSync() {

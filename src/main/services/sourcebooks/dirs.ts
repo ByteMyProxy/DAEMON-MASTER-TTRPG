@@ -14,6 +14,11 @@ export function sourcebookDirs(): SwapDirs {
   };
 }
 
+/** #50: the rendered map crops (`<mapsDir>/<pdf_sha>/<region_id>.png`), kept apart from `SwapDirs`. */
+export function mapsDir(): string {
+  return path.resolve(`${getDataDir()}/maps`);
+}
+
 /** `path.resolve(dir, file)` confined to `dir`; throws on escape. */
 export function confinedPath(dir: string, file: string): string {
   const root = path.resolve(dir); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)

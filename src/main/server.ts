@@ -39,7 +39,8 @@ import {
   bootSequence, runForceRebuilds, runPhaseSSync, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
   type PhaseSAsync, type PhaseSResult, type StartupDeps,
 } from './services/sourcebooks/startupRecovery.js';
-import { DIRS, extractStaged, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
+import { DIRS, extractStaged, mapDepsFor, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
+import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -51,6 +52,7 @@ import { createNetrunningRouter } from './routes/netrunning.js';
 import missionRoutes from './routes/missions.js';
 import characterRoutes from './routes/characters.js';
 import sourcebookRoutes from './routes/sourcebooks.js';
+import mapRoutes from './routes/maps.js';
 import adminRoutes from './routes/admin.js';
 import inventoryRoutes from './routes/inventory.js';
 import catalogRoutes from './routes/catalog.js';
@@ -345,6 +347,7 @@ const startupDeps: StartupDeps = {
   converterFactory: () => pipelineHooks.converterFactory(),
   runSelfTest: (id) => runSelfTestFor(services(), id),
   extract: (id, stagingPath) => extractStaged(services(), id, sourceNameOf(id), stagingPath),
+  onRebuilt: (id) => { void scheduleMapPass(mapDepsFor(db), id); },
 };
 function sourceNameOf(id: string): string {
   const row = db.getDatabase().prepare('SELECT source_name FROM documents WHERE id = ?').get(id) as { source_name: string } | undefined;
@@ -547,6 +550,12 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
   } catch (err: unknown) {
     console.warn('[Server] Startup Phase R failed:', err instanceof Error ? err.message : String(err));
   }
+  // #50 Phase M: map passes (low priority, behind any import or rebuild trigger), then the orphan sweep.
+  try {
+    await runPhaseM(mapDepsFor(db));
+  } catch {
+    console.warn('[Server] Startup Phase M failed');
+  }
 };
 
 // Attach services to request (I-4: properly typed middleware)
@@ -586,6 +595,9 @@ app.get('/api/characters/:id', readRateLimit);
 app.get('/api/sourcebooks', readRateLimit);
 app.get('/api/sourcebooks/cache', readRateLimit);
 app.get('/api/sourcebooks/*', readRateLimit);
+// #50: maps list/detail/image; `?q=` also has the map search limiter inside routes/maps.ts
+app.get('/api/maps', readRateLimit);
+app.get('/api/maps/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
 app.delete('/api/sourcebooks/:id', writeRateLimit, sourcebookDeleteRateLimit);
 app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
@@ -648,6 +660,7 @@ app.use('/api/netrunning', createNetrunningRouter(netrunningService));
 app.use('/api/missions', missionRoutes);
 app.use('/api/characters', characterRoutes);
 app.use('/api/sourcebooks', sourcebookRoutes);
+app.use('/api/maps', mapRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/catalog', catalogRoutes);

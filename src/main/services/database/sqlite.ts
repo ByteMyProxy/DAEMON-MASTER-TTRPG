@@ -140,6 +140,9 @@ export class DatabaseService {
     if (currentVersion < 35) {
       this.migrateToV35();
     }
+    if (currentVersion < 36) {
+      this.migrateToV36();
+    }
   }
 
   private migrateToV14(): void {
@@ -1216,6 +1219,33 @@ export class DatabaseService {
         }
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(35);
+    })();
+  }
+
+  /**
+   * #50 (plan .omc/02_plans/resolved/issue-50.md Phase 1): derived map records, regenerable from
+   * `document_picture_regions` and the kept PDF. Idempotent (`IF NOT EXISTS`) so it re-runs.
+   */
+  private migrateToV36(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS document_maps (
+          document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+          region_id TEXT NOT NULL CHECK (length(region_id) = 64),
+          page INTEGER NOT NULL CHECK (page >= 1),
+          title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 200),
+          labels_json TEXT NOT NULL CHECK (length(labels_json) < 65536),
+          markers_json TEXT NOT NULL CHECK (length(markers_json) < 65536),
+          image_status TEXT NOT NULL CHECK (image_status IN ('pending','ready','failed','too_large')),
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+          width INTEGER,
+          height INTEGER,
+          render_version INTEGER NOT NULL,
+          PRIMARY KEY (document_id, region_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_document_maps_doc ON document_maps(document_id, page);
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(36);
     })();
   }
 

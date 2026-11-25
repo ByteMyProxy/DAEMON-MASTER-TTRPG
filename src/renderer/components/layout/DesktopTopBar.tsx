@@ -130,6 +130,7 @@ export function DesktopTopBar({ onOpenPalette }: { onOpenPalette?: () => void })
         { label: 'Cache', onClick: () => openWindow('sourcebookCache') },
         { label: 'Category Health', onClick: () => openWindow('sourcebookCatalog') },
         { label: 'Audit', onClick: () => openWindow('sourcebookAudit') },
+        { label: 'Maps', onClick: () => openWindow('maps') },
       ],
     },
     { separator: true },
