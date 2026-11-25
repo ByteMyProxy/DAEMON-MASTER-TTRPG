@@ -10,7 +10,9 @@ vi.mock('child_process', () => ({
 }));
 
 import { spawn, execSync } from 'child_process';
-import { LLMClient, sanitizePrompt } from './LLMClient.js';
+import { LLMClient, RATE_LIMIT_MAX_WAITERS, RATE_LIMIT_WAIT_MS, sanitizePrompt } from './LLMClient.js';
+
+const RATE_LIMIT_WINDOW_MS = 60_000;
 
 const mockSpawn = vi.mocked(spawn);
 const mockExecSync = vi.mocked(execSync);
@@ -198,23 +200,126 @@ describe('LLMClient - Auto-detection', () => {
 });
 
 describe('LLMClient - Rate Limiting', () => {
-  it('rejects 11th request within window with rate limit error', async () => {
+  // The limiter waits for a slot instead of throwing (fixed in #273's live run): a burst over the per-minute limit
+  // is queued FIFO and released as the oldest timestamps leave the 60 s window; the wait and the queue are bounded.
+  beforeEach(() => {
+    vi.useFakeTimers();
     mockExecSync.mockReturnValue(Buffer.from('/usr/bin/claude'));
+  });
 
-    const client = new LLMClient();
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-    for (let i = 0; i < 10; i++) {
+  /** `n` completed requests, timestamped `startAt`, `startAt + 10`, ... (fills the window). */
+  async function fillWindow(client: LLMClient, n: number, startAt: number): Promise<void> {
+    for (let i = 0; i < n; i++) {
+      vi.setSystemTime(startAt + i * 10);
       const proc = createMockProcess();
       mockSpawn.mockReturnValue(proc as never);
-
       const promise = client.complete('system', 'user');
       emitCLIStream(proc, `response ${i}`);
       await promise;
     }
+  }
 
-    await expect(client.complete('system', 'user')).rejects.toThrow(
-      'Rate limit exceeded'
-    );
+  it('the 61st request within a minute (limit 60) waits and completes once the oldest request leaves the window', async () => {
+    const client = new LLMClient({ rateLimitMaxRequests: 60 });
+    const t0 = Date.now();
+    await fillWindow(client, 60, t0);
+    mockSpawn.mockClear();
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc as never);
+    let settled = false;
+    const waiting = client.complete('system', 'user').then((r) => { settled = true; return r; });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(mockSpawn).not.toHaveBeenCalled(); // queued, not spawned, not thrown
+    expect(client.rateLimitQueueLength).toBe(1);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_WINDOW_MS); // t0 leaves the window
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    expect(client.rateLimitQueueLength).toBe(0);
+    emitCLIStream(proc, 'late response');
+    const result = await waiting;
+    expect(settled).toBe(true);
+    expect(result.text).toBe('late response');
+  });
+
+  it('serves waiting requests FIFO: two queued requests spawn in submission order as slots free', async () => {
+    const client = new LLMClient({ rateLimitMaxRequests: 2 });
+    const t0 = Date.now();
+    await fillWindow(client, 2, t0);
+    const procs: MockProcess[] = [];
+    mockSpawn.mockImplementation(() => { const p = createMockProcess(); procs.push(p); return p as never; });
+    const order: string[] = [];
+    const first = client.complete('system', 'first').then((r) => { order.push(r.text); return r; });
+    const second = client.complete('system', 'second').then((r) => { order.push(r.text); return r; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(client.rateLimitQueueLength).toBe(2);
+    // the first fill request (t0) ages out at t0 + 60 s (now is t0 + 10): only the head waiter is served
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_WINDOW_MS - 10);
+    expect(procs).toHaveLength(1);
+    expect(procs[0].stdin.write.mock.calls[0][0]).toBe('first');
+    emitCLIStream(procs[0], 'A');
+    await vi.advanceTimersByTimeAsync(30);
+    expect(procs).toHaveLength(2);
+    expect(procs[1].stdin.write.mock.calls[0][0]).toBe('second');
+    emitCLIStream(procs[1], 'B');
+    await Promise.all([first, second]);
+    expect(order).toEqual(['A', 'B']);
+  });
+
+  it('a waiter still queued after RATE_LIMIT_WAIT_MS (5 min) gets the fixed rate-limit error', async () => {
+    expect(RATE_LIMIT_WAIT_MS).toBe(300_000);
+    // A client whose window never frees (limit 0) keeps every request queued, so the wait cap is the only exit.
+    const client = new LLMClient({ rateLimitMaxRequests: 0 });
+    mockSpawn.mockClear();
+    const victim = client.complete('system', 'victim');
+    const outcome = victim.catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_WAIT_MS - 1);
+    expect(client.rateLimitQueueLength).toBe(1);
+    await vi.advanceTimersByTimeAsync(2);
+    const err = await outcome;
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe('Rate limit exceeded: maximum 0 requests per minute');
+    expect(client.rateLimitQueueLength).toBe(0);
+    expect(mockSpawn).not.toHaveBeenCalled();
+  });
+
+  it('caps the queue at RATE_LIMIT_MAX_WAITERS (500): the next waiting request is rejected at once with the fixed error', async () => {
+    expect(RATE_LIMIT_MAX_WAITERS).toBe(500);
+    const client = new LLMClient({ rateLimitMaxRequests: 0 });
+    const waiters: Promise<unknown>[] = [];
+    for (let i = 0; i < RATE_LIMIT_MAX_WAITERS; i++) waiters.push(client.complete('system', `w${i}`).catch((e: Error) => e));
+    expect(client.rateLimitQueueLength).toBe(RATE_LIMIT_MAX_WAITERS);
+    await expect(client.complete('system', 'overflow')).rejects.toThrow('Rate limit exceeded: maximum 0 requests per minute');
+    expect(client.rateLimitQueueLength).toBe(RATE_LIMIT_MAX_WAITERS);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_WAIT_MS + 1);
+    const results = await Promise.all(waiters);
+    expect(results.every((r) => r instanceof Error)).toBe(true);
+    expect(client.rateLimitQueueLength).toBe(0);
+  });
+
+  it('completeStream() over the limit starts the CLI only when a slot frees; abort before the start cancels the wait', async () => {
+    const client = new LLMClient({ rateLimitMaxRequests: 1 });
+    await fillWindow(client, 1, Date.now());
+    mockSpawn.mockClear();
+    const proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc as never);
+    const stream = client.completeStream('system', 'user', () => undefined);
+    const outcome = stream.promise.catch((e: Error) => e);
+    expect(mockSpawn).not.toHaveBeenCalled();
+    stream.abort();
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_WINDOW_MS + 1);
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(((await outcome) as Error).message).toBe('Stream aborted before it started');
+    // without an abort the stream starts after the window
+    const proc2 = createMockProcess();
+    mockSpawn.mockReturnValue(proc2 as never);
+    const stream2 = client.completeStream('system', 'user', () => undefined);
+    await vi.advanceTimersByTimeAsync(RATE_LIMIT_WINDOW_MS + 1);
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    emitCLIStream(proc2, 'streamed');
+    await expect(stream2.promise).resolves.toEqual({ inputTokens: 100, outputTokens: 50 });
   });
 });
 
@@ -304,6 +409,18 @@ describe('LLMClient - JSON Parsing', () => {
 
   it('rejects non-JSON text', () => {
     expect(() => client.parseJSON('not json')).toThrow();
+  });
+
+  it('parses the first JSON value when text or a second value follows it (live run: classifyChunks batches)', () => {
+    expect(client.parseJSON('{"results": [{"id": 0, "note": "a } in a string"}]}\nDone: 1 chunk classified.'))
+      .toEqual({ results: [{ id: 0, note: 'a } in a string' }] });
+    expect(client.parseJSON('{"a": 1}\n{"a": 2}')).toEqual({ a: 1 });
+    expect(client.parseJSON('Here you go:\n[1, "x\\"]", 3] trailing')).toEqual([1, 'x"]', 3]);
+  });
+
+  it('still rejects text with no complete JSON value', () => {
+    expect(() => client.parseJSON('{"results": [{"id": 0}')).toThrow();
+    expect(() => client.parseJSON('no braces here')).toThrow();
   });
 });
 

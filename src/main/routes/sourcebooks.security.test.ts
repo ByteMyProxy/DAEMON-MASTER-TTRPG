@@ -13,6 +13,24 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 import express from 'express';
 
+// #273 (P5 harness): the recovery children never spawn here; compose answers with the Docling md unchanged.
+vi.mock('../services/recovery/compose.child.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/recovery/compose.child.js')>();
+  const fsSync = await import('fs');
+  return {
+    ...actual,
+    runComposeChild: vi.fn(async (req: { doclingMdPath: string; gzTmpPath?: string }) => {
+      const md = fsSync.readFileSync(req.doclingMdPath, 'utf8');
+      if (req.gzTmpPath) fsSync.writeFileSync(req.gzTmpPath, '');
+      return { status: 'ok', md, sidecarCounts: { counts: {}, hidden_counts: {}, page_box_mismatch_pages: 0 }, regions: [], suppressedContentWords: 0 };
+    }),
+  };
+});
+vi.mock('../services/pdf/textlayer/runTextLayer.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../services/pdf/textlayer/runTextLayer.js')>();
+  return { ...actual, runTextLayer: vi.fn(async () => ({ status: 'ok', reasons: [], pages: [], regions: [] })) };
+});
+
 vi.mock('../services/pdf/index.js', () => ({
   createPdfConverter: vi.fn().mockResolvedValue({
     convert: vi.fn().mockResolvedValue({ markdown: '# Mocked Markdown\n\nContent here.', imagePageAnalysis: [] }),
@@ -55,7 +73,7 @@ afterEach(() => {
 function createMockServices(overrides = {}) {
   return {
     db: {
-      getDatabase: vi.fn().mockReturnValue({
+      getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn,
         prepare: vi.fn().mockReturnValue({
           all: vi.fn().mockReturnValue([]),
           get: vi.fn().mockReturnValue(null),
@@ -74,6 +92,8 @@ function createMockServices(overrides = {}) {
       vectorizeDocument: vi.fn().mockResolvedValue(undefined),
       syncGameData: vi.fn().mockResolvedValue(undefined),
       removeDocument: vi.fn().mockResolvedValue(undefined),
+      // #273 (R2): rebuildDocument replaces vectors by document_id before re-chunking
+      removeVectorsByDocumentId: vi.fn().mockResolvedValue(undefined),
     },
     chromadb: { deleteCollection: vi.fn().mockResolvedValue(undefined) },
     gameDataService: { reloadGameData: vi.fn() },
@@ -268,7 +288,8 @@ describe('DELETE /api/sourcebooks/:id/cache vs a same-name ingest (epic #291 arc
 
     const ok = await request(app).delete(`/api/sourcebooks/${ID}/cache`);
     expect(ok.status).toBe(204);
-    expect(fsp.unlink).toHaveBeenCalledTimes(1);
+    // #273 (plan §5.7): the cache file plus the three recovery companions (.docling.md, .textlayer.json.gz, .regions.json)
+    expect(fsp.unlink).toHaveBeenCalledTimes(4);
   });
 
   it('holds the name delete claim only while unlinking, and answers 409 to a sibling delete (#309)', async () => {
@@ -321,10 +342,16 @@ describe('POST /api/sourcebooks/:id/re-index error_message (#265 Phase B3)', () 
         reindexFromMarkdown: vi.fn().mockRejectedValue(new Error("EACCES: permission denied, open '/tmp/dm 258 z/cache file.md'")),
       },
     });
+    // #273: rebuildDocument reads the derived md from disk (never a mocked read), so the cache file must exist.
+    const { getDataDir } = await import('../utils/dataDir.js');
+    const realFs = await import('fs');
+    realFs.default.mkdirSync(`${getDataDir()}/sourcebook-md`, { recursive: true });
+    realFs.default.writeFileSync(`${getDataDir()}/sourcebook-md/my-book.md`, '# cached\n');
     const prep = services.db.getDatabase().prepare('x');
-    (prep.get as ReturnType<typeof vi.fn>).mockReturnValue({
-      id: ID, source_name: 'my-book', filename: 'my-book.pdf', status: 'ready', md_cache_path: 'my-book.md',
-    });
+    // #273: the route and rebuildDocument look the row up by id; the extractor guard and the swap journal see no row.
+    (prep.get as ReturnType<typeof vi.fn>).mockImplementation((...args: unknown[]) => (args[0] === ID
+      ? { id: ID, source_name: 'my-book', filename: 'my-book.pdf', status: 'ready', md_cache_path: 'my-book.md', enabled: 1, pdf_source_hash: null }
+      : null));
     const res = await request(buildApp(services)).post(`/api/sourcebooks/${ID}/re-index`);
     expect(res.status).toBe(202);
     const run = prep.run as ReturnType<typeof vi.fn>;

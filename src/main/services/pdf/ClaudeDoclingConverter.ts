@@ -2,7 +2,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import { cliEnv, cliSettings, cliCwd } from '../llm/LLMClient.js';
-import type { PdfConverter } from './PdfConverter.js';
+import type { ConvertOptions, PdfConverter } from './PdfConverter.js';
 import type { ConversionResult } from './ConversionResult.js';
 
 const execFileAsync = promisify(execFile);
@@ -40,7 +40,8 @@ function validateFilePath(filePath: string): void {
 }
 
 export class ClaudeDoclingConverter implements PdfConverter {
-  async convert(filePath: string): Promise<ConversionResult> {
+  // #273: recovery options are ignored (no picture regions from this converter).
+  async convert(filePath: string, _opts?: ConvertOptions): Promise<ConversionResult> {
     // SEC: Validate path is within expected temp directory before embedding in prompt
     validateFilePath(filePath);
 

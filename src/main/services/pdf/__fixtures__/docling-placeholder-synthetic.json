@@ -1,0 +1,320 @@
+{
+ "document": {
+  "filename": "synthetic.pdf",
+  "md_content": "## Alpha Section\n\nSynthetic paragraph one for the converter fixture. It has two lines of plain text.\n\n<!-- image -->\n\n__DM_PAGE_BREAK_0123456789abcdef__\n\nGamma page text before the pictures. More gamma text.\n\n<!-- image -->\n\n<!-- image -->\n\n__DM_PAGE_BREAK_0123456789abcdef__\n\n# Not a heading line Literal \\_\\_DM\\_PAGE\\_BREAK\\_\\_ inside text. Delta closing text.",
+  "json_content": {
+   "schema_name": "DoclingDocument",
+   "version": "1.9.0",
+   "name": "synthetic",
+   "origin": {
+    "mimetype": "application/pdf",
+    "binary_hash": 4228772433969988932,
+    "filename": "synthetic.pdf",
+    "uri": null
+   },
+   "furniture": {
+    "self_ref": "#/furniture",
+    "parent": null,
+    "children": [],
+    "content_layer": "furniture",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "body": {
+    "self_ref": "#/body",
+    "parent": null,
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     },
+     {
+      "$ref": "#/texts/1"
+     },
+     {
+      "$ref": "#/pictures/0"
+     },
+     {
+      "$ref": "#/texts/2"
+     },
+     {
+      "$ref": "#/pictures/1"
+     },
+     {
+      "$ref": "#/pictures/2"
+     },
+     {
+      "$ref": "#/texts/3"
+     }
+    ],
+    "content_layer": "body",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "groups": [],
+   "texts": [
+    {
+     "self_ref": "#/texts/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 72.0,
+        "t": 754.36,
+        "r": 195.40000000000003,
+        "b": 735.86,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        13
+       ]
+      }
+     ],
+     "orig": "Alpha Section",
+     "text": "Alpha Section",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/1",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 72.0,
+        "t": 718.616,
+        "r": 332.7960000000002,
+        "b": 693.516,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        82
+       ]
+      }
+     ],
+     "orig": "Synthetic paragraph one for the converter fixture. It has two lines of plain text.",
+     "text": "Synthetic paragraph one for the converter fixture. It has two lines of plain text.",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/2",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 3,
+       "bbox": {
+        "l": 72.0,
+        "t": 748.616,
+        "r": 273.4320000000001,
+        "b": 723.516,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        53
+       ]
+      }
+     ],
+     "orig": "Gamma page text before the pictures. More gamma text.",
+     "text": "Gamma page text before the pictures. More gamma text.",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/3",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 4,
+       "bbox": {
+        "l": 72.0,
+        "t": 748.616,
+        "r": 301.428,
+        "b": 709.516,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        79
+       ]
+      }
+     ],
+     "orig": "# Not a heading line Literal __DM_PAGE_BREAK__ inside text. Delta closing text.",
+     "text": "# Not a heading line Literal __DM_PAGE_BREAK__ inside text. Delta closing text.",
+     "formatting": null,
+     "hyperlink": null
+    }
+   ],
+   "pictures": [
+    {
+     "self_ref": "#/pictures/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "picture",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 99.0382308959961,
+        "t": 601.0572509765625,
+        "r": 300.4443359375,
+        "b": 399.87445068359375,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        0
+       ]
+      }
+     ],
+     "captions": [],
+     "references": [],
+     "footnotes": [],
+     "image": null,
+     "annotations": []
+    },
+    {
+     "self_ref": "#/pictures/1",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "picture",
+     "prov": [
+      {
+       "page_no": 3,
+       "bbox": {
+        "l": 71.06086730957031,
+        "t": 651.0587463378906,
+        "r": 272.3084411621094,
+        "b": 450.0539245605469,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        0
+       ]
+      }
+     ],
+     "captions": [],
+     "references": [],
+     "footnotes": [],
+     "image": null,
+     "annotations": []
+    },
+    {
+     "self_ref": "#/pictures/2",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "picture",
+     "prov": [
+      {
+       "page_no": 3,
+       "bbox": {
+        "l": 318.7742004394531,
+        "t": 650.7921600341797,
+        "r": 520.2316284179688,
+        "b": 450.1531982421875,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        0
+       ]
+      }
+     ],
+     "captions": [],
+     "references": [],
+     "footnotes": [],
+     "image": null,
+     "annotations": []
+    }
+   ],
+   "tables": [],
+   "key_value_items": [],
+   "form_items": [],
+   "pages": {
+    "1": {
+     "size": {
+      "width": 612.0,
+      "height": 792.0
+     },
+     "image": null,
+     "page_no": 1
+    },
+    "2": {
+     "size": {
+      "width": 612.0,
+      "height": 792.0
+     },
+     "image": null,
+     "page_no": 2
+    },
+    "3": {
+     "size": {
+      "width": 612.0,
+      "height": 792.0
+     },
+     "image": null,
+     "page_no": 3
+    },
+    "4": {
+     "size": {
+      "width": 612.0,
+      "height": 792.0
+     },
+     "image": null,
+     "page_no": 4
+    }
+   }
+  },
+  "html_content": null,
+  "text_content": null,
+  "doctags_content": null
+ },
+ "status": "success",
+ "errors": [],
+ "processing_time": 0.10137436900186003,
+ "timings": {}
+}

@@ -87,7 +87,7 @@ Backend imports use relative paths with `.js` extensions (ESM).
 Services are instantiated in `src/main/server.ts` and injected into Express requests via middleware as `(req as ServiceRequest).services`. Route handlers access services through this typed interface.
 
 Key services:
-- `DatabaseService` — SQLite with auto-migration (schema_version table, currently v5). WAL mode, foreign keys enabled.
+- `DatabaseService` — SQLite with auto-migration (schema_version table, currently v35). WAL mode, foreign keys enabled.
 - `LLMClient` — Primary: Claude CLI (subprocess, Docker production path). Fallbacks: Anthropic SDK, OpenAI SDK (OpenRouter). Auto-detects from env vars; CLI takes precedence when available. CLI runs with `--tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence`, `Read` deny rules for `~/.claude/**`, `~/.claude.json`, the data dir and `/proc` (`--settings`), and an allowlisted env (PATH, HOME, USER, LANG, TZ, NODE_EXTRA_CA_CERTS; auth is OAuth under HOME). `--tools ""` only removes the model's tools; the CLI itself can still read files: it inlines any `@<path>` mention in the stdin prompt, so `complete`/`completeStream` replace every ASCII `@` with the fullwidth `＠` (U+FF20) before writing stdin (never remove this; a zero-width-space escape is bypassable with `@a/../../etc/hostname`). `--disable-slash-commands` (plus the leading-`/` neutralisation) is what stops player text such as `/config` from running as a CLI command. `--dangerously-skip-permissions` stays required for the no-TTY spawn. The system prompt gets the same `@` replacement, the CLI runs in an empty private cwd with `--setting-sources ''` (no CLAUDE.md, memory or hooks), and `ClaudeDoclingConverter` reuses `cliEnv()`/`cliSettings()`/`cliCwd()`. After bumping the CLI pin (`Dockerfile`), re-check in the container that `@/etc/hostname` and `@a/../../etc/hostname` (stdin and system prompt) and `/usage` do not attach a file or run a command: the mitigations depend on CLI parsing.
 - `CampaignManager` / `SessionManager` — Campaign lifecycle, session CRUD
 - `CharacterManager` — Character library (standalone characters, assignable to campaigns). `create(input, { skipInventorySeed })`: the option is server-only (campaign export, which clones the campaign inventory instead); never set it from request data.
@@ -157,6 +157,16 @@ Pipeline: cache check → Docling/web extraction → reference doc → human val
 
 Note: The extraction command produces JSON files only. Extracted data is picked up automatically by `GameDataService` (reload after extraction) and reaches the renderer through `/api/catalog`; there is no per-category integration step in `GameDataLoader.ts`.
 
+### Image-table recovery (#273)
+
+Tables, stat blocks and legends that Docling sees only as pictures are rebuilt from the PDF text layer at import; the player only imports the PDF.
+
+- **Pipeline**: `DoclingHttpConverter` (placeholder mode: absolute `## Page N` markers and `<!-- dm:pic <id> -->` tokens; chunks read one at a time by `pdfChunks`) -> mupdf text-layer child (`pdf/textlayer/`, run by `runIsolated`) -> `compose()` in a child (`recovery/compose.child.ts`) -> derived md with blocks between nonce sentinels (`<!-- dm:block <nonce> <regionId> -->`, visible `[Recovered table, PDF p.N, ... confidence]` label). Book text cannot forge sentinels or page markers (`neutraliseDoclingMd`, `safeText`). Files per book in `sourcebook-md/`: `<name>.md`, `.docling.md`, `.textlayer.json.gz`, `.regions.json` (sidecar); the PDF is kept at `<pdfs volume>/<sha256>.pdf`. Schema v35: `document_picture_regions`, `document_retrieval_checks`, `chunk_regions`, `swap_journal`. Coordinates are integer tenths of a point.
+- **Versioning**: any change to compose output bumps `RECOVERY_VERSION` (`recovery/version.ts`); startup Phase R rebuilds every book at the new version from its stored companions (no Docling) and runs the retrieval self-test (`rag/SelfTest.ts`, results in `GET /api/sourcebooks/:id/recovery` and the Audit page Recovery tab).
+- **Memory**: main heap is `--max-old-space-size=1024`; `recovery/caps.ts` asserts the budget at module load (9b). Whole-book work runs under `indexingSlot` (one at a time; the self-test's local part too, its network part after release), Docling under `doclingSlot`, children under `childSemaphore`; a nested acquire of the same slot throws. Keep per-book structures bounded by caps (`MAX_REGIONS_PER_BOOK` is a record cap) and measure new whole-book code against a 32 MiB md.
+- **Claims**: any path that starts an extraction holds `beginIngest(id, name)` until the extraction settles (import, PATCH `/:id/enabled`, re-index, swap, Phase R); `extractStaged` re-checks the delete guards right before `extract()`. Startup Phase A/B take their scans before `listen` and resume a row only if `strandedRowIdle` holds.
+- **Editions**: a new hash under an existing name is an edition swap (`sourcebooks/editionSwap.ts`, crash-safe via `swap_journal`); a same-hash re-upload rebuilds in place. A disabled book keeps `game_data_status = 'pending'` (no extraction) until enabled; enabling a pending own-staging row deletes the previous edition's `<name>.json.disabled` and extracts once.
+
 ### Error Hierarchy
 
 `src/shared/errors.ts` — `AppError` base with subclasses: `ValidationError` (400), `NotFoundError` (404), `ConflictError` (409), `PayloadTooLargeError` (413), `ServiceUnavailableError` (503). Server error handler uses class-based whitelist + message whitelist to prevent info leaks.
@@ -172,6 +182,7 @@ Note: The extraction command produces JSON files only. Extracted data is picked 
 - CSP, HSTS, X-Content-Type-Options, X-Frame-Options headers
 - Tiered rate limiting: general (200/min), read (60/min), write (30/min), LLM (5/min)
 - 64kb body size limit, UUID validation on route params
+- `trust proxy` (#273, O20): rate-limit keys and `req.ip` trust `X-Forwarded-For` only for `TRUST_PROXY_HOPS` hops (default 0, max 10; an invalid value logs `[server] TRUST_PROXY_HOPS invalid, using 0`), so a direct client cannot spoof its address
 - Sanitized error responses (no stack traces in production)
 - Global-scope `/api/rag` writes require the import token when `ADMIN_TOKEN` is set (`src/main/middleware/importAuth.ts`); this only protects deployments that do not ship `VITE_ADMIN_TOKEN` in the SPA bundle
 

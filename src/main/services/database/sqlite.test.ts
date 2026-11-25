@@ -43,7 +43,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(34);
+    expect(version.version).toBe(35);
     db.close();
   });
 
@@ -465,7 +465,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(34);
+    expect(version.version).toBe(35);
     db2.close();
   });
 
@@ -533,7 +533,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(34);
+    expect(ver.version).toBe(35);
     db.close();
   });
 
@@ -762,7 +762,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(34);
+    expect(version.version).toBe(35);
     db.close();
   });
 
@@ -908,7 +908,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(34);
+    expect(version.version).toBe(35);
     db.close();
   });
 
@@ -930,7 +930,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(34);
+    expect(version.version).toBe(35);
     db.close();
   });
 
@@ -1049,7 +1049,7 @@ describe('V34 cyberware_hl_pending (#292)', () => {
   it('creates the pending-roll table', () => {
     const db = new DatabaseService(TEST_DB);
     const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(34);
+    expect(v.v).toBe(35);
     const cols = db.getDatabase().prepare('PRAGMA table_info(cyberware_hl_pending)').all() as Array<{ name: string; pk: number }>;
     expect(cols.map(c => c.name)).toEqual(['character_id', 'item_key', 'inventory_id', 'expr', 'dice', 'total', 'average', 'created_at', 'expires_at']);
     expect(cols.filter(c => c.pk > 0).sort((a, b) => a.pk - b.pk).map(c => c.name)).toEqual(['character_id', 'item_key']);
@@ -1096,9 +1096,148 @@ describe('V34 cyberware_hl_pending (#292)', () => {
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
     const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(34);
+    expect(v.v).toBe(35);
     expect(countPending(second!)).toBe(1);
     second!.close();
+  });
+});
+
+// Issue #273 (plan .omc/02_plans/issue-273.md P4, appendix D.1): V35 picture regions, retrieval checks, chunk_regions,
+// swap_journal and pdf_page_* columns. Synthetic rows only.
+describe('V35 picture-region recovery (#273)', () => {
+  const now = '2026-01-01T00:00:00.000Z';
+  const HEX64 = 'a'.repeat(64);
+  const HEX64B = 'b'.repeat(64);
+  function addDoc(db: DatabaseService, id: string): void {
+    db.getDatabase().prepare(`INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash, uploaded_at, status)
+      VALUES (?, 'global', NULL, ?, 'book.md', ?, ?, 'ready')`).run(id, `src-${id}`, `hash-${id}`, now);
+  }
+  function addChunk(db: DatabaseService, id: string, docId: string, idx: number): void {
+    db.getDatabase().prepare(`INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count)
+      VALUES (?, ?, ?, 'x', 1, 1, 1)`).run(id, docId, idx);
+  }
+  function addRegion(db: DatabaseService, docId: string, id: string, over: Record<string, unknown> = {}): void {
+    const r = { page: 3, ordinal: 0, bbox_json: '[0,0,10,10]', class: 'table', outcome: 'table_high', placement: 'token',
+      hidden_count: 0, features_json: '{}', lines_json: null as string | null, recovery_version: 1, ...over };
+    db.getDatabase().prepare(`INSERT INTO document_picture_regions (document_id, id, page, ordinal, bbox_json, class, outcome,
+      placement, hidden_count, features_json, lines_json, recovery_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(docId, id, r.page, r.ordinal, r.bbox_json, r.class, r.outcome, r.placement, r.hidden_count, r.features_json,
+        r.lines_json, r.recovery_version);
+  }
+  function addJournal(db: DatabaseService, over: Record<string, unknown> = {}): void {
+    const r = { name: 'book', old_id: 'old', new_id: 'new', new_pdf_sha: HEX64, phase: 'building', updated_at: now, ...over };
+    db.getDatabase().prepare('INSERT INTO swap_journal (name, old_id, new_id, new_pdf_sha, phase, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(r.name, r.old_id, r.new_id, r.new_pdf_sha, r.phase, r.updated_at);
+  }
+  const columns = (db: DatabaseService, table: string): string[] =>
+    (db.getDatabase().prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+  const count = (db: DatabaseService, table: string): number =>
+    (db.getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+  it('creates the four tables and the pdf_page_* columns on a fresh DB (version 35)', () => {
+    const db = new DatabaseService(TEST_DB);
+    const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
+    expect(v.v).toBe(35);
+    for (const t of ['document_picture_regions', 'document_retrieval_checks', 'chunk_regions', 'swap_journal']) {
+      expect(columns(db, t).length).toBeGreaterThan(0);
+    }
+    expect(columns(db, 'swap_journal')).toEqual(['name', 'old_id', 'new_id', 'new_pdf_sha', 'phase', 'updated_at']);
+    for (const t of ['text_chunks', 'parent_sections']) {
+      expect(columns(db, t)).toEqual(expect.arrayContaining(['pdf_page_start', 'pdf_page_end']));
+    }
+    db.close();
+  });
+
+  it('migrates a v34 DB to v35 and re-runs idempotently, keeping rows', () => {
+    const first = new DatabaseService(TEST_DB);
+    addDoc(first, 'd1');
+    addRegion(first, 'd1', HEX64);
+    addJournal(first);
+    // Simulate a v34 DB: drop the v35 version row (the tables stay; V35 must tolerate them and the columns).
+    first.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 35').run();
+    first.close();
+    let second: DatabaseService | undefined;
+    expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
+    const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
+    expect(v.v).toBe(35);
+    expect(count(second!, 'document_picture_regions')).toBe(1);
+    expect(count(second!, 'swap_journal')).toBe(1);
+    second!.close();
+  });
+
+  it('upgrades a real v34 schema (no v35 tables, no pdf_page_* columns)', () => {
+    const first = new DatabaseService(TEST_DB);
+    const raw = first.getDatabase();
+    raw.exec(`DROP TABLE chunk_regions; DROP TABLE document_picture_regions; DROP TABLE document_retrieval_checks;
+      DROP TABLE swap_journal;
+      ALTER TABLE text_chunks DROP COLUMN pdf_page_start; ALTER TABLE text_chunks DROP COLUMN pdf_page_end;
+      ALTER TABLE parent_sections DROP COLUMN pdf_page_start; ALTER TABLE parent_sections DROP COLUMN pdf_page_end;`);
+    raw.prepare('DELETE FROM schema_version WHERE version >= 35').run();
+    expect(columns(first, 'text_chunks')).not.toContain('pdf_page_start');
+    first.close();
+    const second = new DatabaseService(TEST_DB);
+    expect(columns(second, 'text_chunks')).toEqual(expect.arrayContaining(['pdf_page_start', 'pdf_page_end']));
+    expect(columns(second, 'chunk_regions')).toEqual(['chunk_id', 'document_id', 'region_id']);
+    second.close();
+  });
+
+  it('document_picture_regions has the composite PK (document_id, id): the same region id in two documents is allowed', () => {
+    const db = new DatabaseService(TEST_DB);
+    addDoc(db, 'd1');
+    addDoc(db, 'd2');
+    addRegion(db, 'd1', HEX64);
+    addRegion(db, 'd2', HEX64);
+    expect(() => addRegion(db, 'd1', HEX64)).toThrow(/UNIQUE|PRIMARY/);
+    expect(() => addRegion(db, 'd1', HEX64B, { features_json: 'x'.repeat(65537) })).toThrow(/CHECK/);
+    expect(() => addRegion(db, 'd1', HEX64B, { lines_json: 'x'.repeat(1048577) })).toThrow(/CHECK/);
+    expect(() => addRegion(db, 'd1', HEX64B, { placement: 'elsewhere' })).toThrow(/CHECK/);
+    addRegion(db, 'd1', HEX64B, { lines_json: 'x'.repeat(1048576) });
+    db.getDatabase().prepare("DELETE FROM documents WHERE id = 'd1'").run();
+    expect(count(db, 'document_picture_regions')).toBe(1);
+    db.close();
+  });
+
+  it('document_retrieval_checks: attempt 1-3, PK (document_id, recovery_version, attempt), cascade', () => {
+    const db = new DatabaseService(TEST_DB);
+    addDoc(db, 'd1');
+    const ins = db.getDatabase().prepare(`INSERT INTO document_retrieval_checks (document_id, recovery_version, attempt, result, reason, created_at)
+      VALUES ('d1', 1, ?, 'passed', NULL, ?)`);
+    ins.run(1, now);
+    ins.run(3, now);
+    expect(() => ins.run(4, now)).toThrow(/CHECK/);
+    expect(() => ins.run(0, now)).toThrow(/CHECK/);
+    expect(() => ins.run(1, now)).toThrow(/UNIQUE|PRIMARY/);
+    db.getDatabase().prepare("DELETE FROM documents WHERE id = 'd1'").run();
+    expect(count(db, 'document_retrieval_checks')).toBe(0);
+    db.close();
+  });
+
+  it('swap_journal CHECKs: phase allowlist, 64-char sha, one row per name', () => {
+    const db = new DatabaseService(TEST_DB);
+    for (const phase of ['building', 'tested', 'adopting', 'committed', 'aborted']) {
+      addJournal(db, { name: `n-${phase}`, phase });
+    }
+    expect(() => addJournal(db, { name: 'x', phase: 'done' })).toThrow(/CHECK/);
+    expect(() => addJournal(db, { name: 'y', new_pdf_sha: 'a'.repeat(63) })).toThrow(/CHECK/);
+    expect(() => addJournal(db, { name: 'n-building' })).toThrow(/UNIQUE|PRIMARY/);
+    expect(count(db, 'swap_journal')).toBe(5);
+    db.close();
+  });
+
+  it('chunk_regions cascades on chunk delete and on document delete', () => {
+    const db = new DatabaseService(TEST_DB);
+    addDoc(db, 'd1');
+    addChunk(db, 'c1', 'd1', 0);
+    addChunk(db, 'c2', 'd1', 1);
+    const ins = db.getDatabase().prepare('INSERT INTO chunk_regions (chunk_id, document_id, region_id) VALUES (?, ?, ?)');
+    ins.run('c1', 'd1', HEX64);
+    ins.run('c2', 'd1', HEX64);
+    expect(() => ins.run('c1', 'd1', HEX64)).toThrow(/UNIQUE|PRIMARY/);
+    db.getDatabase().prepare("DELETE FROM text_chunks WHERE id = 'c1'").run();
+    expect(count(db, 'chunk_regions')).toBe(1);
+    db.getDatabase().prepare("DELETE FROM documents WHERE id = 'd1'").run();
+    expect(count(db, 'chunk_regions')).toBe(0);
+    db.close();
   });
 });
 

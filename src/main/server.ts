@@ -32,7 +32,14 @@ import { CorrectionStoreService } from './services/CorrectionStoreService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
-import { runBootstrap } from './services/SourcebookBootstrap.js';
+import { runBootstrap, waitForChromaDB } from './services/SourcebookBootstrap.js';
+import v8 from 'v8';
+import { BACKEND_BASELINE_HEAP_MB, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
+import {
+  bootSequence, runForceRebuilds, runPhaseSSync, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
+  type PhaseSAsync, type PhaseSResult, type StartupDeps,
+} from './services/sourcebooks/startupRecovery.js';
+import { DIRS, extractStaged, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -108,8 +115,18 @@ const app = express();
 app.disable('x-powered-by'); // nosemgrep: helmet_header_x_powered_by -- this call IS the mitigation: Express no longer sends X-Powered-By
 const PORT = parseInt(process.env.PORT || '3000', 10);
 
-// L-5: Trust first proxy for correct client IP in rate limiters (Docker/reverse proxy)
-app.set('trust proxy', 1);
+// #273 (O20, F8-3): `trust proxy` comes from TRUST_PROXY_HOPS (default 0, max 10). With 0, req.ip and every
+// rate-limit key come from the socket, so X-Forwarded-For from a direct client is ignored.
+export function parseTrustProxyHops(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return 0;
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw);
+    if (n <= 10) return n;
+  }
+  console.warn('[server] TRUST_PROXY_HOPS invalid, using 0');
+  return 0;
+}
+app.set('trust proxy', parseTrustProxyHops(process.env.TRUST_PROXY_HOPS));
 
 // TIER 1 Fix #6: CORS Validation - Explicit origin whitelist. #319: entries are normalised to scheme://host[:port]
 // by the helper the origin guard uses too; ignored entries are only counted, never logged.
@@ -320,19 +337,50 @@ const missionService = new MissionService(db, campaignManager, llmClient, ragSea
 // silently seeds no catalog names into its RAG retry queries (#250).
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService, gameDataService);
 
+// #273 (O9, plan §5.6): the startup recovery deps; Phase S runs synchronously in `bootSequence` at the end of this
+// module, then the IIFE below (forceRebuild rebuilds first, Phase A..C, then Phase R parts 2-3), then listen.
+const startupDeps: StartupDeps = {
+  db, dirs: DIRS, pdfStore: pdfStoreFor(db), vectorService, markdownExtractor,
+  waitForChromaDB: () => waitForChromaDB(chromadb),
+  converterFactory: () => pipelineHooks.converterFactory(),
+  runSelfTest: (id) => runSelfTestFor(services(), id),
+  extract: (id, stagingPath) => extractStaged(services(), id, sourceNameOf(id), stagingPath),
+};
+function sourceNameOf(id: string): string {
+  const row = db.getDatabase().prepare('SELECT source_name FROM documents WHERE id = ?').get(id) as { source_name: string } | undefined;
+  return row?.source_name ?? '';
+}
+
+/** #273 boot checks (appendix §A): fixed lines only, never a throw. */
+export function logHeapChecks(stats: { heapLimit: number; heapUsed: number }, log: (line: string) => void = (l) => console.warn(l)): void {
+  if (stats.heapLimit < 3 * RECOVERY_PARENT_HEAP_MAX) log('[recovery] heap limit below 3x RECOVERY_PARENT_HEAP_MAX');
+  if (stats.heapUsed > BACKEND_BASELINE_HEAP_MB * MiB) log('[recovery] backend heap above BACKEND_BASELINE_HEAP_MB');
+}
+
 // Startup resilience: re-trigger extraction for sourcebooks stranded at 'staged' by a prior
 // server restart or hot-reload that killed processSourcebook mid-execution. The staging file
 // is intentionally retained (see sourcebooks.ts), so we can safely resume from disk.
-if (!isTestRun) void (async () => {
+const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promise<void> => {
+  // Security run-3: the Phase A/B scans are taken here, before the first await (so before listen), so they see only
+  // rows stranded by the previous process; each row is re-checked with strandedRowIdle right before it is resumed.
+  const staged = db.getDatabase()
+    .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='staged'")
+    .all() as Array<{ id: string; source_name: string }>;
+  const strandedExtracting = db.getDatabase()
+    .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='extracting'")
+    .all() as Array<{ id: string; source_name: string }>;
+  // Phase R part 1 (B1) before Phase A and the Phase C pool.
+  try {
+    await runForceRebuilds(startupDeps, phaseS.forceRebuild, phaseSAsync.cleanupByName);
+  } catch (err: unknown) {
+    console.warn('[Server] Startup rebuilds failed:', err instanceof Error ? err.message : String(err));
+  }
   try {
     const stagingDir = path.resolve(`${getDataDir()}/expansions/staging`);
     const expansionDir = path.resolve(`${getDataDir()}/expansions`);
 
     // ── Phase A: Stranded at 'staged' ────────────────────────────────────────
     // These never started extraction — run all categories from scratch.
-    const staged = db.getDatabase()
-      .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='staged'")
-      .all() as Array<{ id: string; source_name: string }>;
     for (const doc of staged) {
       const stagingPath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
       if (!path.resolve(stagingPath).startsWith(path.resolve(stagingDir) + path.sep)) { continue; }
@@ -341,6 +389,7 @@ if (!isTestRun) void (async () => {
       } catch (existErr: unknown) {
         const code = (existErr as NodeJS.ErrnoException).code;
         if (code === 'ENOENT') {
+          if (!strandedRowIdle(db, doc.id, doc.source_name, 'staged')) continue; // security run-3: a live request owns it now
           console.warn(`[Server] Staging file missing for stranded book ${doc.source_name} — marking error`);
           db.getDatabase()
             .prepare("UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?")
@@ -351,7 +400,8 @@ if (!isTestRun) void (async () => {
       }
       // SEC (#289 C-1): the readFile above awaited; a DELETE may have claimed this row or name since. extract() writes
       // 'extracting' synchronously at entry, so no await lies between this check and that claim.
-      if (isDeleting(doc.id) || isDeletingName(doc.source_name)) continue;
+      if (!strandedRowIdle(db, doc.id, doc.source_name, 'staged')) continue;
+      if (parkDisabledStaged(db, doc.id, path.join(expansionDir, path.basename(doc.source_name) + '.json.disabled'))) continue; // nosemgrep: path-join-resolve-traversal -- basename of a DB source_name under the fixed expansions dir
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
       gameDataExtractor.extract(doc.id, stagingPath)
         .then(() => {
@@ -371,9 +421,6 @@ if (!isTestRun) void (async () => {
     // then re-extract only the remaining ones. This preserves all completed category data.
     // All 11 catalog categories (#259); order is irrelevant here (done/pending filters only).
     const ALL_CATEGORIES: CatalogCategory[] = [...CATALOG_CATEGORIES];
-    const strandedExtracting = db.getDatabase()
-      .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='extracting'")
-      .all() as Array<{ id: string; source_name: string }>;
     for (const doc of strandedExtracting) {
       const stagingFilePath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
       if (!path.resolve(stagingFilePath).startsWith(path.resolve(stagingDir) + path.sep)) { continue; }
@@ -382,6 +429,7 @@ if (!isTestRun) void (async () => {
       } catch (existErr: unknown) {
         const code = (existErr as NodeJS.ErrnoException).code;
         if (code === 'ENOENT') {
+          if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue; // security run-3: a live request owns it now
           console.warn(`[Server] Staging file missing for stranded-extracting book ${doc.source_name} — marking error`);
           db.getDatabase()
             .prepare("UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?")
@@ -403,6 +451,7 @@ if (!isTestRun) void (async () => {
           const doneCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status === 'success');
           const pendingCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status !== 'success');
           if (pendingCats.length === 0) {
+            if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
             // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285).
             db.getDatabase()
               .prepare("UPDATE documents SET game_data_status = ? WHERE id = ?")
@@ -421,6 +470,7 @@ if (!isTestRun) void (async () => {
         }
       }
 
+      if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
       gameDataExtractor.extract(doc.id, stagingFilePath, targetCategories)
         .then(() => {
           gameDataService.reloadGameData();
@@ -490,9 +540,17 @@ if (!isTestRun) void (async () => {
   } catch (err: unknown) {
     console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));
   }
-})();
+  // Phase R parts 2-3 once the Phase C pool has drained.
+  try {
+    await runVersionedRebuilds(startupDeps);
+    await runSelfTestsOnly(startupDeps);
+  } catch (err: unknown) {
+    console.warn('[Server] Startup Phase R failed:', err instanceof Error ? err.message : String(err));
+  }
+};
 
 // Attach services to request (I-4: properly typed middleware)
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService });
 app.use((req: Request, _res: Response, next: NextFunction) => {
   (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService };
   next();
@@ -718,14 +776,38 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 // NEW-5: Rate limiters use in-memory store - correct for single-process deployment.
 //        Switch to external store (Redis) if multi-process scaling is needed.
 
-// Only start listening if this file is run directly (not imported for testing)
+// Only start listening if this file is run directly (not imported for testing).
+// #273 (O9): the synchronous Phase S block completes before the IIFE, app.listen and runBootstrap.
 if (!isTestRun) {
-  app.listen(PORT, () => {
-    console.log(`DAEMON//MASTER server running on http://localhost:${PORT}`);
-    // Bootstrap core rulebook into ChromaDB (idempotent, non-blocking)
-    runBootstrap({ db, markdownExtractor, vectorService, chromadb }).catch(err =>
-      console.error('[Server] Bootstrap error:', err)
-    );
+  // Boot checks (appendix §A): the heap limit, and the baseline drift only in compiled runs (under tsx the loader
+  // inflates heapUsed far above the measured baseline; .omc/state/issue-273-measurements.md §4, §8b).
+  const compiled = import.meta.url.endsWith('.js');
+  logHeapChecks({
+    heapLimit: v8.getHeapStatistics().heap_size_limit,
+    heapUsed: compiled ? process.memoryUsage().heapUsed : 0,
+  });
+  bootSequence({
+    phaseS: () => {
+      try {
+        return runPhaseSSync(startupDeps);
+      } catch (err: unknown) {
+        console.warn('[Server] Startup Phase S failed:', err instanceof Error ? err.message : String(err));
+        return { forceRebuild: [], cleanups: [] };
+      }
+    },
+    startIife: (phaseS) => {
+      const phaseSAsync = startPhaseSAsync(startupDeps, phaseS);
+      void startIife(phaseS, phaseSAsync);
+    },
+    listen: () => {
+      app.listen(PORT, () => {
+        console.log(`DAEMON//MASTER server running on http://localhost:${PORT}`);
+        // Bootstrap core rulebook into ChromaDB (idempotent, non-blocking)
+        runBootstrap({ db, markdownExtractor, vectorService, chromadb }).catch(err =>
+          console.error('[Server] Bootstrap error:', err)
+        );
+      });
+    },
   });
 }
 
