@@ -30,6 +30,8 @@ export interface RebuildDeps {
   vectorService: Pick<VectorizationService, 'removeVectorsByDocumentId' | 'vectorizeDocument'>;
   pdfStore?: Pick<PdfStore, 'renameTmp'>;
   log?: (line: string) => void;
+  /** #50: called once after a successful rebuild (outside every slot), e.g. to schedule the map pass. */
+  onRebuilt?: (id: string) => void;
 }
 
 export interface RebuildOptions {
@@ -153,5 +155,12 @@ export async function rebuildDocument(deps: RebuildDeps, id: string, derivedMdPa
     }
   }, { waitMs: INDEXING_SLOT_WAIT_MS });
   if (run.status === 'timeout') return 'busy';
+  if (run.value === 'ok') {
+    try {
+      deps.onRebuilt?.(id);
+    } catch {
+      log('[rebuild] post-rebuild hook failed');
+    }
+  }
   return run.value;
 }

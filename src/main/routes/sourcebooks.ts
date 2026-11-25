@@ -11,13 +11,14 @@ import Ajv from 'ajv';
 import { getDataDir } from '../utils/dataDir.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import {
-  DIRS, claimSwapFor, dropUnadoptedPlaceholder, extractStaged, hashFile, pdfStoreFor, recordImportFailure, runFreshImport,
+  DIRS, claimSwapFor, dropUnadoptedPlaceholder, extractStaged, hashFile, mapDepsFor, pdfStoreFor, recordImportFailure, runFreshImport,
   runStalePath, runSwapPath, sidecarNonceFor,
 } from '../services/sourcebooks/importPipeline.js';
 import { swapInFlight, swapPaths } from '../services/sourcebooks/editionSwap.js';
 import { supersededReply } from '../services/sourcebooks/importOutcomes.js';
 import { stageOf } from '../services/sourcebooks/queuedIds.js';
 import { rebuildDocument } from '../services/sourcebooks/rebuild.js';
+import { scheduleMapPass } from '../services/maps/mapPass.js';
 import { readSidecar } from '../services/sourcebooks/sidecar.js';
 import { isSidecarCurrent, recoveryWord } from '../services/recovery/types.js';
 import { RECOVERY_VERSION } from '../services/recovery/version.js';
@@ -878,7 +879,10 @@ router.post('/:id/re-index',
           const row = svc.db.getDatabase().prepare('SELECT pdf_source_hash FROM documents WHERE id = ?').get(id) as { pdf_source_hash: string | null } | undefined;
           const nonce = sidecarNonceFor(doc.source_name, row?.pdf_source_hash ?? null, cachePath);
           const result = await rebuildDocument(
-            { db: svc.db, dirs: DIRS, markdownExtractor: svc.markdownExtractor, vectorService: svc.vectorService, pdfStore: pdfStoreFor(svc.db) },
+            {
+              db: svc.db, dirs: DIRS, markdownExtractor: svc.markdownExtractor, vectorService: svc.vectorService, pdfStore: pdfStoreFor(svc.db),
+              onRebuilt: (rebuiltId) => { void scheduleMapPass(mapDepsFor(svc.db), rebuiltId); },
+            },
             id, cachePath, { writeStaging: false, nonce },
           );
           if (result === 'busy') console.log('[re-index] skipped: indexing busy'); // nosemgrep: console-log-express

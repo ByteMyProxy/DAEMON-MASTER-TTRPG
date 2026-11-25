@@ -1,4 +1,5 @@
 import type { NpcRow, NpcCreatePayload, NpcRelationRow, NpcInteractionRow, IntelRow, IntelCreatePayload } from '@shared/types/npc';
+import type { MapDetail, MapListResponse } from '@shared/types/maps';
 
 export class ApiError extends Error {
   public data: Record<string, unknown>;
@@ -124,6 +125,28 @@ function toQS(params?: Record<string, string | undefined>): string {
   }
   const s = sp.toString();
   return s ? `?${s}` : '';
+}
+
+// --- Maps API (#50) ---
+
+export function listMaps(
+  params?: { q?: string; documentId?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<MapListResponse> {
+  return apiClient.get<MapListResponse>(`/api/maps${toQS({
+    q: params?.q,
+    document_id: params?.documentId,
+    limit: params?.limit !== undefined ? String(params.limit) : undefined,
+  })}`, signal);
+}
+
+export function getMap(documentId: string, regionId: string, signal?: AbortSignal): Promise<MapDetail> {
+  return apiClient.get<MapDetail>(`/api/maps/${enc(documentId)}/${enc(regionId)}`, signal);
+}
+
+/** Image URL for an `<img src>`; only meaningful when `image_status === 'ready'`. */
+export function mapImageUrl(documentId: string, regionId: string): string {
+  return `${resolvedBaseUrl}/api/maps/${enc(documentId)}/${enc(regionId)}/image`;
 }
 
 // --- NPC API ---

@@ -18,6 +18,7 @@ import { AssignCharacterWindow } from '@/components/character/AssignCharacterWin
 import { AdjustEBWindow } from '@/components/market/AdjustEBWindow'
 import { KeyboardShortcutsPage } from '@/pages/KeyboardShortcutsPage'
 import { SourcebookAuditPage } from '@/pages/SourcebookAuditPage'
+import { MapsPage } from '@/pages/MapsPage'
 import { DiceTrayPanel } from '@/components/layout/DiceTrayPanel'
 import { ArchitectureGeneratorWindow } from '@/components/netrunning/ArchitectureGeneratorWindow'
 import { NetrunningWindow } from '@/components/netrunning/NetrunningWindow'
@@ -37,6 +38,7 @@ export type ComponentKey =
   | 'sourcebookCache'
   | 'sourcebookCatalog'
   | 'sourcebookAudit'
+  | 'maps'
   | 'missions'
   | 'world'
   | 'reputation'
@@ -165,6 +167,14 @@ export function registerComponents() {
       minHeight: 400,
       allowedProps: [],
     },
+    maps: {
+      title: 'Location Maps',
+      defaultWidth: 960,
+      defaultHeight: 680,
+      minWidth: 600,
+      minHeight: 400,
+      allowedProps: [],
+    },
     missions: {
       title: 'Missions',
       defaultWidth: 700,
@@ -288,6 +298,7 @@ export function registerComponents() {
     sourcebookCache: SourcebookCachePage,
     sourcebookCatalog: SourcebookCatalogPage,
     sourcebookAudit: SourcebookAuditPage,
+    maps: MapsPage,
     missions: MissionsPage,
     world: WorldPage,
     reputation: ReputationPage,

@@ -4,7 +4,9 @@ import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-lib
 import fs from 'fs';
 import path from 'path';
 
-const TEST_DB_DIR = './test-data-db';
+// Under the per-file DATA_DIR (vitest.setup.ts), never a fixed cwd path: two concurrent runs from the same checkout
+// shared `./test-data-db` and failed with `disk I/O error`.
+const TEST_DB_DIR = path.join(process.env.DATA_DIR as string, 'test-data-db');
 const TEST_DB = path.join(TEST_DB_DIR, 'test.sqlite');
 
 beforeEach(() => {
@@ -43,7 +45,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(35);
+    expect(version.version).toBe(36);
     db.close();
   });
 
@@ -465,7 +467,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(35);
+    expect(version.version).toBe(36);
     db2.close();
   });
 
@@ -533,7 +535,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(35);
+    expect(ver.version).toBe(36);
     db.close();
   });
 
@@ -762,7 +764,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(35);
+    expect(version.version).toBe(36);
     db.close();
   });
 
@@ -908,7 +910,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(35);
+    expect(version.version).toBe(36);
     db.close();
   });
 
@@ -930,7 +932,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(35);
+    expect(version.version).toBe(36);
     db.close();
   });
 
@@ -1049,7 +1051,7 @@ describe('V34 cyberware_hl_pending (#292)', () => {
   it('creates the pending-roll table', () => {
     const db = new DatabaseService(TEST_DB);
     const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(35);
+    expect(v.v).toBe(36);
     const cols = db.getDatabase().prepare('PRAGMA table_info(cyberware_hl_pending)').all() as Array<{ name: string; pk: number }>;
     expect(cols.map(c => c.name)).toEqual(['character_id', 'item_key', 'inventory_id', 'expr', 'dice', 'total', 'average', 'created_at', 'expires_at']);
     expect(cols.filter(c => c.pk > 0).sort((a, b) => a.pk - b.pk).map(c => c.name)).toEqual(['character_id', 'item_key']);
@@ -1096,7 +1098,7 @@ describe('V34 cyberware_hl_pending (#292)', () => {
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
     const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(35);
+    expect(v.v).toBe(36);
     expect(countPending(second!)).toBe(1);
     second!.close();
   });
@@ -1137,7 +1139,7 @@ describe('V35 picture-region recovery (#273)', () => {
   it('creates the four tables and the pdf_page_* columns on a fresh DB (version 35)', () => {
     const db = new DatabaseService(TEST_DB);
     const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(35);
+    expect(v.v).toBe(36);
     for (const t of ['document_picture_regions', 'document_retrieval_checks', 'chunk_regions', 'swap_journal']) {
       expect(columns(db, t).length).toBeGreaterThan(0);
     }
@@ -1159,7 +1161,7 @@ describe('V35 picture-region recovery (#273)', () => {
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
     const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(35);
+    expect(v.v).toBe(36);
     expect(count(second!, 'document_picture_regions')).toBe(1);
     expect(count(second!, 'swap_journal')).toBe(1);
     second!.close();
@@ -1237,6 +1239,90 @@ describe('V35 picture-region recovery (#273)', () => {
     expect(count(db, 'chunk_regions')).toBe(1);
     db.getDatabase().prepare("DELETE FROM documents WHERE id = 'd1'").run();
     expect(count(db, 'chunk_regions')).toBe(0);
+    db.close();
+  });
+});
+
+// Issue #50 (plan .omc/02_plans/resolved/issue-50.md Phase 1): V36 document_maps. Synthetic rows only.
+describe('V36 document_maps (#50)', () => {
+  const now = '2026-01-01T00:00:00.000Z';
+  const HEX64 = 'a'.repeat(64);
+  const HEX64B = 'b'.repeat(64);
+  function addDoc(db: DatabaseService, id: string): void {
+    db.getDatabase().prepare(`INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash, uploaded_at, status)
+      VALUES (?, 'global', NULL, ?, 'book.md', ?, ?, 'ready')`).run(id, `src-${id}`, `hash-${id}`, now);
+  }
+  function addMap(db: DatabaseService, docId: string, regionId: string, over: Record<string, unknown> = {}): void {
+    const r = { page: 29, title: 'NIGHT CITY', labels_json: '[]', markers_json: '[]', image_status: 'pending',
+      attempts: 0, width: null as number | null, height: null as number | null, render_version: 1, ...over };
+    db.getDatabase().prepare(`INSERT INTO document_maps (document_id, region_id, page, title, labels_json, markers_json,
+      image_status, attempts, width, height, render_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(docId, regionId, r.page, r.title, r.labels_json, r.markers_json, r.image_status, r.attempts, r.width,
+        r.height, r.render_version);
+  }
+  const count = (db: DatabaseService): number =>
+    (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM document_maps').get() as { n: number }).n;
+
+  it('creates document_maps and its (document_id, page) index on a fresh DB (version 36)', () => {
+    const db = new DatabaseService(TEST_DB);
+    const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
+    expect(v.v).toBe(36);
+    const cols = (db.getDatabase().prepare('PRAGMA table_info(document_maps)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toEqual(['document_id', 'region_id', 'page', 'title', 'labels_json', 'markers_json', 'image_status',
+      'attempts', 'width', 'height', 'render_version']);
+    const idx = (db.getDatabase().prepare('PRAGMA index_info(idx_document_maps_doc)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(idx).toEqual(['document_id', 'page']);
+    db.close();
+  });
+
+  it('migrates a v35 DB to v36 and re-runs idempotently, keeping rows', () => {
+    const first = new DatabaseService(TEST_DB);
+    addDoc(first, 'd1');
+    addMap(first, 'd1', HEX64);
+    first.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 36').run();
+    first.close();
+    let second: DatabaseService | undefined;
+    expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
+    const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
+    expect(v.v).toBe(36);
+    expect(count(second!)).toBe(1);
+    second!.close();
+  });
+
+  it('upgrades a real v35 schema (no document_maps table)', () => {
+    const first = new DatabaseService(TEST_DB);
+    first.getDatabase().exec('DROP TABLE document_maps');
+    first.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 36').run();
+    first.close();
+    const second = new DatabaseService(TEST_DB);
+    addDoc(second, 'd1');
+    expect(() => addMap(second, 'd1', HEX64)).not.toThrow();
+    second.close();
+  });
+
+  it('PK (document_id, region_id), CHECKs and ON DELETE CASCADE', () => {
+    const db = new DatabaseService(TEST_DB);
+    addDoc(db, 'd1');
+    addDoc(db, 'd2');
+    addMap(db, 'd1', HEX64);
+    addMap(db, 'd2', HEX64);
+    expect(() => addMap(db, 'd1', HEX64)).toThrow(/UNIQUE|PRIMARY/);
+    expect(() => addMap(db, 'd1', 'a'.repeat(63))).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { page: 0 })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { title: '' })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { title: 'x'.repeat(201) })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { labels_json: 'x'.repeat(65536) })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { markers_json: 'x'.repeat(65536) })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { image_status: 'done' })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'd1', HEX64B, { attempts: -1 })).toThrow(/CHECK/);
+    expect(() => addMap(db, 'nope', HEX64B)).toThrow(/FOREIGN KEY/);
+    addMap(db, 'd1', 'c'.repeat(64), { image_status: 'ready', width: 625, height: 417 });
+    addMap(db, 'd1', 'd'.repeat(64), { image_status: 'failed', attempts: 2 });
+    addMap(db, 'd1', 'e'.repeat(64), { image_status: 'too_large' });
+    addMap(db, 'd1', HEX64B, { title: 'x'.repeat(200), labels_json: 'x'.repeat(65535), markers_json: 'x'.repeat(65535) });
+    expect(count(db)).toBe(6);
+    db.getDatabase().prepare("DELETE FROM documents WHERE id = 'd1'").run();
+    expect(count(db)).toBe(1);
     db.close();
   });
 });
