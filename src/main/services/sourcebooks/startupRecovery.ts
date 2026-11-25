@@ -41,6 +41,8 @@ export interface StartupDeps {
   runSelfTest(id: string): Promise<unknown>;
   /** `extract(id, stagingPath)` + `reloadGameData()` + `syncGameData()`. */
   extract(id: string, stagingPath: string): Promise<void>;
+  /** #50: passed to every rebuild as `RebuildDeps.onRebuilt` (schedules the map pass). */
+  onRebuilt?: (id: string) => void;
   log?: (line: string) => void;
 }
 
@@ -202,7 +204,7 @@ interface DocRow {
 }
 
 function rebuildDeps(deps: StartupDeps): RebuildDeps {
-  return { db: deps.db, dirs: deps.dirs, markdownExtractor: deps.markdownExtractor, vectorService: deps.vectorService, pdfStore: deps.pdfStore, log: deps.log };
+  return { db: deps.db, dirs: deps.dirs, markdownExtractor: deps.markdownExtractor, vectorService: deps.vectorService, pdfStore: deps.pdfStore, log: deps.log, onRebuilt: deps.onRebuilt };
 }
 
 function docRow(database: Database.Database, id: string): DocRow | undefined {

@@ -5,6 +5,7 @@ import { detectNamedEntityPhrase, type HyDEService } from './HyDEService.js';
 import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import type { RerankService } from './RerankService.js';
 import type { DatabaseService } from '../database/sqlite.js';
+import { mapsForChunks } from '../maps/mapQueries.js';
 import type {
   SearchQuery,
   UnifiedSearchResult,
@@ -527,6 +528,34 @@ export class RAGSearchService {
   }
 
   /**
+   * #50 (map search, `GET /api/maps?q=`): retrieval over the ready global sources with no LLM call: one vector query
+   * per source (no `gamedata`), BM25 over ready global chunks, RRF merge. No HyDE, no decomposition, no reranker, no
+   * MMR, no parent swap, so the results are raw child chunks. `k` is clamped to 1..20.
+   */
+  async mapRetrieve(query: string, k: number): Promise<ChunkResult[]> {
+    const text = typeof query === 'string' ? query.trim().slice(0, 1000) : '';
+    if (!text) return [];
+    const limit = Math.min(Math.max(1, Math.floor(k) || 1), 20);
+    const arrays = await Promise.all(
+      this.globalSourceNames().map((sourceName) =>
+        this.vectorService.search({ scope: 'global', sourceName }, text, limit).catch((): ChunkResult[] => [])
+      )
+    );
+    const seen = new Set<string>();
+    const vector: ChunkResult[] = [];
+    for (const arr of this.dropNonReadyHits(arrays)) {
+      for (const chunk of arr) {
+        if (seen.has(chunk.chunk_id)) continue;
+        seen.add(chunk.chunk_id);
+        vector.push(chunk);
+      }
+    }
+    vector.sort((a, b) => b.score - a.score);
+    const bm25 = this.bm25Search({ query: text }, limit);
+    return rrfMerge(vector, bm25, limit);
+  }
+
+  /**
    * Delegates to RerankService when available and enabled.
    * Falls back to slicing the input to topK (already sorted by applySourceWeights)
    * when no reranker is configured or when the reranker is disabled.
@@ -919,6 +948,14 @@ export class RAGSearchService {
     type ScoredItem = { type: 'chunk' | 'entity'; content: string; relevance: number };
     const items: ScoredItem[] = [];
 
+    // #50 (Phase 4): the first map linked to each chunk (enabled, ready books only); a lookup failure adds no attribute.
+    let chunkMaps: ReturnType<typeof mapsForChunks> = new Map();
+    try {
+      chunkMaps = mapsForChunks(this.db, results.chunks, 3);
+    } catch {
+      console.warn('[RAGSearchService] getGMContext: map lookup failed');
+    }
+
     for (const chunk of results.chunks) {
       const escapedContent = escapeXml(chunk.content);
       const escapedFilename = escapeXml(chunk.metadata.filename);
@@ -940,9 +977,14 @@ export class RAGSearchService {
           }
         } catch { /* skip malformed tags */ }
       }
+      const firstMap = chunkMaps.get(chunk.chunk_id)?.[0];
+      // Title (<= 200 chars), book and page are book-derived text: escapeXml covers the whole value.
+      const mapAttr = firstMap
+        ? ` map="${escapeXml(`${firstMap.title.slice(0, 200)} (${firstMap.book} p.${firstMap.page})`)}"`
+        : '';
       items.push({
         type: 'chunk',
-        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}"${typeAttr}${tagsAttr}>\n      ${escapedContent}\n    </chunk>`,
+        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}"${typeAttr}${tagsAttr}${mapAttr}>\n      ${escapedContent}\n    </chunk>`,
         relevance: chunk.score,
       });
     }

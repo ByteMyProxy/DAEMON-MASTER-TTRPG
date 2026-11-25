@@ -16,12 +16,13 @@ import { markdownFileHash } from '../markdown/MarkdownExtractor.js';
 import type { ServiceRequest } from '../../server.js';
 import { createPdfConverter } from '../pdf/index.js';
 import type { PdfConverter } from '../pdf/PdfConverter.js';
+import { scheduleMapPass, type MapPassDeps } from '../maps/mapPass.js';
 import { runSelfTest, type SelfTestDeps, type SelfTestOptions } from '../rag/SelfTest.js';
 import { INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES } from '../recovery/caps.js';
 import { isSidecarCurrent } from '../recovery/types.js';
 import { DOCLING_FORMAT } from '../recovery/version.js';
 import { composeFromFiles, convertAndCompose, unlinkTmpCompanions, type ConversionDeps, type ConversionOk } from './conversion.js';
-import { sourcebookDirs } from './dirs.js';
+import { mapsDir, sourcebookDirs } from './dirs.js';
 import {
   claimSwap, disposablePlaceholderIds, runSwap, swapPaths, type SwapCoreDeps, type SwapDeps, type SwapDirs,
 } from './editionSwap.js';
@@ -48,6 +49,8 @@ export class ImportBusyError extends Error {
 }
 
 export const DIRS: SwapDirs = sourcebookDirs();
+/** #50: rendered map crops, `<MAPS_DIR>/<pdf_sha>/<region_id>.png` (derived, regenerable). */
+export const MAPS_DIR = mapsDir();
 
 const pdfStores = new WeakMap<object, PdfStore>();
 
@@ -55,7 +58,7 @@ const pdfStores = new WeakMap<object, PdfStore>();
 export function pdfStoreFor(db: { getDatabase(): Database.Database }): PdfStore {
   let store = pdfStores.get(db);
   if (!store) {
-    store = createPdfStore({ pdfDir: DIRS.pdfDir, db });
+    store = createPdfStore({ pdfDir: DIRS.pdfDir, db, mapsDir: MAPS_DIR });
     pdfStores.set(db, store);
   }
   return store;
@@ -69,8 +72,16 @@ function conversionDeps(svc: Services, converter: PdfConverter): ConversionDeps 
   return { db: svc.db, dirs: DIRS, pdfStore: pdfStoreFor(svc.db), converter };
 }
 
+/** #50: the map pass dependencies (kept PDFs of this database, `MAPS_DIR`). */
+export function mapDepsFor(db: { getDatabase(): Database.Database }): MapPassDeps {
+  return { db, mapsDir: MAPS_DIR, pdfStore: pdfStoreFor(db) };
+}
+
 function rebuildDepsFor(svc: Services): RebuildDeps {
-  return { db: svc.db, dirs: DIRS, markdownExtractor: svc.markdownExtractor, vectorService: svc.vectorService, pdfStore: pdfStoreFor(svc.db) };
+  return {
+    db: svc.db, dirs: DIRS, markdownExtractor: svc.markdownExtractor, vectorService: svc.vectorService, pdfStore: pdfStoreFor(svc.db),
+    onRebuilt: (id) => { void scheduleMapPass(mapDepsFor(svc.db), id); },
+  };
 }
 
 /** The self-test dependencies (plan Phase 6; `bm25` wired to `selfTestBm25`); the retry rebuilds from `md_cache_path`. */
@@ -312,6 +323,7 @@ export async function runFreshImport(input: FreshImportInput): Promise<void> {
       }
       store.release(pdfHash);
       retainedSha = null;
+      void scheduleMapPass(mapDepsFor(svc.db), slot.value.docId);
       console.log(`[Sourcebooks] RAG pipeline complete for ${sanitizeLog(sourceName)}: ${slot.value.chunks} chunks`); // nosemgrep: console-log-express
       await runSelfTestFor(svc, slot.value.docId);
       if (slot.value.staged) await extractStagedSafely(svc, slot.value.docId, sourceName, p.staging.final);
@@ -493,6 +505,8 @@ export async function runSwapPath(input: SwapPathInput): Promise<void> {
   const { svc, newId, oldId, sourceName: name, pdfPath, pdfHash, filename, fileSize } = input;
   try {
     const outcome = await runSwap(swapDepsFor(svc, pdfPath), { newId, name, oldId, newPdfSha: pdfHash, filename, fileSizeBytes: fileSize });
+    if (outcome === 'swapped') void scheduleMapPass(mapDepsFor(svc.db), newId);
+    else if (outcome === 'adopted_same_text') void scheduleMapPass(mapDepsFor(svc.db), oldId);
     console.log(`[Sourcebooks] Swap for ${sanitizeLog(name)}: ${outcome}`); // nosemgrep: console-log-express
   } catch (err) {
     console.error(`[Sourcebooks] Swap error for ${sanitizeLog(name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
