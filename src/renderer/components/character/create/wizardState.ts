@@ -544,11 +544,16 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
     fashionItems: (character.fashion || []),
     programSelections: (character.gear || [])
       .filter((g): g is GearItem => typeof g !== 'string' && g.category === 'Program')
-      .map(g => {
+      .map((g): ProgramSelection => {
         const cat = getNetrunnerPrograms().find(p => p.name === g.name);
-        return cat ? { name: cat.name, cost: cat.cost, type: cat.type as string, slot_cost: cat.slot_cost ?? 1 } : null;
-      })
-      .filter((p): p is ProgramSelection => p !== null),
+        if (cat) {
+          // A catalog program without slot_cost is in practice a cyberdeck (0 slots, gamedata.ts slot_cost doc).
+          return { name: cat.name, cost: cat.cost, type: cat.type as string, slot_cost: cat.slot_cost ?? (cat.type === 'cyberdeck' ? 0 : 1) };
+        }
+        // Not in the current catalog (empty/partial): keep the saved row so saving does not drop it.
+        const cost = typeof g.cost === 'number' && Number.isFinite(g.cost) && g.cost >= 0 ? g.cost : 0;
+        return { name: g.name, cost, type: 'unknown', slot_cost: 1 };
+      }),
     sourcebookFilter: 'all',
   };
 }

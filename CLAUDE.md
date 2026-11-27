@@ -127,6 +127,7 @@ Multi-step wizard at `src/renderer/components/character/create/`:
 - Steps: Basics → Stats → Skills → Gear/Weapons → Armor → Cyberware → Review
 - `compliance.ts` / `randomize.ts` — Validation and auto-fill helpers
 - Budget system: 2550eb equipment + 800eb fashion, 62 stat points, 86 skill points
+- Catalog (#251): steps read the hydrated snapshot only through `useWizardCatalog()` (memoised on `catalogStore.snapshotVersion`, so an import shows up without a reload); never fetch a catalog endpoint from a step. Any memo over `computeEquipmentBudget`/`checkCompliance` must include `snapshotVersion` in its deps (they price from the snapshot). Each section shows `CatalogNotice` (loading, error, empty, examples-only, sourcebook filter with no match; fixed text, code-supplied label). Selections missing from the catalog are counted as `unpriced` (one `info` `catalogPricing` warning, count only, never blocks Finish), stay visible and removable, and `startingMoney()` never refunds their cost
 
 ### Game Data Layer
 
