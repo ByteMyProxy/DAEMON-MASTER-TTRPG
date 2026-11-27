@@ -1,6 +1,8 @@
+import { useMemo } from 'react'
 import { motion } from 'framer-motion'
 import type { ActiveProgram } from '@shared/types/netrun'
 import { getProgramByName } from '@shared/data/GameDataLoader'
+import { useCatalogStore } from '@/state/catalogStore'
 import { ProgramTooltip } from '@/components/character/create/ItemTooltip'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
@@ -18,32 +20,35 @@ function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: num
   )
 }
 
-const TYPE_COLORS: Record<string, string> = {
+// Map, not a plain object: program type/status are stored run-state strings (never index a prototype)
+const TYPE_COLORS: ReadonlyMap<string, string> = new Map(Object.entries({
   attacker: '#FF4466',
   defender: '#00BFFF',
   booster: '#00FF94',
   anti_program: '#FF4466',
   anti_personnel: '#FF4466',
   hardware: '#8BBFD4',
-}
+}))
 
-const TYPE_BADGES: Record<string, string> = {
+// Map, not a plain object: program type/status are stored run-state strings (never index a prototype)
+const TYPE_BADGES: ReadonlyMap<string, string> = new Map(Object.entries({
   attacker: 'ATK',
   defender: 'DEF',
   booster: 'BST',
   anti_program: 'ATK',
   anti_personnel: 'ATK',
   hardware: 'HW',
-}
+}))
 
-const STATUS_COLORS: Record<string, string> = {
+// Map, not a plain object: program type/status are stored run-state strings (never index a prototype)
+const STATUS_COLORS: ReadonlyMap<string, string> = new Map(Object.entries({
   ready: '#00FF94',
   rezzed: '#00BFFF',
   deactivated: '#FF6B00',
   derezzed: '#FF6B00',
   spent: '#4A7A9A',
   destroyed: '#FF2040',
-}
+}))
 
 interface ProgramRowProps {
   program: ActiveProgram
@@ -51,15 +56,17 @@ interface ProgramRowProps {
 }
 
 export function ProgramRow({ program, onRezz }: ProgramRowProps) {
-  const typeColor = TYPE_COLORS[program.type] ?? '#8BBFD4'
-  const typeBadge = TYPE_BADGES[program.type] ?? 'HW'
-  const statusColor = STATUS_COLORS[program.status ?? 'ready'] ?? '#8BBFD4'
+  const typeColor = TYPE_COLORS.get(program.type) ?? '#8BBFD4'
+  const typeBadge = TYPE_BADGES.get(program.type) ?? 'HW'
+  const statusColor = STATUS_COLORS.get(program.status ?? 'ready') ?? '#8BBFD4'
   const isDestroyed = program.status === 'destroyed'
   const canRestore = program.status === 'derezzed' || program.status === 'deactivated'
   const canRezz = onRezz &&
     (program.type === 'booster' || program.type === 'defender') &&
     (program.status === 'ready' || program.status === undefined)
-  const catalogEntry = getProgramByName(program.name)
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  const catalogEntry = useMemo(() => getProgramByName(program.name), [program.name, catalogVersion])
 
   return (
     <div

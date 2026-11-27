@@ -11,7 +11,7 @@ let campaignId: string;
 
 // Helper to set up world state with a character
 async function setupCharacter(cId: string, overrides: Record<string, unknown> = {}) {
-  const wsDir = path.join(getDataDir(), 'campaigns', cId);
+  const wsDir = path.join(getDataDir(), 'campaigns', cId); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture: ids and names are test-generated constants inside the per-file temp DATA_DIR, never user input
   await fs.mkdir(wsDir, { recursive: true });
   const worldState = {
     character: {
@@ -33,7 +33,7 @@ async function setupCharacter(cId: string, overrides: Record<string, unknown> = 
     reputation: { base: 0, faction_modifiers: {} },
     corpo_heat: { level: 0, decay: 0.1, sources: [] }
   };
-  await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify(worldState, null, 2));
+  await fs.writeFile(path.join(wsDir, 'world-state.json'), JSON.stringify(worldState, null, 2)); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture: ids and names are test-generated constants inside the per-file temp DATA_DIR, never user input
 }
 
 // ================================================================
@@ -72,6 +72,23 @@ describe('Game API - dice roll', () => {
       .post('/api/game/roll')
       .send({ stat: 11, skill: 5, dv: 15 });
     expect(res.status).toBe(400);
+  });
+
+  // #252: RAW "When You Don't Have A Skill" is level 0; skill is an integer 0-10
+  it('POST /api/game/roll - accepts skill 0', async () => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 7, skill: 0, dv: 15 });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('total');
+  });
+
+  it.each([-1, 11, 2.5])('POST /api/game/roll - rejects skill %s', async (skill) => {
+    const res = await request(app)
+      .post('/api/game/roll')
+      .send({ stat: 7, skill, dv: 15 });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('skill must be an integer between 0 and 10');
   });
 
   it('POST /api/game/roll - rejects negative dv', async () => {
@@ -144,6 +161,24 @@ describe('Game API - combat', () => {
       .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 5, weapon_damage: '2d6', dv: 13, attack_kind: 'melee' });
     expect(res.status).toBe(200);
     if (res.body.attack.hit) expect(res.body.damage.attack_kind).toBe('melee');
+  });
+
+  // #252 T1-1: RAW "When You Don't Have A Skill" is level 0
+  it('POST /api/game/attack - accepts attacker_skill 0', async () => {
+    await setupCharacter(campaignId);
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 0, weapon_damage: '2d6', dv: 13, location: 'body' });
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('attack');
+  });
+
+  it.each([-1, 11, 2.5])('POST /api/game/attack - rejects attacker_skill %s', async (attacker_skill) => {
+    const res = await request(app)
+      .post('/api/game/attack')
+      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill, weapon_damage: '2d6', dv: 13, location: 'body' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('attacker_skill must be an integer between 0 and 10');
   });
 
   it('POST /api/game/attack - rejects attack_kind kick', async () => {

@@ -179,7 +179,8 @@ export class CombatService {
     return rows.filter((r): r is InjuryRow => {
       if (!r || typeof r !== 'object') return false;
       const row = r as Record<string, unknown>;
-      return typeof row.name === 'string' && (row.location === 'head' || row.location === 'body') && isIntIn(row.roll, 2, 12);
+      // #258 example rows are placeholders, not the Core Rulebook table: never rolled or used as treatment text
+      return row.source !== 'template' && typeof row.name === 'string' && (row.location === 'head' || row.location === 'body') && isIntIn(row.roll, 2, 12);
     });
   }
 

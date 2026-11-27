@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useCombatStore, orderedCombatantIds, PLAYER_ID } from '@/state/combatStore';
 import type { CombatActionResult, NpcCombatant } from '@/state/combatStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
@@ -18,6 +18,9 @@ import {
   DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
 import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
+import { useCatalogStore } from '@/state/catalogStore';
+import { CatalogNotice } from '@/components/catalog/CatalogNotice';
+import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { apiClient } from '@/lib/api';
 import { STABILIZE_SKILLS } from '@shared/combat/rules';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
@@ -30,8 +33,8 @@ import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge,
-  hasActiveCrackedSkull, injuryKey, injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice,
-  weaponAttackKind, woundLabel,
+  hasActiveCrackedSkull, injuryKey, injuryStatus, martialArtsLevel, rangedSkillChoices, skillLevel, stabilizeDvFor,
+  treatmentChoice, weaponAttackSkill, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[] — type guard required
@@ -79,6 +82,8 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
   const [dv, setDv] = useState('15');
   const [location, setLocation] = useState<'head' | 'body'>('body');
   const [kind, setKind] = useState<AttackKind | ''>('');
+  // Player-chosen ranged weapon skill when the weapon's skill is unknown (never guessed)
+  const [chosenSkill, setChosenSkill] = useState('');
   const [bodyDamage, setBodyDamage] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -92,11 +97,14 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
   }, [equipped.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const weapon = equipped.find((w) => w.name === selectedWeapon);
-  const catalogMatch = getWeapons().find((w) => w.name === selectedWeapon);
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  const catalogMatch = useMemo(() => getWeapons().find((w) => w.name === selectedWeapon), [selectedWeapon, catalogVersion]);
   const maLevel = martialArtsLevel(character);
-  const kindOptions = attackKindOptions(catalogMatch?.skill, weapon !== undefined, maLevel);
+  // Without a catalog skill the weapon type decides (catalog row's type, else the stored weapon type)
+  const kindOptions = attackKindOptions(catalogMatch?.skill, weapon !== undefined, maLevel, catalogMatch?.type ?? weapon?.type);
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
-  const defaultKind = weapon ? weaponAttackKind(catalogMatch?.skill) : 'brawling';
+  const defaultKind = weapon ? kindOptions[0] : 'brawling';
   const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
   const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
   const bodyDice = bodyDamageDice(activeKind, character);
@@ -106,11 +114,15 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
     if (bodyDice) setBodyDamage(bodyDice);
   }, [activeKind, bodyDice]);
 
+  // Weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
+  const resolvedWeaponSkill = usesBody ? null : weaponAttackSkill(activeKind, catalogMatch?.skill);
+  const needsSkillChoice = !usesBody && weapon !== undefined && resolvedWeaponSkill === null;
   const skillName =
     activeKind === 'brawling' ? 'Brawling'
       : activeKind === 'martial_arts' ? 'Martial Arts'
-        : catalogMatch?.skill ?? 'Athletics';
-  const level = activeKind === 'martial_arts' ? maLevel : skillLevel(character, skillName) ?? 2;
+        : resolvedWeaponSkill ?? chosenSkill;
+  // RAW "When You Don't Have A Skill": STAT + 1d10, i.e. level 0
+  const level = activeKind === 'martial_arts' ? maLevel : skillName === '' ? 0 : skillLevel(character, skillName) ?? 0;
   const statName = attackStatName(activeKind);
   const statValue = character.stats?.[statName] ?? 6;
   const damage = usesBody ? bodyDamage.trim() : weapon?.damage ?? '';
@@ -119,6 +131,7 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
 
   const handleAttack = async () => {
     if (!usesBody && !weapon) return;
+    if (needsSkillChoice && chosenSkill === '') return;
     const parsedDv = parseInt(dv, 10);
     if (isNaN(parsedDv) || parsedDv < 1 || parsedDv > 30) {
       setError('DV must be a number between 1 and 30');
@@ -170,7 +183,7 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
           {equipped.length > 0 && (
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" id="attack-weapon-label">Weapon</label>
-              <Select value={selectedWeapon} onValueChange={(v) => { setSelectedWeapon(v); setKind(''); }}>
+              <Select value={selectedWeapon} onValueChange={(v) => { setSelectedWeapon(v); setKind(''); setChosenSkill(''); }}>
                 <SelectTrigger aria-labelledby="attack-weapon-label">
                   <SelectValue placeholder="Select weapon" />
                 </SelectTrigger>
@@ -200,9 +213,24 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
           <div className="space-y-1">
             <label className="text-xs text-muted-foreground">Skill (auto)</label>
             <div className="h-9 flex items-center text-sm font-mono px-3 rounded border border-border bg-surface/50">
-              {statName} {statValue} + {skillName} lv {level}
+              {statName} {statValue} + {skillName || '—'} lv {level}
             </div>
           </div>
+          {needsSkillChoice && (
+            <div className="space-y-1">
+              <label className="text-xs text-muted-foreground" id="attack-skill-label">Weapon skill</label>
+              <Select value={chosenSkill} onValueChange={setChosenSkill}>
+                <SelectTrigger aria-labelledby="attack-skill-label" aria-required="true">
+                  <SelectValue placeholder="Choose a skill" />
+                </SelectTrigger>
+                <SelectContent>
+                  {rangedSkillChoices(character).map((c) => (
+                    <SelectItem key={c.name} value={c.name}>{c.name} ({c.level})</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {usesBody && (
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="attack-body-damage">
@@ -235,6 +263,9 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
           </div>
         </div>
 
+        {needsSkillChoice && (
+          <p className="text-xs text-warning" role="status">{weaponSkillNotice(catalogMatch !== undefined)}</p>
+        )}
         {location === 'head' && (
           <p className="text-xs text-muted-foreground">
             Aimed Shot: -8 to hit, single shot only. Damage through head SP is doubled
@@ -247,7 +278,7 @@ function AttackForm({ campaignId, character, targetInjuries, setLastResult, fetc
 
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
 
-        <Button onClick={handleAttack} disabled={loading || (!usesBody && !weapon)} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || (!usesBody && !weapon) || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 
@@ -326,6 +357,10 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   const [shieldError, setShieldError] = useState<string | null>(null);
   const [shieldWarning, setShieldWarning] = useState<string | null>(null);
   const setEquipped = useInventoryStore((s) => s.setEquipped);
+  // #258 example rows are never used as treatment text; re-read when the catalog snapshot changes
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  const injuryCatalog = useMemo(() => withoutTemplates(getCriticalInjuries()), [catalogVersion]);
 
   // Shield state comes only from the combat status (the campaign character's inventory), never from
   // inventoryStore.items, which may hold another character's inventory.
@@ -493,7 +528,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   // Treatable = not permanently treated (active or quick-fixed)
   const treatableInjuries = status?.critical_injuries.filter((i) => !i.treated) ?? [];
   const injury = treatableInjuries.find((i) => injuryKey(i) === selectedInjury);
-  const choice = injury ? treatmentChoice(injury, treatKind, getCriticalInjuries()) : null;
+  const choice = injury ? treatmentChoice(injury, treatKind, injuryCatalog) : null;
   const treatOptions = choice?.ok ? choice.options : [];
   const activeTreatSkill = treatOptions.some((o) => o.skill === treatSkill) ? treatSkill : treatOptions[0]?.skill ?? '';
   const treatDv = treatOptions.find((o) => o.skill === activeTreatSkill)?.dv;
@@ -1178,6 +1213,13 @@ export function CombatPage() {
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
   const { activeCharacter, fetchCharacter } = useCharacterStore();
   const { registerContext, unregisterContext } = useGMContextStore();
+  const catalogStatus = useCatalogStore((s) => s.status);
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const catalogRows = useMemo(
+    () => ({ weapons: getWeapons(), injuries: getCriticalInjuries() }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
+    [catalogVersion],
+  );
 
   // Bootstrap activeCampaign on mount (handles direct navigation to /combat)
   useEffect(() => {
@@ -1231,6 +1273,12 @@ export function CombatPage() {
 
   return (
     <div className="p-6 space-y-6 h-full overflow-y-auto">
+      <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.weapons)} label="weapons" />
+      <CatalogNotice
+        availability={catalogAvailability(catalogStatus, catalogVersion, catalogRows.injuries)}
+        label="critical injuries"
+        detail="Critical Injuries from combat are not recorded until the table is in the catalog."
+      />
       {error && (
         <div
           className="rounded-md border border-danger/50 bg-danger/10 p-3 text-danger text-sm flex items-center justify-between cursor-pointer"

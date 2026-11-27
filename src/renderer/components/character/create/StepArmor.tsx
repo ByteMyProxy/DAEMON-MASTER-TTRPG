@@ -7,7 +7,7 @@ import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { shieldArmors, slotArmors } from './armorSlots';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
-import { CatalogNotice } from './CatalogNotice';
+import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
