@@ -442,6 +442,17 @@ router.get('/extraction-summary', async (req: Request, res: Response, next: Next
   } catch (err) { next(err); }
 });
 
+// GET /api/sourcebooks/onboarding (#254): one fixed word from what GameDataService loaded; reads no rows.
+router.get('/onboarding', (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    // no-store: the word changes when the core import finishes; never serve a cached one.
+    res.set('Cache-Control', 'no-store').json({ core_rulebook: svc.gameDataService.getCoreStatus() });
+  } catch (error) {
+    next(error);
+  }
+});
+
 // GET /api/sourcebooks
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
