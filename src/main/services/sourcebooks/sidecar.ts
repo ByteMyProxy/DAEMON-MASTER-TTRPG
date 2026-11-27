@@ -4,8 +4,14 @@ import fs from 'fs';
 import { SIDECAR_MAX_READ } from '../recovery/caps.js';
 import { isTransientPartialReason, type Sidecar } from '../recovery/types.js';
 
-/** The fields `rebuildDocument` carries from the previous sidecar when `pdf_sha256` is unchanged (R4, N4-2). */
-export const PHASE_R_FIELDS = ['phase_r_skipped_version', 'phase_r_partial_retry_version', 'phase_r_attempts'] as const;
+/**
+ * The fields `rebuildDocument` carries from the previous sidecar when `pdf_sha256` is unchanged (R4, N4-2), plus the
+ * #333 Phase D attempt record and give-up marker.
+ */
+export const PHASE_R_FIELDS = [
+  'phase_r_skipped_version', 'phase_r_partial_retry_version', 'phase_r_attempts',
+  'phase_d_attempts', 'phase_d_skipped_signature',
+] as const;
 
 /** Parses a sidecar file; null when absent, over the cap, not JSON or not an object. Never throws. */
 export function readSidecar(p: string): (Sidecar & Record<string, unknown>) | null {

@@ -31,7 +31,10 @@ import { sweepOrphanAnswers } from '../recovery/llmAssist/cache.js';
 import { hashFromEncoded } from '../recovery/llmAssist/hash.js';
 import { overlayForEncoded, overlayForPdf } from '../recovery/llmAssist/overlay.js';
 import {
+  CONVERSION_KEYS,
+  NONCE_RE,
   SHA256_RE,
+  conversionStamp,
   newNonce,
   type ComposeImportRequest,
   type ComposeOverlayEntry,
@@ -323,6 +326,25 @@ function writeDerived(p: SwapPaths, md: string): number {
   return bytes;
 }
 
+/**
+ * #333: where a sidecar's conversion keys come from. A full conversion stamps its converter's `kind`; file mode
+ * composes from the OLD conversion outputs, so it carries the previous sidecar's conversion keys (absent stays absent).
+ */
+type SidecarConversion = { kind: string | undefined; log: (line: string) => void } | { carry: Record<string, unknown> };
+
+let kindMissingLogged = false;
+
+/** Copies only the `CONVERSION_KEYS` that `from` holds as own primitive (string / number) values. */
+function pickConversion(from: Record<string, unknown>): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const k of CONVERSION_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(from, k)) continue;
+    const v = from[k];
+    if (typeof v === 'string' || typeof v === 'number') out[k] = v;
+  }
+  return out;
+}
+
 function buildSidecar(input: {
   pdfSha: string;
   nonce: string;
@@ -335,15 +357,15 @@ function buildSidecar(input: {
   compose: 'ok' | 'fallback';
   suppressed: number;
   carry: Record<string, unknown> | null;
+  conversion: SidecarConversion;
 }): Sidecar & Record<string, unknown> {
   const md = fs.readFileSync(input.mdTmpPath, 'utf8');
+  // The conversion keys are assigned below (stamped or carried).
   const sc: Sidecar & Record<string, unknown> = {
     format: SIDECAR_FORMAT,
     pdf_sha256: input.pdfSha,
     nonce: input.nonce,
     recovery_version: RECOVERY_VERSION,
-    docling_format: DOCLING_FORMAT,
-    textlayer_format: TEXTLAYER_FORMAT,
     md_sha: markdownFileHash(md),
     counts: input.counts,
     hidden_counts: input.hiddenCounts,
@@ -353,6 +375,20 @@ function buildSidecar(input: {
     compose: input.compose,
     suppressed_content_words: input.suppressed,
   };
+  const conv = input.conversion;
+  if ('carry' in conv) {
+    Object.assign(sc, pickConversion(conv.carry));
+  } else if (typeof conv.kind === 'string') {
+    Object.assign(sc, conversionStamp(conv.kind));
+  } else {
+    // A converter with no `kind` at runtime (an old mock): the two formats only, so the sidecar reads as the baseline.
+    sc.docling_format = DOCLING_FORMAT;
+    sc.textlayer_format = TEXTLAYER_FORMAT;
+    if (!kindMissingLogged) {
+      kindMissingLogged = true;
+      conv.log('[conversion] converter kind missing');
+    }
+  }
   carryPhaseRFields(sc, input.carry);
   return sc;
 }
@@ -370,6 +406,14 @@ export interface ConvertInput {
   pdfSha: string;
   /** The previous sidecar's `phase_r_*` fields when the hash is unchanged (R4); null resets them. */
   carry?: Record<string, unknown> | null;
+  /**
+   * #333: the previous sidecar's nonce, passed ONLY by a same-sha re-conversion (Phase D, Phase R O10) after checking
+   * `sc.pdf_sha256 === pdfSha`, so unchanged Docling output gives a byte-identical derived md. Used only when it
+   * matches `NONCE_RE`; otherwise a fresh nonce is drawn. Never pass it across a different sha.
+   */
+  nonce?: string;
+  /** #333: the `doclingSlot` wait; default `DOCLING_SLOT_WAIT_MS` (Phase D passes `PHASE_D_SLOT_WAIT_MS`). */
+  slotWaitMs?: number;
   /** Tests: a scheduler with lowered caps. */
   scheduler?: ImportScheduler;
 }
@@ -382,7 +426,7 @@ export interface ConvertInput {
 export async function convertAndCompose(deps: ConversionDeps, input: ConvertInput): Promise<ConversionOutcome> {
   const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
   const p = swapPaths(deps.dirs, input.name);
-  const nonce = newNonce();
+  const nonce = input.nonce !== undefined && NONCE_RE.test(input.nonce) ? input.nonce : newNonce();
   const scheduler = input.scheduler ?? new ImportScheduler();
   const acc = new RegionAccumulator();
   await deps.pdfStore.stage(input.pdfSha, input.pdfPath);
@@ -407,7 +451,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
       fs.mkdirSync(path.dirname(p.docling.tmp), { recursive: true });
       fs.writeFileSync(p.docling.tmp, md);
       return { over: false as const };
-    }, { waitMs: DOCLING_SLOT_WAIT_MS });
+    }, { waitMs: input.slotWaitMs ?? DOCLING_SLOT_WAIT_MS });
     if (converted.status === 'timeout') return { status: 'busy' };
     if (converted.value.over) return { status: 'over_cap' };
     for (const r of scheduler.reasons) acc.reasons.add(r);
@@ -485,7 +529,7 @@ async function composeStage(deps: ConversionDeps, s: {
   const sidecar = buildSidecar({
     pdfSha: s.pdfSha, nonce, mdTmpPath: p.md.tmp, counts, hiddenCounts: response?.sidecarCounts?.hidden_counts ?? acc.hiddenCounts,
     mismatchPages: mismatch, textlayerStatus: acc.status, partialReasons: [...acc.reasons], compose: composed.compose,
-    suppressed: response?.suppressedContentWords ?? 0, carry: s.carry,
+    suppressed: response?.suppressedContentWords ?? 0, carry: s.carry, conversion: { kind: deps.converter.kind, log: s.log },
   });
   fs.writeFileSync(p.sidecar.tmp, JSON.stringify(sidecar));
   return {
@@ -546,7 +590,7 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
     hiddenCounts: r.sidecarCounts?.hidden_counts ?? previous.hidden_counts ?? {},
     mismatchPages: r.sidecarCounts?.page_box_mismatch_pages ?? previous.page_box_mismatch_pages ?? 0,
     textlayerStatus: previous.textlayer_status === 'partial' ? 'partial' : 'ok', partialReasons, compose: 'ok',
-    suppressed: r.suppressedContentWords ?? 0, carry: previous,
+    suppressed: r.suppressedContentWords ?? 0, carry: previous, conversion: { carry: previous },
   });
   fs.writeFileSync(p.sidecar.tmp, JSON.stringify(sidecar));
   const reports = r.regions ?? [];

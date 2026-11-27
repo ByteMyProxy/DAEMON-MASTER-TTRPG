@@ -11,7 +11,17 @@
 //
 // The appendix §B.3 grep rule applies to this directory (no locale comparison, Intl, Date or random).
 import { randomBytes } from 'crypto';
-import { SIDECAR_FORMAT, DOCLING_FORMAT, TEXTLAYER_FORMAT, RECOVERY_VERSION } from './version.js';
+import { PHASE_R_MAX_ATTEMPTS } from './caps.js';
+import {
+  SIDECAR_FORMAT,
+  DOCLING_FORMAT,
+  TEXTLAYER_FORMAT,
+  RECOVERY_VERSION,
+  DOCLING_SERVE_VERSION,
+  CONVERTER_VERSION,
+  TEXTLAYER_VERSION,
+  CONVERSION_BASELINE,
+} from './version.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Geometry and regions
@@ -148,8 +158,9 @@ export interface Sidecar {
   pdf_sha256: string;
   nonce: string;
   recovery_version: number;
-  docling_format: number;
-  textlayer_format: number;
+  /** #333 conversion keys: stamped by a full conversion, carried by file mode (absent stays absent). */
+  docling_format?: number;
+  textlayer_format?: number;
   /** `markdownFileHash` of the derived `<name>.md`. */
   md_sha: string;
   /** Region counts keyed by `RegionOutcome` word. */
@@ -166,6 +177,15 @@ export interface Sidecar {
   /** O10: the `RECOVERY_VERSION` whose Phase R already retried a transient partial from the kept PDF. */
   phase_r_partial_retry_version?: number;
   phase_r_attempts?: { version: number; count: number };
+  /** #333 conversion stamps; an absent stamp means `CONVERSION_BASELINE` (`isConversionCurrent`). */
+  converter_kind?: string;
+  docling_version?: string;
+  converter_version?: number;
+  textlayer_version?: number;
+  /** #333 Phase D: attempts at the current `conversionSignature()`, counted before converting. */
+  phase_d_attempts?: { signature: string; count: number };
+  /** #333 Phase D: the signature Phase D gave up on (3 failures or `over_cap`). */
+  phase_d_skipped_signature?: string;
 }
 
 function isStringArray(v: unknown): v is string[] {
@@ -173,9 +193,11 @@ function isStringArray(v: unknown): v is string[] {
 }
 
 /**
- * The one staleness predicate (appendix §H.0, NEW-2, NEW-3, R11). True only when the sidecar is present and
- * shape-valid, bound to `expectSha`, at every current version, not a compose fallback, its gz exists, and it is not
- * a partial with a transient reason. No other code compares sidecar fields to decide staleness.
+ * The RECOVERY staleness predicate (appendix §H.0, NEW-2, NEW-3, R11). True only when the sidecar is present and
+ * shape-valid, bound to `expectSha`, at the current sidecar format and `RECOVERY_VERSION`, not a compose fallback,
+ * its gz exists, and it is not a partial with a transient reason. Conversion staleness (Docling/text-layer formats
+ * and versions) is `isConversionCurrent` (#333): a file-mode rebuild carries the old conversion stamps and must
+ * still become recovery-current.
  */
 export function isSidecarCurrent(
   sc: unknown,
@@ -188,12 +210,84 @@ export function isSidecarCurrent(
   if (typeof s.pdf_sha256 !== 'string' || s.pdf_sha256 !== expectSha) return false;
   if (s.format !== SIDECAR_FORMAT) return false;
   if (s.recovery_version !== RECOVERY_VERSION) return false;
-  if (s.docling_format !== DOCLING_FORMAT) return false;
-  if (s.textlayer_format !== TEXTLAYER_FORMAT) return false;
   if (s.compose === 'fallback') return false;
   if (!opts.gzExists) return false;
   if (s.textlayer_status === 'partial' && s.partial_reasons.some(isTransientPartialReason)) return false;
   return true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Conversion stamps (#333)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The six sidecar keys that describe the conversion; file mode carries them, a full conversion stamps them. */
+export const CONVERSION_KEYS = Object.freeze([
+  'converter_kind', 'docling_format', 'textlayer_format', 'docling_version', 'converter_version', 'textlayer_version',
+] as const);
+
+/** `"<DOCLING_FORMAT>:<TEXTLAYER_FORMAT>:<DOCLING_SERVE_VERSION>:<CONVERTER_VERSION>:<TEXTLAYER_VERSION>"`. */
+export function conversionSignature(): string {
+  return `${DOCLING_FORMAT}:${TEXTLAYER_FORMAT}:${DOCLING_SERVE_VERSION}:${CONVERTER_VERSION}:${TEXTLAYER_VERSION}`;
+}
+
+/** The conversion keys a full conversion by `kind` writes; the three versions only for docling-http output. */
+export function conversionStamp(kind: string): Record<string, string | number> {
+  const stamp: Record<string, string | number> = {
+    converter_kind: kind, docling_format: DOCLING_FORMAT, textlayer_format: TEXTLAYER_FORMAT,
+  };
+  if (kind === 'docling-http') {
+    stamp.docling_version = DOCLING_SERVE_VERSION;
+    stamp.converter_version = CONVERTER_VERSION;
+    stamp.textlayer_version = TEXTLAYER_VERSION;
+  }
+  return stamp;
+}
+
+/**
+ * The CONVERSION staleness predicate (#333). An absent stamp means `CONVERSION_BASELINE`. Known non-docling kinds
+ * are out of Phase D's scope (true); docling-http output must match every format and version; any other kind
+ * (null, a typo, a number) fails closed (false).
+ */
+export function isConversionCurrent(sc: unknown): boolean {
+  if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return false;
+  const s = sc as Record<string, unknown>;
+  const v = (k: keyof typeof CONVERSION_BASELINE): unknown => (s[k] === undefined ? CONVERSION_BASELINE[k] : s[k]);
+  const kind = v('converter_kind');
+  if (kind === 'claude-docling' || kind === 'pdf-parse') return true; // known, out of Phase D's scope
+  if (kind !== 'docling-http') return false; // unknown or malformed: stale (fail closed)
+  return s.docling_format === DOCLING_FORMAT && s.textlayer_format === TEXTLAYER_FORMAT
+    && v('docling_version') === DOCLING_SERVE_VERSION && v('converter_version') === CONVERTER_VERSION
+    && v('textlayer_version') === TEXTLAYER_VERSION;
+}
+
+/**
+ * Whether an import path may reuse the existing conversion: it is conversion-current, or the active converter is
+ * not docling-http (a pdf-parse / claude-docling host never replaces Docling output with a worse conversion).
+ */
+export function conversionReusable(sc: unknown, activeKind: string): boolean {
+  return isConversionCurrent(sc) || activeKind !== 'docling-http';
+}
+
+/**
+ * Phase D attempts recorded for `sig`: 0 when absent or for another signature; `PHASE_R_MAX_ATTEMPTS` (fail closed)
+ * when the signature matches but `count` is not a safe integer >= 0.
+ */
+export function phaseDAttempts(sc: unknown, sig: string): number {
+  if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return 0;
+  const a = (sc as Record<string, unknown>).phase_d_attempts;
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return 0;
+  const rec = a as Record<string, unknown>;
+  if (rec.signature !== sig) return 0;
+  const n = rec.count;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return PHASE_R_MAX_ATTEMPTS;
+  return n;
+}
+
+/** True only when `phase_d_skipped_signature` is a string equal to `sig`. */
+export function phaseDSkipped(sc: unknown, sig: string): boolean {
+  if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return false;
+  const v = (sc as Record<string, unknown>).phase_d_skipped_signature;
+  return typeof v === 'string' && v === sig;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

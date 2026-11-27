@@ -36,11 +36,12 @@ import { runBootstrap, waitForChromaDB } from './services/SourcebookBootstrap.js
 import v8 from 'v8';
 import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
 import {
-  bootSequence, runForceRebuilds, runPhaseSSync, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
+  bootSequence, runForceRebuilds, runPhaseSSync, runReconversions, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
   type PhaseSAsync, type PhaseSResult, type StartupDeps,
 } from './services/sourcebooks/startupRecovery.js';
 import { DIRS, extractStaged, mapDepsFor, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
 import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
+import { doclingBaseUrl } from './services/pdf/DoclingHttpConverter.js';
 import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
@@ -341,15 +342,30 @@ const missionService = new MissionService(db, campaignManager, llmClient, ragSea
 const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorService, gameDataService);
 
 // #273 (O9, plan §5.6): the startup recovery deps; Phase S runs synchronously in `bootSequence` at the end of this
-// module, then the IIFE below (forceRebuild rebuilds first, Phase A..C, then Phase R parts 2-3), then listen.
+// module, then the IIFE below (forceRebuild rebuilds first, Phase A..C, #333 Phase D re-conversions, then Phase R
+// parts 2-3, Phase M, Phase L), then listen.
 const startupDeps: StartupDeps = {
   db, dirs: DIRS, pdfStore: pdfStoreFor(db), vectorService, markdownExtractor,
   waitForChromaDB: () => waitForChromaDB(chromadb),
   converterFactory: () => pipelineHooks.converterFactory(),
+  doclingHealthy: probeDocling,
   runSelfTest: (id) => runSelfTestFor(services(), id),
   extract: (id, stagingPath) => extractStaged(services(), id, sourceNameOf(id), stagingPath),
   onRebuilt: (id) => { void scheduleMapPass(mapDepsFor(db), id); },
 };
+/**
+ * #333 Phase D: one docling-serve health probe. Operator env only (no request input), no redirects, the reply reduced
+ * to a boolean; never logs the URL or the error (the URL may carry credentials).
+ */
+async function probeDocling(): Promise<boolean> {
+  try {
+    const r = await fetch(`${doclingBaseUrl()}/health`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+    await r.body?.cancel();
+    return r.status >= 200 && r.status < 300;
+  } catch {
+    return false;
+  }
+}
 function sourceNameOf(id: string): string {
   const row = db.getDatabase().prepare('SELECT source_name FROM documents WHERE id = ?').get(id) as { source_name: string } | undefined;
   return row?.source_name ?? '';
@@ -385,9 +401,10 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
   const strandedExtracting = db.getDatabase()
     .prepare("SELECT id, source_name FROM documents WHERE scope='global' AND game_data_status='extracting'")
     .all() as Array<{ id: string; source_name: string }>;
-  // Phase R part 1 (B1) before Phase A and the Phase C pool.
+  // Phase R part 1 (B1) before Phase A and the Phase C pool. Its ok ids are skipped by Phase D this boot (#333).
+  let r1Ids: Set<string> = new Set();
   try {
-    await runForceRebuilds(startupDeps, phaseS.forceRebuild, phaseSAsync.cleanupByName);
+    r1Ids = await runForceRebuilds(startupDeps, phaseS.forceRebuild, phaseSAsync.cleanupByName);
   } catch (err: unknown) {
     console.warn('[Server] Startup rebuilds failed:', err instanceof Error ? err.message : String(err));
   }
@@ -556,10 +573,18 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
   } catch (err: unknown) {
     console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));
   }
-  // Phase R parts 2-3 once the Phase C pool has drained.
+  // #333 Phase D: re-conversion from the kept PDF for conversion-stale docling-http books, after the Phase C pool
+  // and before Phase R part 2. Order: S -> R1 -> A -> B -> C -> D -> R2 -> R3 -> M -> L.
+  let phaseD = { claimed: new Set<string>(), selfTestedIds: new Set<string>() };
   try {
-    await runVersionedRebuilds(startupDeps);
-    await runSelfTestsOnly(startupDeps);
+    phaseD = await runReconversions(startupDeps, { skipIds: r1Ids });
+  } catch {
+    console.warn('[Server] Startup Phase D failed');
+  }
+  // Phase R parts 2-3 once the Phase C pool and Phase D have drained; they skip the rows Phase D claimed/self-tested.
+  try {
+    await runVersionedRebuilds(startupDeps, { skipIds: phaseD.claimed });
+    await runSelfTestsOnly(startupDeps, { skipIds: phaseD.selfTestedIds });
   } catch (err: unknown) {
     console.warn('[Server] Startup Phase R failed:', err instanceof Error ? err.message : String(err));
   }

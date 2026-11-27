@@ -20,7 +20,10 @@ import { stageOf } from '../services/sourcebooks/queuedIds.js';
 import { rebuildDocument } from '../services/sourcebooks/rebuild.js';
 import { scheduleMapPass } from '../services/maps/mapPass.js';
 import { readSidecar } from '../services/sourcebooks/sidecar.js';
-import { isSidecarCurrent, recoveryWord } from '../services/recovery/types.js';
+import {
+  SHA256_RE, conversionReusable, conversionSignature, isConversionCurrent, isSidecarCurrent, phaseDSkipped, recoveryWord,
+} from '../services/recovery/types.js';
+import { activeConverterKind } from '../services/pdf/index.js';
 import { RECOVERY_VERSION } from '../services/recovery/version.js';
 import { existsSync } from 'fs';
 
@@ -173,7 +176,11 @@ router.post('/import',
         if (sameHash) {
           const p = swapPaths(DIRS, source_name);
           const sc = readSidecar(p.sidecar.final);
-          if (sameHash.status === 'ready' && isSidecarCurrent(sc, pdfHash, { gzExists: existsSync(p.textlayer.final) })) { // nosemgrep: express-fs-filename -- p from swapPaths: source_name checked by SOURCE_NAME_REGEX here and in swapPaths, joined by confinedJoin
+          if (
+            sameHash.status === 'ready'
+            && isSidecarCurrent(sc, pdfHash, { gzExists: existsSync(p.textlayer.final) }) // nosemgrep: express-fs-filename -- p from swapPaths: source_name checked by SOURCE_NAME_REGEX here and in swapPaths, joined by confinedJoin
+            && conversionReusable(sc, activeConverterKind()) // #333: conversion-stale -> re-convert, only on a docling-http host
+          ) {
             console.log(`[Sourcebooks] Already imported ${sanitizeLog(source_name)} with same PDF hash — skipping`); // nosemgrep: console-log-express
             await fs.unlink(req.file.path).catch(() => {});
             tempFilePath = undefined;
@@ -555,8 +562,11 @@ router.get('/:id/recovery', async (req: Request, res: Response, next: NextFuncti
     // #332 (Phase 5): counts and an allowlisted word only
     const llmAssisted = regionCounts['table_llm'] ?? 0;
     const llmQueue = recoveryWord(regionAssistStatus());
+    // #333 (Phase 4): booleans only; no path, sha or version string leaves the server (the sha comes from the DB).
+    const sourcePdfKept = typeof doc.pdf_source_hash === 'string' && SHA256_RE.test(doc.pdf_source_hash)
+      && existsSync(pdfStoreFor(svc.db).pdfPath(doc.pdf_source_hash));
     if (!sc || sc.pdf_sha256 !== doc.pdf_source_hash) {
-      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, llm_assisted: llmAssisted, llm_queue: llmQueue, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null });
+      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, llm_assisted: llmAssisted, llm_queue: llmQueue, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null, source_pdf_kept: sourcePdfKept });
       return;
     }
     res.json({
@@ -575,6 +585,10 @@ router.get('/:id/recovery', async (req: Request, res: Response, next: NextFuncti
       suppressed_content_words: typeof sc.suppressed_content_words === 'number' ? sc.suppressed_content_words : 0,
       last_upload: sc.last_upload === undefined ? null : recoveryWord(sc.last_upload),
       self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null,
+      source_pdf_kept: sourcePdfKept,
+      conversion_current: isConversionCurrent(sc),
+      conversion_retry_stopped: phaseDSkipped(sc, conversionSignature()),
+      conversion_runs_here: activeConverterKind() === 'docling-http',
     });
   } catch (error) {
     next(error);
