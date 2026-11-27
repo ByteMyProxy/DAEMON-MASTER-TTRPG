@@ -9,6 +9,7 @@ import { BatchSourcebookUpload } from './BatchSourcebookUpload';
 import { ImportProgressCard } from './ImportProgressCard';
 import { ImportProgressPanel } from './ImportProgressPanel';
 import { ExtractionReviewCard } from './ExtractionReviewCard';
+import { cardFlags } from './cardFlags';
 import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry';
 import { isGameDataFinished } from '@shared/types/rag';
 import registryData from '@shared/data/cyberpunk-red/sourcebook-registry.json';
@@ -161,8 +162,8 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
     return () => { cancelled = true; };
   }, [uploaded?.id, isReady, isBaseline]);
   const isExtractionFailed = uploaded?.status === 'ready' && uploaded?.game_data_status === 'extraction_failed';
-  const showActions = uploaded && !isBaseline && isReady;
-  const showDelete = !!uploaded && !isBaseline;
+  // #254 (B1, B2, T1-A9): a disabled indexed Core Rulebook gets Enable; a ready/error book gets the review card.
+  const { showReviewCard, showEnableDisable: showActions, showDelete, showImportError } = cardFlags(isBaseline, uploaded);
 
   function handleDelete() {
     const inProgress = uploaded && isImportInProgress(uploaded);
@@ -222,17 +223,18 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
         )}
 
         {/* Import in progress */}
-        {uploaded && isImportInProgress(uploaded) && (
+        {/* A9: a disabled indexed book waits for Enable (no extraction runs), so it shows no progress card */}
+        {uploaded && isImportInProgress(uploaded) && !(uploaded.enabled === false && uploaded.status === 'ready') && (
           <ImportProgressCard sourcebook={uploaded} />
         )}
 
         {/* Extraction complete or failed */}
-        {uploaded && (isReady || isExtractionFailed) && (
+        {uploaded && showReviewCard && (
           <ExtractionReviewCard sourcebook={uploaded} />
         )}
 
         {/* Error state */}
-        {uploaded && (uploaded.status === 'error' || uploaded.game_data_status === 'error') && !isReady && (
+        {uploaded && showImportError && (
           <div className="space-y-2">
             <Badge variant="gritty" className="text-xs">Import Error</Badge>
             {uploaded.error_message && (
@@ -263,7 +265,7 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
         )}
 
         {/* Enable/Disable action for fully-imported non-baseline entries */}
-        {showActions && (
+        {uploaded && showActions && (
           <div className="mt-3 pt-3 border-t border-border flex gap-2">
             <Button
               variant="outline"
@@ -277,7 +279,7 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
         )}
 
         {/* Delete for errored or stuck imports (showActions covers ready state; ExtractionReviewCard covers extraction_failed) */}
-        {showDelete && !showActions && !isExtractionFailed && (
+        {showDelete && (
           <div className="mt-3 pt-3 border-t border-border">
             <Button
               variant="outline"

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useCatalog } from '@/state/catalogStore';
-
-type BannerKind = 'error' | 'empty' | 'skipped';
+import { OnboardingPanel, useOnboardingState } from '@/components/onboarding/OnboardingPanel';
+import type { OnboardingKind } from '@/components/onboarding/onboardingState';
+import { catalogBannerKind, type BannerKind } from './catalogBannerKind';
 
 const KIND_STYLES: Record<BannerKind, string> = {
   error: 'border-danger/60 border-l-danger text-danger',
@@ -17,19 +18,25 @@ const KIND_LABELS: Record<BannerKind, string> = {
 };
 
 /**
- * Catalog status notice. Fixed-text messages only: never renders raw error details or
- * catalog item text.
+ * Onboarding panel (#254) stacked above the catalog status notice. Fixed-text messages only: never renders raw
+ * error details or catalog item text.
  */
 export function CatalogStatusBanner() {
+  const onboarding = useOnboardingState();
+  return (
+    <div className="fixed top-12 right-4 z-[250] flex max-w-sm flex-col gap-2">
+      <OnboardingPanel state={onboarding} />
+      <CatalogNoticeBanner onboardingKind={onboarding.kind} />
+    </div>
+  );
+}
+
+function CatalogNoticeBanner({ onboardingKind }: { onboardingKind: OnboardingKind }) {
   const { status, isEmpty, dropped, load } = useCatalog();
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 
   const skipped = Object.values(dropped).reduce<number>((sum, n) => sum + (n ?? 0), 0);
-  const kind: BannerKind | null =
-    status === 'error' ? 'error'
-    : status === 'ready' && isEmpty ? 'empty'
-    : status === 'ready' && skipped > 0 ? 'skipped'
-    : null;
+  const kind = catalogBannerKind(status, isEmpty, skipped, onboardingKind);
   if (kind === null) return null;
 
   // A dismissed notice reappears if the condition changes (e.g. a different skipped count).
@@ -44,7 +51,7 @@ export function CatalogStatusBanner() {
   return (
     <div
       role={kind === 'error' ? 'alert' : 'status'}
-      className={`fixed top-12 right-4 z-[250] flex max-w-sm items-start gap-3 border border-l-2 bg-surface-raised p-3 font-mono text-xs shadow-lg ${KIND_STYLES[kind]}`}
+      className={`flex items-start gap-3 border border-l-2 bg-surface-raised p-3 font-mono text-xs shadow-lg ${KIND_STYLES[kind]}`}
     >
       <div className="flex-1 space-y-1">
         <p className="font-bold tracking-wider">{KIND_LABELS[kind]}</p>

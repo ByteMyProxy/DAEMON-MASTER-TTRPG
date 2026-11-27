@@ -26,6 +26,24 @@ export function isGameDataFinished(status: string | null | undefined): boolean {
   return typeof status === 'string' && GAME_DATA_FINISHED.includes(status);
 }
 
+/** Core-rulebook catalog state from what GameDataService loaded (#254). One fixed word, never row data. */
+export type CoreRulebookStatus = 'loaded' | 'no_items' | 'not_imported';
+
+/**
+ * True while a book is being imported or its catalog extracted (#254). `extracting` is live server truth for
+ * every extraction path. An ingest claim (`stage`) also counts, except on a disabled book (never extracts, so a
+ * claim there is a rebuild), on `error`, or on a `ready` book whose extraction already finished (re-index, rebuilds,
+ * LLM region replacement hold claims too).
+ */
+export function isImportActive(r: { status: string; game_data_status: string | null | undefined; stage?: unknown; enabled?: boolean }): boolean {
+  const gds = r.game_data_status;
+  if (gds === 'extracting') return true;
+  return r.stage !== undefined
+    && r.enabled !== false
+    && gds !== 'error'
+    && !(r.status === 'ready' && isGameDataFinished(gds));
+}
+
 export type ExtractionCategoryStatus = 'success' | 'failed' | 'suspicious';
 
 export interface ValidationWarning {

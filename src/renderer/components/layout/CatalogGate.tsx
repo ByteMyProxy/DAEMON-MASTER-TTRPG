@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useCatalogStore } from '@/state/catalogStore';
+import { useSourcebookStore } from '@/state/sourcebookStore';
+import { useOnboardingStore } from '@/state/onboardingStore';
 import { CatalogStatusBanner } from './CatalogStatusBanner';
 
 const VERSION_CHECK_DEBOUNCE_MS = 500;
@@ -11,6 +13,7 @@ const VERSION_CHECK_DEBOUNCE_MS = 500;
  */
 export function CatalogGate({ children }: { children: ReactNode }) {
   const [firstLoadSettled, setFirstLoadSettled] = useState(false);
+  const snapshotVersion = useCatalogStore(s => s.snapshotVersion);
 
   useEffect(() => {
     let mounted = true;
@@ -22,6 +25,16 @@ export function CatalogGate({ children }: { children: ReactNode }) {
     return () => { mounted = false; };
   }, []);
 
+  // #254: once the app renders, pick up imports already running on the server so completion refreshes the catalog.
+  useEffect(() => {
+    if (firstLoadSettled) void useSourcebookStore.getState().resumeActiveImports();
+  }, [firstLoadSettled]);
+
+  // #254: the core-rulebook signal changes only on a catalog reload, which changes snapshotVersion.
+  useEffect(() => {
+    if (firstLoadSettled) void useOnboardingStore.getState().fetchSignal();
+  }, [firstLoadSettled, snapshotVersion]);
+
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const onTrigger = () => {
@@ -30,6 +43,8 @@ export function CatalogGate({ children }: { children: ReactNode }) {
         timer = null;
         if (document.visibilityState === 'visible') {
           void useCatalogStore.getState().checkVersion();
+          void useSourcebookStore.getState().resumeActiveImports();
+          useSourcebookStore.getState().pollSoon();
         }
       }, VERSION_CHECK_DEBOUNCE_MS);
     };
