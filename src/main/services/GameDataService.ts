@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
-import type { GameDataCorrection } from '../../shared/types/rag.js';
+import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
@@ -45,6 +45,7 @@ export class GameDataService {
   private templatesDirMissingLogged = false;
   private readonly bootEpoch = Date.now();
   private reloadCount = 0;
+  private coreStatus: CoreRulebookStatus = 'not_imported';
   private readonly loggedMissing = new Set<string>();
   // S3/SEC-1: per-instance memo of JSON.stringify(cache[key]); keyed by CatalogCategory only, so it
   // holds at most 11 entries. Cleared on every successful loadAll(). Never module-level: two
@@ -220,6 +221,10 @@ export class GameDataService {
     }
 
     this.cache = base;
+    // Assigned with the cache, so a failed load never changes it (#254). Only core-file items count.
+    this.coreStatus = !skipBase
+      ? 'not_imported'
+      : CATALOG_CATEGORIES.some(k => coreValidCount[k] > 0) ? 'loaded' : 'no_items';
     this.categoryJsonCache.clear();
     this.reloadCount++;
     console.log(`[GameDataService] Loaded: ${CATALOG_CATEGORIES.map(k => `${k}=${base[k].length}`).join(', ')}` +
@@ -537,6 +542,11 @@ export class GameDataService {
   getAll(): GameDataCache {
     if (!this.cache) throw new Error('GameDataService not initialized');
     return this.cache;
+  }
+
+  /** Core-rulebook catalog state from the last successful load (#254). */
+  getCoreStatus(): CoreRulebookStatus {
+    return this.coreStatus;
   }
 
   /** Opaque catalog version; changes after every successful load. Compare with !== only. */

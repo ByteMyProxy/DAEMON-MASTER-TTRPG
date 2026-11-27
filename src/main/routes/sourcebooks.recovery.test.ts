@@ -752,7 +752,7 @@ describe('startup Phase S and Phase R (#273 P5)', () => {
     expect(calls.extract.filter((c) => c[0] === id)).toHaveLength(1);
   });
 
-  it('bootSequence completes the synchronous Phase S block before the IIFE, app.listen and runBootstrap (call order: phaseS, iife, listen; runPhaseSSync returns no Promise)', () => {
+  it('bootSequence completes the synchronous Phase S block before the IIFE and app.listen (call order: phaseS, iife, listen; runPhaseSSync returns no Promise)', () => {
     const order: string[] = [];
     const result = bootSequence({
       phaseS: () => { order.push('phaseS'); return { forceRebuild: ['x'], cleanups: [] }; },
@@ -1895,19 +1895,6 @@ describe('iteration-8 import lifecycle (#273 P5, O15, O16, H2, architect iterati
     expect(row(res.body.id)!.status).toBe('error');
     expect(row(res.body.id)!.error_message).toBe(IMPORT_BUSY_MESSAGE);
     expect(acquire).not.toHaveBeenCalled();
-  });
-
-  it("SourcebookBootstrap acquires indexingSlot before processUpload and releases after vectorizeDocument; a wait timeout unlinks the temp copy, logs '[Bootstrap] indexing busy, core rulebook skipped this boot', calls processUpload 0 times and endIngest once", async () => {
-    const src = fs.readFileSync(path.resolve('src/main/services/SourcebookBootstrap.ts'), 'utf8');
-    const slotIdx = src.indexOf('indexingSlot.run(');
-    const puIdx = src.indexOf('markdownExtractor.processUpload(');
-    const vecIdx = src.indexOf('vectorService.vectorizeDocument(');
-    expect(slotIdx).toBeGreaterThan(0);
-    expect(slotIdx).toBeLessThan(puIdx);
-    expect(puIdx).toBeLessThan(vecIdx);
-    expect(src).toContain("'[Bootstrap] indexing busy, core rulebook skipped this boot'");
-    expect(src.indexOf("run.status === 'timeout'")).toBeGreaterThan(vecIdx);
-    expect(src).toContain('await fs.unlink(tempFile)');
   });
 });
 

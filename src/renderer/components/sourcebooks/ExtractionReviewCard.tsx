@@ -6,6 +6,7 @@ import { useSourcebookStore, type UploadedSourcebook } from '@/state/sourcebookS
 import { apiClient } from '@/lib/api';
 import type { ExtractionMetadata, ExtractionCategoryMetadata } from '@shared/types/rag';
 import { EXTRACTION_ORDER, categoryBadges, categoryLabel, failedChunksNote, hasExtractionLoss } from './extractionCategories';
+import { canReExtract } from './cardFlags';
 
 interface ExtractionReviewCardProps {
   sourcebook: UploadedSourcebook;
@@ -127,7 +128,9 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
   const isFailed = sourcebook.game_data_status === 'extraction_failed';
   // A text-only book ended cleanly with no catalog items: neutral, not a failure (#285)
   const isNoGameData = sourcebook.game_data_status === 'no_game_data';
-  const canReExtract = isFailed || isNoGameData || sourcebook.game_data_status === 'extraction_complete';
+  // #254 (B2): a catalog-extraction error on an indexed book can be re-extracted too.
+  const isGameDataError = sourcebook.game_data_status === 'error';
+  const reExtractable = canReExtract(sourcebook.game_data_status);
   const canReIndex = sourcebook.status === 'ready';
 
   useEffect(() => {
@@ -198,6 +201,14 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
               Extraction Failed — 0 items extracted
             </Badge>
           </>
+        ) : isGameDataError ? (
+          <>
+            <Badge variant="gritty" className="text-xs gap-1">
+              <AlertTriangle className="w-3 h-3" />
+              Extraction Error
+            </Badge>
+            <span className="text-xs text-text-muted">Catalog extraction stopped. Use Re-extract to try again.</span>
+          </>
         ) : isNoGameData ? (
           <>
             <Badge variant="outline" className="text-xs">No item data</Badge>
@@ -246,7 +257,7 @@ export function ExtractionReviewCard({ sourcebook }: ExtractionReviewCardProps) 
           </Button>
         )}
 
-        {canReExtract && (
+        {reExtractable && (
           <Button
             variant="outline"
             size="sm"

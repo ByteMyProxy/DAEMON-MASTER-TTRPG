@@ -124,7 +124,7 @@ export interface SwapDeps extends SwapCoreDeps {
   extract(newId: string, stagingPath: string): Promise<void>;
 }
 
-/** Phase S async cleanups also wait for Chroma (the SourcebookBootstrap 3 x 5 s pattern). */
+/** Phase S async cleanups also wait for Chroma (`waitForChromaDB`, 3 x 5 s). */
 export interface SwapCleanupDeps extends SwapCoreDeps {
   vectors: Pick<SwapVectors, 'removeVectorsByDocumentId'>;
   waitForChromaDB(): Promise<boolean>;
