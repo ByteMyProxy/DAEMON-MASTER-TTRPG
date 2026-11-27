@@ -63,22 +63,15 @@ describe('GameDataLoader', () => {
   });
 
   describe('getArmor', () => {
-    // Base armor.json is intentionally empty. With no armor expansion imported, the shipped example
-    // templates (#258) fill the category, so armor is non-empty here.
+    // Base armor.json is intentionally empty and there is no runtime template fill (#353), so with no armor
+    // expansion imported armor is empty. The armor item shape is covered by catalogGuards.test.ts.
     it('returns an array (may be empty when expansion data is the source)', () => {
       const armor = getArmor();
       expect(Array.isArray(armor)).toBe(true);
     });
 
-    it('validates armor structure when base entries exist', () => {
-      const armor = getArmor();
-      expect(armor.length).toBeGreaterThan(0); // #258: example templates fill the otherwise-empty category
-      const piece = armor[0];
-      expect(piece).toHaveProperty('name');
-      expect(piece).toHaveProperty('sp');
-      expect(piece).toHaveProperty('penalty');
-      expect(piece).toHaveProperty('covers');
-      expect(piece).toHaveProperty('cost');
+    it('is empty with no armor imported (no runtime template fill, #353)', () => {
+      expect(getArmor()).toEqual([]);
     });
   });
 

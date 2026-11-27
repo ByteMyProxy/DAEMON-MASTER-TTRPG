@@ -1,6 +1,5 @@
-// Issue #252: CombatService with an empty critical-injury catalog (stubCatalog([])) and with a
-// templates-only catalog (real GameDataService: empty temp base dir, empty temp expansions dir, default templates dir;
-// critical-injuries = the two '[EXAMPLE]' rows, source 'template').
+// Issue #252: CombatService with an empty critical-injury catalog (stubCatalog([])) and with a real
+// GameDataService over empty temp base and expansions dirs (#353: no runtime template fill, so no injury rows).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -59,7 +58,7 @@ function stubCatalog(rows: unknown[]): GameDataService {
   return { getAll: () => ({ 'critical-injuries': rows }) } as unknown as GameDataService;
 }
 
-function templatesOnlyCatalog(): GameDataService {
+function emptyDirCatalog(): GameDataService {
   const base = path.join(dir, 'base');
   const expansions = path.join(dir, 'expansions');
   fs.mkdirSync(base);
@@ -111,14 +110,24 @@ describe('CombatService.treatInjury with an empty catalog', () => {
     const r = await svc.treatInjury(id, paramedicQuickFix, seq([4]));
     expect(r).toMatchObject({ kind: 'quick_fix', skill_used: 'Paramedic', dv: 13, roll: 14, success: true });
   });
+
+  // #258 defence kept by #353: a row tagged source 'template' never drives mechanics (CombatService injuryRows).
+  it("a catalog injury row tagged source 'template' is never recorded", async () => {
+    const tpl = { name: '[EXAMPLE] Sample Body Injury', location: 'body', roll: 5, effect: 'e', quick_fix: 'Paramedic DV13', treatment: 'Paramedic DV15', death_save_penalty: 0, source: 'template' };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const svc = new CombatService(db, campaignManager, stubCatalog([tpl]), dir);
+    const id = await setup();
+    const r = await svc.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2]));
+    expect(r.critical_injury).toBeUndefined();
+    expect(await storedInjuries(id)).toEqual([]);
+    expect(warn).toHaveBeenCalledWith('[CombatService] No unheld critical injury in catalog for body; skipping injury');
+  });
 });
 
-describe('CombatService with only #258 example (template) injury rows', () => {
+describe('CombatService with a real GameDataService over empty dirs (#353)', () => {
   it('critical hit to the body records no example injury', async () => {
-    const gd = templatesOnlyCatalog();
-    const rows = gd.getAll()['critical-injuries'] as Array<{ name: string; source?: string }>;
-    expect(rows.map(r => r.name).sort()).toEqual(['[EXAMPLE] Sample Body Injury', '[EXAMPLE] Sample Head Injury']);
-    expect(rows.every(r => r.source === 'template')).toBe(true);
+    const gd = emptyDirCatalog();
+    expect(gd.getAll()['critical-injuries']).toEqual([]);
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const svc = new CombatService(db, campaignManager, gd, dir);
@@ -131,10 +140,9 @@ describe('CombatService with only #258 example (template) injury rows', () => {
   });
 
   it("treat an injury named '[EXAMPLE] Sample Body Injury' with no stored text", async () => {
-    const svc = new CombatService(db, campaignManager, templatesOnlyCatalog(), dir);
+    const svc = new CombatService(db, campaignManager, emptyDirCatalog(), dir);
     const name = '[EXAMPLE] Sample Body Injury';
     const id = await setup({ critical_injuries: [{ name, effect: 'e', body_part: 'body', treated: false }] });
-    // The template row's treatment text (Surgery DV17) would be readable: it must not be used
     const err = await svc.treatInjury(id, { injuryName: name, bodyPart: 'body', kind: 'treatment', skill: 'Surgery', skillLevel: 4, actorTech: 6 }, seq([4]))
       .then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);

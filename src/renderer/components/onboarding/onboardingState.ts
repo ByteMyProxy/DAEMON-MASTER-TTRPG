@@ -76,7 +76,7 @@ export function onboardingText(state: OnboardingState): OnboardingText | null {
     case 'needs_core':
       return {
         title: 'Import your Core Rulebook',
-        body: 'Chat with the GM, roll dice and manage campaigns, NPCs, missions and sessions now. Catalog lists (weapons, armor, gear, cyberware, programs, critical injuries and the market) may be partial or empty until you import your own legally obtained Cyberpunk Red Core Rulebook PDF. If the server sets ADMIN_TOKEN, the app must be built with the same VITE_ADMIN_TOKEN, or the import is refused. A full import can take an hour or more; you can keep playing while it runs.',
+        body: 'Chat with the GM, roll dice and manage campaigns, NPCs, missions and sessions now. Character creation, character sheets, the market, inventory, combat and netrunning unlock when you import your own legally obtained Cyberpunk Red Core Rulebook PDF. If the server sets ADMIN_TOKEN, the app must be built with the same VITE_ADMIN_TOKEN, or the import is refused. A full import can take an hour or more; you can keep playing while it runs.',
         step: null,
       };
     case 'importing_core': {

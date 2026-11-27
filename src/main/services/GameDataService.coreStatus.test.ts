@@ -17,14 +17,13 @@ function setup(expansions: Record<string, unknown> = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dm-254-'));
   const baseDataDir = path.join(root, 'base');
   const expansionsDir = path.join(root, 'expansions');
-  const templatesDir = path.join(root, 'no-tpl');
   fs.mkdirSync(baseDataDir);
   fs.mkdirSync(expansionsDir);
   for (const [k, v] of Object.entries(expansions)) {
     fs.writeFileSync(path.join(expansionsDir, `${k}.json`), typeof v === 'string' ? v : JSON.stringify(v));
   }
   cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
-  const svc = new GameDataService(undefined, { baseDataDir, expansionsDir, templatesDir });
+  const svc = new GameDataService(undefined, { baseDataDir, expansionsDir });
   svc.init();
   return { svc, expansionsDir };
 }
