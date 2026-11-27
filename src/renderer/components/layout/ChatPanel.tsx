@@ -43,6 +43,7 @@ import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClie
 import { checkAgainstDV } from '@shared/dice/index.js';
 import { useDiceStore } from '@/state/diceStore';
 import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
+import { architectureFollowUp } from '@/state/netrunErrors';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
@@ -664,10 +665,16 @@ export function ChatPanel() {
           console.log('[NET:IMPORT] dispatching import:', { name: fence.name, floors: fence.floors.length, archMeta, campaignId });
           void useNetrunningStore.getState()
             .importArchitecture(campaignId, fence.name, fence.floors, archMeta)
-            .then(() => {
-              console.log('[NET:IMPORT] complete, selecting:', fence.name);
-              useNetrunningStore.getState().setPendingArchitectureName(fence.name);
-              useWindowManagerStore.getState().openWindow('netrunning');
+            .then((outcome) => {
+              // Decided from this request's own outcome (several fences can run at once)
+              const next = architectureFollowUp(outcome);
+              if (next === 'select') {
+                console.log('[NET:IMPORT] complete, selecting:', fence.name);
+                useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+                useWindowManagerStore.getState().openWindow('netrunning');
+              } else if (next === 'ice_notice') {
+                useWindowManagerStore.getState().openWindow('architectureGenerator');
+              }
             })
             .catch((err: unknown) => { console.error('[NET:IMPORT] import failed:', err); });
         } else {
@@ -675,10 +682,16 @@ export function ChatPanel() {
           console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
           void useNetrunningStore.getState()
             .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
-            .then(() => {
-              console.log('[NET:GENERATE] complete, selecting:', fence.name);
-              useNetrunningStore.getState().setPendingArchitectureName(fence.name);
-              useWindowManagerStore.getState().openWindow('netrunning');
+            .then((outcome) => {
+              // Decided from this request's own outcome (several fences can run at once)
+              const next = architectureFollowUp(outcome);
+              if (next === 'select') {
+                console.log('[NET:GENERATE] complete, selecting:', fence.name);
+                useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+                useWindowManagerStore.getState().openWindow('netrunning');
+              } else if (next === 'ice_notice') {
+                useWindowManagerStore.getState().openWindow('architectureGenerator');
+              }
             })
             .catch((err: unknown) => { console.error('[NET:GENERATE] generation failed:', err); });
         }

@@ -1,5 +1,5 @@
 import { useCatalogStore } from '@/state/catalogStore';
-import type { CatalogAvailability } from './wizardCatalog';
+import type { CatalogAvailability } from './catalogAvailability';
 
 interface CatalogNoticeProps {
   availability: CatalogAvailability;
@@ -7,12 +7,14 @@ interface CatalogNoticeProps {
   label: string;
   /** True when a sourcebook filter is active and matches nothing in this section. */
   filteredEmpty?: boolean;
+  /** Fixed, code-supplied second line for the empty/examples notices. Never catalog or user text. */
+  detail?: string;
 }
 
 const BOX = 'border border-l-2 bg-surface-raised px-3 py-2 font-mono text-xs';
 
-/** Fixed-text notice for one wizard catalog section (loading, error, empty, examples only, filter with no match). */
-export function CatalogNotice({ availability, label, filteredEmpty = false }: CatalogNoticeProps) {
+/** Fixed-text notice for one catalog section (loading, error, empty, examples only, filter with no match). */
+export function CatalogNotice({ availability, label, filteredEmpty = false, detail }: CatalogNoticeProps) {
   if (availability === 'loading') {
     return (
       <div role="status" className={`${BOX} border-neon-cyan/40 border-l-neon-cyan text-neon-cyan`}>
@@ -38,6 +40,7 @@ export function CatalogNotice({ availability, label, filteredEmpty = false }: Ca
     return (
       <div role="status" className={`${BOX} border-warning/50 border-l-warning text-warning`}>
         No {label} in the catalog yet. Import the Core Rulebook to unlock {label}.
+        {detail && <div className="mt-1">{detail}</div>}
       </div>
     );
   }
@@ -46,6 +49,7 @@ export function CatalogNotice({ availability, label, filteredEmpty = false }: Ca
       {availability === 'examples' && (
         <div role="status" className={`${BOX} border-warning/50 border-l-warning text-warning`}>
           Showing example {label} only. Import the Core Rulebook to unlock the full list.
+          {detail && <div className="mt-1">{detail}</div>}
         </div>
       )}
       {filteredEmpty && (

@@ -14,7 +14,7 @@ import {
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
 import { CyberwareTooltip } from './ItemTooltip';
-import { CatalogNotice } from './CatalogNotice';
+import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';

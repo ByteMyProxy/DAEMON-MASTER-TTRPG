@@ -204,7 +204,7 @@ describe('NetrunningService', () => {
 
       const floors = await service.generateArchitecture(campaign.id, 2, undefined, undefined, 5);
 
-      // The fallback is not normalised, so assert count and levels only
+      // The fallback is normalised with catalog ICE stats (#252); this test asserts count and levels only
       expect(floors).toHaveLength(5);
       expect(floors.map((f) => f.level)).toEqual(['0', '1', '2', '3', '4']);
     });

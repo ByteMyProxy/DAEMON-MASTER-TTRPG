@@ -14,7 +14,7 @@ import {
   getAffordabilityVariant,
 } from './compliance';
 import { WeaponTooltip } from './ItemTooltip';
-import { CatalogNotice } from './CatalogNotice';
+import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';

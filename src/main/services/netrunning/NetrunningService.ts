@@ -6,9 +6,12 @@ import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
+import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
+import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
+import { ICE_STATUSES, ICE_TYPES } from '../../../shared/types/netrun.js';
 import type { NetFloor, NetrunState, NetStatusEffect, ICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
@@ -23,7 +26,7 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 /** Upper bound on Initiative tie re-roll rounds (keeps the loop finite with a degenerate rng). */
 const MAX_INITIATIVE_TIE_ROUNDS = 20;
 
-const VALID_ICE_TYPES: ICEType[] = ['raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant', 'sabertooth', 'killer', 'dragon'];
+const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
 
 const DEFAULT_WORLD_STATE: WorldState = {
   character: null,
@@ -109,7 +112,12 @@ export class NetrunningService {
     return sanitized;
   }
 
-  private normalizeFloors(raw: Array<Record<string, unknown>>): NetFloor[] {
+  /**
+   * @param mode 'load' (saved architecture, run state) may keep a node's stored in-range stats when the catalog lacks
+   *   them; 'generate' (fresh LLM/template output) uses catalog stats only and starts REZ full.
+   * @param fallbackType ICE type for an unknown (non-canonical) type.
+   */
+  private normalizeFloors(raw: Array<Record<string, unknown>>, mode: IceStatsMode = 'load', fallbackType: ICEType = 'skunk'): NetFloor[] {
     return raw.map((floor) => {
       // Skip floors with prototype-pollution keys — return safe empty floor
       if (hasDangerousKeys(floor)) {
@@ -118,35 +126,30 @@ export class NetrunningService {
       const ice = (floor.ice as Array<Record<string, unknown>> ?? [])
         .filter(iceNode => !hasDangerousKeys(iceNode))
         .map((iceNode) => {
-          const rezRaw = (iceNode.rez as { current: number; max: number } | undefined)
-            ?? (iceNode.hp as { current: number; max: number } | undefined)
-            ?? { current: 10, max: 10 };
-          // Clamp LLM-generated type to valid enum; fall back to 'skunk' to prevent schema rejection
+          // Clamp LLM-generated type to valid enum; unknown types become fallbackType to prevent schema rejection
           const rawType = String(iceNode.type ?? '').toLowerCase();
-          const iceType: ICEType = (VALID_ICE_TYPES as string[]).includes(rawType) ? rawType as ICEType : 'skunk';
-          // Stamp canonical stats from programs.json — prevents LLM-invented stat drift
+          const iceType: ICEType = (VALID_ICE_TYPES as readonly string[]).includes(rawType) ? rawType as ICEType : fallbackType;
+          // Stamp catalog stats over LLM/stored ones; never invent a stat (resolveIceStats leaves it out)
           const canonical = this.gameDataService.getBlackICEByType(iceType);
-          const canonicalStats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
+          const s = resolveIceStats(canonical?.stats, iceNode, mode);
           // Name must start with canonical ICE name; strip any prefix that doesn't match
           const rawName = String(iceNode.name ?? '');
           const canonicalName = canonical?.name ?? iceType;
           const iceName = rawName.toLowerCase().startsWith(canonicalName.toLowerCase())
             ? canonicalName + rawName.slice(canonicalName.length)
             : canonicalName;
-          // Explicit allowlisted construction — no spreads to prevent prototype pollution
+          // Explicit allowlisted construction — no spreads of input to prevent prototype pollution.
+          // The cast stays: on display paths a node may lack stats; iceStatsComplete gates every use.
           return {
             type: iceType,
             name: iceName,
-            status: (typeof iceNode.status === 'string' ? iceNode.status : 'active') as ICEStatus,
-            ...(canonicalStats ? {
-              per: canonicalStats.per,
-              spd: canonicalStats.spd,
-              atk: canonicalStats.atk,
-              def: canonicalStats.def,
-              // If current <= 0 it's an LLM placeholder — initialize to full health.
-              // If current > 0 it's a real value (possibly damaged ICE) — preserve it, clamped to max.
-              rez: { max: canonicalStats.rez, current: rezRaw.current <= 0 ? canonicalStats.rez : Math.min(rezRaw.current, canonicalStats.rez) },
-            } : { rez: rezRaw }),
+            // A new architecture always starts with every ICE active; a stored status is kept only if it is a known one
+            status: mode === 'load' && (ICE_STATUSES as readonly unknown[]).includes(iceNode.status) ? iceNode.status as ICEStatus : 'active',
+            ...(s.per !== undefined ? { per: s.per } : {}),
+            ...(s.spd !== undefined ? { spd: s.spd } : {}),
+            ...(s.atk !== undefined ? { atk: s.atk } : {}),
+            ...(s.def !== undefined ? { def: s.def } : {}),
+            ...(s.rez !== undefined ? { rez: s.rez } : {}),
             effects: Array.isArray(iceNode.effects) ? (iceNode.effects as unknown[]).filter((e): e is string => typeof e === 'string') : [],
           } as ICENode;
         });
@@ -160,6 +163,13 @@ export class NetrunningService {
         controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
       };
     });
+  }
+
+  /** Refuses (409) when any ICE node lacks complete in-range stats. */
+  private assertIceUsable(floors: NetFloor[]): void {
+    if (floors.some(f => f.ice.some(n => !iceStatsComplete(n)))) {
+      throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+    }
   }
 
   /**
@@ -176,22 +186,26 @@ export class NetrunningService {
       if (type === 'ice') {
         // GM fence uses { type: "ice", name: "Skunk" } — lowercase name to match VALID_ICE_TYPES
         const resolved = name.toLowerCase() as ICEType;
-        if (!(VALID_ICE_TYPES as string[]).includes(resolved)) {
+        if (!(VALID_ICE_TYPES as readonly string[]).includes(resolved)) {
           throw new ValidationError(
             `floors[${i}]: unknown ICE type "${name}" — must be one of: ${VALID_ICE_TYPES.join(', ')}`
           );
         }
         const canonical = this.gameDataService.getBlackICEByType(resolved);
-        const stats = canonical?.stats as { per: number; spd: number; atk: number; def: number; rez: number } | undefined;
+        // Catalog stats only (no placeholders); refused before saveArchitecture, so no file is written
+        if (!canonical || !catalogIceStatsComplete(canonical.stats)) {
+          throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+        }
+        const stats = canonical.stats as { per: number; spd: number; atk: number; def: number; rez: number };
         const iceNode: ICENode = {
           type: resolved,
-          name: canonical?.name ?? name,
+          name: canonical.name,
           status: 'active',
-          per: stats?.per ?? 6,
-          spd: stats?.spd ?? 6,
-          atk: stats?.atk ?? 6,
-          def: stats?.def ?? 6,
-          rez: { current: stats?.rez ?? 10, max: stats?.rez ?? 10 },
+          per: stats.per,
+          spd: stats.spd,
+          atk: stats.atk,
+          def: stats.def,
+          rez: { current: stats.rez, max: stats.rez },
           effects: [],
         };
         return { level: String(i + 1), floor_type: 'black_ice' as FloorType, ice: [iceNode], files: [], controls: [] };
@@ -284,7 +298,7 @@ export class NetrunningService {
   }
 
 
-  private generateTemplateLLMResponse(floorCount: number): NetFloor[] {
+  private generateTemplateLLMResponse(floorCount: number, usable: readonly ICEType[]): NetFloor[] {
     // Template fallback: generate basic floors with ICE
     const floors: NetFloor[] = [];
     for (let i = 0; i < floorCount; i++) {
@@ -294,7 +308,8 @@ export class NetrunningService {
 
       if (floorType === 'black_ice') {
         for (let j = 0; j < iceCount; j++) {
-          const iceType: ICEType = i < 4 ? 'skunk' : 'killer';
+          // Stats below are discarded: the caller normalises these nodes with catalog stats only
+          const iceType = pickUsableIceType(i < 4 ? 'skunk' : 'killer', usable)!;
           const baseStat = 4 + i;
           ice.push({
             name: `${iceType.toUpperCase()}_${i}_${j}`,
@@ -340,6 +355,11 @@ export class NetrunningService {
     // SEC-2: Sanitize context if provided
     const sanitizedContext = context ? this.sanitizeContext(context) : '';
 
+    // Only ICE types with complete catalog stats can be generated; refuse before any LLM call when none are
+    const usable = VALID_ICE_TYPES.filter(t => catalogIceStatsComplete(this.gameDataService.getBlackICEByType(t)?.stats));
+    if (usable.length === 0) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+    const fallbackType = pickUsableIceType('skunk', usable)!;
+
     const systemPrompt = `You are a Cyberpunk Red NET architecture generator. Generate a JSON array of NetFloor objects for a ${difficulty}-difficulty architecture.
 
 Each NetFloor must have:
@@ -351,7 +371,7 @@ Each NetFloor must have:
 - controls: optional array of strings
 
 ICE nodes MUST use ONLY these canonical Cyberpunk Red ICE types (exact lowercase strings) for the "type" field:
-  raven, wisp, scorpion, asp, hellhound, skunk, liche, kraken, giant, sabertooth, killer, dragon
+  ${usable.join(', ')}
 
 For each ICE node:
 - type: MUST be one of the canonical types above — no other values accepted
@@ -384,8 +404,11 @@ Return ONLY the JSON array, no markdown fences.`;
         parsed.map((floor) => ({
           ...floor,
           description: floor.description ? htmlEncode(floor.description as string) : undefined,
-        })) as Array<Record<string, unknown>>
+        })) as Array<Record<string, unknown>>,
+        'generate',
+        fallbackType
       );
+      this.assertIceUsable(sanitized);
 
       // If we have a name, save automatically
       if (name) {
@@ -394,9 +417,16 @@ Return ONLY the JSON array, no markdown fences.`;
 
       return sanitized;
     } catch (error) {
+      // A Black ICE refusal is final: no template fallback
+      if (error instanceof ConflictError) throw error;
       // Fallback to template generation
       console.warn('LLM generation failed, using template fallback:', error instanceof Error ? error.message : 'Unknown error');
-      const fallback = this.generateTemplateLLMResponse(floorTarget);
+      const fallback = this.normalizeFloors(
+        this.generateTemplateLLMResponse(floorTarget, usable) as unknown as Array<Record<string, unknown>>,
+        'generate',
+        fallbackType
+      );
+      this.assertIceUsable(fallback);
 
       if (name) {
         await this.saveArchitecture(campaignId, name, fallback);
@@ -510,6 +540,7 @@ Return ONLY the JSON array, no markdown fences.`;
         throw new NotFoundError('Architecture');
       }
       floors = loaded;
+      this.assertIceUsable(floors);
     } else {
       // Generate a default 3-floor architecture
       floors = await this.generateArchitecture(campaignId, 3);
@@ -723,6 +754,8 @@ Return ONLY the JSON array, no markdown fences.`;
     turnNumber: number,
     rng?: RngFn
   ): { brainDmg: number; logLines: string[]; statusEffects: NetStatusEffect[]; updatedPrograms: ActiveProgram[]; forceJackOut: boolean } {
+    // Reads ice.atk; a written run state is schema-complete, so this only fires on a hand-edited file
+    if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     const rollNd6 = (n: number): number => {
       let total = 0;
       for (let i = 0; i < n; i++) total += rollD6(rng);
@@ -900,6 +933,7 @@ Return ONLY the JSON array, no markdown fences.`;
           result = { success: true, log: 'No active ICE on this floor', iceRoll: 0, playerTotal: playerRoll ?? 0 };
           return state;
         }
+        if (!iceStatsComplete(activeIce)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
 
         if (action === 'slide') {
           // Slide: contested escape — player provides their roll, ICE rolls Speed server-side
@@ -1024,7 +1058,7 @@ Return ONLY the JSON array, no markdown fences.`;
         if (action === 'attack') {
           if (success) {
             const catalogEntry = attackingProgram ? this.gameDataService.getProgramByName(attackingProgram.name) : null;
-            const isBlackIce = (VALID_ICE_TYPES as string[]).includes(activeIce.type);
+            const isBlackIce = (VALID_ICE_TYPES as readonly string[]).includes(activeIce.type);
             const diceExpr = this.getDamageExpression(catalogEntry?.effect, isBlackIce);
             log += ` — HIT — Roll ${diceExpr} damage`;
           } else {
@@ -1094,6 +1128,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const activeIce = currentFloor?.ice.find((ice) => ice.status === 'active');
 
         if (!activeIce) return state;
+        if (!iceStatsComplete(activeIce)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
 
         const iceRoll = activeIce.spd + rollD10(rng);
         let success = playerRoll > iceRoll;
@@ -1312,33 +1347,8 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   private derivePrograms(gear: string[]): ActiveProgram[] {
-    const programs: ActiveProgram[] = [];
-    for (const itemName of gear) {
-      const entry = this.gameDataService.getProgramByName(itemName);
-      if (!entry) continue;
-      // Skip cyberdecks — they're hardware, not loadout slots
-      if (entry.type === 'cyberdeck') continue;
-      // Map catalog type to ActiveProgram type (black_ice → attacker as fallback)
-      const typeMap: Record<string, ActiveProgram['type']> = {
-        booster: 'booster',
-        defender: 'defender',
-        attacker: 'attacker',
-        hardware: 'hardware',
-        black_ice: 'attacker',
-        demon: 'attacker',
-      };
-      const progType: ActiveProgram['type'] = typeMap[entry.type] ?? 'attacker';
-      const rezValue = entry.stats?.rez ?? 0;
-      programs.push({
-        name: entry.name,
-        type: progType,
-        active: false,
-        rez_cost: entry.stats?.atk ?? 0,
-        rez: rezValue > 0 ? { current: rezValue, max: rezValue } : null,
-        slots: entry.slot_cost ?? 1,
-        status: 'ready',
-      });
-    }
+    const { programs, unknown } = deriveActivePrograms(gear, n => this.gameDataService.getProgramByName(n));
+    if (unknown > 0) console.warn(`[NetrunningService] ${unknown} loadout program(s) not in the catalog; not loaded`);
     return programs;
   }
 
@@ -1353,6 +1363,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await this.validateCampaign(campaignId);
     const floors = await this.loadArchitecture(campaignId, architectureId);
     if (!floors) throw new NotFoundError('Architecture');
+    this.assertIceUsable(floors);
     const wsPath = this.getWorldStatePath(campaignId);
     let updatedState: NetrunState | undefined;
 
@@ -1377,7 +1388,7 @@ Return ONLY the JSON array, no markdown fences.`;
           .all(charId) as { item_name: string }[];
         inventoryFallbackNames = rows
           .map(r => r.item_name)
-          .filter(name => { const e = this.gameDataService.getProgramByName(name); return e && e.type !== 'cyberdeck'; });
+          .filter(name => { const e = this.gameDataService.getProgramByName(name); return e && e.type !== 'cyberdeck' && e.source !== 'template'; });
       }
     }
 

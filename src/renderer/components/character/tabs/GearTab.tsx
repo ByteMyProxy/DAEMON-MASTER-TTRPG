@@ -6,6 +6,9 @@ import { Input } from '@/components/ui/input';
 import type { CyberpunkCharacter, CharacterWeapon } from '@shared/types/character';
 import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
+import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
+import { useCatalogStore } from '@/state/catalogStore';
+import { safeParseItemData, detailStatRows, detailDescription } from './gearDetail';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
@@ -60,16 +63,22 @@ const CATEGORY_ORDER: Record<string, number> = Object.fromEntries(
 
 // ── Safe item_data parsing ─────────────────────────────────────────────────
 
-const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+// safeParseItemData lives in ./gearDetail (shared with the CyberDeck tab)
 
-function safeParseItemData(raw: string): Record<string, unknown> {
-  try {
-    const result = JSON.parse(raw);
-    if (typeof result !== 'object' || result === null) return {};
-    // Strip prototype-pollution keys (A03 mitigation, consistent with CyberwareTab PROTO_KEYS)
-    for (const key of PROTO_KEYS) delete result[key];
-    return result as Record<string, unknown>;
-  } catch { return {}; }
+/** Catalog entry for a normalised category, or undefined (the row then falls back to its stored item_data). */
+function catalogEntryFor(cat: string, name: string): Weapon | Armor | Cyberware | NetrunnerProgram | undefined {
+  if (cat === 'weapon') return getWeaponByName(name);
+  if (cat === 'armor') return getArmor().find(a => a.name === name);
+  if (cat === 'cyberware') return getCyberwareByName(name);
+  if (cat === 'programs') return getProgramByName(name);
+  return undefined;
+}
+
+/** Catalog entry re-read when the catalog snapshot changes. */
+function useCatalogEntry(cat: string, name: string) {
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  return useMemo(() => catalogEntryFor(cat, name), [cat, name, catalogVersion]);
 }
 
 function isAmmoItem(parsed: Record<string, unknown>): boolean {
@@ -108,11 +117,12 @@ const INSTALL_STYLE: Record<string, string> = {
 
 function StatChips({ item }: { item: InventoryItem }) {
   const cat = effectiveCategory(item);
+  const catalogEntry = useCatalogEntry(cat, item.item_name);
   const mono = { fontFamily: "'JetBrains Mono', monospace" };
 
   if (cat === 'weapon') {
     // Catalog is authoritative; item_data is fallback for market-only items
-    const entry = getWeaponByName(item.item_name);
+    const entry = catalogEntry as Weapon | undefined;
     const p = safeParseItemData(item.item_data);
     const damage = entry?.damage ?? (typeof p.damage === 'string' ? p.damage : null);
     const rof = entry?.rof ?? (typeof p.rof === 'number' ? p.rof : null);
@@ -141,7 +151,7 @@ function StatChips({ item }: { item: InventoryItem }) {
         </div>
       );
     }
-    const entry = getArmor().find(a => a.name === item.item_name);
+    const entry = catalogEntry as Armor | undefined;
     const sp = entry?.sp ?? (typeof p.sp === 'number' ? p.sp : null);
     if (sp === null) return null;
 
@@ -172,7 +182,7 @@ function StatChips({ item }: { item: InventoryItem }) {
   }
 
   if (cat === 'cyberware') {
-    const entry = getCyberwareByName(item.item_name);
+    const entry = catalogEntry as Cyberware | undefined;
     const p = safeParseItemData(item.item_data);
     const hl = entry?.humanity_loss ?? (typeof p.humanity_loss === 'string' ? p.humanity_loss : null);
     const install = entry?.install ?? (typeof p.install === 'string' ? p.install : null);
@@ -191,7 +201,7 @@ function StatChips({ item }: { item: InventoryItem }) {
   }
 
   if (cat === 'programs') {
-    const entry = getProgramByName(item.item_name);
+    const entry = catalogEntry as NetrunnerProgram | undefined;
     const p = safeParseItemData(item.item_data);
     const slotCost = entry?.slot_cost ?? (typeof p.slot_cost === 'number' ? p.slot_cost : null);
     const stats = entry?.stats ?? (p.stats as { atk?: number; def?: number; rez?: number } | null);
@@ -216,15 +226,10 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
   const mono = { fontFamily: "'JetBrains Mono', monospace" };
   const raj  = { fontFamily: "'Rajdhani', sans-serif" };
 
-  const weapon = cat === 'weapon'    ? getWeaponByName(item.item_name)                    : null;
-  const armor  = cat === 'armor'     ? getArmor().find(a => a.name === item.item_name)     : null;
-  const cw     = cat === 'cyberware' ? getCyberwareByName(item.item_name)                  : null;
-  const prog   = cat === 'programs'  ? getProgramByName(item.item_name)                    : null;
+  const entry = useCatalogEntry(cat, item.item_name);
 
   const p = safeParseItemData(item.item_data);
-  const description =
-    weapon?.description ?? armor?.description ?? cw?.description ??
-    (typeof p.description === 'string' ? p.description : null);
+  const description = detailDescription(entry, p);
 
   function StatRow({ label, value }: { label: string; value: React.ReactNode }) {
     return (
@@ -236,34 +241,12 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
   }
 
   const rows: React.ReactNode[] = [];
-  if (weapon) {
-    rows.push(<StatRow key="dmg"  label="Damage"   value={weapon.damage} />);
-    rows.push(<StatRow key="rof"  label="ROF"      value={weapon.rof} />);
-    if (weapon.magazine != null)
-      rows.push(<StatRow key="mag"  label="Magazine" value={weapon.magazine} />);
-    rows.push(<StatRow key="sk"   label="Skill"    value={weapon.skill} />);
-    rows.push(<StatRow key="con"  label="Conceal"  value={weapon.concealable ? 'Yes' : 'No'} />);
-  }
   const shield = shieldRowHp({ item_category: item.item_category, item_data: p });
   if (shield) {
     rows.push(<StatRow key="hp" label="HP" value={`${shield.current}/${shield.max}${shield.destroyed ? ' destroyed' : ''}`} />);
   }
-  if (armor) {
-    if (armor.sp !== undefined) rows.push(<StatRow key="sp"  label="SP"     value={armor.sp} />);
-    rows.push(<StatRow key="cov" label="Covers" value={armor.covers.join(' / ')} />);
-    if (armor.penalty)
-      rows.push(<StatRow key="pen" label="Penalty" value={`-${armor.penalty} REF/DEX`} />);
-  }
-  if (cw) {
-    rows.push(<StatRow key="hl"   label="Hum. Loss" value={cw.humanity_loss === '0' ? 'None' : cw.humanity_loss} />);
-    rows.push(<StatRow key="inst" label="Install"   value={cw.install} />);
-    rows.push(<StatRow key="typ"  label="Type"      value={cw.type} />);
-  }
-  if (prog) {
-    rows.push(<StatRow key="sl"  label="Slots" value={prog.slot_cost} />);
-    if (prog.stats?.atk) rows.push(<StatRow key="atk" label="ATK" value={prog.stats.atk} />);
-    if (prog.stats?.def) rows.push(<StatRow key="def" label="DEF" value={prog.stats.def} />);
-    if (prog.stats?.rez) rows.push(<StatRow key="rez" label="REZ" value={prog.stats.rez} />);
+  for (const r of detailStatRows(cat, entry, p)) {
+    rows.push(<StatRow key={r.key} label={r.label} value={r.value} />);
   }
   if (item.purchase_price != null)
     rows.push(<StatRow key="val" label="Value" value={`${item.purchase_price}eb`} />);
