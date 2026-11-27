@@ -2,11 +2,12 @@
 // computeOnboarding({ signal, sourcebooks, pollingIds, catalogStatus }); core row = source_name 'cyberpunk-red'.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  applyDismissal, computeOnboarding, onboardingText, readDismissed, writeDismissed,
+  MAX_CATEGORIES, applyDismissal, computeOnboarding, onboardingText, readDismissed, writeDismissed,
   type OnboardingKind, type OnboardingState,
 } from './onboardingState';
 import type { UploadedSourcebook } from '@/state/sourcebookStore';
 import type { CoreRulebookStatus } from '@shared/types/rag';
+import { CATALOG_CATEGORIES } from '@shared/types/gamedata';
 
 const sb = (over: Partial<UploadedSourcebook> = {}): UploadedSourcebook => ({
   id: 'core-1', source_name: 'cyberpunk-red', status: 'ready', game_data_status: 'extraction_complete', enabled: true,
@@ -37,8 +38,8 @@ describe('computeOnboarding (#254)', () => {
     expect(compute('not_imported', [sb({ game_data_status: 'extracting', extraction_categories_done: 3, extraction_categories_total: 11 })]))
       .toEqual({ kind: 'importing_core', step: 'extracting', done: 3, total: 11 });
   });
-  it('core row extracting 12 of 11 -> no counts', () => {
-    const s = compute('not_imported', [sb({ game_data_status: 'extracting', extraction_categories_done: 12, extraction_categories_total: 11 })]);
+  it('core row extracting 13 of 12 -> no counts', () => {
+    const s = compute('not_imported', [sb({ game_data_status: 'extracting', extraction_categories_done: 13, extraction_categories_total: 12 })]);
     expect(s.step).toBe('extracting');
     expect(s.done).toBeUndefined();
     expect(s.total).toBeUndefined();
@@ -125,5 +126,13 @@ describe('onboardingText and dismissal (#254)', () => {
   it('importing_core ignores dismissal', () => {
     const s: OnboardingState = { kind: 'importing_core', step: 'queued' };
     expect(applyDismissal(s, 'importing_core' as OnboardingKind)).toEqual(s);
+  });
+});
+
+describe('MAX_CATEGORIES (#260)', () => {
+  it('equals the catalog category count, so a 12-category import keeps its step counts', () => {
+    expect(MAX_CATEGORIES).toBe(CATALOG_CATEGORIES.length);
+    expect(compute('not_imported', [sb({ game_data_status: 'extracting', extraction_categories_done: 12, extraction_categories_total: 12 })]))
+      .toEqual({ kind: 'importing_core', step: 'extracting', done: 12, total: 12 });
   });
 });

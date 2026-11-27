@@ -19,7 +19,8 @@ import {
   getCyberwareByCategory,
   getCyberwareOptions,
   getCriticalInjury,
-  getSkillCostMultiplier
+  getSkillCostMultiplier,
+  getLifepath
 } from './GameDataLoader.js';
 
 // The loader starts empty (#250): seed it from the real base catalog via GameDataService.
@@ -428,5 +429,20 @@ describe('GameDataLoader', () => {
         expect(program.class.length).toBeGreaterThan(0);
       });
     });
+  });
+});
+
+describe('GameDataLoader lifepath (#260)', () => {
+  afterAll(() => { setCatalogSnapshot(baseCatalog); });
+
+  it('the empty snapshot has a lifepath key: [] before any lifepath rows, never undefined', () => {
+    setCatalogSnapshot({});
+    expect(getLifepath()).toEqual([]);
+  });
+
+  it('keeps valid lifepath rows and drops invalid ones', () => {
+    const row = { table: 'friends', table_label: 'Friends', die: 10, roll_min: 2, roll_max: 2, result: 'Synthetic' };
+    setCatalogSnapshot({ lifepath: [row, { ...row, die: 6, roll_min: 7, roll_max: 7 }] });
+    expect(getLifepath()).toEqual([row]);
   });
 });

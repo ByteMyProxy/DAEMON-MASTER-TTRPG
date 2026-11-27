@@ -3,19 +3,20 @@
 // Harness: a real VectorizationService over a temp DatabaseService, a fake ChromaDB whose deleteWhere/upsertDocuments
 // act on an in-memory Map<id, metadata> (so stale ids are observable), and a GameDataService stub whose getAll()
 // returns a mutable snapshot. CATS = CATALOG_CATEGORIES order:
-// weapons, armor, cyberware, gear, fashion, programs, vehicles, skills, critical-injuries, ammunition, weapon-attachments.
+// weapons, armor, cyberware, gear, fashion, programs, vehicles, skills, critical-injuries, ammunition, weapon-attachments,
+// lifepath (#260).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { VectorizationService, GAMEDATA_SYNC_RUN_DEADLINE_MS } from './VectorizationService.js';
+import { VectorizationService, GAMEDATA_SYNC_RUN_DEADLINE_MS, LIFEPATH_CHUNK_MAX_CHARS } from './VectorizationService.js';
 import type { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 
 // Hand-written (not imported) so a reorder of the code list is caught here.
 const CATS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
 ];
 
 type Meta = Record<string, string>;
@@ -36,6 +37,7 @@ const oneEach = (): Snapshot => ({
   'critical-injuries': [{ name: 'Broken Ribs', location: 'body', roll: 5, effect: 'x' }],
   ammunition: [{ name: 'Basic Pistol Ammo', cost: 10 }],
   'weapon-attachments': [{ name: 'Smartgun Link', cost: 500, slot_cost: 1 }],
+  lifepath: [{ table: 'personality', table_label: 'Personality', die: 10, roll_min: 1, roll_max: 1, result: 'Synthetic' }],
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -96,7 +98,7 @@ afterEach(() => {
 describe('VectorizationService.syncGameData (#253)', () => {
   it('fully empty catalog clears every category and indexes nothing', async () => {
     const report = await svc.syncGameData();
-    expect(chroma.deleteWhere).toHaveBeenCalledTimes(11);
+    expect(chroma.deleteWhere).toHaveBeenCalledTimes(CATS.length);
     chroma.deleteWhere.mock.calls.forEach((call, i) => {
       expect(call[1]).toEqual({ data_type: 'gamedata', source: CATS[i] });
     });
@@ -124,11 +126,61 @@ describe('VectorizationService.syncGameData (#253)', () => {
     ]);
   });
 
+  it('indexes lifepath as one chunk per table with table ids (#260 A11, T1-A8)', async () => {
+    const row = (table: string, roll_min: number, roll_max: number, extra: Record<string, unknown> = {}) =>
+      ({ table, table_label: `Label ${table}`, die: 10, roll_min, roll_max, result: `${table}-${roll_min}`, ...extra });
+    snapshot = {
+      ...empty(),
+      lifepath: [row('cultural_origins', 1, 1, { detail: 'Lang A' }), row('cultural_origins', 2, 10),
+        row('solo_type', 1, 1, { role: 'Solo', die: 6 }), { table: 'x', source: 'template', table_label: 'T', die: 10, roll_min: 1, roll_max: 1, result: 'r' }],
+    };
+    const report = await svc.syncGameData('lifepath');
+    expect(report).toEqual({ status: 'synced', synced: ['lifepath'], failed: [] });
+    const [, docs, metas, ids] = chroma.upsertDocuments.mock.calls[0];
+    expect(ids).toEqual(['gamedata:lifepath:cultural_origins', 'gamedata:lifepath:solo_type']);
+    expect(docs[0]).toBe('Label cultural_origins — Lifepath table (generic, roll 1d10)\n1: cultural_origins-1 — Lang A\n2-10: cultural_origins-2');
+    expect(docs[1]).toBe('Label solo_type — Lifepath table (Solo, roll 1d6)\n1: solo_type-1');
+    expect(metas[0]).toEqual({ data_type: 'gamedata', source: 'lifepath', item_name: 'Label cultural_origins', filename: 'Game data catalog — lifepath' });
+  });
+
+  it('lifepath ids use the slug verbatim: tables differing only by "__" get distinct ids', async () => {
+    const row = (table: string) => ({ table, table_label: 'T', die: 10, roll_min: 1, roll_max: 10, result: 'r' });
+    snapshot = { ...empty(), lifepath: [row('a_b'), row('a__b')] };
+    await svc.syncGameData('lifepath');
+    expect(chroma.upsertDocuments.mock.calls[0][3]).toEqual(['gamedata:lifepath:a_b', 'gamedata:lifepath:a__b']);
+  });
+
+  it('a lifepath table longer than the chunk bound is split into parts, whole rows only', async () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      table: 'life_goals', table_label: 'Life Goals', die: 10, roll_min: i + 1, roll_max: i + 1, result: `${i + 1}${'r'.repeat(400)}`,
+    }));
+    snapshot = { ...empty(), lifepath: rows };
+    await svc.syncGameData('lifepath');
+    const [, docs, , ids] = chroma.upsertDocuments.mock.calls[0] as [string, string[], Meta[], string[]];
+    expect(docs.length).toBeGreaterThan(1);
+    expect(ids).toEqual(docs.map((_, i) => `gamedata:lifepath:life_goals:${i}`));
+    const lines: string[] = [];
+    for (const d of docs) {
+      expect(d.length).toBeLessThanOrEqual(LIFEPATH_CHUNK_MAX_CHARS);
+      const [head, ...rest] = d.split('\n');
+      expect(head).toBe('Life Goals — Lifepath table (generic, roll 1d10)');
+      lines.push(...rest);
+    }
+    expect(lines).toEqual(rows.map(r => `${r.roll_min}: ${r.result}`));
+  });
+
+  it('a lifepath sync whose indexing fails is reported failed, never synced', async () => {
+    snapshot = { ...empty(), lifepath: [{ table: 'personality', table_label: 'P', die: 10, roll_min: 1, roll_max: 1, result: 'r' }] };
+    chroma.generateEmbeddings.mockRejectedValueOnce(new Error('TEI down'));
+    const report = await svc.syncGameData('lifepath');
+    expect(report).toEqual({ status: 'failed', synced: [], failed: ['lifepath'] });
+  });
+
   it('labels catalog chunks honestly: no "Rulebook", no .pdf/.md extension', async () => {
     snapshot = oneEach();
     await svc.syncGameData();
     const metas = chroma.upsertDocuments.mock.calls.flatMap(c => c[2] as Meta[]);
-    expect(metas).toHaveLength(11);
+    expect(metas).toHaveLength(CATS.length);
     for (const m of metas) {
       expect(m.filename).toBe(`Game data catalog — ${m.source}`);
       expect(m.filename).not.toContain('Rulebook');
@@ -179,7 +231,7 @@ describe('VectorizationService.syncGameData (#253)', () => {
     gate.resolve();
     const [, rb, rc, rd] = await Promise.all([a, b, c, d]);
     expect(getAll).toHaveBeenCalledTimes(2);
-    expect(deleteSources(11)).toEqual(['weapons', 'armor']);
+    expect(deleteSources(CATS.length)).toEqual(['weapons', 'armor']);
     expect(rb).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
     expect(rd).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
     expect(rc).toEqual({ status: 'synced', synced: ['armor'], failed: [] });
@@ -194,7 +246,7 @@ describe('VectorizationService.syncGameData (#253)', () => {
     const c = svc.syncGameData();
     gate.resolve();
     const [, rb, rc] = await Promise.all([a, b, c]);
-    expect(deleteSources(11)).toHaveLength(11);
+    expect(deleteSources(CATS.length)).toHaveLength(CATS.length);
     expect(rb).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
     expect(rc.synced).toEqual(CATS);
   });
@@ -318,7 +370,7 @@ describe('VectorizationService.syncGameData (#253)', () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.waitFor(() => expect(rb).toEqual({ status: 'synced', synced: ['armor'], failed: [] }));
     expect(getAll).toHaveBeenCalledTimes(2);
-    expect(deleteSources(11)).toEqual(['armor']);
+    expect(deleteSources(CATS.length)).toEqual(['armor']);
     expect(ra).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: CATS });
   });
 });

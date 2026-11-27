@@ -57,11 +57,13 @@ function setup(opts: Setup = {}) {
 const names = (items: unknown[]) => (items as Array<{ name: string }>).map(i => i.name);
 
 const TEMPLATES_DIR = path.resolve(__dirname, '../../shared/data/templates');
+/** The template files (fixtures and schema examples): every catalog category except lifepath, which has none (#260). */
+const TEMPLATE_CATEGORIES = CATALOG_CATEGORIES.filter(k => k !== 'lifepath');
 
 const W = { name: 'Test Pistol', type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 50, skill: 'Handgun', concealable: true, availability: 'costly' };
 
 describe('GameDataService with no templates (#258, #353)', () => {
-  it('no base: init() succeeds and all 11 category counts are 0', () => {
+  it('no base: init() succeeds and every category count is 0', () => {
     const { svc } = setup();
     expect(() => svc.init()).not.toThrow();
     const counts = svc.getCounts() as Record<string, number>;
@@ -136,13 +138,13 @@ describe('GameDataService with no templates (#258, #353)', () => {
 
 // #353: the shipped files are fixtures and schema examples only; they are never loaded at runtime.
 describe('shipped templates directory (#258)', () => {
-  it('contains exactly 11 files, one per catalog category', () => {
+  it('contains exactly one file per catalog category except lifepath (no lifepath data ships, #260)', () => {
     const files = fs.readdirSync(TEMPLATES_DIR).filter(f => f.endsWith('.json')).sort();
-    expect(files).toEqual([...CATALOG_CATEGORIES].map(k => `${k}.json`).sort());
+    expect(files).toEqual(TEMPLATE_CATEGORIES.map(k => `${k}.json`).sort());
   });
 
   it('every shipped template item passes CATALOG_VALIDATORS, has a name starting "[EXAMPLE] ", unique names per category, cost > 0, and no source key in the file', () => {
-    for (const key of CATALOG_CATEGORIES) {
+    for (const key of TEMPLATE_CATEGORIES) {
       const items = JSON.parse(fs.readFileSync(path.join(TEMPLATES_DIR, `${key}.json`), 'utf-8')) as Array<Record<string, unknown>>;
       expect(Array.isArray(items)).toBe(true);
       expect(items.length).toBeGreaterThan(0);

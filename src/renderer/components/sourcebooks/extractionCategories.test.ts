@@ -3,10 +3,10 @@ import { CATALOG_CATEGORIES } from '@shared/types/gamedata';
 import { EXTRACTION_ORDER, categoryBadges, categoryLabel, failedChunksNote, hasExtractionLoss } from './extractionCategories';
 
 describe('EXTRACTION_ORDER', () => {
-  it('lists the original 7 in their previous order, then the 4 new categories', () => {
+  it('lists the original 7 in their previous order, then the 4 #259 categories, then lifepath', () => {
     expect(EXTRACTION_ORDER).toEqual([
       'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
-      'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+      'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
     ]);
   });
 
@@ -21,6 +21,7 @@ describe('categoryLabel', () => {
     expect(categoryLabel('critical-injuries')).toBe('Critical Injuries');
     expect(categoryLabel('ammunition')).toBe('Ammunition');
     expect(categoryLabel('weapon-attachments')).toBe('Weapon Attachments');
+    expect(categoryLabel('lifepath')).toBe('Lifepath');
   });
 
   it('keeps the original labels', () => {

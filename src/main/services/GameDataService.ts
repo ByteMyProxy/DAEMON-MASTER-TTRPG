@@ -24,7 +24,7 @@ const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 // and injection of unexpected keys from expansion files (A08 mitigation)
 const VALID_CATEGORIES = new Set<CatalogCategory>(CATALOG_CATEGORIES);
 
-// The original 7 categories: the only ones purchasable via getItemByKey.
+// The original 7 categories: the only ones purchasable via getItemByKey (#260: lifepath is never purchasable).
 const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles']);
 
 // SEC: Per-category validators for expansion items and correction upserts/patches.
@@ -43,7 +43,7 @@ export class GameDataService {
   private coreStatus: CoreRulebookStatus = 'not_imported';
   private readonly loggedMissing = new Set<string>();
   // S3/SEC-1: per-instance memo of JSON.stringify(cache[key]); keyed by CatalogCategory only, so it
-  // holds at most 11 entries. Cleared on every successful loadAll(). Never module-level: two
+  // holds at most CATALOG_CATEGORIES.length entries. Cleared on every successful loadAll(). Never module-level: two
   // instances built in the same ms share a catalogVersion.
   private readonly categoryJsonCache = new Map<CatalogCategory, string>();
 
@@ -89,7 +89,7 @@ export class GameDataService {
           .map(f => path.join(this.expansionsDir, path.basename(f))) // nosemgrep: path-join-resolve-traversal
       : [];
 
-    // If an expansion file exists for the core rulebook slug, skip the static base catalogs for all 11
+    // If an expansion file exists for the core rulebook slug, skip the static base catalogs for every
     // categories — the expansion file is the authoritative version (it has extraction_metadata and
     // source tags). Loading both would merge the same items twice. A category the core file yields
     // 0 valid items for falls back to the base catalog below.
@@ -133,9 +133,11 @@ export class GameDataService {
           const entries: unknown = key === 'critical-injuries' ? normalizeCriticalInjuries(parsed[key]) : parsed[key];
           if (!Array.isArray(entries)) continue;
 
-          // SEC: Validate each item is a non-null object with a 'name' field (minimum schema)
+          // SEC: Validate each item is a non-null object with a 'name' field (minimum schema). Lifepath rows have no
+          // name (#260): their category validator below is the gate.
           const validItems = entries.filter(item => {
             if (typeof item !== 'object' || item === null) return false;
+            if (key === 'lifepath') return true;
             const obj = item as Record<string, unknown>;
             return typeof obj.name === 'string' && obj.name.length > 0 && obj.name.length <= 200;
           });
@@ -215,9 +217,23 @@ export class GameDataService {
     for (const key of PRECEDENCE_CATEGORIES) {
       const seen = new Set<string>();
       const dropped = new Map<string, number>();
+      // Lifepath (#260 A7): the first source holding a table owns the whole table, so a supplement can never fill a
+      // gap in (or extend) a core table with its own rows.
+      const tableOwner = new Map<string, unknown>();
       data[key] = data[key].filter(item => {
         const k = precedenceKey(key, item);
         if (k === undefined) return true;
+        if (key === 'lifepath') {
+          const { table, source } = item as Record<string, unknown>;
+          if (typeof table === 'string') {
+            if (!tableOwner.has(table)) tableOwner.set(table, source);
+            else if (tableOwner.get(table) !== source) {
+              const label = typeof source === 'string' ? source : 'base catalog';
+              dropped.set(label, (dropped.get(label) ?? 0) + 1);
+              return false;
+            }
+          }
+        }
         if (!seen.has(k)) {
           seen.add(k);
           return true;
@@ -279,6 +295,8 @@ export class GameDataService {
    */
   private findTarget(category: CatalogCategory, items: Array<Record<string, unknown>>, itemName: string): number | 'ambiguous' {
     const sameName = (i: Record<string, unknown>, n: string) => typeof i.name === 'string' && i.name.toLowerCase() === n.toLowerCase();
+    // Lifepath rows have no name (#260): the correction item_name is the `table:roll_min` key, compared, never parsed.
+    if (category === 'lifepath') return items.findIndex(i => catalogItemKey(category, i)?.toLowerCase() === itemName.toLowerCase());
     if (category !== 'critical-injuries') return items.findIndex(i => sameName(i, itemName));
     const key = parseInjuryKey(itemName);
     if (key.location) return items.findIndex(i => i.location === key.location && sameName(i, key.name));
@@ -305,6 +323,9 @@ export class GameDataService {
       expectedName = key.name;
     }
     if (!EXPANSION_VALIDATORS[category](item)) return null;
+    if (category === 'lifepath') {
+      return catalogItemKey(category, item)?.toLowerCase() === c.item_name.toLowerCase() ? item : null;
+    }
     if ((item.name as string).toLowerCase() !== expectedName.toLowerCase()) return null;
     return item;
   }
@@ -471,8 +492,9 @@ export class GameDataService {
     return Array.isArray(inner) ? inner : [];
   }
 
-  /** Read a base category file as an array. */
+  /** Read a base category file as an array. Lifepath has no base file and no fallback (#260 owner decision, T1-A6). */
   private readCategory(key: CatalogCategory): unknown[] {
+    if (key === 'lifepath') return [];
     return this.readCategoryFile(this.baseCatalogs[key], key, 'base catalog');
   }
 

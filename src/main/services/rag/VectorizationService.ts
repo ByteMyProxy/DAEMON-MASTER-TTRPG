@@ -25,6 +25,12 @@ export type CollectionTarget =
   | { scope: 'global'; sourceName: string };
 
 export const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
+
+/**
+ * #260: max characters of one lifepath RAG chunk. The smallest getGMContext budget is 2000 chars for the whole XML
+ * context; a header (label <= 120) plus one maximal row (result + detail <= 1000) always fits in one part.
+ */
+export const LIFEPATH_CHUNK_MAX_CHARS = 1300;
 export { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES };
 
 const ALLOWED_CONTENT_TYPES = new Set(['rule', 'table', 'example', 'lore', 'mechanic', 'other', 'index']);
@@ -648,7 +654,7 @@ export class VectorizationService {
     const buildCategories = (): CategoryDef[] => {
       const cats: CategoryDef[] = [];
 
-      // ── GameDataService categories (7) — returns unknown[], use defensive access ──
+      // ── GameDataService categories — returns unknown[], use defensive access ──
 
       const defStr = (item: unknown, key: string, fallback = ''): string => {
         const r = item as Record<string, unknown>;
@@ -869,6 +875,50 @@ export class VectorizationService {
             defStr(item, 'effect'),
           ].filter(Boolean).join('\n');
           return { id: `gamedata:weapon-attachments:${toSlug(name)}`, text, name };
+        })});
+      }
+
+      // lifepath (#260): rows have no name; one chunk per table (A11), never one per row. Grouped with a Map
+      // (table slugs are catalog strings, never plain-object keys). Without this block a requested lifepath sync
+      // would report `synced` while nothing was indexed.
+      if (want('lifepath')) {
+        const tables = new Map<string, unknown[]>();
+        for (const item of real('lifepath')) {
+          const table = defStr(item, 'table');
+          if (!table) continue;
+          const rows = tables.get(table);
+          if (rows) rows.push(item); else tables.set(table, [item]);
+        }
+        // Each part stays within LIFEPATH_CHUNK_MAX_CHARS so it fits the smallest getGMContext budget (2000 chars
+        // including XML); rows are never split. The id uses the validated slug verbatim (toSlug would fold `a__b` and
+        // `a_b` together), with a 0-based `:<part>` suffix only when a table needs several parts.
+        cats.push({ name: 'lifepath', items: [...tables].flatMap(([table, rows]) => {
+          const first = rows[0];
+          const label = defStr(first, 'table_label', table);
+          const role = defStr(first, 'role');
+          const header = `${label} — Lifepath table (${role || 'generic'}, roll 1d${defNum(first, 'die')})`;
+          const parts: string[][] = [];
+          let cur: string[] = [];
+          let len = header.length;
+          for (const r of rows) {
+            const min = defNum(r, 'roll_min');
+            const max = defNum(r, 'roll_max', min);
+            const detail = defStr(r, 'detail');
+            const line = `${min === max ? min : `${min}-${max}`}: ${defStr(r, 'result')}${detail ? ` — ${detail}` : ''}`;
+            if (cur.length > 0 && len + 1 + line.length > LIFEPATH_CHUNK_MAX_CHARS) {
+              parts.push(cur);
+              cur = [];
+              len = header.length;
+            }
+            cur.push(line);
+            len += 1 + line.length;
+          }
+          if (cur.length > 0) parts.push(cur);
+          return parts.map((lines, i) => ({
+            id: parts.length === 1 ? `gamedata:lifepath:${table}` : `gamedata:lifepath:${table}:${i}`,
+            text: [header, ...lines].join('\n'),
+            name: label,
+          }));
         })});
       }
 

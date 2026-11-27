@@ -30,7 +30,7 @@ import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
 import { CorrectionStoreService } from './services/CorrectionStoreService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
-import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
+import { CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { waitForChromaDB } from './services/rag/chromaReady.js';
 import { reloadAndSync } from './services/rag/gameDataSync.js';
@@ -41,6 +41,7 @@ import {
   type PhaseSAsync, type PhaseSResult, type StartupDeps,
 } from './services/sourcebooks/startupRecovery.js';
 import { DIRS, extractStaged, mapDepsFor, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
+import { confinedPath } from './services/sourcebooks/dirs.js';
 import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
 import { doclingBaseUrl } from './services/pdf/DoclingHttpConverter.js';
 import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
@@ -73,7 +74,7 @@ import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
 import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
-import { claimForRenorm, strandedDoneStatus, pickRenormRows, readStagingHash, type RenormJob } from './utils/startupExtraction.js';
+import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, type RenormJob } from './utils/startupExtraction.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
 import { createRequestOriginGuard, parseAllowedHosts, parseAllowedOrigins } from './middleware/requestOrigin.js';
 
@@ -455,11 +456,10 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     // These were mid-extraction when the server was killed (container restart, rebuild, OOM).
     // Read the expansion JSON to find which categories already completed in a prior run,
     // then re-extract only the remaining ones. This preserves all completed category data.
-    // All 11 catalog categories (#259); order is irrelevant here (done/pending filters only).
-    const ALL_CATEGORIES: CatalogCategory[] = [...CATALOG_CATEGORIES];
+    // Every catalog category (phaseBSplit); a file from before lifepath (#260) resumes lifepath only.
     for (const doc of strandedExtracting) {
-      const stagingFilePath = path.join(stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
-      if (!path.resolve(stagingFilePath).startsWith(path.resolve(stagingDir) + path.sep)) { continue; }
+      let stagingFilePath: string;
+      try { stagingFilePath = confinedPath(stagingDir, path.basename(doc.source_name) + '.md'); } catch { continue; }
       try {
         await fs.readFile(stagingFilePath, { flag: 'r' });
       } catch (existErr: unknown) {
@@ -478,14 +478,13 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       // Determine which categories completed in the last successful write of the expansion JSON.
       // Categories with status:'success' are preserved; everything else is re-extracted.
       let targetCategories: CatalogCategory[] | undefined;
-      const jsonPath = path.join(expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
-      if (path.resolve(jsonPath).startsWith(expansionDir + path.sep)) {
+      let jsonPath: string | null = null;
+      try { jsonPath = confinedPath(expansionDir, doc.source_name + '.json'); } catch { /* escapes: full extraction */ }
+      if (jsonPath) {
         try {
           const raw = await fs.readFile(jsonPath, 'utf-8');
           const parsedFile = JSON.parse(raw) as { extraction_metadata?: Record<string, { status?: string }> };
-          const meta = parsedFile?.extraction_metadata ?? {};
-          const doneCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status === 'success');
-          const pendingCats = ALL_CATEGORIES.filter(cat => meta[cat]?.status !== 'success');
+          const { done: doneCats, pending: pendingCats } = phaseBSplit(parsedFile?.extraction_metadata);
           if (pendingCats.length === 0) {
             if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
             // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285).

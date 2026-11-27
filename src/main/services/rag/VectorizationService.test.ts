@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { VectorizationService, RESERVED_SOURCE_NAMES } from './VectorizationService.js';
 import { RESERVED_SOURCE_NAMES as SHARED_RESERVED_SOURCE_NAMES } from '../../../shared/data/reservedSourceNames.js';
+import { CATALOG_CATEGORIES } from '../../../shared/types/gamedata.js';
 import { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
@@ -597,9 +598,9 @@ describe('VectorizationService - syncGameData templates (#258)', () => {
     expect(chroma.upsertDocuments).not.toHaveBeenCalled();
   });
 
-  it('all 11 categories empty: completes, deleteWhere called 11 times, upsertDocuments not called', async () => {
+  it('every category empty: completes, deleteWhere called once per category, upsertDocuments not called', async () => {
     await expect(svc.syncGameData()).resolves.toMatchObject({ status: 'synced', failed: [] });
-    expect(chroma.deleteWhere).toHaveBeenCalledTimes(11);
+    expect(chroma.deleteWhere).toHaveBeenCalledTimes(CATALOG_CATEGORIES.length);
     expect(chroma.upsertDocuments).not.toHaveBeenCalled();
   });
 

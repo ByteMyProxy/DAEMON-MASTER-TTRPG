@@ -1,10 +1,10 @@
 /**
- * Column definitions for SourcebookCatalogPage's generic record table (the #259 categories).
+ * Column definitions for SourcebookCatalogPage's generic record table (the #259 categories and lifepath).
  * Pure module (no React): cells are plain strings, rendered by the page as React text only.
  */
 import type { CatalogCategory } from '@shared/types/gamedata';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath';
 
 export type RecordColumn = {
   header: string;
@@ -38,6 +38,14 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'Cost', field: 'cost', tone: 'cost' },
     { header: 'Slots', field: 'slot_cost', tone: 'mono' },
     { header: 'Effect', field: 'effect', tone: 'text' },
+  ]],
+  ['lifepath', [
+    { header: 'Table', field: 'table_label', tone: 'name' },
+    { header: 'Role', field: 'role', tone: 'text' },
+    { header: 'Roll min', field: 'roll_min', tone: 'mono' },
+    { header: 'Roll max', field: 'roll_max', tone: 'mono' },
+    { header: 'Result', field: 'result', tone: 'text' },
+    { header: 'Detail', field: 'detail', tone: 'text' },
   ]],
 ]);
 
