@@ -13,7 +13,7 @@ import {
   flipBottomLeft, readTextlayerGz, regionId, toTenths,
 } from './codec.js';
 import {
-  RECOVERY_WORDS, TRANSIENT_PARTIAL_REASONS, isSidecarCurrent, neutraliseDoclingMd, neutralisePdfText, recoveryWord,
+  RECOVERY_WORDS, TRANSIENT_PARTIAL_REASONS, isConversionCurrent, isSidecarCurrent, neutraliseDoclingMd, neutralisePdfText, recoveryWord,
   type RegionRecord, type Sidecar, type TextLine, type TextlayerFile,
 } from './types.js';
 import { DOCLING_FORMAT, RECOVERY_VERSION, SIDECAR_FORMAT, TEXTLAYER_FORMAT } from './version.js';
@@ -494,11 +494,13 @@ describe('sidecar staleness (#273 P0, appendix §H.0, NEW-2, NEW-3)', () => {
     expect(isSidecarCurrent(currentSidecar({ pdf_sha256: SHA }), SHA_B, { gzExists: true })).toBe(false);
   });
 
-  it('isSidecarCurrent returns false for recovery_version RECOVERY_VERSION - 1, or an older docling_format, textlayer_format or format', () => {
+  it('isSidecarCurrent returns false for recovery_version RECOVERY_VERSION - 1 or an older format; an older docling_format or textlayer_format is conversion staleness (#333: isConversionCurrent), not recovery staleness', () => {
     expect(isSidecarCurrent(currentSidecar({ recovery_version: RECOVERY_VERSION - 1 }), SHA, { gzExists: true })).toBe(false);
-    expect(isSidecarCurrent(currentSidecar({ docling_format: DOCLING_FORMAT - 1 }), SHA, { gzExists: true })).toBe(false);
-    expect(isSidecarCurrent(currentSidecar({ textlayer_format: TEXTLAYER_FORMAT - 1 }), SHA, { gzExists: true })).toBe(false);
     expect(isSidecarCurrent(currentSidecar({ format: SIDECAR_FORMAT - 1 }), SHA, { gzExists: true })).toBe(false);
+    expect(isSidecarCurrent(currentSidecar({ docling_format: DOCLING_FORMAT - 1 }), SHA, { gzExists: true })).toBe(true);
+    expect(isSidecarCurrent(currentSidecar({ textlayer_format: TEXTLAYER_FORMAT - 1 }), SHA, { gzExists: true })).toBe(true);
+    expect(isConversionCurrent(currentSidecar({ docling_format: DOCLING_FORMAT - 1 }))).toBe(false);
+    expect(isConversionCurrent(currentSidecar({ textlayer_format: TEXTLAYER_FORMAT - 1 }))).toBe(false);
   });
 
   it("isSidecarCurrent returns false for compose 'fallback'", () => {

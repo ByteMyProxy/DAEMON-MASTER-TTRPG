@@ -13,6 +13,18 @@ async function isClaudeAvailable(): Promise<boolean> {
   }
 }
 
+/**
+ * #333: the converter kind `createPdfConverter()` selects, from env only (no spawn, no log, no await): the single home
+ * of the env precedence rule. `PDF_CONVERTER=pdf-parse` wins over `DOCLING_URL`; `PDF_CONVERTER=docling-http`, or
+ * `DOCLING_URL` set and `PDF_CONVERTER` not `claude-docling` (an unrecognised value included), is docling-http.
+ */
+export function activeConverterKind(): 'docling-http' | 'other' {
+  const envOverride = process.env.PDF_CONVERTER;
+  if (envOverride === 'pdf-parse') return 'other';
+  if (envOverride === 'docling-http' || (process.env.DOCLING_URL && envOverride !== 'claude-docling')) return 'docling-http';
+  return 'other';
+}
+
 export async function createPdfConverter(): Promise<PdfConverter> {
   const envOverride = process.env.PDF_CONVERTER;
   const doclingUrl = process.env.DOCLING_URL;
@@ -24,9 +36,9 @@ export async function createPdfConverter(): Promise<PdfConverter> {
   }
 
   // Auto-select sidecar when DOCLING_URL is set, unless explicitly overridden to claude-docling
-  if (envOverride === 'docling-http' || (doclingUrl && envOverride !== 'claude-docling')) {
+  if (activeConverterKind() === 'docling-http') {
     const { DoclingHttpConverter } = await import('./DoclingHttpConverter.js');
-    console.log(`[PdfConverter] Using DoclingHttpConverter (${doclingUrl || 'http://docling:5001'})`);
+    console.log(`[PdfConverter] Using DoclingHttpConverter (${doclingOrigin(doclingUrl || 'http://docling:5001')})`);
     return new DoclingHttpConverter();
   }
 
@@ -42,3 +54,12 @@ export async function createPdfConverter(): Promise<PdfConverter> {
 }
 
 export type { PdfConverter } from './PdfConverter.js';
+
+/** Scheme, host and port only: `DOCLING_URL` may carry credentials or a path, which never reach the log. */
+export function doclingOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return 'invalid DOCLING_URL';
+  }
+}

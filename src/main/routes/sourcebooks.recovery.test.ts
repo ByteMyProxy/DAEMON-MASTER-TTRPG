@@ -822,7 +822,7 @@ describe('GET /api/sourcebooks/:id/recovery (#273 P6)', () => {
     const { id } = await importFresh('keys');
     const res = await request(app).get(`/api/sourcebooks/${id}/recovery`);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['compose', 'counts', 'current', 'hidden_counts', 'id', 'last_upload', 'llm_assisted', 'llm_queue', 'page_box_mismatch_pages', 'partial_reasons', 'recovery', 'recovery_version', 'regions', 'self_test', 'suppressed_content_words']);
+    expect(Object.keys(res.body).sort()).toEqual(['compose', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here', 'counts', 'current', 'hidden_counts', 'id', 'last_upload', 'llm_assisted', 'llm_queue', 'page_box_mismatch_pages', 'partial_reasons', 'recovery', 'recovery_version', 'regions', 'self_test', 'source_pdf_kept', 'suppressed_content_words']);
     const text = JSON.stringify(res.body);
     expect(text).not.toContain('lines_json');
     expect(text).not.toContain('features_json');
@@ -1806,7 +1806,7 @@ describe('iteration-8 import lifecycle (#273 P5, O15, O16, H2, architect iterati
     expect(converter.convert).toHaveBeenCalledTimes(2);
   });
 
-  it('Phase R part 2 busy three times: phase_r_skipped_version === RECOVERY_VERSION (PHASE_R_MAX_ATTEMPTS 3)', async () => {
+  it('#333: a doclingSlot wait timeout in Phase R part 2 (O10) PHASE_R_MAX_ATTEMPTS times counts no attempt: no phase_r_attempts, no phase_r_skipped_version; the next run converts', async () => {
     const bytes = pdfBytes('p2x3');
     const { sha } = seedBook('p2x3', { sha: sha256(bytes), sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'] } });
     fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), bytes);
@@ -1819,11 +1819,12 @@ describe('iteration-8 import lifecycle (#273 P5, O15, O16, H2, architect iterati
       vi.useRealTimers();
       await run;
       if (held.status === 'ok') held.permit.release();
-      expect(readSidecar(swapPaths(DIRS, 'p2x3').sidecar.final)!.phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: i });
+      expect(readSidecar(swapPaths(DIRS, 'p2x3').sidecar.final)!.phase_r_attempts).toBeUndefined();
     }
-    expect(readSidecar(swapPaths(DIRS, 'p2x3').sidecar.final)!.phase_r_skipped_version).toBe(RECOVERY_VERSION);
-    await runVersionedRebuilds(phaseDeps());
+    expect(readSidecar(swapPaths(DIRS, 'p2x3').sidecar.final)!.phase_r_skipped_version).toBeUndefined();
     expect(converter.convert).not.toHaveBeenCalled();
+    await runVersionedRebuilds(phaseDeps());
+    expect(converter.convert).toHaveBeenCalledTimes(1);
   });
 
   it('H2: the stale path, re-index, the P6 retry and Phase R call rebuildDocument while holding no slot (holder count 0 at the call); runSelfTest is called with holder count 0 on the fresh import, swap step 4 and H.4', async () => {
@@ -1991,7 +1992,7 @@ describe('iteration-9 Docling slot and child permits (#273 P5, O19, F8-2, archit
     if (held.status === 'ok') held.permit.release();
   });
 
-  it('doclingSlot wait timeout in Phase R part 2 (O10 branch): phase_r_attempts.count + 1 and phase_r_partial_retry_version restored to its previous value', async () => {
+  it('#333: doclingSlot wait timeout in Phase R part 2 (O10 branch): no attempt counted (phase_r_attempts absent) and phase_r_partial_retry_version restored to its previous value', async () => {
     const bytes = pdfBytes('dp2');
     const { sha } = seedBook('dp2', { sha: sha256(bytes), sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'], phase_r_partial_retry_version: 0 } });
     fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), bytes);
@@ -2003,7 +2004,7 @@ describe('iteration-9 Docling slot and child permits (#273 P5, O19, F8-2, archit
     vi.useRealTimers();
     await run;
     const sc = readSidecar(swapPaths(DIRS, 'dp2').sidecar.final)!;
-    expect(sc.phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(sc.phase_r_attempts).toBeUndefined();
     expect(sc.phase_r_partial_retry_version).toBe(0);
     if (held.status === 'ok') held.permit.release();
   });

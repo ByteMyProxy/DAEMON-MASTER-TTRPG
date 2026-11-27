@@ -52,6 +52,10 @@ vi.mock('fs/promises', () => ({
     readFile: vi.fn().mockResolvedValue(Buffer.from('%PDF-fake')),
     unlink: vi.fn().mockResolvedValue(undefined),
     stat: vi.fn().mockResolvedValue({ size: 9 }),
+    // #333 (S9): multi-chunk scratch lives in a private mkdtemp dir under UPLOAD_TEMP_DIR, removed with rm
+    mkdir: vi.fn().mockResolvedValue(undefined),
+    mkdtemp: vi.fn(async (prefix: string) => `${prefix}test`),
+    rm: vi.fn().mockResolvedValue(undefined),
   },
 }));
 

@@ -4,13 +4,18 @@ import path from 'path';
 import { getDataDir } from '../../utils/dataDir.js';
 import type { SwapDirs } from './editionSwap.js';
 
+/** #333: the resolved kept-PDF directory (`PDF_DIR`, default `./pdfs`); the one home of that rule. */
+export function pdfDirResolved(): string {
+  return path.resolve(process.env.PDF_DIR || './pdfs');
+}
+
 export function sourcebookDirs(): SwapDirs {
   const data = getDataDir();
   return {
     cacheDir: path.resolve(`${data}/sourcebook-md`),
     stagingDir: path.resolve(`${data}/expansions/staging`),
     expansionsDir: path.resolve(`${data}/expansions`),
-    pdfDir: path.resolve(process.env.PDF_DIR || './pdfs'),
+    pdfDir: pdfDirResolved(),
   };
 }
 

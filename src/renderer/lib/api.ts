@@ -113,6 +113,11 @@ export interface SourcebookRecovery {
   suppressed_content_words?: number;
   last_upload?: string | null;
   self_test: { result: string; reason: string | null; attempt: number } | null;
+  /** #333: booleans only (no path, sha or version string). */
+  source_pdf_kept?: boolean;
+  conversion_current?: boolean;
+  conversion_retry_stopped?: boolean;
+  conversion_runs_here?: boolean;
 }
 
 export function getSourcebookRecovery(id: string, signal?: AbortSignal): Promise<SourcebookRecovery> {

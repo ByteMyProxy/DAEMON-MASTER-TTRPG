@@ -43,6 +43,11 @@ export interface RebuildOptions {
   writeRegionRows?: RegionRowsWriter;
   /** The PDF sha of this rebuild (renames `<sha>.pdf.tmp`); the sidecar carries `phase_r_*` when it is unchanged. */
   pdfSha?: string | null;
+  /**
+   * #333 Phase D: narrows the step-0 CAS to `status = 'ready' AND pdf_source_hash = expect.pdfSha` (`busy` otherwise),
+   * so a row whose PDF changed (edition swap) or that left `ready` while Docling ran is never rebuilt.
+   */
+  expect?: { pdfSha: string };
 }
 
 export type RebuildResult = 'ok' | 'busy' | 'chroma_unavailable' | 'error';
@@ -74,9 +79,13 @@ export async function rebuildDocument(deps: RebuildDeps, id: string, derivedMdPa
     if (!row || !row.source_name) return 'busy';
     const p = swapPaths(deps.dirs, row.source_name);
     // Step 0: the only CAS of a rebuild (R7).
-    const cas = database.prepare(
-      "UPDATE documents SET status = 'chunking' WHERE id = ? AND status NOT IN ('chunking', 'vectorizing')",
-    ).run(id);
+    const cas = opts.expect
+      ? database.prepare(
+        "UPDATE documents SET status = 'chunking' WHERE id = ? AND status = 'ready' AND pdf_source_hash = ?",
+      ).run(id, opts.expect.pdfSha)
+      : database.prepare(
+        "UPDATE documents SET status = 'chunking' WHERE id = ? AND status NOT IN ('chunking', 'vectorizing')",
+      ).run(id);
     if (cas.changes === 0) return 'busy';
     const target = { scope: 'global' as const, sourceName: row.source_name };
     // SEC: error_message is public; only our own AppError text or the fixed line is persisted.

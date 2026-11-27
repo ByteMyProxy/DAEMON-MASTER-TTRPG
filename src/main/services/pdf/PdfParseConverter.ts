@@ -4,6 +4,7 @@ import type { ConvertOptions, PdfConverter } from './PdfConverter.js';
 import type { ConversionResult } from './ConversionResult.js';
 
 export class PdfParseConverter implements PdfConverter {
+  readonly kind = 'pdf-parse' as const;
   // #273: recovery options are ignored (no picture regions from this converter).
   async convert(filePath: string, _opts?: ConvertOptions): Promise<ConversionResult> {
     const fileBuffer = await fs.readFile(filePath);
