@@ -822,7 +822,7 @@ describe('GET /api/sourcebooks/:id/recovery (#273 P6)', () => {
     const { id } = await importFresh('keys');
     const res = await request(app).get(`/api/sourcebooks/${id}/recovery`);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['compose', 'counts', 'current', 'hidden_counts', 'id', 'last_upload', 'page_box_mismatch_pages', 'partial_reasons', 'recovery', 'recovery_version', 'regions', 'self_test', 'suppressed_content_words']);
+    expect(Object.keys(res.body).sort()).toEqual(['compose', 'counts', 'current', 'hidden_counts', 'id', 'last_upload', 'llm_assisted', 'llm_queue', 'page_box_mismatch_pages', 'partial_reasons', 'recovery', 'recovery_version', 'regions', 'self_test', 'suppressed_content_words']);
     const text = JSON.stringify(res.body);
     expect(text).not.toContain('lines_json');
     expect(text).not.toContain('features_json');

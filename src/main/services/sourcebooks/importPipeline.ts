@@ -24,8 +24,9 @@ import { DOCLING_FORMAT } from '../recovery/version.js';
 import { composeFromFiles, convertAndCompose, unlinkTmpCompanions, type ConversionDeps, type ConversionOk } from './conversion.js';
 import { mapsDir, sourcebookDirs } from './dirs.js';
 import {
-  claimSwap, disposablePlaceholderIds, runSwap, swapPaths, type SwapCoreDeps, type SwapDeps, type SwapDirs,
+  claimSwap, disposablePlaceholderIds, runSwap, swapPaths, type SwapCoreDeps, type SwapDeps, type SwapDirs, type SwapOutcome,
 } from './editionSwap.js';
+import { scheduleRegionAssist } from '../recovery/llmAssist/queue.js';
 import { recordOutcome } from './importOutcomes.js';
 import { createPdfStore, type PdfStore } from './pdfStore.js';
 import { runQueued } from './queuedIds.js';
@@ -503,8 +504,9 @@ function sourceName(svc: Services, id: string): string {
 /** Runs the swap in the background; `runSwap`'s own catch maps every throw to ABORT, never to an `error` row. */
 export async function runSwapPath(input: SwapPathInput): Promise<void> {
   const { svc, newId, oldId, sourceName: name, pdfPath, pdfHash, filename, fileSize } = input;
+  let outcome: SwapOutcome | undefined;
   try {
-    const outcome = await runSwap(swapDepsFor(svc, pdfPath), { newId, name, oldId, newPdfSha: pdfHash, filename, fileSizeBytes: fileSize });
+    outcome = await runSwap(swapDepsFor(svc, pdfPath), { newId, name, oldId, newPdfSha: pdfHash, filename, fileSizeBytes: fileSize });
     if (outcome === 'swapped') void scheduleMapPass(mapDepsFor(svc.db), newId);
     else if (outcome === 'adopted_same_text') void scheduleMapPass(mapDepsFor(svc.db), oldId);
     console.log(`[Sourcebooks] Swap for ${sanitizeLog(name)}: ${outcome}`); // nosemgrep: console-log-express
@@ -512,6 +514,9 @@ export async function runSwapPath(input: SwapPathInput): Promise<void> {
     console.error(`[Sourcebooks] Swap error for ${sanitizeLog(name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
   } finally {
     endIngest(newId);
+    // #332: after the claim ends; the doc the swap left live.
+    if (outcome === 'swapped') void scheduleRegionAssist(newId);
+    else if (outcome === 'adopted_same_text') void scheduleRegionAssist(oldId);
     await fsp.unlink(pdfPath).catch(() => undefined);
   }
 }

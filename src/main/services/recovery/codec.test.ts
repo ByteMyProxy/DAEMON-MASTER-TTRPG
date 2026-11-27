@@ -176,10 +176,10 @@ describe('byte caps (#273 P0, appendix §A)', () => {
     expect(() => assertCapInvariants({ ...CAP_VALUES, TEXTLAYER_BOOK_MAX_BYTES: 80 * MiB })).toThrow(/assertion 1/);
   });
 
-  it('cap values (O11): TEXTLAYER_BOOK_MAX_BYTES 48 MiB, TEXTLAYER_GZ_MAX_OUTPUT 64 MiB, COMPOSE_INPUT_MAX_BYTES 96 MiB, TEXTLAYER_GZ_MAX_READ 52 MiB, COMPOSE_OUTPUT_MAX_BYTES 96 MiB, COMPOSE_DOCLING_MD_MAX_BYTES 32 MiB, RECOVERY_PARENT_HEAP_MAX 288 MiB, HEAP_PER_JSON_BYTE 5, IPC_COPY_PER_JSON_BYTE 1 (decision d), MAIN_HEAP_MB 1024', () => {
+  it('cap values (O11): TEXTLAYER_BOOK_MAX_BYTES 48 MiB, TEXTLAYER_GZ_MAX_OUTPUT 64 MiB, COMPOSE_INPUT_MAX_BYTES 104 MiB (#332), TEXTLAYER_GZ_MAX_READ 52 MiB, COMPOSE_OUTPUT_MAX_BYTES 96 MiB, COMPOSE_DOCLING_MD_MAX_BYTES 32 MiB, RECOVERY_PARENT_HEAP_MAX 288 MiB, HEAP_PER_JSON_BYTE 5, IPC_COPY_PER_JSON_BYTE 1 (decision d), MAIN_HEAP_MB 1024', () => {
     expect(caps.TEXTLAYER_BOOK_MAX_BYTES).toBe(48 * MiB);
     expect(caps.TEXTLAYER_GZ_MAX_OUTPUT).toBe(64 * MiB);
-    expect(caps.COMPOSE_INPUT_MAX_BYTES).toBe(96 * MiB);
+    expect(caps.COMPOSE_INPUT_MAX_BYTES).toBe(104 * MiB);
     expect(caps.TEXTLAYER_GZ_MAX_READ).toBe(52 * MiB);
     expect(caps.COMPOSE_OUTPUT_MAX_BYTES).toBe(96 * MiB);
     expect(caps.COMPOSE_DOCLING_MD_MAX_BYTES).toBe(32 * MiB);
@@ -222,8 +222,9 @@ describe('byte caps (#273 P0, appendix §A)', () => {
     expect(() => assertCapInvariants({ ...CAP_VALUES, RECOVERY_PARENT_HEAP_MAX: 342 * MiB })).toThrow(/assertion 8/);
   });
 
-  it('asserts COMPOSE_INPUT_MAX_BYTES >= TEXTLAYER_GZ_MAX_OUTPUT + COMPOSE_DOCLING_MD_MAX_BYTES (96 >= 64 + 32), COMPOSE_OUTPUT_MAX_BYTES >= DOCLING_MD + BOOK (96 >= 80), COMPOSE_HEAP_MB 1024 >= 96*5 + 96*2 = 672, and RECOVERY_PARENT_HEAP_MAX <= MAIN_HEAP_MB / 3 (288 <= 341, decision d; was 1/4)', () => {
-    expect(caps.COMPOSE_INPUT_MAX_BYTES).toBeGreaterThanOrEqual(caps.TEXTLAYER_GZ_MAX_OUTPUT + caps.COMPOSE_DOCLING_MD_MAX_BYTES);
+  it('asserts COMPOSE_INPUT_MAX_BYTES >= TEXTLAYER_GZ_MAX_OUTPUT + COMPOSE_DOCLING_MD_MAX_BYTES + LLM_ASSIST_OVERLAY_MAX_BYTES (104 >= 64 + 32 + 8, #332), COMPOSE_OUTPUT_MAX_BYTES >= DOCLING_MD + BOOK (96 >= 80), COMPOSE_HEAP_MB 1024 >= 104*5 + 96*2 = 712, and RECOVERY_PARENT_HEAP_MAX <= MAIN_HEAP_MB / 3 (288 <= 341, decision d; was 1/4)', () => {
+    expect(caps.COMPOSE_INPUT_MAX_BYTES).toBeGreaterThanOrEqual(caps.TEXTLAYER_GZ_MAX_OUTPUT + caps.COMPOSE_DOCLING_MD_MAX_BYTES + caps.LLM_ASSIST_OVERLAY_MAX_BYTES);
+    expect(caps.COMPOSE_INPUT_MAX_BYTES * 5 + caps.COMPOSE_OUTPUT_MAX_BYTES * 2).toBe(712 * MiB);
     expect(caps.COMPOSE_OUTPUT_MAX_BYTES).toBeGreaterThanOrEqual(caps.COMPOSE_DOCLING_MD_MAX_BYTES + caps.TEXTLAYER_BOOK_MAX_BYTES);
     expect(caps.COMPOSE_HEAP_MB * MiB).toBeGreaterThanOrEqual(caps.COMPOSE_INPUT_MAX_BYTES * 5 + caps.COMPOSE_OUTPUT_MAX_BYTES * 2);
     expect(caps.RECOVERY_PARENT_HEAP_MAX).toBeLessThanOrEqual((caps.MAIN_HEAP_MB * MiB) / 3);
@@ -956,11 +957,11 @@ describe('iteration-11 assertion 9b, measured Docling caps and gate pools (#273 
     expect(() => assertCapInvariants(fx)).not.toThrow();
   });
 
-  it('assertion 9b holds at the boundary P = 64, B = 160 (736 + max(128, 128) + 160 = 1024 since decision d; was B = 192) and throws at B = 161 (1025 > 1024)', () => {
-    const fx = { ...CAP_VALUES, DOCLING_MAX_RESPONSE_BYTES: 64 * MiB, DOCLING_RESPONSE_HEAP_PER_BYTE: 1, BACKEND_BASELINE_HEAP_MB: 160 };
+  it('assertion 9b holds at the boundary P = 64, B = 136 (736 + max(128, 128) + 136 + 24 overlay = 1024 since #332; was B = 160) and throws at B = 137 (1025 > 1024)', () => {
+    const fx = { ...CAP_VALUES, DOCLING_MAX_RESPONSE_BYTES: 64 * MiB, DOCLING_RESPONSE_HEAP_PER_BYTE: 1, BACKEND_BASELINE_HEAP_MB: 136 };
     expect(doclingResponsePeakMb(fx)).toBe(64);
     expect(() => assertCapInvariants(fx)).not.toThrow();
-    expect(() => assertCapInvariants({ ...fx, BACKEND_BASELINE_HEAP_MB: 161 })).toThrow(/assertion 9b/);
+    expect(() => assertCapInvariants({ ...fx, BACKEND_BASELINE_HEAP_MB: 137 })).toThrow(/assertion 9b/);
   });
 
   it('assertion 9b throws for the inverted fixture B = 200 with P = 50 (736 + max(128, 114) + 200 = 1064 > 1024)', () => {
@@ -975,11 +976,11 @@ describe('iteration-11 assertion 9b, measured Docling caps and gate pools (#273 
     expect(() => assertCapInvariants(fx)).toThrow(/assertion 9b/);
   });
 
-  it('assertion 9b holds with the measured constants (C = 32, P = 53, B = 70; decision d): 608 + 128 + max(128, 117) + 70 = 934 <= 1024', () => {
+  it('assertion 9b holds with the measured constants (C = 32, P = 53, B = 70; decision d; #332 overlay 3 x 8): 608 + 128 + max(128, 117) + 70 + 24 = 958 <= 1024', () => {
     expect(caps.DOCLING_RESPONSE_PEAK_MB).toBe(53);
     const slot = caps.HEAP_PER_MD_BYTE * (caps.MAX_INDEX_MD_BYTES + caps.MAX_CAMPAIGN_MD_BYTES) + caps.RECOVERY_PARENT_HEAP_MAX;
-    const all = slot + 4 * caps.MAX_INDEX_MD_BYTES + Math.max(4 * caps.MAX_INDEX_MD_BYTES, 2 * caps.MAX_INDEX_MD_BYTES + caps.DOCLING_RESPONSE_PEAK_MB * MiB) + caps.BACKEND_BASELINE_HEAP_MB * MiB;
-    expect(all).toBe(934 * MiB);
+    const all = slot + 4 * caps.MAX_INDEX_MD_BYTES + Math.max(4 * caps.MAX_INDEX_MD_BYTES, 2 * caps.MAX_INDEX_MD_BYTES + caps.DOCLING_RESPONSE_PEAK_MB * MiB) + caps.BACKEND_BASELINE_HEAP_MB * MiB + 3 * caps.LLM_ASSIST_OVERLAY_MAX_BYTES;
+    expect(all).toBe(958 * MiB);
     expect(all).toBeLessThanOrEqual(caps.MAIN_HEAP_MB * MiB);
   });
 

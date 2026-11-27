@@ -107,6 +107,8 @@ export interface SourcebookRecovery {
   counts?: Record<string, number>;
   hidden_counts?: Record<string, number>;
   regions: Record<string, number>;
+  llm_assisted?: number;
+  llm_queue?: string;
   page_box_mismatch_pages?: number;
   suppressed_content_words?: number;
   last_upload?: string | null;

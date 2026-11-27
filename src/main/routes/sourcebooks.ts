@@ -33,6 +33,8 @@ import { isGameDataFinished } from '../../shared/types/rag.js';
 import { redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
+import { regionAssistStatus, scheduleRegionAssist } from '../services/recovery/llmAssist/queue.js';
 import {
   rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete, rejectIfDeletingName, rejectIfNameBusyForDelete,
   deleteBlocker, beginIngest, endIngest, isIngesting, isIngestingName, SOURCEBOOK_DELETING_ERROR,
@@ -188,7 +190,7 @@ router.post('/import',
           res.status(202).json({ id: sameHash.id, source_name, rag: { status: 'processing' }, game_data: { status: 'processing' } });
           tempFilePath = undefined;
           void runStalePath({ svc, id: sameHash.id, sourceName: source_name, pdfPath: req.file.path, pdfHash })
-            .finally(() => endIngest(sameHash.id));
+            .finally(() => { endIngest(sameHash.id); void scheduleRegionAssist(sameHash.id); });
           return;
         }
         const newId = uuidv4();
@@ -253,7 +255,7 @@ router.post('/import',
           return;
         }
         recordImportFailure(svc, sourcebookId, source_name, err);
-      }).finally(() => endIngest(sourcebookId));
+      }).finally(() => { endIngest(sourcebookId); void scheduleRegionAssist(sourcebookId); });
 
       // Clear tempFilePath so the catch block doesn't clean up prematurely
       // (background task owns the file now)
@@ -550,8 +552,11 @@ router.get('/:id/recovery', async (req: Request, res: Response, next: NextFuncti
     ).all(id) as Array<{ outcome: string; n: number }>);
     const regionCounts: Record<string, number> = {};
     for (const r of regionRows) regionCounts[recoveryWord(r.outcome)] = (regionCounts[recoveryWord(r.outcome)] ?? 0) + r.n;
+    // #332 (Phase 5): counts and an allowlisted word only
+    const llmAssisted = regionCounts['table_llm'] ?? 0;
+    const llmQueue = recoveryWord(regionAssistStatus());
     if (!sc || sc.pdf_sha256 !== doc.pdf_source_hash) {
-      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null });
+      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, llm_assisted: llmAssisted, llm_queue: llmQueue, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null });
       return;
     }
     res.json({
@@ -564,6 +569,8 @@ router.get('/:id/recovery', async (req: Request, res: Response, next: NextFuncti
       counts: counts(sc.counts),
       hidden_counts: counts(sc.hidden_counts),
       regions: regionCounts,
+      llm_assisted: llmAssisted,
+      llm_queue: llmQueue,
       page_box_mismatch_pages: typeof sc.page_box_mismatch_pages === 'number' ? sc.page_box_mismatch_pages : 0,
       suppressed_content_words: typeof sc.suppressed_content_words === 'number' ? sc.suppressed_content_words : 0,
       last_upload: sc.last_upload === undefined ? null : recoveryWord(sc.last_upload),
@@ -891,6 +898,7 @@ router.post('/:id/re-index',
           console.error(`[Sourcebooks] Re-index error for ${sanitizeLog(doc.source_name)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
         } finally {
           endIngest(id);
+          void scheduleRegionAssist(id);
         }
       })();
     } catch (error) {
@@ -1068,6 +1076,8 @@ router.delete('/:id',
 
       // Synchronous from the row DELETE to the reload (#250): no request can see a status written here before the reload
       svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+      // #332 (S5): answers whose content hash only this book's regions had go with it
+      sweepOrphanAnswers(svc.db.getDatabase());
       // #273 (appendix §G.1): the kept PDF goes when no row references its hash and no import retains it
       if (doc.pdf_source_hash) pdfStoreFor(svc.db).releaseIfUnreferenced(doc.pdf_source_hash);
       let survivorId: string | null = null;
@@ -1183,11 +1193,14 @@ router.patch('/:id/enabled',
           svc.db.getDatabase().prepare("UPDATE documents SET game_data_status = 'error' WHERE id = ? AND game_data_status IN ('staged', 'extracting')").run(extractId);
         } catch { /* logged below */ }
         console.error(`[Sourcebooks] Extraction after enable failed for ${sanitizeLog(sourceName)}`); // nosemgrep: console-log-express
-      }).finally(() => endIngest(doc.id));
+      }).finally(() => { endIngest(doc.id); void scheduleRegionAssist(doc.id); });
     }
     res.json({ id: doc.id, enabled });
     } finally {
-      if (!claimHandedOff) endIngest(doc.id);
+      if (!claimHandedOff) {
+        endIngest(doc.id);
+        void scheduleRegionAssist(doc.id);
+      }
     }
   } catch (err) { next(err); }
 });

@@ -9,6 +9,7 @@ import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType } from '../../shared/types/session.js';
+import { gmActivityBegin } from '../services/llm/gmActivity.js';
 
 const router = Router();
 
@@ -47,6 +48,9 @@ async function validateSession(
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
+  // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
+  const endGm = gmActivityBegin();
+  res.once('close', endGm);
   // ── Pre-flush zone: all validation + prep (errors go through next()) ───────
   const svc = (req as ServiceRequest).services;
   let campaignId = '';

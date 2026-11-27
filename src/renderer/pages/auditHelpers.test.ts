@@ -200,6 +200,16 @@ describe('recoveryRows (#273 P6 Recovery tab)', () => {
     ]);
   });
 
+  it('#332: shows the LLM-assisted count and the queue word (budget and cli_unavailable pass, markup becomes unknown)', () => {
+    const rows = recoveryRows({ ...full, llm_assisted: 1, llm_queue: 'idle' });
+    expect(rows).toContainEqual({ label: 'LLM-assisted regions', value: '1' });
+    expect(rows).toContainEqual({ label: 'LLM queue', value: 'idle' });
+    expect(recoveryRows({ ...full, llm_queue: 'budget' })).toContainEqual({ label: 'LLM queue', value: 'budget' });
+    expect(recoveryRows({ ...full, llm_queue: 'cli_unavailable' })).toContainEqual({ label: 'LLM queue', value: 'cli unavailable' });
+    expect(recoveryRows({ ...full, llm_queue: '<b>' })).toContainEqual({ label: 'LLM queue', value: 'unknown' });
+    expect(recoveryRows({ ...full, llm_assisted: -1 }).find((r) => r.label === 'LLM-assisted regions')).toBeUndefined();
+  });
+
   it('never renders a non-word string or a negative or non-integer count', () => {
     const rows = recoveryRows({
       ...full, recovery: '<script>', compose: 'Exception: ENOENT /app/data', partial_reasons: ['ok', 'a b'],
