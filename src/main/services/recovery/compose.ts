@@ -7,8 +7,10 @@ import { contentWords, findTemplates, textWords } from './boilerplate.js';
 import { COMPOSE_REGION_OPS, MAX_INDEX_MD_BYTES, COMPOSE_DOCLING_MD_MAX_BYTES } from './caps.js';
 import { classifyRegion } from './classify.js';
 import { buildFragments, cmpStr, compareLines, computeFeatures, median } from './features.js';
-import { LABEL_LINE_RE, rawLinesBody, renderRegion } from './format.js';
+import { LABEL_LINE_RE, conserves, labelLineLlm, rawLinesBody, renderRegion } from './format.js';
 import { OpsExceeded, reconstructGrid, type OpsCounter } from './grid.js';
+import { isAskOutcome, isLlmClass } from './llmAssist/eligibility.js';
+import { hashFromTextLines } from './llmAssist/hash.js';
 import { dedupShadows, hasOverlayConflict, ownLines, visibleLines } from './ownership.js';
 import {
   BLOCK_CLOSE_RE,
@@ -31,6 +33,7 @@ import { RECOVERY_VERSION } from './version.js';
 /** Every outcome word, in the fixed order the counts are written. */
 export const REGION_OUTCOMES: readonly RegionOutcome[] = [
   'table_high', 'table_medium', 'stat_block', 'lines_low', 'skipped_duplicate', 'skipped_class', 'no_text', 'error',
+  'table_llm',
 ];
 
 /**
@@ -56,6 +59,12 @@ export interface ComposeResult {
 export interface ComposeOptions {
   /** `COMPOSE_REGION_OPS` (tests lower it). */
   maxRegionOps?: number;
+  /**
+   * #332: accepted LLM answers by region id (table lines, no label). An entry replaces a region's block only when
+   * the region renders an asked outcome, its class is an LLM class, it has no error, `contentHash` equals the hash
+   * of its kept lines and the answer conserves their ink. Absent or empty: output identical to no overlay.
+   */
+  llmOverlay?: ReadonlyMap<string, { contentHash: string; lines: string[] }>;
 }
 
 type ComposeInput = Pick<TextlayerFile, 'regions'> & Partial<Pick<TextlayerFile, 'hidden_counts'>>;
@@ -301,6 +310,7 @@ export function compose(doclingMd: string, textlayer: ComposeInput, version: num
     const report: RegionReport = {
       id: r.id, page: r.page, ordinal: r.ordinal, cls: 'unknown', confidence: 'low', outcome: 'no_text',
       placement: 'none', hidden_count: owned[i].length - visibleLines(owned[i]).length, features: null,
+      kept_hash: r.error !== null ? null : hashFromTextLines(kept),
     };
     let body: string[] = [];
     if (r.error !== null) {
@@ -323,6 +333,15 @@ export function compose(doclingMd: string, textlayer: ComposeInput, version: num
         report.outcome = rendered.outcome;
         report.confidence = rendered.confidence;
         body = rendered.body;
+        const entry = opts.llmOverlay?.get(r.id);
+        if (entry && isAskOutcome(rendered.outcome) && isLlmClass(c.cls) && entry.contentHash === report.kept_hash) {
+          const llmBody = [labelLineLlm(r.page), ...entry.lines];
+          if (conserves(kept, llmBody)) {
+            report.outcome = 'table_llm';
+            report.confidence = 'high';
+            body = llmBody;
+          }
+        }
       }
     }
     if (body.length > 0 && r.placement !== 'none') {

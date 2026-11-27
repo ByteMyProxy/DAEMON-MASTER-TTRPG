@@ -22,15 +22,18 @@ import {
   MAX_REGIONS_PER_BOOK,
   ROW_FEATURES_JSON_MAX,
   COMPOSE_TIMEOUT_MS,
+  LLM_ASSIST_OVERLAY_MAX_BYTES,
   MAX_INDEX_MD_BYTES,
 } from './caps.js';
 import { decode, encodeAssembled, readTextlayerGz } from './codec.js';
 import { compose } from './compose.js';
+import { overlayLinesOk } from './llmAssist/overlayLines.js';
 import {
   NONCE_RE,
   SHA256_RE,
   type ComposeFileRequest,
   type ComposeImportRequest,
+  type ComposeOverlayEntry,
   type ComposeResponse,
   type EncodedRegion,
   type TextlayerFile,
@@ -55,6 +58,8 @@ export interface ComposeLimits {
   outputMaxBytes: number;
   /** A region's `features` JSON; over it the report carries `features: null`. */
   featuresMaxBytes: number;
+  /** #332: total UTF-8 bytes of the overlay's lines (`LLM_ASSIST_OVERLAY_MAX_BYTES`). */
+  overlayMaxBytes: number;
 }
 
 export const DEFAULT_COMPOSE_LIMITS: Readonly<ComposeLimits> = Object.freeze({
@@ -64,6 +69,7 @@ export const DEFAULT_COMPOSE_LIMITS: Readonly<ComposeLimits> = Object.freeze({
   maxRegionOps: COMPOSE_REGION_OPS,
   outputMaxBytes: COMPOSE_OUTPUT_MAX_BYTES,
   featuresMaxBytes: ROW_FEATURES_JSON_MAX,
+  overlayMaxBytes: LLM_ASSIST_OVERLAY_MAX_BYTES,
 });
 
 const UNREADABLE: ComposeResponse = { status: 'unreadable' };
@@ -98,8 +104,39 @@ function readCapped(p: string, max: number): Buffer | null {
   }
 }
 
-function respond(md: string, file: TextlayerFile, gzBytes: number, limits: ComposeLimits, nonce: string): ComposeResponse {
-  const result = compose(md, file, RECOVERY_VERSION, nonce, { maxRegionOps: limits.maxRegionOps });
+type SanitisedOverlay = { entries: Map<string, { contentHash: string; lines: string[] }>; bytes: number };
+
+const NO_OVERLAY: SanitisedOverlay = Object.freeze({ entries: new Map(), bytes: 0 }) as SanitisedOverlay;
+
+/**
+ * #332 (S4, defence in depth; the parent already filters per entry): the request's overlay, all or nothing. Any
+ * invalid entry, a duplicate region id, more than `MAX_REGIONS_PER_BOOK` entries or more than `overlayMaxBytes` of
+ * lines in total drops the whole overlay (never UNREADABLE). `bytes` is the UTF-8 size of every entry's lines
+ * joined by newlines (the parent's budget measure).
+ */
+export function sanitiseOverlay(raw: unknown, limits: ComposeLimits): SanitisedOverlay {
+  if (raw === undefined) return NO_OVERLAY;
+  if (!Array.isArray(raw) || raw.length > MAX_REGIONS_PER_BOOK) return NO_OVERLAY;
+  const entries = new Map<string, { contentHash: string; lines: string[] }>();
+  let bytes = 0;
+  for (const e of raw as unknown[]) {
+    if (!e || typeof e !== 'object') return NO_OVERLAY;
+    const { regionId, contentHash, lines } = e as Partial<ComposeOverlayEntry>;
+    if (typeof regionId !== 'string' || !SHA256_RE.test(regionId) || entries.has(regionId)) return NO_OVERLAY;
+    if (typeof contentHash !== 'string' || !SHA256_RE.test(contentHash)) return NO_OVERLAY;
+    if (!Array.isArray(lines) || !lines.every((l) => typeof l === 'string')) return NO_OVERLAY;
+    bytes += Buffer.byteLength(lines.join('\n'));
+    if (bytes > limits.overlayMaxBytes) return NO_OVERLAY;
+    if (!overlayLinesOk(lines)) return NO_OVERLAY;
+    entries.set(regionId, { contentHash, lines: [...lines] });
+  }
+  return { entries, bytes };
+}
+
+function respond(
+  md: string, file: TextlayerFile, gzBytes: number, limits: ComposeLimits, nonce: string, overlay: SanitisedOverlay,
+): ComposeResponse {
+  const result = compose(md, file, RECOVERY_VERSION, nonce, { maxRegionOps: limits.maxRegionOps, llmOverlay: overlay.entries });
   if (Buffer.byteLength(result.md) > limits.maxIndexMdBytes) return { status: 'over_cap' };
   const response: ComposeResponse = {
     status: 'ok',
@@ -163,10 +200,11 @@ function handleImport(req: ComposeImportRequest, limits: ComposeLimits): Compose
   if (!mdBuf) return UNREADABLE;
   const regions = sanitiseRegions(req);
   if (!regions) return UNREADABLE;
+  const overlay = sanitiseOverlay(req.overlay, limits);
   let gz: Buffer;
   try {
     const json = encodeAssembled(req.header, req.pages, regions);
-    if (Buffer.byteLength(json) + mdBuf.length > limits.inputMaxBytes) return UNREADABLE;
+    if (Buffer.byteLength(json) + mdBuf.length + overlay.bytes > limits.inputMaxBytes) return UNREADABLE;
     gz = gzipSync(Buffer.from(json, 'utf8'));
     fs.writeFileSync(req.gzTmpPath, gz);
   } catch {
@@ -176,7 +214,7 @@ function handleImport(req: ComposeImportRequest, limits: ComposeLimits): Compose
   if (!back) return UNREADABLE;
   const read = readTextlayerGz(back, { pdf_sha256: req.header.pdf_sha256, nonce: req.nonce });
   if (read.status !== 'ok') return UNREADABLE;
-  return respond(mdBuf.toString('utf8'), read.file, back.length, limits, req.nonce);
+  return respond(mdBuf.toString('utf8'), read.file, back.length, limits, req.nonce, overlay);
 }
 
 function handleFile(req: ComposeFileRequest, limits: ComposeLimits): ComposeResponse {
@@ -188,8 +226,9 @@ function handleFile(req: ComposeFileRequest, limits: ComposeLimits): ComposeResp
   if (!gz) return UNREADABLE;
   const read = readTextlayerGz(gz, { pdf_sha256: req.expectSha, nonce: req.nonce });
   if (read.status !== 'ok') return UNREADABLE;
-  if (read.jsonBytes + mdBuf.length > limits.inputMaxBytes) return UNREADABLE;
-  return respond(mdBuf.toString('utf8'), read.file, gz.length, limits, req.nonce);
+  const overlay = sanitiseOverlay(req.overlay, limits);
+  if (read.jsonBytes + mdBuf.length + overlay.bytes > limits.inputMaxBytes) return UNREADABLE;
+  return respond(mdBuf.toString('utf8'), read.file, gz.length, limits, req.nonce, overlay);
 }
 
 /** The child's request handler (exported for in-process tests). Never throws. */

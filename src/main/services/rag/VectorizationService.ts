@@ -97,12 +97,6 @@ export class VectorizationService {
       'UPDATE documents SET status = ? WHERE id = ?'
     ).run('vectorizing', documentId);
 
-    const BATCH_SIZE = 100;
-    // Ollama /api/embed is called with at most EMBED_BATCH_SIZE texts per request.
-    // Sending all 100 at once can exceed the 120s timeout for large sourcebooks like
-    // the Core Rulebook. Smaller sub-batches keep each Ollama call well within the limit.
-    const EMBED_BATCH_SIZE = 25;
-
     let unhealthy = false;
     try {
       const healthy = await this.chromadb.isHealthy();
@@ -111,76 +105,7 @@ export class VectorizationService {
         throw new ServiceUnavailableError('ChromaDB is not available');
       }
 
-      for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
-        const batch = chunks.slice(i, i + BATCH_SIZE);
-
-        const documents = batch.map(c => c.content);
-        const metadatas = batch.map(c => ({
-          document_id: c.document_id,
-          chunk_index: String(c.chunk_index),
-          page_start: String(c.page_start),
-          page_end: String(c.page_end),
-          filename,
-          // #273 (D6): absolute PDF pages only when known (a recovered-nonce book); absent, never 0, otherwise.
-          ...(isPdfPage(c.pdf_page_start) && isPdfPage(c.pdf_page_end)
-            ? { pdf_page_start: String(c.pdf_page_start), pdf_page_end: String(c.pdf_page_end) }
-            : {}),
-        }));
-        const ids = batch.map(c => c.id);
-
-        // Build enriched text for embedding generation (not stored in ChromaDB).
-        // Explicit caps here make vectorizeDocument() self-defending regardless of caller.
-        //
-        // Both the section title prefix and the content are ASCII-normalized before embedding.
-        // Unicode symbols extracted from PDFs (navigation arrows ▶◀, bullet points •, CJK
-        // characters from OCR artifacts, etc.) tokenize extremely densely in BERT — a single
-        // codepoint can expand to many subword tokens, pushing otherwise reasonable-length
-        // inputs over mxbai-embed-large's hard 512-token context window.
-        //
-        // The original content is always stored clean in ChromaDB (the `documents` field);
-        // normalization is applied only to the embedding input. Semantic meaning is preserved
-        // because BERT derives it from words and phrases, not presentation symbols.
-        //
-        // HTML entities are decoded to their ASCII equivalents first so meaningful characters
-        // like '&' survive the non-ASCII strip. A final truncate:true in generateEmbeddings
-        // acts as a safety net for any edge case that slips through.
-        const safeFilename = filename.slice(0, 255);
-
-        // Shared normalizer: decode HTML entities → strip non-ASCII → collapse whitespace.
-        const normalizeForEmbed = (text: string): string =>
-          text
-            .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
-            .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&[a-z]+;/gi, ' ')
-            .replace(/[^\x00-\x7F]/g, '')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-        const enrichedTexts = batch.map(c => {
-          const sectionInfo = normalizeForEmbed(c.section_path || c.section_title || '').slice(0, 200);
-          const prefix = sectionInfo ? `Source: ${safeFilename} | Section: ${sectionInfo}\n\n` : '';
-          return `${prefix}${normalizeForEmbed(c.content)}`;
-        });
-
-        // Pre-compute embeddings in sub-batches to avoid Ollama timeout on large documents.
-        const embeddings: number[][] = [];
-        for (let j = 0; j < enrichedTexts.length; j += EMBED_BATCH_SIZE) {
-          const subBatch = enrichedTexts.slice(j, j + EMBED_BATCH_SIZE);
-          const subEmbeddings = await this.chromadb.generateEmbeddings(subBatch);
-          embeddings.push(...subEmbeddings);
-        }
-        await this.chromadb.addDocuments(collectionName, documents, metadatas, ids, embeddings);
-
-        // Compute and store content hashes for overlap detection
-        const hashStmt = this.db.getDatabase().prepare(
-          'UPDATE text_chunks SET content_hash = ? WHERE id = ?'
-        );
-        this.db.getDatabase().transaction(() => {
-          for (const chunk of batch) {
-            const hash = createHash('sha256').update(chunk.content).digest('hex');
-            hashStmt.run(hash, chunk.id);
-          }
-        })();
-      }
+      await this.embedAndAdd(collectionName, chunks, filename);
 
       // Classify chunks for content_type / tags (graceful: failure never blocks vectorization)
       if (this.llmClient) {
@@ -211,24 +136,153 @@ export class VectorizationService {
     }
   }
 
-  private async classifyChunks(documentId: string, chunks: TextChunk[]): Promise<void> {
-    if (!this.llmClient) return;
+  /**
+   * Embeds `chunks` and adds them to `collectionName` in batches, then stores each chunk's `content_hash` (a no-op for
+   * ids not yet in `text_chunks`). No status write, no classification (#332: shared by `vectorizeDocument` and
+   * `addChunkVectors`).
+   */
+  private async embedAndAdd(collectionName: string, chunks: TextChunk[], filename: string): Promise<void> {
+    const BATCH_SIZE = 100;
+    // Ollama /api/embed is called with at most EMBED_BATCH_SIZE texts per request.
+    // Sending all 100 at once can exceed the 120s timeout for large sourcebooks like
+    // the Core Rulebook. Smaller sub-batches keep each Ollama call well within the limit.
+    const EMBED_BATCH_SIZE = 25;
+
+    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+      const batch = chunks.slice(i, i + BATCH_SIZE);
+
+      const documents = batch.map(c => c.content);
+      const metadatas = batch.map(c => ({
+        document_id: c.document_id,
+        chunk_index: String(c.chunk_index),
+        page_start: String(c.page_start),
+        page_end: String(c.page_end),
+        filename,
+        // #273 (D6): absolute PDF pages only when known (a recovered-nonce book); absent, never 0, otherwise.
+        ...(isPdfPage(c.pdf_page_start) && isPdfPage(c.pdf_page_end)
+          ? { pdf_page_start: String(c.pdf_page_start), pdf_page_end: String(c.pdf_page_end) }
+          : {}),
+      }));
+      const ids = batch.map(c => c.id);
+
+      // Build enriched text for embedding generation (not stored in ChromaDB).
+      // Explicit caps here make vectorizeDocument() self-defending regardless of caller.
+      //
+      // Both the section title prefix and the content are ASCII-normalized before embedding.
+      // Unicode symbols extracted from PDFs (navigation arrows ▶◀, bullet points •, CJK
+      // characters from OCR artifacts, etc.) tokenize extremely densely in BERT — a single
+      // codepoint can expand to many subword tokens, pushing otherwise reasonable-length
+      // inputs over mxbai-embed-large's hard 512-token context window.
+      //
+      // The original content is always stored clean in ChromaDB (the `documents` field);
+      // normalization is applied only to the embedding input. Semantic meaning is preserved
+      // because BERT derives it from words and phrases, not presentation symbols.
+      //
+      // HTML entities are decoded to their ASCII equivalents first so meaningful characters
+      // like '&' survive the non-ASCII strip. A final truncate:true in generateEmbeddings
+      // acts as a safety net for any edge case that slips through.
+      const safeFilename = filename.slice(0, 255);
+
+      // Shared normalizer: decode HTML entities → strip non-ASCII → collapse whitespace.
+      const normalizeForEmbed = (text: string): string =>
+        text
+          .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+          .replace(/&quot;/gi, '"').replace(/&apos;/gi, "'").replace(/&[a-z]+;/gi, ' ')
+          .replace(/[^\x00-\x7F]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      const enrichedTexts = batch.map(c => {
+        const sectionInfo = normalizeForEmbed(c.section_path || c.section_title || '').slice(0, 200);
+        const prefix = sectionInfo ? `Source: ${safeFilename} | Section: ${sectionInfo}\n\n` : '';
+        return `${prefix}${normalizeForEmbed(c.content)}`;
+      });
+
+      // Pre-compute embeddings in sub-batches to avoid Ollama timeout on large documents.
+      const embeddings: number[][] = [];
+      for (let j = 0; j < enrichedTexts.length; j += EMBED_BATCH_SIZE) {
+        const subBatch = enrichedTexts.slice(j, j + EMBED_BATCH_SIZE);
+        const subEmbeddings = await this.chromadb.generateEmbeddings(subBatch);
+        embeddings.push(...subEmbeddings);
+      }
+      await this.chromadb.addDocuments(collectionName, documents, metadatas, ids, embeddings);
+
+      // Compute and store content hashes for overlap detection
+      const hashStmt = this.db.getDatabase().prepare(
+        'UPDATE text_chunks SET content_hash = ? WHERE id = ?'
+      );
+      this.db.getDatabase().transaction(() => {
+        for (const chunk of batch) {
+          const hash = createHash('sha256').update(chunk.content).digest('hex');
+          hashStmt.run(hash, chunk.id);
+        }
+      })();
+    }
+  }
+
+  /**
+   * #332 (A16, plan Phase 3 step 7): classifies a subset of a document's chunks (new chunks of a live patch). Before
+   * each CLI batch it waits, abortably, until `gmIdle()` holds (polling every `pollMs`), then takes one day ask with
+   * `takeDayAsk()`; an abort or a refused ask skips the rest (those chunks keep `content_type` NULL). Never throws.
+   */
+  async classifyChunkSubset(
+    documentId: string,
+    chunks: TextChunk[],
+    opts: {
+      gmIdle: () => boolean;
+      takeDayAsk: () => boolean;
+      signal?: AbortSignal;
+      pollMs?: number;
+      /** #332: the region-assist client (no internal retries), so one `takeDayAsk` pays for exactly one CLI run. */
+      llm?: Pick<LLMClient, 'complete' | 'parseJSON'>;
+    },
+  ): Promise<void> {
+    const pollMs = opts.pollMs ?? 1000;
+    const sleep = (ms: number): Promise<boolean> => new Promise((resolve) => {
+      if (opts.signal?.aborted) return resolve(false);
+      const timer = setTimeout(() => { opts.signal?.removeEventListener('abort', onAbort); resolve(true); }, ms);
+      timer.unref?.();
+      const onAbort = (): void => { clearTimeout(timer); resolve(false); };
+      opts.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    try {
+      await this.classifyChunks(documentId, chunks, async () => {
+        while (!opts.gmIdle()) {
+          if (!(await sleep(pollMs))) return false;
+        }
+        if (opts.signal?.aborted) return false;
+        return opts.takeDayAsk();
+      }, opts.llm);
+    } catch {
+      console.warn('[VectorizationService] classifyChunkSubset failed');
+    }
+  }
+
+  private async classifyChunks(
+    documentId: string,
+    chunks: TextChunk[],
+    beforeBatch?: () => Promise<boolean>,
+    llmOverride?: Pick<LLMClient, 'complete' | 'parseJSON'>,
+  ): Promise<void> {
+    const llm = llmOverride ?? this.llmClient;
+    if (!llm) return;
     const BATCH_SIZE = 50;
     const stmt = this.db.getDatabase().prepare(
       'UPDATE text_chunks SET content_type = ?, tags = ? WHERE id = ?'
     );
     for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+      if (beforeBatch && !(await beforeBatch())) return;
       const batch = chunks.slice(i, i + BATCH_SIZE);
       const batchItems = batch.map((c, idx) => ({
         id: idx,
         content: c.content.slice(0, 2000),
       }));
       try {
-        const response = await this.llmClient.complete(
+        const response = await llm.complete(
           CLASSIFICATION_SYSTEM_PROMPT,
           JSON.stringify(batchItems)
         );
-        const parsed = this.llmClient.parseJSON(response.text) as {
+        const parsed = llm.parseJSON(response.text) as {
           results?: Array<{ id: number; content_type?: string; tags?: string[] }>;
         };
         if (!parsed?.results || !Array.isArray(parsed.results)) {
@@ -314,6 +368,17 @@ export class VectorizationService {
         } as ChunkMetadata,
       };
     });
+  }
+
+  /** #332 (plan Phase 3 step 4): embeds and adds `chunks` to the target's collection. No status write, no classify; throws. */
+  async addChunkVectors(target: CollectionTarget, chunks: TextChunk[], filename: string): Promise<void> {
+    await this.embedAndAdd(this.getCollectionName(target), chunks, filename);
+  }
+
+  /** #332 (plan Phase 3 steps 4, 6; journal replay): deletes the vectors `ids` from the target's collection; throws. */
+  async removeChunkVectors(target: CollectionTarget, ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.chromadb.deleteDocuments(this.getCollectionName(target), ids);
   }
 
   async removeDocument(target: CollectionTarget, documentId: string): Promise<void> {

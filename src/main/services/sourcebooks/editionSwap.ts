@@ -16,6 +16,7 @@ import { markdownFileHash, type MarkdownExtractor } from '../markdown/MarkdownEx
 import { SOURCE_NAME_REGEX, type CollectionTarget, type VectorizationService } from '../rag/VectorizationService.js';
 import { INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES, SIDECAR_MAX_READ } from '../recovery/caps.js';
 import { SHA256_RE } from '../recovery/types.js';
+import { sweepOrphanAnswers } from '../recovery/llmAssist/cache.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Types and dependencies
@@ -374,6 +375,8 @@ export function rollBack(deps: SwapCoreDeps, row: JournalRow): void {
   db.transaction(() => {
     if (row.new_id !== row.old_id) {
       db.prepare("DELETE FROM documents WHERE id = ? AND scope = 'global' AND source_name = ?").run(row.new_id, row.name);
+      // #332 (S5): the aborted edition's cached answers go unless another region row still references their hash
+      sweepOrphanAnswers(db);
     }
     setPhase(db, row, 'aborted');
   })();
@@ -394,7 +397,11 @@ export function rollForward(deps: SwapCoreDeps, row: JournalRow): { renamesCompl
     const newRow = docRow(db, row.new_id);
     const enabled = oldRow ? oldRow.enabled : (newRow?.enabled ?? 1);
     const isStaged = enabled === 1 && !fs.existsSync(p.disabled);
-    if (oldRow) db.prepare('DELETE FROM documents WHERE id = ?').run(row.old_id);
+    if (oldRow) {
+      db.prepare('DELETE FROM documents WHERE id = ?').run(row.old_id);
+      // #332 (S5): the old edition's answers go unless another region row still references their hash
+      sweepOrphanAnswers(db);
+    }
     db.prepare(
       'UPDATE documents SET md_cache_path = ?, pdf_source_hash = ?, enabled = ?, game_data_status = ? WHERE id = ?',
     ).run(path.relative(path.resolve(deps.dirs.cacheDir), p.md.final), row.new_pdf_sha, enabled, // nosemgrep: path-join-resolve-traversal -- relative path stored for a swapPaths result (validated name, confinedJoin)

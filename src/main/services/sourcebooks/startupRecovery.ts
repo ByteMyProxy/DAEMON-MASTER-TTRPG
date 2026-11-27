@@ -27,6 +27,8 @@ export const IMPORT_INTERRUPTED_MESSAGE = 'Import interrupted, re-upload the PDF
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CACHE_TMP_RE = /^([a-z0-9-]{1,45})\.(docling\.md|textlayer\.json\.gz|regions\.json|md)\.tmp$/;
 const STAGING_TMP_RE = /^([a-z0-9-]{1,45})\.md\.tmp$/;
+/** #332 (A12): the `.llm.tmp` files of a live LLM patch, in the cache and the staging dir. */
+const LLM_TMP_RE = /^([a-z0-9-]{1,45})\.(md|regions\.json)\.llm\.tmp$/;
 
 export interface StartupDeps {
   db: { getDatabase(): Database.Database };
@@ -96,6 +98,8 @@ export function sweepTmpFiles(deps: Pick<StartupDeps, 'dirs' | 'pdfStore'>): voi
   };
   sweepDir(deps.dirs.cacheDir, CACHE_TMP_RE);
   sweepDir(deps.dirs.stagingDir, STAGING_TMP_RE);
+  sweepDir(deps.dirs.cacheDir, LLM_TMP_RE);
+  sweepDir(deps.dirs.stagingDir, LLM_TMP_RE);
   deps.pdfStore.sweepSync();
 }
 

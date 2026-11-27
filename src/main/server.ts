@@ -34,13 +34,14 @@ import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../sha
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { runBootstrap, waitForChromaDB } from './services/SourcebookBootstrap.js';
 import v8 from 'v8';
-import { BACKEND_BASELINE_HEAP_MB, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
+import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
 import {
   bootSequence, runForceRebuilds, runPhaseSSync, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
   type PhaseSAsync, type PhaseSResult, type StartupDeps,
 } from './services/sourcebooks/startupRecovery.js';
 import { DIRS, extractStaged, mapDepsFor, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
 import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
+import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -353,6 +354,18 @@ function sourceNameOf(id: string): string {
   const row = db.getDatabase().prepare('SELECT source_name FROM documents WHERE id = ?').get(id) as { source_name: string } | undefined;
   return row?.source_name ?? '';
 }
+// #332 (plan Phase 4, A8): the background region-assist queue, with its own CLI client. Not wired under tests.
+// `maxRetries: 0`: the queue's own counted backoff is the only retry, so every CLI run (asks and the classification of
+// replaced chunks, which uses the same client) is paid for by one `takeAsk`/`takeDayAsk` and the spend caps hold exactly.
+if (!isTestRun) {
+  const assistLlm = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: 64 * 1024, maxRetries: LLM_ASSIST_CLI_RETRIES });
+  configureRegionAssist({
+    db,
+    llm: assistLlm,
+    replaceDeps: { db, dirs: DIRS, vectorService, markdownExtractor, classifyLlm: assistLlm },
+    startupDeps,
+  });
+}
 
 /** #273 boot checks (appendix §A): fixed lines only, never a throw. */
 export function logHeapChecks(stats: { heapLimit: number; heapUsed: number }, log: (line: string) => void = (l) => console.warn(l)): void {
@@ -555,6 +568,12 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     await runPhaseM(mapDepsFor(db));
   } catch {
     console.warn('[Server] Startup Phase M failed');
+  }
+  // #332 Phase L: journal repair, cached LLM answers applied, then the region-assist queue opens.
+  try {
+    await runPhaseL();
+  } catch {
+    console.warn('[Server] Startup Phase L failed');
   }
 };
 

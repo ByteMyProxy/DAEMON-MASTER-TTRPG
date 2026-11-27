@@ -8,6 +8,7 @@ import type { ChromaDBService } from './rag/chromadb.js';
 import { rejectIfDeletingName, beginIngest, endIngest } from '../utils/extractionGuard.js';
 import { indexingSlot } from '../utils/isolatedChild.js';
 import { INDEXING_SLOT_WAIT_MS } from './recovery/caps.js';
+import { sweepOrphanAnswers } from './recovery/llmAssist/cache.js';
 
 const CORE_RULEBOOK_SOURCE = '.omc/cache/core-rulebook.md';
 const SOURCE_NAME = 'core-rulebook';
@@ -46,6 +47,8 @@ function handlePartialState(db: DatabaseService): void {
     // Cascade deletes text_chunks and entities via FK
     db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(row.id);
   }
+  // #332 (S5): cached LLM answers no remaining region references go with the deleted rows.
+  if (staleRows.length > 0) sweepOrphanAnswers(db.getDatabase());
 }
 
 /**
