@@ -143,6 +143,9 @@ export class DatabaseService {
     if (currentVersion < 36) {
       this.migrateToV36();
     }
+    if (currentVersion < 37) {
+      this.migrateToV37();
+    }
   }
 
   private migrateToV14(): void {
@@ -1246,6 +1249,59 @@ export class DatabaseService {
         CREATE INDEX IF NOT EXISTS idx_document_maps_doc ON document_maps(document_id, page);
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(36);
+    })();
+  }
+
+  /**
+   * #332 (plan .omc/02_plans/resolved/issue-332.md Phase 1): cached LLM answers for recovered picture regions, the
+   * region hash columns, the persisted spend counters and the per-document patch journal. Idempotent (`IF NOT
+   * EXISTS`, `ALTER` guarded by `PRAGMA table_info`) so it re-runs.
+   */
+  private migrateToV37(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS region_llm_answers (
+          content_hash TEXT NOT NULL CHECK (length(content_hash) = 64),
+          prompt_version INTEGER NOT NULL CHECK (prompt_version >= 1),
+          model TEXT NOT NULL CHECK (length(model) BETWEEN 1 AND 64),
+          status TEXT NOT NULL CHECK (status IN ('accepted','rejected','failed')),
+          markdown TEXT CHECK (markdown IS NULL OR length(markdown) <= 65536),
+          reason TEXT CHECK (reason IS NULL OR length(reason) <= 32),
+          created_at TEXT NOT NULL,
+          CHECK ((status = 'accepted') = (markdown IS NOT NULL)),
+          PRIMARY KEY (content_hash, prompt_version, model)
+        );
+      `);
+      const hasColumn = (column: string): boolean =>
+        (this.db.prepare('PRAGMA table_info(document_picture_regions)').all() as Array<{ name: string }>).some((c) => c.name === column);
+      const columns: Array<[string, string]> = [
+        ['content_hash', 'TEXT CHECK (content_hash IS NULL OR length(content_hash) = 64)'],
+        ['kept_hash', 'TEXT CHECK (kept_hash IS NULL OR length(kept_hash) = 64)'],
+        ['llm_note', "TEXT CHECK (llm_note IS NULL OR llm_note IN ('inapplicable','kept_mismatch'))"],
+      ];
+      for (const [column, decl] of columns) {
+        if (!hasColumn(column)) this.db.exec(`ALTER TABLE document_picture_regions ADD COLUMN ${column} ${decl}`);
+      }
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_dpr_content_hash ON document_picture_regions(content_hash);
+        CREATE TABLE IF NOT EXISTS llm_assist_doc_asks (
+          document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+          asks INTEGER NOT NULL CHECK (asks >= 0)
+        );
+        CREATE TABLE IF NOT EXISTS llm_assist_day_asks (
+          day TEXT PRIMARY KEY CHECK (length(day) = 10),
+          asks INTEGER NOT NULL CHECK (asks >= 0)
+        );
+        CREATE TABLE IF NOT EXISTS llm_patch_journal (
+          document_id TEXT PRIMARY KEY,
+          source_name TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('pending','committed')),
+          add_ids_json TEXT NOT NULL CHECK (length(add_ids_json) <= 1048576),
+          delete_ids_json TEXT NOT NULL CHECK (length(delete_ids_json) <= 1048576),
+          created_at TEXT NOT NULL
+        );
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(37);
     })();
   }
 

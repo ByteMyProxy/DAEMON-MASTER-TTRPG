@@ -394,6 +394,25 @@ export class MarkdownExtractor {
     return chunks;
   }
 
+  /**
+   * #332 (plan Phase 3 step 3): the chunks of one recovered block (`blockText` = open sentinel, inner lines, close
+   * sentinel), chunked exactly as a full reindex chunks that block. Only content, token count and `region_ids` are
+   * meaningful: the caller copies page, section and parent metadata from the block's first old chunk and assigns the
+   * final `chunk_index`. Writes nothing.
+   */
+  chunkRecoveredBlock(documentId: string, blockText: string, nonce: string): TextChunk[] {
+    return this.chunker.chunkSections([{ index: 1, text: blockText }], { blockNonce: nonce }).map((chunk, index) => ({
+      id: uuidv4(),
+      document_id: documentId,
+      chunk_index: index,
+      content: chunk.content,
+      page_start: chunk.section_start,
+      page_end: chunk.section_end,
+      token_count: chunk.token_count,
+      ...(chunk.region_ids ? { region_ids: chunk.region_ids } : {}),
+    }));
+  }
+
   /** Parse, chunk and map to `TextChunk`s with UUIDs (shared by `processUpload` and `reindexFromMarkdown`). */
   private buildChunks(
     documentId: string,

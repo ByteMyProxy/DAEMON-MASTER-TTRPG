@@ -238,6 +238,9 @@ export function recoveryRows(r: SourcebookRecovery | null): RecoveryRow[] {
   if (mismatch !== null) rows.push({ label: 'Page box mismatch pages', value: mismatch });
   const suppressed = countText(r.suppressed_content_words);
   if (suppressed !== null) rows.push({ label: 'Suppressed content words', value: suppressed });
+  const llmAssisted = countText(r.llm_assisted);
+  if (llmAssisted !== null) rows.push({ label: 'LLM-assisted regions', value: llmAssisted });
+  if (r.llm_queue !== undefined) rows.push({ label: 'LLM queue', value: recoveryWordText(r.llm_queue) });
   rows.push(...countRows('Regions', r.regions), ...countRows('Hidden lines', r.hidden_counts));
   return rows;
 }

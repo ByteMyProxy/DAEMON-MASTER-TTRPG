@@ -18,6 +18,7 @@ import { VALID_ENTITY_TYPES } from '../../shared/types/rag.js';
 import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/rag.js';
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
+import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
 import {
   rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, rejectIfNameBusyForDelete, beginDelete, endDelete, isIngestingName,
   SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
@@ -447,6 +448,8 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
           'DELETE FROM documents WHERE id = ?'
         ).run(documentId);
       }
+      // #332 (S5): both branches removed the row (and its regions, ON DELETE CASCADE); orphaned answers go with it
+      sweepOrphanAnswers(svc.db.getDatabase());
     } finally {
       if (claimName !== null) endDelete(documentId, claimName);
     }
