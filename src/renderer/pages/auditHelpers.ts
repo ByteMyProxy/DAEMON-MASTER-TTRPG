@@ -211,13 +211,27 @@ function countRows(prefix: string, counts: Record<string, number> | undefined): 
   return out;
 }
 
+/** #333: "Source PDF" and "Conversion" rows from the route's booleans; fixed phrases only. */
+function conversionRows(r: SourcebookRecovery | null): RecoveryRow[] {
+  if (!r || typeof r.source_pdf_kept !== 'boolean') return [];
+  if (!r.source_pdf_kept) return [{ label: 'Source PDF', value: 'not kept (no re-conversion needed from you)' }];
+  const rows: RecoveryRow[] = [{ label: 'Source PDF', value: 'kept' }];
+  if (r.conversion_current === false) {
+    const value = r.conversion_retry_stopped === true ? 'not updated (stopped after 3 attempts)'
+      : r.conversion_runs_here === false ? 'not updated (needs the Docling converter)'
+        : 'update pending (next restart)';
+    rows.push({ label: 'Conversion', value });
+  }
+  return rows;
+}
+
 /**
  * Rows for the Audit "Recovery" tab. A book with no current recovery (a legacy book, D8) shows the status only.
  * Never server text: every value is a word-shaped allowlisted word, a fixed phrase or a non-negative integer.
  */
 export function recoveryRows(r: SourcebookRecovery | null): RecoveryRow[] {
-  if (!r || r.recovery === 'not_run') return [{ label: 'Recovery', value: 'not run' }];
-  const rows: RecoveryRow[] = [{ label: 'Recovery', value: recoveryWordText(r.recovery) }];
+  if (!r || r.recovery === 'not_run') return [{ label: 'Recovery', value: 'not run' }, ...conversionRows(r)];
+  const rows: RecoveryRow[] = [{ label: 'Recovery', value: recoveryWordText(r.recovery) }, ...conversionRows(r)];
   const version = countText(r.recovery_version);
   if (version !== null) rows.push({ label: 'Recovery version', value: version });
   if (typeof r.current === 'boolean') rows.push({ label: 'Up to date', value: r.current ? 'yes' : 'no' });

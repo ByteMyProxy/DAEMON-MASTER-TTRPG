@@ -19,8 +19,7 @@ import type { PdfConverter } from '../pdf/PdfConverter.js';
 import { scheduleMapPass, type MapPassDeps } from '../maps/mapPass.js';
 import { runSelfTest, type SelfTestDeps, type SelfTestOptions } from '../rag/SelfTest.js';
 import { INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES } from '../recovery/caps.js';
-import { isSidecarCurrent } from '../recovery/types.js';
-import { DOCLING_FORMAT } from '../recovery/version.js';
+import { conversionReusable, isSidecarCurrent } from '../recovery/types.js';
 import { composeFromFiles, convertAndCompose, unlinkTmpCompanions, type ConversionDeps, type ConversionOk } from './conversion.js';
 import { mapsDir, sourcebookDirs } from './dirs.js';
 import {
@@ -258,13 +257,17 @@ export async function runFreshImport(input: FreshImportInput): Promise<void> {
       // Conversion skip: a current sidecar and its companions already on disk for this PDF (no row needed).
       const sc = readSidecar(p.sidecar.final);
       let conv: ConversionOk | null = null;
-      if (isSidecarCurrent(sc, pdfHash, { gzExists: fs.existsSync(p.textlayer.final) }) && fs.existsSync(p.docling.final)) {
-        const converter = await pipelineHooks.converterFactory();
+      // #333: one converter for both sites; its kind decides whether a conversion-stale sidecar may be reused.
+      const converter = await pipelineHooks.converterFactory();
+      if (
+        isSidecarCurrent(sc, pdfHash, { gzExists: fs.existsSync(p.textlayer.final) })
+        && conversionReusable(sc, converter.kind)
+        && fs.existsSync(p.docling.final)
+      ) {
         const composed = await composeFromFiles(conversionDeps(svc, converter), { name: sourceName, expectSha: pdfHash });
         if (composed.status === 'ok') conv = composed;
       }
       if (!conv) {
-        const converter = await pipelineHooks.converterFactory();
         retainedSha = pdfHash;
         const full = await convertAndCompose(conversionDeps(svc, converter), { id: sourcebookId, name: sourceName, pdfPath: filePath, pdfSha: pdfHash, carry: null });
         if (full.status !== 'ok') throw new ImportBusyError();
@@ -415,13 +418,15 @@ export async function runStalePath(input: StalePathInput): Promise<void> {
   try {
     const sc = readSidecar(p.sidecar.final);
     let conv: ConversionOk | null = null;
-    if (sc && sc.pdf_sha256 === pdfHash && sc.docling_format === DOCLING_FORMAT && !isTransientPartial(sc) && fs.existsSync(p.docling.final)) {
-      const composed = await composeFromFiles(conversionDeps(svc, await pipelineHooks.converterFactory()), { name: sourceName, expectSha: pdfHash });
+    // #333: one converter for both calls; a conversion-stale sidecar is re-converted only on a docling-http host.
+    const converter = await pipelineHooks.converterFactory();
+    if (sc && sc.pdf_sha256 === pdfHash && conversionReusable(sc, converter.kind) && !isTransientPartial(sc) && fs.existsSync(p.docling.final)) {
+      const composed = await composeFromFiles(conversionDeps(svc, converter), { name: sourceName, expectSha: pdfHash });
       if (composed.status === 'ok') conv = composed;
     }
     if (!conv) {
       retained = true;
-      const full = await convertAndCompose(conversionDeps(svc, await pipelineHooks.converterFactory()), {
+      const full = await convertAndCompose(conversionDeps(svc, converter), {
         id, name: sourceName, pdfPath, pdfSha: pdfHash, carry: sc && sc.pdf_sha256 === pdfHash ? sc : null,
       });
       if (full.status !== 'ok') {

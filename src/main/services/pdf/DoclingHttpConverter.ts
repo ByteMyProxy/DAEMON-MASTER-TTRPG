@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs/promises';
+import { lstatSync } from 'fs';
 import { Agent } from 'undici';
 import { execFile } from 'child_process';
 import type { ConvertOptions, PdfConverter } from './PdfConverter.js';
@@ -16,6 +17,7 @@ import {
   type PageSize,
   type PictureRegion,
 } from '../recovery/types.js';
+import { pdfDirResolved } from '../sourcebooks/dirs.js';
 
 const ALLOWED_BASE_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
 const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1800; large PDFs (179MB+) need >10 min
@@ -70,15 +72,31 @@ export class DoclingMdOverCapError extends Error {
   }
 }
 
+/** #333: the kept-PDF name `pdfStore` writes (`<sha256>.pdf`); nothing else under `PDF_DIR` is convertible. */
+const KEPT_PDF_NAME_RE = /^[0-9a-f]{64}\.pdf$/;
+
 /**
- * Validate that filePath resolves to within the expected temp upload directory.
+ * Validate that filePath resolves to within the expected temp upload directory, or is exactly a kept PDF
+ * `<pdfDirResolved()>/<64 hex>.pdf` (#333: startup re-conversion and the Phase R O10 path convert the kept PDF).
  * Prevents path traversal and injection of unexpected paths.
  * (SEC: A03 — mirrors ClaudeDoclingConverter.validateFilePath at line 27)
  */
+/** A kept PDF must be a regular file in PDF_DIR itself: a symlink named `<64 hex>.pdf` that points elsewhere is refused. */
+function isRegularFileNoFollow(p: string): boolean {
+  try {
+    return lstatSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function validateFilePath(filePath: string): void {
   // nosemgrep: path-join-resolve-traversal -- this IS the traversal validator; resolve() is intentional
   const resolved = path.resolve(filePath);
-  if (!resolved.startsWith(ALLOWED_BASE_DIR + path.sep) && resolved !== ALLOWED_BASE_DIR) {
+  const inUploads = resolved.startsWith(ALLOWED_BASE_DIR + path.sep) || resolved === ALLOWED_BASE_DIR;
+  const keptPdf = path.dirname(resolved) === pdfDirResolved() && KEPT_PDF_NAME_RE.test(path.basename(resolved))
+    && isRegularFileNoFollow(resolved);
+  if (!inUploads && !keptPdf) {
     throw new Error(`DoclingHttpConverter: file path outside allowed directory: ${resolved}`);
   }
   if (/[\x00-\x1f]/.test(filePath)) {
@@ -222,25 +240,30 @@ export async function* pdfChunks(
   }
 
   const inputBytes = (await fs.stat(filePath)).size;
-  const dir = path.dirname(filePath);
-  const stem = path.basename(filePath, '.pdf');
   const count = Math.ceil(totalPages / chunkSizePages);
-
-  for (let index = 0; index < count; index++) {
-    const start = index * chunkSizePages;
-    const end = Math.min(start + chunkSizePages, totalPages);
-    const chunkPath = path.join(dir, `${stem}-chunk-${start}.pdf`); // nosemgrep: path-join-resolve-traversal -- dir/stem derived from filePath, validated by validateFilePath() in convert() before splitPdf() is called (A01)
-    let buffer: Buffer;
-    try {
-      // qpdf page ranges are 1-based inclusive
-      await runQpdf([filePath, '--pages', '.', `${start + 1}-${end}`, '--', chunkPath]);
-      const size = (await fs.stat(chunkPath)).size;
-      if (size > inputBytes + PDF_CHUNK_SLACK_BYTES) throw new Error('splitPdf: chunk larger than the PDF itself');
-      buffer = await fs.readFile(chunkPath);
-    } finally {
-      await fs.unlink(chunkPath).catch(() => {});
+  // #333 (S9): chunk scratch lives in a private dir on the upload tmpfs, never next to the input (a kept PDF sits on
+  // the persistent pdfs volume, where a crash leftover would never be swept); the whole dir goes in the finally.
+  await fs.mkdir(ALLOWED_BASE_DIR, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(ALLOWED_BASE_DIR, 'chunks-'));
+  try {
+    for (let index = 0; index < count; index++) {
+      const start = index * chunkSizePages;
+      const end = Math.min(start + chunkSizePages, totalPages);
+      const chunkPath = path.join(dir, `chunk-${start}.pdf`); // nosemgrep: path-join-resolve-traversal -- dir is our mkdtemp dir, the name is a fixed pattern with an integer (A01)
+      let buffer: Buffer;
+      try {
+        // qpdf page ranges are 1-based inclusive
+        await runQpdf([filePath, '--pages', '.', `${start + 1}-${end}`, '--', chunkPath]);
+        const size = (await fs.stat(chunkPath)).size;
+        if (size > inputBytes + PDF_CHUNK_SLACK_BYTES) throw new Error('splitPdf: chunk larger than the PDF itself');
+        buffer = await fs.readFile(chunkPath);
+      } finally {
+        await fs.unlink(chunkPath).catch(() => {});
+      }
+      yield { buffer, index, count };
     }
-    yield { buffer, index, count };
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -526,12 +549,18 @@ export interface DoclingHttpConverterOptions {
   maxMdBytes?: number;
 }
 
+/** #333: the docling-serve base URL (`DOCLING_URL`, default `http://docling:5001`) without a trailing slash. */
+export function doclingBaseUrl(): string {
+  return (process.env.DOCLING_URL || 'http://docling:5001').replace(/\/$/, '');
+}
+
 export class DoclingHttpConverter implements PdfConverter {
+  readonly kind = 'docling-http' as const;
   private readonly baseUrl: string;
   private readonly maxMdBytes: number;
 
   constructor(options: DoclingHttpConverterOptions = {}) {
-    this.baseUrl = (process.env.DOCLING_URL || 'http://docling:5001').replace(/\/$/, '');
+    this.baseUrl = doclingBaseUrl();
     this.maxMdBytes = options.maxMdBytes ?? MAX_INDEX_MD_BYTES;
   }
 
