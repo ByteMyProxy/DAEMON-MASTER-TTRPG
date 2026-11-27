@@ -81,7 +81,7 @@ describe('onboardingText and dismissal (#254)', () => {
     { kind: 'importing_core', step: 'staged' }, { kind: 'importing_core', step: 'converting' }, { kind: 'importing_core', step: 'indexing' },
   ];
 
-  it('texts are fixed; needs_core mentions an hour or more, legally obtained, may be partial or empty', () => {
+  it('texts are fixed; needs_core mentions an hour or more, legally obtained, unlock when you import', () => {
     for (const k of kinds) {
       const t = onboardingText(k)!;
       const all = `${t.title} ${t.body} ${t.step ?? ''}`;
@@ -91,7 +91,7 @@ describe('onboardingText and dismissal (#254)', () => {
     const body = onboardingText({ kind: 'needs_core' })!.body;
     expect(body).toContain('an hour or more');
     expect(body).toContain('legally obtained');
-    expect(body).toContain('may be partial or empty');
+    expect(body).toContain('unlock when you import');
     expect(onboardingText({ kind: 'hidden' })).toBeNull();
   });
   it('importing_core steps use the fixed vocabulary', () => {

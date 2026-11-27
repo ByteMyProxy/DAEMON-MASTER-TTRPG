@@ -6,7 +6,7 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 
 // SEC: itemKey pattern — category:name, e.g. "weapons:knife"
 // Allows chars actually present in catalog item names: ()/.&'β∑ plus standard alphanum/space/hyphen/underscore
-// ('[' and ']' are for the "[EXAMPLE] " template prefix, #258).
+// ('[' and ']' are allowed in names; kept as defense-in-depth only).
 // Primary security control is catalog lookup (server rejects unknown keys); this is defense-in-depth.
 const ITEM_KEY_PATTERN = "^[a-z]+:[a-z0-9 ()/&'._\\[\\]\u03b2\u2211-]+$";
 

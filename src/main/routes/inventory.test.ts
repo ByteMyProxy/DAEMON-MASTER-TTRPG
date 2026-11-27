@@ -320,9 +320,9 @@ describe('Catalog API', () => {
   });
 });
 
-// ── #258 template item keys (plan: .omc/02_plans/resolved/issue-258.md, Phase A4) ──
-// These rely on the real armor.json being empty, so the shipped example template "[EXAMPLE] Sample Jacket" fills armor.
-describe('#258 template item keys', () => {
+// ── #258 template item keys; #353 removed the runtime template fill (catalog is empty until import) ──
+// The example template "[EXAMPLE] Sample Jacket" is never loaded, so its key resolves to no catalog item.
+describe('template items are not purchasable (#353)', () => {
   const TEMPLATE_KEY = 'armor:[example] sample jacket';
   let charId: string;
 
@@ -340,19 +340,15 @@ describe('#258 template item keys', () => {
     expect(validateCheckout({ items: [{ itemKey: 'weapons:<script>', quantity: 1 }], source: 'street' })).toBe(false);
   });
 
-  it('POST /checkout buys "armor:[example] sample jacket" from the template catalog', async () => {
+  it('POST /checkout refuses "armor:[example] sample jacket" (item not found)', async () => {
     const res = await request(app)
       .post(`/api/inventory/${charId}/checkout`)
       .send({ items: [{ itemKey: TEMPLATE_KEY, quantity: 1 }], source: 'street' });
-    expect(res.status).toBe(201);
-    expect(res.body.items[0].item_name).toBe('[EXAMPLE] Sample Jacket');
-    expect(res.body.items[0].purchase_price).toBe(50);
+    expect(res.status).toBe(400);
   });
 
-  it('POST /wishlist adds "armor:[example] sample jacket"', async () => {
+  it('POST /wishlist refuses "armor:[example] sample jacket" (not found)', async () => {
     const res = await request(app).post(`/api/inventory/${charId}/wishlist`).send({ itemKey: TEMPLATE_KEY });
-    expect(res.status).toBe(201);
-    expect(res.body.item_name).toBe('[EXAMPLE] Sample Jacket');
-    expect(res.body.item_key).toBe(TEMPLATE_KEY);
+    expect(res.status).toBe(404);
   });
 });

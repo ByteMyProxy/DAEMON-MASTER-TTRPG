@@ -18,6 +18,7 @@ import { UnassignCharacterDialog } from '@/components/character/UnassignCharacte
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CharacterCreatePage } from './CharacterCreatePage';
+import { CoreGate } from '@/components/onboarding/CoreGate';
 
 interface CharacterPageProps {
   defaultTab?: string
@@ -191,10 +192,12 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
   // Show wizard inline when wizard state is active
   if (wizardState) {
     return (
-      <CharacterCreatePage
-        editId={wizardState.editId}
-        onDone={() => setWizardState(null)}
-      />
+      <CoreGate feature="Character creation" onBack={() => setWizardState(null)}>
+        <CharacterCreatePage
+          editId={wizardState.editId}
+          onDone={() => setWizardState(null)}
+        />
+      </CoreGate>
     );
   }
 
@@ -272,14 +275,16 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
               {exporting ? 'Exporting...' : 'Export to Library'}
             </Button>
           </div>
-          <CharacterSheet
-            character={activeCharacter}
-            characterId={characterIdForInventory ?? undefined}
-            campaignId={selectedCampaignId ?? undefined}
-            defaultTab={defaultTab}
-            onCharacterChanged={refreshCampaignCharacter}
-            hlActionsEnabled={campaignCharacterId != null}
-          />
+          <CoreGate feature="Character sheets">
+            <CharacterSheet
+              character={activeCharacter}
+              characterId={characterIdForInventory ?? undefined}
+              campaignId={selectedCampaignId ?? undefined}
+              defaultTab={defaultTab}
+              onCharacterChanged={refreshCampaignCharacter}
+              hlActionsEnabled={campaignCharacterId != null}
+            />
+          </CoreGate>
         </>
       )}
 
@@ -289,11 +294,13 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
 
       {/* Library character detail view */}
       {showingLibraryDetail && (
-        <CharacterSheet
-          character={selectedLibraryChar!.data}
-          characterId={selectedLibraryChar!.id}
-          onCharacterChanged={() => void refreshLibraryCharacter()}
-        />
+        <CoreGate feature="Character sheets">
+          <CharacterSheet
+            character={selectedLibraryChar!.data}
+            characterId={selectedLibraryChar!.id}
+            onCharacterChanged={() => void refreshLibraryCharacter()}
+          />
+        </CoreGate>
       )}
 
       {/* Campaigns section */}

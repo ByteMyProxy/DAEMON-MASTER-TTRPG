@@ -43,14 +43,8 @@ function tempRoot(): string {
   return root;
 }
 
-const REAL_TEMPLATES_DIR = path.resolve(__dirname, '../../shared/data/templates');
-
-/**
- * GameDataService over a base dir (real one by default, or temp fixtures) and a temp expansionsDir.
- * #258: templates are opt-in for the whole helper (`templates: true` uses the shipped example templates); by default
- * templatesDir is a nonexistent path, so tests asserting empty categories stay valid.
- */
-function makeService(opts: { base?: Record<string, unknown>; expansions?: Record<string, unknown>; templates?: boolean } = {}) {
+/** GameDataService over a base dir (real one by default, or temp fixtures) and a temp expansionsDir. */
+function makeService(opts: { base?: Record<string, unknown>; expansions?: Record<string, unknown> } = {}) {
   const root = tempRoot();
   let baseDataDir = REAL_BASE_DIR;
   if (opts.base) {
@@ -61,8 +55,7 @@ function makeService(opts: { base?: Record<string, unknown>; expansions?: Record
   const expansionsDir = path.join(root, 'expansions');
   fs.mkdirSync(expansionsDir);
   for (const [k, v] of Object.entries(opts.expansions ?? {})) fs.writeFileSync(path.join(expansionsDir, `${k}.json`), JSON.stringify(v));
-  const templatesDir = opts.templates ? REAL_TEMPLATES_DIR : path.join(root, 'no-tpl');
-  const svc = new GameDataService(undefined, { baseDataDir, expansionsDir, templatesDir });
+  const svc = new GameDataService(undefined, { baseDataDir, expansionsDir });
   svc.init();
   return { svc, root, expansionsDir };
 }
@@ -338,24 +331,13 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
   });
 });
 
-// ── #258 templates (stubs; plan .omc/02_plans/issue-258.md Phase 2) ─────────
-describe('GET /api/catalog with templates (#258)', () => {
-  it('empty service (no base, no templates) returns all 11 keys as empty arrays', async () => {
+// ── #258/#353: no runtime templates; an empty service serves empty categories ─────────
+describe('GET /api/catalog with no imports (#258, #353)', () => {
+  it('empty service (no base, no imports) returns all 11 keys as empty arrays', async () => {
     const { svc } = makeService({ base: {} });
     const res = await request(buildApp(svc)).get('/api/catalog');
     expect(res.status).toBe(200);
     expect(Object.keys(res.body.categories).sort()).toEqual([...ALL_KEYS].sort());
     for (const k of ALL_KEYS) expect(res.body.categories[k]).toEqual([]);
   });
-
-  it('templates-only service returns all 11 keys and every item has source "template"', async () => {
-    const { svc } = makeService({ base: {}, templates: true });
-    const res = await request(buildApp(svc)).get('/api/catalog');
-    expect(res.status).toBe(200);
-    expect(Object.keys(res.body.categories).sort()).toEqual([...ALL_KEYS].sort());
-    for (const k of ALL_KEYS) {
-      expect(res.body.categories[k].length).toBeGreaterThan(0);
-      for (const item of res.body.categories[k]) expect(item.source).toBe('template');
-    }
-  });;
 });
