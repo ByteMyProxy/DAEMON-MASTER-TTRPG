@@ -307,14 +307,15 @@ router.get('/catalog', async (req: Request, res: Response, next: NextFunction) =
     const data = svc.gameDataService.getAll()[category as CatalogCategory] ?? [];
 
     // Belt-and-suspenders: filter to enabled expansion sources only.
-    // Core items (no source field) and example templates (#258) always pass through.
+    // Core items (no source field) always pass through; a 'template' row (never produced at runtime, #353) is filtered
+    // like any other disabled source.
     const enabledRows = svc.db.getDatabase().prepare(
       "SELECT source_name FROM documents WHERE scope = 'global' AND enabled = 1 AND source_name IS NOT NULL LIMIT 200"
     ).all() as { source_name: string }[];
     const enabledSources = new Set(enabledRows.map(r => r.source_name));
     const filtered = data.filter((item) => {
       const src = (item as Record<string, unknown>).source;
-      return src === undefined || src === 'template' || enabledSources.has(src as string);
+      return src === undefined || enabledSources.has(src as string);
     });
 
     res.json({ category, count: filtered.length, items: filtered });

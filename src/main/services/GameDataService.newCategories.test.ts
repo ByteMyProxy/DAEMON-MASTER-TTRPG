@@ -1,7 +1,7 @@
 // #259 Phase 1: core-rulebook override for all 11 categories, per-category fallback on 0 valid core items,
 // post-load precedence dedup (core/base first) and overlay collision checks.
 // Expected values come from .omc/02_plans/resolved/issue-259.md (Phase 1), not from running the code.
-// Every test uses temp base, expansions and templates dirs.
+// Every test uses temp base and expansions dirs.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -49,7 +49,7 @@ function setup(opts: Setup = {}) {
     db?.close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const svc = new GameDataService(store, { baseDataDir, expansionsDir, templatesDir: path.join(root, 'no-tpl') });
+  const svc = new GameDataService(store, { baseDataDir, expansionsDir });
   return { svc, store };
 }
 

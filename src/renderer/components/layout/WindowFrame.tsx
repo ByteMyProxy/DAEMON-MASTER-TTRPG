@@ -7,6 +7,8 @@ import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useWindowManagerStore, type WindowState } from '@/state/windowManagerStore'
 import { useSnapPreviewStore } from '@/state/snapPreviewStore'
 import { COMPONENT_REGISTRY } from './componentRegistry'
+import { CoreGate } from '@/components/onboarding/CoreGate'
+import { gatedWindowLabel, isGatedWindow } from '@/components/onboarding/featureGate'
 import { DOCK_WIDTH } from '@/lib/layout-constants'
 import { getDockIconRect } from '@/lib/dock-refs'
 
@@ -544,7 +546,13 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
         >
           <ErrorBoundary>
             {Component ? (
-              <Component {...(win.initialProps ?? {})} />
+              isGatedWindow(win.componentKey) ? (
+                <CoreGate feature={gatedWindowLabel(win.componentKey)}>
+                  <Component {...(win.initialProps ?? {})} />
+                </CoreGate>
+              ) : (
+                <Component {...(win.initialProps ?? {})} />
+              )
             ) : (
               <div className="p-4 text-text-muted text-sm">This window could not be loaded.</div>
             )}
