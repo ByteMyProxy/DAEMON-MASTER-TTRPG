@@ -2,11 +2,20 @@ import { createHash } from 'crypto';
 import { ChromaDBService, ChromaQueryResult } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, ServiceUnavailableError } from '../../../shared/errors.js';
-import type { TextChunk, ChunkResult, ChunkMetadata } from '../../../shared/types/rag.js';
+import type { TextChunk, ChunkResult, ChunkMetadata, GameDataSyncReport } from '../../../shared/types/rag.js';
+import { CATALOG_CATEGORIES, type CatalogCategory } from '../../../shared/types/gamedata.js';
 import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
+
+/** #253 (T1-1): a sync run's waiters are resolved with `timeout` after this; the run itself keeps going. */
+export const GAMEDATA_SYNC_RUN_DEADLINE_MS = 10 * 60 * 1000;
+/** #253 (T1-1): bound on the ChromaDB health check that opens each sync run. */
+const GAMEDATA_SYNC_HEALTH_TIMEOUT_MS = 5000;
+
+type GameDataSyncWaiter = { cats: Set<CatalogCategory> | 'all'; resolve: (report: GameDataSyncReport) => void };
+type GameDataSyncBatch = { cats: Set<CatalogCategory> | 'all'; waiters: GameDataSyncWaiter[] };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -44,6 +53,9 @@ export class VectorizationService {
   private db: DatabaseService;
   private gameDataService?: GameDataService;
   private llmClient?: LLMClient;
+  /** #253: the in-flight game-data sync run, and the requests merged into the one trailing run. */
+  private gameDataSyncRunning: Promise<void> | null = null;
+  private gameDataSyncPending: GameDataSyncBatch | null = null;
 
   constructor(chromadb: ChromaDBService, db: DatabaseService, gameDataService?: GameDataService, llmClient?: LLMClient) {
     this.chromadb = chromadb;
@@ -361,6 +373,8 @@ export class VectorizationService {
           page_start: parseInt(meta?.page_start || '0', 10),
           page_end: parseInt(meta?.page_end || '0', 10),
           filename: meta?.filename || '',
+          // #253: game-data catalog chunks (old or new label) are marked by their existing data_type; book hits never are.
+          ...(meta?.data_type === 'gamedata' ? { origin: 'catalog' as const } : {}),
           // #273 (D6): only a well-formed pair of pages >= 1 is passed on; anything else is dropped.
           ...(pdfPageStart !== undefined && pdfPageEnd !== undefined
             ? { pdf_page_start: pdfPageStart, pdf_page_end: pdfPageEnd }
@@ -449,11 +463,126 @@ export class VectorizationService {
     return { healthy: true };
   }
 
-  async syncGameData(category?: string): Promise<void> {
+  /**
+   * #253: re-indexes the game-data catalog into the gamedata collection. Single-flight: runs never overlap (so an
+   * older snapshot's upsert can never land after a newer run's delete), and requests made while a run is in flight
+   * are merged into one trailing run ('all' subsumes any category). Resolves, never rejects, with a report filtered
+   * to the caller's categories. An unknown category is a no-op (`synced`, nothing written).
+   */
+  syncGameData(category?: string): Promise<GameDataSyncReport> {
     if (!this.gameDataService) {
       console.warn('[VectorizationService] syncGameData: no GameDataService injected, skipping');
-      return;
+      return Promise.resolve({ status: 'skipped', reason: 'no_game_data_service', synced: [], failed: [] });
     }
+    let cats: Set<CatalogCategory> | 'all';
+    if (!category) {
+      cats = 'all';
+    } else {
+      const known = CATALOG_CATEGORIES.find(c => c === category);
+      if (!known) return Promise.resolve({ status: 'synced', synced: [], failed: [] });
+      cats = new Set([known]);
+    }
+    return new Promise<GameDataSyncReport>((resolve) => {
+      const waiter: GameDataSyncWaiter = { cats, resolve };
+      if (this.gameDataSyncRunning) {
+        const pending = this.gameDataSyncPending;
+        if (!pending) {
+          this.gameDataSyncPending = { cats: cats === 'all' ? 'all' : new Set(cats), waiters: [waiter] };
+        } else {
+          if (cats === 'all' || pending.cats === 'all') pending.cats = 'all';
+          else for (const c of cats) pending.cats.add(c);
+          pending.waiters.push(waiter);
+        }
+        return;
+      }
+      this.startGameDataRun({ cats, waiters: [waiter] });
+    });
+  }
+
+  private startGameDataRun(batch: GameDataSyncBatch): void {
+    this.gameDataSyncRunning = this.runGameDataSync(batch);
+  }
+
+  /**
+   * #253 (T1-1): one sync run. The whole body is inside try/catch/finally so the runner can never stall: `finally`
+   * clears `running`, resolves every waiter and starts the pending run. A per-run deadline resolves this run's waiters
+   * with `timeout` while the run itself keeps going (the pending run still starts only from `finally`).
+   */
+  private async runGameDataSync(batch: GameDataSyncBatch): Promise<void> {
+    const requested: CatalogCategory[] = batch.cats === 'all'
+      ? [...CATALOG_CATEGORIES]
+      : CATALOG_CATEGORIES.filter(c => (batch.cats as Set<CatalogCategory>).has(c));
+    const synced = new Set<CatalogCategory>();
+    const failed = new Set<CatalogCategory>();
+    let reason: GameDataSyncReport['reason'];
+    let settled = false;
+    const settle = (report: (cats: CatalogCategory[]) => GameDataSyncReport): void => {
+      if (settled) return;
+      settled = true;
+      for (const w of batch.waiters) {
+        w.resolve(report(w.cats === 'all' ? requested : requested.filter(c => (w.cats as Set<CatalogCategory>).has(c))));
+      }
+    };
+    const deadline = setTimeout(() => {
+      settle(cats => ({ status: 'failed', reason: 'timeout', synced: [], failed: cats }));
+    }, GAMEDATA_SYNC_RUN_DEADLINE_MS);
+    deadline.unref?.();
+    try {
+      if (!(await this.chromaHealthyWithin(GAMEDATA_SYNC_HEALTH_TIMEOUT_MS))) {
+        // Keep the old index: no deletes while ChromaDB is unreachable.
+        reason = 'chroma_unavailable';
+        for (const c of requested) failed.add(c);
+      } else {
+        await this.syncGameDataCategories(requested, synced, failed);
+      }
+    } catch (err) {
+      // Fixed line; the exception text goes to the server log only, never into a report.
+      console.warn('[VectorizationService] syncGameData: run failed', err instanceof Error ? err.message : String(err));
+      reason = 'internal';
+      synced.clear();
+      for (const c of requested) failed.add(c);
+    } finally {
+      clearTimeout(deadline);
+      settle(cats => {
+        const s = cats.filter(c => synced.has(c));
+        const f = cats.filter(c => failed.has(c));
+        const status = f.length === 0 ? 'synced' : s.length === 0 ? 'failed' : 'partial';
+        return { status, ...(reason ? { reason } : {}), synced: s, failed: f };
+      });
+      this.gameDataSyncRunning = null;
+      const next = this.gameDataSyncPending;
+      this.gameDataSyncPending = null;
+      if (next) this.startGameDataRun(next);
+    }
+  }
+
+  /** #253 (T1-1): `isHealthy()` bounded by `ms`; a rejection or a timeout counts as unhealthy. */
+  private async chromaHealthyWithin(ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms);
+      timer.unref?.();
+    });
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => this.chromadb.isHealthy()).then(ok => ok === true, () => false),
+        timeout,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The per-category sync of one run: each requested category is added to `synced` or `failed`. */
+  private async syncGameDataCategories(
+    requested: readonly CatalogCategory[],
+    synced: Set<CatalogCategory>,
+    failed: Set<CatalogCategory>,
+  ): Promise<void> {
+    const gameDataService = this.gameDataService;
+    if (!gameDataService) return;
+    const wanted = new Set<string>(requested);
+    const want = (c: CatalogCategory): boolean => wanted.has(c);
 
     // SEC: Strip control chars (except tab/newline), enforce max 200 chars on metadata strings
     const sanitizeMeta = (s: string): string =>
@@ -472,14 +601,20 @@ export class VectorizationService {
       catName: string,
       items: Array<{ id: string; text: string; name: string }>
     ): Promise<void> => {
-      // Clear the category first, even when it is now empty or all-template: stale chunks from a previous sync
+      // Deduplicate by ID — same item appears in multiple sourcebooks (Core + Night Market etc.)
+      const seen = new Set<string>();
+      items = items.filter(it => seen.has(it.id) ? false : (seen.add(it.id), true));
+      // #253: embed every item BEFORE touching the index. If TEI is down, generateEmbeddings throws here and
+      // the category's existing chunks are kept (the category is reported failed) instead of being emptied.
+      const embeddings: number[][] = [];
+      for (let j = 0; j < items.length; j += EMBED_BATCH_SIZE_GAMEDATA) {
+        const subBatch = items.slice(j, j + EMBED_BATCH_SIZE_GAMEDATA).map(it => it.text);
+        embeddings.push(...await this.chromadb.generateEmbeddings(subBatch));
+      }
+      // Then clear the category, even when it is now empty or all-template: stale chunks from a previous sync
       // (for example items that were removed or replaced by templates) must not linger in the index.
       await this.chromadb.deleteWhere(collectionName, { data_type: 'gamedata', source: catName });
       if (items.length === 0) return;
-      // Deduplicate by ID — same item appears in multiple sourcebooks (Core + Night Market etc.)
-      const seen = new Set<string>();
-      const deduped = items.filter(it => seen.has(it.id) ? false : (seen.add(it.id), true));
-      items = deduped;
       for (let i = 0; i < items.length; i += BATCH_SIZE) {
         const batch = items.slice(i, i + BATCH_SIZE);
         const ids = batch.map(it => it.id);
@@ -489,26 +624,22 @@ export class VectorizationService {
           source: catName,
           item_name: sanitizeMeta(it.name),
           // Map to filename so VectorizationService.search() renders a non-empty source= attribute
-          // in the XML world context. Without this, the LLM sees source="" and cannot assess
-          // the trustworthiness of the data.
-          filename: `Cyberpunk Red Core Rulebook — ${catName}`,
+          // in the XML world context. #253: the label must not claim a book (these are extracted catalog items),
+          // and it has no extension so GameDataExtractor's .pdf/.md validation filter keeps excluding it.
+          // catName is a code-list category, never a catalog string.
+          filename: `Game data catalog — ${catName}`,
         }));
-        // Sub-batch embeddings to stay within TEI's max batch size of 32
-        const embeddings: number[][] = [];
-        for (let j = 0; j < documents.length; j += EMBED_BATCH_SIZE_GAMEDATA) {
-          const subBatch = documents.slice(j, j + EMBED_BATCH_SIZE_GAMEDATA);
-          const subEmbeddings = await this.chromadb.generateEmbeddings(subBatch);
-          embeddings.push(...subEmbeddings);
-        }
-        await this.chromadb.upsertDocuments(collectionName, documents, metadatas, ids, embeddings);
+        // Embeddings were computed above (sub-batched to stay within TEI's max batch size of 32)
+        await this.chromadb.upsertDocuments(collectionName, documents, metadatas, ids, embeddings.slice(i, i + BATCH_SIZE));
       }
       console.log(`[VectorizationService] syncGameData: ${catName} complete (${items.length} items)`);
     };
 
     // Build category→items map
-    const allData = this.gameDataService.getAll() as unknown as Record<string, unknown[]>;
+    // #253: read synchronously right before the first deleteWhere, so a trailing run always indexes the newest catalog.
+    const allData = gameDataService.getAll() as unknown as Record<string, unknown[]>;
 
-    type CategoryDef = { name: string; items: Array<{ id: string; text: string; name: string }> };
+    type CategoryDef = { name: CatalogCategory; items: Array<{ id: string; text: string; name: string }> };
 
     // Example templates (#258) are placeholders, not sourcebook rules: never index them. They would otherwise be
     // labelled "Core Rulebook" in the vector store and could be cited by the GM.
@@ -530,7 +661,7 @@ export class VectorizationService {
       };
 
       // weapons
-      if (!category || category === 'weapons') {
+      if (want('weapons')) {
         cats.push({ name: 'weapons', items: real('weapons').map(item => {
           const name = defStr(item, 'name', 'Unknown Weapon');
           const type = defStr(item, 'type');
@@ -554,7 +685,7 @@ export class VectorizationService {
       }
 
       // armor
-      if (!category || category === 'armor') {
+      if (want('armor')) {
         cats.push({ name: 'armor', items: real('armor').map(item => {
           const name = defStr(item, 'name', 'Unknown Armor');
           const sp = defNum(item, 'sp');
@@ -575,7 +706,7 @@ export class VectorizationService {
       }
 
       // cyberware
-      if (!category || category === 'cyberware') {
+      if (want('cyberware')) {
         cats.push({ name: 'cyberware', items: real('cyberware').map(item => {
           const name = defStr(item, 'name', 'Unknown Cyberware');
           const type = defStr(item, 'type');
@@ -598,7 +729,7 @@ export class VectorizationService {
       }
 
       // gear
-      if (!category || category === 'gear') {
+      if (want('gear')) {
         cats.push({ name: 'gear', items: real('gear').map(item => {
           const name = defStr(item, 'name', 'Unknown Gear');
           const cat = defStr(item, 'category');
@@ -615,7 +746,7 @@ export class VectorizationService {
       }
 
       // fashion
-      if (!category || category === 'fashion') {
+      if (want('fashion')) {
         cats.push({ name: 'fashion', items: real('fashion').map(item => {
           const name = defStr(item, 'name', 'Unknown Fashion');
           const cat = defStr(item, 'category');
@@ -633,7 +764,7 @@ export class VectorizationService {
       }
 
       // programs
-      if (!category || category === 'programs') {
+      if (want('programs')) {
         cats.push({ name: 'programs', items: real('programs').map(item => {
           const name = defStr(item, 'name', 'Unknown Program');
           const type = defStr(item, 'type');
@@ -662,7 +793,7 @@ export class VectorizationService {
       }
 
       // vehicles (include even if empty, for completeness)
-      if (!category || category === 'vehicles') {
+      if (want('vehicles')) {
         cats.push({ name: 'vehicles', items: real('vehicles').map(item => {
           const name = defStr(item, 'name', 'Unknown Vehicle');
           const cost = defNum(item, 'cost');
@@ -675,7 +806,7 @@ export class VectorizationService {
       // ── Catalog categories added in #250 (4) — read from GameDataService.getAll(), defensive access ──
 
       // skills
-      if (!category || category === 'skills') {
+      if (want('skills')) {
         cats.push({ name: 'skills', items: real('skills').map(item => {
           const name = defStr(item, 'name', 'Unknown Skill');
           const text = [
@@ -688,7 +819,7 @@ export class VectorizationService {
       }
 
       // critical-injuries (flat records: { name, location, roll 2-12, effect, quick_fix, treatment, ... })
-      if (!category || category === 'critical-injuries') {
+      if (want('critical-injuries')) {
         cats.push({ name: 'critical-injuries', items: real('critical-injuries').map(item => {
           const name = defStr(item, 'name', 'Unknown Injury');
           const location = defStr(item, 'location');
@@ -708,7 +839,7 @@ export class VectorizationService {
       }
 
       // ammunition
-      if (!category || category === 'ammunition') {
+      if (want('ammunition')) {
         cats.push({ name: 'ammunition', items: real('ammunition').map(item => {
           const name = defStr(item, 'name', 'Unknown Ammunition');
           const costUnit = defStr(item, 'cost_unit') === 'per_10_units' ? 'per 10 units' : 'per unit';
@@ -725,7 +856,7 @@ export class VectorizationService {
       }
 
       // weapon-attachments
-      if (!category || category === 'weapon-attachments') {
+      if (want('weapon-attachments')) {
         cats.push({ name: 'weapon-attachments', items: real('weapon-attachments').map(item => {
           const name = defStr(item, 'name', 'Unknown Attachment');
           const r = item as Record<string, unknown>;
@@ -748,7 +879,9 @@ export class VectorizationService {
     for (const { name: catName, items } of categories) {
       try {
         await syncCategory(catName, items);
+        synced.add(catName);
       } catch (err) {
+        failed.add(catName);
         console.warn(
           '[VectorizationService] syncGameData: category failed (non-fatal):',
           catName,

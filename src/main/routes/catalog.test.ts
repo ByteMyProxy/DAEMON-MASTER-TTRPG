@@ -267,6 +267,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const db = new DatabaseService(path.join(dataDir, 'test.sqlite'));
     cleanups.push(() => db.close());
     const chromadb = {
+      isHealthy: vi.fn().mockResolvedValue(true),
       deleteWhere: vi.fn().mockResolvedValue(undefined),
       upsertDocuments: vi.fn().mockResolvedValue(undefined),
       generateEmbeddings: vi.fn().mockImplementation(async (docs: string[]) => docs.map(() => [0.1])),
@@ -325,7 +326,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
+        const full = path.join(dir, entry.name); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test walks the repository src/main tree; entry names come from readdirSync, never user input
         if (entry.isDirectory()) walk(full);
         else if (/\.tsx?$/.test(entry.name) && /from\s+['"][^'"]*GameDataLoader/.test(fs.readFileSync(full, 'utf-8'))) {
           offenders.push(full);

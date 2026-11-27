@@ -13,11 +13,12 @@ The production container serves the API at `localhost:3000` (never `localhost:30
 
 ```bash
 q() { curl -s http://localhost:3000/api/rag/search -X POST -H 'Content-Type: application/json' \
-  -d "{\"query\": \"$1\", \"limit\": ${2:-6}}" | python3 -I -c '
+  -d "{\"query\": \"$1\", \"max_results\": ${2:-6}}" | python3 -I -c '
 import json, sys
 for c in json.load(sys.stdin).get("chunks", []):
     m = c["metadata"]
-    print("--- [%.3f] %s p%s chunk %s ---" % (c["score"], m.get("filename"), m.get("page_start"), m.get("chunk_index")))
+    origin = " origin=%s" % m["origin"] if m.get("origin") else ""
+    print("--- [%.3f] %s p%s chunk %s%s ---" % (c["score"], m.get("filename"), m.get("page_start"), m.get("chunk_index"), origin))
     print(c["content"][:900])
 '; }
 q "critical injury table body roll quick fix treatment"
@@ -25,7 +26,7 @@ q "critical injury table body roll quick fix treatment"
 
 Query tips:
 - Use the game's own words (table headings, skill and item names). Run several short queries instead of one long one.
-- Check `filename`: `*.pdf` chunks are authoritative. Chunks without a PDF filename come from the extracted JSON catalogs and may contain extraction errors. When they conflict, the PDF wins.
+- Check where a hit comes from. Hits with a `document_id` (filename `.pdf` or `.md`) are book text and authoritative. Hits with `origin: "catalog"` (filename `Game data catalog — <category>`) are the extracted JSON catalog and may contain extraction errors; when they conflict, the book wins. Search ranks catalog hits below book hits of similar relevance.
 - A hit can be truncated (long tables). Fetch the neighbouring chunk or read the staged markdown (step 2).
 
 ## 2. Read the full text when a chunk is cut off

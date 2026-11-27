@@ -2040,7 +2040,7 @@ describe('validateExtractedItems — Phase 3 post-extraction validation', () => 
     const db = createMockDb();
     const llm = makeLlm('REZ used instead of damage');
     // Game-data chunk filename has no extension — should be filtered out
-    const vectorService = createMockVectorService([{ content: 'sourcebook text', filename: 'Cyberpunk Red Core Rulebook — programs' }]);
+    const vectorService = createMockVectorService([{ content: 'sourcebook text', filename: 'Game data catalog — programs' }]);
 
     await new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH);
 

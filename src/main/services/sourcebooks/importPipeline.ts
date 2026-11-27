@@ -18,6 +18,7 @@ import { createPdfConverter } from '../pdf/index.js';
 import type { PdfConverter } from '../pdf/PdfConverter.js';
 import { scheduleMapPass, type MapPassDeps } from '../maps/mapPass.js';
 import { runSelfTest, type SelfTestDeps, type SelfTestOptions } from '../rag/SelfTest.js';
+import { reloadAndSync } from '../rag/gameDataSync.js';
 import { INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES } from '../recovery/caps.js';
 import { conversionReusable, isSidecarCurrent } from '../recovery/types.js';
 import { composeFromFiles, convertAndCompose, unlinkTmpCompanions, type ConversionDeps, type ConversionOk } from './conversion.js';
@@ -138,8 +139,7 @@ export async function extractStaged(svc: Services, id: string, sourceName: strin
   rejectIfDeletingName(sourceName);
   rejectIfExtracting(svc.db, sourceName);
   await svc.gameDataExtractor.extract(id, stagingPath, undefined, expectedCategories);
-  svc.gameDataService.reloadGameData();
-  svc.vectorService.syncGameData().catch(() => console.warn('[Sourcebooks] Game data sync failed (non-fatal)')); // nosemgrep: console-log-express
+  void reloadAndSync(svc);
 }
 
 /** `extractStaged` with the game-data error bookkeeping (RAG succeeded; the row stays searchable). */

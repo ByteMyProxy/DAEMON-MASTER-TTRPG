@@ -518,3 +518,102 @@ describe('expansion rewrites during a sourcebook DELETE (#289)', () => {
     expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
   });
 });
+
+// #253 (plan: .omc/02_plans/resolved/issue-253.md, Phase 3): re-sync triggers and the honest sync-gamedata route.
+describe('game-data index re-sync (#253)', () => {
+  const CID = '11111111-1111-4111-8111-111111111111';
+  const CATS = [
+    'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
+    'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  ];
+  const sync = (report: unknown) => createMockServices({ vectorService: { syncGameData: vi.fn().mockResolvedValue(report) } });
+
+  it('POST /reload-game-data reloads and schedules a sync', async () => {
+    const services = createMockServices();
+    services.gameDataService.getCounts.mockReturnValueOnce({ weapons: 1 }).mockReturnValueOnce({ weapons: 2 });
+    const res = await request(buildApp(services))
+      .post('/api/admin/reload-game-data')
+      .set('Authorization', bearerHeader());
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ reloaded: true, counts: { weapons: 2 }, previous_counts: { weapons: 1 }, index_sync: 'scheduled' });
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledOnce();
+    expect(services.vectorService.syncGameData).toHaveBeenCalledOnce();
+    expect(services.vectorService.syncGameData).toHaveBeenCalledWith(undefined);
+  });
+
+  it('DELETE /corrections/:id reloads and schedules a sync; a missing correction does neither', async () => {
+    const services = createMockServices();
+    const res = await request(buildApp(services))
+      .delete(`/api/admin/corrections/${CID}`)
+      .set('Authorization', bearerHeader());
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ deleted: true });
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledOnce();
+    expect(services.vectorService.syncGameData).toHaveBeenCalledOnce();
+    expect(services.vectorService.syncGameData).toHaveBeenCalledWith(undefined);
+
+    const missing = createMockServices({
+      correctionStore: { insert: vi.fn(), list: vi.fn(), delete: vi.fn().mockReturnValue(false) },
+    });
+    const res404 = await request(buildApp(missing))
+      .delete(`/api/admin/corrections/${CID}`)
+      .set('Authorization', bearerHeader());
+    expect(res404.status).toBe(404);
+    expect(missing.gameDataService.reloadGameData).not.toHaveBeenCalled();
+    expect(missing.vectorService.syncGameData).not.toHaveBeenCalled();
+  });
+
+  it('POST /sync-gamedata answers 200 only when every requested category synced', async () => {
+    const services = sync({ status: 'synced', synced: ['weapons'], failed: [] });
+    const res = await request(buildApp(services))
+      .post('/api/admin/sync-gamedata')
+      .set('Authorization', bearerHeader())
+      .send({ category: 'weapons' });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ synced: true, category: 'weapons' });
+    expect(services.vectorService.syncGameData).toHaveBeenCalledWith('weapons');
+  });
+
+  it('POST /sync-gamedata answers 503 with fixed text on a partial run', async () => {
+    const services = sync({ status: 'partial', synced: CATS.filter(c => c !== 'armor'), failed: ['armor'] });
+    const res = await request(buildApp(services))
+      .post('/api/admin/sync-gamedata')
+      .set('Authorization', bearerHeader());
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({
+      synced: false, category: 'all', failed_categories: ['armor'], error: 'Game data index sync incomplete',
+    });
+  });
+
+  it('POST /sync-gamedata answers 503 with fixed text when ChromaDB is unavailable', async () => {
+    const services = sync({ status: 'failed', reason: 'chroma_unavailable', synced: [], failed: CATS });
+    const res = await request(buildApp(services))
+      .post('/api/admin/sync-gamedata')
+      .set('Authorization', bearerHeader());
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({
+      synced: false, category: 'all', failed_categories: CATS, error: 'Game data index sync incomplete',
+    });
+    expect(res.text).not.toContain('chroma_unavailable');
+    expect(res.text).not.toContain('stack');
+  });
+
+  it('POST /sync-gamedata answers 503 when the report is undefined (T1-4)', async () => {
+    const services = sync(undefined);
+    const res = await request(buildApp(services))
+      .post('/api/admin/sync-gamedata')
+      .set('Authorization', bearerHeader())
+      .send({ category: 'armor' });
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({
+      synced: false, category: 'armor', failed_categories: ['armor'], error: 'Game data index sync incomplete',
+    });
+  });
+
+  it('POST /sync-gamedata still requires the admin token', async () => {
+    const services = sync({ status: 'synced', synced: CATS, failed: [] });
+    const res = await request(buildApp(services)).post('/api/admin/sync-gamedata');
+    expect(res.status).toBe(401);
+    expect(services.vectorService.syncGameData).not.toHaveBeenCalled();
+  });
+});
