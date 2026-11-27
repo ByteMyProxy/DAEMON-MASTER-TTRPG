@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { Plus, X, Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,9 +14,9 @@ import {
   getAffordabilityVariant,
 } from './compliance';
 import { WeaponTooltip } from './ItemTooltip';
-import { apiClient } from '@/lib/api';
-import { useSourcebookStore } from '@/state/sourcebookStore';
-import { getGear, getFashion } from '@shared/data/GameDataLoader';
+import { CatalogNotice } from './CatalogNotice';
+import { useWizardCatalog } from './useWizardCatalog';
+import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
 import type { CharacterWeapon } from '@shared/types/character';
 import type { Weapon, NetrunnerProgram, Gear, Fashion } from '@shared/types/gamedata';
@@ -38,29 +38,19 @@ const FASHION_CATEGORIES = [
 /* ─── COMPONENT ─── */
 
 export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
-  const catalogVersion = useSourcebookStore(s => s.catalogVersion);
+  const { catalog, status, snapshotVersion } = useWizardCatalog();
   const [gearSearch, setGearSearch] = useState('');
   const [collapsedWeaponTypes, setCollapsedWeaponTypes] = useState<Set<string>>(new Set());
 
-  const [weaponsCatalog, setWeaponsCatalog] = useState<Weapon[]>([]);
-  const [programsCatalog, setProgramsCatalog] = useState<NetrunnerProgram[]>([]);
+  // One shared catalog snapshot (also used by compliance pricing), re-read on every new snapshot.
+  const weaponsCatalog = catalog.weapons;
+  const programsCatalog = catalog.programs;
+  const gearCatalog = catalog.gear;
+  const fashionCatalog = catalog.fashion;
+  const sourceFiltered = state.sourcebookFilter !== 'all';
 
-  // Static catalogs — loaded once from shared JSON
-  const gearCatalog = useMemo(() => getGear(), []);
-  const fashionCatalog = useMemo(() => getFashion(), []);
-
-  useEffect(() => {
-    let cancelled = false;
-    apiClient.get<{ items: Weapon[] }>('/api/sourcebooks/catalog?category=weapons')
-      .then((data) => { if (!cancelled) setWeaponsCatalog(data.items); })
-      .catch((err) => { console.warn('[StepGearWeapons] weapons fetch failed:', err); });
-    apiClient.get<{ items: NetrunnerProgram[] }>('/api/sourcebooks/catalog?category=programs')
-      .then((data) => { if (!cancelled) setProgramsCatalog(data.items); })
-      .catch((err) => { console.warn('[StepGearWeapons] programs fetch failed:', err); });
-    return () => { cancelled = true; };
-  }, [catalogVersion]);
-
-  const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+  // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
+  const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const remaining = EQUIPMENT_BUDGET - budget.spent;
   const fashionRemaining = FASHION_BUDGET - budget.fashionSpent;
 
@@ -72,7 +62,8 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   }, [weaponsCatalog, state.sourcebookFilter]);
 
   const groupedWeapons = useMemo(() => {
-    const groups: Record<string, Weapon[]> = {};
+    // F1: null-prototype map — catalog strings are used as keys
+    const groups = Object.create(null) as Record<string, Weapon[]>;
     weapons.forEach((w) => {
       if (!groups[w.type]) groups[w.type] = [];
       groups[w.type].push(w);
@@ -197,6 +188,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
       </div>
 
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
+      <ComplianceBadge warnings={warnings} field="catalogPricing" />
 
       <Tabs defaultValue="weapons">
         <TabsList className="w-full grid grid-cols-4 h-auto bg-transparent gap-1 p-0">
@@ -230,6 +222,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
 
         {/* ─── WEAPONS ─── */}
         <TabsContent value="weapons" className="space-y-2 mt-3">
+          <CatalogNotice
+            availability={catalogAvailability(status, snapshotVersion, weaponsCatalog)}
+            label="weapons"
+            filteredEmpty={sourceFiltered && weapons.length === 0}
+          />
           {Object.entries(groupedWeapons).sort(([a], [b]) => {
             const ai = WEAPON_TYPE_ORDER.indexOf(a);
             const bi = WEAPON_TYPE_ORDER.indexOf(b);
@@ -338,6 +335,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
 
         {/* ─── GEAR ─── */}
         <TabsContent value="gear" className="space-y-3 mt-3">
+          <CatalogNotice
+            availability={catalogAvailability(status, snapshotVersion, gearCatalog)}
+            label="gear"
+            filteredEmpty={sourceFiltered && gearCatalog.every((g) => g.source !== state.sourcebookFilter)}
+          />
           <Input
             placeholder="Search gear..."
             value={gearSearch}
@@ -438,6 +440,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
         {/* ─── FASHION ─── */}
         <TabsContent value="fashion" className="mt-3">
           <div className="space-y-3">
+            <CatalogNotice
+              availability={catalogAvailability(status, snapshotVersion, fashionCatalog)}
+              label="fashion"
+              filteredEmpty={sourceFiltered && filteredFashion.length === 0}
+            />
             <div className="flex items-center justify-between">
               <span className="text-xs text-warning">Unspent fashion eb are lost at creation</span>
               <ComplianceBadge warnings={warnings} field="fashionBudget" />
@@ -550,6 +557,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
 
         {/* ─── PROGRAMS ─── */}
         <TabsContent value="programs" className="space-y-4 mt-3">
+          <CatalogNotice
+            availability={catalogAvailability(status, snapshotVersion, programsCatalog)}
+            label="programs"
+            filteredEmpty={sourceFiltered && filteredPrograms.length === 0}
+          />
           {groupedPrograms.map(({ type, label, items }) => (
             <div key={type}>
               <h4 className="text-xs font-semibold text-text-muted mb-2 uppercase tracking-wider">
