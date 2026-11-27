@@ -31,6 +31,7 @@ import { existsSync } from 'fs';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
+import { reloadAndSync } from '../services/rag/gameDataSync.js';
 import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
 import { isGameDataFinished } from '../../shared/types/rag.js';
 import { redactCategoryErrors } from '../utils/expansionMetadata.js';
@@ -734,10 +735,7 @@ async function startExtraction(
 
     // extract() manages game_data_status internally via try/finally; no await between its final write and the reload (#250)
     await svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories, { maxItemsPerCategory });
-    svc.gameDataService.reloadGameData();
-    svc.vectorService.syncGameData().catch(err =>
-      console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
-    );
+    void reloadAndSync(svc);
   } catch (err) {
     console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(sourceName)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
     try {
@@ -749,7 +747,9 @@ async function startExtraction(
         dbErr instanceof Error ? dbErr.message : String(dbErr));
     }
     try {
-      svc.gameDataService.reloadGameData();
+      // #253: the error path re-syncs too (a partial run may have written the expansion file).
+      // This try only catches a synchronous reloadGameData() throw; keep the sync un-awaited (void) here.
+      void reloadAndSync(svc);
     } catch (reloadErr) {
       console.error(`[Sourcebooks] Game data reload failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: console-log-express, unsafe-formatstring
         reloadErr instanceof Error ? reloadErr.message : String(reloadErr));
@@ -1107,10 +1107,7 @@ router.delete('/:id',
         else console.warn(`[Sourcebooks] Survivor re-extract for ${sanitizeLog(sourceName)} skipped: already extracting`);
       }
       try {
-        svc.gameDataService.reloadGameData();
-        svc.vectorService.syncGameData().catch(err =>
-          console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
-        );
+        void reloadAndSync(svc);
         res.status(204).send();
       } finally {
         // Started after the DELETE's own reload; if that reload throws, the run still starts so the survivor never stays
@@ -1196,10 +1193,7 @@ router.patch('/:id/enabled',
       ).run(doc.id);
       if (cas.changes === 1) extractId = doc.id;
     }
-    svc.gameDataService.reloadGameData();
-    svc.vectorService.syncGameData().catch(err =>
-      console.warn('[Sourcebooks] Game data sync failed (non-fatal):', err instanceof Error ? err.message : String(err))
-    );
+    void reloadAndSync(svc);
     if (extractId) {
       claimHandedOff = true;
       void extractStaged(svc, extractId, doc.source_name, stagingPath).catch(() => {

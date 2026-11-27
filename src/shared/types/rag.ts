@@ -165,6 +165,16 @@ export interface ChunkMetadata {
   /** #273 (D6): absolute PDF page range; absent (never 0) for legacy chunks. Flows through search and the GM context. */
   pdf_page_start?: number;
   pdf_page_end?: number;
+  /** #253: 'catalog' on game-data catalog chunks (extracted item data, not sourcebook text); absent on book chunks. */
+  origin?: 'catalog';
+}
+
+/** #253: result of `VectorizationService.syncGameData`, filtered to the caller's categories (code-list names only). */
+export interface GameDataSyncReport {
+  status: 'synced' | 'partial' | 'failed' | 'skipped';
+  reason?: 'chroma_unavailable' | 'internal' | 'timeout' | 'no_game_data_service';
+  synced: string[];
+  failed: string[];
 }
 
 export interface ChunkResult {

@@ -103,14 +103,27 @@ export const MAX_GLOBAL_SOURCES = 32;
 const DOCUMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Per-source score multipliers applied after RRF merge.
+ * Per-source score multipliers applied after the cross-encoder reranker (#253; before it, the reranker replaced the
+ * weighted score and erased them), or after RRF merge when no reranker is configured.
  * Secondary sources (FAQ, errata) are demoted relative to primary rulebooks.
  * Sources not listed here use DEFAULT_SOURCE_WEIGHT (1.0 — no adjustment).
+ * Note (#253, #349): the 'core-rulebook-faq' key matches no imported book's source_name, so the FAQ weight is inert in
+ * production; effective order is book text (core, supplements and FAQ alike, 1.0) > catalog (0.8).
  */
 const SOURCE_WEIGHTS: Record<string, number> = {
   'core-rulebook-faq': 0.85,
 };
 const DEFAULT_SOURCE_WEIGHT = 1.0;
+/**
+ * #253: multiplier for game-data catalog hits (`metadata.origin === 'catalog'`): extracted JSON ranks below book text
+ * of similar relevance (PDF over JSON). With cross-encoder scores in [0, 1] a book hit wins when its score is at least
+ * 0.8x the catalog hit's; a catalog hit more than 25% more relevant still ranks first. For single-list RRF (no
+ * reranker), 0.8/61 < 1/(61+15), so a rank-0 catalog hit falls below every book hit in a pool of 16 or fewer while
+ * the returned set is unchanged. The bound does not hold for larger pools (a failed reranker leaves 20 candidates,
+ * so a top catalog hit can outrank book hits at ranks 15-19) nor for the decomposed `rrfMergeMulti` path, which sums
+ * ranks across lists.
+ */
+export const CATALOG_SOURCE_WEIGHT = 0.8;
 
 export function rrfMerge(
   vectorResults: ChunkResult[],
@@ -360,8 +373,9 @@ export class RAGSearchService {
         // Multi-list RRF across sub-queries (intentional double-RRF: each input already merged)
         let chunks = rrfMergeMulti(subQueryChunks, candidateCount);
         chunks = this.backfillClassification(chunks);
-        chunks = this.applySourceWeights(chunks);
         chunks = await this.rerank(query.query, chunks, candidateCount);
+        // #253: weights after the reranker, which replaces scores (weights applied before it were erased)
+        chunks = this.applySourceWeights(chunks);
         // Only apply MMR when explicitly requested
         if (query.mmr_lambda !== undefined) {
           chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda);
@@ -421,12 +435,13 @@ export class RAGSearchService {
 
     // Backfill content_type/tags for vector-only hits (BM25 hits already carry these from SQL)
     chunks = this.backfillClassification(chunks);
-    chunks = this.applySourceWeights(chunks);
 
     // Cross-encoder reranking: re-scores the candidate pool against the original query.
     // Passes candidateCount so MMR has a full pool to select from when requested.
     // When reranker is disabled or unavailable, falls through to the existing RRF order.
     chunks = await this.rerank(query.query, chunks, candidateCount);
+    // #253: source weights after the reranker (it replaces scores, so weights applied before it were erased)
+    chunks = this.applySourceWeights(chunks);
     // Only apply MMR when explicitly requested
     if (query.mmr_lambda !== undefined) {
       chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda);
@@ -557,7 +572,7 @@ export class RAGSearchService {
 
   /**
    * Delegates to RerankService when available and enabled.
-   * Falls back to slicing the input to topK (already sorted by applySourceWeights)
+   * Falls back to slicing the input to topK (already in RRF order; source weights are applied after this)
    * when no reranker is configured or when the reranker is disabled.
    */
   private async rerank(query: string, chunks: ChunkResult[], topK: number): Promise<ChunkResult[]> {
@@ -615,21 +630,34 @@ export class RAGSearchService {
   }
 
   /**
-   * Applies per-source score multipliers after RRF merge.
+   * Applies per-source score multipliers after the reranker (or after RRF merge without one).
    * Demotes secondary sources (FAQ, errata) so primary rulebook chunks rank higher
-   * when both cover the same mechanic.
+   * when both cover the same mechanic, and game-data catalog hits (#253) below book text.
+   * Multiplicative weights demote only non-negative scores (RRF and the sigmoid reranker scores are >= 0); a
+   * non-positive score is left unweighted so a weight can never promote it.
    */
   private applySourceWeights(chunks: ChunkResult[]): ChunkResult[] {
     if (chunks.length === 0) return chunks;
-    const ids = [...new Set(chunks.map(c => c.metadata.document_id))];
-    const placeholders = ids.map(() => '?').join(', ');
-    const rows = this.db.getDatabase().prepare(
-      `SELECT id, source_name FROM documents WHERE id IN (${placeholders})`
-    ).all(...ids) as Array<{ id: string; source_name: string | null }>;
-    const sourceMap = new Map(rows.map(r => [r.id, r.source_name]));
+    // #253: catalog hits are weighted from their metadata; only book hits need the source_name lookup.
+    const ids = [...new Set(chunks.filter(c => c.metadata.origin !== 'catalog').map(c => c.metadata.document_id))];
+    const sourceMap = new Map<string, string | null>();
+    if (ids.length > 0) {
+      const placeholders = ids.map(() => '?').join(', ');
+      const rows = this.db.getDatabase().prepare(
+        `SELECT id, source_name FROM documents WHERE id IN (${placeholders})`
+      ).all(...ids) as Array<{ id: string; source_name: string | null }>;
+      for (const r of rows) sourceMap.set(r.id, r.source_name);
+    }
     const weighted = chunks.map(c => {
-      const sourceName = sourceMap.get(c.metadata.document_id) ?? null;
-      const weight = sourceName !== null ? (SOURCE_WEIGHTS[sourceName] ?? DEFAULT_SOURCE_WEIGHT) : DEFAULT_SOURCE_WEIGHT;
+      if (!(c.score > 0)) return c;
+      let weight = DEFAULT_SOURCE_WEIGHT;
+      if (c.metadata.origin === 'catalog') {
+        weight = CATALOG_SOURCE_WEIGHT;
+      } else {
+        const sourceName = sourceMap.get(c.metadata.document_id) ?? null;
+        // Own keys only: a source_name such as 'constructor' must not read Object.prototype.
+        if (sourceName !== null && Object.hasOwn(SOURCE_WEIGHTS, sourceName)) weight = SOURCE_WEIGHTS[sourceName];
+      }
       return weight === DEFAULT_SOURCE_WEIGHT ? c : { ...c, score: c.score * weight };
     });
     return weighted.sort((a, b) => b.score - a.score);
@@ -965,6 +993,10 @@ export class RAGSearchService {
       const pageStart = usePdf ? chunk.metadata.pdf_page_start : chunk.metadata.page_start;
       const pageEnd = usePdf ? chunk.metadata.pdf_page_end : chunk.metadata.page_end;
       const pages = pageStart === pageEnd ? `${pageStart}` : `${pageStart}-${pageEnd}`;
+      // #253: catalog chunks are extracted item data with no book pages: mark them and omit the pages attribute.
+      const isCatalog = chunk.metadata.origin === 'catalog';
+      const originAttr = isCatalog ? ' origin="catalog"' : '';
+      const pagesAttr = isCatalog ? '' : ` pages="${pages}"`;
       const typeAttr = chunk.metadata.content_type
         ? ` type="${escapeXml(chunk.metadata.content_type)}"`
         : '';
@@ -984,7 +1016,7 @@ export class RAGSearchService {
         : '';
       items.push({
         type: 'chunk',
-        content: `    <chunk source="${escapedFilename}" pages="${pages}" relevance="${chunk.score.toFixed(2)}"${typeAttr}${tagsAttr}${mapAttr}>\n      ${escapedContent}\n    </chunk>`,
+        content: `    <chunk source="${escapedFilename}"${originAttr}${pagesAttr} relevance="${Number.isFinite(chunk.score) ? chunk.score.toFixed(2) : '0.00'}"${typeAttr}${tagsAttr}${mapAttr}>\n      ${escapedContent}\n    </chunk>`,
         relevance: chunk.score,
       });
     }

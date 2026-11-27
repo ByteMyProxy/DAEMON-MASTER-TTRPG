@@ -4,6 +4,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { ServiceRequest } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { reloadAndSync } from '../services/rag/gameDataSync.js';
 import { rejectIfExtracting, rejectIfDeletingName } from '../utils/extractionGuard.js';
 import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
@@ -46,9 +47,10 @@ router.post('/reload-game-data', async (req: Request, res: Response, next: NextF
   try {
     const svc = (req as ServiceRequest).services;
     const counts = svc.gameDataService.getCounts();
-    svc.gameDataService.reloadGameData();
+    // #253: reload, then a full index re-sync in the background (embedding every category can take minutes)
+    void reloadAndSync(svc);
     const newCounts = svc.gameDataService.getCounts();
-    res.json({ reloaded: true, counts: newCounts, previous_counts: counts });
+    res.json({ reloaded: true, counts: newCounts, previous_counts: counts, index_sync: 'scheduled' });
   } catch (error) {
     next(error);
   }
@@ -70,11 +72,21 @@ router.post('/sync-gamedata', async (req: Request, res: Response, next: NextFunc
     const category = typeof req.body?.category === 'string' ? req.body.category : undefined;
 
     if (category !== undefined && !SYNC_GAMEDATA_CATEGORIES.has(category)) {
-      res.status(400).json({ error: `Invalid category: "${category.slice(0, 50)}". Valid: ${[...SYNC_GAMEDATA_CATEGORIES].join(', ')}` });
+      res.status(400).json({ error: `Invalid category. Valid: ${[...SYNC_GAMEDATA_CATEGORIES].join(', ')}` });
       return;
     }
 
-    await svc.vectorService.syncGameData(category);
+    // #253: 200 only when every requested category synced; otherwise 503 with fixed text and code-list names only.
+    const report = await svc.vectorService.syncGameData(category);
+    if (report === undefined || report.status !== 'synced') {
+      res.status(503).json({
+        synced: false,
+        category: category ?? 'all',
+        failed_categories: report?.failed ?? (category !== undefined ? [category] : [...SYNC_GAMEDATA_CATEGORIES]),
+        error: 'Game data index sync incomplete',
+      });
+      return;
+    }
     res.json({ synced: true, category: category ?? 'all' });
   } catch (error) {
     next(error);
@@ -470,8 +482,8 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       approved_at: new Date().toISOString(),
     });
 
-    svc.gameDataService.reloadGameData();
-    await svc.vectorService.syncGameData(category);
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    await reloadAndSync(svc, category);
 
     res.json({ corrected: true, slug, category, item_name, field, correction_id: correction.id, old_value, new_value: value });
   } catch (error) {
@@ -510,8 +522,9 @@ router.delete('/corrections/:id', (req: Request, res: Response, next: NextFuncti
       res.status(404).json({ error: 'Correction not found' });
       return;
     }
-    // The overlay is applied at load time: without a reload the deleted correction keeps applying
-    svc.gameDataService.reloadGameData();
+    // The overlay is applied at load time: without a reload the deleted correction keeps applying.
+    // #253: the store has no lookup by id, so a full (coalesced) index re-sync runs in the background.
+    void reloadAndSync(svc);
     res.json({ deleted: true });
   } catch (error) {
     next(error);
@@ -660,8 +673,8 @@ router.post('/replace-gamedata-item', async (req: Request, res: Response, next: 
     items[idx] = safe;
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
-    svc.gameDataService.reloadGameData();
-    await svc.vectorService.syncGameData(category);
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    await reloadAndSync(svc, category);
 
     res.json({ replaced: true, slug, category, item_name });
   } catch (error) {
@@ -898,8 +911,8 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
 
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
-    svc.gameDataService.reloadGameData();
-    await svc.vectorService.syncGameData(category);
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    await reloadAndSync(svc, category);
 
     const itemName = safeKey ?? 'unknown';
 
@@ -1170,8 +1183,8 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
 
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
-    svc.gameDataService.reloadGameData();
-    await svc.vectorService.syncGameData(category);
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    await reloadAndSync(svc, category);
 
     // Record item_remove overlay only when NO copy is kept (force_remove). With a kept copy the expansion file was already
     // rewritten above: an overlay with the kept copy's key would delete that copy on the next reload (non-fatal)
