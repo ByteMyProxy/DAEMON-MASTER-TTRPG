@@ -1,9 +1,10 @@
 import fs from 'fs/promises';
 import path from 'path';
 import type Database from 'better-sqlite3';
-import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { sanitizeLog } from './sanitizeLog.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
+import { confinedPath } from '../services/sourcebooks/dirs.js';
 
 export type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number };
 
@@ -37,8 +38,8 @@ export async function claimForRenorm(
   };
 
   const check = async (): Promise<RenormJob | null> => {
-    const jsonPath = path.join(dirs.expansionDir, doc.source_name + '.json'); // nosemgrep: path-join-resolve-traversal
-    if (!path.resolve(jsonPath).startsWith(path.resolve(dirs.expansionDir) + path.sep)) return null;
+    let jsonPath: string;
+    try { jsonPath = confinedPath(dirs.expansionDir, doc.source_name + '.json'); } catch { return null; }
 
     let version = 0;
     try {
@@ -50,8 +51,8 @@ export async function claimForRenorm(
     }
     if (version >= currentVersion) return null;
 
-    const stagingFilePath = path.join(dirs.stagingDir, path.basename(doc.source_name) + '.md'); // nosemgrep: path-join-resolve-traversal
-    if (!path.resolve(stagingFilePath).startsWith(path.resolve(dirs.stagingDir) + path.sep)) return null;
+    let stagingFilePath: string;
+    try { stagingFilePath = confinedPath(dirs.stagingDir, path.basename(doc.source_name) + '.md'); } catch { return null; }
 
     return { id: doc.id, source_name: doc.source_name, stagingFilePath, version };
   };
@@ -104,7 +105,8 @@ export function pickRenormRows<T extends { id: string; source_name: string; file
  */
 export async function readStagingHash(stagingDir: string, sourceName: string, maxBytes: number): Promise<string | null> {
   try {
-    const file = path.join(stagingDir, path.basename(sourceName) + '.md'); // nosemgrep: path-join-resolve-traversal
+    // confinedPath throws on an escape; the catch below returns null.
+    const file = confinedPath(stagingDir, path.basename(sourceName) + '.md');
     const { size } = await fs.stat(file);
     if (size > maxBytes) return null;
     const buf = await fs.readFile(file);
@@ -112,6 +114,20 @@ export async function readStagingHash(stagingDir: string, sourceName: string, ma
   } catch {
     return null;
   }
+}
+
+/**
+ * Startup Phase B: split a stranded book's categories by its file's metadata. `success` entries are kept, every other
+ * catalog category (including one the file predates, such as lifepath in a pre-#260 file) is re-extracted.
+ * Only own properties of the fixed category list are read.
+ */
+export function phaseBSplit(meta: unknown): { done: CatalogCategory[]; pending: CatalogCategory[] } {
+  const m = typeof meta === 'object' && meta !== null && !Array.isArray(meta) ? meta as Record<string, unknown> : {};
+  const ok = (cat: CatalogCategory): boolean => {
+    const entry = Object.hasOwn(m, cat) ? m[cat] : undefined;
+    return typeof entry === 'object' && entry !== null && (entry as { status?: unknown }).status === 'success';
+  };
+  return { done: CATALOG_CATEGORIES.filter(ok), pending: CATALOG_CATEGORIES.filter(c => !ok(c)) };
 }
 
 /**

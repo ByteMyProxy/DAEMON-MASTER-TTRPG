@@ -1,5 +1,5 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
@@ -33,7 +33,7 @@ function filterValid<T>(data: unknown, v: (i: unknown) => i is T): { valid: T[];
 function emptySnapshot(): Snapshot {
   return {
     weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [],
-    skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [],
+    skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [], lifepath: [],
   };
 }
 
@@ -154,6 +154,11 @@ export function getFashion(): Fashion[] {
 
 export function getAmmunition(): Ammunition[] {
   return read('ammunition');
+}
+
+/** Lifepath rows extracted from the player's Core Rulebook (#260); [] until it is imported. */
+export function getLifepath(): LifepathEntry[] {
+  return read('lifepath');
 }
 
 export function getWeaponAttachments(): WeaponAttachment[] {

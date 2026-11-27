@@ -6,10 +6,10 @@
 import type { CatalogCategory } from '@shared/types/gamedata';
 import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/types/rag';
 
-/** Extractor order (GameDataExtractor VALID_CATEGORIES): the original 7, then the #259 categories. */
+/** Extractor order (GameDataExtractor VALID_CATEGORIES): the original 7, then the #259 categories, then lifepath. */
 export const EXTRACTION_ORDER: readonly CatalogCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
 ];
 
 const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCategory, string>([
@@ -24,6 +24,7 @@ const CATEGORY_LABELS: ReadonlyMap<CatalogCategory, string> = new Map<CatalogCat
   ['critical-injuries', 'Critical Injuries'],
   ['ammunition', 'Ammunition'],
   ['weapon-attachments', 'Weapon Attachments'],
+  ['lifepath', 'Lifepath'],
 ]);
 
 export function categoryLabel(category: CatalogCategory): string {

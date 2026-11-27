@@ -25,7 +25,7 @@ import type { RngFn } from '../../shared/dice/index.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
 ];
 const REAL_BASE_DIR = path.resolve('./src/shared/data/cyberpunk-red');
 const VALID_UUID = '00000000-0000-4000-8000-0000000000aa';
@@ -79,7 +79,7 @@ function buildApp(gameDataService: GameDataService) {
 // ── Route ────────────────────────────────────────────────────────────────────
 
 describe('GET /api/catalog (#250 phase 2)', () => {
-  it('returns { catalogVersion: string, categories } with all 11 category keys', async () => {
+  it('returns { catalogVersion: string, categories } with every category key', async () => {
     const { svc } = makeService();
     const res = await request(buildApp(svc)).get('/api/catalog');
     expect(res.status).toBe(200);
@@ -171,7 +171,7 @@ describe('GET /api/catalog (#250 phase 2)', () => {
     const third = await request(app).get('/api/catalog').set('If-None-Match', etag);
     expect(third.status).toBe(200);
     expect(third.headers.etag).not.toBe(etag);
-    expect(Object.keys(third.body.categories)).toHaveLength(11);
+    expect(Object.keys(third.body.categories)).toHaveLength(ALL_KEYS.length);
   });
 });
 
@@ -333,7 +333,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
 
 // ── #258/#353: no runtime templates; an empty service serves empty categories ─────────
 describe('GET /api/catalog with no imports (#258, #353)', () => {
-  it('empty service (no base, no imports) returns all 11 keys as empty arrays', async () => {
+  it('empty service (no base, no imports) returns every key as an empty array', async () => {
     const { svc } = makeService({ base: {} });
     const res = await request(buildApp(svc)).get('/api/catalog');
     expect(res.status).toBe(200);
