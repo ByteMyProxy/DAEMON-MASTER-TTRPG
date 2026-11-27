@@ -35,6 +35,14 @@ function validateStat(value: unknown, name: string): number {
   return value;
 }
 
+/** Skill level 0-10 (integer). RAW "When You Don't Have A Skill": STAT + 1d10, i.e. level 0. */
+function validateSkillLevel(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 10) {
+    throw new ValidationError(`${name} must be an integer between 0 and 10`);
+  }
+  return value;
+}
+
 function validatePositiveNumber(value: unknown, name: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     throw new ValidationError(`${name} must be a positive number`);
@@ -108,7 +116,7 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const { stat, skill, modifier, dv } = req.body as Record<string, unknown>;
 
     const validStat = validateStat(stat, 'stat');
-    const validSkill = validateStat(skill, 'skill');
+    const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = validatePositiveNumber(dv, 'dv');
 
     let validModifier = 0;
@@ -139,7 +147,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const validCampaignId = validateCampaignId(campaign_id);
     const validStat = validateStat(attacker_stat, 'attacker_stat');
-    const validSkill = validateStat(attacker_skill, 'attacker_skill');
+    const validSkill = validateSkillLevel(attacker_skill, 'attacker_skill');
     const validDv = validatePositiveNumber(dv, 'dv');
     const validLocation = validateLocation(location);
     const validKind: AttackKind = attack_kind === undefined

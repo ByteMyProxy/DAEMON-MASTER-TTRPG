@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { OverviewTab } from './tabs/OverviewTab';
 import { SkillsTab } from './tabs/SkillsTab';
@@ -9,6 +9,8 @@ import { CyberDeckTab } from './tabs/CyberDeckTab';
 import { MarketPage } from '@/components/market/MarketPage';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import { getProgramByName } from '@shared/data/GameDataLoader';
+import { useCatalogStore } from '@/state/catalogStore';
+import { showCyberdeckTab } from './tabs/deckView';
 
 interface CharacterSheetProps {
   character: CyberpunkCharacter;
@@ -51,11 +53,14 @@ function RoleBadge({ role }: { role: string }) {
 }
 
 export function CharacterSheet({ character, characterId, campaignId, defaultTab, onCharacterChanged, hlActionsEnabled }: CharacterSheetProps) {
-  // Show Cyberdeck tab for Netrunners (by role) or any character with a cyberdeck in gear
-  const hasCyberdeck = (
-    character.role === 'Netrunner' ||
-    (character.gear ?? []).some((item) => getProgramByName(typeof item === 'string' ? item : item.name)?.type === 'cyberdeck')
-  )
+  // Show Cyberdeck tab for Netrunners (by role), a cyberdeck in gear, or Program gear the catalog lacks.
+  // Re-read when the catalog snapshot changes (import/toggle without reload).
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const hasCyberdeck = useMemo(
+    () => showCyberdeckTab(character, getProgramByName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+    [character, catalogVersion],
+  );
   const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
   const [marketCategory, setMarketCategory] = useState<string | undefined>();
   const [marketSearch, setMarketSearch] = useState<string | undefined>();

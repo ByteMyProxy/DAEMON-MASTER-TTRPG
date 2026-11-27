@@ -1,10 +1,20 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCharacterStore } from '@/state/characterStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { getProgramByName } from '@shared/data/GameDataLoader'
+import { getProgramByName, getNetrunnerPrograms, getBlackICE } from '@shared/data/GameDataLoader'
+import { useCatalogStore } from '@/state/catalogStore'
+import { architectureFollowUp } from '@/state/netrunErrors'
+import { CatalogNotice } from '@/components/catalog/CatalogNotice'
+import { catalogAvailability } from '@/components/catalog/catalogAvailability'
+import { BLACK_ICE_DATA_MISSING_ERROR, catalogIceStatsComplete } from '@shared/data/iceStats'
+
+import { ICE_TYPES } from '@shared/types/netrun'
+
+/** ICE types the backend can run (shared ICE_TYPES); a row of another type never counts as usable. */
+const VALID_ICE_TYPES: readonly string[] = ICE_TYPES
 
 const DIFFICULTIES = ['BASIC', 'STANDARD', 'UNCOMMON', 'ADVANCED'] as const
 type Difficulty = typeof DIFFICULTIES[number]
@@ -15,12 +25,27 @@ export function ArchitectureGeneratorWindow() {
     jackIn, generateArchitecture, fetchArchitectures, deleteArchitecture,
     architectureList, generatedFloors,
     pendingArchitectureName, setPendingArchitectureName,
-    loading, error, clearError,
+    loading, error, iceDataMissing, clearError,
   } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const characterRoleAbilityRank = useCharacterStore((s) => s.activeCharacter?.role_ability_rank ?? 4)
-  const characterGear = (useCharacterStore((s) => s.activeCharacter?.gear) ?? []).map(g => typeof g === 'string' ? g : g.name)
-  const cyberdecks = characterGear.filter((item) => getProgramByName(item)?.type === 'cyberdeck')
+  const gear = useCharacterStore((s) => s.activeCharacter?.gear)
+  const catalogStatus = useCatalogStore((s) => s.status)
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
+  const cyberdecks = useMemo(
+    () => (gear ?? []).map(g => typeof g === 'string' ? g : g.name).filter(n => getProgramByName(n)?.type === 'cyberdeck'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+    [gear, catalogVersion],
+  )
+  // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
+  const { programRows, usableIce } = useMemo(
+    () => ({
+      programRows: getNetrunnerPrograms(),
+      usableIce: getBlackICE().filter(r => VALID_ICE_TYPES.includes(r.name.toLowerCase()) && catalogIceStatsComplete(r.stats)),
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
+    [catalogVersion],
+  )
 
   // Generate form state
   const [generateName, setGenerateName] = useState('')
@@ -59,8 +84,9 @@ export function ArchitectureGeneratorWindow() {
     if (!campaignId || !generateName.trim()) return
     clearError()
     const sanitized = sanitizeName(generateName)
-    await generateArchitecture(campaignId, sanitized, DIFFICULTY_MAP[difficulty], context.trim() || undefined)
-    // Auto-select the newly generated architecture
+    const outcome = await generateArchitecture(campaignId, sanitized, DIFFICULTY_MAP[difficulty], context.trim() || undefined)
+    // Auto-select the newly generated architecture only when generation succeeded
+    if (architectureFollowUp(outcome) !== 'select') return
     setSelectedArchitecture(sanitized)
   }
 
@@ -84,6 +110,12 @@ export function ArchitectureGeneratorWindow() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+        <CatalogNotice availability={catalogAvailability(catalogStatus, catalogVersion, programRows)} label="programs" />
+        <CatalogNotice
+          availability={catalogAvailability(catalogStatus, catalogVersion, usableIce)}
+          label="Black ICE"
+          detail="Architectures cannot be generated or run until Black ICE is in the catalog."
+        />
 
         {/* Saved Architectures */}
         {architectureList.length > 0 && (
@@ -235,8 +267,13 @@ export function ArchitectureGeneratorWindow() {
           )}
         </AnimatePresence>
 
-        {/* Error */}
-        {error && (
+        {/* Error: the Black ICE refusal shows the renderer's own fixed text, never the server string */}
+        {error && iceDataMissing && (
+          <div role="status" className="border border-l-2 border-warning/50 border-l-warning bg-surface-raised px-3 py-2 font-mono text-xs text-warning">
+            {BLACK_ICE_DATA_MISSING_ERROR}
+          </div>
+        )}
+        {error && !iceDataMissing && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}

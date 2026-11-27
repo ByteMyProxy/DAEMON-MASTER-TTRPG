@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel'
 import { Button } from '@/components/ui/button'
 import type { CyberpunkCharacter } from '@shared/types/character'
-import { getProgramByName } from '@shared/data/GameDataLoader'
+import { getProgramByName, getNetrunnerPrograms } from '@shared/data/GameDataLoader'
+import { useCatalogStore } from '@/state/catalogStore'
+import { CatalogNotice } from '@/components/catalog/CatalogNotice'
+import { catalogAvailability } from '@/components/catalog/catalogAvailability'
+import { classifyDeckRow, deckSlots, programView, unknownProgramGearCount } from './deckView'
+import { safeParseItemData } from './gearDetail'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useInventoryStore } from '@/state/inventoryStore'
 import { ProgramTooltip } from '@/components/character/create/ItemTooltip'
@@ -13,33 +18,38 @@ interface CyberDeckTabProps {
   characterId?: string
 }
 
-const TYPE_ORDER: Record<string, number> = {
-  booster: 0,
-  defender: 1,
-  attacker: 2,
-  hardware: 3,
-  black_ice: 4,
-  demon: 5,
-}
+// Maps, not plain objects: program types can come from stored item_data (never a plain-object key)
+const TYPE_ORDER: ReadonlyMap<string, number> = new Map([
+  ['booster', 0],
+  ['defender', 1],
+  ['attacker', 2],
+  ['hardware', 3],
+  ['black_ice', 4],
+  ['demon', 5],
+])
 
-const TYPE_COLOR: Record<string, string> = {
-  booster: '#00BFFF',
-  defender: '#00FF94',
-  attacker: '#FF2040',
-  hardware: '#FF6B00',
-  black_ice: '#FF2040',
-  demon: '#CC00FF',
-}
+const TYPE_COLOR: ReadonlyMap<string, string> = new Map([
+  ['booster', '#00BFFF'],
+  ['defender', '#00FF94'],
+  ['attacker', '#FF2040'],
+  ['hardware', '#FF6B00'],
+  ['black_ice', '#FF2040'],
+  ['demon', '#CC00FF'],
+])
 
-const TYPE_LABEL: Record<string, string> = {
-  booster: 'Booster',
-  defender: 'Defender',
-  attacker: 'Attacker',
-  hardware: 'Hardware',
-  black_ice: 'Black ICE',
-  cyberdeck: 'Cyberdeck',
-  demon: 'Demon',
-}
+const TYPE_LABEL: ReadonlyMap<string, string> = new Map([
+  ['booster', 'Booster'],
+  ['defender', 'Defender'],
+  ['attacker', 'Attacker'],
+  ['hardware', 'Hardware'],
+  ['black_ice', 'Black ICE'],
+  ['cyberdeck', 'Cyberdeck'],
+  ['demon', 'Demon'],
+])
+
+const DEFAULT_TYPE_COLOR = '#8BBFD4'
+
+interface DeckRow { id: string; item_name: string; item_data: string }
 
 function SlotBar({ used, total }: { used: number; total: number }) {
   const pct = total > 0 ? Math.min((used / total) * 100, 100) : 0
@@ -80,29 +90,55 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
     if (characterId) void fetchInventory(characterId)
   }, [characterId, fetchInventory])
 
-  // Derive cyberdecks and programs from inventory if characterId available, else fall back to gear
-  const gear = (character.gear ?? []).map(g => typeof g === 'string' ? g : g.name)
-  // Cyberware rows are implants, never decks or programs, even when named like one (#288)
-  const deckInventory = inventoryItems.filter(i => i.item_category !== 'cyberware')
-  const cyberdeckItems = characterId
-    ? deckInventory.filter(i => getProgramByName(i.item_name)?.type === 'cyberdeck')
-    : gear
-        .filter(item => getProgramByName(item)?.type === 'cyberdeck')
-        .map(name => ({ id: name, item_name: name }))
+  const catalogStatus = useCatalogStore((s) => s.status)
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
 
-  const programEntries = characterId
-    ? deckInventory.filter(i => { const e = getProgramByName(i.item_name); return e && e.type !== 'cyberdeck'; })
-    : gear
-        .filter(item => { const e = getProgramByName(item); return e && e.type !== 'cyberdeck'; })
-        .map(name => ({ id: name, item_name: name }))
+  // Derive cyberdecks and programs from inventory if characterId available, else fall back to gear.
+  // Inventory rows the catalog lacks are classified from their stored item_data; cyberware never counts (#288).
+  const { cyberdeckItems, programEntries, unknownGearCount } = useMemo(() => {
+    const rows: (DeckRow & { item_category: string })[] = characterId
+      ? inventoryItems.map(i => ({ id: i.id, item_name: i.item_name, item_category: i.item_category, item_data: i.item_data }))
+      : (character.gear ?? []).map(g => {
+          const name = typeof g === 'string' ? g : g.name
+          // Gear rows carry no item_data: only the catalog can classify them (unknown ones are counted below)
+          return { id: name, item_name: name, item_category: '', item_data: '{}' }
+        })
+    const decks: DeckRow[] = []
+    const programs: DeckRow[] = []
+    for (const r of rows) {
+      const kind = classifyDeckRow(r, getProgramByName)
+      const row = { id: r.id, item_name: r.item_name, item_data: r.item_data }
+      if (kind === 'cyberdeck') decks.push(row)
+      else if (kind === 'program') programs.push(row)
+    }
+    return {
+      cyberdeckItems: decks,
+      programEntries: programs,
+      unknownGearCount: characterId ? 0 : unknownProgramGearCount(character.gear, getProgramByName),
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog reads
+  }, [inventoryItems, character.gear, characterId, catalogVersion])
+
+  const programsAvailability = catalogAvailability(catalogStatus, catalogVersion, getNetrunnerPrograms())
+  const notices = (
+    <>
+      <CatalogNotice availability={programsAvailability} label="programs" />
+      {unknownGearCount > 0 && (
+        <div role="status" className="border border-l-2 border-warning/50 border-l-warning bg-surface-raised px-3 py-2 font-mono text-xs text-warning">
+          {unknownGearCount} program or cyberdeck item(s) are not in the current catalog.
+        </div>
+      )}
+    </>
+  )
 
   // Build display labels — append " #N" when two decks share the same name
-  const nameCounters: Record<string, number> = {}
+  const nameCounters = new Map<string, number>()
   const deckLabels = cyberdeckItems.map(d => {
     const hasDup = cyberdeckItems.filter(x => x.item_name === d.item_name).length > 1
     if (!hasDup) return d.item_name
-    nameCounters[d.item_name] = (nameCounters[d.item_name] ?? 0) + 1
-    return `${d.item_name} #${nameCounters[d.item_name]}`
+    const n = (nameCounters.get(d.item_name) ?? 0) + 1
+    nameCounters.set(d.item_name, n)
+    return `${d.item_name} #${n}`
   })
 
   // Default to first deck on load (keyed by item id)
@@ -114,13 +150,16 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
 
   if (cyberdeckItems.length === 0) {
     return (
-      <div className="pt-8 flex flex-col items-center gap-3">
-        <span
-          className="text-[11px] tracking-[0.22em] uppercase text-[#1e3045]"
-          style={{ fontFamily: "'Rajdhani', sans-serif" }}
-        >
-          No cyberdeck on record
-        </span>
+      <div className="space-y-4 pt-4">
+        {notices}
+        <div className="pt-4 flex flex-col items-center gap-3">
+          <span
+            className="text-[11px] tracking-[0.22em] uppercase text-[#1e3045]"
+            style={{ fontFamily: "'Rajdhani', sans-serif" }}
+          >
+            No cyberdeck on record
+          </span>
+        </div>
       </div>
     )
   }
@@ -132,37 +171,43 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
     ? (loadout.find((d) => d.deck === selectedDeckName)?.programs ?? [])
     : []
 
-  const deckEntry = selectedDeckName ? getProgramByName(selectedDeckName) : null
-  const totalSlots = deckEntry?.slots ?? 7
+  const selectedDeckRow = cyberdeckItems.find(d => d.id === selectedDeck)
+  const deckEntry = selectedDeckName ? getProgramByName(selectedDeckName) : undefined
+  const totalSlots = deckSlots(deckEntry, selectedDeckRow ? safeParseItemData(selectedDeckRow.item_data) : {})
+
+  // Program type and slot cost from the catalog, else the row's stored item_data
+  const viewOf = (row: DeckRow) => programView(getProgramByName(row.item_name), safeParseItemData(row.item_data))
   const slotsUsed = deckLoadout.reduce((sum, name) => {
-    const p = getProgramByName(name)
-    return sum + (p?.slot_cost ?? 1)
+    const row = programEntries.find(r => r.item_name === name)
+    return sum + (row ? viewOf(row).slotCost : programView(getProgramByName(name), {}).slotCost)
   }, 0)
 
   // Count occurrences of each name in the loadout — supports duplicate program names
-  const loadoutNameCounts: Record<string, number> = {}
+  const loadoutNameCounts = new Map<string, number>()
   for (const name of deckLoadout) {
-    loadoutNameCounts[name] = (loadoutNameCounts[name] ?? 0) + 1
+    loadoutNameCounts.set(name, (loadoutNameCounts.get(name) ?? 0) + 1)
   }
 
   // Sort programs by type order, then alphabetically within type
   const sortedProgramEntries = [...programEntries].sort((a, b) => {
-    const typeA = getProgramByName(a.item_name)?.type ?? ''
-    const typeB = getProgramByName(b.item_name)?.type ?? ''
-    const orderDiff = (TYPE_ORDER[typeA] ?? 999) - (TYPE_ORDER[typeB] ?? 999)
+    const typeA = viewOf(a).type ?? ''
+    const typeB = viewOf(b).type ?? ''
+    const orderDiff = (TYPE_ORDER.get(typeA) ?? 999) - (TYPE_ORDER.get(typeB) ?? 999)
     if (orderDiff !== 0) return orderDiff
     return a.item_name.localeCompare(b.item_name)
   })
 
   // Assign a per-name occurrence index (1-based) to each inventory entry
-  const nameSeenCount: Record<string, number> = {}
+  const nameSeenCount = new Map<string, number>()
   const programsWithOccurrence = sortedProgramEntries.map(item => {
-    nameSeenCount[item.item_name] = (nameSeenCount[item.item_name] ?? 0) + 1
-    return { ...item, occurrenceIndex: nameSeenCount[item.item_name] }
+    const n = (nameSeenCount.get(item.item_name) ?? 0) + 1
+    nameSeenCount.set(item.item_name, n)
+    return { ...item, occurrenceIndex: n }
   })
+  const hasUnknownPrograms = programEntries.some(r => getProgramByName(r.item_name) === undefined)
 
   function isOccurrenceSlotted(name: string, occIdx: number): boolean {
-    return (loadoutNameCounts[name] ?? 0) >= occIdx
+    return (loadoutNameCounts.get(name) ?? 0) >= occIdx
   }
 
   async function handleToggle(itemId: string, itemName: string, occurrenceIndex: number) {
@@ -192,6 +237,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
 
   return (
     <div className="space-y-4 pt-4">
+      {notices}
       {/* Deck selector — only shown when multiple decks exist */}
       {cyberdeckItems.length > 1 && (
         <ScanPanel>
@@ -242,9 +288,10 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
               {programsWithOccurrence.map((item) => {
                 const entry = getProgramByName(item.item_name)
                 const slotted = isOccurrenceSlotted(item.item_name, item.occurrenceIndex)
-                const slotCost = entry?.slot_cost ?? 1
-                const typeLabel = entry ? TYPE_LABEL[entry.type] ?? entry.type : 'Unknown'
-                const typeColor = entry ? TYPE_COLOR[entry.type] ?? '#8BBFD4' : '#8BBFD4'
+                const view = viewOf(item)
+                const slotCost = view.slotCost
+                const typeLabel = view.type === null ? 'Unknown' : TYPE_LABEL.get(view.type) ?? view.type
+                const typeColor = view.type === null ? DEFAULT_TYPE_COLOR : TYPE_COLOR.get(view.type) ?? DEFAULT_TYPE_COLOR
 
                 return (
                   <div
@@ -282,6 +329,9 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
                           style={{ fontFamily: "'JetBrains Mono', monospace" }}
                         >{item.item_name}</span>
                       )}
+                      {!entry && (
+                        <span className="text-[10px] text-warning font-mono">(not in catalog)</span>
+                      )}
                       <span className="text-xs text-text-muted font-mono">{slotCost} slot{slotCost !== 1 ? 's' : ''}</span>
                     </div>
                     <Button
@@ -298,6 +348,11 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
                 )
               })}
             </div>
+          )}
+          {hasUnknownPrograms && (
+            <p className="mt-2 text-[10px] text-text-muted font-mono">
+              Programs not in the current catalog are not loaded into a dive.
+            </p>
           )}
         </div>
       </ScanPanel>
