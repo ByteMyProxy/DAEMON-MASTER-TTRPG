@@ -33,6 +33,7 @@ import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExt
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { runBootstrap, waitForChromaDB } from './services/SourcebookBootstrap.js';
+import { reloadAndSync } from './services/rag/gameDataSync.js';
 import v8 from 'v8';
 import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
 import {
@@ -310,11 +311,16 @@ const GAME_DATA_CLI_TIMEOUT_MS = parseExtractionTimeout();
 const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS });
 const vectorService = new VectorizationService(chromadb, db, gameDataService, extractionLlmClient);
 
-// Non-blocking startup sync — runs after ChromaDB is ready
+// Non-blocking startup sync — runs after ChromaDB is ready (#253: waits for it first; the catalog is already loaded,
+// so no reload). syncGameData never rejects and waitForChromaDB resolves a boolean; the catch is defence in depth.
 if (!isTestRun) {
-  vectorService.syncGameData().catch(err =>
-    console.warn('[Server] Startup game data sync failed:', err instanceof Error ? err.message : String(err))
-  );
+  void waitForChromaDB(chromadb)
+    .then(ok => {
+      if (ok) return vectorService.syncGameData();
+      console.warn('[Server] ChromaDB not reachable at startup; game data index not synced');
+      return undefined;
+    })
+    .catch(() => console.warn('[Server] Startup game data sync failed'));
 }
 
 const llmClient = new LLMClient();
@@ -438,10 +444,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
       gameDataExtractor.extract(doc.id, stagingPath)
         .then(() => {
-          gameDataService.reloadGameData();
-          vectorService.syncGameData().catch(err =>
-            console.warn('[Server] Game data sync failed after re-extraction (non-fatal):', err instanceof Error ? err.message : String(err))
-          );
+          void reloadAndSync({ gameDataService, vectorService });
         })
         .catch((err: unknown) =>
           console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
@@ -506,10 +509,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
       gameDataExtractor.extract(doc.id, stagingFilePath, targetCategories)
         .then(() => {
-          gameDataService.reloadGameData();
-          vectorService.syncGameData().catch(err =>
-            console.warn('[Server] Game data sync failed after resumed extraction (non-fatal):', err instanceof Error ? err.message : String(err))
-          );
+          void reloadAndSync({ gameDataService, vectorService });
         })
         .catch((err: unknown) =>
           console.error(`[Server] Resumed extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- server-side startup log; doc.source_name is DB-internal
@@ -558,10 +558,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
           console.log(`[Server] Re-normalizing ${job.source_name} (version ${job.version} < ${NORMALIZATION_VERSION})`);  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal, validated at import
           try {
             await gameDataExtractor.extract(job.id, job.stagingFilePath);
-            gameDataService.reloadGameData();
-            vectorService.syncGameData().catch(err =>
-              console.warn('[Server] Game data sync failed after re-normalization (non-fatal):', err instanceof Error ? err.message : String(err))
-            );
+            void reloadAndSync({ gameDataService, vectorService });
           } catch (err: unknown) {
             console.error(`[Server] Re-normalization failed for ${job.source_name}:`, err instanceof Error ? err.message : String(err));  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal
           }

@@ -1,0 +1,347 @@
+// #253 Phase 1: syncGameData single-flight, per-category report, ChromaDB health precheck, honest catalog label,
+// and `origin: 'catalog'` on search hits.
+// Harness: a real VectorizationService over a temp DatabaseService, a fake ChromaDB whose deleteWhere/upsertDocuments
+// act on an in-memory Map<id, metadata> (so stale ids are observable), and a GameDataService stub whose getAll()
+// returns a mutable snapshot. CATS = CATALOG_CATEGORIES order:
+// weapons, armor, cyberware, gear, fashion, programs, vehicles, skills, critical-injuries, ammunition, weapon-attachments.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { VectorizationService, GAMEDATA_SYNC_RUN_DEADLINE_MS } from './VectorizationService.js';
+import type { ChromaDBService } from './chromadb.js';
+import { DatabaseService } from '../database/sqlite.js';
+
+// Hand-written (not imported) so a reorder of the code list is caught here.
+const CATS = [
+  'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+];
+
+type Meta = Record<string, string>;
+// The pre-#253 label, still on chunks indexed before the first new sync (split so the plan's grep stays clean).
+const OLD_LABEL = 'Cyberpunk Red Core Rulebook' + ' — weapons';
+type Snapshot = Record<string, unknown[]>;
+
+const empty = (): Snapshot => Object.fromEntries(CATS.map(c => [c, []]));
+const oneEach = (): Snapshot => ({
+  weapons: [{ name: 'Heavy Pistol', type: 'ranged', damage: '3d6', rof: 2, cost: 100 }],
+  armor: [{ name: 'Leathers', sp: 4, penalty: 0, covers: ['body'], cost: 20 }],
+  cyberware: [{ name: 'Neural Link', type: 'neuralware', humanity_loss: '7', cost: 500 }],
+  gear: [{ name: 'Agent', category: 'electronics', cost: 100 }],
+  fashion: [{ name: 'Mirrorshades', category: 'Hats', style: 'Urban Flash', cost: 20 }],
+  programs: [{ name: 'Sword', class: 'Attacker', cost: 100, slot_cost: 1 }],
+  vehicles: [{ name: 'Roadbike', cost: 1000 }],
+  skills: [{ name: 'Brawling', stat: 'DEX', category: 'fighting' }],
+  'critical-injuries': [{ name: 'Broken Ribs', location: 'body', roll: 5, effect: 'x' }],
+  ammunition: [{ name: 'Basic Pistol Ammo', cost: 10 }],
+  'weapon-attachments': [{ name: 'Smartgun Link', cost: 500, slot_cost: 1 }],
+});
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+let tmpDir: string;
+let db: DatabaseService;
+let store: Map<string, Meta>;
+let snapshot: Snapshot;
+let getAll: ReturnType<typeof vi.fn>;
+let chroma: {
+  isHealthy: ReturnType<typeof vi.fn>;
+  deleteWhere: ReturnType<typeof vi.fn>;
+  generateEmbeddings: ReturnType<typeof vi.fn>;
+  upsertDocuments: ReturnType<typeof vi.fn>;
+  query: ReturnType<typeof vi.fn>;
+};
+let svc: VectorizationService;
+let warnSpy: ReturnType<typeof vi.spyOn>;
+
+const realDelete = async (_c: string, where: Meta): Promise<void> => {
+  for (const [id, m] of store) if (m.data_type === where.data_type && m.source === where.source) store.delete(id);
+};
+const weaponIds = (): string[] => [...store.keys()].filter(k => k.startsWith('gamedata:weapons:')).sort();
+const deleteSources = (from = 0): string[] =>
+  chroma.deleteWhere.mock.calls.slice(from).map(c => (c[1] as Meta).source);
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vs-gamedata-'));
+  db = new DatabaseService(path.join(tmpDir, 'test.sqlite'));
+  store = new Map();
+  snapshot = empty();
+  getAll = vi.fn(() => snapshot);
+  chroma = {
+    isHealthy: vi.fn().mockResolvedValue(true),
+    deleteWhere: vi.fn(realDelete),
+    generateEmbeddings: vi.fn(async (texts: string[]) => texts.map(() => [0.1])),
+    upsertDocuments: vi.fn(async (_c: string, _docs: string[], metas: Meta[], ids: string[]) => {
+      ids.forEach((id, i) => store.set(id, metas[i]));
+    }),
+    query: vi.fn(),
+  };
+  svc = new VectorizationService(chroma as unknown as ChromaDBService, db, { getAll } as never);
+  warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  db.close();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe('VectorizationService.syncGameData (#253)', () => {
+  it('fully empty catalog clears every category and indexes nothing', async () => {
+    const report = await svc.syncGameData();
+    expect(chroma.deleteWhere).toHaveBeenCalledTimes(11);
+    chroma.deleteWhere.mock.calls.forEach((call, i) => {
+      expect(call[1]).toEqual({ data_type: 'gamedata', source: CATS[i] });
+    });
+    expect(chroma.generateEmbeddings).not.toHaveBeenCalled();
+    expect(chroma.upsertDocuments).not.toHaveBeenCalled();
+    expect(report).toEqual({ status: 'synced', synced: CATS, failed: [] });
+  });
+
+  it('indexes skills with the documented text and the catalog label', async () => {
+    snapshot = {
+      ...empty(),
+      skills: [{ name: 'Handgun', stat: 'REF', category: 'ranged_weapon',
+        description: 'Accurately firing handheld projectile weapons such as pistols' }],
+    };
+    await svc.syncGameData();
+    expect(chroma.upsertDocuments).toHaveBeenCalledTimes(1);
+    const [collection, docs, metas, ids] = chroma.upsertDocuments.mock.calls[0];
+    expect(collection).toBe('global_gamedata_chunks');
+    expect(ids).toEqual(['gamedata:skills:handgun']);
+    expect(docs).toEqual([
+      'Handgun — Skill (REF)\nCategory: ranged_weapon\nAccurately firing handheld projectile weapons such as pistols',
+    ]);
+    expect(metas).toEqual([
+      { data_type: 'gamedata', source: 'skills', item_name: 'Handgun', filename: 'Game data catalog — skills' },
+    ]);
+  });
+
+  it('labels catalog chunks honestly: no "Rulebook", no .pdf/.md extension', async () => {
+    snapshot = oneEach();
+    await svc.syncGameData();
+    const metas = chroma.upsertDocuments.mock.calls.flatMap(c => c[2] as Meta[]);
+    expect(metas).toHaveLength(11);
+    for (const m of metas) {
+      expect(m.filename).toBe(`Game data catalog — ${m.source}`);
+      expect(m.filename).not.toContain('Rulebook');
+      expect(m.filename.endsWith('.pdf')).toBe(false);
+      expect(m.filename.endsWith('.md')).toBe(false);
+    }
+  });
+
+  it('re-sync removes an item that left the catalog (stale replacement)', async () => {
+    snapshot = { ...empty(), weapons: [{ name: 'Heavy Pistol' }, { name: 'Medium Pistol' }] };
+    await svc.syncGameData();
+    expect(weaponIds()).toEqual(['gamedata:weapons:heavy-pistol', 'gamedata:weapons:medium-pistol']);
+    snapshot = { ...empty(), weapons: [{ name: 'Heavy Pistol' }] };
+    await svc.syncGameData();
+    expect(weaponIds()).toEqual(['gamedata:weapons:heavy-pistol']);
+  });
+
+  it('an older sync cannot resurrect an item after a newer sync was requested', async () => {
+    snapshot = { ...empty(), weapons: [{ name: 'Heavy Pistol' }, { name: 'Medium Pistol' }] };
+    const gate = deferred();
+    const upsert = chroma.upsertDocuments.getMockImplementation()!;
+    chroma.upsertDocuments.mockImplementationOnce(async (...args: unknown[]) => {
+      await gate.promise;
+      return (upsert as (...a: unknown[]) => Promise<void>)(...args);
+    });
+    const a = svc.syncGameData();
+    await vi.waitFor(() => expect(chroma.upsertDocuments).toHaveBeenCalledTimes(1));
+    snapshot = { ...empty(), weapons: [{ name: 'Heavy Pistol' }] };
+    const b = svc.syncGameData();
+    gate.resolve();
+    await Promise.all([a, b]);
+    const weaponDeletes = chroma.deleteWhere.mock.calls
+      .map((c, i) => ({ source: (c[1] as Meta).source, order: chroma.deleteWhere.mock.invocationCallOrder[i] }))
+      .filter(d => d.source === 'weapons');
+    expect(weaponDeletes).toHaveLength(2);
+    expect(weaponDeletes[1].order).toBeGreaterThan(chroma.upsertDocuments.mock.invocationCallOrder[0]);
+    expect(weaponIds()).toEqual(['gamedata:weapons:heavy-pistol']);
+  });
+
+  it('coalesces a burst of category requests into one trailing run', async () => {
+    const gate = deferred();
+    chroma.deleteWhere.mockImplementationOnce(async (c: string, w: Meta) => { await gate.promise; return realDelete(c, w); });
+    const a = svc.syncGameData();
+    await vi.waitFor(() => expect(chroma.deleteWhere).toHaveBeenCalledTimes(1));
+    const b = svc.syncGameData('weapons');
+    const c = svc.syncGameData('armor');
+    const d = svc.syncGameData('weapons');
+    gate.resolve();
+    const [, rb, rc, rd] = await Promise.all([a, b, c, d]);
+    expect(getAll).toHaveBeenCalledTimes(2);
+    expect(deleteSources(11)).toEqual(['weapons', 'armor']);
+    expect(rb).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
+    expect(rd).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
+    expect(rc).toEqual({ status: 'synced', synced: ['armor'], failed: [] });
+  });
+
+  it('a pending all-categories request subsumes pending category requests', async () => {
+    const gate = deferred();
+    chroma.deleteWhere.mockImplementationOnce(async (c: string, w: Meta) => { await gate.promise; return realDelete(c, w); });
+    const a = svc.syncGameData();
+    await vi.waitFor(() => expect(chroma.deleteWhere).toHaveBeenCalledTimes(1));
+    const b = svc.syncGameData('weapons');
+    const c = svc.syncGameData();
+    gate.resolve();
+    const [, rb, rc] = await Promise.all([a, b, c]);
+    expect(deleteSources(11)).toHaveLength(11);
+    expect(rb).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
+    expect(rc.synced).toEqual(CATS);
+  });
+
+  it('reports only the caller\'s categories from a merged run', async () => {
+    const gate = deferred();
+    let armorCalls = 0;
+    chroma.deleteWhere.mockImplementation(async (c: string, w: Meta) => {
+      if (w.source === 'armor' && ++armorCalls === 2) throw new Error('boom /secret/path');
+      return realDelete(c, w);
+    });
+    chroma.deleteWhere.mockImplementationOnce(async (c: string, w: Meta) => { await gate.promise; return realDelete(c, w); });
+    const a = svc.syncGameData();
+    await vi.waitFor(() => expect(chroma.deleteWhere).toHaveBeenCalledTimes(1));
+    const b = svc.syncGameData('weapons');
+    const c = svc.syncGameData('armor');
+    gate.resolve();
+    const [, rb, rc] = await Promise.all([a, b, c]);
+    expect(rb).toEqual({ status: 'synced', synced: ['weapons'], failed: [] });
+    expect(rc).toEqual({ status: 'failed', synced: [], failed: ['armor'] });
+    expect(JSON.stringify(rc)).not.toContain('secret');
+  });
+
+  it('an embedding (TEI) failure keeps the category\'s existing chunks instead of emptying it', async () => {
+    snapshot = { ...empty(), weapons: [{ name: 'Heavy Pistol' }, { name: 'Medium Pistol' }] };
+    await svc.syncGameData();
+    expect(weaponIds()).toEqual(['gamedata:weapons:heavy-pistol', 'gamedata:weapons:medium-pistol']);
+    chroma.generateEmbeddings.mockRejectedValue(new Error('TEI down'));
+    snapshot = { ...empty(), weapons: [{ name: 'Heavy Pistol' }] };
+    const report = await svc.syncGameData('weapons');
+    // Embedding runs before deleteWhere, so the failed category is reported and its old chunks stay indexed.
+    // Plan: 'partial' needs at least one synced category; none synced => 'failed'.
+    expect(report).toEqual({ status: 'failed', synced: [], failed: ['weapons'] });
+    expect(weaponIds()).toEqual(['gamedata:weapons:heavy-pistol', 'gamedata:weapons:medium-pistol']);
+  });
+
+  it('reports a per-category failure as partial and keeps going', async () => {
+    snapshot = oneEach();
+    chroma.deleteWhere.mockImplementation(async (c: string, w: Meta) => {
+      if (w.source === 'armor') throw new Error('boom');
+      return realDelete(c, w);
+    });
+    const report = await svc.syncGameData();
+    expect(report).toEqual({ status: 'partial', synced: CATS.filter(c => c !== 'armor'), failed: ['armor'] });
+    const upserted = chroma.upsertDocuments.mock.calls.flatMap(c => (c[2] as Meta[]).map(m => m.source));
+    expect(upserted).toEqual(CATS.filter(c => c !== 'armor'));
+  });
+
+  it('skips all writes when ChromaDB is unhealthy and keeps the old index', async () => {
+    chroma.isHealthy.mockResolvedValue(false);
+    expect(await svc.syncGameData()).toEqual({ status: 'failed', reason: 'chroma_unavailable', synced: [], failed: CATS });
+    expect(await svc.syncGameData('armor'))
+      .toEqual({ status: 'failed', reason: 'chroma_unavailable', synced: [], failed: ['armor'] });
+    chroma.isHealthy.mockRejectedValue(new Error('down'));
+    expect(await svc.syncGameData('armor'))
+      .toEqual({ status: 'failed', reason: 'chroma_unavailable', synced: [], failed: ['armor'] });
+    expect(chroma.deleteWhere).not.toHaveBeenCalled();
+    expect(chroma.generateEmbeddings).not.toHaveBeenCalled();
+    expect(chroma.upsertDocuments).not.toHaveBeenCalled();
+  });
+
+  it('a failed run does not block the next one', async () => {
+    chroma.isHealthy.mockResolvedValueOnce(false);
+    expect((await svc.syncGameData()).status).toBe('failed');
+    expect(await svc.syncGameData()).toEqual({ status: 'synced', synced: CATS, failed: [] });
+  });
+
+  it('without GameDataService returns a skipped report', async () => {
+    const bare = new VectorizationService(chroma as unknown as ChromaDBService, db);
+    expect(await bare.syncGameData())
+      .toEqual({ status: 'skipped', reason: 'no_game_data_service', synced: [], failed: [] });
+    expect(chroma.upsertDocuments).not.toHaveBeenCalled();
+  });
+
+  it('an unknown category is a no-op', async () => {
+    expect(await svc.syncGameData('not-a-category')).toEqual({ status: 'synced', synced: [], failed: [] });
+    expect(chroma.isHealthy).not.toHaveBeenCalled();
+    expect(chroma.deleteWhere).not.toHaveBeenCalled();
+  });
+
+  // T1-1: the runner can never stall
+  it('getAll throwing fails the run as internal and the next sync still runs', async () => {
+    getAll.mockImplementationOnce(() => { throw new Error('boom /secret/path'); });
+    const r1 = await svc.syncGameData();
+    expect(r1).toEqual({ status: 'failed', reason: 'internal', synced: [], failed: CATS });
+    expect(JSON.stringify(r1)).not.toContain('secret');
+    expect(warnSpy).toHaveBeenCalledWith('[VectorizationService] syncGameData: run failed', 'boom /secret/path');
+    expect(await svc.syncGameData()).toEqual({ status: 'synced', synced: CATS, failed: [] });
+    expect(getAll).toHaveBeenCalledTimes(2);
+  });
+
+  it('a health check that never settles counts as chroma_unavailable after 5 s', async () => {
+    vi.useFakeTimers();
+    chroma.isHealthy.mockReturnValue(new Promise(() => {}));
+    let report: unknown;
+    void svc.syncGameData().then(r => { report = r; });
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(report).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(report).toEqual({ status: 'failed', reason: 'chroma_unavailable', synced: [], failed: CATS });
+    expect(chroma.deleteWhere).not.toHaveBeenCalled();
+  });
+
+  it('a stuck deleteWhere times the waiter out; a queued sync waits for the stuck call', async () => {
+    vi.useFakeTimers();
+    const gate = deferred();
+    chroma.deleteWhere.mockImplementationOnce(async (c: string, w: Meta) => { await gate.promise; return realDelete(c, w); });
+    let ra: unknown;
+    let rb: unknown;
+    void svc.syncGameData().then(r => { ra = r; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chroma.deleteWhere).toHaveBeenCalledTimes(1);
+    void svc.syncGameData('armor').then(r => { rb = r; });
+    await vi.advanceTimersByTimeAsync(GAMEDATA_SYNC_RUN_DEADLINE_MS);
+    expect(ra).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: CATS });
+    // The queued run has not started: no second getAll, no further deletes, no report.
+    expect(getAll).toHaveBeenCalledTimes(1);
+    expect(chroma.deleteWhere).toHaveBeenCalledTimes(1);
+    expect(rb).toBeUndefined();
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(rb).toEqual({ status: 'synced', synced: ['armor'], failed: [] }));
+    expect(getAll).toHaveBeenCalledTimes(2);
+    expect(deleteSources(11)).toEqual(['armor']);
+    expect(ra).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: CATS });
+  });
+});
+
+describe('VectorizationService.search origin (#253)', () => {
+  it('marks game-data hits as catalog and leaves book hits unmarked', async () => {
+    chroma.query.mockResolvedValue({
+      ids: [['g1', 'b1', 'x1', 'old1']],
+      documents: [['a', 'b', 'c', 'd']],
+      metadatas: [[
+        { data_type: 'gamedata', source: 'weapons', item_name: 'Heavy Pistol', filename: 'Game data catalog — weapons' },
+        { document_id: 'doc-1', chunk_index: '3', page_start: '12', page_end: '12', filename: 'core.pdf' },
+        { data_type: 'GameData', filename: 'x' },
+        { data_type: 'gamedata', source: 'weapons', filename: OLD_LABEL },
+      ]],
+      distances: [[0.1, 0.2, 0.3, 0.4]],
+    });
+    const hits = await svc.search({ scope: 'global', sourceName: 'gamedata' }, 'heavy pistol');
+    expect(hits[0].metadata.origin).toBe('catalog');
+    expect(hits[0].metadata.document_id).toBe('');
+    expect(hits[0].metadata.page_start).toBe(0);
+    expect('origin' in hits[1].metadata).toBe(false);
+    expect('origin' in hits[2].metadata).toBe(false);
+    expect(hits[3].metadata.origin).toBe('catalog');
+  });
+});

@@ -746,6 +746,41 @@ describe('POST /api/sourcebooks/:id/re-extract', () => {
   });
 });
 
+// #253 (plan: .omc/02_plans/resolved/issue-253.md, Phase 3): the re-extract paths reload and re-sync the index.
+describe('POST /api/sourcebooks/:id/re-extract index re-sync (#253)', () => {
+  function reextractServices(extract: ReturnType<typeof vi.fn>) {
+    const prepare = vi.fn().mockReturnValue({
+      all: vi.fn().mockReturnValue([]),
+      get: vi.fn().mockReturnValueOnce({ id: REEXTRACT_UUID, source_name: 'test-book', game_data_status: 'extraction_complete' }),
+      run: vi.fn().mockReturnValue({ changes: 1 }),
+    });
+    const services = createMockServices({
+      db: { getDatabase: vi.fn().mockReturnValue({ transaction: (fn: (...a: unknown[]) => unknown) => fn, prepare }) },
+      gameDataExtractor: { extract },
+    });
+    return { services, prepare };
+  }
+
+  it('success path reloads and syncs once', async () => {
+    const { services } = reextractServices(vi.fn().mockResolvedValue(undefined));
+    const res = await request(buildApp(services)).post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`).send({});
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(services.vectorService.syncGameData).toHaveBeenCalledOnce());
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledOnce();
+  });
+
+  it('error path still marks the row error, then reloads and syncs once', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { services, prepare } = reextractServices(vi.fn().mockRejectedValue(new Error('llm down')));
+    const res = await request(buildApp(services)).post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`).send({});
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(services.vectorService.syncGameData).toHaveBeenCalledOnce());
+    expect(services.gameDataService.reloadGameData).toHaveBeenCalledOnce();
+    expect(prepare.mock.calls.some(c => String(c[0]).includes("SET game_data_status = 'error'"))).toBe(true);
+    errSpy.mockRestore();
+  });
+});
+
 // ── Corrupted extraction_metadata guard ──────────────────────────────────────
 
 const VALID_UUID_FOR_ITEMS = '12345678-1234-4234-8234-123456789012';

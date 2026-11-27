@@ -290,7 +290,8 @@ describe('VectorizationService - syncGameData', () => {
   it('is a no-op and logs warning when GameDataService not injected', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const noGameDataService = new VectorizationService(mockChromadbSync, db);
-    await noGameDataService.syncGameData();
+    await expect(noGameDataService.syncGameData())
+      .resolves.toEqual({ status: 'skipped', reason: 'no_game_data_service', synced: [], failed: [] });
     expect(mockChromadbSync.upsertDocuments).not.toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('no GameDataService'));
     warnSpy.mockRestore();
@@ -305,6 +306,12 @@ describe('VectorizationService - syncGameData', () => {
     expect(texts[0]).toContain('2d6');
     expect(texts[0]).toContain('100eb');
     expect(texts[0]).toContain('Handgun');
+  });
+
+  it('serializes a skill to its documented text (#253)', async () => {
+    await syncVectorService.syncGameData('skills');
+    const [[texts]] = (mockChromadbSync.generateEmbeddings as ReturnType<typeof vi.fn>).mock.calls;
+    expect(texts[0]).toBe('Brawling — Skill (DEX)\nCategory: fighting\nHand-to-hand.');
   });
 
   it('serializes a netrunner program including ATK/DEF/REZ stats', async () => {
@@ -563,12 +570,13 @@ describe('VectorizationService - syncGameData templates (#258)', () => {
     weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
     skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [],
   });
-  let chroma: { upsertDocuments: ReturnType<typeof vi.fn>; deleteWhere: ReturnType<typeof vi.fn>; generateEmbeddings: ReturnType<typeof vi.fn> };
+  let chroma: { isHealthy: ReturnType<typeof vi.fn>; upsertDocuments: ReturnType<typeof vi.fn>; deleteWhere: ReturnType<typeof vi.fn>; generateEmbeddings: ReturnType<typeof vi.fn> };
   let getAll: ReturnType<typeof vi.fn>;
   let svc: VectorizationService;
 
   beforeEach(() => {
     chroma = {
+      isHealthy: vi.fn().mockResolvedValue(true),
       upsertDocuments: vi.fn().mockResolvedValue(undefined),
       deleteWhere: vi.fn().mockResolvedValue(undefined),
       generateEmbeddings: vi.fn().mockResolvedValue([[0.1, 0.2, 0.3]]),
@@ -590,7 +598,7 @@ describe('VectorizationService - syncGameData templates (#258)', () => {
   });
 
   it('all 11 categories empty: completes, deleteWhere called 11 times, upsertDocuments not called', async () => {
-    await expect(svc.syncGameData()).resolves.toBeUndefined();
+    await expect(svc.syncGameData()).resolves.toMatchObject({ status: 'synced', failed: [] });
     expect(chroma.deleteWhere).toHaveBeenCalledTimes(11);
     expect(chroma.upsertDocuments).not.toHaveBeenCalled();
   });
@@ -608,7 +616,7 @@ describe('VectorizationService - syncGameData templates (#258)', () => {
       ...EMPTY_ALL(),
       weapons: [{ name: 'Real Pistol', type: 'ranged', damage: '2d6', rof: 1, cost: 100, availability: 'everyday' }],
     });
-    await expect(svc.syncGameData()).resolves.toBeUndefined();
+    await expect(svc.syncGameData()).resolves.toMatchObject({ status: 'synced', failed: [] });
     expect(chroma.upsertDocuments).toHaveBeenCalled();
     expect(chroma.upsertDocuments.mock.calls[0][0]).toBe('global_gamedata_chunks');
   });
