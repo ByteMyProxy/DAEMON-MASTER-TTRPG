@@ -32,7 +32,7 @@ import { CorrectionStoreService } from './services/CorrectionStoreService.js';
 import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
-import { runBootstrap, waitForChromaDB } from './services/SourcebookBootstrap.js';
+import { waitForChromaDB } from './services/rag/chromaReady.js';
 import { reloadAndSync } from './services/rag/gameDataSync.js';
 import v8 from 'v8';
 import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
@@ -831,7 +831,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
 //        Switch to external store (Redis) if multi-process scaling is needed.
 
 // Only start listening if this file is run directly (not imported for testing).
-// #273 (O9): the synchronous Phase S block completes before the IIFE, app.listen and runBootstrap.
+// #273 (O9): the synchronous Phase S block completes before the IIFE and app.listen.
 if (!isTestRun) {
   // Boot checks (appendix §A): the heap limit, and the baseline drift only in compiled runs (under tsx the loader
   // inflates heapUsed far above the measured baseline; .omc/state/issue-273-measurements.md §4, §8b).
@@ -856,10 +856,6 @@ if (!isTestRun) {
     listen: () => {
       app.listen(PORT, () => {
         console.log(`DAEMON//MASTER server running on http://localhost:${PORT}`);
-        // Bootstrap core rulebook into ChromaDB (idempotent, non-blocking)
-        runBootstrap({ db, markdownExtractor, vectorService, chromadb }).catch(err =>
-          console.error('[Server] Bootstrap error:', err)
-        );
       });
     },
   });

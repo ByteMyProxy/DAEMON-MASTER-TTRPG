@@ -1,4 +1,4 @@
-// #273 P5: startup Phase S (synchronous, before Phase A, `app.listen` and `runBootstrap`; O9) and Phase R
+// #273 P5: startup Phase S (synchronous, before Phase A and `app.listen`; O9) and Phase R
 // (plan §5.6; appendix §J, §G.2, §G.3, §D.5, hardening B). Phase S never hashes or reads file contents: SQLite,
 // `statSync`, `readdirSync`, renames and unlinks only. Phase R rebuilds the `forceRebuild` rows first (B1), then the
 // versioned rebuilds once the Phase C pool has drained, then the self-test-only rows. #333: Phase D
