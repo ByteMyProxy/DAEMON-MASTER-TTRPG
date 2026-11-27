@@ -33,19 +33,34 @@ export function skillCreationCost(skills: CharacterSkill[]): number {
   }, 0);
 }
 
-export function computeEquipmentBudget(state: WizardState): { spent: number; fashionSpent: number } {
+export interface EquipmentBudget {
+  spent: number;
+  fashionSpent: number;
+  /** Selected weapons, armor and cyberware the current catalog does not list: their cost is not counted. */
+  unpriced: number;
+}
+
+export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
   const weaponsCatalog = getWeapons();
   const armorCatalog = getArmor();
   const cyberwareCatalog = getCyberware();
 
   let spent = 0;
   let fashionSpent = 0;
+  let unpriced = 0;
+
+  const chargeArmor = (name: string) => {
+    const cat = armorCatalog.find((a) => a.name === name);
+    if (cat) spent += cat.cost;
+    else unpriced += 1;
+  };
 
   // Weapons
   for (const w of state.character.weapons || []) {
     if (typeof w === 'string') continue;
     const cat = weaponsCatalog.find((cw) => cw.name === w.name);
     if (cat) spent += cat.cost;
+    else unpriced += 1;
   }
 
   // Armor (using armorSelections for name lookup)
@@ -53,24 +68,14 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
   const headName = state.armorSelections?.head;
   const bodyName = state.armorSelections?.body;
   if (headName && headName === bodyName) {
-    const cat = armorCatalog.find((a) => a.name === headName);
-    if (cat) spent += cat.cost;
+    chargeArmor(headName);
   } else {
-    if (headName) {
-      const cat = armorCatalog.find((a) => a.name === headName);
-      if (cat) spent += cat.cost;
-    }
-    if (bodyName) {
-      const cat = armorCatalog.find((a) => a.name === bodyName);
-      if (cat) spent += cat.cost;
-    }
+    if (headName) chargeArmor(headName);
+    if (bodyName) chargeArmor(bodyName);
   }
   // Shield (one at most, carried in addition to head/body armor)
   const shieldName = state.armorSelections?.shield;
-  if (shieldName) {
-    const cat = armorCatalog.find((a) => a.name === shieldName);
-    if (cat) spent += cat.cost;
-  }
+  if (shieldName) chargeArmor(shieldName);
 
   // Cyberware (fashionware → fashion budget, rest → equipment budget)
   for (const c of state.character.cyberware || []) {
@@ -82,6 +87,8 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
       } else {
         spent += cat.cost;
       }
+    } else {
+      unpriced += 1;
     }
   }
 
@@ -100,7 +107,22 @@ export function computeEquipmentBudget(state: WizardState): { spent: number; fas
     if (typeof g !== 'string' && g.category !== 'Program') spent += g.cost;
   }
 
-  return { spent, fashionSpent };
+  return { spent, fashionSpent, unpriced };
+}
+
+/**
+ * Money left after creation purchases. With every selection priced this is `2550 - spent`.
+ * When some selections are unpriced (missing from the current catalog, counted as 0), it is capped
+ * at the money already in state (the saved money in edit mode, 2550 in create mode), so an unpriced
+ * cost is never refunded. Trade-off: a priced item added during that same edit is not charged either;
+ * the edit-mode money rule as a whole is #344.
+ */
+export function startingMoney(state: WizardState, budget: EquipmentBudget): number {
+  const remaining = Math.max(0, EQUIPMENT_BUDGET - budget.spent);
+  if (budget.unpriced === 0) return remaining;
+  const current = state.character.money;
+  const held = typeof current === 'number' && Number.isFinite(current) ? Math.max(0, current) : EQUIPMENT_BUDGET;
+  return Math.min(remaining, held);
 }
 
 export function getDerivedValues(stats: Partial<CharacterStats>): DerivedValues {
@@ -234,6 +256,17 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
       field: 'fashionBudget',
       message: `Fashion budget exceeded by ${excess}eb (unspent fashion eb are lost)`,
       severity: 'warning',
+    });
+  }
+
+  // i) Selections the current catalog does not list (count only: names are catalog/user text).
+  // Info only, so an empty or partial catalog never blocks Finish.
+  if (budget.unpriced > 0) {
+    const n = budget.unpriced;
+    warnings.push({
+      field: 'catalogPricing',
+      message: `${n} selected item${n === 1 ? ' is' : 's are'} not in the current catalog; ${n === 1 ? 'its cost is' : 'their costs are'} not counted in the budget`,
+      severity: 'info',
     });
   }
 

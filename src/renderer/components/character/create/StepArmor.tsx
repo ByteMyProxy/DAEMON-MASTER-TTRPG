@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { Shield, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -7,26 +7,21 @@ import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { shieldArmors, slotArmors } from './armorSlots';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
-import { apiClient } from '@/lib/api';
-import { useSourcebookStore } from '@/state/sourcebookStore';
+import { CatalogNotice } from './CatalogNotice';
+import { useWizardCatalog } from './useWizardCatalog';
+import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
 import type { Armor } from '@shared/types/gamedata';
 
 export function StepArmor({ state, dispatch, warnings }: StepProps) {
-  const catalogVersion = useSourcebookStore(s => s.catalogVersion);
-  const [armorCatalog, setArmorCatalog] = useState<Armor[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    apiClient.get<{ items: Armor[] }>('/api/sourcebooks/catalog?category=armor')
-      .then((data) => { if (!cancelled) setArmorCatalog(data.items); })
-      .catch((err) => { console.warn('[StepArmor] catalog fetch failed:', err); });
-    return () => { cancelled = true; };
-  }, [catalogVersion]);
+  const { catalog, status, snapshotVersion } = useWizardCatalog();
+  const armorCatalog = catalog.armor;
   const filteredArmor = useMemo(() => {
     if (state.sourcebookFilter === 'all') return armorCatalog;
     return armorCatalog.filter((a) => a.source === state.sourcebookFilter);
   }, [armorCatalog, state.sourcebookFilter]);
-  const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+  // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
+  const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const remaining = EQUIPMENT_BUDGET - budget.spent;
 
   const headArmors = useMemo(() => slotArmors(filteredArmor, 'head'), [filteredArmor]);
@@ -66,7 +61,9 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   const handleDeselect = (slot: 'head' | 'body') => {
     const currentName = slot === 'head' ? selectedHead : selectedBody;
     const armorItem = currentName ? armorCatalog.find((a) => a.name === currentName) : undefined;
-    if (armorItem && isFullBodyArmor(armorItem)) {
+    // Same name in both slots is one item (compliance charges it once): clear both, even when the
+    // catalog no longer lists it (a set saved under a name the current catalog lacks).
+    if ((armorItem && isFullBodyArmor(armorItem)) || (selectedHead !== undefined && selectedHead === selectedBody)) {
       // Clear both slots together for full-body armor
       dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: null, sp: 0 });
       dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: null, sp: 0 });
@@ -74,6 +71,30 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
       dispatch({ type: 'SELECT_ARMOR', slot, armorName: null, sp: 0 });
     }
   };
+
+  /** A saved selection the current catalog does not list: keep it visible and removable. */
+  const renderMissingSelection = (name: string, onRemove: () => void) => (
+    <div className="flex items-center justify-between px-3 py-2 bg-surface-raised border border-warning/50 rounded-none text-sm">
+      <div className="flex items-center gap-2">
+        <span className="font-semibold">{name}</span>
+        {/* Before any catalog has loaded every saved item would look missing; the section notice explains instead. */}
+        {snapshotVersion !== null && (
+          <Badge variant="outline" className="text-xs text-warning border-warning/50">
+            not in catalog
+          </Badge>
+        )}
+      </div>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onRemove}
+        className="h-6 w-6 p-0 text-danger hover:text-danger"
+        title="Remove"
+      >
+        <X className="w-3 h-3" />
+      </Button>
+    </div>
+  );
 
   const renderSlot = (
     slot: 'head' | 'body',
@@ -115,6 +136,8 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
             <X className="w-3 h-3" />
           </Button>
         </div>
+      ) : selectedName ? (
+        renderMissingSelection(selectedName, () => handleDeselect(slot))
       ) : (
         <p className="text-xs text-text-muted italic px-3">No {label.toLowerCase()} armor selected</p>
       )}
@@ -152,6 +175,12 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
     <div className="space-y-6">
       <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
+      <ComplianceBadge warnings={warnings} field="catalogPricing" />
+      <CatalogNotice
+        availability={catalogAvailability(status, snapshotVersion, armorCatalog)}
+        label="armor"
+        filteredEmpty={state.sourcebookFilter !== 'all' && filteredArmor.length === 0}
+      />
 
       {renderSlot('head', 'Head', headArmors, selectedHead, selectedHeadItem)}
       {renderSlot('body', 'Body', bodyArmors, selectedBody, selectedBodyItem)}
@@ -184,6 +213,8 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
               <X className="w-3 h-3" />
             </Button>
           </div>
+        ) : selectedShield ? (
+          renderMissingSelection(selectedShield, () => dispatch({ type: 'SELECT_SHIELD', shieldName: null }))
         ) : (
           <p className="text-xs text-text-muted italic px-3">No shield selected</p>
         )}

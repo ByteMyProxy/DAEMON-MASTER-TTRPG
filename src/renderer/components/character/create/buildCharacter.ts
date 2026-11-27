@@ -1,6 +1,6 @@
 import type { WizardState } from './wizardState';
 import type { CyberpunkCharacter, GearItem } from '@shared/types/character';
-import { getDerivedValues, computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
+import { getDerivedValues, computeEquipmentBudget, startingMoney } from './compliance';
 
 /** Trim whitespace and enforce max length on freeform text before API submission. */
 function sanitizeText(value: string | undefined, maxLength: number): string | undefined {
@@ -20,7 +20,7 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
 
   // Calculate remaining equipment budget (fashion budget is use-it-or-lose-it)
   const budget = computeEquipmentBudget(state);
-  const moneyRemaining = Math.max(0, EQUIPMENT_BUDGET - budget.spent);
+  const moneyRemaining = startingMoney(state, budget);
 
   // Calculate humanity: EMP × 10 minus total cyberware humanity cost
   let cyberwareCost = 0;

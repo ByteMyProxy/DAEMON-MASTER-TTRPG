@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { X, Brain, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -14,8 +14,9 @@ import {
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
 import { CyberwareTooltip } from './ItemTooltip';
-import { apiClient } from '@/lib/api';
-import { useSourcebookStore } from '@/state/sourcebookStore';
+import { CatalogNotice } from './CatalogNotice';
+import { useWizardCatalog } from './useWizardCatalog';
+import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware, CyberwareCategory } from '@shared/types/gamedata';
@@ -959,18 +960,11 @@ function CategoryPanel({
 /* ─── MAIN STEP COMPONENT ─── */
 
 export function StepCyberware({ state, dispatch, warnings }: StepProps) {
-  const catalogVersion = useSourcebookStore(s => s.catalogVersion);
+  const { catalog, status, snapshotVersion } = useWizardCatalog();
   const [selectedCategory, setSelectedCategory] = useState<CyberwareCategory | null>('neuralware');
   const [installFilter, setInstallFilter] = useState<'all' | 'mall' | 'clinic' | 'hospital'>('all');
 
-  const [cyberwareCatalog, setCyberwareCatalog] = useState<Cyberware[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    apiClient.get<{ items: Cyberware[] }>('/api/sourcebooks/catalog?category=cyberware')
-      .then((data) => { if (!cancelled) setCyberwareCatalog(data.items); })
-      .catch((err) => { console.warn('[StepCyberware] catalog fetch failed:', err); });
-    return () => { cancelled = true; };
-  }, [catalogVersion]);
+  const cyberwareCatalog = catalog.cyberware;
 
   const filteredCyberware = useMemo(() => {
     let result = cyberwareCatalog;
@@ -983,7 +977,8 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
     return result;
   }, [cyberwareCatalog, state.sourcebookFilter, installFilter]);
 
-  const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+  // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
+  const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const remaining = EQUIPMENT_BUDGET - budget.spent;
   const fashionRemaining = FASHION_BUDGET - budget.fashionSpent;
 
@@ -1114,6 +1109,12 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       </div>
 
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
+      <ComplianceBadge warnings={warnings} field="catalogPricing" />
+      <CatalogNotice
+        availability={catalogAvailability(status, snapshotVersion, cyberwareCatalog)}
+        label="cyberware"
+        filteredEmpty={state.sourcebookFilter !== 'all' && cyberwareCatalog.every((c) => c.source !== state.sourcebookFilter)}
+      />
 
       {/* Humanity tracker */}
       <div className="flex items-center gap-3 text-sm rounded-none border border-border bg-surface px-3 py-2">
