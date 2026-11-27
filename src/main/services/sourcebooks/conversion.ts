@@ -15,22 +15,26 @@ import { DoclingMdOverCapError } from '../pdf/DoclingHttpConverter.js';
 import { runTextLayer, TEXTLAYER_REQUEST_CAPS } from '../pdf/textlayer/runTextLayer.js';
 import { encodeRegion, fitRegion } from '../recovery/codec.js';
 import {
-  DOC_REGION_BYTES_MAX,
   DOCLING_SLOT_WAIT_MS,
   MAX_INDEX_MD_BYTES,
   MAX_RECOVERY_PAGES,
   MAX_REGIONS_PER_BOOK,
   ROW_FEATURES_JSON_MAX,
-  ROW_LINES_JSON_MAX,
   TEXTLAYER_BOOK_MAX_BYTES,
   parentBudget,
   regionReservationBytes,
 } from '../recovery/caps.js';
 import { composeFallback, composePathFor } from '../recovery/compose.js';
 import { runComposeChild } from '../recovery/compose.child.js';
+import { linesJsonKept } from '../recovery/linesJsonKept.js';
+import { sweepOrphanAnswers } from '../recovery/llmAssist/cache.js';
+import { hashFromEncoded } from '../recovery/llmAssist/hash.js';
+import { overlayForEncoded, overlayForPdf } from '../recovery/llmAssist/overlay.js';
 import {
+  SHA256_RE,
   newNonce,
   type ComposeImportRequest,
+  type ComposeOverlayEntry,
   type ComposeRegionReport,
   type ComposeResponse,
   type EncodedRegion,
@@ -218,15 +222,38 @@ function synthesizedReport(r: RegionRecord): ComposeRegionReport {
     placement: r.error !== null ? 'page_end' : r.placement,
     hidden_count: r.lines.length - visible,
     features: null,
+    kept_hash: null,
   };
 }
 
-/** Builds the synchronous region-row writer for a conversion (replace semantics, caps re-checked in code). */
+/** A report's `kept_hash` when it is a 64-hex string, else null (the column CHECK would abort the transaction). */
+function keptHashOf(report: ComposeRegionReport): string | null {
+  const k: unknown = report.kept_hash;
+  return typeof k === 'string' && SHA256_RE.test(k) ? k : null;
+}
+
+/** #332: the overlay for a compose; a DB failure composes without one (fixed log). */
+function safeOverlay(get: () => ComposeOverlayEntry[], log: (l: string) => void): ComposeOverlayEntry[] {
+  try {
+    return get();
+  } catch {
+    log('[llm-assist] overlay unavailable');
+    return [];
+  }
+}
+
+/**
+ * Builds the synchronous region-row writer for a conversion (replace semantics, caps re-checked in code). Only the
+ * regions in `linesJsonKept(encoded)` get `lines_json` and a `content_hash` (#332 F3: the import overlay uses the
+ * same walk); the others are stored `error` with both NULL. Fresh rows carry `llm_note` NULL. The transaction ends
+ * with the orphan-answer sweep (S5). `linesLimits`: tests lower the caps.
+ */
 export function makeRegionRowsWriter(
   db: { getDatabase(): Database.Database },
   encoded: EncodedRegion[],
   reports: ComposeRegionReport[] | undefined,
   records: Map<string, RegionRecord>,
+  linesLimits?: { rowMax: number; docMax: number },
 ): RegionRowsWriter {
   const reportById = new Map((reports ?? []).map((r) => [r.id, r]));
   return (docId: string) => {
@@ -234,12 +261,13 @@ export function makeRegionRowsWriter(
     const del = database.prepare('DELETE FROM document_picture_regions WHERE document_id = ?');
     const ins = database.prepare(
       `INSERT INTO document_picture_regions
-         (document_id, id, page, ordinal, bbox_json, class, outcome, placement, hidden_count, features_json, lines_json, recovery_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (document_id, id, page, ordinal, bbox_json, class, outcome, placement, hidden_count, features_json, lines_json, recovery_version,
+          content_hash, kept_hash)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    const keptLines = linesJsonKept(encoded, linesLimits);
     database.transaction(() => {
       del.run(docId);
-      let total = 0;
       for (const e of encoded) {
         const record = records.get(e.id);
         const report = reportById.get(e.id) ?? (record ? synthesizedReport(record) : null);
@@ -247,18 +275,20 @@ export function makeRegionRowsWriter(
         let outcome: string = report.outcome;
         let featuresJson = JSON.stringify(report.features ?? {});
         if (Buffer.byteLength(featuresJson) > ROW_FEATURES_JSON_MAX) featuresJson = '{}';
-        let linesJson: string | null = JSON.stringify(e.lines);
-        if (Buffer.byteLength(linesJson) > ROW_LINES_JSON_MAX || total + Buffer.byteLength(linesJson) > DOC_REGION_BYTES_MAX) {
-          linesJson = null;
-          outcome = 'error';
+        let linesJson: string | null = null;
+        let contentHash: string | null = null;
+        if (keptLines.has(e.id)) {
+          linesJson = JSON.stringify(e.lines);
+          contentHash = hashFromEncoded(e.lines);
         } else {
-          total += Buffer.byteLength(linesJson);
+          outcome = 'error';
         }
         ins.run(
           docId, e.id, e.page, e.ordinal, JSON.stringify(e.bbox), report.cls, outcome, report.placement,
-          report.hidden_count, featuresJson, linesJson, RECOVERY_VERSION,
+          report.hidden_count, featuresJson, linesJson, RECOVERY_VERSION, contentHash, keptHashOf(report),
         );
       }
+      sweepOrphanAnswers(database);
     })();
   };
 }
@@ -267,10 +297,14 @@ export function makeRegionRowsWriter(
 // Companion files
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Unlinks the five `.tmp` companions of a name (exact suffixes, appendix §G.2); never throws. */
+/**
+ * Unlinks the five `.tmp` companions of a name (exact suffixes, appendix §G.2) and the three `.llm.tmp` files of a
+ * live LLM patch (#332 A12); never throws.
+ */
 export function unlinkTmpCompanions(dirs: SwapDirs, name: string): void {
   const p = swapPaths(dirs, name);
-  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp]) {
+  const llmTmp = [p.md.final, p.sidecar.final, p.staging.final].map((f) => `${f}.llm.tmp`);
+  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp, ...llmTmp]) {
     try {
       fs.unlinkSync(f);
     } catch {
@@ -379,7 +413,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
     for (const r of scheduler.reasons) acc.reasons.add(r);
 
     return await composeStage(deps, {
-      p, nonce, scheduler, acc, pdfSha: input.pdfSha, carry: input.carry ?? null, log,
+      p, nonce, scheduler, acc, pdfSha: input.pdfSha, carry: input.carry ?? null, log, docId: input.id,
     });
   } finally {
     acc.releaseBudget();
@@ -388,7 +422,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
 
 async function composeStage(deps: ConversionDeps, s: {
   p: SwapPaths; nonce: string; scheduler: ImportScheduler; acc: RegionAccumulator; pdfSha: string;
-  carry: Record<string, unknown> | null; log: (l: string) => void;
+  carry: Record<string, unknown> | null; log: (l: string) => void; docId: string;
 }): Promise<ConversionOutcome> {
   const { p, nonce, scheduler, acc } = s;
   const records = [...acc.regions.values()];
@@ -405,8 +439,10 @@ async function composeStage(deps: ConversionDeps, s: {
   if (choice.run === 'fallback') acc.reasons.add(choice.partialReason);
 
   if (choice.run === 'child') {
+    const overlay = safeOverlay(() => overlayForEncoded(deps.db.getDatabase(), { docId: s.docId, regions: encoded }), s.log);
     const request: ComposeImportRequest = {
       mode: 'import', doclingMdPath: p.docling.tmp, header, pages, regions: encoded, gzTmpPath: p.textlayer.tmp, version: RECOVERY_VERSION, nonce,
+      overlay,
     };
     const job = await scheduler.run(async () => {
       const r = await runComposeChild(request);
@@ -488,10 +524,13 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
   if (!fs.existsSync(p.docling.final) || !fs.existsSync(p.textlayer.final)) return { status: 'unreadable' };
   const nonce = previous.nonce;
   const scheduler = input.scheduler ?? new ImportScheduler();
+  const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
+  const overlay = safeOverlay(() => overlayForPdf(deps.db.getDatabase(), input.expectSha), log);
   let derivedBytes = 0;
   const job = await scheduler.run(async () => {
     const r = await runComposeChild({
       mode: 'file', doclingMdPath: p.docling.final, gzPath: p.textlayer.final, version: RECOVERY_VERSION, nonce, expectSha: input.expectSha,
+      overlay,
     });
     if (r.status === 'ok' && typeof r.md === 'string') derivedBytes = writeDerived(p, r.md);
     return r;
@@ -511,21 +550,6 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
   });
   fs.writeFileSync(p.sidecar.tmp, JSON.stringify(sidecar));
   const reports = r.regions ?? [];
-  // File mode re-composes the same PDF: the region rows (bbox, lines) already exist for that row; only the
-  // classification columns are refreshed from the reports.
-  const writeRegionRows: RegionRowsWriter = (docId) => {
-    const upd = deps.db.getDatabase().prepare(
-      `UPDATE document_picture_regions SET class = ?, outcome = ?, placement = ?, hidden_count = ?, features_json = ?, recovery_version = ?
-       WHERE document_id = ? AND id = ?`,
-    );
-    deps.db.getDatabase().transaction(() => {
-      for (const rep of reports) {
-        let featuresJson = JSON.stringify(rep.features ?? {});
-        if (Buffer.byteLength(featuresJson) > ROW_FEATURES_JSON_MAX) featuresJson = '{}';
-        upd.run(rep.cls, rep.outcome, rep.placement, rep.hidden_count, featuresJson, RECOVERY_VERSION, docId, rep.id);
-      }
-    })();
-  };
   return {
     status: 'ok',
     nonce,
@@ -535,6 +559,31 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
     derivedMdBytes: derivedBytes,
     paths: p,
     sidecar,
-    writeRegionRows,
+    writeRegionRows: makeFileRegionRowsWriter(deps.db, reports),
+  };
+}
+
+/**
+ * The file-mode region-row writer: the region rows (bbox, lines, content hash) already exist for that row; only the
+ * classification columns and `kept_hash` are refreshed from the reports. `llm_note` is kept, except that a
+ * `kept_mismatch` whose new `kept_hash` equals `content_hash` is cleared (#332 F2). Ends with the orphan sweep (S5).
+ */
+export function makeFileRegionRowsWriter(db: { getDatabase(): Database.Database }, reports: ComposeRegionReport[]): RegionRowsWriter {
+  return (docId) => {
+    const database = db.getDatabase();
+    const upd = database.prepare(
+      `UPDATE document_picture_regions SET class = ?, outcome = ?, placement = ?, hidden_count = ?, features_json = ?, recovery_version = ?,
+         kept_hash = ?, llm_note = CASE WHEN llm_note = 'kept_mismatch' AND ? = content_hash THEN NULL ELSE llm_note END
+       WHERE document_id = ? AND id = ?`,
+    );
+    database.transaction(() => {
+      for (const rep of reports) {
+        let featuresJson = JSON.stringify(rep.features ?? {});
+        if (Buffer.byteLength(featuresJson) > ROW_FEATURES_JSON_MAX) featuresJson = '{}';
+        const kept = keptHashOf(rep);
+        upd.run(rep.cls, rep.outcome, rep.placement, rep.hidden_count, featuresJson, RECOVERY_VERSION, kept, kept, docId, rep.id);
+      }
+      sweepOrphanAnswers(database);
+    })();
   };
 }

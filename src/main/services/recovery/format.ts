@@ -19,8 +19,13 @@ export function labelLine(kind: LabelKind, page: number, confidence: Confidence)
   return `[Recovered ${kind}, PDF p.${page}, ${confidence} confidence]`;
 }
 
-export const LABEL_LINE_RE = /^\[Recovered (table|stat block|text), PDF p\.\d+, (high|medium|low) confidence\]$/;
-const SEPARATOR_ROW_RE = /^\|( *:?-{3,}:? *\|)+$/;
+/** The label of an accepted, guard-verified LLM answer (#332). */
+export function labelLineLlm(page: number): string {
+  return `[Recovered table, PDF p.${page}, LLM-assisted, verified]`;
+}
+
+export const LABEL_LINE_RE = /^\[Recovered (?:(table|stat block|text), PDF p\.\d+, (high|medium|low) confidence|table, PDF p\.\d+, LLM-assisted, verified)\]$/;
+export const SEPARATOR_ROW_RE = /^\|( *:?-{3,}:? *\|)+$/;
 
 /** PDF text for output: whitespace collapsed, then the §C.3 neutralisation (control characters first). */
 export function safeText(text: string): string {
@@ -49,19 +54,32 @@ function inkMultiset(text: string): string {
  */
 export function conserves(input: TextLine[], body: string[]): boolean {
   const inText = input.map((l) => replaceControlChars(l.text)).join(' ');
+  return inkMultiset(inText) === bodyInk(body);
+}
+
+/**
+ * The ink multiset of a block body: label lines and separator rows removed, table pipes removed, `\|` -> `|`,
+ * fullwidth substitutions mapped back, whitespace ignored.
+ */
+export function bodyInk(body: string[]): string {
   const out = body
     .filter((l) => !LABEL_LINE_RE.test(l) && !SEPARATOR_ROW_RE.test(l))
     // U+0000 never survives into either side (control characters are spaces), so it is a safe placeholder.
     .map((l) => l.replace(/\\\|/g, '\u0000').replace(/\|/g, '').replace(/\u0000/g, '|'))
     .join(' ');
-  return inkMultiset(inText) === inkMultiset(out);
+  return inkMultiset(out);
+}
+
+/** Two block bodies carry the same ink (#332: an LLM table may replace a block only when this holds). */
+export function sameInk(oldBody: string[], newBody: string[]): boolean {
+  return bodyInk(oldBody) === bodyInk(newBody);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Bodies (label first; no sentinels)
 // ---------------------------------------------------------------------------------------------------------------
 
-function tableLines(header: string[] | null, body: string[][]): string[] {
+export function tableLines(header: string[] | null, body: string[][]): string[] {
   const width = Math.max(header?.length ?? 0, ...body.map((r) => r.length));
   const row = (cells: string[]): string => {
     const padded = Array.from({ length: width }, (_, i) => safeCell(cells[i] ?? ''));
@@ -72,6 +90,11 @@ function tableLines(header: string[] | null, body: string[][]): string[] {
     `| ${Array.from({ length: width }, () => '---').join(' | ')} |`,
     ...body.map(row),
   ];
+}
+
+/** An accepted LLM answer's block body (#332): the LLM label, then the table. Used by compose and replace. */
+export function llmBlockBody(page: number, header: string[], rows: string[][]): string[] {
+  return [labelLineLlm(page), ...tableLines(header, rows)];
 }
 
 function rowLine(cells: string[]): string {

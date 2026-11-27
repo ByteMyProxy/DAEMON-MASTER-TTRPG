@@ -53,8 +53,8 @@ export const COMPOSE_TIMEOUT_MS = 120 * 1000;
 export const COMPOSE_HEAP_MB = 1024;
 /** Docling markdown read by the compose child. */
 export const COMPOSE_DOCLING_MD_MAX_BYTES = 32 * MiB;
-/** Request, or decompressed file plus the Docling md. */
-export const COMPOSE_INPUT_MAX_BYTES = 96 * MiB;
+/** Request, or decompressed file plus the Docling md plus the LLM overlay (#332). */
+export const COMPOSE_INPUT_MAX_BYTES = 104 * MiB;
 export const COMPOSE_OUTPUT_MAX_BYTES = 96 * MiB;
 export const COMPOSE_REGION_OPS = 2_000_000;
 /** Compressed bytes the compose child reader accepts. */
@@ -136,6 +136,34 @@ export const MAP_RENDER_RSS_CAP_BYTES = 768 * MiB;
 /** Failed render attempts at one `MAP_RENDER_VERSION` before a region is `failed`. */
 export const MAP_RENDER_MAX_ATTEMPTS = 2;
 
+// ---- LLM region assist (#332, plan .omc/02_plans/resolved/issue-332.md Phase 1) ----
+/** UTF-8 bytes of one region prompt; over it the region is cached `rejected/too_large` without a call. */
+export const LLM_ASSIST_PROMPT_MAX_BYTES = 32 * 1024;
+/** Characters of one stored accepted answer (`region_llm_answers.markdown` CHECK). */
+export const LLM_ASSIST_ANSWER_MAX_CHARS = 65_536;
+/** UTF-8 bytes of the overlay one compose request carries (and the parent holds). */
+export const LLM_ASSIST_OVERLAY_MAX_BYTES = 8 * MiB;
+/** Visible lines a region needs to be asked. */
+export const LLM_ASSIST_MIN_LINES = 2;
+/** Fallback poll and paused re-poll interval. */
+export const LLM_ASSIST_POLL_MS = 600_000;
+/** Quiet time after the last GM chat request before the queue asks again. */
+export const LLM_ASSIST_GM_QUIET_MS = 120_000;
+/** `complete()` throws per region before it is cached `failed/cli_error`. */
+export const LLM_ASSIST_MAX_ATTEMPTS = 3;
+/** Back-off before the 2nd and 3rd attempt (each <= 30 min). */
+export const LLM_ASSIST_BACKOFF_MS: readonly number[] = Object.freeze([60_000, 240_000]);
+/** Consecutive unparsable answers that pause the queue `cli_unavailable`. */
+export const LLM_ASSIST_NOT_JSON_PAUSE = 3;
+/** Wait before re-running a `'busy'` apply. */
+export const LLM_ASSIST_RETRY_MS = 30_000;
+/** `'busy'` re-runs per apply. */
+export const LLM_ASSIST_BUSY_RETRIES = 3;
+/** Internal `LLMClient` retries for the region-assist client: 0, so each counted ask is exactly one CLI run. */
+export const LLM_ASSIST_CLI_RETRIES = 0;
+/** Heap bytes per UTF-8 md byte a replace holds (md + new md as UTF-16, worst case 4C). */
+export const LLM_ASSIST_REPLACE_MD_FACTOR = 4;
+
 // ---------------------------------------------------------------------------------------------------------------
 // Module-load assertions (appendix §A, R1, O11, O14, O17, O21, O25)
 // ---------------------------------------------------------------------------------------------------------------
@@ -162,6 +190,8 @@ export interface CapValues {
   BACKEND_BASELINE_HEAP_MB: number;
   MAX_REGIONS_PER_BOOK: number;
   MAX_MAPS_PER_BOOK: number;
+  LLM_ASSIST_OVERLAY_MAX_BYTES: number;
+  LLM_ASSIST_REPLACE_MD_FACTOR: number;
 }
 
 export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
@@ -185,6 +215,8 @@ export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
   BACKEND_BASELINE_HEAP_MB,
   MAX_REGIONS_PER_BOOK,
   MAX_MAPS_PER_BOOK,
+  LLM_ASSIST_OVERLAY_MAX_BYTES,
+  LLM_ASSIST_REPLACE_MD_FACTOR,
 });
 
 /** `ceil(DOCLING_MAX_RESPONSE_BYTES x DOCLING_RESPONSE_HEAP_PER_BYTE / MiB)` for any value set (O25). */
@@ -196,14 +228,14 @@ function assert(cond: boolean, name: string): void {
   if (!cond) throw new Error(`recovery caps: assertion ${name} failed`);
 }
 
-/** The module-load assertions of appendix §A (1-9) and #50 (10); throws on the first failure. Called at import on `CAP_VALUES`. */
+/** The module-load assertions of appendix §A (1-9), #50 (10) and #332 (11); throws on the first failure. Called at import on `CAP_VALUES`. */
 export function assertCapInvariants(c: CapValues): void {
   // 1. writer <= reader <= compose
   assert(c.TEXTLAYER_BOOK_MAX_BYTES <= c.TEXTLAYER_GZ_MAX_OUTPUT && c.TEXTLAYER_GZ_MAX_OUTPUT <= c.COMPOSE_INPUT_MAX_BYTES, '1 (writer <= reader <= compose)');
   // 2. gzip worst-case expansion
   assert(c.TEXTLAYER_GZ_MAX_READ >= c.TEXTLAYER_BOOK_MAX_BYTES + 2 * MiB, '2 (gz read >= book + 2 MiB)');
-  // 3. compose input holds the file and the Docling md
-  assert(c.COMPOSE_INPUT_MAX_BYTES >= c.TEXTLAYER_GZ_MAX_OUTPUT + c.COMPOSE_DOCLING_MD_MAX_BYTES, '3 (compose input)');
+  // 3. compose input holds the file, the Docling md and the LLM overlay (#332)
+  assert(c.COMPOSE_INPUT_MAX_BYTES >= c.TEXTLAYER_GZ_MAX_OUTPUT + c.COMPOSE_DOCLING_MD_MAX_BYTES + c.LLM_ASSIST_OVERLAY_MAX_BYTES, '3 (compose input)');
   // 4. compose output holds the Docling md and every recovered line
   assert(c.COMPOSE_OUTPUT_MAX_BYTES >= c.COMPOSE_DOCLING_MD_MAX_BYTES + c.TEXTLAYER_BOOK_MAX_BYTES, '4 (compose output)');
   // 5. compose heap (UTF-16 output strings, hence x 2)
@@ -218,13 +250,17 @@ export function assertCapInvariants(c: CapValues): void {
   const slotHolders = c.HEAP_PER_MD_BYTE * (c.MAX_INDEX_MD_BYTES + c.MAX_CAMPAIGN_MD_BYTES) + c.RECOVERY_PARENT_HEAP_MAX;
   assert(slotHolders <= (c.MAIN_HEAP_MB * MiB * 11) / 16, '9a (slot holders <= 11/16 of the main heap)');
   // 9b. all bounded consumers: 9a + the compose md (4C) + the Docling peak max(4C, 2C + P) + the backend baseline B
+  // + the parent-held LLM overlay (#332: UTF-16 string x 2 + the IPC copy x 1)
   const peakBytes = doclingResponsePeakMb(c) * MiB;
   const composeMd = 4 * c.MAX_INDEX_MD_BYTES;
   const doclingPeak = Math.max(4 * c.MAX_INDEX_MD_BYTES, 2 * c.MAX_INDEX_MD_BYTES + peakBytes);
-  const all = slotHolders + composeMd + doclingPeak + c.BACKEND_BASELINE_HEAP_MB * MiB;
-  assert(all <= c.MAIN_HEAP_MB * MiB, '9b (12C + 320 + max(4C, 2C + P) + B <= MAIN_HEAP_MB)');
+  const overlayHeld = 3 * c.LLM_ASSIST_OVERLAY_MAX_BYTES;
+  const all = slotHolders + composeMd + doclingPeak + c.BACKEND_BASELINE_HEAP_MB * MiB + overlayHeld;
+  assert(all <= c.MAIN_HEAP_MB * MiB, '9b (12C + 320 + max(4C, 2C + P) + B + 3 x overlay <= MAIN_HEAP_MB)');
   // 10. a book never has more maps than regions (#50)
   assert(c.MAX_MAPS_PER_BOOK <= c.MAX_REGIONS_PER_BOOK, '10 (maps per book <= regions per book)');
+  // 11. a replace (md + new md) fits the one indexingSlot md budget (#332)
+  assert(c.LLM_ASSIST_REPLACE_MD_FACTOR <= c.HEAP_PER_MD_BYTE, '11 (replace md factor <= heap per md byte)');
 }
 
 assertCapInvariants(CAP_VALUES);

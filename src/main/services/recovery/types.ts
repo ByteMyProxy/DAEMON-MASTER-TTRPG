@@ -98,7 +98,9 @@ export type RegionClass = 'table' | 'stat_block' | 'map' | 'composite' | 'text' 
 
 export type RegionOutcome =
   | 'table_high' | 'table_medium' | 'stat_block' | 'lines_low'
-  | 'skipped_duplicate' | 'skipped_class' | 'no_text' | 'error';
+  | 'skipped_duplicate' | 'skipped_class' | 'no_text' | 'error'
+  // #332: a region whose block is an accepted, guard-verified LLM answer (compose overlay or live patch).
+  | 'table_llm';
 
 /** Hidden-text reason codes, order fixed (appendix §F): code = index + 1, 0 = visible. */
 export const HIDDEN_REASONS = Object.freeze([
@@ -309,6 +311,8 @@ const RECOVERY_WORD_LIST: readonly string[] = [
   'chroma_count_mismatch', 'not_reachable', 'block_missing', 'page_misaligned', 'suppressed_words', 'probes_low', 'not_found',
   // stages and swap outcomes
   'queued', 'active', 'swapped', 'capped',
+  // #332: LLM-assist region outcome, queue states and region note
+  'table_llm', 'idle', 'running', 'paused', 'budget', 'cli_unavailable', 'inapplicable',
 ];
 
 /** `Map` so that `__proto__`, `constructor` and other prototype names never resolve (plan Phase 0). */
@@ -384,6 +388,15 @@ export interface ComposeImportRequest {
   gzTmpPath: string;
   version: number;
   nonce: string;
+  /** #332: accepted LLM answers to substitute (the child drops the whole list unless every entry is valid). */
+  overlay?: ComposeOverlayEntry[];
+}
+
+/** #332: one accepted LLM answer for a region: the table lines (no label), bound to the region's content hash. */
+export interface ComposeOverlayEntry {
+  regionId: string;
+  contentHash: string;
+  lines: string[];
 }
 
 export interface ComposeFileRequest {
@@ -393,6 +406,8 @@ export interface ComposeFileRequest {
   version: number;
   nonce: string;
   expectSha: string;
+  /** #332: as `ComposeImportRequest.overlay`. */
+  overlay?: ComposeOverlayEntry[];
 }
 
 export type ComposeRequest = ComposeImportRequest | ComposeFileRequest;
@@ -424,4 +439,6 @@ export interface ComposeRegionReport {
   placement: Placement;
   hidden_count: number;
   features: Record<string, number> | null;
+  /** #332: hash of the compose-kept lines (`hashFromTextLines`); null for an `error` region or without compose. */
+  kept_hash: string | null;
 }

@@ -49,7 +49,7 @@ function compactSeparatorRow(line: string): string {
   return SEPARATOR_ROW_RE.test(line) ? line.replace(/-{3,}/g, '---') : line;
 }
 
-interface BlockSpan {
+export interface BlockSpan {
   /** Offset of the open sentinel line in the full text. */
   start: number;
   /** Offset just past the close sentinel line (before its newline). */
@@ -64,7 +64,7 @@ interface BlockSpan {
  * `[Recovered ...]` label without sentinels, or sentinels with another nonce, is plain text. An open sentinel with no
  * matching close (or followed by another open first) is plain text too.
  */
-function findBlocks(fullText: string, nonce: string): BlockSpan[] {
+export function findBlocks(fullText: string, nonce: string): BlockSpan[] {
   const blocks: BlockSpan[] = [];
   let open: { start: number; regionId: string; innerFrom: number } | null = null;
   let pos = 0;
