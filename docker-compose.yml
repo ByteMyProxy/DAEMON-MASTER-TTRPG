@@ -141,6 +141,7 @@ services:
   # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service
   docling:
     # SEC: Pinned by digest (A08 supply chain integrity). Tag kept for readability; digest ensures immutability.
+    # #333: when the tag changes, also bump DOCLING_SERVE_VERSION in src/main/services/recovery/version.ts (a test checks they match).
     # To update: docker pull ghcr.io/docling-project/docling-serve-cu128:<new-tag> && docker inspect --format='{{index .RepoDigests 0}}' <image>
     image: ghcr.io/docling-project/docling-serve-cu128:v1.13.0@sha256:c18adbccc4646de8bdf9cda9c33e09565438223c21d5bf50ddd065885811f76d  # CUDA 12.8; CPU-only: ghcr.io/docling-project/docling-serve:v1.13.0
     # PDF conversion sidecar — receives multipart uploads from daemon-master, returns markdown JSON.

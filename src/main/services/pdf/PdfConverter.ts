@@ -27,6 +27,8 @@ export interface ConvertOptions {
  * Implementations: DoclingHttpConverter (production), ClaudeDoclingConverter, PdfParseConverter (fallback).
  */
 export interface PdfConverter {
+  /** #333: the converter identity stamped on the sidecar (`converter_kind`); required, never defaulted. */
+  readonly kind: 'docling-http' | 'claude-docling' | 'pdf-parse';
   /**
    * Convert a PDF or Markdown file to markdown text.
    * @param filePath Absolute path to the source file

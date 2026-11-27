@@ -228,4 +228,37 @@ describe('recoveryRows (#273 P6 Recovery tab)', () => {
   it('shows self-test not run when no check is recorded', () => {
     expect(recoveryRows({ ...full, self_test: null })).toContainEqual({ label: 'Self-test', value: 'not run' });
   });
+  it('#333: a book with no kept PDF shows "Source PDF: not kept" right after the Recovery row and no Conversion row', () => {
+    expect(recoveryRows({ id: 'x', recovery: 'not_run', regions: {}, self_test: null, source_pdf_kept: false })).toEqual([
+      { label: 'Recovery', value: 'not run' },
+      { label: 'Source PDF', value: 'not kept (no re-conversion needed from you)' },
+    ]);
+    const rows = recoveryRows({ ...full, source_pdf_kept: false, conversion_current: false, conversion_runs_here: true });
+    expect(rows.slice(0, 2)).toEqual([
+      { label: 'Recovery', value: 'partial' },
+      { label: 'Source PDF', value: 'not kept (no re-conversion needed from you)' },
+    ]);
+    expect(rows.find((r) => r.label === 'Conversion')).toBeUndefined();
+  });
+
+  it('#333: a kept PDF shows "kept" and, when the conversion is stale, one fixed Conversion phrase', () => {
+    const kept = { ...full, source_pdf_kept: true };
+    expect(recoveryRows({ ...kept, conversion_current: true, conversion_runs_here: true }).filter((r) => r.label === 'Source PDF' || r.label === 'Conversion'))
+      .toEqual([{ label: 'Source PDF', value: 'kept' }]);
+    expect(recoveryRows({ ...kept, conversion_current: false, conversion_retry_stopped: false, conversion_runs_here: true }))
+      .toContainEqual({ label: 'Conversion', value: 'update pending (next restart)' });
+    expect(recoveryRows({ ...kept, conversion_current: false, conversion_retry_stopped: true, conversion_runs_here: false }))
+      .toContainEqual({ label: 'Conversion', value: 'not updated (stopped after 3 attempts)' });
+    expect(recoveryRows({ ...kept, conversion_current: false, conversion_retry_stopped: false, conversion_runs_here: false }))
+      .toContainEqual({ label: 'Conversion', value: 'not updated (needs the Docling converter)' });
+  });
+
+  it('#333: no Source PDF or Conversion row when the fields are absent or not booleans', () => {
+    const labels = (r: Parameters<typeof recoveryRows>[0]) => recoveryRows(r).map((x) => x.label);
+    expect(labels(full)).not.toContain('Source PDF');
+    const bogus = { ...full, source_pdf_kept: 'yes', conversion_current: 'no' } as unknown as Parameters<typeof recoveryRows>[0];
+    expect(labels(bogus)).not.toContain('Source PDF');
+    expect(labels(bogus)).not.toContain('Conversion');
+    expect(labels({ ...full, source_pdf_kept: true, conversion_current: 'false' } as unknown as Parameters<typeof recoveryRows>[0])).not.toContain('Conversion');
+  });
 });

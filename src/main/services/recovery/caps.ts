@@ -80,6 +80,8 @@ export const INDEXING_SLOT_WAIT_MS = 2 * 60 * 60 * 1000;
 export const INDEXING_SLOT_ROUTE_WAIT_MS = 30 * 1000;
 /** `doclingSlot` wait per conversion (O22). */
 export const DOCLING_SLOT_WAIT_MS = 6 * 60 * 60 * 1000;
+/** #333: `doclingSlot` wait for a startup Phase D re-conversion, so a book's ingest claim is never held for hours (S3). */
+export const PHASE_D_SLOT_WAIT_MS = 30_000;
 /** V8 heap bytes per UTF-8 byte of md through `processUpload` + `chunkSections` + `vectorizeDocument` (P0, N5-1, N6-2). */
 export const HEAP_PER_MD_BYTE = 8;
 /** `--max-old-space-size` of the backend (Dockerfile CMD). Never raised (O25). */
