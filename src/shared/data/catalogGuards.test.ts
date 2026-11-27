@@ -135,11 +135,11 @@ describe('catalog key helpers', () => {
     expect(catalogItemKey('weapons', { name: 'Very Heavy Pistol' })).toBe('Very Heavy Pistol');
   });
 
-  it('precedenceKey is location|roll for injuries, the lowercase name for skills, undefined otherwise', () => {
+  it('precedenceKey is location|roll for injuries, the lowercase name for skills, table|roll_min for lifepath, undefined otherwise', () => {
     expect(precedenceKey('critical-injuries', LOST_EYE)).toBe('head|2');
     expect(precedenceKey('skills', { name: 'Martial Arts' })).toBe('martial arts');
     expect(precedenceKey('weapons', { name: 'Very Heavy Pistol' })).toBeUndefined();
-    expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills']);
+    expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills', 'lifepath']);
   });
 
   it('returns undefined for {location:{toString:1}, roll:[7]} (never stringifies objects)', () => {

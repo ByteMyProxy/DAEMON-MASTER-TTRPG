@@ -6,6 +6,8 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import { LIFEPATH_SLUG_RE } from '../types/gamedata.js';
+import { CYBERPUNK_ROLES } from '../types/character.js';
 import { validShieldHp } from './shields.js';
 
 /** The 10 Cyberpunk Red stats. Shared with the character-library schema. */
@@ -294,6 +296,26 @@ function isWeaponAttachment(i: unknown): i is CatalogItemMap['weapon-attachments
     optStr(i.description, 2000);
 }
 
+const LIFEPATH_KEYS: ReadonlySet<string> = new Set(['table', 'table_label', 'role', 'die', 'roll_min', 'roll_max', 'result', 'detail', 'source']);
+
+// #260 lifepath rows (no name): d6/d10 tables, 1 <= roll_min <= roll_max <= die. Own keys are an allowlist, so a
+// JSON-parsed own `__proto__` key is rejected; `table` becomes a Map key in the roller, never a plain-object key.
+function isLifepathEntry(i: unknown): i is CatalogItemMap['lifepath'] {
+  if (!isRec(i)) return false;
+  if (!Object.keys(i).every(k => LIFEPATH_KEYS.has(k))) return false;
+  return typeof i.table === 'string' && LIFEPATH_SLUG_RE.test(i.table) && !KEY_DENY.has(i.table) &&
+    str(i.table_label, 120) &&
+    str(i.result, 500) &&
+    optStr(i.detail, 500) &&
+    // `source` is set by GameDataService at load (the expansion file name), never by the book: no length cap, so a
+    // long source_name can never drop a book's lifepath rows
+    (i.source === undefined || typeof i.source === 'string') &&
+    (i.die === 6 || i.die === 10) &&
+    intIn(i.roll_min, 1, i.die) &&
+    intIn(i.roll_max, i.roll_min as number, i.die) &&
+    optOneOf(i.role, CYBERPUNK_ROLES);
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -306,4 +328,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'critical-injuries': isCriticalInjury,
   ammunition: isAmmunition,
   'weapon-attachments': isWeaponAttachment,
+  lifepath: isLifepathEntry,
 };

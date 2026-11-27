@@ -1,7 +1,7 @@
 import {
-  getWeapons, getArmor, getCyberware, getGear, getFashion, getNetrunnerPrograms, getSkills,
+  getWeapons, getArmor, getCyberware, getGear, getFashion, getNetrunnerPrograms, getSkills, getLifepath,
 } from '@shared/data/GameDataLoader';
-import type { Weapon, Armor, Cyberware, Gear, Fashion, NetrunnerProgram, Skill } from '@shared/types/gamedata';
+import type { Weapon, Armor, Cyberware, Gear, Fashion, NetrunnerProgram, Skill, LifepathEntry } from '@shared/types/gamedata';
 
 export { catalogAvailability, type CatalogAvailability } from '@/components/catalog/catalogAvailability';
 
@@ -14,6 +14,7 @@ export interface WizardCatalog {
   fashion: Fashion[];
   programs: NetrunnerProgram[];
   skills: Skill[];
+  lifepath: LifepathEntry[];
 }
 
 /** Read the wizard's categories from the hydrated catalog snapshot (the one source shared with the market and compliance). */
@@ -26,5 +27,6 @@ export function readWizardCatalog(): WizardCatalog {
     fashion: getFashion(),
     programs: getNetrunnerPrograms(),
     skills: getSkills(),
+    lifepath: getLifepath(),
   };
 }

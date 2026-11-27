@@ -11,6 +11,7 @@ import {
   dedupNameKey,
   deriveFields,
   evidenceLineIndices,
+  chunkHasEvidence,
   hasEvidence,
   parseCriticalInjuryTables,
 } from './extractorRules.js';
@@ -31,7 +32,7 @@ describe('category sets', () => {
     expect([...COSTED_CATEGORIES].sort()).toEqual(
       ['ammunition', 'armor', 'cyberware', 'fashion', 'gear', 'programs', 'vehicles', 'weapon-attachments', 'weapons'],
     );
-    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'skills']);
+    expect([...EVIDENCE_CATEGORIES].sort()).toEqual(['critical-injuries', 'lifepath', 'skills']);
   });
 });
 
@@ -284,5 +285,32 @@ describe('dedupNameKey', () => {
   it('keeps distinct names distinct', () => {
     expect(dedupNameKey('Kevlar')).not.toBe(dedupNameKey('Kevlar Vest'));
     expect(dedupNameKey('Light Armorjack')).not.toBe(dedupNameKey('Heavy Armorjack'));
+  });
+});
+
+describe('lifepath rules (#260)', () => {
+  it('document evidence is a Lifepath heading; chunk evidence also accepts a Roll 1d6/1d10 line', () => {
+    expect(hasEvidence('lifepath', '## ▶ Synthetic Lifepath ◀')).toBe(true);
+    expect(hasEvidence('lifepath', '## Role-Based Lifepaths')).toBe(true);
+    expect(hasEvidence('lifepath', 'Your lifepath, in prose.')).toBe(false);
+    expect(hasEvidence('lifepath', '## Roll 1d10 or choose one.')).toBe(false);
+    expect(chunkHasEvidence('lifepath', '## Roll 1d10 or choose one.')).toBe(true);
+    expect(chunkHasEvidence('lifepath', 'Roll 1d6 or choose one.')).toBe(true);
+    expect(chunkHasEvidence('lifepath', 'Roll 2d6 for damage.')).toBe(false);
+    expect(evidenceLineIndices('lifepath', ['x', '## Lifepath', 'Roll 1d10 or choose one.', 'y'])).toEqual([1, 2]);
+  });
+
+  it('dedupKey is table|roll_min', () => {
+    expect(dedupKey('lifepath', { table: 'friends', roll_min: 3 })).toBe('friends|3');
+    expect(dedupKey('lifepath', { name: 'x' })).toBeUndefined();
+  });
+
+  it('deriveFields coerces integer strings and maps roles case-insensitively (T1-A7)', () => {
+    const { items } = deriveFields('lifepath', [
+      { table: 'solo_type', die: '6', roll_min: '2', roll_max: '3', role: 'solo' },
+      { table: 'x_type', role: 'Wizard' },
+    ]);
+    expect(items[0]).toMatchObject({ die: 6, roll_min: 2, roll_max: 3, role: 'Solo' });
+    expect(items[1]).toMatchObject({ role: 'Wizard' });
   });
 });

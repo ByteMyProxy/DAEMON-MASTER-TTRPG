@@ -6,6 +6,7 @@
 // field string sliced to FIELD_SLICE chars.
 import { precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
+import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 
 /** Categories whose LLM prompt carries the "Cost:" rule and whose suspicious check uses Cost: lines. */
 export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
@@ -13,7 +14,7 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
 ];
 
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
-export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries'] as const;
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
 
 export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
@@ -21,8 +22,8 @@ export function isEvidenceCategory(category: CatalogCategory): category is Evide
 }
 
 /** Categories whose fields are derived/coerced in code before Ajv (integer strings, death save, cost unit, x2). */
-const DERIVED_CATEGORIES: readonly CatalogCategory[] = ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments'];
-const INTEGER_FIELDS = ['roll', 'death_save_penalty', 'cost', 'slot_cost'] as const;
+const DERIVED_CATEGORIES: readonly CatalogCategory[] = ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath'];
+const INTEGER_FIELDS = ['roll', 'death_save_penalty', 'cost', 'slot_cost', 'die', 'roll_min', 'roll_max'] as const;
 
 /** Core Rulebook: 11 rows (2d6 = 2-12) per Critical Injury table, body and head. */
 export const INJURY_ROWS_PER_LOCATION = 11;
@@ -41,6 +42,11 @@ const COST_UNIT_RE = /\b(?:for|box of)[ \t]{1,3}10\b/i;
 const GRENADE_ROCKET_RE = /\b(?:grenade|rocket)s?\b/i;
 const INTEGER_STRING_RE = /^\d{1,6}$/;
 const SEPARATOR_ROW_RE = /^\|(?:\s*[-:]+\s*\|)+$/;
+/** #260 document evidence: a heading line naming Lifepath ("## Lifepath ...", "## Role-Based Lifepaths"). */
+const LIFEPATH_HEADING_RE = /^#{1,6}[^\n]{0,80}lifepath/i;
+/** #260 chunk evidence: a "Roll 1d6" / "Roll 1d10" line (most lifepath table chunks never repeat the word Lifepath). */
+const LIFEPATH_ROLL_RE = /\broll[ \t]{1,3}1d(?:6|10)\b/i;
+const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
 
 /** Field read for derivation: strings sliced to FIELD_SLICE, anything else ''. */
 const s = (v: unknown): string => (typeof v === 'string' ? v.slice(0, FIELD_SLICE) : '');
@@ -49,26 +55,45 @@ export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Indices of lines (<= MAX_EVIDENCE_LINE_CHARS) matching the category's evidence regex. [] for other categories. */
+/** Document evidence per category: no LLM call for the category without it. */
+const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {
+  skills: [SKILL_EVIDENCE_RE],
+  'critical-injuries': [INJURY_HEADING_RE],
+  lifepath: [LIFEPATH_HEADING_RE],
+};
+/** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
+const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {
+  ...DOCUMENT_EVIDENCE,
+  lifepath: [LIFEPATH_HEADING_RE, LIFEPATH_ROLL_RE],
+};
+
+function anyLineMatches(text: string, res: readonly RegExp[]): boolean {
+  for (const line of text.split('\n')) {
+    if (line.length <= MAX_EVIDENCE_LINE_CHARS && res.some(re => re.test(line))) return true;
+  }
+  return false;
+}
+
+/** Indices of lines (<= MAX_EVIDENCE_LINE_CHARS) matching the category's chunk evidence. [] for other categories. */
 export function evidenceLineIndices(category: CatalogCategory, lines: readonly string[]): number[] {
-  const re = category === 'skills' ? SKILL_EVIDENCE_RE : category === 'critical-injuries' ? INJURY_HEADING_RE : null;
-  if (!re) return [];
+  if (!isEvidenceCategory(category)) return [];
+  const res = CHUNK_EVIDENCE[category];
   const out: number[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.length <= MAX_EVIDENCE_LINE_CHARS && re.test(line)) out.push(i);
+    if (line.length <= MAX_EVIDENCE_LINE_CHARS && res.some(re => re.test(line))) out.push(i);
   }
   return out;
 }
 
-/** True when any line of text carries the category's evidence (see evidenceLineIndices). */
+/** True when any line of text carries the category's document evidence. */
 export function hasEvidence(category: CatalogCategory, text: string): boolean {
-  if (!isEvidenceCategory(category)) return false;
-  const re = category === 'skills' ? SKILL_EVIDENCE_RE : INJURY_HEADING_RE;
-  for (const line of text.split('\n')) {
-    if (line.length <= MAX_EVIDENCE_LINE_CHARS && re.test(line)) return true;
-  }
-  return false;
+  return isEvidenceCategory(category) && anyLineMatches(text, DOCUMENT_EVIDENCE[category]);
+}
+
+/** Chunk filter for evidence categories: the chunk carries the category's chunk evidence (broader for lifepath). */
+export function chunkHasEvidence(category: CatalogCategory, chunk: string): boolean {
+  return isEvidenceCategory(category) && anyLineMatches(chunk, CHUNK_EVIDENCE[category]);
 }
 
 export interface InjuryTableRow {
@@ -196,7 +221,9 @@ function ammoCostUnit(item: Record<string, unknown>): 'per_10_units' | 'per_unit
 
 /**
  * Derived fields, set in code after stripConfidence and before Ajv (table and LLM rows alike):
- * - 4 new categories: integer strings (/^\d{1,6}$/) in roll, death_save_penalty, cost, slot_cost => numbers.
+ * - 4 new categories and lifepath: integer strings (/^\d{1,6}$/) in roll, death_save_penalty, cost, slot_cost,
+ *   die, roll_min, roll_max => numbers.
+ * - lifepath: role mapped case-insensitively to CYBERPUNK_ROLES.
  * - critical-injuries: death_save_penalty from "Death Save Penalty (is) increased by N" in effect, else 0.
  * - skills: cost_multiplier = 2 when the name carried "(x2)" (x2Names), else 1, on every row.
  * - ammunition: cost_unit per_10_units on "for 10"/"box of 10", per_unit for grenade/rocket names or
@@ -225,6 +252,9 @@ export function deriveFields(
     } else if (category === 'ammunition') {
       o.cost_unit = ammoCostUnit(o);
       derived.add('cost_unit');
+    } else if (category === 'lifepath' && typeof o.role === 'string') {
+      // T1-A7: 'solo' -> 'Solo'; an unknown role stays as is and is dropped by the schema
+      o.role = ROLE_BY_LOWER.get(o.role.slice(0, 50).toLowerCase()) ?? o.role;
     }
     return o;
   });

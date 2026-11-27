@@ -25,7 +25,12 @@ const ORDERED_CATEGORIES = EXTRACTION_ORDER;
 const CATEGORY_CONCURRENCY = 2;
 
 function CategoryExtractionTable({ done, total }: { done: number; total: number }) {
-  const visibleCats = ORDERED_CATEGORIES.slice(0, Math.max(total, ORDERED_CATEGORIES.length));
+  // A targeted run (e.g. a lifepath-only Re-extract) has fewer categories than the full order, and the server
+  // reports counts only: labelling rows by position would name the wrong category (#260 A8). Show the count instead.
+  if (total !== ORDERED_CATEGORIES.length) {
+    return <p className="mt-1.5 ml-6 text-xs text-text-muted">{Math.min(done, total)} of {total} categories extracted</p>;
+  }
+  const visibleCats = ORDERED_CATEGORIES;
   return (
     <div className="mt-1.5 ml-6">
       <table className="w-full text-xs border-collapse">

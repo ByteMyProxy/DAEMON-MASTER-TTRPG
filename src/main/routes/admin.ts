@@ -8,6 +8,7 @@ import { reloadAndSync } from '../services/rag/gameDataSync.js';
 import { rejectIfExtracting, rejectIfDeletingName } from '../utils/extractionGuard.js';
 import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { COSTED_CATEGORIES } from '../services/extractorRules.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 const router = Router();
@@ -59,12 +60,8 @@ router.post('/reload-game-data', async (req: Request, res: Response, next: NextF
 // POST /api/admin/sync-gamedata
 // Re-indexes all game data JSON into ChromaDB. Call after re-extracting a category.
 // SEC: category param validated against explicit allowlist before reaching service code.
-const SYNC_GAMEDATA_CATEGORIES = new Set([
-  // GameDataService categories
-  'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  // GameDataService categories added in #250
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
-]);
+// Derived from CATALOG_CATEGORIES (#260) so a new category is never missing from an allowlist.
+const SYNC_GAMEDATA_CATEGORIES = new Set<string>(CATALOG_CATEGORIES);
 
 router.post('/sync-gamedata', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -294,6 +291,8 @@ const CORRECTION_FIELD_ALLOWLIST: Partial<Record<CatalogCategory, string[]>> = {
   'critical-injuries':  ['name', 'effect', 'quick_fix', 'treatment', 'death_save_penalty'],
   ammunition:           ['name', 'effect', 'description', 'availability'],
   'weapon-attachments': ['name', 'effect', 'description', 'availability'],
+  // #260: never table/roll_min (the row key), die or roll_max (its table slot)
+  lifepath:             ['table_label', 'result', 'detail'],
 };
 
 /** Case-insensitive match on the correction key (`location:name` for critical injuries, else `name`). */
@@ -732,7 +731,7 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
 
     // Fetch 2 real items from the live game data for this category to use as schema examples.
     // This ensures the LLM uses the exact field set rather than hallucinating extra fields.
-    // category is allowlisted above (SYNC_GAMEDATA_CATEGORIES = the 11 catalog categories)
+    // category is allowlisted above (SYNC_GAMEDATA_CATEGORIES = every catalog category)
     const catalogItems = svc.gameDataService.getAll()[category as CatalogCategory] ?? [];
     // Example templates (#258) are never used as schema examples: they are placeholders, not extracted data.
     const exampleItems = catalogItems
@@ -746,8 +745,8 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
 
     // CPR Night Market cost→availability tiers (RAG-validated against Core Rulebook p.385).
     // Included in system prompt so the LLM picks the correct availability for the item's cost.
-    // Only for costed categories (#259): skills and critical injuries have no cost or availability.
-    const COSTED = !['skills', 'critical-injuries'].includes(category);
+    // Only for costed categories (#259): skills, critical injuries and lifepath (#260) have no cost or availability.
+    const COSTED = COSTED_CATEGORIES.includes(category as CatalogCategory);
     const AVAILABILITY_HINT = !COSTED ? '' :
       `CPR Night Market availability tiers (use EXACTLY these values for the availability field):\n` +
       `  cost ≤10eb    → "cheap"\n` +
@@ -1007,10 +1006,10 @@ router.get('/find-duplicates/:slug', (req: Request, res: Response, next: NextFun
       cross_category?: boolean; categories?: string[];
     };
     const duplicates: DupGroup[] = [];
-    // Cross-category pass stays on the original 7: the 4 #259 categories never share names with item categories by design
+    // Cross-category pass stays on the original 7: the #259 categories and lifepath never share names with item categories by design
     const CATS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles'];
 
-    // Pass 1: within-category duplicates over all 11 categories, keyed by dupKey (space-normalised name, so
+    // Pass 1: within-category duplicates over every catalog category, keyed by dupKey (space-normalised name, so
     // "MasterMechanic's" ≡ "Master Mechanic's"; critical injuries keep their `location:` prefix, so body/head never group)
     // Track which normalised keys have already been flagged as within-category dupes to avoid
     // double-reporting them in the cross-category pass below.

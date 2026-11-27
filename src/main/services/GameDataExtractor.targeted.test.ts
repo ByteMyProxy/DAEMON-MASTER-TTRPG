@@ -217,7 +217,8 @@ describe('targeted re-extract (real fs)', () => {
     ]);
   });
 
-  // ── #285: the final status is judged on the reconciled, written metadata of all 11 categories ──────────────
+  // ── #285: the final status is judged on the reconciled, written metadata of every category ───────────────
+  // ELEVEN is the pre-lifepath file shape (#260 adds lifepath as the 12th category; see the T1-A1 cases).
   const ELEVEN = [
     'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
     'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
@@ -261,6 +262,42 @@ describe('targeted re-extract (real fs)', () => {
     expect(lastStatus(db)).toBe('extraction_failed');
     const out = await readOutput();
     expect(out.extraction_metadata.weapons).toMatchObject({ status: 'suspicious', count: 0, count_corrected_from: 1 });
+  });
+
+  // ── #260 T1-A1: lifepath outside the run, absent from a pre-lifepath (11-key) file ─────────────────────────
+  it('(T1-A1) an 11-key supplement file re-extracted for weapons gets lifepath success/0 and ends no_game_data', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(cleanExpansion()), 'utf-8');
+
+    const { db, llm } = await extract(['weapons']);
+
+    const out = await readOutput();
+    expect(out.extraction_metadata.lifepath).toEqual({ status: 'success', count: 0 });
+    expect(out.lifepath).toEqual([]);
+    expect(llm.complete.mock.calls.every(([sys]: [string]) => categoryOf(sys) !== 'lifepath')).toBe(true);
+    expect(lastStatus(db)).toBe('no_game_data');
+  });
+
+  it('(T1-A8) Phase B resuming lifepath only on a supplement makes no LLM call and writes lifepath success/0', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(cleanExpansion()), 'utf-8');
+
+    const { db, llm } = await extract(['lifepath']);
+
+    expect(llm.complete).not.toHaveBeenCalled();
+    const out = await readOutput();
+    expect(out.extraction_metadata.lifepath).toEqual({ status: 'success', count: 0 });
+    expect(lastStatus(db)).toBe('no_game_data');
+  });
+
+  it('(T1-A1) an 11-key file whose book has a Lifepath heading gets no lifepath entry, never failed', async () => {
+    await fs.writeFile(stagingPath, '## ▶ Synthetic Lifepath ◀\n\nSynthetic prose.\n', 'utf-8');
+    await fs.writeFile(outputPath, JSON.stringify(cleanExpansion()), 'utf-8');
+
+    const { db } = await extract(['weapons']);
+
+    const out = await readOutput();
+    expect(Object.hasOwn(out.extraction_metadata, 'lifepath')).toBe(false);
+    expect(out.lifepath).toEqual([]);
+    expect(lastStatus(db)).toBe('extraction_failed');
   });
 
   it('(S1) a whole-category failure persists fixed text only: the thrown message never reaches the written file', async () => {

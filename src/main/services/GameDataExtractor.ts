@@ -15,9 +15,11 @@ import type {
 } from '../../shared/types/rag.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
-import { CORE_SLUG, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, countCompleteLifepathTables, precedenceKey } from '../../shared/types/gamedata.js';
+import type { LifepathEntry } from '../../shared/types/gamedata.js';
+import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
-import { AMMO_COST_UNITS, AMMO_TYPES, CHARACTER_STATS, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
+import { AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, KEY_DENY, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
@@ -26,6 +28,7 @@ import {
   CORE_SKILL_COUNT,
   FULL_INJURY_COUNT,
   INJURY_ROWS_PER_LOCATION,
+  chunkHasEvidence,
   collapseX2Names,
   dedupKey,
   dedupNameKey,
@@ -39,10 +42,10 @@ import {
 
 export type ValidCategory = CatalogCategory;
 
-/** Extraction order: the original 7, then the #259 categories (hyphenated catalog keys). */
+/** Extraction order: the original 7, then the #259 categories (hyphenated catalog keys), then lifepath (#260). */
 export const VALID_CATEGORIES: ValidCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
 ];
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
@@ -57,6 +60,9 @@ const STAGING_DIR_RESOLVED = path.resolve(`${getDataDir()}/expansions/staging`);
 
 // Maximum items per category — prevents resource exhaustion from crafted sourcebooks (A08 mitigation).
 const MAX_ITEMS_PER_CATEGORY = 500;
+// #260: the Core Rulebook prints about 500 lifepath rows, so lifepath uses Math.max(cap, 1500). This overrides a lower
+// admin max_items_per_category for lifepath only (A12); 1500 short rows stay far below MAX_EXPANSION_FILE_BYTES.
+const LIFEPATH_MIN_ITEM_CAP = 1500;
 
 /** Strip control characters from log values to prevent log injection (A09 mitigation) */
 function sanitizeLog(value: string): string {
@@ -81,6 +87,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   'critical-injuries': 'critical injury table body head roll 2d6 injury effect quick fix treatment death save penalty',
   ammunition: 'ammunition ammo types available bullet slug shell arrow grenade rocket',
   'weapon-attachments': 'weapon attachment eligible scope bayonet magazine slot',
+  lifepath: 'lifepath cultural origins personality family background friends enemies tragic love affairs life goals roll 1d10',
 };
 
 // Map per category -- only categories with rule-critical text fields
@@ -94,6 +101,7 @@ const VERBATIM_FIELDS: Partial<Record<ValidCategory, string[]>> = {
   'critical-injuries': ['effect', 'quick_fix', 'treatment'],
   ammunition: ['effect'],
   'weapon-attachments': ['effect'],
+  lifepath: ['result', 'detail'],
 };
 
 // Fields to validate per category -- must have rule-critical text
@@ -298,6 +306,7 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
   'critical-injuries': ['critical injur'],
   ammunition: ['ammunition', 'ammo'],
   'weapon-attachments': ['attachment', 'scope', 'eligible'],
+  lifepath: ['lifepath'], // evidence category: chunks are filtered by chunkHasEvidence, never these keywords
 };
 
 /**
@@ -989,6 +998,23 @@ const WEAPON_ATTACHMENT_SCHEMA = {
   additionalProperties: false,
 };
 
+// #260: Ajv cannot express roll_min <= roll_max <= die; validateItems/validateItem add CATALOG_VALIDATORS.lifepath.
+const LIFEPATH_SCHEMA = {
+  type: 'object',
+  required: ['table', 'table_label', 'die', 'roll_min', 'roll_max', 'result'],
+  properties: {
+    table: { type: 'string', pattern: '^[a-z][a-z0-9_]{0,63}$', not: { enum: [...KEY_DENY] } },
+    table_label: { type: 'string', minLength: 1, maxLength: 120 },
+    role: { type: 'string', enum: [...CYBERPUNK_ROLES] },
+    die: { type: 'integer', enum: [6, 10] },
+    roll_min: { type: 'integer', minimum: 1, maximum: 10 },
+    roll_max: { type: 'integer', minimum: 1, maximum: 10 },
+    result: { type: 'string', minLength: 1, maxLength: 500 },
+    detail: { type: 'string', maxLength: 500 },
+  },
+  additionalProperties: false,
+};
+
 // ── Type interfaces ──────────────────────────────────────────────────────────
 type ExpansionJson = {
   sourcebook: string;
@@ -1058,6 +1084,18 @@ interface CategoryResult {
   items: unknown[];
 }
 
+/**
+ * Auto-retry replacement rule: a retry replaces the first pass only when it is better. Lifepath (T1-A5): more complete
+ * generic tables, or as many with more rows. Other categories: more rows (identical to the old `> 0` rule, since a
+ * suspicious non-lifepath category always has 0 rows).
+ */
+function retryWins(category: ValidCategory, retry: CategoryResult, first: CategoryResult): boolean {
+  if (category !== 'lifepath') return retry.metadata.count > first.metadata.count;
+  const r = countCompleteLifepathTables(retry.items as LifepathEntry[]);
+  const f = countCompleteLifepathTables(first.items as LifepathEntry[]);
+  return r > f || (r === f && retry.metadata.count > first.metadata.count);
+}
+
 // ── Compile Ajv validators once at module load ────────────────────────────────
 const ajv = new Ajv({ allErrors: false });
 const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
@@ -1072,7 +1110,17 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   'critical-injuries': ajv.compile(CRITICAL_INJURY_SCHEMA),
   ammunition: ajv.compile(AMMUNITION_SCHEMA),
   'weapon-attachments': ajv.compile(WEAPON_ATTACHMENT_SCHEMA),
+  lifepath: ajv.compile(LIFEPATH_SCHEMA),
 };
+
+/** Fixed validateItem error for a lifepath row that passes Ajv but fails the shared guard (T1-S1). */
+const LIFEPATH_GUARD_ERROR = '/ roll range or field out of bounds';
+
+/** Ajv schema plus, for lifepath, the shared catalog guard, so every written row also loads. */
+function passesSchema(category: ValidCategory, item: unknown): boolean {
+  if (!VALIDATORS[category](item)) return false;
+  return category !== 'lifepath' || CATALOG_VALIDATORS.lifepath(item);
+}
 
 // ── System prompt templates per category ─────────────────────────────────────
 const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
@@ -1225,6 +1273,16 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   does_not_stack_with?: string[];
   description?: string;
 }`,
+  lifepath: `interface LifepathEntry {
+  table: string;         // table slug (see the rule above)
+  table_label: string;   // the table heading or column header as printed
+  role?: 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy'; // role-based tables only
+  die: 6 | 10;           // from "Roll 1d6" / "Roll 1d10"
+  roll_min: number;      // the Roll cell; "1-2" gives roll_min 1, roll_max 2
+  roll_max: number;      // equal to roll_min for a single number
+  result: string;        // the cell text of this table's column
+  detail?: string;       // a second column that describes the result (e.g. languages, a description)
+}`,
 };
 
 /**
@@ -1268,6 +1326,16 @@ Ignore rules text, examples, character sheets, and anything that is not a skill 
   'critical-injuries': `CRITICAL RULE: Extract each row of a Critical Injury table ("Critical Injuries to the Body" or ` +
     `"Critical Injuries to the Head"; columns Roll (2d6), Injury, Injury Effect, Quick Fix, Treatment).
 Ignore rules text, examples, and any table that is not a Critical Injury table.`,
+  lifepath: `CRITICAL RULE: Extract each roll row of a Lifepath table (a table with a "Roll" column under a "Roll 1d6" or ` +
+    `"Roll 1d10" instruction). One record per printed row and column; never invent rows or values that are not printed.
+- A table with several result columns is split into one table per column (one record per row per column); a column ` +
+    `that only describes the previous column's result (e.g. languages for a region, a description) goes into detail.
+- Use these exact table slugs for the generic Lifepath tables: ${LIFEPATH_GENERIC_TABLES.join(', ')}. ` +
+    `The Enemies table splits into enemies_who, enemies_cause and enemies_power.
+- Role-based Lifepath tables get role set to the role and table "<role>_<heading slug>" (lowercase, underscores), ` +
+    `e.g. solo_type.
+- table_label is the printed heading or column header; die comes from the "Roll 1dX" instruction.
+Ignore rules text, examples, character sheets, and any table that is not a Lifepath table.`,
 };
 
 /** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
@@ -1380,6 +1448,7 @@ export class GameDataExtractor {
       const categories = targetCategories ?? VALID_CATEGORIES;
       const runCategories = new Set<ValidCategory>(categories);
       const itemCap = Math.max(1, Math.floor(options?.maxItemsPerCategory ?? MAX_ITEMS_PER_CATEGORY));
+      const capFor = (cat: ValidCategory) => (cat === 'lifepath' ? Math.max(itemCap, LIFEPATH_MIN_ITEM_CAP) : itemCap);
 
       // Targeted re-extract: read + shape-validate the existing file ONCE, before any worker or write.
       // Untouched categories (items and metadata) come only from this frozen snapshot, in checkpoints
@@ -1454,7 +1523,7 @@ export class GameDataExtractor {
       const categoryWorker = async () => {
         for (const cat of catIter) {
           try {
-            const result = await this.extractCategory(cat, normalized, sourceName, itemCap);
+            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat));
             try {
               const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
               if (warnings.length > 0) result.metadata.validation_warnings = warnings;
@@ -1513,8 +1582,8 @@ export class GameDataExtractor {
             // A throwing retry must never abort extract(): keep the first pass, flag it, continue.
             try {
               const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
-              const retry = await this.extractCategory(cat, context, sourceName, itemCap);
-              if (retry.metadata.count > 0) {
+              const retry = await this.extractCategory(cat, context, sourceName, capFor(cat));
+              if (retryWins(cat, retry, catResults[cat]!)) {
                 retry.metadata.auto_retried = true; // flag retry even on success
                 catResults[cat] = retry;            // retry succeeded — replace result
               } else {
@@ -1743,7 +1812,16 @@ export class GameDataExtractor {
       for (const cat of VALID_CATEGORIES) {
         const result = runCategories.has(cat) ? catResults[cat] : undefined;
         expansion[cat] = result ? this.stripConfidence(result.items) : [...(snapshot?.items[cat] ?? [])];
-        metaByCategory[cat] = result?.metadata ?? prevMeta[cat] ?? { status: 'failed', count: 0 };
+        const meta = result?.metadata ?? prevMeta[cat];
+        if (meta) {
+          metaByCategory[cat] = meta;
+        } else if (cat !== 'lifepath') {
+          metaByCategory[cat] = { status: 'failed', count: 0 };
+        } else if (!hasEvidence('lifepath', normalized)) {
+          // T1-A1: a file from before lifepath existed, outside this run: a book without lifepath evidence has none
+          // (success/0); one with evidence gets no entry until a run extracts it (never a made-up `failed`).
+          metaByCategory[cat] = { status: 'success', count: 0 };
+        }
       }
 
       // normalization_version and normalization_warnings are written unconditionally here,
@@ -2280,7 +2358,7 @@ export class GameDataExtractor {
 
       // Evidence categories (skills, critical-injuries): bounded evidence regex or Signal 1 only;
       // signals 2-4 would pull in every priced/table chunk.
-      if (evidenceCategory) return hasEvidence(category, chunk);
+      if (evidenceCategory) return chunkHasEvidence(category, chunk);
 
       // Signal 2: a section heading contains a category keyword.
       const headingLines = chunk.match(/^#{1,4} .+$/gm) ?? [];
@@ -2342,7 +2420,7 @@ export class GameDataExtractor {
     // Critical Injury table parser; the other new categories have no table pass.
     const tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
-      : this.parseTableItems(markdown, category);
+      : category === 'lifepath' ? [] : this.parseTableItems(markdown, category);
 
     // A complete injury parse (11 rows per location) needs no LLM pass.
     const injuryTableComplete = category === 'critical-injuries'
@@ -2461,6 +2539,17 @@ export class GameDataExtractor {
       incomplete_reason = `${valid.length} of ${FULL_INJURY_COUNT} critical injury rows extracted`;
     } else if (category === 'skills' && sourceName === CORE_SLUG && valid.length < CORE_SKILL_COUNT) {
       incomplete_reason = `${valid.length} of ${CORE_SKILL_COUNT} Core Rulebook skills extracted`;
+    } else if (category === 'lifepath' && sourceName === CORE_SLUG && evidence) {
+      // T1-A2: complete generic tables are counted, not slugs. Unlike skills/injuries a shortfall is not `success`:
+      // the release gate counts lifepath success, so missing tables must not pass it.
+      const complete = countCompleteLifepathTables(valid as LifepathEntry[]);
+      if (complete < LIFEPATH_GENERIC_TABLES.length) {
+        incomplete_reason = `${complete} of ${LIFEPATH_GENERIC_TABLES.length} Core Rulebook lifepath tables extracted`;
+        if (status === 'success' || status === 'failed') {
+          status = 'suspicious';
+          suspicious_reason = 'Core Rulebook lifepath tables missing or incomplete';
+        }
+      }
     }
 
     const metadata: ExtractionCategoryMetadata = {
@@ -2495,7 +2584,7 @@ export class GameDataExtractor {
     let warnCount = 0;
 
     for (const item of items) {
-      if (validate(item)) {
+      if (passesSchema(category, item)) {
         valid.push(item);
       } else {
         if (warnCount < 3 && validate.errors) {
@@ -2594,9 +2683,11 @@ Rules:
    */
   validateItem(category: ValidCategory, item: Record<string, unknown>): { valid: boolean; errors: string[] } {
     const valid = VALIDATORS[category](item) as boolean;
-    const errors = valid
-      ? []
-      : (VALIDATORS[category].errors ?? []).map(e => `${e.instancePath || '/'} ${e.message}`);
-    return { valid, errors };
+    if (!valid) {
+      return { valid, errors: (VALIDATORS[category].errors ?? []).map(e => `${e.instancePath || '/'} ${e.message}`) };
+    }
+    // T1-S1: the admin replace/approve paths must never write a lifepath row the loader would drop
+    if (!passesSchema(category, item)) return { valid: false, errors: [LIFEPATH_GUARD_ERROR] };
+    return { valid: true, errors: [] };
   }
 }
