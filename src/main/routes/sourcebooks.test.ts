@@ -866,9 +866,9 @@ describe('GET /api/sourcebooks/:id/items — corrupted metadata guard', () => {
   });
 });
 
-// ── #258 templates (stubs; plan .omc/02_plans/issue-258.md Phase 4) ──────────
+// ── #258 templates; #353: a 'template' row gets no pass-through ──────────
 describe('#258 templates', () => {
-  it('GET /catalog?category=weapons keeps source "template" items and still drops disabled sources', async () => {
+  it('GET /catalog?category=weapons drops a source "template" row like any disabled source (#353)', async () => {
     const services = createMockServices({
       gameDataService: {
         ...createMockServices().gameDataService,
@@ -881,8 +881,8 @@ describe('#258 templates', () => {
     });
     const res = await request(buildApp(services)).get('/api/sourcebooks/catalog?category=weapons');
     expect(res.status).toBe(200);
-    expect(res.body.count).toBe(2);
-    expect(res.body.items.map((i: { name: string }) => i.name).sort()).toEqual(['Core Item', '[EXAMPLE] Sample Pistol']);
+    expect(res.body.count).toBe(1);
+    expect(res.body.items.map((i: { name: string }) => i.name)).toEqual(['Core Item']);
   });
 
   it('POST /import with source_name "template" returns 400 (reserved)', async () => {

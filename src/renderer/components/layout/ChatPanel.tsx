@@ -45,6 +45,8 @@ import { useDiceStore } from '@/state/diceStore';
 import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
 import { architectureFollowUp } from '@/state/netrunErrors';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { useOnboardingStore } from '@/state/onboardingStore';
+import { CHAT_REMINDER, chatReminderVisible } from '@/components/onboarding/featureGate';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
@@ -373,6 +375,7 @@ export function ChatPanel() {
   const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
   const { contexts: gmContexts, registerContext, unregisterContext } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
+  const coreSignal = useOnboardingStore((s) => s.signal);
   const pendingRoll = useDiceStore((s) => s.pendingRoll);
   const setPendingRoll = useDiceStore((s) => s.setPendingRoll);
   const pendingIntentText = useDiceStore((s) => s.pendingIntentText);
@@ -852,6 +855,7 @@ export function ChatPanel() {
   };
 
   const isBrowsing = !!browsingSession;
+  const showCoreReminder = chatReminderVisible(coreSignal);
   const inputDisabled = isBrowsing || isStreaming || !activeCampaign;
 
   return (
@@ -863,6 +867,20 @@ export function ChatPanel() {
           <span className="text-sm font-semibold text-neon-cyan tracking-wider">GM CHAT</span>
         </div>
       </div>
+
+      {/* #353: fixed reminder while the Core Rulebook is not usable; chat stays fully usable. */}
+      {showCoreReminder && (
+        <div role="status" className="flex items-center gap-2 px-3 py-1.5 border-b border-border/50 bg-void/30 flex-shrink-0">
+          <span className="text-xs text-text-muted flex-1">{CHAT_REMINDER}</span>
+          <button
+            type="button"
+            onClick={() => useWindowManagerStore.getState().openWindow('sourcebooks')}
+            className="text-xs text-neon-cyan hover:underline shrink-0"
+          >
+            Open Sourcebooks
+          </button>
+        </div>
+      )}
 
       {/* Session sub-header */}
       {activeCampaign && (

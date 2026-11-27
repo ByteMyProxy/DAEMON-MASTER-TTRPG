@@ -15,12 +15,10 @@ type GameDataCache = Record<CatalogCategory, unknown[]>;
 export interface GameDataServiceOptions {
   baseDataDir?: string;
   expansionsDir?: string;
-  templatesDir?: string;
 }
 
 const DEFAULT_BASE_DATA_DIR = './src/shared/data/cyberpunk-red';
 const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
-const DEFAULT_TEMPLATES_DIR = './src/shared/data/templates';
 
 // SEC: Explicit allowlist of valid category keys — prevents prototype pollution
 // and injection of unexpected keys from expansion files (A08 mitigation)
@@ -40,9 +38,6 @@ export class GameDataService {
   private readonly expansionsDir: string;
   private readonly stagingDir: string;
   private readonly baseCatalogs: Record<CatalogCategory, string>;
-  private readonly templatesDir: string;
-  private readonly templateCatalogs: Record<CatalogCategory, string>;
-  private templatesDirMissingLogged = false;
   private readonly bootEpoch = Date.now();
   private reloadCount = 0;
   private coreStatus: CoreRulebookStatus = 'not_imported';
@@ -53,7 +48,7 @@ export class GameDataService {
   private readonly categoryJsonCache = new Map<CatalogCategory, string>();
 
   // SEC: `opts` is a developer/test-supplied constructor option (injectable dirs for tests: baseDataDir,
-  // expansionsDir, templatesDir), never request input: server.ts passes no options and uses the fixed DEFAULT_*
+  // expansionsDir), never request input: server.ts passes no options and uses the fixed DEFAULT_*
   // dirs. The join suffixes below are constants ('staging', CATALOG_CATEGORIES keys), so there is no
   // user-controlled path segment.
   constructor(private correctionStore?: CorrectionStoreService, opts: GameDataServiceOptions = {}) {
@@ -63,10 +58,6 @@ export class GameDataService {
     const catalogs = {} as Record<CatalogCategory, string>;
     for (const key of CATALOG_CATEGORIES) catalogs[key] = path.join(this.baseDir, `${key}.json`); // nosemgrep: path-join-resolve-traversal -- key comes from the CATALOG_CATEGORIES constant tuple, baseDir is code-supplied
     this.baseCatalogs = catalogs;
-    this.templatesDir = path.resolve(opts.templatesDir ?? DEFAULT_TEMPLATES_DIR); // nosemgrep: path-join-resolve-traversal -- constructor option set by code/tests only, not request input
-    const templates = {} as Record<CatalogCategory, string>;
-    for (const key of CATALOG_CATEGORIES) templates[key] = path.join(this.templatesDir, `${key}.json`); // nosemgrep: path-join-resolve-traversal -- key comes from the CATALOG_CATEGORIES constant tuple, templatesDir is code-supplied
-    this.templateCatalogs = templates;
   }
 
   init(): void {
@@ -88,7 +79,7 @@ export class GameDataService {
     const expansionFiles = fs.existsSync(this.expansionsDir)
       ? fs.readdirSync(this.expansionsDir)
           .filter(f => f.endsWith('.json'))
-          // SEC (#258 S2): reserved names can never be an expansion slug, so source 'template' only ever comes from templatesDir.
+          // SEC (#258 S2): reserved names can never be an expansion slug, and source 'template' is never produced at runtime (#353).
           .filter(f => {
             const reserved = RESERVED_SOURCE_NAMES.has(path.basename(f, '.json'));
             if (reserved) console.warn(`[GameDataService] Skipping expansion ${path.basename(f)}: reserved source name`);
@@ -193,10 +184,6 @@ export class GameDataService {
     // first, so a supplement can never shadow a core/base injury (location|roll) or skill (name).
     this.dedupByPrecedence(base);
 
-    // Read + validate every template file now, BEFORE the overlay: a malformed template then throws before
-    // the overlay writes markApplied/markStale to the DB for a load that would be discarded (#258).
-    const templates = this.readTemplates();
-
     // Apply correction overlay: re-apply active admin corrections.
     if (this.correctionStore) {
       this.applyOverlay(base);
@@ -210,16 +197,6 @@ export class GameDataService {
     // until #261 removes this block.
     if (skipBase) this.appendBaseProgramFallback(base);
 
-    // Example templates fill a category only while it has no real data. Attached AFTER the overlay and the
-    // programs fallback on purpose (#258 decision 4): corrections never see template items.
-    const filled: CatalogCategory[] = [];
-    for (const key of CATALOG_CATEGORIES) {
-      if (base[key].length === 0 && templates[key].length > 0) {
-        base[key].push(...templates[key]);
-        filled.push(key);
-      }
-    }
-
     this.cache = base;
     // Assigned with the cache, so a failed load never changes it (#254). Only core-file items count.
     this.coreStatus = !skipBase
@@ -227,8 +204,7 @@ export class GameDataService {
       : CATALOG_CATEGORIES.some(k => coreValidCount[k] > 0) ? 'loaded' : 'no_items';
     this.categoryJsonCache.clear();
     this.reloadCount++;
-    console.log(`[GameDataService] Loaded: ${CATALOG_CATEGORIES.map(k => `${k}=${base[k].length}`).join(', ')}` +
-      (filled.length > 0 ? ` (example templates: ${filled.join(', ')})` : ''));
+    console.log(`[GameDataService] Loaded: ${CATALOG_CATEGORIES.map(k => `${k}=${base[k].length}`).join(', ')}`);
   }
 
   /**
@@ -270,35 +246,6 @@ export class GameDataService {
       (pk !== undefined && precedenceKey(category, it) === pk) ||
       (ik !== undefined && catalogItemKey(category, it)?.toLowerCase() === ik)
     ));
-  }
-
-  /**
-   * Read and validate all template files (#258). ENOENT -> [] (one log line when the whole directory is missing);
-   * malformed JSON throws (decision 1). Items are tagged source 'template', run through the same validators as
-   * expansion items, and are fresh objects on every call, so a mutation never survives a reload.
-   */
-  private readTemplates(): Record<CatalogCategory, Array<Record<string, unknown>>> {
-    const out = {} as Record<CatalogCategory, Array<Record<string, unknown>>>;
-    if (!fs.existsSync(this.templatesDir)) {
-      if (!this.templatesDirMissingLogged) {
-        console.log(`[GameDataService] template dir not found, skipping templates: ${this.templatesDir}`);
-        this.templatesDirMissingLogged = true;
-      }
-      for (const key of CATALOG_CATEGORIES) out[key] = [];
-      return out;
-    }
-    for (const key of CATALOG_CATEGORIES) {
-      const raw = this.readCategoryFile(this.templateCatalogs[key], key, 'template');
-      const tagged = raw
-        .filter(i => typeof i === 'object' && i !== null && !Array.isArray(i))
-        .map(i => ({ ...stripProtoKeys(i as Record<string, unknown>), source: 'template' }));
-      const isValid = EXPANSION_VALIDATORS[key] as (i: unknown) => boolean; // plain predicate: no type-guard narrowing of the tagged records
-      out[key] = tagged.filter(i => isValid(i));
-      if (out[key].length < tagged.length) {
-        console.warn(`[GameDataService] Skipped ${tagged.length - out[key].length} invalid ${key} template items`);
-      }
-    }
-    return out;
   }
 
   /**
@@ -346,7 +293,7 @@ export class GameDataService {
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
     let item: Record<string, unknown> = stripProtoKeys(parsed as Record<string, unknown>);
     // SEC (#258): 'template' is a reserved sentinel that several consumers trust (catalog filter, RAG/audit exclusion,
-    // first-run banner). Only readTemplates() may produce it, so a correction payload can never carry it.
+    // first-run banner). Nothing produces it at runtime (#353), so a correction payload can never carry it.
     if (item.source === 'template') return null;
     let expectedName = c.item_name;
     if (category === 'critical-injuries') {
@@ -490,7 +437,7 @@ export class GameDataService {
    * Read a JSON file. ENOENT -> null with one log line per path; any other read error or invalid JSON throws an
    * Error that names the file (the underlying error is the `cause`, never part of the message: it can quote file text).
    */
-  private readJson(filePath: string, label: 'base catalog' | 'template'): unknown {
+  private readJson(filePath: string, label: 'base catalog'): unknown {
     let raw: string;
     try {
       raw = fs.readFileSync(filePath, 'utf-8');
@@ -512,7 +459,7 @@ export class GameDataService {
   }
 
   /** Read one category file as an array ('critical-injuries' is normalized to flat records). */
-  private readCategoryFile(filePath: string, key: CatalogCategory, label: 'base catalog' | 'template'): unknown[] {
+  private readCategoryFile(filePath: string, key: CatalogCategory, label: 'base catalog'): unknown[] {
     const parsed = this.readJson(filePath, label);
     if (parsed === null) return [];
     if (key === 'critical-injuries') return normalizeCriticalInjuries(parsed);
@@ -529,7 +476,7 @@ export class GameDataService {
     return this.readCategoryFile(this.baseCatalogs[key], key, 'base catalog');
   }
 
-  /** Raw base catalog for one category (no templates, expansions or overlay). ENOENT -> []. Throws on malformed JSON. */
+  /** Raw base catalog for one category (no expansions or overlay). ENOENT -> []. Throws on malformed JSON. */
   getBaseCatalog(key: CatalogCategory): unknown[] {
     return this.readCategory(key);
   }
