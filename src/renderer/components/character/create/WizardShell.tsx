@@ -10,6 +10,7 @@ import { StepProgress } from './StepProgress';
 import { randomizeStats, randomizeSkills } from './randomize';
 import { mergeSkills } from './mergeSkills';
 import { getSkills } from '@shared/data/GameDataLoader';
+import { useCatalogStore } from '@/state/catalogStore';
 import { StepBasics } from './StepBasics';
 import { StepStats } from './StepStats';
 import { StepSkills } from './StepSkills';
@@ -49,7 +50,9 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
     wizardReducer,
     initialCharacter ? buildWizardStateFromCharacter(initialCharacter) : initialWizardState
   );
-  const warnings = useMemo(() => checkCompliance(state), [state]);
+  // snapshotVersion: compliance prices items from the catalog snapshot, so an import re-checks the same state.
+  const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
+  const warnings = useMemo(() => checkCompliance(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const [warningsOpen, setWarningsOpen] = useState(false);
 
   // Escape key blurs any focused input/textarea/select

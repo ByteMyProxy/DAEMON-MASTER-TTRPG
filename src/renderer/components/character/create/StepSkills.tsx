@@ -15,7 +15,9 @@ import {
 } from './wizardState';
 import { SKILL_POINTS_TOTAL, skillCreationCost } from './compliance';
 import { mergeSkills, needsFullSkillList } from './mergeSkills';
-import { getSkills } from '@shared/data/GameDataLoader';
+import { CatalogNotice } from './CatalogNotice';
+import { useWizardCatalog } from './useWizardCatalog';
+import { catalogAvailability } from './wizardCatalog';
 import { characterSkillName } from '@shared/rules/improvement';
 import type { StepProps } from './WizardShell';
 import type { CharacterSkill, CharacterCyberware } from '@shared/types/character';
@@ -99,10 +101,13 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   );
   const [searchTerm, setSearchTerm] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  // Shared catalog snapshot; catalog.skills changes identity on every new snapshot (import without reload).
+  const { catalog, status, snapshotVersion } = useWizardCatalog();
+  const catalogSkills = catalog.skills;
 
   // Build skill description lookup from JSON
   const skillDescriptions = useMemo(() => {
-    const allSkills = getSkills();
+    const allSkills = catalogSkills;
     const map = new Map<string, string>();
     allSkills.forEach((s) => {
       map.set(s.name, s.description);
@@ -110,12 +115,12 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
       if (mappedName !== s.name) map.set(mappedName, s.description);
     });
     return map;
-  }, []);
+  }, [catalogSkills]);
 
   // Merge state skills with all catalog skills (core first, deduped, capped)
   const mergedSkills = useMemo(
-    () => mergeSkills(getSkills(), state.character.skills || []),
-    [state.character.skills]
+    () => mergeSkills(catalogSkills, state.character.skills || []),
+    [catalogSkills, state.character.skills]
   );
 
   // Load the full catalog skill list once while only the basics + cultural language exist.
@@ -129,7 +134,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 
   // Group skills by category
   const groupedSkills = useMemo(() => {
-    const allSkills = getSkills();
+    const allSkills = catalogSkills;
     const categoryMap = new Map<string, Skill>();
 
     allSkills.forEach((skill) => {
@@ -154,7 +159,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     });
 
     return groups;
-  }, [mergedSkills]);
+  }, [catalogSkills, mergedSkills]);
 
   // Auto-collapse groups where all skills are locked
   useEffect(() => {
@@ -303,6 +308,8 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 
   return (
     <div className="space-y-4">
+      {/* Basic skills stay editable when the catalog has no skills */}
+      <CatalogNotice availability={catalogAvailability(status, snapshotVersion, catalogSkills)} label="skills" />
       {/* Sticky header: search + points + column labels */}
       <div className="sticky top-0 z-10 bg-void pb-2 space-y-3">
         {/* Search with operator tooltip */}

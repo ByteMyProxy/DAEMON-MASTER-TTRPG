@@ -6,9 +6,11 @@ import { BudgetTracker } from './BudgetTracker';
 import {
   getDerivedValues,
   computeEquipmentBudget,
+  startingMoney,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
 } from './compliance';
+import { useCatalogStore } from '@/state/catalogStore';
 import { STAT_NAMES } from './wizardState';
 import { getArmor } from '@shared/data/GameDataLoader';
 import type { StepProps } from './WizardShell';
@@ -38,7 +40,9 @@ function SectionHeader({ title, onEdit }: { title: string; onEdit: () => void })
 export function StepReview({ state, dispatch, warnings }: StepProps) {
   const stats = state.character.stats ?? {};
   const derived = useMemo(() => getDerivedValues(stats), [stats]);
-  const budget = useMemo(() => computeEquipmentBudget(state), [state]);
+  // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
+  const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
+  const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skills = state.character.skills ?? [];
   const weapons = (state.character.weapons ?? []).filter(
@@ -75,8 +79,8 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
     [skills]
   );
 
-  // Remaining money
-  const moneyRemaining = Math.max(0, EQUIPMENT_BUDGET - budget.spent);
+  // Remaining money (same rule as the saved character, see startingMoney)
+  const moneyRemaining = startingMoney(state, budget);
 
   return (
     <div className="space-y-6">

@@ -8,8 +8,10 @@ interface CatalogResponse {
   categories: Partial<Record<CatalogCategory, unknown>>;
 }
 
+export type CatalogStatus = 'idle' | 'loading' | 'ready' | 'error';
+
 interface CatalogState {
-  status: 'idle' | 'loading' | 'ready' | 'error';
+  status: CatalogStatus;
   /** Opaque server catalogVersion of the applied snapshot (set only from the /api/catalog body). */
   snapshotVersion: string | null;
   /** True only after a successful load whose categories are all empty, or hold nothing but example templates (#258). */
