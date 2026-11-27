@@ -7,7 +7,7 @@ import {
   stabilizationDv, woundState,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
-import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
+import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
 
 export const ATTACK_KIND_LABELS: Readonly<Record<AttackKind, string>> = {
@@ -22,6 +22,40 @@ export function weaponAttackKind(skill: string | undefined): AttackKind {
   if (skill === 'Melee Weapon') return 'melee';
   if (skill === 'Brawling') return 'brawling';
   return 'ranged';
+}
+
+/**
+ * Attack kinds a weapon allows. A known skill decides; without one the weapon type does (RAW: "Melee weapons use the
+ * Melee Weapon Skill to attack"; "Exotic Weapons: Melee or Ranged"), and exotic or unknown offers both.
+ */
+export function weaponAttackKinds(skill: string | undefined, type: CharacterWeapon['type'] | undefined): AttackKind[] {
+  if (skill !== undefined) return [weaponAttackKind(skill)];
+  if (type === 'melee') return ['melee'];
+  if (type === 'ranged') return ['ranged'];
+  return ['ranged', 'melee'];
+}
+
+/** Skill for a weapon attack: the catalog skill, else Melee Weapon for melee; null when the player must choose. */
+export function weaponAttackSkill(kind: AttackKind, catalogSkill: string | undefined): string | null {
+  if (catalogSkill !== undefined) return catalogSkill;
+  return kind === 'melee' ? 'Melee Weapon' : null;
+}
+
+/** RAW Weapon Skills of ranged weapons (Core Rulebook weapon tables); Autofire replaces them only for Autofire. */
+export const RANGED_WEAPON_SKILLS = ['Archery', 'Handgun', 'Heavy Weapons', 'Shoulder Arms'] as const;
+
+/** Each RAW ranged weapon skill with the character's level; 0 when the character lacks it (RAW: STAT + 1d10). */
+export function rangedSkillChoices(character: CyberpunkCharacter): { name: string; level: number }[] {
+  return RANGED_WEAPON_SKILLS.map((name) => ({ name, level: skillLevel(character, name) ?? 0 }));
+}
+
+export const WEAPON_SKILL_UNKNOWN_TEXT =
+  'This weapon is not in the current catalog, so its skill is unknown. Choose the skill to attack with.';
+export const WEAPON_SKILL_UNLISTED_TEXT = "This weapon's catalog entry lists no skill. Choose the skill to attack with.";
+
+/** Fixed text shown when a weapon's skill is unknown: the catalog row lists none, or the weapon is not in the catalog. */
+export function weaponSkillNotice(hasCatalogRow: boolean): string {
+  return hasCatalogRow ? WEAPON_SKILL_UNLISTED_TEXT : WEAPON_SKILL_UNKNOWN_TEXT;
 }
 
 /** Melee Weapon, Brawling and Martial Arts are DEX skills; ranged attacks use REF. */
@@ -54,8 +88,13 @@ export function martialArtsLevel(character: CyberpunkCharacter): number {
  * and Martial Arts only when the character has the skill. A ranged weapon cannot be used in melee, so
  * only possible combinations are offered.
  */
-export function attackKindOptions(weaponSkill: string | undefined, hasWeapon: boolean, martialArts: number): AttackKind[] {
-  const kinds: AttackKind[] = hasWeapon ? [weaponAttackKind(weaponSkill)] : [];
+export function attackKindOptions(
+  weaponSkill: string | undefined,
+  hasWeapon: boolean,
+  martialArts: number,
+  weaponType?: CharacterWeapon['type'],
+): AttackKind[] {
+  const kinds: AttackKind[] = hasWeapon ? weaponAttackKinds(weaponSkill, weaponType) : [];
   if (!kinds.includes('brawling')) kinds.push('brawling');
   if (martialArts >= 1) kinds.push('martial_arts');
   return kinds;

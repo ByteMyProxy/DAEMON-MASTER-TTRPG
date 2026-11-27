@@ -15,7 +15,7 @@ import {
 } from './wizardState';
 import { SKILL_POINTS_TOTAL, skillCreationCost } from './compliance';
 import { mergeSkills, needsFullSkillList } from './mergeSkills';
-import { CatalogNotice } from './CatalogNotice';
+import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import { characterSkillName } from '@shared/rules/improvement';

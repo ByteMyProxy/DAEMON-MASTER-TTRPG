@@ -1,0 +1,61 @@
+// Issue #252 Phase 2. Category literal is the normalised 'weapon' (A8).
+import { describe, it, expect } from 'vitest';
+import { detailStatRows, safeParseItemData, detailDescription } from './gearDetail';
+
+const pairs = (rows: { label: string; value: string }[]) => rows.map(r => [r.label, r.value]);
+
+describe('detailStatRows', () => {
+  it("weapon, no entry, parsed {damage:'2d6',rof:2,magazine:12,skill:'Handgun',concealable:true}", () => {
+    expect(pairs(detailStatRows('weapon', undefined, { damage: '2d6', rof: 2, magazine: 12, skill: 'Handgun', concealable: true })))
+      .toEqual([['Damage', '2d6'], ['ROF', '2'], ['Magazine', '12'], ['Skill', 'Handgun'], ['Conceal', 'Yes']]);
+  });
+  it("weapon, no entry, wizard-seeded parsed {name:'X',type:'ranged',damage:'3d6',equipped:true}", () => {
+    expect(pairs(detailStatRows('weapon', undefined, { name: 'X', type: 'ranged', damage: '3d6', equipped: true })))
+      .toEqual([['Damage', '3d6']]);
+  });
+  it("weapon entry {damage:'2d6',rof:2,skill:'Handgun',concealable:true}, parsed {damage:'9d9'}", () => {
+    expect(pairs(detailStatRows('weapon', { damage: '2d6', rof: 2, skill: 'Handgun', concealable: true }, { damage: '9d9' })))
+      .toEqual([['Damage', '2d6'], ['ROF', '2'], ['Skill', 'Handgun'], ['Conceal', 'Yes']]);
+  });
+  it("weapon entry without skill/concealable {damage:'2d6',rof:1}", () => {
+    expect(pairs(detailStatRows('weapon', { damage: '2d6', rof: 1 }, {}))).toEqual([['Damage', '2d6'], ['ROF', '1']]);
+  });
+  it("weapon entry {damage:'2d6',rof:1,concealable:false}", () => {
+    expect(pairs(detailStatRows('weapon', { damage: '2d6', rof: 1, concealable: false }, {})))
+      .toEqual([['Damage', '2d6'], ['ROF', '1'], ['Conceal', 'No']]);
+  });
+  it("armor, no entry, parsed {sp:11,covers:['head','body'],penalty:0}", () => {
+    expect(pairs(detailStatRows('armor', undefined, { sp: 11, covers: ['head', 'body'], penalty: 0 })))
+      .toEqual([['SP', '11'], ['Covers', 'head / body']]);
+  });
+  it("armor, no entry, parsed {sp:'11',covers:'head'}", () => {
+    expect(detailStatRows('armor', undefined, { sp: '11', covers: 'head' })).toEqual([]);
+  });
+  it("cyberware, no entry, parsed {humanity_loss:'0',install:'mall',type:'neuralware'}", () => {
+    expect(pairs(detailStatRows('cyberware', undefined, { humanity_loss: '0', install: 'mall', type: 'neuralware' })))
+      .toEqual([['Hum. Loss', 'None'], ['Install', 'mall'], ['Type', 'neuralware']]);
+  });
+  it('programs, no entry, parsed {slot_cost:1,stats:{atk:2,def:0,rez:0}}', () => {
+    expect(pairs(detailStatRows('programs', undefined, { slot_cost: 1, stats: { atk: 2, def: 0, rez: 0 } })))
+      .toEqual([['Slots', '1'], ['ATK', '2']]);
+  });
+  it('other category', () => {
+    expect(detailStatRows('gear', undefined, { damage: '2d6', sp: 11 })).toEqual([]);
+  });
+});
+
+describe('safeParseItemData / detailDescription', () => {
+  it("'not json'; '[1]'; '{\"__proto__\":{\"x\":1}}'", () => {
+    expect(safeParseItemData('not json')).toEqual({});
+    const arr = safeParseItemData('[1]');
+    expect(typeof arr).toBe('object');
+    expect(Object.prototype.hasOwnProperty.call(arr, '__proto__')).toBe(false);
+    const proto = safeParseItemData('{"__proto__":{"x":1}}');
+    expect(Object.prototype.hasOwnProperty.call(proto, '__proto__')).toBe(false);
+    expect((proto as { x?: unknown }).x).toBeUndefined();
+  });
+  it("programs entry {description:'D'}; no entry, parsed {description:'P'}", () => {
+    expect(detailDescription({ description: 'D' }, {})).toBe('D');
+    expect(detailDescription(undefined, { description: 'P' })).toBe('P');
+  });
+});

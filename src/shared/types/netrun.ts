@@ -1,11 +1,15 @@
 // ICE Classification (Cyberpunk Red) — RAG/PDF-verified:
 // Anti-Personnel ICE: targets Netrunner's brain/stats (Raven, Wisp, Scorpion, Asp, Skunk, Hellhound, Liche, Kraken, Giant)
 // Anti-Program ICE: targets cyberdeck programs (Dragon, Killer, Sabertooth)
-export type ICEType =
-  | 'raven' | 'wisp' | 'scorpion' | 'asp' | 'hellhound' | 'skunk' | 'liche' | 'kraken' | 'giant'
-  | 'sabertooth' | 'killer' | 'dragon';
+/** Every Black ICE type the netrunning engine can run; the single list shared by backend and renderer. */
+export const ICE_TYPES = [
+  'raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant',
+  'sabertooth', 'killer', 'dragon',
+] as const;
+export type ICEType = typeof ICE_TYPES[number];
 
-export type ICEStatus = 'active' | 'derezzed' | 'destroyed' | 'bypassed';
+export const ICE_STATUSES = ['active', 'derezzed', 'destroyed', 'bypassed'] as const;
+export type ICEStatus = typeof ICE_STATUSES[number];
 
 export type ProgramType = 'booster' | 'defender' | 'attacker' | 'anti_program' | 'anti_personnel' | 'hardware';
 

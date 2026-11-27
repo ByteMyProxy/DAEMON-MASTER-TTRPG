@@ -42,7 +42,7 @@ const CYBERWARE_CATEGORIES = ['neuralware', 'cyberoptics', 'cyberaudio', 'intern
 const INSTALL_TYPES = ['mall', 'clinic', 'hospital'];
 const LIMB_TYPES = ['arm', 'leg', 'both', 'covering'];
 const GEAR_QUALITIES = ['poor', 'standard', 'excellent'];
-const PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'];
+export const PROGRAM_TYPES: readonly string[] = ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'];
 const COMBAT_PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice'];
 /** Skill categories; shared with the extractor's SKILL_SCHEMA enum. */
 export const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'fighting', 'performance', 'ranged_weapon', 'social', 'technique'] as const;
