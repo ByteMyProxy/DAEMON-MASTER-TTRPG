@@ -38,4 +38,11 @@ describe('readWizardCatalog', () => {
     expect(catalog.weapons[0].name).toBe('Ghost Gun');
     expect(catalog.armor).toHaveLength(0);
   });
+
+  it('carries the hydrated lifepath rows and an empty lifepath list before hydration (#260)', () => {
+    expect(readWizardCatalog().lifepath).toEqual([]);
+    const row = { table: 'personality', table_label: 'Personality', die: 10, roll_min: 1, roll_max: 1, result: 'Synthetic' };
+    setCatalogSnapshot({ lifepath: [row, { ...row, roll_min: 0 }] });
+    expect(readWizardCatalog().lifepath).toEqual([row]);
+  });
 });

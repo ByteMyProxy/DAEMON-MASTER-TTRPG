@@ -12,7 +12,7 @@ import { DatabaseService } from './database/sqlite.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
 ];
 
 // ── Valid fixtures (one per category) ────────────────────────────────────────
@@ -109,7 +109,7 @@ function upsert(store: CorrectionStoreService, category: string, item_name: stri
 }
 
 describe('GameDataService catalog extension (#250 phase 1)', () => {
-  it('init() with an empty baseDataDir does not throw and getCounts() reports 0 for all 11 categories', () => {
+  it('init() with an empty baseDataDir does not throw and getCounts() reports 0 for every category', () => {
     const { svc } = setup();
     expect(() => svc.init()).not.toThrow();
     const counts = svc.getCounts();
@@ -465,7 +465,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
 });
 
 describe('GameDataService.getCategoryJson (#250 phase 2)', () => {
-  it('getCategoryJson cache never exceeds 11 entries after 20 distinct route filters, and is rebuilt after reloadGameData()', () => {
+  it('getCategoryJson cache never exceeds one entry per category after 20 distinct route filters, and is rebuilt after reloadGameData()', () => {
     const { svc, expansionsDir } = setup({ base: { weapons: [W], armor: [A], skills: [S] } });
     svc.init();
     const cacheSize = () => (svc as unknown as { categoryJsonCache: Map<string, string> }).categoryJsonCache.size;
@@ -477,10 +477,10 @@ describe('GameDataService.getCategoryJson (#250 phase 2)', () => {
     const stringify = vi.spyOn(JSON, 'stringify');
     for (const f of filters) {
       for (const key of f) svc.getCategoryJson(key as Parameters<typeof svc.getCategoryJson>[0]);
-      expect(cacheSize()).toBeLessThanOrEqual(11);
+      expect(cacheSize()).toBeLessThanOrEqual(ALL_KEYS.length);
     }
-    expect(cacheSize()).toBe(11);
-    expect(stringify).toHaveBeenCalledTimes(11); // memoized: one serialization per category
+    expect(cacheSize()).toBe(ALL_KEYS.length);
+    expect(stringify).toHaveBeenCalledTimes(ALL_KEYS.length); // memoized: one serialization per category
     stringify.mockRestore();
     expect(JSON.parse(svc.getCategoryJson('weapons'))).toEqual([W]);
 

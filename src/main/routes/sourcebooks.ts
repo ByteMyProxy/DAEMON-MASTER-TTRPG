@@ -72,18 +72,8 @@ const EXTRACTION_CATEGORY_SCHEMA = {
 const validateExtractionMetadata = ajv.compile({
   type: 'object',
   properties: {
-    weapons:   EXTRACTION_CATEGORY_SCHEMA,
-    cyberware: EXTRACTION_CATEGORY_SCHEMA,
-    gear:      EXTRACTION_CATEGORY_SCHEMA,
-    armor:     EXTRACTION_CATEGORY_SCHEMA,
-    fashion:   EXTRACTION_CATEGORY_SCHEMA,
-    programs:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
-    vehicles:  EXTRACTION_CATEGORY_SCHEMA,   // optional: absent in pre-v111 expansion files
-    // #259: optional, absent in files extracted before the 4 new categories
-    skills:               EXTRACTION_CATEGORY_SCHEMA,
-    'critical-injuries':  EXTRACTION_CATEGORY_SCHEMA,
-    ammunition:           EXTRACTION_CATEGORY_SCHEMA,
-    'weapon-attachments': EXTRACTION_CATEGORY_SCHEMA,
+    // One entry per catalog category (#260: generated so a new category cannot be rejected by additionalProperties)
+    ...Object.fromEntries(CATALOG_CATEGORIES.map(c => [c, EXTRACTION_CATEGORY_SCHEMA])),
     extracted_at:            { type: 'string' },
     expected_categories:     { type: 'array', items: { type: 'string' } },
     normalization_version:   { type: 'number' },

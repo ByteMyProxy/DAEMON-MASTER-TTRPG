@@ -1,6 +1,9 @@
 import type { CampaignTone } from './campaign.js';
 
-export type CyberpunkRole = 'Solo' | 'Netrunner' | 'Tech' | 'Medtech' | 'Media' | 'Exec' | 'Lawman' | 'Fixer' | 'Nomad' | 'Rockerboy';
+/** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
+export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
+
+export type CyberpunkRole = typeof CYBERPUNK_ROLES[number];
 
 /** Per-role ability metadata. Add new roles here to extend role ability support. */
 export const ROLE_ABILITIES: Record<CyberpunkRole, { name: string; stat: string }> = {

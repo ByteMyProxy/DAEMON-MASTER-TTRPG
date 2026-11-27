@@ -1,5 +1,5 @@
 import { isImportActive } from '@shared/types/rag';
-import { CORE_SLUG } from '@shared/types/gamedata';
+import { CATALOG_CATEGORIES, CORE_SLUG } from '@shared/types/gamedata';
 import type { OnboardingSignal } from '@/state/onboardingStore';
 import type { UploadedSourcebook } from '@/state/sourcebookStore';
 import type { CatalogStatus } from '@/state/catalogStore';
@@ -10,7 +10,7 @@ export type ImportStep = 'queued' | 'extracting' | 'staged' | 'converting' | 'in
 export interface OnboardingState {
   kind: OnboardingKind;
   step?: ImportStep;
-  /** Extraction counts, only when both are integers in 0..11 and done <= total. */
+  /** Extraction counts, only when both are integers in 0..MAX_CATEGORIES (the catalog category count) and done <= total. */
   done?: number;
   total?: number;
 }
@@ -22,7 +22,7 @@ export interface OnboardingInput {
   catalogStatus: CatalogStatus;
 }
 
-const MAX_CATEGORIES = 11;
+export const MAX_CATEGORIES = CATALOG_CATEGORIES.length;
 const DISMISS_KEY = 'dm-onboarding-dismissed';
 
 const isCount = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= MAX_CATEGORIES;

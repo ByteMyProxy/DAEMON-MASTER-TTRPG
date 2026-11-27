@@ -93,6 +93,7 @@ export interface ExtractionMetadata {
   'critical-injuries'?: ExtractionCategoryMetadata;
   ammunition?: ExtractionCategoryMetadata;
   'weapon-attachments'?: ExtractionCategoryMetadata;
+  lifepath?: ExtractionCategoryMetadata;   // #260: optional, absent in files extracted before lifepath existed
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;

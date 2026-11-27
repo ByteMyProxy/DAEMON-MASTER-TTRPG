@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { claimForRenorm, strandedDoneStatus, pickRenormRows, readStagingHash } from './startupExtraction.js';
+import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash } from './startupExtraction.js';
 import { getDataDir } from './dataDir.js';
 
 const CURRENT = 5;
@@ -22,6 +22,8 @@ describe('claimForRenorm', () => {
   const addDoc = (id: string, source: string, status: string) =>
     raw.prepare("INSERT INTO documents (id, scope, source_name, game_data_status) VALUES (?, 'global', ?, ?)").run(id, source, status);
   const writeExpansion = (source: string, version: number | undefined) =>
+    // source is a literal fixture name in a temp dir; no external input reaches this path.
+    // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
     fs.writeFileSync(path.join(expansionDir, `${source}.json`), JSON.stringify({
       extraction_metadata: version === undefined ? {} : { normalization_version: version },
     }));
@@ -271,5 +273,24 @@ describe('strandedDoneStatus', () => {
   it('is extraction_complete for an unparsable shape (never claims "no data" without evidence)', () => {
     expect(strandedDoneStatus(null)).toBe('extraction_complete');
     expect(strandedDoneStatus('oops')).toBe('extraction_complete');
+  });
+});
+
+describe('phaseBSplit (#260 T1-A8)', () => {
+  const ELEVEN = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles', 'skills', 'critical-injuries', 'ammunition', 'weapon-attachments'];
+
+  it('a pre-lifepath file with 11 success entries resumes lifepath only', () => {
+    const meta = Object.fromEntries(ELEVEN.map(c => [c, { status: 'success', count: 0 }]));
+    const { done, pending } = phaseBSplit(meta);
+    expect(pending).toEqual(['lifepath']);
+    expect([...done].sort()).toEqual([...ELEVEN].sort());
+  });
+
+  it('non-success, missing and malformed entries are pending; a non-object is all pending', () => {
+    const { pending } = phaseBSplit({ weapons: { status: 'failed' }, armor: 'success', lifepath: { status: 'success' } });
+    expect(pending).toContain('weapons');
+    expect(pending).toContain('armor');
+    expect(pending).not.toContain('lifepath');
+    expect(phaseBSplit(null).done).toEqual([]);
   });
 });

@@ -1,3 +1,5 @@
+import type { CyberpunkRole } from './character.js';
+
 export interface Weapon {
   name: string;
   type: 'melee' | 'ranged' | 'exotic';
@@ -183,12 +185,58 @@ export interface Fashion {
   source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
-export interface LifepathTable {
-  category: string;
-  entries: { roll: string; result: string; description?: string }[];
+/**
+ * Flat lifepath record (#260): one per printed roll row of a Core Rulebook lifepath table, extracted from the
+ * player's own book at import (no lifepath data ships). A multi-column roll table is split one `table` per column.
+ */
+export interface LifepathEntry {
+  table: string;        // slug /^[a-z][a-z0-9_]{0,63}$/, e.g. 'cultural_origins', 'enemies_cause', 'solo_type'
+  table_label: string;  // heading or column header as printed, <=120
+  role?: CyberpunkRole; // only for role-based tables
+  die: 6 | 10;
+  roll_min: number;     // integer 1..die
+  roll_max: number;     // integer roll_min..die (range rows such as '1-2')
+  result: string;       // cell text, non-empty, <=500
+  detail?: string;      // second column where the table has one (e.g. languages), <=500
+  source?: string;      // load-time expansion tag
 }
 
-export type LifepathData = Record<string, LifepathTable>;
+/** The generic Core Rulebook lifepath tables (19, PDF p.46-54), in roller order (completeness counts complete tables of these). */
+export const LIFEPATH_GENERIC_TABLES = [
+  'cultural_origins', 'personality', 'clothing_style', 'hairstyle', 'affectation', 'values_most',
+  'feel_about_people', 'valued_person', 'valued_possession', 'family_background', 'childhood_environment', 'family_crisis', 'friends',
+  'enemies_who', 'enemies_cause', 'enemies_power', 'sweet_revenge', 'tragic_love_affairs', 'life_goals',
+] as const;
+
+/** Lifepath table slug: lowercase, starts with a letter, at most 64 chars. */
+export const LIFEPATH_SLUG_RE = /^[a-z][a-z0-9_]{0,63}$/;
+
+/**
+ * A generic lifepath table is complete when all its rows share one die and their roll_min..roll_max ranges cover
+ * 1..die with no gap and no overlap (T1-A2). Used by the extractor's completeness rule and the wizard roller.
+ */
+export function isCompleteLifepathTable(rows: readonly { die: number; roll_min: number; roll_max: number }[]): boolean {
+  if (rows.length === 0) return false;
+  const die = rows[0].die;
+  if (!rows.every(r => r.die === die)) return false;
+  const sorted = [...rows].sort((a, b) => a.roll_min - b.roll_min);
+  let next = 1;
+  for (const r of sorted) {
+    if (r.roll_min !== next || r.roll_max < r.roll_min) return false;
+    next = r.roll_max + 1;
+  }
+  return next === die + 1;
+}
+
+/** Number of LIFEPATH_GENERIC_TABLES present as complete tables in rows (Map-grouped by table). */
+export function countCompleteLifepathTables(rows: readonly LifepathEntry[]): number {
+  const byTable = new Map<string, LifepathEntry[]>();
+  for (const r of rows) {
+    const list = byTable.get(r.table);
+    if (list) list.push(r); else byTable.set(r.table, [r]);
+  }
+  return LIFEPATH_GENERIC_TABLES.filter(t => isCompleteLifepathTable(byTable.get(t) ?? [])).length;
+}
 
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
@@ -215,6 +263,8 @@ export const CATALOG_CATEGORIES = [
   'critical-injuries',
   'ammunition',
   'weapon-attachments',
+  // #260: appended last (extraction order and order-based test mocks keep the first 11 positions); not purchasable
+  'lifepath',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -231,16 +281,17 @@ export interface CatalogItemMap {
   'critical-injuries': CriticalInjuryRecord;
   ammunition: Ammunition;
   'weapon-attachments': WeaponAttachment;
+  lifepath: LifepathEntry;
 }
 
-/** Fixed 400 text for an unknown catalog category (lists all 11). */
+/** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
 export const CATEGORY_ERROR = `category must be one of: ${CATALOG_CATEGORIES.join(', ')}`;
 
 /** Slug of the Core Rulebook expansion file (`<expansionsDir>/cyberpunk-red.json`). */
 export const CORE_SLUG = 'cyberpunk-red';
 
 /** Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey. */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath'] as const satisfies readonly CatalogCategory[];
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -261,17 +312,23 @@ export function parseInjuryKey(itemName: string): { location?: 'body' | 'head'; 
 }
 
 /**
- * Correction/audit key of a catalog item: `location:name` for critical injuries, else `name`.
+ * Correction/audit key of a catalog item: `location:name` for critical injuries, `table:roll_min` for lifepath
+ * (rows have no name), else `name`.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function catalogItemKey(category: CatalogCategory, item: unknown): string | undefined {
-  if (!isPlainRecord(item) || typeof item.name !== 'string') return undefined;
+  if (!isPlainRecord(item)) return undefined;
+  if (category === 'lifepath') {
+    return typeof item.table === 'string' && isKeyPart(item.roll_min) ? `${item.table}:${item.roll_min}` : undefined;
+  }
+  if (typeof item.name !== 'string') return undefined;
   if (category !== 'critical-injuries') return item.name;
   return typeof item.location === 'string' ? `${item.location}:${item.name}` : undefined;
 }
 
 /**
- * Precedence key: `location|roll` for critical injuries, lowercase name for skills, undefined for other categories.
+ * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
+ * undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -280,5 +337,8 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.location === 'string' && isKeyPart(item.roll) ? `${item.location}|${item.roll}` : undefined;
   }
   if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
+  if (category === 'lifepath') {
+    return typeof item.table === 'string' && isKeyPart(item.roll_min) ? `${item.table}|${item.roll_min}` : undefined;
+  }
   return undefined;
 }

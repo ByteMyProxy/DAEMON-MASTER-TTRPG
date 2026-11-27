@@ -258,6 +258,31 @@ The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the comm
 
 ---
 
+## Lifepath (extracted, #260)
+
+**No lifepath data ships.** Owner decision (#260 / #249, 2026-11-08): lifepath is extracted at import from the player's own Core Rulebook, and there is no fallback or template. The former `lifepath.json` was deleted; `GameDataService` never reads a base lifepath file (`readCategory('lifepath')` is always `[]`).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `table` | string | Slug `^[a-z][a-z0-9_]{0,63}$`: one of the 19 generic slugs (`LIFEPATH_GENERIC_TABLES`), or `<role>_<heading slug>` for role tables (e.g. `solo_type`) |
+| `table_label` | string | Heading or column header as printed (<=120) |
+| `role` | string? | One of the 10 Core roles, only on role tables (extractor maps it case-insensitively) |
+| `die` | 6 \| 10 | From "Roll 1d6" / "Roll 1d10" |
+| `roll_min`, `roll_max` | integer | `1 <= roll_min <= roll_max <= die`; a range cell `1-2` gives 1 and 2 |
+| `result` | string | Cell text (1-500) |
+| `detail` | string? | A second, describing column (languages, a description) (<=500) |
+
+- **Key and precedence**: corrections address a row as `table:roll_min` (`catalogItemKey`); the precedence key is `table|roll_min`. The first source holding a table owns it: a supplement never shadows a core row or fills a gap in a core table. Lifepath is not purchasable.
+- **Split columns**: a table with several result columns becomes one table per column (Enemies -> `enemies_who`, `enemies_cause`, `enemies_power`).
+- **Completeness (Core only)**: a generic table is complete when its rows share one die and cover `1..die` with no gap or overlap (`isCompleteLifepathTable`). Fewer than all 19 (`LIFEPATH_GENERIC_TABLES.length`) complete tables gives `status: suspicious` and `incomplete_reason: "<n> of 19 Core Rulebook lifepath tables extracted"`. The 19 include "Most Valued Person in Your Life?" (`valued_person`, PDF p.49).
+- **Evidence gating**: the LLM pass runs only on a document with a heading line naming Lifepath; chunks are sent only when they carry that heading or a `Roll 1d6`/`Roll 1d10` line. A supplement without that heading is `success`/0 with no LLM call.
+- **Chunk-boundary risk**: a table split across a 25 KB chunk boundary loses its heading in the continuation chunk, which is not sent; the table is then incomplete and the Core entry `suspicious` (tested), never silently `success`.
+- **Item cap**: lifepath uses `max(max_items_per_category, 1500)`, so a lower admin cap does not apply to it (the Core book prints about 500 rows).
+- **Roller (rules as written, Core Rulebook PDF p.52-53)**: Friends, Enemies and Tragic Love Affairs roll "1d10 and subtract 7 (minimum 0)" for how many (p.52, p.53); each enemy rolls once on each enemy column and then on Sweet Revenge, a 1d10 table (p.52-53). Every other table is rolled once. Incomplete tables are skipped.
+- **Existing installs**: re-extract the Core Rulebook with `categories: ['lifepath']` (`NORMALIZATION_VERSION` is unchanged).
+
+---
+
 ## Usage in Production
 
 ### For RAG Ingestion
@@ -278,7 +303,7 @@ When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (11 files, one per `CATALOG_CATEGORIES` entry). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, which has no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every shipped item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.
@@ -288,9 +313,9 @@ When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /
 ## Maintenance
 
 This schema should be updated whenever:
-1. New game data categories are extracted (Gear, Fashion, Lifepath)
+1. New game data categories are extracted (Gear, Fashion; Lifepath since #260)
 2. TypeScript interfaces are modified
 3. New fields are added to existing data types
 4. Cyberpunk Red errata or supplements change mechanics
 
-**Last Updated**: 2026-02-16 (Phase 3: Armor complete)
+**Last Updated**: 2026-11-28 (#260: Lifepath extracted at import)
