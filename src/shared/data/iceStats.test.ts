@@ -42,6 +42,6 @@ describe('catalogIceStatsComplete', () => {
 
 describe('BLACK_ICE_DATA_MISSING_ERROR', () => {
   it('constant text', () => {
-    expect(BLACK_ICE_DATA_MISSING_ERROR).toBe('Black ICE data is missing from the catalog. Import the Core Rulebook to run this architecture.');
+    expect(BLACK_ICE_DATA_MISSING_ERROR).toBe('Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.');
   });
 });
