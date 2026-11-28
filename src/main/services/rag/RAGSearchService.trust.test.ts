@@ -9,6 +9,7 @@ import path from 'path';
 import { RAGSearchService } from './RAGSearchService.js';
 import type { VectorizationService } from './VectorizationService.js';
 import type { RerankService } from './RerankService.js';
+import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import type { ChunkResult } from '../../../shared/types/rag.js';
 
@@ -38,14 +39,33 @@ function catalog(slug: string, score: number): ChunkResult {
     },
   };
 }
-function withReranker(scores: Record<string, number>): RAGSearchService {
+// Mirrors RerankService: rerank() is a wrapper over rerankWithStatus(). `scores` null = an enabled reranker that falls
+// back (TEI failure): RRF order, `reranked: false`.
+function withReranker(
+  scores: Record<string, number> | null,
+  vec: Record<string, unknown> = { search },
+  decomposition?: QueryDecompositionService,
+): RAGSearchService {
+  const rerankWithStatus = vi.fn(async (_q: string, chunks: ChunkResult[], topK: number) => scores === null
+    ? { chunks: chunks.slice(0, topK), reranked: false }
+    : {
+      chunks: chunks.map(c => ({ ...c, score: scores[c.chunk_id] })).sort((a, b) => b.score - a.score).slice(0, topK),
+      reranked: true,
+    });
   const reranker = {
     isEnabled: () => true,
-    rerank: vi.fn(async (_q: string, chunks: ChunkResult[], topK: number) =>
-      chunks.map(c => ({ ...c, score: scores[c.chunk_id] })).sort((a, b) => b.score - a.score).slice(0, topK)),
+    rerankWithStatus,
+    rerank: vi.fn(async (q: string, chunks: ChunkResult[], topK: number) =>
+      (await rerankWithStatus(q, chunks, topK)).chunks),
   };
-  return new RAGSearchService({ search } as unknown as VectorizationService, db, undefined, undefined,
+  return new RAGSearchService(vec as unknown as VectorizationService, db, undefined, decomposition,
     reranker as unknown as RerankService);
+}
+// #350: MMR embeddings by text; texts in `near` (and the query) embed to [1,0], everything else to [0,1], unless
+// listed in `custom`.
+function embedder(near: string[], custom: Record<string, number[]> = {}): ReturnType<typeof vi.fn> {
+  return vi.fn(async (texts: string[]) =>
+    texts.map(t => custom[t] ?? (t === 'zzznomatch' || near.includes(t) ? [1, 0] : [0, 1])));
 }
 const ids = (chunks: ChunkResult[]): string[] => chunks.map(c => c.chunk_id);
 
@@ -113,6 +133,66 @@ describe('RAGSearchService trust ranking (#253)', () => {
     const { chunks } = await svc.search({ query: 'zzznomatch', max_results: 5 });
     // RRF: gd1 1/61, gd2 1/62, b1 1/63, b2 1/64, b3 1/65; weighted gd1 0.013115, gd2 0.012903 < b3 0.015385
     expect(ids(chunks)).toEqual([b1.chunk_id, b2.chunk_id, b3.chunk_id, gd1.chunk_id, gd2.chunk_id]);
+  });
+});
+
+describe('RAGSearchService MMR uses source weights (#350)', () => {
+  // lambda 0.7, max_results 1 (resolveParentSections re-sorts by score, so MMR decides only the kept set).
+  // 20 hits: catalog (0.9) then books 1..19. RRF after weights: catalog 0.8/61 = 0.013115 sits between book rank 15
+  // (1/76 = 0.013158) and rank 16 (1/77 = 0.012987), ahead of book 19 (1/80 = 0.0125).
+  const twentyHits = (): ChunkResult[] =>
+    [catalog('heavy-pistol', 0.9), ...Array.from({ length: 19 }, (_, i) => book(i + 1, uuid(1), 0.89 - i * 0.01))];
+  const near = ['catalog heavy-pistol', 'book text 19'];
+
+  it('MMR prefers a book hit over an equal-similarity catalog hit (no reranker)', async () => {
+    search.mockResolvedValue(twentyHits());
+    // Relevance = cosine x weight: book 19 0.7 x 1.0 = 0.70 > catalog 0.7 x 0.8 = 0.56; other books 0.
+    const svc = new RAGSearchService({ search, generateEmbeddings: embedder(near) } as unknown as VectorizationService, db);
+    const { chunks } = await svc.search({ query: 'zzznomatch', max_results: 1, mmr_lambda: 0.7 });
+    expect(ids(chunks)).toEqual([chunkUuid(19)]);
+  });
+
+  it('an enabled reranker that falls back uses cosine x weight too', async () => {
+    search.mockResolvedValue(twentyHits());
+    const svc = withReranker(null, { search, generateEmbeddings: embedder(near) });
+    const { chunks } = await svc.search({ query: 'zzznomatch', max_results: 1, mmr_lambda: 0.7 });
+    expect(ids(chunks)).toEqual([chunkUuid(19)]);
+  });
+
+  it('MMR uses the reranked weighted score', async () => {
+    const gd = catalog('heavy-pistol', 0.80);
+    const bk = book(1, uuid(1), 0.79);
+    search.mockResolvedValue([gd, bk]);
+    // Query [1,0], catalog [1,0] (cos 1.0), book [0.6,0.8] (cos 0.6). Relevance: book 0.75 > catalog 0.90 x 0.8 = 0.72.
+    const svc = withReranker({ [gd.chunk_id]: 0.90, [bk.chunk_id]: 0.75 },
+      { search, generateEmbeddings: embedder(['catalog heavy-pistol'], { 'book text 1': [0.6, 0.8] }) });
+    const { chunks } = await svc.search({ query: 'zzznomatch', max_results: 1, mmr_lambda: 0.7 });
+    expect(ids(chunks)).toEqual([bk.chunk_id]);
+  });
+
+  it('a clearly more relevant catalog hit is still selected', async () => {
+    const gd = catalog('heavy-pistol', 0.80);
+    const bk = book(1, uuid(1), 0.79);
+    search.mockResolvedValue([gd, bk]);
+    // Equal embeddings; relevance catalog 0.95 x 0.8 = 0.76 > book 0.70.
+    const svc = withReranker({ [gd.chunk_id]: 0.95, [bk.chunk_id]: 0.70 },
+      { search, generateEmbeddings: embedder(['catalog heavy-pistol', 'book text 1']) });
+    const { chunks } = await svc.search({ query: 'zzznomatch', max_results: 1, mmr_lambda: 0.7 });
+    expect(ids(chunks)).toEqual([gd.chunk_id]);
+  });
+
+  it('the decomposed path uses the reranked weighted score as well', async () => {
+    const gd = catalog('heavy-pistol', 0.80);
+    const bk = book(1, uuid(1), 0.79);
+    search.mockResolvedValue([gd, bk]);
+    const decomposition = { decompose: vi.fn().mockResolvedValue(['sub a', 'sub b']) };
+    // Same numbers as the single-path test: book 0.75 > catalog 0.72 (cosine alone would pick the catalog).
+    const svc = withReranker({ [gd.chunk_id]: 0.90, [bk.chunk_id]: 0.75 },
+      { search, generateEmbeddings: embedder(['catalog heavy-pistol'], { 'book text 1': [0.6, 0.8] }) },
+      decomposition as unknown as QueryDecompositionService);
+    const { chunks } = await svc.search({ query: 'zzznomatch', max_results: 1, mmr_lambda: 0.7 });
+    expect(decomposition.decompose).toHaveBeenCalled();
+    expect(ids(chunks)).toEqual([bk.chunk_id]);
   });
 });
 

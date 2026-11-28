@@ -1120,14 +1120,14 @@ describe('RAGSearchService with RerankService', () => {
     } as unknown as VectorizationService;
 
     const mockReranker = {
-      rerank: vi.fn().mockResolvedValue([chunk2, chunk1]),
+      rerankWithStatus: vi.fn().mockResolvedValue({ chunks: [chunk2, chunk1], reranked: true }),
       isEnabled: vi.fn().mockReturnValue(true),
     } as unknown as RerankService;
 
     const svc = new RAGSearchService(mockVec, rerankDb, undefined, undefined, mockReranker);
     await svc.search({ query: 'selling items' });
 
-    expect(mockReranker.rerank).toHaveBeenCalledWith(
+    expect(mockReranker.rerankWithStatus).toHaveBeenCalledWith(
       'selling items',
       expect.any(Array),
       expect.any(Number)
@@ -1151,14 +1151,14 @@ describe('RAGSearchService with RerankService', () => {
     } as unknown as QueryDecompositionService;
 
     const mockReranker = {
-      rerank: vi.fn().mockResolvedValue([chunk1]),
+      rerankWithStatus: vi.fn().mockResolvedValue({ chunks: [chunk1], reranked: true }),
       isEnabled: vi.fn().mockReturnValue(true),
     } as unknown as RerankService;
 
     const svc = new RAGSearchService(mockVec, rerankDb, undefined, mockDecomp, mockReranker);
     await svc.search({ query: 'compound multi-hop question' });
 
-    expect(mockReranker.rerank).toHaveBeenCalledWith(
+    expect(mockReranker.rerankWithStatus).toHaveBeenCalledWith(
       'compound multi-hop question',
       expect.any(Array),
       expect.any(Number)
@@ -1278,6 +1278,20 @@ describe('mmrSelect', () => {
     const cEmbeds = [[1, 0, 0], [0, 1, 0]];
     expect(() => mmrSelect(chunks, qEmbed, cEmbeds, 2)).not.toThrow();
     expect(mmrSelect(chunks, qEmbed, cEmbeds, 2)).toHaveLength(2);
+  });
+
+  it('#350: uses the given relevance (weighted score) instead of cosine when provided', () => {
+    // lambda 0.7, k 1: catalog 0.7 x 0.8 = 0.56 < book 0.7 x 1.0 = 0.70 (cosine ties at 1.0 for both).
+    const chunks = [makeChunk('catalog', 0.8), makeChunk('book', 1.0)];
+    const result = mmrSelect(chunks, [1, 0, 0], [[1, 0, 0], [1, 0, 0]], 1, 0.7, [0.8, 1.0]);
+    expect(result.map(r => r.chunk_id)).toEqual(['book']);
+  });
+
+  it('#350: a non-finite relevance falls back to cosine (never an undefined pick)', () => {
+    // relevance NaN for both: cosine decides; 'near' (cos 1.0) beats 'far' (cos 0.0).
+    const chunks = [makeChunk('far'), makeChunk('near')];
+    const result = mmrSelect(chunks, [1, 0, 0], [[0, 1, 0], [1, 0, 0]], 1, 0.7, [Number.NaN, Number.NaN]);
+    expect(result.map(r => r.chunk_id)).toEqual(['near']);
   });
 
   it('dimension mismatch: vectors of different lengths return similarity=0, no crash', () => {
