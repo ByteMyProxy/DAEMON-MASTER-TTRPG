@@ -105,14 +105,12 @@ const DOCUMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 /**
  * Per-source score multipliers applied after the cross-encoder reranker (#253; before it, the reranker replaced the
  * weighted score and erased them), or after RRF merge when no reranker is configured.
- * Secondary sources (FAQ, errata) are demoted relative to primary rulebooks.
- * Sources not listed here use DEFAULT_SOURCE_WEIGHT (1.0 — no adjustment).
- * Note (#253, #349): the 'core-rulebook-faq' key matches no imported book's source_name, so the FAQ weight is inert in
- * production; effective order is book text (core, supplements and FAQ alike, 1.0) > catalog (0.8).
+ * #349 (owner decision): FAQ/errata sources clarify or correct the sourcebooks, so their chunks rank above book text
+ * of similar relevance. A FAQ is recognised by its source_name (`FAQ_SOURCE_RE`, e.g. the imported `corebookfaqv13`),
+ * never by an exact slug. Effective order: FAQ (1.1) > other book text (1.0) > catalog (0.8).
  */
-const SOURCE_WEIGHTS: Record<string, number> = {
-  'core-rulebook-faq': 0.85,
-};
+const FAQ_SOURCE_RE = /faq/i;
+export const FAQ_SOURCE_WEIGHT = 1.1;
 const DEFAULT_SOURCE_WEIGHT = 1.0;
 /**
  * #253: multiplier for game-data catalog hits (`metadata.origin === 'catalog'`): extracted JSON ranks below book text
@@ -706,8 +704,7 @@ export class RAGSearchService {
         weight = CATALOG_SOURCE_WEIGHT;
       } else {
         const sourceName = sourceMap.get(c.metadata.document_id) ?? null;
-        // Own keys only: a source_name such as 'constructor' must not read Object.prototype.
-        if (sourceName !== null && Object.hasOwn(SOURCE_WEIGHTS, sourceName)) weight = SOURCE_WEIGHTS[sourceName];
+        if (sourceName !== null && FAQ_SOURCE_RE.test(sourceName)) weight = FAQ_SOURCE_WEIGHT;
       }
       weights.set(c.chunk_id, weight);
     }
