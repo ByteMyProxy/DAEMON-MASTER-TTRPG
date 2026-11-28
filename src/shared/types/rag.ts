@@ -100,6 +100,7 @@ export interface ExtractionMetadata {
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;
   upgrade_version?: number;   // #358: startup upgrade stamp (see UPGRADE_VERSION)
+  upgrade_attempts?: { version: number; count: number };   // epic #361: failed upgrade runs at `version` (cap 3)
   normalization_warnings?: NormalizationWarning[];
 }
 

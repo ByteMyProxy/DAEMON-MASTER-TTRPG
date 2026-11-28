@@ -6,6 +6,10 @@ import path from 'path';
 import { GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { upgradeCategories, UPGRADE_MAX_ATTEMPTS } from '../utils/extractionUpgrade.js';
+
+// The 9 costed categories in CATALOG_CATEGORIES order (upgradeCategories result order).
+const COSTED_IN_CATALOG_ORDER = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments'];
 
 const VALID_UUID = '12345678-1234-4234-8234-123456789012';
 const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
@@ -218,6 +222,109 @@ describe('targeted re-extract (real fs)', () => {
       expect(out.extraction_metadata.programs).not.toHaveProperty('carried_from_snapshot');
       expect(out.extraction_metadata.programs.count).toBe(out.programs.length);
       expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+    });
+  });
+
+  // Epic #361 final review (C1/C2/C3): the keep-snapshot decision is made from a category's OWN answer, before gear
+  // dedup and routing, and gear's claims for a kept category come from the snapshot rows that will be written.
+  describe('(#358) upgrade run: keep decision vs gear dedup and routing', () => {
+    const AUDIO = { name: 'Audio Booster', type: 'cyberaudio', humanity_loss: '2', cost: 100, description: 'x', install: 'clinic', availability: 'premium' };
+    const CHIP = { name: 'Other Chip', type: 'neuralware', humanity_loss: '2', cost: 100, description: 'x', install: 'clinic', availability: 'premium' };
+    const DOC = '## Cyberware\n| Name | Cost |\n|---|---|\n| Audio Booster | 100eb (Premium) |\n## Gear\nCost: 100eb (Premium)\nAudio Booster\n';
+    const COSTED = ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments'];
+    // Needs every costed category (two gear rows with one meaning key, #357); lifepath present, so nothing else.
+    const seamFile = () => {
+      const meta: Record<string, unknown> = { extracted_at: '2026-01-01T00:00:00.000Z', normalization_version: 2 };
+      const f: Record<string, unknown> = { sourcebook: slug, version: '1' };
+      for (const c of [...COSTED, 'skills', 'critical-injuries', 'lifepath']) { meta[c] = { status: 'success', count: 0 }; f[c] = []; }
+      f.cyberware = [AUDIO, CHIP]; meta.cyberware = { status: 'success', count: 2 };
+      f.gear = [{ name: 'Rope (60m/yd)', category: 'Survival', cost: 20, availability: 'cheap' }, { name: 'Rope (60m/yds)', category: 'Survival', cost: 20, availability: 'cheap' }];
+      meta.gear = { status: 'success', count: 2 };
+      f.extraction_metadata = meta;
+      return f;
+    };
+    const upgradeRun = async (responder: (category: string) => unknown[]) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      await new GameDataExtractor(createMockDb() as any, createRoutedLlm(responder) as any)
+        .extract(VALID_UUID, stagingPath, COSTED as any, undefined, { keepSnapshotOnFailure: true });
+      return readOutput();
+    };
+    const names = (rows: Array<{ name: string }>) => rows.map(r => r.name);
+    beforeEach(async () => {
+      await fs.writeFile(stagingPath, DOC, 'utf-8');
+      await fs.writeFile(outputPath, JSON.stringify(seamFile()), 'utf-8');
+    });
+
+    it('C1: cyberware answered [] and gear routed one row into it -> cyberware keeps its snapshot rows (clean answer still stamps)', async () => {
+      const routed = { name: 'Routed Implant', category: 'Cyberware', type: 'neuralware', humanity_loss: '2', cost: 500, availability: 'expensive', install: 'clinic', description: 'd' };
+      const out = await upgradeRun(c => (c === 'gear' ? [routed] : []));
+      expect(out.cyberware).toEqual([AUDIO, CHIP]);
+      expect(out.extraction_metadata.cyberware).toMatchObject({ status: 'success', count: 2, carried_from_snapshot: true });
+      // the routed row is neither written into the kept category nor left in gear; it is listed with a reason
+      expect(names(out.gear)).not.toContain('Routed Implant');
+      expect(out.extraction_metadata.gear.dropped_routing_items.map((d: { name: string }) => d.name)).toContain('Routed Implant');
+      expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+    });
+
+    it('C2: a category kept from the snapshot claims its snapshot rows, so gear does not keep a row it holds', async () => {
+      const f = seamFile();
+      f.weapons = [WEAPON];
+      (f.extraction_metadata as Record<string, unknown>).weapons = { status: 'success', count: 1 };
+      await fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
+      const out = await upgradeRun(c => {
+        if (c === 'weapons') throw new Error('down');
+        return c === 'gear' ? [{ name: 'Kept Pistol', category: 'Electronics', cost: 50, availability: 'everyday' }] : [];
+      });
+      expect(out.weapons).toEqual([WEAPON]);
+      expect(names(out.gear)).not.toContain('Kept Pistol');
+      expect(out.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'Kept Pistol', winning_category: 'weapons' }]);
+      expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
+    });
+
+    it('C2: kept cyberware claims like a fresh cyberware answer (the #357 gear-side rule applies the same way)', async () => {
+      // The reviewer's case: gear 'Audio Booster' labelled Electronics, claimed only by cyberware. #357 keeps such a
+      // gear row (isGearSideOfCyberwareName), so the invariant is parity with a fresh cyberware answer.
+      const gearRow = { name: 'Audio Booster', category: 'Electronics', cost: 100, availability: 'premium' };
+      const fresh = await upgradeRun(c => (c === 'cyberware' ? [AUDIO, CHIP] : c === 'gear' ? [gearRow] : []));
+      await fs.writeFile(outputPath, JSON.stringify(seamFile()), 'utf-8');
+      const kept = await upgradeRun(c => {
+        if (c === 'cyberware') throw new Error('down');
+        return c === 'gear' ? [gearRow] : [];
+      });
+      expect(kept.cyberware).toEqual([AUDIO, CHIP]);
+      expect(kept.gear).toEqual(fresh.gear);
+      // a cyberware-labelled gear row of a kept-cyberware name is dropped by the claim, as with a fresh answer
+      await fs.writeFile(outputPath, JSON.stringify(seamFile()), 'utf-8');
+      const labelled = await upgradeRun(c => {
+        if (c === 'cyberware') throw new Error('down');
+        return c === 'gear' ? [{ ...gearRow, category: 'Cyberaudio' }] : [];
+      });
+      expect(labelled.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'Audio Booster', winning_category: 'cyberware' }]);
+    });
+
+    it('C3: three failed upgrade runs record attempts; upgradeCategories then returns [] (no 4th automatic run)', async () => {
+      const failing = (c: string) => { if (c === 'cyberware') throw new Error('down'); return []; };
+      const needsAfter = async () => upgradeCategories(await readOutput(), UPGRADE_VERSION, slug);
+      expect(await needsAfter()).toEqual(COSTED_IN_CATALOG_ORDER);
+      for (let n = 1; n <= UPGRADE_MAX_ATTEMPTS; n++) {
+        const out = await upgradeRun(failing);
+        expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
+        expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: n });
+        expect(await needsAfter()).toEqual(n < UPGRADE_MAX_ATTEMPTS ? COSTED_IN_CATALOG_ORDER : []);
+      }
+    });
+
+    it('C3: attempts recorded for an older UPGRADE_VERSION restart at 1; a successful run stamps as before', async () => {
+      const f = seamFile();
+      (f.extraction_metadata as Record<string, unknown>).upgrade_attempts = { version: UPGRADE_VERSION - 1, count: 3 };
+      await fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
+      const failed = await upgradeRun(c => { if (c === 'cyberware') throw new Error('down'); return []; });
+      expect(failed.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 1 });
+
+      const ok = await upgradeRun(c => (c === 'cyberware' ? [AUDIO, CHIP] : []));
+      expect(ok.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+      expect(upgradeCategories(ok, UPGRADE_VERSION, slug)).toEqual([]);
     });
   });
 
