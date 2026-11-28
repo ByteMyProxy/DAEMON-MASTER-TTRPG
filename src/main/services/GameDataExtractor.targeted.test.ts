@@ -168,6 +168,59 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.extraction_metadata.upgrade_version).toBe(1);
   });
 
+  // Epic #361 audit follow-through (Fix B): a partial chunk failure is a failure. The Core Rulebook file below needs
+  // `programs` (a combat program without stats), so a programs-only upgrade run covers it.
+  describe('(#358) partial chunk failure in an upgrade run', () => {
+    const CORE = 'cyberpunk-red';
+    const corePaths = { staging: path.join(STAGING, `${CORE}.md`), output: path.join(EXPANSIONS, `${CORE}.json`) };
+    const SWORD = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
+    const STATLESS = { name: 'Hellhound', type: 'black_ice', cost: 500, availability: 'luxury', effect: 'y' };
+    const coreFile = () => {
+      const file = existingExpansion({ sourcebook: CORE, programs: [SWORD, STATLESS] });
+      Object.assign(file.extraction_metadata, { programs: { status: 'success', count: 2 }, lifepath: { status: 'success', count: 0 } });
+      return file;
+    };
+    const runPrograms = async (answer: { items: unknown[]; failed_chunks?: number }) => {
+      const proto = GameDataExtractor.prototype as any;
+      const original = proto.extractCategory;
+      vi.spyOn(proto, 'extractCategory').mockImplementation(function (this: unknown, ...args: unknown[]) {
+        if (args[0] !== 'programs') return original.apply(this, args);
+        return Promise.resolve({
+          metadata: { status: 'success', count: answer.items.length, ...(answer.failed_chunks ? { failed_chunks: answer.failed_chunks } : {}) },
+          items: answer.items.map(i => ({ ...(i as object) })),
+        });
+      });
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      await new GameDataExtractor(createMockDb() as any, createRoutedLlm() as any)
+        .extract(VALID_UUID, corePaths.staging, ['programs'], undefined, { keepSnapshotOnFailure: true });
+      return JSON.parse(await fs.readFile(corePaths.output, 'utf-8'));
+    };
+    beforeEach(async () => {
+      await fs.writeFile(corePaths.staging, SKILL_DOC, 'utf-8');
+      await fs.writeFile(corePaths.output, JSON.stringify(coreFile()), 'utf-8');
+    });
+    afterEach(async () => {
+      await fs.rm(corePaths.staging, { force: true });
+      await fs.rm(corePaths.output, { force: true });
+    });
+
+    it('a category with failed_chunks > 0 keeps the previous items and the file stays unstamped (retried next boot)', async () => {
+      const out = await runPrograms({ items: [{ ...SWORD, name: 'Partial Sword' }], failed_chunks: 2 });
+      expect(out.programs).toEqual([SWORD, STATLESS]);
+      expect(out.extraction_metadata.programs.count).toBe(2);
+      expect(out.extraction_metadata.programs.carried_from_snapshot).toBe(true);
+      expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
+    });
+
+    it('a clean answer (no failed chunks) replaces the items and stamps the file (one attempt per UPGRADE_VERSION)', async () => {
+      const out = await runPrograms({ items: [{ ...SWORD, name: 'Fresh Sword' }] });
+      expect(out.programs.map((p: { name: string }) => p.name)).toEqual(['Fresh Sword']);
+      expect(out.extraction_metadata.programs).not.toHaveProperty('carried_from_snapshot');
+      expect(out.extraction_metadata.programs.count).toBe(out.programs.length);
+      expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+    });
+  });
+
   it('[skills, critical-injuries] keeps untouched weapons/cyberware items and their metadata', async () => {
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     const llm = createRoutedLlm(cat => (cat === 'skills'

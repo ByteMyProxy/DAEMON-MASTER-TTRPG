@@ -191,6 +191,40 @@ describe('ChromaDBService', () => {
       await expect(svc.generateEmbeddings(['x'])).rejects.toThrow('too large');
     });
 
+    // Epic #361 audit follow-through (Fix F), as RerankService (#350): TEI response text never reaches an error or a log.
+    it('non-OK response: the body is released unread and never reaches the error or a log', async () => {
+      const text = vi.fn().mockResolvedValue('SECRET-BODY');
+      const cancel = vi.fn().mockResolvedValue(undefined);
+      fetchMock.mockResolvedValue({ ok: false, status: 500, text, body: { cancel } });
+      const logs = [vi.spyOn(console, 'warn').mockImplementation(() => {}), vi.spyOn(console, 'error').mockImplementation(() => {}), vi.spyOn(console, 'log').mockImplementation(() => {})];
+      const err = await new ChromaDBService().generateEmbeddings(['x']).catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toBe('TEI /embed HTTP 500');
+      expect(text).not.toHaveBeenCalled();
+      expect(cancel).toHaveBeenCalled();
+      for (const spy of logs) expect(JSON.stringify(spy.mock.calls)).not.toContain('SECRET-BODY');
+    });
+
+    it('invalid JSON: fixed text, the parser message (which quotes the body) is dropped', async () => {
+      fetchMock.mockResolvedValue({ ok: true, body: makeBody('SECRET-BODY{') });
+      const err = await new ChromaDBService().generateEmbeddings(['x']).catch((e: Error) => e);
+      expect((err as Error).message).toBe('TEI /embed returned invalid JSON');
+      expect(String((err as Error).stack)).not.toContain('SECRET-BODY');
+    });
+
+    it.each([
+      ['a non-number element', '[[0.1, "x"]]', 1],
+      ['a null element', '[[0.1, null]]', 1],
+      ['a non-finite element', '[[1e999, 0.1]]', 1],
+      ['a vector that is not an array', '[0.1]', 1],
+      ['vectors of different lengths', '[[0.1], [0.1, 0.2]]', 2],
+      ['an empty vector', '[[]]', 1],
+    ])('throws fixed text for %s', async (_label, json, n) => {
+      fetchMock.mockResolvedValue({ ok: true, body: makeBody(json) });
+      await expect(new ChromaDBService().generateEmbeddings(Array.from({ length: n }, () => 'x')))
+        .rejects.toThrow(/^TEI \/embed returned unexpected response shape$/);
+    });
+
     it('throws when response shape is wrong (object instead of array)', async () => {
       fetchMock.mockResolvedValue({
         ok: true,

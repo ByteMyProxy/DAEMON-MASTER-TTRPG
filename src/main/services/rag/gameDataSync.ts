@@ -8,8 +8,11 @@ export interface ReloadAndSyncDeps {
   vectorService: Pick<VectorizationService, 'syncGameData'>;
 }
 
-// #359: bumped whenever a FULL sync (no category) resolves 'synced'; a pending resync retry chain stops when it changed.
-let fullSyncOkEpoch = 0;
+// #359: every reloadAndSync gets a sequence number right after its reload; lastSyncedSeq is the highest one whose FULL
+// sync (no category) resolved 'synced'. A resync retry chain stops only once a full sync of a reload at or after its own
+// succeeded (a sync that read the catalog before the chain's reload does not count).
+let reloadSeq = 0;
+let lastSyncedSeq = 0;
 
 /**
  * #253: the one catalog reload + game-data index re-sync. Deliberately not async: `reloadGameData()` runs
@@ -20,6 +23,7 @@ let fullSyncOkEpoch = 0;
  */
 export function reloadAndSync(deps: ReloadAndSyncDeps, category?: string): Promise<GameDataSyncReport | undefined> {
   deps.gameDataService.reloadGameData();
+  const seq = ++reloadSeq;
   // Code-list names only, never caller-supplied text.
   const requested = (): string[] => CATALOG_CATEGORIES.filter(c => !category || c === category);
   const failedReport = (): GameDataSyncReport => ({ status: 'failed', synced: [], failed: requested() });
@@ -31,7 +35,7 @@ export function reloadAndSync(deps: ReloadAndSyncDeps, category?: string): Promi
   }
   return sync.then(
     (report) => {
-      if (!category && report?.status === 'synced') fullSyncOkEpoch++;
+      if (!category && report?.status === 'synced') lastSyncedSeq = Math.max(lastSyncedSeq, seq);
       if (report && report.failed.length > 0) {
         const names = CATALOG_CATEGORIES.filter(c => report.failed.includes(c));
         console.warn(`[gameDataSync] game data index sync incomplete: ${names.join(', ')}`);
@@ -63,8 +67,8 @@ function needsRetry(report: GameDataSyncReport | undefined): boolean {
  * #359 (decision 7): after a sourcebook DELETE or disable, a failed catalog index sync would leave the book's catalog
  * chunks searchable until the next full sync. A partial/failed report starts ONE retry chain (single-flight: a request
  * while it is pending runs its own reload and joins it, the attempt counter is not reset) of full reloadAndSync runs
- * after each delay. The chain stops when an attempt is not partial/failed, when any full sync resolved 'synced' since the
- * request that started it, or after the last delay. Timers are unref()d, attempts never throw, log text is fixed.
+ * after each delay. The chain stops when an attempt is not partial/failed, when a full sync of a reload at or after the
+ * one that started (or last joined) the chain resolved 'synced', or after the last delay. Timers are unref()d, attempts never throw, log text is fixed.
  * #350: a waiter that timed out (per-waiter sync deadline) reports `failed` and counts as a failed attempt; the chain
  * is still bounded by `delays`, so at most that many extra syncs run.
  */
@@ -73,8 +77,9 @@ export function createCatalogResync(deps: ReloadAndSyncDeps, opts: { delaysMs?: 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let pending = false;
   let generation = 0;
+  let chainSeq = 0;
 
-  const schedule = (attempt: number, epoch: number, gen: number): void => {
+  const schedule = (attempt: number, gen: number): void => {
     if (attempt > delays.length) {
       pending = false;
       console.warn('[gameDataSync] catalog resync gave up');
@@ -83,8 +88,9 @@ export function createCatalogResync(deps: ReloadAndSyncDeps, opts: { delaysMs?: 
     timer = setTimeout(() => {
       timer = null;
       if (gen !== generation) return;
-      if (fullSyncOkEpoch !== epoch) {
+      if (lastSyncedSeq >= chainSeq) {
         pending = false;
+        console.log('[gameDataSync] catalog resync stopped: a later full sync succeeded');
         return;
       }
       console.warn(`[gameDataSync] catalog resync retry ${attempt} of ${delays.length}`);
@@ -96,7 +102,7 @@ export function createCatalogResync(deps: ReloadAndSyncDeps, opts: { delaysMs?: 
       }
       void run.then((report) => {
         if (gen !== generation) return;
-        if (needsRetry(report)) schedule(attempt + 1, epoch, gen);
+        if (needsRetry(report)) schedule(attempt + 1, gen);
         else pending = false;
       });
     }, delays[attempt - 1]);
@@ -105,13 +111,18 @@ export function createCatalogResync(deps: ReloadAndSyncDeps, opts: { delaysMs?: 
 
   return {
     request() {
-      const epoch = fullSyncOkEpoch;
       // No await before this call: the reload stays synchronous in the caller's tick (#250).
       const first = reloadAndSync(deps);
+      const seq = reloadSeq; // this request's reload
       void first.then((report) => {
-        if (!needsRetry(report) || pending) return;
+        if (!needsRetry(report)) return;
+        if (pending) {
+          chainSeq = Math.max(chainSeq, seq); // joined: the chain now needs a sync of this reload or later
+          return;
+        }
         pending = true;
-        schedule(1, epoch, generation);
+        chainSeq = seq;
+        schedule(1, generation);
       });
       return first;
     },

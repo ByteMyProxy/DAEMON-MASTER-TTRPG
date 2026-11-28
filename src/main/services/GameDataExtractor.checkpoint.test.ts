@@ -1,0 +1,156 @@
+// Epic #361 audit follow-through (Fix A): an in-flight checkpoint never presents a category as emptier than the
+// previous on-disk file, because GameDataService.applyOverlay marks a field_patch correction stale (permanently) when
+// its row is missing. Real filesystem under the per-file temp DATA_DIR (never ./data); only extractCategory, the
+// validator and the DB are stubbed. Expected values come from that invariant, not from running the code.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'fs/promises';
+import fsSync from 'fs';
+import os from 'os';
+import path from 'path';
+import { GameDataExtractor } from './GameDataExtractor.js';
+import { GameDataService } from './GameDataService.js';
+import { CorrectionStoreService } from './CorrectionStoreService.js';
+import { DatabaseService } from './database/sqlite.js';
+import { getDataDir } from '../utils/dataDir.js';
+
+const VALID_UUID = '12345678-1234-4234-8234-123456789012';
+const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
+const STAGING = path.join(EXPANSIONS, 'staging');
+
+const WEAPON = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'everyday' };
+const CYBERWARE = { name: 'Kept Chip', type: 'neuralware', humanity_loss: '0', cost: 100, description: 'Chip.', install: 'mall', availability: 'costly' };
+const PROGRAM = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
+
+let seq = 0;
+let slug = '';
+let stagingPath = '';
+let outputPath = '';
+const cleanups: Array<() => void> = [];
+
+function createMockDb() {
+  const runMock = vi.fn().mockReturnValue({ changes: 1 });
+  return { getDatabase: vi.fn().mockReturnValue({ prepare: vi.fn().mockReturnValue({ run: runMock }) }) };
+}
+
+function previousFile() {
+  return {
+    sourcebook: slug,
+    version: '1.0',
+    extraction_metadata: {
+      weapons: { status: 'success', count: 1 },
+      cyberware: { status: 'success', count: 1 },
+      programs: { status: 'success', count: 1 },
+      gear: { status: 'success', count: 0 },
+      armor: { status: 'success', count: 0 },
+      fashion: { status: 'success', count: 0 },
+      vehicles: { status: 'success', count: 0 },
+      extracted_at: '2026-01-01T00:00:00.000Z',
+      normalization_version: 2,
+    },
+    weapons: [WEAPON], cyberware: [CYBERWARE], programs: [PROGRAM], gear: [], armor: [], fashion: [], vehicles: [],
+  };
+}
+
+/** Stub extractCategory: `gated` waits for release(), `fail` throws, anything else answers its `answers` rows. */
+function stubCategories(opts: { gated: string; fail?: string; answers?: Record<string, unknown[]> }) {
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const proto = GameDataExtractor.prototype as any;
+  vi.spyOn(proto, 'validateExtractedItems').mockResolvedValue([]);
+  vi.spyOn(proto, 'extractCategory').mockImplementation(async (...args: unknown[]) => {
+    const cat = args[0] as string;
+    if (cat === opts.gated) await gate;
+    if (cat === opts.fail) throw new Error('CLI logged out');
+    const items = opts.answers?.[cat] ?? [];
+    return { metadata: { status: 'success', count: items.length }, items: items.map(i => ({ ...(i as object) })) };
+  });
+  return () => release();
+}
+
+const onDisk = () => JSON.parse(fsSync.readFileSync(outputPath, 'utf-8'));
+
+function makeService() {
+  const root = fsSync.mkdtempSync(path.join(os.tmpdir(), 'ckpt-gds-'));
+  const baseDataDir = path.join(root, 'base');
+  fsSync.mkdirSync(baseDataDir);
+  const db = new DatabaseService(path.join(root, 'test.sqlite'));
+  const store = new CorrectionStoreService(db);
+  cleanups.push(() => { db.close(); fsSync.rmSync(root, { recursive: true, force: true }); });
+  return { svc: new GameDataService(store, { baseDataDir, expansionsDir: EXPANSIONS }), store };
+}
+
+beforeEach(async () => {
+  seq++;
+  slug = `ckpt-test-${process.pid}-${seq}`;
+  stagingPath = path.join(STAGING, `${slug}.md`);
+  outputPath = path.join(EXPANSIONS, `${slug}.json`);
+  await fs.mkdir(STAGING, { recursive: true });
+  await fs.writeFile(stagingPath, '## Some Book\nText.', 'utf-8');
+  await fs.writeFile(outputPath, JSON.stringify(previousFile()), 'utf-8');
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  while (cleanups.length) cleanups.pop()!();
+  await fs.rm(stagingPath, { force: true });
+  await fs.rm(outputPath, { force: true });
+});
+
+describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)', () => {
+  it('a full run: an unfinished category in a mid-run checkpoint still holds the previous file\'s rows', async () => {
+    const release = stubCategories({ gated: 'cyberware', answers: { cyberware: [CYBERWARE] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    // every other category completes on the other worker; the last one is lifepath
+    await vi.waitFor(() => expect(onDisk().extraction_metadata).toHaveProperty('lifepath'), { timeout: 5000 });
+    const ckpt = onDisk();
+    expect(ckpt.extraction_metadata).not.toHaveProperty('cyberware');
+    expect(ckpt.cyberware).toEqual([CYBERWARE]);
+    release();
+    await run;
+    expect(onDisk().cyberware).toEqual([CYBERWARE]);
+  });
+
+  it('an upgrade run: a failed category keeps the previous rows in the checkpoint, not []', async () => {
+    const release = stubCategories({ gated: 'cyberware', fail: 'programs', answers: { cyberware: [CYBERWARE] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any)
+      .extract(VALID_UUID, stagingPath, ['programs', 'cyberware'], undefined, { keepSnapshotOnFailure: true });
+    await vi.waitFor(() => expect(onDisk().extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z'), { timeout: 5000 });
+    const ckpt = onDisk();
+    expect(ckpt.programs).toEqual([PROGRAM]);
+    expect(ckpt.extraction_metadata.programs.count).toBe(1);
+    expect(ckpt.extraction_metadata.programs.carried_from_snapshot).toBe(true);
+    expect(ckpt.cyberware).toEqual([CYBERWARE]);
+    release();
+    await run;
+    expect(onDisk().programs).toEqual([PROGRAM]);
+  });
+
+  it.each([
+    ['full run', 'cyberware', 'Kept Chip', undefined, undefined],
+    ['upgrade run with a failing category', 'programs', 'Sword', ['programs', 'cyberware'], 'programs'],
+  ] as const)('%s: a catalog reload over the checkpoint leaves the field_patch active, and it applies after the final write',
+    async (_label, category, itemName, targets, fail) => {
+      const { svc, store } = makeService();
+      const c = store.insert({ sourcebook_slug: slug, category, item_name: itemName, field: 'cost', old_value: '100', new_value: '150', source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
+      const release = stubCategories({ gated: 'cyberware', fail, answers: { cyberware: [CYBERWARE] } });
+      const run = new GameDataExtractor(createMockDb() as any, {} as any)
+        .extract(VALID_UUID, stagingPath, targets ? [...targets] : undefined, undefined, targets ? { keepSnapshotOnFailure: true } : undefined);
+      await vi.waitFor(() => expect(onDisk().extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z'), { timeout: 5000 });
+      if (!targets) await vi.waitFor(() => expect(onDisk().extraction_metadata).toHaveProperty('lifepath'), { timeout: 5000 });
+
+      svc.reloadGameData(); // a reload while the run is in flight (another book finishing, a restart)
+      const row = () => store.list().find(x => x.id === c.id)!;
+      expect(row().stale).toBe(0);
+
+      release();
+      await run;
+      svc.reloadGameData();
+      expect(row().stale).toBe(0);
+      expect(row().applied_at).not.toBeNull();
+      const served = (svc.getAll() as unknown as Record<string, Array<Record<string, unknown>>>)[category]
+        .find(r => r.name === itemName && r.source === slug);
+      expect(served?.cost).toBe(150);
+    });
+});
