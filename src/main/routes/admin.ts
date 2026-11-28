@@ -10,6 +10,8 @@ import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expan
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { COSTED_CATEGORIES } from '../services/extractorRules.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { CATALOG_VALIDATORS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
+import { applyFieldPatch } from '../services/GameDataService.js';
 
 const router = Router();
 
@@ -466,6 +468,16 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       return;
     }
 
+    // #359 (decision 8): the corrected row must pass the catalog guard with the overlay's own coercion, else the overlay
+    // would only stale it later. Fixed text, never the value.
+    const candidate = applyFieldPatch(stripProtoKeys(items[idx] as Record<string, unknown>), field, value);
+    if (!CATALOG_VALIDATORS[category as CatalogCategory](candidate)) {
+      res.status(400).json({ error: 'Corrected item failed catalog validation' });
+      return;
+    }
+
+    // #359: a DELETE removing this name must not get a correction inserted under it (synchronous, before the insert)
+    rejectIfDeletingName(slug);
     const old_value = String((items[idx] as Record<string, unknown>)[field] ?? '');
     // SEC: source is allowlisted — only 'migrated_from_option_a' is a valid non-manual source.
     const correctionSource = source === 'migrated_from_option_a' ? 'migrated_from_option_a' : 'manual';
@@ -910,12 +922,11 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
 
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
-    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
-    await reloadAndSync(svc, category);
-
     const itemName = safeKey ?? 'unknown';
 
-    // Record item_upsert overlay so correction survives future re-extracts (non-fatal)
+    // Record item_upsert overlay so correction survives future re-extracts (non-fatal). #359 (S2): recorded before the
+    // await below, so a sourcebook DELETE landing during it removes this correction instead of the route re-creating
+    // an orphan after it.
     try {
       svc.correctionStore.insertUpsert({
         sourcebook_slug: slug,
@@ -925,6 +936,9 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
         source: 'admin_approve',
       });
     } catch { /* correction store failure is non-fatal */ }
+
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    await reloadAndSync(svc, category);
 
     res.json({ approved: true, slug, category, item_name: itemName, upserted: existingIdx >= 0 });
   } catch (error) {
@@ -1182,11 +1196,9 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
 
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
-    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
-    await reloadAndSync(svc, category);
-
     // Record item_remove overlay only when NO copy is kept (force_remove). With a kept copy the expansion file was already
-    // rewritten above: an overlay with the kept copy's key would delete that copy on the next reload (non-fatal)
+    // rewritten above: an overlay with the kept copy's key would delete that copy on the next reload (non-fatal).
+    // #359 (S2): recorded before the await below, so a concurrent sourcebook DELETE removes it.
     if (force_remove && removeSet.size > 0) {
       try {
         // Each removed row's own key (`location:name` for critical injuries), as the overlay matches it
@@ -1200,6 +1212,9 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
         }
       } catch { /* correction store failure is non-fatal */ }
     }
+
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    await reloadAndSync(svc, category);
 
     res.json({ removed: removeSet.size, kept_index: keepIdx, slug, category, item_name });
   } catch (error) {

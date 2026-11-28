@@ -1,0 +1,198 @@
+// #359 Phase 1: overlay scoping. Every correction phase touches only rows of its own sourcebook_slug, upserts carry
+// source: <slug>, corrections of an unloaded slug are skipped (neither applied nor staled), and an own-row miss whose
+// key the slug's raw file held (dropped by the guard, the S1b filter or dedupByPrecedence) is skipped too.
+// Expected values come from .omc/02_plans/issue-359.md (Testing Strategy), not from running the code.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { GameDataService } from './GameDataService.js';
+import { CorrectionStoreService } from './CorrectionStoreService.js';
+import { DatabaseService } from './database/sqlite.js';
+
+const gun = (name: string, cost: number, extra: Record<string, unknown> = {}) =>
+  ({ name, type: 'ranged', damage: '2d6', rof: 2, cost, availability: 'costly', ...extra });
+const SKILL = { name: 'Athletics', stat: 'DEX', category: 'fighting', description: 'd' };
+const injury = (name: string, location: 'body' | 'head', roll: number) =>
+  ({ name, location, roll, effect: `${location}-${name}`, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 });
+
+const cleanups: Array<() => void> = [];
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!();
+  vi.restoreAllMocks();
+});
+
+function setup(opts: { base?: Record<string, unknown>; expansions?: Record<string, unknown> } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gds-scope-'));
+  const baseDataDir = path.join(root, 'base');
+  const expansionsDir = path.join(root, 'expansions');
+  fs.mkdirSync(baseDataDir);
+  fs.mkdirSync(expansionsDir);
+  for (const [k, v] of Object.entries(opts.base ?? {})) fs.writeFileSync(path.join(baseDataDir, `${k}.json`), JSON.stringify(v));
+  for (const [k, v] of Object.entries(opts.expansions ?? {})) fs.writeFileSync(path.join(expansionsDir, `${k}.json`), JSON.stringify(v));
+  const db = new DatabaseService(path.join(root, 'test.sqlite'));
+  const store = new CorrectionStoreService(db);
+  cleanups.push(() => {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const svc = new GameDataService(store, { baseDataDir, expansionsDir });
+  return { svc, store, expansionsDir };
+}
+
+type Row = Record<string, unknown>;
+const rows = (svc: GameDataService, category: string) => (svc.getAll() as unknown as Record<string, Row[]>)[category];
+const byId = (store: CorrectionStoreService, id: string) => store.list().find(c => c.id === id)!;
+
+function patch(store: CorrectionStoreService, slug: string, category: string, item_name: string, field: string, old_value: string, new_value: string) {
+  return store.insert({ sourcebook_slug: slug, category, item_name, field, old_value, new_value, source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
+}
+function upsert(store: CorrectionStoreService, slug: string, category: string, item_name: string, item: unknown) {
+  return store.insertUpsert({ sourcebook_slug: slug, category, item_name, item_json: JSON.stringify(item), source: 'manual' });
+}
+function remove(store: CorrectionStoreService, slug: string, category: string, item_name: string) {
+  return store.insertRemove({ sourcebook_slug: slug, category, item_name, source: 'manual' });
+}
+
+describe('overlay scoping (#359 Phase 1)', () => {
+  it('a field_patch of slug a changes only the a row, never the b row of the same name', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Shared Gun', 100)] }, b: { weapons: [gun('Shared Gun', 100)] } } });
+    const c = patch(store, 'a', 'weapons', 'Shared Gun', 'cost', '100', '150');
+    svc.init();
+    const w = rows(svc, 'weapons');
+    expect(w.find(r => r.source === 'a')!.cost).toBe(150);
+    expect(w.find(r => r.source === 'b')!.cost).toBe(100);
+    expect(byId(store, c.id).applied_at).not.toBeNull();
+  });
+
+  it('a stored field_patch of the source tag never retags a row (marked invalid_item)', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Shared Gun', 100)] }, b: { weapons: [gun('Shared Gun', 100)] } } });
+    const c = patch(store, 'a', 'weapons', 'Shared Gun', 'source', 'a', 'b');
+    svc.init();
+    const w = rows(svc, 'weapons');
+    expect(w.filter(r => r.source === 'a')).toHaveLength(1);
+    expect(byId(store, c.id).stale_reason).toBe('invalid_item');
+  });
+
+  it('a field_patch of slug b (listed after a) still patches the b row only', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Shared Gun', 100)] }, b: { weapons: [gun('Shared Gun', 100)] } } });
+    patch(store, 'b', 'weapons', 'Shared Gun', 'cost', '100', '150');
+    svc.init();
+    const w = rows(svc, 'weapons');
+    expect(w.find(r => r.source === 'a')!.cost).toBe(100);
+    expect(w.find(r => r.source === 'b')!.cost).toBe(150);
+  });
+
+  it('an upsert of slug a that misses appends one row tagged source a', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Shared Gun', 100)] }, b: { weapons: [gun('Shared Gun', 100)] } } });
+    const c = upsert(store, 'a', 'weapons', 'New Gun', gun('New Gun', 75));
+    svc.init();
+    const hits = rows(svc, 'weapons').filter(r => r.name === 'New Gun');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].source).toBe('a');
+    expect(hits[0].cost).toBe(75);
+    expect(byId(store, c.id).applied_at).not.toBeNull();
+  });
+
+  it('an upsert payload carrying another source is re-tagged with its slug', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Shared Gun', 100)] } } });
+    upsert(store, 'a', 'weapons', 'New Gun', gun('New Gun', 75, { source: 'b' }));
+    svc.init();
+    expect(rows(svc, 'weapons').find(r => r.name === 'New Gun')!.source).toBe('a');
+  });
+
+  it('an upsert of slug a replaces the a row (keeping source a) and leaves the b row alone', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Shared Gun', 100)] }, b: { weapons: [gun('Shared Gun', 100)] } } });
+    upsert(store, 'a', 'weapons', 'Shared Gun', gun('Shared Gun', 120));
+    svc.init();
+    const w = rows(svc, 'weapons');
+    expect(w).toHaveLength(2);
+    expect(w.find(r => r.source === 'a')!.cost).toBe(120);
+    expect(w.find(r => r.source === 'b')!.cost).toBe(100);
+  });
+
+  it('a patch of slug a on an untagged base row (key absent from a.json) leaves the base row and stales item_not_found', () => {
+    const { svc, store } = setup({ base: { weapons: [gun('Base Gun', 100)] }, expansions: { a: { weapons: [gun('Other Gun', 10)] } } });
+    const c = patch(store, 'a', 'weapons', 'Base Gun', 'cost', '100', '150');
+    svc.init();
+    const base = rows(svc, 'weapons').find(r => r.name === 'Base Gun')!;
+    expect(base.cost).toBe(100);
+    expect(base.source).toBeUndefined();
+    expect(byId(store, c.id).stale).toBe(1);
+    expect(byId(store, c.id).stale_reason).toBe('item_not_found');
+  });
+
+  it('a dedup-shadowed supplement row: patch and upsert of slug supp are skipped, the core row is unchanged', () => {
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { skills: [SKILL] }, supp: { skills: [{ ...SKILL, description: 'supp' }] } } });
+    const p = patch(store, 'supp', 'skills', 'Athletics', 'description', 'supp', 'patched');
+    const u = upsert(store, 'supp', 'skills', 'Athletics', { ...SKILL, description: 'upserted' });
+    svc.init();
+    const s = rows(svc, 'skills');
+    expect(s).toHaveLength(1);
+    expect(s[0].source).toBe('cyberpunk-red');
+    expect(s[0].description).toBe('d');
+    for (const c of [p, u]) {
+      expect(byId(store, c.id).stale).toBe(0);
+      expect(byId(store, c.id).applied_at).toBeNull();
+    }
+  });
+
+  it('a guard-dropped row (cost -5): a patch of its slug is skipped, not staled', () => {
+    const { svc, store } = setup({ expansions: { a: { weapons: [gun('Good Gun', 10), gun('Bad Gun', -5)] } } });
+    const c = patch(store, 'a', 'weapons', 'Bad Gun', 'damage', '2d6', '3d6');
+    svc.init();
+    expect(rows(svc, 'weapons').map(r => r.name)).toEqual(['Good Gun']);
+    expect(byId(store, c.id).stale).toBe(0);
+    expect(byId(store, c.id).applied_at).toBeNull();
+  });
+
+  it('a plain injury name whose raw row was dedup-dropped is skipped', () => {
+    const { svc, store } = setup({
+      expansions: { 'cyberpunk-red': { 'critical-injuries': [injury('Core Ribs', 'body', 5)] }, supp: { 'critical-injuries': [injury('Supp Ribs', 'body', 5)] } },
+    });
+    const c = patch(store, 'supp', 'critical-injuries', 'Supp Ribs', 'effect', 'body-Supp Ribs', 'x');
+    svc.init();
+    expect(rows(svc, 'critical-injuries').map(r => r.name)).toEqual(['Core Ribs']);
+    expect(byId(store, c.id).stale).toBe(0);
+    expect(byId(store, c.id).applied_at).toBeNull();
+  });
+
+  it('a file holding a bare array is not a loaded slug: its corrections are skipped', () => {
+    const { svc, store } = setup({ expansions: { a: [gun('Shared Gun', 100)] } });
+    const p = patch(store, 'a', 'weapons', 'Shared Gun', 'cost', '100', '150');
+    const r = remove(store, 'a', 'weapons', 'Shared Gun');
+    svc.init();
+    for (const c of [p, r]) {
+      expect(byId(store, c.id).stale).toBe(0);
+      expect(byId(store, c.id).applied_at).toBeNull();
+    }
+  });
+
+  it('corrections of a slug with no file (all three types) are skipped, then applied once the file appears', () => {
+    const { svc, store, expansionsDir } = setup({ expansions: { other: { weapons: [gun('Gone Gun', 100)] } } });
+    const p = patch(store, 'gone', 'weapons', 'Gone Gun', 'cost', '100', '150');
+    const u = upsert(store, 'gone', 'weapons', 'Gone New', gun('Gone New', 5));
+    const r = remove(store, 'gone', 'weapons', 'Gone Old');
+    svc.init();
+    for (const c of [p, u, r]) {
+      expect(byId(store, c.id).stale).toBe(0);
+      expect(byId(store, c.id).applied_at).toBeNull();
+    }
+    expect(rows(svc, 'weapons').map(x => x.name)).toEqual(['Gone Gun']);
+    expect(rows(svc, 'weapons')[0].cost).toBe(100);
+
+    fs.writeFileSync(path.join(expansionsDir, 'gone.json'), JSON.stringify({ weapons: [gun('Gone Gun', 100), gun('Gone Old', 1)] }));
+    svc.reloadGameData();
+    for (const c of [p, u, r]) {
+      expect(byId(store, c.id).stale).toBe(0);
+      expect(byId(store, c.id).applied_at).not.toBeNull();
+    }
+    const w = rows(svc, 'weapons');
+    expect(w.find(x => x.source === 'gone' && x.name === 'Gone Gun')!.cost).toBe(150);
+    expect(w.find(x => x.source === 'other')!.cost).toBe(100);
+    expect(w.some(x => x.name === 'Gone Old')).toBe(false);
+    expect(w.find(x => x.name === 'Gone New')!.source).toBe('gone');
+  });
+});

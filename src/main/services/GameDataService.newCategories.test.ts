@@ -58,11 +58,12 @@ const all = (svc: GameDataService) => svc.getAll() as unknown as Record<string, 
 const names = (items: Row[]) => items.map(i => i.name);
 const byId = (store: CorrectionStoreService, id: string) => store.list().find(c => c.id === id)!;
 
+// #359: corrections only touch rows of their own slug, so fixtures they target live in <slug>.json ('test' by default).
 function patch(store: CorrectionStoreService, category: string, item_name: string, field: string, old_value: string, new_value: string) {
   return store.insert({ sourcebook_slug: 'test', category, item_name, field, old_value, new_value, source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
 }
-function upsert(store: CorrectionStoreService, category: string, item_name: string, item: unknown) {
-  return store.insertUpsert({ sourcebook_slug: 'test', category, item_name, item_json: JSON.stringify(item), source: 'manual' });
+function upsert(store: CorrectionStoreService, category: string, item_name: string, item: unknown, slug = 'test') {
+  return store.insertUpsert({ sourcebook_slug: slug, category, item_name, item_json: JSON.stringify(item), source: 'manual' });
 }
 
 describe('core-rulebook override for the 4 new categories', () => {
@@ -165,7 +166,7 @@ describe('precedence dedup (B1): a supplement body|7 never shadows core/base', (
 
 describe('overlay collision checks', () => {
   it('an injury upsert whose location|roll belongs to another name is marked stale (invalid_item)', () => {
-    const { svc, store } = setup({ base: { 'critical-injuries': [injury('Foreign Object', 'body', 7)] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { 'critical-injuries': [injury('Foreign Object', 'body', 7)] } }, withStore: true });
     const c = upsert(store!, 'critical-injuries', 'body:New Thing', injury('New Thing', 'body', 7));
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
@@ -175,7 +176,7 @@ describe('overlay collision checks', () => {
   it('remove + upsert on the same location|roll is applied (removes run first)', () => {
     const { svc, store } = setup({ expansions: { 'cyberpunk-red': { 'critical-injuries': [injury('Foreign Object', 'body', 7)] } }, withStore: true });
     const r = store!.insertRemove({ sourcebook_slug: 'cyberpunk-red', category: 'critical-injuries', item_name: 'body:Foreign Object', source: 'manual' });
-    const c = upsert(store!, 'critical-injuries', 'body:New Thing', injury('New Thing', 'body', 7));
+    const c = upsert(store!, 'critical-injuries', 'body:New Thing', injury('New Thing', 'body', 7), 'cyberpunk-red');
     svc.init();
     expect(byId(store!, r.id).applied_at).not.toBeNull();
     expect(byId(store!, c.id).applied_at).not.toBeNull();
@@ -219,7 +220,7 @@ describe('overlay collision checks', () => {
 
   it('an injury name patch onto an existing location:name is marked stale', () => {
     const { svc, store } = setup({
-      base: { 'critical-injuries': [injury('Broken Ribs', 'body', 5), injury('Broken Arm', 'body', 6)] },
+      expansions: { test: { 'critical-injuries': [injury('Broken Ribs', 'body', 5), injury('Broken Arm', 'body', 6)] } },
       withStore: true,
     });
     const c = patch(store!, 'critical-injuries', 'body:Broken Ribs', 'name', 'Broken Ribs', 'Broken Arm');
@@ -230,7 +231,7 @@ describe('overlay collision checks', () => {
 
   it('an injury name patch to a name that exists only on head: is applied', () => {
     const { svc, store } = setup({
-      base: { 'critical-injuries': [injury('Broken Ribs', 'body', 5), injury('Broken Jaw', 'head', 6)] },
+      expansions: { test: { 'critical-injuries': [injury('Broken Ribs', 'body', 5), injury('Broken Jaw', 'head', 6)] } },
       withStore: true,
     });
     const c = patch(store!, 'critical-injuries', 'body:Broken Ribs', 'name', 'Broken Ribs', 'Broken Jaw');
@@ -240,7 +241,7 @@ describe('overlay collision checks', () => {
   });
 
   it('a skill name patch onto an existing lowercase name is marked stale', () => {
-    const { svc, store } = setup({ base: { skills: [S, { ...S, name: 'Evasion' }] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { skills: [S, { ...S, name: 'Evasion' }] } }, withStore: true });
     const c = patch(store!, 'skills', 'Evasion', 'name', 'Evasion', 'BRAWLING');
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');

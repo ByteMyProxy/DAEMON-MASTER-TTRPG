@@ -97,6 +97,8 @@ function createMockServices(overrides = {}) {
     },
     chromadb: { deleteCollection: vi.fn().mockResolvedValue(undefined) },
     gameDataService: { reloadGameData: vi.fn() },
+    // #359: DELETE removes the corrections of a fully gone name
+    correctionStore: { deleteBySlug: vi.fn().mockReturnValue(0) },
     gameDataExtractor: { extract: vi.fn().mockResolvedValue(undefined) },
     ragSearch: { detectExpectedCategories: vi.fn().mockResolvedValue(new Set()) },
     ...overrides,

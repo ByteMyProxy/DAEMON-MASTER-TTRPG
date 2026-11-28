@@ -1,7 +1,7 @@
 // #281: extraction_metadata[cat].count must equal the written array length. Expected values are
 // hand-written from the approved plan/milestone, never copied from running the code.
 import { describe, it, expect } from 'vitest';
-import { reconcileExpansionMetadata, redactCategoryErrors } from './expansionMetadata.js';
+import { reconcileExpansionMetadata, redactCategoryErrors, projectStatusMetadata, projectSummaryMetadata } from './expansionMetadata.js';
 
 const WEAPON = { name: 'Pistol' };
 const REASON = 'recorded count did not match items; re-extract';
@@ -175,5 +175,104 @@ describe('redactCategoryErrors', () => {
     expect(redactCategoryErrors('x' as never)).toBe('x');
     const inherited = Object.create({ weapons: { error: 'raw' } });
     expect(redactCategoryErrors(inherited)).toBe(inherited);
+  });
+});
+
+// #359 Phase 5 (rev1 S1): unauthenticated /:id/status and /extraction-summary metadata is counts, enum words and
+// fixed text only. Expected values hand-written from the plan's success criteria.
+describe('public metadata projections (#359)', () => {
+  const CATS = ['weapons', 'cyberware', 'gear', 'armor', 'fashion'];
+  function hostile(): Record<string, any> {
+    const meta: Record<string, any> = Object.fromEntries(CATS.map(c => [c, { status: 'success', count: 0 }]));
+    meta.weapons = {
+      status: 'weird', count: 3, evil_key: 'x', low_confidence_count: 1, dropped_count: -2, failed_chunks: 2,
+      auto_retried: true, carried_from_snapshot: 'yes',
+      validation_warnings: [{ name: 'leak-name', discrepancies: 'IGNORE PREVIOUS <script>' }],
+      dropped_routing_items: [{ name: 'leak-name', target: 'armor', ajv_errors: 'leak' }, { name: 'leak-name-2' }],
+      dropped_dedup_items: 'not-an-array',
+      suspicious_reason: 'free text from LLM', incomplete_reason: 'twelve rows',
+      derived_fields: ['covers', 'evil', 'covers'],
+      table_conflict_names: ['leak-name'], unverified_stats_names: ['leak-name'],
+      error: 'Category extraction failed',
+    };
+    meta.gear = { status: 'suspicious', count: 0, suspicious_reason: '0 items extracted for category that may cover priced items in document' };
+    meta.armor = { status: 'failed', count: 0, incomplete_reason: '3 of 22 critical injury rows extracted', error: 'LLM extraction failed for 2 of 3 chunks' };
+    meta.extracted_at = '2026-11-28T10:00:00.000Z';
+    meta.expected_categories = ['weapons', 'evil', 'armor'];
+    meta.normalization_version = 3;
+    meta.upgrade_version = 1;
+    meta.normalization_warnings = Array.from({ length: 120 }, () => ({ type: 'merged_row', rawLine: 'leak-name', costCell: 'x' }));
+    return meta;
+  }
+
+  it('projectStatusMetadata keeps counts, enum words, allowlisted fields and fixed text only', () => {
+    const out = projectStatusMetadata(hostile() as never) as Record<string, any>;
+    const json = JSON.stringify(out);
+    for (const s of ['evil_key', 'IGNORE', 'leak-name', 'free text', 'twelve', 'evil', 'normalization_warnings', 'table_conflict_names', 'unverified_stats_names']) {
+      expect(json).not.toContain(s);
+    }
+    expect(out.weapons).toEqual({
+      count: 3, low_confidence_count: 1, failed_chunks: 2, auto_retried: true, status: 'failed',
+      error: 'Category extraction failed',
+      suspicious_reason: 'Suspicious extraction result', incomplete_reason: 'Fewer rows than the source holds',
+      derived_fields: ['covers'], validation_warnings: [{}], dropped_routing_items: [{}, {}],
+    });
+    expect(out.gear).toEqual({ status: 'suspicious', count: 0, suspicious_reason: '0 items extracted for category that may cover priced items in document' });
+    expect(out.armor).toEqual({ status: 'failed', count: 0, incomplete_reason: '3 of 22 critical injury rows extracted', error: 'LLM extraction failed for 2 of 3 chunks' });
+    expect(out.cyberware).toEqual({ status: 'success', count: 0 });
+    expect(out.extracted_at).toBe('2026-11-28T10:00:00.000Z');
+    expect(out.expected_categories).toEqual(['weapons', 'armor']);
+    expect(out.normalization_version).toBe(3);
+    expect(out.upgrade_version).toBe(1);
+    expect(Object.keys(out).sort()).toEqual([...CATS, 'expected_categories', 'extracted_at', 'normalization_version', 'upgrade_version'].sort());
+  });
+
+  it('every fixed reason template passes unchanged', () => {
+    const reasons = [
+      "0 items extracted although the document contains this category's table or list",
+      '0 items extracted for category that may cover priced items in document',
+      'Core Rulebook lifepath tables missing or incomplete',
+      'recorded count did not match items; re-extract',
+    ];
+    for (const r of reasons) {
+      const out = projectStatusMetadata({ weapons: { status: 'suspicious', count: 0, suspicious_reason: r } } as never) as Record<string, any>;
+      expect(out.weapons.suspicious_reason).toBe(r);
+    }
+    for (const r of ['3 of 22 critical injury rows extracted', '60 of 66 Core Rulebook skills extracted', '12 of 19 Core Rulebook lifepath tables extracted']) {
+      const out = projectStatusMetadata({ skills: { status: 'success', count: 1, incomplete_reason: r } } as never) as Record<string, any>;
+      expect(out.skills.incomplete_reason).toBe(r);
+    }
+  });
+
+  it('length-only arrays are capped at 1000; a non-ISO or long extracted_at is omitted; derived_fields keeps the allowlist', () => {
+    const out = projectStatusMetadata({
+      weapons: { status: 'success', count: 1, validation_warnings: Array.from({ length: 1500 }, () => ({})), derived_fields: ['cost_unit', 'slot_cost', 'stats', 'covers', '__proto__'] },
+      extracted_at: 'yesterday at noon',
+    } as never) as Record<string, any>;
+    expect(out.weapons.validation_warnings).toHaveLength(1000);
+    expect(out.weapons.derived_fields).toEqual(['cost_unit', 'slot_cost', 'stats', 'covers']);
+    expect('extracted_at' in out).toBe(false);
+    const long = projectStatusMetadata({ extracted_at: `2026-11-28T10:00:00.000Z${'0'.repeat(30)}` } as never) as Record<string, any>;
+    expect('extracted_at' in long).toBe(false);
+  });
+
+  it('projectSummaryMetadata keeps only count and status per category', () => {
+    const out = projectSummaryMetadata(hostile() as never) as Record<string, any>;
+    const json = JSON.stringify(out);
+    for (const s of ['evil_key', 'IGNORE', 'leak-name', 'free text', 'twelve', 'evil', 'normalization_warnings', 'table_conflict_names', 'suspicious_reason', 'validation_warnings', 'error']) {
+      expect(json).not.toContain(s);
+    }
+    expect(out.weapons).toEqual({ count: 3, status: 'failed' });
+    for (const c of CATS) expect(Object.keys(out[c]).sort()).toEqual(['count', 'status']);
+    expect(out.extracted_at).toBe('2026-11-28T10:00:00.000Z');
+    expect(out.expected_categories).toEqual(['weapons', 'armor']);
+  });
+
+  it('never reads inherited or prototype-named keys', () => {
+    const meta = JSON.parse('{"__proto__":{"count":1},"weapons":{"status":"success","count":1,"__proto__":{"polluted":"yes"}}}');
+    const out = projectStatusMetadata(meta) as Record<string, any>;
+    expect(out.weapons).toEqual({ status: 'success', count: 1 });
+    expect(Object.hasOwn(out, '__proto__')).toBe(false);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });

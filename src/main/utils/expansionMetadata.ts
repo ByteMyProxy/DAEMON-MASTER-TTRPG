@@ -1,7 +1,21 @@
 import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
+import type { ExtractionMetadata } from '../../shared/types/rag.js';
 
 /** Fixed text stored in suspicious_reason when a success category turns out to hold no items (#281). */
-const MISMATCH_REASON = 'recorded count did not match items; re-extract';
+export const MISMATCH_REASON = 'recorded count did not match items; re-extract';
+
+// #359: every suspicious_reason / incomplete_reason the extractor writes. Defined here, imported by
+// GameDataExtractor, so the public projection's patterns below cannot drift from the writers.
+export const SUSPICIOUS_REASON_EVIDENCE = '0 items extracted although the document contains this category\'s table or list';
+export const SUSPICIOUS_REASON_PRICED = '0 items extracted for category that may cover priced items in document';
+export const SUSPICIOUS_REASON_LIFEPATH = 'Core Rulebook lifepath tables missing or incomplete';
+export const INCOMPLETE_INJURY_ROWS = 'critical injury rows';
+export const INCOMPLETE_CORE_SKILLS = 'Core Rulebook skills';
+export const INCOMPLETE_LIFEPATH_TABLES = 'Core Rulebook lifepath tables';
+/** `<found> of <total> <what> extracted` (numbers and a fixed noun only). */
+export function incompleteReason(found: number, total: number, what: string): string {
+  return `${found} of ${total} ${what} extracted`;
+}
 
 interface MetadataCorrection {
   category: string;
@@ -105,4 +119,95 @@ export function redactCategoryErrors<T>(metadata: T): T {
   }
   if (replaced.length === 0) return metadata;
   return { ...metadata, ...Object.fromEntries(replaced) } as T;
+}
+
+// ── #359 (rev1 S1): public projections for the unauthenticated /:id/status and /extraction-summary ─────────────────
+// Fresh objects built from the fixed category list's own properties: counts, the status enum and fixed text only; no
+// book- or LLM-derived string ever leaves. The admin expansion-metadata route keeps the full metadata (Audit page).
+
+const SUSPICIOUS_REASONS: ReadonlySet<string> = new Set([
+  SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED, SUSPICIOUS_REASON_LIFEPATH, MISMATCH_REASON,
+]);
+const INCOMPLETE_REASON_RE = new RegExp(
+  `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES].join('|')}) extracted$`,
+);
+export const SUSPICIOUS_REASON_FALLBACK = 'Suspicious extraction result';
+export const INCOMPLETE_REASON_FALLBACK = 'Fewer rows than the source holds';
+/** Every value `derived_fields` can hold (extractorRules.ts derived.add, GameDataExtractor armor covers). */
+const DERIVED_FIELDS = ['cost_unit', 'slot_cost', 'stats', 'covers'] as const;
+const CATEGORY_STATUSES: ReadonlySet<string> = new Set(['success', 'failed', 'suspicious']);
+const COUNT_KEYS = ['count', 'low_confidence_count', 'dropped_count', 'table_only_count', 'truncated_count', 'failed_chunks', 'count_corrected_from'] as const;
+const LENGTH_ONLY_KEYS = ['validation_warnings', 'dropped_routing_items', 'dropped_dedup_items'] as const;
+const MAX_PUBLIC_ARRAY = 1000;
+const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const publicStatus = (v: unknown): string => (typeof v === 'string' && CATEGORY_STATUSES.has(v) ? v : 'failed');
+
+function projectTopLevel(meta: Record<string, unknown>, out: Record<string, unknown>): void {
+  const at = own(meta, 'extracted_at');
+  if (typeof at === 'string' && at.length <= 40 && ISO_RE.test(at)) out.extracted_at = at;
+  const expected = own(meta, 'expected_categories');
+  if (Array.isArray(expected)) {
+    out.expected_categories = CATALOG_CATEGORIES.filter(c => expected.includes(c));
+  }
+  for (const k of ['normalization_version', 'upgrade_version']) {
+    const v = own(meta, k);
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+  }
+}
+
+/** `/:id/status`: per-category counts, status, fixed reasons, allowlisted derived_fields, length-only arrays. */
+export function projectStatusMetadata(meta: ExtractionMetadata): ExtractionMetadata {
+  const src = meta as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (!isPlainObject(src)) return out as unknown as ExtractionMetadata;
+  for (const cat of CATALOG_CATEGORIES) {
+    const entry = own(src, cat);
+    if (!isPlainObject(entry)) continue;
+    const e: Record<string, unknown> = {};
+    for (const k of COUNT_KEYS) {
+      const v = own(entry, k);
+      if (isCount(v)) e[k] = v;
+    }
+    for (const k of ['auto_retried', 'carried_from_snapshot']) {
+      const v = own(entry, k);
+      if (typeof v === 'boolean') e[k] = v;
+    }
+    e.status = publicStatus(own(entry, 'status'));
+    const error = own(entry, 'error');
+    if (typeof error === 'string') e.error = FIXED_CATEGORY_ERROR.test(error) ? error : CATEGORY_EXTRACTION_FAILED;
+    const sr = own(entry, 'suspicious_reason');
+    if (typeof sr === 'string') e.suspicious_reason = SUSPICIOUS_REASONS.has(sr) ? sr : SUSPICIOUS_REASON_FALLBACK;
+    const ir = own(entry, 'incomplete_reason');
+    if (typeof ir === 'string') e.incomplete_reason = INCOMPLETE_REASON_RE.test(ir) ? ir : INCOMPLETE_REASON_FALLBACK;
+    const derived = own(entry, 'derived_fields');
+    if (Array.isArray(derived)) e.derived_fields = DERIVED_FIELDS.filter(f => derived.includes(f));
+    for (const k of LENGTH_ONLY_KEYS) {
+      const v = own(entry, k);
+      if (Array.isArray(v)) e[k] = Array.from({ length: Math.min(v.length, MAX_PUBLIC_ARRAY) }, () => ({}));
+    }
+    out[cat] = e;
+  }
+  projectTopLevel(src, out);
+  return out as unknown as ExtractionMetadata;
+}
+
+/** `/extraction-summary`: per category only count and status. */
+export function projectSummaryMetadata(meta: ExtractionMetadata): ExtractionMetadata {
+  const src = meta as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (!isPlainObject(src)) return out as unknown as ExtractionMetadata;
+  for (const cat of CATALOG_CATEGORIES) {
+    const entry = own(src, cat);
+    if (!isPlainObject(entry)) continue;
+    const e: Record<string, unknown> = {};
+    const count = own(entry, 'count');
+    if (isCount(count)) e.count = count;
+    e.status = publicStatus(own(entry, 'status'));
+    out[cat] = e;
+  }
+  projectTopLevel(src, out);
+  return out as unknown as ExtractionMetadata;
 }
