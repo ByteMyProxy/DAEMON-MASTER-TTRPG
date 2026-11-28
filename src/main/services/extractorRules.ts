@@ -4,7 +4,7 @@
 // SEC (bounded-regex rule): no open-ended quantifier next to an overlapping class. Line-based regexes run
 // per line through evidenceLineIndices (lines > MAX_EVIDENCE_LINE_CHARS skipped); field regexes run on one
 // field string sliced to FIELD_SLICE chars.
-import { dedupNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
+import { dedupNameKey, meaningNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
@@ -171,14 +171,39 @@ export function parseCriticalInjuryTables(markdown: string): InjuryTableRow[] {
   return rows;
 }
 
-/** LLM dedup / table-merge key: precedenceKey for PRECEDENCE_CATEGORIES, else the string name. undefined => drop. */
+/** Non-precedence LLM dedup and table-merge key (#357): meaningNameKey of a non-blank string name. undefined => drop. */
+export function meaningItemKey(item: unknown): string | undefined {
+  return isPlainObject(item) && typeof item.name === 'string' && item.name.trim() !== ''
+    ? meaningNameKey(item.name)
+    : undefined;
+}
+
+/** LLM dedup key: precedenceKey for PRECEDENCE_CATEGORIES, else meaningItemKey (#357). undefined => drop. */
 export function dedupKey(category: CatalogCategory, item: unknown): string | undefined {
   if ((PRECEDENCE_CATEGORIES as readonly string[]).includes(category)) return precedenceKey(category, item);
-  return isPlainObject(item) && typeof item.name === 'string' ? item.name : undefined;
+  return meaningItemKey(item);
+}
+
+const DECK_QUALITIES = ['poor', 'standard', 'excellent'] as const;
+const DECK_WORDS: ReadonlySet<string> = new Set(['cyberdeck', 'quality', ...DECK_QUALITIES]);
+
+/**
+ * Canonical name of a standalone cyberdeck (#357 owner decision): "Poor Quality Cyberdeck", "Cyberdeck (Poor Quality)"
+ * -> "Cyberdeck (Poor Quality)"; a plain "Cyberdeck" is the Standard deck. Only for names made of the words cyberdeck /
+ * quality / poor / standard / excellent (with cyberdeck present and at most one quality word); otherwise undefined.
+ * Name-level: callers decide which rows it applies to (programs rows of type cyberdeck; gear claim lookups).
+ */
+export function canonicalCyberdeckName(name: string): string | undefined {
+  const tokens = meaningNameKey(name).split(' ');
+  if (!tokens.includes('cyberdeck') || !tokens.every(t => DECK_WORDS.has(t))) return undefined;
+  const qualities = DECK_QUALITIES.filter(q => tokens.includes(q));
+  if (qualities.length > 1) return undefined;
+  const q = qualities[0] ?? 'standard';
+  return `Cyberdeck (${q[0].toUpperCase()}${q.slice(1)} Quality)`;
 }
 
 /** Gear-vs-other-categories dedup key (#282); lives in src/shared since #261 (programs precedenceKey). */
-export { dedupNameKey };
+export { dedupNameKey, meaningNameKey };
 
 /**
  * Skills: trim raw LLM names and strip a trailing "(x2)" (before dedup); collect the lowercased names that

@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types/rag.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
-import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, countCompleteLifepathTables, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, countCompleteLifepathTables, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
@@ -34,8 +34,10 @@ import {
   INJURY_ROWS_PER_LOCATION,
   chunkHasEvidence,
   collapseX2Names,
+  canonicalCyberdeckName,
   dedupKey,
-  dedupNameKey,
+  meaningItemKey,
+  meaningNameKey,
   deriveFields,
   evidenceLineIndices,
   hasEvidence,
@@ -208,6 +210,8 @@ export const PROGRAM_TABLE_NAME_MAX = 100;
  * rows (two copies plus recovered blocks); the cap only bounds a hostile import's memory for name keys.
  */
 export const MAX_PROGRAM_TABLE_ROWS = 2000;
+/** #357 security: the same bound for every category's table pass (each row now gets an NFKC meaning key too). */
+export const MAX_TABLE_ROWS_PER_CATEGORY = MAX_PROGRAM_TABLE_ROWS;
 const programKey = (item: unknown): string | undefined => precedenceKey('programs', item) || undefined;
 const hasStats = (item: unknown): boolean => isPlainObject(item) && isPlainObject(item.stats);
 const statsSignature = (stats: Record<string, unknown>): string =>
@@ -1468,6 +1472,12 @@ function inferCategoryFromFields(item: Record<string, unknown>): ValidCategory |
 const COST_RULE = `CRITICAL RULE: Each item must have a "Cost:" line (e.g., "Cost: 100eb (Everyday)") to qualify as an item.
 Ignore rules text, section headers, mechanics blocks, flavor text, and any content that does not describe a purchasable item.`;
 
+/** #357 (owner decision): the Services & Entertainment price list is not gear. */
+const GEAR_SERVICES_RULE = 'SERVICES RULE: Do not extract services or entertainment that is paid for but not owned (for example ' +
+  'renting or viewing a braindance, a movie, a live concert or sporting event, a videogame session, lodging, food ' +
+  'service, fares). A device such as a Braindance Viewer is gear. Cyberware and cyberware options (for example a ' +
+  'Cyberdeck installed in a Cyberarm, a Cyberarm or Cyberleg option) are not gear: do not extract them.';
+
 /** Extraction rule for the categories without the "Cost:" rule (they are not purchasable items). */
 const NON_COSTED_RULES: Partial<Record<ValidCategory, string>> = {
   skills: `CRITICAL RULE: Extract each entry of a skill list. An entry is a skill name followed by a dot leader and a STAT ` +
@@ -1521,6 +1531,88 @@ function hasPageMarkerLine(md: string): boolean {
     i = md.indexOf(needle, i + needle.length);
   }
   return false;
+}
+
+/** Gear-row category labels that route the row to another category (lowercased label, or its first segment). */
+const GEAR_ROUTING_MAP: Readonly<Record<string, ValidCategory>> = Object.freeze(Object.assign(Object.create(null), {
+  // Cyberware — top-level and all CPR subtype labels
+  'cyberware':   'cyberware',
+  'cyber ware':  'cyberware',
+  'cybernetics': 'cyberware',
+  'implant':     'cyberware',
+  'implants':    'cyberware',
+  'neuralware':  'cyberware',
+  'chipware':    'cyberware',
+  'cyberoptics': 'cyberware',
+  'cybereye':    'cyberware',
+  'cyberaudio':  'cyberware',
+  'cyberarm':    'cyberware',
+  'cyberleg':    'cyberware',
+  'cyberlimbs':  'cyberware',
+  'borgware':    'cyberware',
+  'fashionware': 'cyberware',
+  // Armor
+  'armor':       'armor',
+  'body armor':  'armor',
+  'armour':      'armor',
+  // Weapons
+  'weapon':      'weapons',
+  'weapons':     'weapons',
+  // Fashion
+  'fashion':     'fashion',
+  'clothing':    'fashion',
+  'apparel':     'fashion',
+  // Programs — includes software, ICE, and Cyberdeck Hardware/Deck items
+  'program':          'programs',
+  'programs':         'programs',
+  'software':         'programs',
+  'ice':              'programs',
+  'black ice':        'programs',
+  'cyberdeck':          'programs',
+  'cyberdeck hardware': 'programs',
+  'demon':              'programs',
+  // Vehicles
+  'vehicle':     'vehicles',
+  'vehicles':    'vehicles',
+  'ground vehicle': 'vehicles',
+  'av':          'vehicles',
+  'motorcycle':  'vehicles',
+  'boat':        'vehicles',
+  'aircraft':    'vehicles',
+  'nomad vehicle': 'vehicles',
+}));
+
+const GEAR_LABEL_PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Category a gear row's own LLM label routes it to: the exact lowercased label, else its first segment before `-`/`/`
+ * (e.g. "Cyberware - Cyberaudio" -> cyberware). `proto` marks a prototype-pollution label (never looked up).
+ */
+function gearLabelTarget(item: unknown): { proto: boolean; target: ValidCategory | undefined } {
+  const raw = isPlainObject(item) && typeof item.category === 'string' ? item.category : '';
+  const key = raw.trim().toLowerCase();
+  const fallbackKey = key.split(/\s*[-\/]\s*/)[0].trim();
+  if (GEAR_LABEL_PROTO_KEYS.has(key) || GEAR_LABEL_PROTO_KEYS.has(fallbackKey)) return { proto: true, target: undefined };
+  return { proto: false, target: GEAR_ROUTING_MAP[key] ?? GEAR_ROUTING_MAP[fallbackKey] };
+}
+
+/** Cyberware words in a gear row's label (#357), word-bounded so "Climbing Gear" or "Audio" do not match. */
+const CYBERWARE_LABEL_RE = /\b(cyber\w*|neural\w*|chip\w*|implants?|fashionware|borgware|options?|internal|external|speedware|limbs?)\b/i;
+const CYBERWARE_TYPES: readonly unknown[] = CYBERWARE_SCHEMA.properties.type.enum;
+
+/**
+ * #357 (owner decision): a gear row that shares its name only with cyberware rows is a different item (the Master Gear
+ * List sells a 500eb Bug Detector, cyberaudio a 100eb one) when its own label and fields say gear: a non-empty,
+ * non-prototype label that routes nowhere and has no cyberware word, and no cyberware fields. Any cyberware signal ->
+ * false (the row is the cyberware item read from a cyberware section and is dropped).
+ */
+function isGearSideOfCyberwareName(item: unknown): boolean {
+  if (!isPlainObject(item) || typeof item.category !== 'string' || item.category.trim() === '') return false;
+  const label = gearLabelTarget(item);
+  if (label.proto || label.target !== undefined) return false;
+  if (CYBERWARE_LABEL_RE.test(item.category)) return false;
+  if ('install' in item || typeof item.humanity_loss === 'string' || CYBERWARE_TYPES.includes(item.type)) return false;
+  return inferCategoryFromFields(item) !== 'cyberware';
 }
 
 export class GameDataExtractor {
@@ -1754,12 +1846,23 @@ export class GameDataExtractor {
       // tables that include weapons/armor/programs — both extractors pick them up.
       // The specific extractor wins; gear keeps the rest.
       if (catResults.gear && catResults.gear.items.length > 0) {
-        const claimedNames = new Map<string, ValidCategory>();
+        // #357: keyed by meaningNameKey (so a gear "Speedboats" is still the vehicles "Speedboat"); every claimant is
+        // kept, in COSTED_CATEGORIES order, so "claimed only by cyberware" can be told apart.
+        const claimedNames = new Map<string, ValidCategory[]>();
+        const claim = (key: string, cat: ValidCategory): void => {
+          const cats = claimedNames.get(key);
+          if (!cats) claimedNames.set(key, [cat]);
+          else if (!cats.includes(cat)) cats.push(cat);
+        };
         // Every other costed (purchasable) category claims names, incl. ammunition and weapon-attachments.
         for (const cat of COSTED_CATEGORIES.filter(c => c !== 'gear')) {
           for (const item of catResults[cat]?.items ?? []) {
             const name = (item as { name?: string }).name;
-            if (name) claimedNames.set(dedupNameKey(name), cat);
+            if (typeof name !== 'string' || !name) continue;
+            claim(meaningNameKey(name), cat);
+            // Programs decks were renamed to their canonical name; claim that key too (it is the same string here).
+            const deck = cat === 'programs' ? canonicalCyberdeckName(name) : undefined;
+            if (deck) claim(meaningNameKey(deck), cat);
           }
         }
         if (claimedNames.size > 0) {
@@ -1767,11 +1870,19 @@ export class GameDataExtractor {
           const before = catResults.gear.items.length;
           catResults.gear.items = catResults.gear.items.filter(item => {
             const name = (item as { name?: string }).name;
-            if (name && claimedNames.has(dedupNameKey(name))) {
-              dedupDropped.push({ name, winning_category: claimedNames.get(dedupNameKey(name))! });
-              return false;
-            }
-            return true;
+            if (typeof name !== 'string' || !name) return true;
+            // Claimants of the row's own key and of its canonical deck name (a gear "Cyberdeck" is the programs
+            // "Cyberdeck (Standard Quality)", not only the cyberarm Cyberdeck in cyberware), in COSTED_CATEGORIES order.
+            const deck = canonicalCyberdeckName(name);
+            const claimants = new Set([
+              ...(claimedNames.get(meaningNameKey(name)) ?? []),
+              ...(deck ? claimedNames.get(meaningNameKey(deck)) ?? [] : []),
+            ]);
+            if (claimants.size === 0) return true;
+            if ([...claimants].every(c => c === 'cyberware') && isGearSideOfCyberwareName(item)) return true;
+            const winner = COSTED_CATEGORIES.filter(c => claimants.has(c)).pop()!;
+            dedupDropped.push({ name, winning_category: winner });
+            return false;
           });
           const removed = before - catResults.gear.items.length;
           if (removed > 0) {
@@ -1791,55 +1902,6 @@ export class GameDataExtractor {
       // Armor, Program, Vehicle). Name-dedup above is a secondary filter; routing
       // is the primary mechanism for correctly categorized LLM output.
       if (catResults.gear && catResults.gear.items.length > 0) {
-        const GEAR_ROUTING_MAP: Readonly<Record<string, ValidCategory>> = {
-          // Cyberware — top-level and all CPR subtype labels
-          'cyberware':   'cyberware',
-          'cyber ware':  'cyberware',
-          'cybernetics': 'cyberware',
-          'implant':     'cyberware',
-          'implants':    'cyberware',
-          'neuralware':  'cyberware',
-          'chipware':    'cyberware',
-          'cyberoptics': 'cyberware',
-          'cybereye':    'cyberware',
-          'cyberaudio':  'cyberware',
-          'cyberarm':    'cyberware',
-          'cyberleg':    'cyberware',
-          'cyberlimbs':  'cyberware',
-          'borgware':    'cyberware',
-          'fashionware': 'cyberware',
-          // Armor
-          'armor':       'armor',
-          'body armor':  'armor',
-          'armour':      'armor',
-          // Weapons
-          'weapon':      'weapons',
-          'weapons':     'weapons',
-          // Fashion
-          'fashion':     'fashion',
-          'clothing':    'fashion',
-          'apparel':     'fashion',
-          // Programs — includes software, ICE, and Cyberdeck Hardware/Deck items
-          'program':          'programs',
-          'programs':         'programs',
-          'software':         'programs',
-          'ice':              'programs',
-          'black ice':        'programs',
-          'cyberdeck':          'programs',
-          'cyberdeck hardware': 'programs',
-          'demon':              'programs',
-          // Vehicles
-          'vehicle':     'vehicles',
-          'vehicles':    'vehicles',
-          'ground vehicle': 'vehicles',
-          'av':          'vehicles',
-          'motorcycle':  'vehicles',
-          'boat':        'vehicles',
-          'aircraft':    'vehicles',
-          'nomad vehicle': 'vehicles',
-        };
-
-        const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
         const routingDrops: Array<{ name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> }> = [];
         const remainingGear: unknown[] = [];
         let armorCoversInferred = false;
@@ -1848,18 +1910,14 @@ export class GameDataExtractor {
         let programTableKeys: Set<string> | undefined;
         const routedUnverified: string[] = [];
         for (const item of catResults.gear.items) {
-          const raw = (item as { category?: string }).category ?? '';
-          const key = raw.trim().toLowerCase();
-          const fallbackKey = key.split(/\s*[-\/]\s*/)[0].trim();
-          // Guard against prototype-pollution keys in LLM-controlled category strings.
-          if (PROTO_KEYS.has(key) || PROTO_KEYS.has(fallbackKey)) {
+          // Exact label first, then its first segment (gearLabelTarget); a prototype-pollution label keeps the row in
+          // gear. If no label match, field-presence inference acts as a second layer.
+          const label = gearLabelTarget(item);
+          if (label.proto) {
             remainingGear.push(item);
             continue;
           }
-          // Exact match first; fallback: first segment before a separator
-          // (e.g. "Cyberware - Cyberaudio" → "cyberware").
-          // If no label match, field-presence inference acts as a second layer.
-          const labelTarget = GEAR_ROUTING_MAP[key] ?? GEAR_ROUTING_MAP[fallbackKey];
+          const labelTarget = label.target;
           const fieldTarget = inferCategoryFromFields(item as Record<string, unknown>);
           // labelTarget wins when defined (including explicit 'gear' as a stay-in-gear signal).
           // fieldTarget only fires when labelTarget is absent (no recognisable category label).
@@ -1873,7 +1931,7 @@ export class GameDataExtractor {
             const buildOriginalItem = (): Record<string, unknown> => {
               const originalItem: Record<string, unknown> = {};
               for (const k of Object.keys(item as Record<string, unknown>)) {
-                if (!PROTO_KEYS.has(k)) originalItem[k] = (item as Record<string, unknown>)[k];
+                if (!GEAR_LABEL_PROTO_KEYS.has(k)) originalItem[k] = (item as Record<string, unknown>)[k];
               }
               return originalItem;
             };
@@ -2237,8 +2295,8 @@ export class GameDataExtractor {
         if (item) {
           results.push(item);
           if (inBlock && blockLines) inBlock.push(blockLines[j]);
-          // #261 security run-4: bound how many program rows (and so NFKC name keys) one book can hold.
-          if (category === 'programs' && results.length >= MAX_PROGRAM_TABLE_ROWS) return results;
+          // #261 security run-4, #357: bound how many table rows (and so NFKC name keys) one book can hold, per category.
+          if (results.length >= MAX_TABLE_ROWS_PER_CATEGORY) return results;
         }
       }
     }
@@ -2282,9 +2340,15 @@ export class GameDataExtractor {
     options: {
       keyFn?: (item: unknown) => string | undefined;
       prefer?: 'llm' | 'table';
-      /** Armor only (#266): keep the first table row per key (the Core book repeats its armor tables in a master list),
-       *  and never let an LLM-reported `sp` override a table-read shield `hp`. */
+      /** Keep the first table row per key: the Core book repeats its tables (chargen and Night Market pages, a #273
+       *  recovered block next to a Docling table), #266 armor, #357 all non-precedence categories. */
       dedupeTableRows?: boolean;
+      /** Armor only (#266): never let an LLM-reported `sp` override a table-read shield `hp` (or `hp` a body armor's
+       *  `sp`), and keep the table's covers when the LLM reports an empty array. */
+      armorTableRules?: boolean;
+      /** #357: on a matched row the table's finite `cost` (and its `availability`, when present) wins over the LLM's,
+       *  so a prose mention at another price (e.g. "Helicopters" 50,000eb) never replaces the printed price list. */
+      tableCost?: boolean;
       /** Programs (#261): field-level table authority applied to a matched row after the LLM-wins merge
        *  (programTableWins: stats, class, combat type). */
       tableWins?: (merged: Record<string, unknown>, tableItem: Record<string, unknown>) => void;
@@ -2334,14 +2398,19 @@ export class GameDataExtractor {
           }
           // The table is the authority for which stat applies: shields read hit points (hp, no sp), body armor reads
           // stopping power (sp, no hp). An LLM-reported other stat must not bring it back.
-          if (options.dedupeTableRows && isPlainObject(tableItem)) {
+          if (options.armorTableRules && isPlainObject(tableItem)) {
             if ('hp' in tableItem && !('sp' in tableItem)) delete safeItem.sp;
             else if ('sp' in tableItem && !('hp' in tableItem)) delete safeItem.hp;
           }
           // An LLM-reported empty covers must not override the table's zones: the catalog guard (isArmor) needs 1-2 zones.
-          if (options.dedupeTableRows && Array.isArray(safeItem.covers) && safeItem.covers.length === 0
+          if (options.armorTableRules && Array.isArray(safeItem.covers) && safeItem.covers.length === 0
             && isPlainObject(tableItem)) {
             safeItem.covers = tableItem.covers;
+          }
+          if (options.tableCost && isPlainObject(tableItem)
+            && typeof tableItem.cost === 'number' && Number.isFinite(tableItem.cost)) {
+            safeItem.cost = tableItem.cost;
+            if (typeof tableItem.availability === 'string') safeItem.availability = tableItem.availability;
           }
           if (options.tableWins && isPlainObject(tableItem)) options.tableWins(safeItem, tableItem);
           merged.push(safeItem);
@@ -2679,8 +2748,17 @@ export class GameDataExtractor {
       rawItems = collapsed.items;
       x2Names = collapsed.x2Names;
     }
+    // Programs (#357 owner decision): one row per standalone cyberdeck, under its canonical name, so
+    // "Poor Quality Cyberdeck" and "Cyberdeck (Poor Quality)" collapse in the dedup below (first occurrence wins).
+    if (category === 'programs') {
+      rawItems = rawItems.map(item => {
+        if (item.type !== 'cyberdeck' || typeof item.name !== 'string') return item;
+        const canonical = canonicalCyberdeckName(item.name);
+        return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
+      });
+    }
 
-    // Deduplicate LLM results by dedupKey (precedence key for skills/injuries, else exact name);
+    // Deduplicate LLM results by dedupKey (precedence key for skills/injuries/lifepath/programs, else the #357 meaning key);
     // items without a usable key (object-valued key parts, missing name) are dropped.
     const seen = new Set<string>();
     const llmDeduplicated: unknown[] = [];
@@ -2694,13 +2772,15 @@ export class GameDataExtractor {
 
     // Merge Pass 1 + Pass 2: case-insensitive name join, LLM wins on rich fields; for injuries the
     // location|roll key joins and the table row wins.
+    // #357: non-precedence categories merge on the same meaning key as the LLM dedup above (llmByKey is last-wins, so a
+    // coarser merge key would silently keep the later of two LLM rows), skip repeated table rows and keep the table price.
     const mergeOptions = category === 'critical-injuries'
       ? { keyFn: (item: unknown) => precedenceKey('critical-injuries', item), prefer: 'table' as const }
-      : category === 'armor'
-        ? { dedupeTableRows: true }
-        : category === 'programs'
-          ? { keyFn: programKey, tableWins: programTableWins }
-          : undefined;
+      : category === 'programs'
+        ? { keyFn: programKey, tableWins: programTableWins }
+        : (PRECEDENCE_CATEGORIES as readonly string[]).includes(category)
+          ? undefined
+          : { keyFn: meaningItemKey, dedupeTableRows: true, tableCost: true, armorTableRules: category === 'armor' };
     const { merged: deduplicated, tableOnlyCount, truncatedCount } =
       this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory, mergeOptions);
 
@@ -2861,7 +2941,9 @@ FASHION EXCEPTION: Fashion items appear in a style × clothing-slot price matrix
     cost         = numeric value from the cell  e.g. 20  (from "20eb (Everyday)")
     availability = tier from the cell parenthetical  e.g. "everyday"  (from "(Everyday)")
 - Skip cells that are empty or contain only dashes.
-- Extract ALL styles and ALL non-empty slots — do not stop after the first style.` : ''}${verbatimBlock}
+- Extract ALL styles and ALL non-empty slots — do not stop after the first style.` : ''}${category === 'gear' ? `
+
+${GEAR_SERVICES_RULE}` : ''}${verbatimBlock}
 
 Return a JSON array of objects matching this TypeScript interface:
 \`\`\`typescript
