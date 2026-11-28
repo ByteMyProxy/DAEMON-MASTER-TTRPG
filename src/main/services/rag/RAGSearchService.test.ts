@@ -981,12 +981,12 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
     weightDb.close();
   });
 
-  it('demotes chunks from core-rulebook-faq by 0.85 multiplier', async () => {
+  it('boosts chunks from a FAQ source (corebookfaqv13) by 1.1 (#349)', async () => {
     const now = new Date().toISOString();
     weightDb.getDatabase().prepare(
       `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run('faq-doc-1', 'faq.pdf', 'hash-faq', now, 'ready', 'pdf', 'core-rulebook-faq', 'global');
+    ).run('faq-doc-1', 'faq.pdf', 'hash-faq', now, 'ready', 'pdf', 'corebookfaqv13', 'global');
 
     const faqChunk: ChunkResult = {
       chunk_id: '11111111-1111-4111-8111-111111111111',
@@ -1003,10 +1003,10 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
     const rrfScore = 1 / (RRF_K + 0 + 1);
     const returned = result.chunks.find(c => c.metadata.filename === 'faq.pdf');
     expect(returned).toBeDefined();
-    expect(returned!.score).toBeCloseTo(rrfScore * 0.85, 5);
+    expect(returned!.score).toBeCloseTo(rrfScore * 1.1, 5);
   });
 
-  it('does not adjust score for primary sourcebooks (no entry in SOURCE_WEIGHTS)', async () => {
+  it('does not adjust score for primary sourcebooks (source_name without faq)', async () => {
     const now = new Date().toISOString();
     weightDb.getDatabase().prepare(
       `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
@@ -1030,18 +1030,18 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
     expect(returned!.score).toBeCloseTo(rrfScore, 5);
   });
 
-  it('ranks primary sourcebook above demoted FAQ chunk with equal raw scores', async () => {
+  it('ranks a FAQ chunk above core rulebook text it trails in vector order (#349)', async () => {
     const now = new Date().toISOString();
     weightDb.getDatabase().prepare(
       `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run('faq-doc-2', 'faq.pdf', 'hash-faq2', now, 'ready', 'pdf', 'core-rulebook-faq', 'global');
+    ).run('faq-doc-2', 'faq.pdf', 'hash-faq2', now, 'ready', 'pdf', 'corebookfaqv13', 'global');
     weightDb.getDatabase().prepare(
       `INSERT INTO documents (id, filename, file_hash, uploaded_at, status, source_type, source_name, scope)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     ).run('core-doc-2', 'core.pdf', 'hash-core2', now, 'ready', 'pdf', 'cyberpunk-red', 'global');
 
-    // FAQ chunk ranks higher in vector results (score 0.06) but should fall below core after weighting
+    // Core is first in vector order (RRF 1/61 vs 1/62); the FAQ boost (1/62 x 1.1) puts the FAQ chunk first
     const faqChunk: ChunkResult = {
       chunk_id: '33333333-3333-4333-8333-333333333333',
       content: 'FAQ content',
@@ -1055,7 +1055,7 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
       metadata: { document_id: 'core-doc-2', chunk_index: 0, page_start: 5, page_end: 5, filename: 'core.pdf' },
     };
     const mockVec = {
-      search: vi.fn().mockResolvedValue([faqChunk, coreChunk]),
+      search: vi.fn().mockResolvedValue([coreChunk, faqChunk]),
       healthCheck: vi.fn(),
       generateEmbeddings: vi.fn().mockResolvedValue([]),
     } as unknown as VectorizationService;
@@ -1070,7 +1070,7 @@ describe('RAGSearchService - source weighting (issue #65)', () => {
     });
     expect(indices.core).toBeGreaterThanOrEqual(0);
     expect(indices.faq).toBeGreaterThanOrEqual(0);
-    expect(indices.core).toBeLessThan(indices.faq);
+    expect(indices.faq).toBeLessThan(indices.core);
   });
 });
 

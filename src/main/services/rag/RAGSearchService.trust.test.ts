@@ -112,14 +112,25 @@ describe('RAGSearchService trust ranking (#253)', () => {
     expect(chunks[0].score).toBeCloseTo(0.76, 6);
   });
 
-  it('applies the FAQ weight after the reranker too (mechanism test with the existing FAQ key)', async () => {
-    addDoc(uuid(2), 'core-rulebook-faq');
-    const faq = book(2, uuid(2), 0.80, 'faq.md');
-    const core = book(1, uuid(1), 0.79);
-    search.mockResolvedValue([faq, core]);
-    const { chunks } = await withReranker({ [faq.chunk_id]: 0.90, [core.chunk_id]: 0.80 }).search({ query: 'zzznomatch' });
-    expect(ids(chunks)).toEqual([core.chunk_id, faq.chunk_id]);
-    expect(chunks[1].score).toBeCloseTo(0.765, 6);
+  it('applies the FAQ weight after the reranker too (#349: FAQ ranks above book text)', async () => {
+    addDoc(uuid(2), 'corebookfaqv13');
+    const faq = book(2, uuid(2), 0.79, 'faq.md');
+    const core = book(1, uuid(1), 0.80);
+    search.mockResolvedValue([core, faq]);
+    const { chunks } = await withReranker({ [faq.chunk_id]: 0.80, [core.chunk_id]: 0.85 }).search({ query: 'zzznomatch' });
+    // FAQ 0.80 x 1.1 = 0.88 > core 0.85
+    expect(ids(chunks)).toEqual([faq.chunk_id, core.chunk_id]);
+    expect(chunks[0].score).toBeCloseTo(0.88, 6);
+  });
+
+  it('matches FAQ by name pattern only: a source_name without faq keeps weight 1.0', async () => {
+    addDoc(uuid(2), 'constructor');
+    const other = book(2, uuid(2), 0.79, 'other.md');
+    const core = book(1, uuid(1), 0.80);
+    search.mockResolvedValue([core, other]);
+    const { chunks } = await withReranker({ [other.chunk_id]: 0.80, [core.chunk_id]: 0.85 }).search({ query: 'zzznomatch' });
+    expect(ids(chunks)).toEqual([core.chunk_id, other.chunk_id]);
+    expect(chunks[1].score).toBeCloseTo(0.80, 6);
   });
 
   it('does not change the returned set when no reranker and no MMR', async () => {
