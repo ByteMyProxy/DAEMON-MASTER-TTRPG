@@ -65,6 +65,8 @@ function needsRetry(report: GameDataSyncReport | undefined): boolean {
  * while it is pending runs its own reload and joins it, the attempt counter is not reset) of full reloadAndSync runs
  * after each delay. The chain stops when an attempt is not partial/failed, when any full sync resolved 'synced' since the
  * request that started it, or after the last delay. Timers are unref()d, attempts never throw, log text is fixed.
+ * #350: a waiter that timed out (per-waiter sync deadline) reports `failed` and counts as a failed attempt; the chain
+ * is still bounded by `delays`, so at most that many extra syncs run.
  */
 export function createCatalogResync(deps: ReloadAndSyncDeps, opts: { delaysMs?: readonly number[] } = {}): CatalogResync {
   const delays = opts.delaysMs ?? DEFAULT_RESYNC_DELAYS_MS;

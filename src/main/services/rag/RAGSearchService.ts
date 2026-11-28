@@ -118,10 +118,11 @@ const DEFAULT_SOURCE_WEIGHT = 1.0;
  * #253: multiplier for game-data catalog hits (`metadata.origin === 'catalog'`): extracted JSON ranks below book text
  * of similar relevance (PDF over JSON). With cross-encoder scores in [0, 1] a book hit wins when its score is at least
  * 0.8x the catalog hit's; a catalog hit more than 25% more relevant still ranks first. For single-list RRF (no
- * reranker), 0.8/61 < 1/(61+15), so a rank-0 catalog hit falls below every book hit in a pool of 16 or fewer while
- * the returned set is unchanged. The bound does not hold for larger pools (a failed reranker leaves 20 candidates,
- * so a top catalog hit can outrank book hits at ranks 15-19) nor for the decomposed `rrfMergeMulti` path, which sums
- * ranks across lists.
+ * reranker), 0.8/61 < 1/(61+15), so a rank-0 catalog hit falls below every book hit in a pool of 16 or fewer. The
+ * bound does not hold for larger pools (a failed reranker leaves 20 candidates, so a top catalog hit can outrank book
+ * hits at ranks 15-19) nor for the decomposed `rrfMergeMulti` path, which sums ranks across lists.
+ * #350: MMR (GM chat) applies it too, so it can change the selected set: relevance is the reranked weighted score, or
+ * cosine x this weight when the rerank did not apply.
  */
 export const CATALOG_SOURCE_WEIGHT = 0.8;
 
@@ -214,15 +215,17 @@ function cosineSimilarity(a: number[], b: number[]): number {
 
 /**
  * Maximal Marginal Relevance selection.
- * candidates[i] corresponds to chunkEmbeddings[i].
- * Returns up to k chunks balancing relevance and diversity.
+ * candidates[i] corresponds to chunkEmbeddings[i] (and to relevance[i] when given).
+ * Returns up to k chunks balancing relevance and diversity. #350: `relevance` (index-aligned) replaces the cosine
+ * to the query as the relevance term; a missing or non-finite entry falls back to the cosine.
  */
 export function mmrSelect(
   candidates: ChunkResult[],
   queryEmbedding: number[],
   chunkEmbeddings: number[][],
   k: number,
-  lambda: number = MMR_LAMBDA_DEFAULT
+  lambda: number = MMR_LAMBDA_DEFAULT,
+  relevance?: readonly number[]
 ): ChunkResult[] {
   if (candidates.length === 0) return [];
   const selected: number[] = [];
@@ -233,11 +236,14 @@ export function mmrSelect(
     let bestScore = -Infinity;
 
     for (const i of remaining) {
-      const relevance = cosineSimilarity(chunkEmbeddings[i], queryEmbedding);
+      const given = relevance?.[i];
+      const rel = given !== undefined && Number.isFinite(given)
+        ? given
+        : cosineSimilarity(chunkEmbeddings[i], queryEmbedding);
       const maxSim = selected.length === 0
         ? 0
         : Math.max(...selected.map(j => cosineSimilarity(chunkEmbeddings[i], chunkEmbeddings[j])));
-      const mmrScore = lambda * relevance - (1 - lambda) * maxSim;
+      const mmrScore = lambda * rel - (1 - lambda) * maxSim;
       if (mmrScore > bestScore) { bestScore = mmrScore; bestIdx = i; }
     }
 
@@ -373,12 +379,14 @@ export class RAGSearchService {
         // Multi-list RRF across sub-queries (intentional double-RRF: each input already merged)
         let chunks = rrfMergeMulti(subQueryChunks, candidateCount);
         chunks = this.backfillClassification(chunks);
-        chunks = await this.rerank(query.query, chunks, candidateCount);
+        const ranked = await this.rerank(query.query, chunks, candidateCount);
+        chunks = ranked.chunks;
         // #253: weights after the reranker, which replaces scores (weights applied before it were erased)
-        chunks = this.applySourceWeights(chunks);
+        const weights = this.sourceWeights(chunks);
+        chunks = this.applySourceWeights(chunks, weights);
         // Only apply MMR when explicitly requested
         if (query.mmr_lambda !== undefined) {
-          chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda);
+          chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda, ranked.reranked, weights);
         } else {
           chunks = chunks.slice(0, maxResults);
         }
@@ -439,12 +447,14 @@ export class RAGSearchService {
     // Cross-encoder reranking: re-scores the candidate pool against the original query.
     // Passes candidateCount so MMR has a full pool to select from when requested.
     // When reranker is disabled or unavailable, falls through to the existing RRF order.
-    chunks = await this.rerank(query.query, chunks, candidateCount);
+    const ranked = await this.rerank(query.query, chunks, candidateCount);
+    chunks = ranked.chunks;
     // #253: source weights after the reranker (it replaces scores, so weights applied before it were erased)
-    chunks = this.applySourceWeights(chunks);
+    const weights = this.sourceWeights(chunks);
+    chunks = this.applySourceWeights(chunks, weights);
     // Only apply MMR when explicitly requested
     if (query.mmr_lambda !== undefined) {
-      chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda);
+      chunks = await this.applyMmr(query.query, chunks, maxResults, query.mmr_lambda, ranked.reranked, weights);
     } else {
       chunks = chunks.slice(0, maxResults);
     }
@@ -574,17 +584,29 @@ export class RAGSearchService {
    * Delegates to RerankService when available and enabled.
    * Falls back to slicing the input to topK (already in RRF order; source weights are applied after this)
    * when no reranker is configured or when the reranker is disabled.
+   * #350: `reranked` says whether the cross-encoder scores were applied (false without a reranker, when it is
+   * disabled, or when it fell back), so MMR knows which score scale it got.
    */
-  private async rerank(query: string, chunks: ChunkResult[], topK: number): Promise<ChunkResult[]> {
-    if (!this.rerankerService) return chunks.slice(0, topK);
-    return this.rerankerService.rerank(query, chunks, topK);
+  private async rerank(
+    query: string, chunks: ChunkResult[], topK: number,
+  ): Promise<{ chunks: ChunkResult[]; reranked: boolean }> {
+    if (!this.rerankerService) return { chunks: chunks.slice(0, topK), reranked: false };
+    return this.rerankerService.rerankWithStatus(query, chunks, topK);
   }
 
+  /**
+   * #350: MMR over the weighted pool. Relevance is the reranked weighted score when the cross-encoder scored the pool;
+   * otherwise (RRF scores, ~0.016, would be swamped by the cosine diversity term) it is cosine to the query x source
+   * weight, the weight applied only to a positive cosine (a weight never promotes). `weights` is keyed by chunk_id
+   * because `applySourceWeights` re-sorts the pool.
+   */
   private async applyMmr(
     query: string,
     chunks: ChunkResult[],
     k: number,
-    lambda?: number
+    lambda: number | undefined,
+    reranked: boolean,
+    weights: ReadonlyMap<string, number>,
   ): Promise<ChunkResult[]> {
     if (chunks.length === 0) return [];
     try {
@@ -592,8 +614,14 @@ export class RAGSearchService {
       const embeddings = await this.vectorService.generateEmbeddings(texts);
       const queryEmbedding = embeddings[0];
       const chunkEmbeddings = embeddings.slice(1);
+      const relevance = reranked
+        ? chunks.map(c => c.score)
+        : chunks.map((c, i) => {
+          const cos = cosineSimilarity(chunkEmbeddings[i], queryEmbedding);
+          return cos > 0 ? cos * (weights.get(c.chunk_id) ?? DEFAULT_SOURCE_WEIGHT) : cos;
+        });
       return mmrSelect(chunks, queryEmbedding, chunkEmbeddings, k,
-        lambda !== undefined ? Math.min(Math.max(0, lambda), 1) : MMR_LAMBDA_DEFAULT);
+        lambda !== undefined ? Math.min(Math.max(0, lambda), 1) : MMR_LAMBDA_DEFAULT, relevance);
     } catch (err) {
       console.warn('[RAGSearchService] applyMmr: embedding failed, falling back to relevance order:', (err as Error).message);
       return chunks.slice(0, k);
@@ -636,9 +664,23 @@ export class RAGSearchService {
    * Multiplicative weights demote only non-negative scores (RRF and the sigmoid reranker scores are >= 0); a
    * non-positive score is left unweighted so a weight can never promote it.
    */
-  private applySourceWeights(chunks: ChunkResult[]): ChunkResult[] {
+  private applySourceWeights(chunks: ChunkResult[], weights: ReadonlyMap<string, number>): ChunkResult[] {
     if (chunks.length === 0) return chunks;
-    // #253: catalog hits are weighted from their metadata; only book hits need the source_name lookup.
+    const weighted = chunks.map(c => {
+      if (!(c.score > 0)) return c;
+      const weight = weights.get(c.chunk_id) ?? DEFAULT_SOURCE_WEIGHT;
+      return weight === DEFAULT_SOURCE_WEIGHT ? c : { ...c, score: c.score * weight };
+    });
+    return weighted.sort((a, b) => b.score - a.score);
+  }
+
+  /**
+   * Per-chunk source weight, keyed by chunk_id (one `documents` query per search; #350 reuses it for MMR).
+   * #253: catalog hits are weighted from their metadata; only book hits need the source_name lookup.
+   */
+  private sourceWeights(chunks: ChunkResult[]): Map<string, number> {
+    const weights = new Map<string, number>();
+    if (chunks.length === 0) return weights;
     const ids = [...new Set(chunks.filter(c => c.metadata.origin !== 'catalog').map(c => c.metadata.document_id))];
     const sourceMap = new Map<string, string | null>();
     if (ids.length > 0) {
@@ -648,8 +690,7 @@ export class RAGSearchService {
       ).all(...ids) as Array<{ id: string; source_name: string | null }>;
       for (const r of rows) sourceMap.set(r.id, r.source_name);
     }
-    const weighted = chunks.map(c => {
-      if (!(c.score > 0)) return c;
+    for (const c of chunks) {
       let weight = DEFAULT_SOURCE_WEIGHT;
       if (c.metadata.origin === 'catalog') {
         weight = CATALOG_SOURCE_WEIGHT;
@@ -658,9 +699,9 @@ export class RAGSearchService {
         // Own keys only: a source_name such as 'constructor' must not read Object.prototype.
         if (sourceName !== null && Object.hasOwn(SOURCE_WEIGHTS, sourceName)) weight = SOURCE_WEIGHTS[sourceName];
       }
-      return weight === DEFAULT_SOURCE_WEIGHT ? c : { ...c, score: c.score * weight };
-    });
-    return weighted.sort((a, b) => b.score - a.score);
+      weights.set(c.chunk_id, weight);
+    }
+    return weights;
   }
 
   /**

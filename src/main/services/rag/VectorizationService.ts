@@ -9,7 +9,10 @@ import { LLMClient } from '../llm/LLMClient.js';
 import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
 
-/** #253 (T1-1): a sync run's waiters are resolved with `timeout` after this; the run itself keeps going. */
+/**
+ * #253 (T1-1), #350: per-waiter deadline. Each `syncGameData` caller is resolved with `timeout` this long after it was
+ * queued (whether its run is in flight, queued behind a stuck run, or not started); the runs themselves keep going.
+ */
 export const GAMEDATA_SYNC_RUN_DEADLINE_MS = 10 * 60 * 1000;
 /** #253 (T1-1): bound on the ChromaDB health check that opens each sync run. */
 const GAMEDATA_SYNC_HEALTH_TIMEOUT_MS = 5000;
@@ -489,19 +492,44 @@ export class VectorizationService {
       cats = new Set([known]);
     }
     return new Promise<GameDataSyncReport>((resolve) => {
-      const waiter: GameDataSyncWaiter = { cats, resolve };
+      const own: CatalogCategory[] = cats === 'all'
+        ? [...CATALOG_CATEGORIES]
+        : CATALOG_CATEGORIES.filter(c => (cats as Set<CatalogCategory>).has(c));
+      let done = false;
+      // The batch this waiter is in (the pending batch object becomes the running batch, so one reference suffices).
+      let batch: GameDataSyncBatch;
+      const finish = (report: GameDataSyncReport): void => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve(report);
+      };
+      // #350: the deadline starts at enqueue. On timeout the waiter leaves its batch (the batch's categories stay, so
+      // the queued run still executes); the run is not cancelled.
+      const timer = setTimeout(() => {
+        if (done) return;
+        const i = batch.waiters.indexOf(waiter);
+        if (i !== -1) batch.waiters.splice(i, 1);
+        console.warn('[VectorizationService] syncGameData: waiter timed out');
+        finish({ status: 'failed', reason: 'timeout', synced: [], failed: own });
+      }, GAMEDATA_SYNC_RUN_DEADLINE_MS);
+      timer.unref?.();
+      const waiter: GameDataSyncWaiter = { cats, resolve: finish };
       if (this.gameDataSyncRunning) {
         const pending = this.gameDataSyncPending;
         if (!pending) {
-          this.gameDataSyncPending = { cats: cats === 'all' ? 'all' : new Set(cats), waiters: [waiter] };
+          batch = { cats: cats === 'all' ? 'all' : new Set(cats), waiters: [waiter] };
+          this.gameDataSyncPending = batch;
         } else {
           if (cats === 'all' || pending.cats === 'all') pending.cats = 'all';
           else for (const c of cats) pending.cats.add(c);
           pending.waiters.push(waiter);
+          batch = pending;
         }
         return;
       }
-      this.startGameDataRun({ cats, waiters: [waiter] });
+      batch = { cats, waiters: [waiter] };
+      this.startGameDataRun(batch);
     });
   }
 
@@ -511,8 +539,10 @@ export class VectorizationService {
 
   /**
    * #253 (T1-1): one sync run. The whole body is inside try/catch/finally so the runner can never stall: `finally`
-   * clears `running`, resolves every waiter and starts the pending run. A per-run deadline resolves this run's waiters
-   * with `timeout` while the run itself keeps going (the pending run still starts only from `finally`).
+   * clears `running`, resolves every remaining waiter and starts the pending run (only from `finally`, so runs never
+   * overlap). #350: each waiter's deadline starts when it is queued (`syncGameData`); a waiter that timed out has left
+   * the batch, and the run itself keeps going. A ChromaDB call that never settles stalls the index until a restart
+   * (there is no app-level ChromaDB request timeout: it would break "runs never overlap").
    */
   private async runGameDataSync(batch: GameDataSyncBatch): Promise<void> {
     const requested: CatalogCategory[] = batch.cats === 'all'
@@ -521,18 +551,6 @@ export class VectorizationService {
     const synced = new Set<CatalogCategory>();
     const failed = new Set<CatalogCategory>();
     let reason: GameDataSyncReport['reason'];
-    let settled = false;
-    const settle = (report: (cats: CatalogCategory[]) => GameDataSyncReport): void => {
-      if (settled) return;
-      settled = true;
-      for (const w of batch.waiters) {
-        w.resolve(report(w.cats === 'all' ? requested : requested.filter(c => (w.cats as Set<CatalogCategory>).has(c))));
-      }
-    };
-    const deadline = setTimeout(() => {
-      settle(cats => ({ status: 'failed', reason: 'timeout', synced: [], failed: cats }));
-    }, GAMEDATA_SYNC_RUN_DEADLINE_MS);
-    deadline.unref?.();
     try {
       if (!(await this.chromaHealthyWithin(GAMEDATA_SYNC_HEALTH_TIMEOUT_MS))) {
         // Keep the old index: no deletes while ChromaDB is unreachable.
@@ -548,13 +566,13 @@ export class VectorizationService {
       synced.clear();
       for (const c of requested) failed.add(c);
     } finally {
-      clearTimeout(deadline);
-      settle(cats => {
+      for (const w of [...batch.waiters]) {
+        const cats = w.cats === 'all' ? requested : requested.filter(c => (w.cats as Set<CatalogCategory>).has(c));
         const s = cats.filter(c => synced.has(c));
         const f = cats.filter(c => failed.has(c));
         const status = f.length === 0 ? 'synced' : s.length === 0 ? 'failed' : 'partial';
-        return { status, ...(reason ? { reason } : {}), synced: s, failed: f };
-      });
+        w.resolve({ status, ...(reason ? { reason } : {}), synced: s, failed: f });
+      }
       this.gameDataSyncRunning = null;
       const next = this.gameDataSyncPending;
       this.gameDataSyncPending = null;

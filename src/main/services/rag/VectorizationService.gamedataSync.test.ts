@@ -350,7 +350,7 @@ describe('VectorizationService.syncGameData (#253)', () => {
     expect(chroma.deleteWhere).not.toHaveBeenCalled();
   });
 
-  it('a stuck deleteWhere times the waiter out; a queued sync waits for the stuck call', async () => {
+  it('a stuck deleteWhere times the waiter out; a queued waiter times out on its own deadline; its run still executes', async () => {
     vi.useFakeTimers();
     const gate = deferred();
     chroma.deleteWhere.mockImplementationOnce(async (c: string, w: Meta) => { await gate.promise; return realDelete(c, w); });
@@ -362,16 +362,49 @@ describe('VectorizationService.syncGameData (#253)', () => {
     void svc.syncGameData('armor').then(r => { rb = r; });
     await vi.advanceTimersByTimeAsync(GAMEDATA_SYNC_RUN_DEADLINE_MS);
     expect(ra).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: CATS });
-    // The queued run has not started: no second getAll, no further deletes, no report.
+    // #350: B was queued at t=0, so its own deadline has passed too.
+    expect(rb).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: ['armor'] });
+    // The queued run has not started: no second getAll, no further deletes (runs never overlap).
     expect(getAll).toHaveBeenCalledTimes(1);
     expect(chroma.deleteWhere).toHaveBeenCalledTimes(1);
-    expect(rb).toBeUndefined();
     gate.resolve();
     await vi.advanceTimersByTimeAsync(0);
-    await vi.waitFor(() => expect(rb).toEqual({ status: 'synced', synced: ['armor'], failed: [] }));
-    expect(getAll).toHaveBeenCalledTimes(2);
-    expect(deleteSources(CATS.length)).toEqual(['armor']);
+    await vi.waitFor(() => expect(getAll).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(deleteSources(CATS.length)).toEqual(['armor']));
+    expect(rb).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: ['armor'] });
     expect(ra).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: CATS });
+  });
+
+  // #350: each waiter's deadline starts when it is queued, not when its run starts.
+  it('a waiter queued late into a stuck run times out 10 min after its enqueue; its run still executes', async () => {
+    vi.useFakeTimers();
+    const gate = deferred();
+    chroma.deleteWhere.mockImplementationOnce(async (c: string, w: Meta) => { await gate.promise; return realDelete(c, w); });
+    let ra: unknown;
+    let rb: unknown;
+    void svc.syncGameData().then(r => { ra = r; });
+    await vi.advanceTimersByTimeAsync(9 * 60_000);
+    void svc.syncGameData('armor').then(r => { rb = r; });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ra).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: CATS });
+    expect(rb).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(9 * 60_000 - 1);
+    expect(rb).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rb).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: ['armor'] });
+    expect(warnSpy).toHaveBeenCalledWith('[VectorizationService] syncGameData: waiter timed out');
+    gate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(getAll).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(deleteSources(CATS.length)).toEqual(['armor']));
+    expect(rb).toEqual({ status: 'failed', reason: 'timeout', synced: [], failed: ['armor'] });
+  });
+
+  it('a waiter that resolves normally clears its timer', async () => {
+    vi.useFakeTimers();
+    const before = vi.getTimerCount();
+    expect(await svc.syncGameData()).toEqual({ status: 'synced', synced: CATS, failed: [] });
+    expect(vi.getTimerCount() - before).toBe(0);
   });
 });
 

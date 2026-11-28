@@ -40,11 +40,21 @@ export class RerankService {
    * Replaces chunk.score with cross-encoder relevance score, re-sorts, and
    * trims to topK. Returns input unchanged (sliced to topK) on any error.
    *
-   * SEC: Validates TEI response index bounds and score finiteness before
-   * applying scores to prevent TypeError crash or score corruption.
+   * SEC: Validates the TEI response (#350: every candidate scored exactly once, index in bounds, finite score)
+   * before applying scores; an incomplete response leaves the whole pool in RRF order.
    */
   async rerank(query: string, chunks: ChunkResult[], topK: number): Promise<ChunkResult[]> {
-    if (!this.isEnabled() || chunks.length === 0) return chunks.slice(0, topK);
+    return (await this.rerankWithStatus(query, chunks, topK)).chunks;
+  }
+
+  /**
+   * #350: `rerank()` plus whether the cross-encoder scores were applied (`reranked: true` only on success; disabled,
+   * empty input and every failure return the input order with `reranked: false`), so MMR knows the score scale.
+   */
+  async rerankWithStatus(
+    query: string, chunks: ChunkResult[], topK: number,
+  ): Promise<{ chunks: ChunkResult[]; reranked: boolean }> {
+    if (!this.isEnabled() || chunks.length === 0) return { chunks: chunks.slice(0, topK), reranked: false };
 
     try {
       const controller = new AbortController();
@@ -63,8 +73,9 @@ export class RerankService {
         clearTimeout(timeout);
 
         if (!res.ok) {
-          const errText = await res.text().catch(() => '');
-          throw new Error(`TEI /rerank HTTP ${res.status}: ${errText.slice(0, 200)}`);
+          // #350 (A09): fixed text plus the status only; the body is never read (released unread).
+          res.body?.cancel().catch(() => {});
+          throw new Error(`TEI /rerank HTTP ${res.status}`);
         }
 
         // SEC: streaming size guard before JSON.parse — rejects oversized responses
@@ -83,32 +94,40 @@ export class RerankService {
           }
         }
         text += decoder.decode(); // flush remaining bytes
-        const body = JSON.parse(text) as unknown[];
+        let body: unknown[];
+        try {
+          body = JSON.parse(text) as unknown[];
+        } catch {
+          // #350 (A09): Node's SyntaxError message quotes the body; log fixed text only
+          throw new Error('TEI /rerank returned invalid JSON');
+        }
 
         if (!Array.isArray(body)) {
           throw new Error('TEI /rerank returned unexpected response shape');
         }
 
-        // SEC: validate index bounds and score type before applying
-        const scored = [...chunks];
+        // SEC, #350: all-or-nothing. The response must score every candidate exactly once (integer index in range, no
+        // duplicate, finite score); any defect throws into the catch below, so the whole pool keeps its RRF order
+        // instead of mixing cross-encoder scores with leftover RRF scores.
+        if (body.length !== chunks.length) throw new Error('TEI /rerank response incomplete');
+        const scores = new Array<number | undefined>(chunks.length);
         for (const result of body) {
-          const r = result as { index?: unknown; score?: unknown };
-          const idx = r.index;
-          const score = r.score;
+          const { index: idx, score } = (result ?? {}) as { index?: unknown; score?: unknown };
           if (
             typeof idx !== 'number' ||
             !Number.isInteger(idx) ||
             idx < 0 ||
             idx >= chunks.length ||
+            scores[idx] !== undefined ||
             typeof score !== 'number' ||
             !Number.isFinite(score)
           ) {
-            continue;
+            throw new Error('TEI /rerank response incomplete');
           }
-          scored[idx] = { ...scored[idx], score };
+          scores[idx] = score;
         }
-
-        return scored.sort((a, b) => b.score - a.score).slice(0, topK);
+        const scored = chunks.map((c, i) => ({ ...c, score: scores[i] as number }));
+        return { chunks: scored.sort((a, b) => b.score - a.score).slice(0, topK), reranked: true };
       } catch (err) {
         clearTimeout(timeout);
         throw err;
@@ -117,7 +136,7 @@ export class RerankService {
       // Graceful degradation: reranker failure never breaks search
       console.warn('[Reranker] rerank failed, returning RRF order:',
         err instanceof Error ? err.message : String(err));
-      return chunks.slice(0, topK);
+      return { chunks: chunks.slice(0, topK), reranked: false };
     }
   }
 }

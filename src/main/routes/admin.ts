@@ -493,7 +493,7 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       approved_at: new Date().toISOString(),
     });
 
-    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the per-waiter sync deadline)
     await reloadAndSync(svc, category);
 
     res.json({ corrected: true, slug, category, item_name, field, correction_id: correction.id, old_value, new_value: value });
@@ -684,7 +684,7 @@ router.post('/replace-gamedata-item', async (req: Request, res: Response, next: 
     items[idx] = safe;
     if (!writeExpansionSafe(svc, slug, filePath, parsed, res)) return;
 
-    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the per-waiter sync deadline)
     await reloadAndSync(svc, category);
 
     res.json({ replaced: true, slug, category, item_name });
@@ -937,7 +937,7 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
       });
     } catch { /* correction store failure is non-fatal */ }
 
-    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the per-waiter sync deadline)
     await reloadAndSync(svc, category);
 
     res.json({ approved: true, slug, category, item_name: itemName, upserted: existingIdx >= 0 });
@@ -1213,7 +1213,7 @@ router.post('/remove-duplicates', async (req: Request, res: Response, next: Next
       } catch { /* correction store failure is non-fatal */ }
     }
 
-    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the sync deadline)
+    // #253 (A4): awaited, so this response also waits behind any in-flight full sync (bounded by the per-waiter sync deadline)
     await reloadAndSync(svc, category);
 
     res.json({ removed: removeSet.size, kept_index: keepIdx, slug, category, item_name });

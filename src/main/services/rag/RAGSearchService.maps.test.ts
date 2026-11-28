@@ -25,7 +25,9 @@ let db: DatabaseService;
 let search: ReturnType<typeof vi.fn>;
 let hyde: { expand: ReturnType<typeof vi.fn>; isConceptualQuery: ReturnType<typeof vi.fn> };
 let decompose: { decompose: ReturnType<typeof vi.fn> };
-let rerank: { isEnabled: ReturnType<typeof vi.fn>; rerank: ReturnType<typeof vi.fn> };
+let rerank: {
+  isEnabled: ReturnType<typeof vi.fn>; rerank: ReturnType<typeof vi.fn>; rerankWithStatus: ReturnType<typeof vi.fn>;
+};
 let service: RAGSearchService;
 
 function addDoc(id: string, sourceName: string, opts: { status?: string; enabled?: 0 | 1 } = {}): void {
@@ -67,6 +69,8 @@ beforeEach(() => {
   rerank = {
     isEnabled: vi.fn().mockReturnValue(false),
     rerank: vi.fn(async (_q: string, chunks: ChunkResult[], k: number) => chunks.slice(0, k)),
+    rerankWithStatus: vi.fn(async (_q: string, chunks: ChunkResult[], k: number) =>
+      ({ chunks: chunks.slice(0, k), reranked: false })),
   };
   service = new RAGSearchService(
     { search } as unknown as VectorizationService, db,
@@ -93,6 +97,7 @@ describe('RAGSearchService.mapRetrieve (#50 Phase 3)', () => {
     expect(hyde.isConceptualQuery).not.toHaveBeenCalled();
     expect(decompose.decompose).not.toHaveBeenCalled();
     expect(rerank.rerank).not.toHaveBeenCalled();
+    expect(rerank.rerankWithStatus).not.toHaveBeenCalled();
     expect(results.map(r => r.chunk_id).sort()).toEqual([chunkUuid(1), chunkUuid(2)].sort());
     expect(results.every(r => r.metadata.child_chunk_id === undefined)).toBe(true);
   });
