@@ -171,7 +171,7 @@ describe('RerankService', () => {
       expect(result[0].chunk_id).toBe('a');
     });
 
-    it('skips results with out-of-bounds index (SEC: input validation)', async () => {
+    it('an out-of-bounds index falls back to RRF order (SEC: input validation)', async () => {
       (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
         ok: true,
         body: makeBody(JSON.stringify([
@@ -184,7 +184,8 @@ describe('RerankService', () => {
       const chunks = [makeChunk('a', 0.9)];
       const result = await svc.rerank('query', chunks, 1);
       expect(result[0].chunk_id).toBe('a');
-      expect(result[0].score).toBeCloseTo(0.5);
+      // #350: 2 entries for 1 chunk -> incomplete response -> the RRF score stays
+      expect(result[0].score).toBeCloseTo(0.9);
     });
 
     it('skips results with non-finite score (SEC: input validation)', async () => {
@@ -202,6 +203,18 @@ describe('RerankService', () => {
       const result = await svc.rerank('query', chunks, 2);
       expect(result[0].score).toBeCloseTo(0.9);
       expect(result[1].score).toBeCloseTo(0.8);
+    });
+
+    it('logs only the TEI HTTP status on a non-ok response, never the body (#350 R4)', async () => {
+      const text = vi.fn(async () => 'secret upstream body');
+      (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, status: 503, text });
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const svc = new RerankService();
+      const { reranked } = await svc.rerankWithStatus('query', [makeChunk('a', 0.9)], 1);
+      expect(reranked).toBe(false);
+      expect(text).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('[Reranker] rerank failed, returning RRF order:', 'TEI /rerank HTTP 503');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('secret');
     });
 
     it('returns input unchanged when response body exceeds 1MB (SEC: size guard)', async () => {
@@ -242,6 +255,58 @@ describe('RerankService', () => {
 
       const [url] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0];
       expect(url).toBe('http://custom-tei:9000/rerank');
+    });
+  });
+
+  // #350: a TEI response is used only if it scores every candidate exactly once; else RRF order for the whole pool.
+  describe('rerankWithStatus() all-or-nothing (#350)', () => {
+    const pool = (): ChunkResult[] => [makeChunk('a', 0.03), makeChunk('b', 0.02), makeChunk('c', 0.01)];
+    const respond = (body: unknown): void => {
+      (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: true, body: makeBody(JSON.stringify(body)) });
+    };
+    const rrfOrder = async (): Promise<void> => {
+      const { chunks, reranked } = await new RerankService().rerankWithStatus('query', pool(), 3);
+      expect(reranked).toBe(false);
+      expect(chunks.map(c => c.chunk_id)).toEqual(['a', 'b', 'c']);
+      expect(chunks.map(c => c.score)).toEqual([0.03, 0.02, 0.01]);
+    };
+    beforeEach(() => { vi.spyOn(console, 'warn').mockImplementation(() => {}); });
+
+    it('a response missing an index falls back to RRF order', async () => {
+      respond([{ index: 2, score: 0.9 }, { index: 0, score: 0.5 }]);
+      await rrfOrder();
+    });
+
+    it('a duplicate index falls back to RRF order', async () => {
+      respond([{ index: 0, score: 0.9 }, { index: 0, score: 0.8 }, { index: 1, score: 0.7 }]);
+      await rrfOrder();
+    });
+
+    it('an out-of-range index in a full-length response falls back to RRF order', async () => {
+      respond([{ index: 0, score: 0.9 }, { index: 1, score: 0.8 }, { index: 3, score: 0.7 }]);
+      await rrfOrder();
+    });
+
+    it('a non-integer index in a full-length response falls back to RRF order', async () => {
+      respond([{ index: 0, score: 0.9 }, { index: 1, score: 0.8 }, { index: 1.5, score: 0.7 }]);
+      await rrfOrder();
+    });
+
+    it('a full valid response is applied', async () => {
+      respond([{ index: 1, score: 0.9 }, { index: 0, score: 0.5 }, { index: 2, score: 0.1 }]);
+      const { chunks, reranked } = await new RerankService().rerankWithStatus('query', pool(), 3);
+      expect(reranked).toBe(true);
+      expect(chunks.map(c => c.chunk_id)).toEqual(['b', 'a', 'c']);
+      expect(chunks.map(c => c.score)).toEqual([0.9, 0.5, 0.1]);
+    });
+
+    it('disabled or empty input returns reranked: false without calling TEI', async () => {
+      expect(await new RerankService().rerankWithStatus('query', [], 3)).toEqual({ chunks: [], reranked: false });
+      process.env.RERANKER_ENABLED = 'false';
+      const { chunks, reranked } = await new RerankService().rerankWithStatus('query', pool(), 2);
+      expect(reranked).toBe(false);
+      expect(chunks.map(c => c.chunk_id)).toEqual(['a', 'b']);
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
 
