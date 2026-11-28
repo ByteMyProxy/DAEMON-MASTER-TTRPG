@@ -818,7 +818,8 @@ describe('category-label routing', () => {
   it('moves gear item with category "Programs" to programs array', async () => {
     const db = createMockDb();
     // "Netrunning" is netrunner hardware (stays in gear); "Programs"/"Software" routes to programs.
-    const item = gearItem('Programs', 'Speakeasy');
+    // #261: PROGRAMS_SCHEMA requires `type` (as the catalog guard does); a non-combat type needs no stats
+    const item = { ...gearItem('Programs', 'Speakeasy'), type: 'utility' };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -1079,7 +1080,8 @@ describe('category-label routing', () => {
 
   it('unlabeled gear row with slot_cost + effect and a program type routes to programs', async () => {
     const db = createMockDb();
-    const item = { name: 'Synthetic Booster', category: 'Gear', cost: 100, availability: 'everyday', slot_cost: 1, effect: 'x', type: 'booster' };
+    // #261: a combat program needs stats; slot_cost is derived (PDF p.371: 1 for non-ICE programs), never read
+    const item = { name: 'Synthetic Booster', category: 'Gear', cost: 100, availability: 'everyday', slot_cost: 3, effect: 'x', type: 'booster', stats: { atk: 0, def: 0, rez: 7 } };
     const llm = createGearLlm([item]);
     vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
 
@@ -1088,7 +1090,26 @@ describe('category-label routing', () => {
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.programs).toHaveLength(1);
     expect(written.programs[0].name).toBe('Synthetic Booster');
+    expect(written.programs[0].slot_cost).toBe(1);
+    expect(written.programs[0].stats).toEqual({ atk: 0, def: 0, rez: 7 });
     expect(written.gear).toHaveLength(0);
+  });
+
+  it('#261: a routed combat program without stats is dropped and listed in dropped_routing_items', async () => {
+    const db = createMockDb();
+    const item = { name: 'Synthetic Statless', category: 'Gear', cost: 100, availability: 'everyday', slot_cost: 1, effect: 'x', type: 'booster' };
+    const llm = createGearLlm([item]);
+    vi.mocked(fs.readFile).mockResolvedValue('# Sourcebook\nContent.');
+
+    await new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH);
+
+    const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
+    expect(written.programs).toHaveLength(0);
+    expect(written.gear).toHaveLength(0);
+    const drops = written.extraction_metadata.gear.dropped_routing_items;
+    expect(drops).toHaveLength(1);
+    expect(drops[0]).toMatchObject({ name: 'Synthetic Statless', target: 'programs' });
+    expect(drops[0].ajv_errors.length).toBeGreaterThan(0);
   });
 
   it('valid armor item routed from gear passes destination re-validation and lands in armor', async () => {
@@ -1923,7 +1944,8 @@ describe('buildSystemPrompt verbatim guard (Phase 1)', () => {
 });
 
 describe('validateExtractedItems — Phase 3 post-extraction validation', () => {
-  const PROGRAM_ITEM = { name: 'Banhammer', effect: '1d6 damage to the target program', cost: 100, availability: 'everyday' as const };
+  // #261: PROGRAMS_SCHEMA requires `type`; a non-combat type needs no stats
+  const PROGRAM_ITEM = { name: 'Banhammer', type: 'utility', effect: '1d6 damage to the target program', cost: 100, availability: 'everyday' as const };
   const PROGRAM_ITEM_VALIDATED = { ...PROGRAM_ITEM, confidence: 0.9 };
 
   function makeLlm(verdictText: string | (() => string)) {
@@ -2128,9 +2150,9 @@ Cost: 100eb
   it('programs table: ATK/DEF/REZ discriminator parsed correctly', async () => {
     const markdown = `
 ## Page 1
-| Name | Class | ATK | DEF | REZ | Effect | Cost |
-|---|---|---|---|---|---|---|
-| Kraken | Black Ice | 4 | 2 | 15 | Damages Netrunner | 1000eb (Very Expensive) |
+| Name | Class | PER | SPD | ATK | DEF | REZ | Effect | Cost |
+|---|---|---|---|---|---|---|---|---|
+| Kraken | Black Ice | 3 | 5 | 4 | 2 | 15 | Damages Netrunner | 1000eb (Very Expensive) |
 `;
     const db = createMockDb();
     const llm = createMockLlm('[]');
@@ -2143,6 +2165,10 @@ Cost: 100eb
     expect(written.programs[0].name).toBe('Kraken');
     expect(written.programs[0].cost).toBe(1000);
     expect(written.programs[0].availability).toBe('very_expensive');
+    // #261: stats from the table by exact column, slot_cost from the rule (PDF p.371), class kept
+    expect(written.programs[0].stats).toEqual({ per: 3, spd: 5, atk: 4, def: 2, rez: 15 });
+    expect(written.programs[0].slot_cost).toBe(2);
+    expect(written.programs[0].class).toBe('Black Ice');
     expect(written.extraction_metadata.programs?.table_only_count).toBe(1);
   });
 
