@@ -1,6 +1,6 @@
 // Issue #252: NetrunningService with a catalog that lacks Black ICE rows (spy getBlackICEByType).
 // Refusal = ConflictError, statusCode 409, message BLACK_ICE_DATA_MISSING_ERROR
-// ('Black ICE data is missing from the catalog. Import the Core Rulebook to run this architecture.').
+// ('Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.').
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -14,7 +14,7 @@ import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError, ValidationError } from '../../../shared/errors.js';
 import type { WorldState } from '../../../shared/types/session.js';
 
-const BLACK_ICE_DATA_MISSING_ERROR = 'Black ICE data is missing from the catalog. Import the Core Rulebook to run this architecture.';
+const BLACK_ICE_DATA_MISSING_ERROR = 'Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.';
 // Kraken (Core Rulebook PDF p.208): PER 6, SPD 2, ATK 8, DEF 4, REZ 30
 const KRAKEN_STATS = { per: 6, spd: 2, atk: 8, def: 4, rez: { current: 30, max: 30 } };
 // Asp (Core Rulebook PDF p.371): PER 4, SPD 6, ATK 2, DEF 2, REZ 15

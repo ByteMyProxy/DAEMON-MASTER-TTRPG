@@ -117,6 +117,16 @@ describe('PROGRAMS_SCHEMA via validateItem (#261 Phase 1)', () => {
     expect(valid({ name: 'Synthetic Hardware', type: 'hardware', cost: 100, availability: 'premium', slot_cost: 2 })).toBe(true);
   });
 
+  it('slot_cost and slots are integers 0-20 and name is at most 100 chars (netrun state schema parity)', () => {
+    expect(valid({ ...ATTACKER, slot_cost: 20, slots: 0 })).toBe(true);
+    expect(valid({ ...ATTACKER, name: 'x'.repeat(100) })).toBe(true);
+    for (const v of [21, -1, 1.5, 1e9]) {
+      expect(valid({ ...ATTACKER, slot_cost: v })).toBe(false);
+      expect(valid({ ...ATTACKER, slots: v })).toBe(false);
+    }
+    expect(valid({ ...ATTACKER, name: 'x'.repeat(101) })).toBe(false);
+  });
+
   it('a row that passes Ajv but fails the shared guard returns one fixed error (T1 #1)', () => {
     const res = extractor.validateItem('programs', { ...ATTACKER, name: '' });
     expect(res.valid).toBe(false);
@@ -183,8 +193,10 @@ describe('programs table pass (#261 Phase 2)', () => {
     expect(byName(written, 'Synthetic Blade')[0]).toMatchObject({ type: 'attacker', stats: { atk: 1, def: 0, rez: 0 }, slot_cost: 1 });
   });
 
-  it('a table row whose name exceeds the 200-char schema cap is skipped before keying (security run-3)', async () => {
-    const longName = 'ﷺ'.repeat(201);
+  it('a table row whose name exceeds the 100-char schema cap is skipped before keying (security run-3)', async () => {
+    const { PROGRAM_TABLE_NAME_MAX } = await import('./GameDataExtractor.js');
+    expect(PROGRAM_TABLE_NAME_MAX).toBe(100);
+    const longName = 'ﷺ'.repeat(101);
     const md = doc(table(COMBAT_HEADER, COMBAT_SEP, [
       combatRow(longName, 'Anti-Program Attacker', [1, 0, 0]),
       combatRow('Synthetic Blade', 'Anti-Program Attacker', [1, 0, 0]),
