@@ -7,7 +7,9 @@ import {
   COSTED_CATEGORIES,
   EVIDENCE_CATEGORIES,
   collapseX2Names,
+  canonicalCyberdeckName,
   dedupKey,
+  meaningItemKey,
   dedupNameKey,
   deriveFields,
   evidenceLineIndices,
@@ -151,10 +153,12 @@ describe('hasEvidence / evidenceLineIndices', () => {
 });
 
 describe('dedupKey', () => {
-  it('uses location|roll for injuries, lowercase name for skills, raw name otherwise', () => {
+  it('uses location|roll for injuries, lowercase name for skills, the meaning key otherwise (#357)', () => {
     expect(dedupKey('critical-injuries', { name: 'Foreign Object', location: 'body', roll: 7 })).toBe('body|7');
     expect(dedupKey('skills', { name: 'Martial Arts' })).toBe('martial arts');
-    expect(dedupKey('weapons', { name: 'Heavy Pistol' })).toBe('Heavy Pistol');
+    expect(dedupKey('weapons', { name: 'Heavy Pistol' })).toBe('heavy pistol');
+    expect(dedupKey('gear', { name: 'Rope (60m/yds)' })).toBe(dedupKey('gear', { name: 'Rope (60m/yd)' }));
+    expect(dedupKey('gear', { name: '   ' })).toBeUndefined();
     // #261 S1a: programs are a precedence category keyed by dedupNameKey
     expect(dedupKey('programs', { name: 'Hell\u00ae Hound ' })).toBe('hell hound');
   });
@@ -364,4 +368,27 @@ describe('deriveFields programs (#261, slot rule PDF p.371)', () => {
     expect(one(combat('booster', { cost: '100' })).item.cost).toBe(100);
     expect(deriveFields('programs', [null, 'x']).items).toEqual([null, 'x']);
   });
+});
+
+describe('meaningItemKey and canonicalCyberdeckName (#357)', () => {
+  it('meaningItemKey keys a non-blank string name and drops everything else', () => {
+    expect(meaningItemKey({ name: 'Tent & Camping Equipment' })).toBe(meaningItemKey({ name: 'Tent and Camping Equipment' }));
+    expect(meaningItemKey({ name: '' })).toBeUndefined();
+    expect(meaningItemKey({ name: 7 })).toBeUndefined();
+    expect(meaningItemKey('Tent')).toBeUndefined();
+  });
+
+  it.each([
+    ['Cyberdeck', 'Cyberdeck (Standard Quality)'],
+    ['Poor Quality Cyberdeck', 'Cyberdeck (Poor Quality)'],
+    ['Cyberdeck (Excellent Quality)', 'Cyberdeck (Excellent Quality)'],
+    ['Cyberdecks', 'Cyberdeck (Standard Quality)'],
+  ])('canonicalCyberdeckName(%s) = %s', (name, expected) => {
+    expect(canonicalCyberdeckName(name)).toBe(expected);
+  });
+
+  it.each(['Cyberdeck Cyberarm Option', 'Poor Excellent Cyberdeck', 'Backup Drive', 'Quality'])(
+    'canonicalCyberdeckName(%s) is undefined', name => {
+      expect(canonicalCyberdeckName(name)).toBeUndefined();
+    });
 });

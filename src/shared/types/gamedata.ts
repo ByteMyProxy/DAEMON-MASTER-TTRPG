@@ -315,6 +315,23 @@ export function dedupNameKey(name: string): string {
     .slice(0, DEDUP_NAME_KEY_MAX_INPUT);
 }
 
+const MEANING_STOPWORDS: ReadonlySet<string> = new Set(['and', 'or', 'other', 'another', 'the', 'a', 'an']);
+
+/**
+ * Name key for "the same item by meaning" inside one category (#357): dedupNameKey, then `&` reads as `and`, every
+ * non letter/digit character separates words, the stopwords above are dropped, one trailing `s` is stripped from words
+ * of 3+ characters (not `ss`), and the words are sorted. So "Rope (60m/yd)" = "Rope (60m/yds)", "Tent & Camping
+ * Equipment" = "Tent and Camping Equipment", "Poor Quality Cyberdeck" = "Cyberdeck (Poor Quality)". A name made only of
+ * stopwords/punctuation falls back to dedupNameKey. Input is bounded by dedupNameKey; Map/Set key only.
+ */
+export function meaningNameKey(name: string): string {
+  const base = dedupNameKey(name);
+  const tokens = base.replace(/&/g, ' and ').split(/[^\p{L}\p{N}]+/u)
+    .filter(t => t !== '' && !MEANING_STOPWORDS.has(t))
+    .map(t => (t.length >= 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t));
+  return tokens.length > 0 ? tokens.sort().join(' ') : base;
+}
+
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
