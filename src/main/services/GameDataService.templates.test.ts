@@ -114,7 +114,8 @@ describe('GameDataService with no templates (#258, #353)', () => {
   });
 
   it("an item_upsert correction cannot forge the reserved source 'template' (nothing produces it at runtime, #353)", () => {
-    const { svc, store } = setup({ base: { weapons: [W] }, withStore: true });
+    // #359: the correction's slug 'x' must be a loaded file, else the correction is skipped before validation
+    const { svc, store } = setup({ expansions: { x: { weapons: [W] } }, withStore: true });
     const forged = { ...W, name: 'Forged Pistol', source: 'template' };
     const row = store!.insertUpsert({ sourcebook_slug: 'x', category: 'weapons', item_name: 'Forged Pistol', item_json: JSON.stringify(forged), source: 'manual' });
     svc.init();

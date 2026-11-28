@@ -41,6 +41,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { getDataDir } from '../utils/dataDir.js';
 import { DatabaseService } from '../services/database/sqlite.js';
+import { CorrectionStoreService } from '../services/CorrectionStoreService.js';
 
 // #273 (P5 harness): the recovery children never spawn here; compose answers with the Docling md unchanged.
 vi.mock('../services/recovery/compose.child.js', async (importOriginal) => {
@@ -190,6 +191,8 @@ async function setup(opts: { rag?: boolean } = {}) {
       getDocument: vi.fn(async (id: string) => rowOf(id) ?? null),
       getChunks: vi.fn().mockResolvedValue([]),
     },
+    // #359: real store on the same SQLite DB (DELETE removes the corrections of a fully gone name)
+    correctionStore: new CorrectionStoreService(db),
   };
 
   const app = express();
@@ -438,6 +441,12 @@ describe('survivor re-extract after a shared source_name delete (#289 decision 2
 
     const { extractor, llm } = await realExtractor();
     (services as Record<string, unknown>).gameDataExtractor = extractor;
+    // #359 (decision 5): while <name>.json.disabled exists the book counts as disabled and re-extract is refused
+    const refused = await request(app).post(`/api/sourcebooks/${SURVIVOR}/re-extract`).send({});
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({ error: 'This sourcebook is disabled. Enable it before re-extracting.' });
+    expect(rowOf(SURVIVOR)?.game_data_status).toBe('error');
+    fs.rmSync(DISABLED_FILE);
     const again = await request(app).post(`/api/sourcebooks/${SURVIVOR}/re-extract`).send({});
     expect(again.status).toBe(202);
     await vi.waitFor(() => {
@@ -935,7 +944,9 @@ describe('DELETE vs re-extract/enable/import by source_name (#289 decision 1 and
 describe('re-extract and import vs live same-name work (final epic review M1)', () => {
   it('re-extract answers 409 with the fixed import text while a same-name import claim is held, and runs after release', async () => {
     insertRow(realRow());
+    // #359: an enabled book has no <name>.json.disabled (its presence now refuses re-extract with the disabled text)
     writeAllFiles();
+    fs.rmSync(DISABLED_FILE);
     const { app, services, guard } = await setup();
     guard.beginIngest(IMPORTING, 'dup-book');
 
@@ -944,7 +955,10 @@ describe('re-extract and import vs live same-name work (final epic review M1)', 
     expect(res.body).toEqual({ error: IMPORTING_TEXT });
     expect(rowOf(REAL)?.game_data_status).toBe('extraction_complete');
     expect(services.gameDataExtractor.extract).not.toHaveBeenCalled();
-    expectAllFilesIntact(REAL_MD);
+    expect(fs.readFileSync(JSON_FILE, 'utf-8')).toBe(JSON_BYTES);
+    expect(fs.existsSync(DISABLED_FILE)).toBe(false);
+    expect(fs.readFileSync(STAGING, 'utf-8')).toBe(REAL_MD);
+    expect(fs.readFileSync(CACHE_FILE, 'utf-8')).toBe(CACHE_BYTES);
 
     guard.endIngest(IMPORTING);
     const ok = await request(app).post(`/api/sourcebooks/${REAL}/re-extract`).send({});
@@ -1136,5 +1150,146 @@ describe('global /api/rag/upload holds an ingest claim (second fix pass)', () =>
     expect(processUpload).not.toHaveBeenCalled();
     expect(guard.isIngestingName('dup-book')).toBe(false);
     guard.endDelete(CLAIM, 'dup-book');
+  });
+});
+
+// #359 Phase 2 (decision 2b): a DELETE that removes the name's files and leaves no row with the name deletes the name's
+// corrections; a sibling or placeholder that keeps the name, a skipped cleanup and every PATCH enabled keep them.
+describe('corrections lifecycle on DELETE and PATCH enabled (#359)', () => {
+  function seedCorrections(): void {
+    const store = new CorrectionStoreService(db);
+    store.insert({ sourcebook_slug: 'dup-book', category: 'weapons', item_name: 'Gun', field: 'cost', old_value: '1', new_value: '2', source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
+    const stale = store.insert({ sourcebook_slug: 'dup-book', category: 'weapons', item_name: 'Gun', field: 'damage', old_value: '2d6', new_value: '3d6', source: 'manual', approved_at: '2026-01-02T00:00:00.000Z' });
+    store.markStale(stale.id, 'value_changed');
+    store.insertUpsert({ sourcebook_slug: 'dup-book', category: 'weapons', item_name: 'New Gun', item_json: '{}', source: 'manual' });
+    store.insertRemove({ sourcebook_slug: 'dup-book', category: 'weapons', item_name: 'Old Gun', source: 'manual' });
+    store.insert({ sourcebook_slug: 'other-book', category: 'weapons', item_name: 'Gun', field: 'cost', old_value: '1', new_value: '2', source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
+  }
+  const countFor = (slug: string) => new CorrectionStoreService(db).list(slug).length;
+
+  it('deleting the only row of the name removes every correction of the name (active, stale, all three types)', async () => {
+    insertRow(realRow());
+    writeAllFiles();
+    seedCorrections();
+    const { app } = await setup();
+
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(rowOf(REAL)).toBeUndefined();
+    expect(countFor('dup-book')).toBe(0);
+    expect(countFor('other-book')).toBe(1);
+  });
+
+  it('removes the name\'s .json.stray-<ms> files (Phase B moved them aside) and no other book\'s', async () => {
+    insertRow(realRow());
+    writeAllFiles();
+    const dir = path.dirname(JSON_FILE);
+    const own = path.join(dir, 'dup-book.json.stray-1700000000000');
+    const other = path.join(dir, 'dup-book-2.json.stray-1700000000000');
+    fs.writeFileSync(own, '{}');
+    fs.writeFileSync(other, '{}');
+    const { app } = await setup();
+
+    expect((await request(app).delete(`/api/sourcebooks/${REAL}`)).status).toBe(204);
+    expect(fs.existsSync(own)).toBe(false);
+    expect(fs.existsSync(other)).toBe(true);
+    fs.rmSync(other);
+  });
+
+  it('a disposable placeholder row does not keep the name: the corrections go with the files (security review)', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    writeAllFiles();
+    seedCorrections();
+    const { app } = await setup();
+
+    expect((await request(app).delete(`/api/sourcebooks/${REAL}`)).status).toBe(204);
+    expect(fs.existsSync(JSON_FILE)).toBe(false);
+    // a later fresh import deletes the placeholder; the deleted book's corrections must not carry over to it
+    expect(countFor('dup-book')).toBe(0);
+    expect(countFor('other-book')).toBe(1);
+  });
+
+  it('a non-placeholder row without file_hash (status ready) still keeps the name and its corrections', async () => {
+    insertRow(realRow());
+    insertRow({ ...placeholderRow(), status: 'ready' });
+    writeAllFiles();
+    seedCorrections();
+    const { app } = await setup();
+
+    expect((await request(app).delete(`/api/sourcebooks/${REAL}`)).status).toBe(204);
+    expect(countFor('dup-book')).toBe(4);
+  });
+
+  it('a data-owning sibling keeps the corrections (sibling branch)', async () => {
+    insertRow(realRow());
+    insertRow(survivorRow());
+    fs.writeFileSync(JSON_FILE, JSON_BYTES);
+    fs.writeFileSync(STAGING, SURVIVOR_MD);
+    seedCorrections();
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockImplementation(() => new Promise<void>(() => {}));
+
+    expect((await request(app).delete(`/api/sourcebooks/${REAL}`)).status).toBe(204);
+    expect(countFor('dup-book')).toBe(4);
+  });
+
+  it('a cleanup skipped by the #289 re-check keeps the corrections', async () => {
+    insertRow(realRow());
+    writeAllFiles();
+    seedCorrections();
+    const { app, services, guard } = await setup();
+    services.chromadb.deleteCollection.mockImplementationOnce(async () => { guard.beginIngest(IMPORTING, 'dup-book'); });
+
+    expect((await request(app).delete(`/api/sourcebooks/${REAL}`)).status).toBe(204);
+    expectAllFilesIntact(REAL_MD);
+    expect(countFor('dup-book')).toBe(4);
+    guard.endIngest(IMPORTING);
+  });
+
+  it('PATCH enabled false then true never deletes corrections', async () => {
+    insertRow(realRow());
+    fs.writeFileSync(JSON_FILE, JSON_BYTES);
+    seedCorrections();
+    const { app } = await setup();
+
+    expect((await request(app).patch(`/api/sourcebooks/${REAL}/enabled`).send({ enabled: false })).status).toBe(200);
+    expect(countFor('dup-book')).toBe(4);
+    expect((await request(app).patch(`/api/sourcebooks/${REAL}/enabled`).send({ enabled: true })).status).toBe(200);
+    expect(countFor('dup-book')).toBe(4);
+  });
+
+  describe('resync retry wiring (decision 7)', () => {
+    const retry = vi.fn();
+    const plain = vi.fn();
+    beforeEach(() => {
+      retry.mockReset().mockResolvedValue(undefined);
+      plain.mockReset().mockResolvedValue(undefined);
+      vi.doMock('../services/rag/gameDataSync.js', async (importOriginal) => ({
+        ...(await importOriginal<typeof import('../services/rag/gameDataSync.js')>()),
+        reloadAndSync: plain,
+        reloadAndSyncWithRetry: retry,
+      }));
+    });
+    afterEach(() => { vi.doUnmock('../services/rag/gameDataSync.js'); });
+
+    it('DELETE and PATCH enabled false use the retrying resync; PATCH enabled true keeps the plain one', async () => {
+      insertRow(realRow());
+      insertRow({ ...survivorRow(), id: SURVIVOR, source_name: 'other-book' });
+      fs.writeFileSync(path.join(EXPANSIONS, 'other-book.json'), JSON_BYTES);
+      const { app } = await setup();
+
+      expect((await request(app).patch(`/api/sourcebooks/${SURVIVOR}/enabled`).send({ enabled: false })).status).toBe(200);
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(plain).not.toHaveBeenCalled();
+
+      expect((await request(app).patch(`/api/sourcebooks/${SURVIVOR}/enabled`).send({ enabled: true })).status).toBe(200);
+      expect(plain).toHaveBeenCalledTimes(1);
+      expect(retry).toHaveBeenCalledTimes(1);
+
+      expect((await request(app).delete(`/api/sourcebooks/${REAL}`)).status).toBe(204);
+      expect(retry).toHaveBeenCalledTimes(2);
+      expect(plain).toHaveBeenCalledTimes(1);
+    });
   });
 });

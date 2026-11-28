@@ -174,6 +174,8 @@ function makeServices(): Record<string, unknown> {
     },
     gameDataExtractor: { extract: vi.fn(async (...args: unknown[]) => { calls.extract.push(args); }) },
     gameDataService: { reloadGameData: vi.fn() },
+    // #359: DELETE removes the corrections of a fully gone name
+    correctionStore: { deleteBySlug: vi.fn(() => 0) },
     pdfExtractor: {},
   };
 }
@@ -1010,6 +1012,112 @@ describe('iteration-4 import lifecycle (#273 P5, Critic iteration 3 items 2-17)'
     const { id: id2 } = seedBook('parke', { gameData: 'staged', enabled: 1 });
     expect(parkDisabledStaged(db, id2, swapPaths(DIRS, 'parke').disabled)).toBe(false);
     expect(row(id2)!.game_data_status).toBe('staged');
+  });
+
+  // ── #359 Phase 6 (decision 5): disabled books stay offline ──────────────────────────────────────────────────────
+  it('POST /:id/re-extract on a disabled row answers 409 with the fixed text; status unchanged, no extract, no <name>.json', async () => {
+    const { SOURCEBOOK_DISABLED_ERROR } = await import('../utils/extractionGuard.js');
+    expect(SOURCEBOOK_DISABLED_ERROR).toBe('This sourcebook is disabled. Enable it before re-extracting.');
+    const { id } = seedBook('rxdis', { enabled: 0 });
+    const res = await request(app).post(`/api/sourcebooks/${id}/re-extract`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('This sourcebook is disabled. Enable it before re-extracting.');
+    expect(row(id)!.game_data_status).toBe('complete');
+    expect(calls.extract).toHaveLength(0);
+    expect(fs.existsSync(path.join(DIRS.expansionsDir, 'rxdis.json'))).toBe(false);
+  });
+
+  it('POST /:id/re-extract answers the same 409 when <name>.json.disabled exists (enabled row)', async () => {
+    const { id } = seedBook('rxdis2', { enabled: 1 });
+    fs.mkdirSync(DIRS.expansionsDir, { recursive: true });
+    fs.writeFileSync(swapPaths(DIRS, 'rxdis2').disabled, '{}');
+    const res = await request(app).post(`/api/sourcebooks/${id}/re-extract`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('This sourcebook is disabled. Enable it before re-extracting.');
+    expect(row(id)!.game_data_status).toBe('complete');
+    expect(calls.extract).toHaveLength(0);
+  });
+
+  describe('parkDisabledExtracting (startup Phase B, #359)', () => {
+    const ITEMS_FILE = JSON.stringify({ weapons: [{ name: 'Gun' }], extraction_metadata: {} });
+    const EMPTY_FILE = JSON.stringify({ weapons: [], gear: [], extraction_metadata: {} });
+    const STRAY_BYTES = '{"stray":"active file"}';
+    async function park(name: string, id: string) {
+      const { parkDisabledExtracting, readDisabledExpansion } = await import('../services/sourcebooks/startupRecovery.js');
+      const disabledPath = swapPaths(DIRS, name).disabled;
+      const read = await readDisabledExpansion(disabledPath);
+      return parkDisabledExtracting(db, { id, source_name: name }, { expansionsDir: DIRS.expansionsDir }, read);
+    }
+    const activeOf = (name: string) => path.join(DIRS.expansionsDir, `${name}.json`);
+    // name is a literal fixture name in a temp dir.
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+    const straysOf = (name: string) => fs.readdirSync(DIRS.expansionsDir).filter(f => new RegExp(`^${name}\\.json\\.stray-\\d+$`).test(f));
+    beforeEach(() => { fs.mkdirSync(DIRS.expansionsDir, { recursive: true }); });
+
+    it('disabled row, .json.disabled with items: extraction_complete; the stray <name>.json moves to .json.stray-<n> (bytes identical)', async () => {
+      const { id } = seedBook('pkitems', { gameData: 'extracting', enabled: 0 });
+      fs.writeFileSync(swapPaths(DIRS, 'pkitems').disabled, ITEMS_FILE);
+      fs.writeFileSync(activeOf('pkitems'), STRAY_BYTES);
+      expect(await park('pkitems', id)).toBe(true);
+      expect(row(id)!.game_data_status).toBe('extraction_complete');
+      expect(fs.existsSync(activeOf('pkitems'))).toBe(false);
+      const strays = straysOf('pkitems');
+      expect(strays).toHaveLength(1);
+      expect(fs.readFileSync(path.join(DIRS.expansionsDir, strays[0]), 'utf-8')).toBe(STRAY_BYTES);
+      expect(fs.readFileSync(swapPaths(DIRS, 'pkitems').disabled, 'utf-8')).toBe(ITEMS_FILE);
+    });
+
+    it('all-empty .json.disabled -> no_game_data; corrupt -> extraction_failed; absent -> pending', async () => {
+      const { id: a } = seedBook('pkempty', { gameData: 'extracting', enabled: 0 });
+      fs.writeFileSync(swapPaths(DIRS, 'pkempty').disabled, EMPTY_FILE);
+      expect(await park('pkempty', a)).toBe(true);
+      expect(row(a)!.game_data_status).toBe('no_game_data');
+
+      const { id: b } = seedBook('pkcorrupt', { gameData: 'extracting', enabled: 0 });
+      fs.writeFileSync(swapPaths(DIRS, 'pkcorrupt').disabled, '{not json');
+      expect(await park('pkcorrupt', b)).toBe(true);
+      expect(row(b)!.game_data_status).toBe('extraction_failed');
+
+      const { id: c } = seedBook('pkabsent', { gameData: 'extracting', enabled: 0 });
+      expect(await park('pkabsent', c)).toBe(true);
+      expect(row(c)!.game_data_status).toBe('pending');
+    });
+
+    it('a disabled row whose same-name sibling is enabled: status parked, <name>.json untouched', async () => {
+      const { id } = seedBook('pksib', { gameData: 'extracting', enabled: 0 });
+      seedBook('pksib', { gameData: 'extraction_complete', enabled: 1, mdText: 'sibling edition markdown\n' });
+      fs.writeFileSync(activeOf('pksib'), STRAY_BYTES);
+      expect(await park('pksib', id)).toBe(true);
+      expect(row(id)!.game_data_status).toBe('pending');
+      expect(fs.readFileSync(activeOf('pksib'), 'utf-8')).toBe(STRAY_BYTES);
+      expect(straysOf('pksib')).toHaveLength(0);
+    });
+
+    it('an enabled row parked only because .json.disabled exists keeps its <name>.json byte-identical', async () => {
+      const { id } = seedBook('pkenab', { gameData: 'extracting', enabled: 1 });
+      fs.writeFileSync(swapPaths(DIRS, 'pkenab').disabled, ITEMS_FILE);
+      fs.writeFileSync(activeOf('pkenab'), STRAY_BYTES);
+      expect(await park('pkenab', id)).toBe(true);
+      expect(row(id)!.game_data_status).toBe('extraction_complete');
+      expect(fs.readFileSync(activeOf('pkenab'), 'utf-8')).toBe(STRAY_BYTES);
+      expect(straysOf('pkenab')).toHaveLength(0);
+    });
+
+    it('an enabled row with no .json.disabled is not parked (Phase B resumes it)', async () => {
+      const { id } = seedBook('pkresume', { gameData: 'extracting', enabled: 1 });
+      fs.writeFileSync(activeOf('pkresume'), STRAY_BYTES);
+      expect(await park('pkresume', id)).toBe(false);
+      expect(row(id)!.game_data_status).toBe('extracting');
+      expect(fs.readFileSync(activeOf('pkresume'), 'utf-8')).toBe(STRAY_BYTES);
+    });
+
+    it('a .json.disabled larger than the expansion file cap is read as unreadable -> extraction_failed', async () => {
+      const { MAX_EXPANSION_FILE_BYTES } = await import('../../shared/data/expansionLimits.js');
+      const { id } = seedBook('pkbig', { gameData: 'extracting', enabled: 0 });
+      fs.writeFileSync(swapPaths(DIRS, 'pkbig').disabled, Buffer.alloc(MAX_EXPANSION_FILE_BYTES + 1, 0x20));
+      expect(await park('pkbig', id)).toBe(true);
+      expect(row(id)!.game_data_status).toBe('extraction_failed');
+    });
   });
 
   it('extractStaged refuses (409) while a DELETE holds the row or its name, before extract() runs', async () => {

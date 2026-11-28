@@ -1,9 +1,11 @@
 // #253 Phase 3: reloadAndSync(deps, category?) helper. The route trigger cases live in admin.test.ts and
 // sourcebooks.test.ts (their createMockServices/buildApp harness).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { reloadAndSync } from './gameDataSync.js';
+import { reloadAndSync, createCatalogResync, reloadAndSyncWithRetry, cancelCatalogResync } from './gameDataSync.js';
 
 afterEach(() => {
+  cancelCatalogResync();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -66,5 +68,150 @@ describe('reloadAndSync (#253)', () => {
     d.gameDataService.reloadGameData.mockImplementation(() => { throw new Error('bad json'); });
     expect(() => reloadAndSync(d as never)).toThrow('bad json');
     expect(d.vectorService.syncGameData).not.toHaveBeenCalled();
+  });
+});
+
+// #359 Phase 2 (decision 7): delete/disable syncs retry a failed catalog resync. Expected counts from the plan's
+// Testing Strategy: initial attempt + at most 3 retries at 30 s / 2 min / 8 min.
+describe('catalog resync retry (#359)', () => {
+  const FAILED = { status: 'failed', synced: [], failed: ['weapons'] };
+  const PARTIAL = { status: 'partial', synced: ['armor'], failed: ['weapons'] };
+  const SYNCED = { status: 'synced', synced: ['weapons'], failed: [] };
+  const HOUR = 3_600_000;
+
+  function seq(...reports: unknown[]) {
+    let i = 0;
+    return deps(() => Promise.resolve(reports[Math.min(i++, reports.length - 1)]));
+  }
+
+  it('failed, failed, synced -> exactly 3 reloadAndSync runs, none after another hour', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED, FAILED, SYNCED);
+    const resync = createCatalogResync(d as never);
+    await expect(resync.request()).resolves.toEqual(FAILED);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(3);
+    expect(d.vectorService.syncGameData).toHaveBeenCalledTimes(3);
+    for (const call of d.vectorService.syncGameData.mock.calls) expect(call[0]).toBeUndefined();
+  });
+
+  it('failed x4 -> 4 runs (1 + 3 retries), then it gives up with a fixed log line', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED);
+    const resync = createCatalogResync(d as never);
+    void resync.request();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(4);
+    const lines = warn.mock.calls.map(c => String(c[0]));
+    expect(lines).toContain('[gameDataSync] catalog resync retry 1 of 3');
+    expect(lines).toContain('[gameDataSync] catalog resync retry 3 of 3');
+    expect(lines).toContain('[gameDataSync] catalog resync gave up');
+  });
+
+  it('a partial report also starts the chain', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(PARTIAL, SYNCED);
+    void createCatalogResync(d as never).request();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([['synced', SYNCED], ['skipped', { status: 'skipped', synced: [], failed: [] }], ['undefined', undefined]])(
+    'a %s report starts no chain', async (_label, report) => {
+      vi.useFakeTimers();
+      const d = seq(report);
+      void createCatalogResync(d as never).request();
+      await vi.advanceTimersByTimeAsync(HOUR);
+      expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+    });
+
+  it('a full sync resolving synced elsewhere before attempt 1 stops the chain (1 run)', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED);
+    const resync = createCatalogResync(d as never);
+    await resync.request();
+    await reloadAndSync(seq(SYNCED) as never);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+  });
+
+  it('a category-only synced sync elsewhere does not stop the chain', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED, SYNCED);
+    const resync = createCatalogResync(d as never);
+    await resync.request();
+    await reloadAndSync(seq(SYNCED) as never, 'weapons');
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+  });
+
+  it('a second request while a chain is pending runs its own reload but starts no extra chain', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED);
+    const resync = createCatalogResync(d as never);
+    await resync.request();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await resync.request();
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(5);
+  });
+
+  it('the first reload runs synchronously in the caller tick; a throwing attempt never rejects or stops the chain', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED, FAILED, SYNCED);
+    const resync = createCatalogResync(d as never);
+    void resync.request();
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+    d.gameDataService.reloadGameData.mockImplementationOnce(() => { throw new Error('bad json'); });
+    await vi.advanceTimersByTimeAsync(HOUR);
+    // initial + retry 1 (reload throws, counted as failed) + retry 2 (failed) + retry 3 (synced)
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(4);
+    expect(d.vectorService.syncGameData).toHaveBeenCalledTimes(3);
+  });
+
+  it('timers are unref()d and cancel() clears the pending retry', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const unref = vi.fn();
+    const realSetTimeout = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      const t = realSetTimeout(fn, ms) as unknown as { unref?: () => void };
+      const orig = t.unref?.bind(t);
+      t.unref = () => { unref(); orig?.(); };
+      return t;
+    }) as typeof setTimeout);
+    const d = seq(FAILED);
+    const resync = createCatalogResync(d as never);
+    await resync.request();
+    expect(unref).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    resync.cancel();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloadAndSyncWithRetry uses the default chain; cancelCatalogResync() clears it', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = seq(FAILED);
+    await expect(reloadAndSyncWithRetry(d as never)).resolves.toEqual(FAILED);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    cancelCatalogResync();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
   });
 });
