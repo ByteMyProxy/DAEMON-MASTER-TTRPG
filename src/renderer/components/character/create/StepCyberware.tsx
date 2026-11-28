@@ -13,6 +13,7 @@ import {
   getAffordabilityVariant,
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
+import { clampSlotCount } from './slotCount';
 import { CyberwareTooltip } from './ItemTooltip';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
@@ -104,7 +105,7 @@ function SlotBar({ used, total }: { used: number; total: number }) {
     <div className="flex items-center gap-2 text-xs">
       <span className="text-text-muted">Slots:</span>
       <div className="flex gap-0.5">
-        {Array.from({ length: total }, (_, i) => (
+        {Array.from({ length: clampSlotCount(total) }, (_, i) => (
           <div
             key={i}
             className={`w-3 h-3 border rounded-none ${

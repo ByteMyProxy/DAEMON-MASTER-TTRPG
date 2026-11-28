@@ -5,7 +5,7 @@
 
 /** Fixed-text refusal for every path that would use an ICE without complete catalog stats (HTTP 409). */
 export const BLACK_ICE_DATA_MISSING_ERROR =
-  'Black ICE data is missing from the catalog. Import the Core Rulebook to run this architecture.';
+  'Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.';
 
 type Rec = Record<string, unknown>;
 

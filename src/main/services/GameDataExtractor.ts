@@ -201,8 +201,8 @@ export function splitProgramClassCell(cell: string): { cls: string; icon: string
   return { cls: capped.slice(0, m.index).trim(), icon: capped.slice(m.index + m[0].length).trim() };
 }
 
-/** PROGRAMS_SCHEMA name maxLength; table rows with longer names are skipped before keying. */
-export const PROGRAM_TABLE_NAME_MAX = 200;
+/** PROGRAMS_SCHEMA name maxLength (netrun state schema cap, world-state.ts); longer table rows are skipped before keying. */
+export const PROGRAM_TABLE_NAME_MAX = 100;
 /**
  * Upper bound on program table rows read from one book (security run-4). The Core Rulebook prints about 60 program
  * rows (two copies plus recovered blocks); the cap only bounds a hostile import's memory for name keys.
@@ -318,7 +318,7 @@ function buildTableItem(
       return { name, category: 'Gear', cost, availability: costToAvailability(cost), ...(desc ? { description: desc } : {}) };
     }
     case 'programs': {
-      // #261 security run-3: a name over the schema's 200-char cap can never be valid; skip it before it is keyed
+      // #261 security run-3: a name over the schema's 100-char cap can never be valid; skip it before it is keyed
       // (dedupNameKey/NFKC), so a hostile table cannot hold many large keys in the collapse and merge maps.
       if (name.length > PROGRAM_TABLE_NAME_MAX) return null;
       // #261: a recovered row (#273) carries "Icon: ..." inside the Class cell; split it off. A plain row's icon is a
@@ -1017,18 +1017,21 @@ const FASHION_SCHEMA = {
 
 // #261: as strict as the shared isProgram guard (catalogGuards.ts): `type` is required and combat programs need
 // `stats` + `slot_cost` (slot_cost is derived in extractorRules.deriveFields before validation).
+// Slot counts 0-20 and name <= 100 chars: the netrun state schema caps (world-state.ts programs[].slots, .name),
+// which catalog rows reach through deriveActivePrograms. Same bounds as isProgram (catalogGuards.ts).
+const PROGRAM_SLOTS = { type: 'integer', minimum: 0, maximum: 20 };
 const PROGRAMS_SCHEMA = {
   type: 'object',
   required: ['name', 'type', 'cost', 'availability'],
   properties: {
-    name: { type: 'string', maxLength: 200 },
+    name: { type: 'string', maxLength: PROGRAM_TABLE_NAME_MAX },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     type: { type: 'string', enum: [...PROGRAM_TYPES], maxLength: 100 },
     class: { type: 'string', maxLength: 100 },
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
-    slot_cost: { type: 'number', minimum: 0 },
-    slots: { type: 'number', minimum: 0 },
+    slot_cost: PROGRAM_SLOTS,
+    slots: PROGRAM_SLOTS,
     stats: PROGRAM_STATS_SCHEMA,
     effect: { type: 'string', maxLength: 2000 },
     description: { type: 'string', maxLength: 2000 },
