@@ -99,6 +99,7 @@ export interface ExtractionMetadata {
   extracted_at: string;          // ISO timestamp
   expected_categories?: string[];  // categories detected by RAG probe
   normalization_version?: number;
+  upgrade_version?: number;   // #358: startup upgrade stamp (see UPGRADE_VERSION)
   normalization_warnings?: NormalizationWarning[];
 }
 

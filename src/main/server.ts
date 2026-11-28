@@ -29,7 +29,7 @@ import { NetrunningService } from './services/netrunning/NetrunningService.js';
 import { MissionService } from './services/missions/MissionService.js';
 import { GameDataService } from './services/GameDataService.js';
 import { CorrectionStoreService } from './services/CorrectionStoreService.js';
-import { GameDataExtractor, NORMALIZATION_VERSION } from './services/GameDataExtractor.js';
+import { GameDataExtractor, NORMALIZATION_VERSION, UPGRADE_VERSION } from './services/GameDataExtractor.js';
 import { CATEGORY_ERROR, type CatalogCategory } from '../shared/types/gamedata.js';
 import { InventoryService } from './services/inventory/InventoryService.js';
 import { waitForChromaDB } from './services/rag/chromaReady.js';
@@ -517,7 +517,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 
     // ── Phase C: Auto-re-normalization ───────────────────────────────────────
     // Scan extraction_complete/failed sourcebooks whose expansion JSON has
-    // normalization_version < NORMALIZATION_VERSION and re-extract them. no_game_data books are not selected:
+    // normalization_version < NORMALIZATION_VERSION and re-extract them; a file that is current but not stamped with
+    // UPGRADE_VERSION is re-extracted for only the categories its data shows are affected (#358, upgradeCategories).
+    // no_game_data books are not selected:
     // they hold no items, so an LLM pass per normalization bump is not worth it (Re-extract re-checks one).
     // claimForRenorm (utils/startupExtraction.ts) claims with a compare-and-swap and restores the book's own status on every skip.
     const outdatedCandidates = db.getDatabase()
@@ -540,7 +542,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       // deleteBlocker: a same-name row is extracting (e.g. resumed by Phase B) or an ingest run holds the name.
       // Synchronous, right before claimForRenorm's synchronous CAS.
       if (isDeleting(doc.id) || isDeletingName(doc.source_name) || deleteBlocker(db, doc.source_name, doc.id) !== null) continue;
-      const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION);
+      const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION, UPGRADE_VERSION);
       if (job) renormQueue.push(job);
     }
 
@@ -554,9 +556,15 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 
       const renormWorker = async () => {
         for (const job of iter) {
-          console.log(`[Server] Re-normalizing ${job.source_name} (version ${job.version} < ${NORMALIZATION_VERSION})`);  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal, validated at import
+          if (job.categories) {
+            // #358 upgrade: categories come from the fixed CATALOG_CATEGORIES list only.
+            console.log(`[Server] Upgrading ${job.source_name}: re-extracting ${job.categories.join(', ')}`);  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal, validated at import
+          } else {
+            console.log(`[Server] Re-normalizing ${job.source_name} (version ${job.version} < ${NORMALIZATION_VERSION})`);  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal, validated at import
+          }
           try {
-            await gameDataExtractor.extract(job.id, job.stagingFilePath);
+            await gameDataExtractor.extract(job.id, job.stagingFilePath, job.categories, undefined,
+              job.categories ? { keepSnapshotOnFailure: true } : undefined);
             void reloadAndSync({ gameDataService, vectorService });
           } catch (err: unknown) {
             console.error(`[Server] Re-normalization failed for ${job.source_name}:`, err instanceof Error ? err.message : String(err));  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal
