@@ -930,7 +930,7 @@ Return ONLY the JSON array, no markdown fences.`;
         // (pursuing ICE are valid targets for attack, defend, slide, and damage)
         const activeIce: ICENode | null = floorActiveIce
           ?? (netrun.pursuing_ice.length > 0
-            ? (netrun.floors.flatMap((f) => f.ice).find((ice) => netrun.pursuing_ice.includes(ice.name)) ?? null)
+            ? (netrun.floors.flatMap((f) => f.ice).find((ice) => ice.status === 'active' && netrun.pursuing_ice.includes(ice.name)) ?? null)
             : null);
 
         if (!activeIce) {
@@ -966,14 +966,14 @@ Return ONLY the JSON array, no markdown fences.`;
           const updatedFloors = success
             ? isPursuingIce
               ? netrun.floors.map((f, i) => {
-                  const withoutIce = f.ice.filter((ic) => ic.name !== activeIce.name);
+                  const withoutIce = f.ice.filter((ic) => ic !== activeIce);
                   return i === netrun.current_floor
                     ? { ...f, ice: [...withoutIce, { ...activeIce, status: 'bypassed' as const }] }
                     : { ...f, ice: withoutIce };
                 })
               : netrun.floors.map((f) => ({
                   ...f,
-                  ice: f.ice.map((ic) => ic.name === activeIce.name ? { ...ic, status: 'bypassed' as const } : ic),
+                  ice: f.ice.map((ic) => ic === activeIce ? { ...ic, status: 'bypassed' as const } : ic),
                 }))
             : netrun.floors;
           const updatedPursuing = success
@@ -1548,8 +1548,8 @@ Return ONLY the JSON array, no markdown fences.`;
         let pursuingStatusEffects: NetStatusEffect[] = [];
         const resolvedPursuing: string[] = [];
         for (const iceName of netrun.pursuing_ice) {
-          const ice = netrun.floors.flatMap((f) => f.ice).find((ic) => ic.name === iceName);
-          if (ice && ice.status === 'active') {
+          const ice = netrun.floors.flatMap((f) => f.ice).find((ic) => ic.name === iceName && ic.status === 'active');
+          if (ice) {
             const hitEffect = this.applyICEHitEffect(ice, programs, newTurn);
             brainDamage += hitEffect.brainDmg;
             programs = hitEffect.updatedPrograms;
@@ -1581,8 +1581,8 @@ Return ONLY the JSON array, no markdown fences.`;
 
         // If Giant hit during pursuit, end the dive
         const giantForcedOut = netrun.pursuing_ice.some((iceName) => {
-          const ice = netrun.floors.flatMap((f) => f.ice).find((ic) => ic.name === iceName);
-          return ice?.type === 'giant' && ice.status === 'active';
+          const ice = netrun.floors.flatMap((f) => f.ice).find((ic) => ic.name === iceName && ic.status === 'active');
+          return ice?.type === 'giant';
         });
 
         const updated: NetrunState = {
