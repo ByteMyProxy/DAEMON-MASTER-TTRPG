@@ -14,7 +14,7 @@ import {
   DIRS, claimSwapFor, dropUnadoptedPlaceholder, extractStaged, hashFile, mapDepsFor, pdfStoreFor, recordImportFailure, runFreshImport,
   runStalePath, runSwapPath, sidecarNonceFor,
 } from '../services/sourcebooks/importPipeline.js';
-import { swapInFlight, swapPaths } from '../services/sourcebooks/editionSwap.js';
+import { disposablePlaceholderIds, swapInFlight, swapPaths } from '../services/sourcebooks/editionSwap.js';
 import { supersededReply } from '../services/sourcebooks/importOutcomes.js';
 import { stageOf } from '../services/sourcebooks/queuedIds.js';
 import { rebuildDocument } from '../services/sourcebooks/rebuild.js';
@@ -26,15 +26,16 @@ import {
 import { activeConverterKind } from '../services/pdf/index.js';
 import { RECOVERY_VERSION } from '../services/recovery/version.js';
 import { existsSync } from 'fs';
+import { confinedPath } from '../services/sourcebooks/dirs.js';
 
 // Inline UUID regex to avoid circular import with server.ts
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
-import { reloadAndSync } from '../services/rag/gameDataSync.js';
+import { reloadAndSync, reloadAndSyncWithRetry } from '../services/rag/gameDataSync.js';
 import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
 import { isGameDataFinished } from '../../shared/types/rag.js';
-import { redactCategoryErrors } from '../utils/expansionMetadata.js';
+import { redactCategoryErrors, projectStatusMetadata, projectSummaryMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
@@ -42,7 +43,7 @@ import { regionAssistStatus, scheduleRegionAssist } from '../services/recovery/l
 import {
   rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete, rejectIfDeletingName, rejectIfNameBusyForDelete,
   deleteBlocker, beginIngest, endIngest, isIngesting, isIngestingName, SOURCEBOOK_DELETING_ERROR,
-  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
+  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_DISABLED_ERROR,
 } from '../utils/extractionGuard.js';
 import type Database from 'better-sqlite3';
 
@@ -423,7 +424,8 @@ router.get('/extraction-summary', async (req: Request, res: Response, next: Next
               const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename
               const parsed = JSON.parse(raw) as { extraction_metadata?: unknown };
               if (parsed.extraction_metadata && validateExtractionMetadata(parsed.extraction_metadata)) {
-                extractionMetadata = redactCategoryErrors(parsed.extraction_metadata as ExtractionMetadata);
+                // #359 (S1): unauthenticated: count and status per category only
+                extractionMetadata = projectSummaryMetadata(redactCategoryErrors(parsed.extraction_metadata as ExtractionMetadata));
               }
             }
           } catch { /* file may not exist */ }
@@ -514,8 +516,9 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
           const raw = await fs.readFile(expansionPath, 'utf-8'); // nosemgrep: express-fs-filename, fs-express
           const parsed = JSON.parse(raw) as { extraction_metadata?: unknown };
           const meta = parsed.extraction_metadata ?? null;
+          // #359 (S1): unauthenticated: counts, enum words and fixed text only (the Ajv gate runs first)
           extractionMetadata = (meta && validateExtractionMetadata(meta))
-            ? redactCategoryErrors(meta as ExtractionMetadata)
+            ? projectStatusMetadata(redactCategoryErrors(meta as ExtractionMetadata))
             : null;
         }
       } catch { /* file may not exist yet */ }
@@ -799,8 +802,8 @@ router.post('/:id/re-extract',
 
       // Fetch document to get source_name for staging path
       const doc = svc.db.getDatabase().prepare(
-        "SELECT id, source_name, game_data_status FROM documents WHERE id = ? AND scope = 'global'"
-      ).get(id) as Pick<RAGDocument, 'id' | 'source_name' | 'game_data_status'> | undefined;
+        "SELECT id, source_name, game_data_status, enabled FROM documents WHERE id = ? AND scope = 'global'"
+      ).get(id) as Pick<RAGDocument, 'id' | 'source_name' | 'game_data_status' | 'enabled'> | undefined;
 
       if (!doc) {
         throw new NotFoundError('Sourcebook');
@@ -811,6 +814,11 @@ router.post('/:id/re-extract',
       // one <name>.json. All checks run before the CAS, with no await before it.
       rejectIfDeletingName(doc.source_name!);
       rejectIfExtracting(svc.db, doc.source_name!);
+      // #359 (decision 5): a disabled book stays offline; re-extracting it would write an active <name>.json. Synchronous,
+      // before the ingest check and the CAS.
+      if (doc.enabled === 0 || existsSync(confinedPath(EXPANSIONS_DIR_RESOLVED, path.basename(doc.source_name!) + '.json.disabled'))) { // nosemgrep: express-fs-filename -- source_name is DB-internal (validated at import) and confinedPath-checked
+        throw new ConflictError(SOURCEBOOK_DISABLED_ERROR);
+      }
       // A live import/re-index of this row or name is about to (re)write staging/<name>.md or start its own extractor
       if (isIngesting(doc.id) || isIngestingName(doc.source_name!)) {
         throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
@@ -980,6 +988,8 @@ router.delete('/:id',
       // #289 decision 2: set by the survivor checks below, applied in the synchronous section after the row DELETE
       let errorSiblingId: string | null = null;
       let runCandidateId: string | null = null;
+      // #359: true only when the no-sibling branch removed the name's files (the #289 re-check passed)
+      let filesRemoved = false;
       if (sibling != null) {
         try {
           await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
@@ -1076,11 +1086,21 @@ router.delete('/:id',
         if (deleteBlocker(svc.db, doc.source_name, doc.id) !== null) {
           console.warn(`[Sourcebooks] Cleanup skipped for ${sanitizeLog(sourceName)}: a same-name import or extraction is in progress`);
         } else {
+          filesRemoved = true;
           // Remove expansion files (both enabled and disabled variants)
           for (const p of [jsonPath, disabledPath]) {
             try { await fs.unlink(p); } catch { /* file may not exist */ }
           }
           try { await fs.unlink(stagingPath); } catch { /* file may not exist */ }
+          // #359: catalog files startup Phase B moved aside (<name>.json.stray-<ms>); exact-name match, never loaded.
+          try {
+            const strayRe = /^(.+)\.json\.stray-\d+$/;
+            for (const f of await fs.readdir(EXPANSIONS_DIR_RESOLVED)) {
+              if (strayRe.exec(f)?.[1] === path.basename(sourceName)) {
+                try { await fs.unlink(confinedPath(EXPANSIONS_DIR_RESOLVED, f)); } catch { /* gone or not confined */ }
+              }
+            }
+          } catch { /* expansions dir unreadable */ }
 
           // #273: the three recovery companions of the name
           for (const p of companions) { try { await fs.unlink(p); } catch { /* absent */ } }
@@ -1095,7 +1115,18 @@ router.delete('/:id',
       }
 
       // Synchronous from the row DELETE to the reload (#250): no request can see a status written here before the reload
-      svc.db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+      // #359 (A4): one transaction with the row DELETE: when the files went and no row keeps the name, the name's
+      // corrections go too. Disposable placeholders (failed duplicate uploads, editionSwap D.8) do not keep it: the next
+      // fresh import deletes them and would otherwise inherit the deleted book's corrections (#359 security review).
+      // Disable never reaches here; a sibling-remaining DELETE keeps them.
+      const database = svc.db.getDatabase();
+      database.transaction(() => {
+        database.prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+        if (!filesRemoved) return;
+        const disposable = new Set(disposablePlaceholderIds(database, doc.source_name));
+        const rows = database.prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ?").all(doc.source_name) as Array<{ id: string }>;
+        if (!rows.some(r => !disposable.has(r.id))) svc.correctionStore.deleteBySlug(doc.source_name);
+      })();
       // #332 (S5): answers whose content hash only this book's regions had go with it
       sweepOrphanAnswers(svc.db.getDatabase());
       // #273 (appendix §G.1): the kept PDF goes when no row references its hash and no import retains it
@@ -1113,7 +1144,7 @@ router.delete('/:id',
         else console.warn(`[Sourcebooks] Survivor re-extract for ${sanitizeLog(sourceName)} skipped: already extracting`);
       }
       try {
-        void reloadAndSync(svc);
+        void reloadAndSyncWithRetry(svc);
         res.status(204).send();
       } finally {
         // Started after the DELETE's own reload; if that reload throws, the run still starts so the survivor never stays
@@ -1199,7 +1230,8 @@ router.patch('/:id/enabled',
       ).run(doc.id);
       if (cas.changes === 1) extractId = doc.id;
     }
-    void reloadAndSync(svc);
+    // #359 (decision 7): a disable whose resync fails is retried so the book's catalog chunks leave the index
+    void (enabled ? reloadAndSync(svc) : reloadAndSyncWithRetry(svc));
     if (extractId) {
       claimHandedOff = true;
       void extractStaged(svc, extractId, doc.source_name, stagingPath).catch(() => {

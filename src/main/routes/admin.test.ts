@@ -38,8 +38,10 @@ beforeEach(() => { vi.clearAllMocks(); });
 
 const SLUG = 'test-book';
 
-const makeExpansion = (weapons = [
-  { name: 'Medium Pistol', damage: '2d6', cost: 50, description: 'Standard sidearm', availability: 'everyday', source: SLUG },
+// #359 Phase 4: type/rof make the default row pass the catalog guard (apply-gamedata-correction validates the
+// patched row with it)
+const makeExpansion = (weapons: Array<Record<string, unknown>> = [
+  { name: 'Medium Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, description: 'Standard sidearm', availability: 'everyday', source: SLUG },
 ]) => JSON.stringify({ weapons, extraction_metadata: { weapons: { count: weapons.length } } });
 
 // ---------------------------------------------------------------------------
@@ -664,5 +666,133 @@ describe('#261 admin replace/approve of a combat program without slot_cost', () 
       .set('Authorization', bearerHeader())
       .send({ slug: SLUG, category: 'programs', item_name: 'Synthetic Sword', item: { ...STATLESS_SLOT, slot_cost: 1 } });
     expect(res.status).toBe(200);
+  });
+});
+
+// #359 Phase 2 (S2): approve-reextracted-item and remove-duplicates record their correction right after the expansion
+// write, before awaiting the resync. A sourcebook DELETE landing during that await (here: deleteBySlug while the sync is
+// held open) then removes the correction; the route never re-creates it afterwards.
+describe('correction insert before the resync await (#359 S2)', () => {
+  function memoryStore() {
+    const rows: Array<{ sourcebook_slug: string; correction_type: string; item_name: string }> = [];
+    return {
+      rows,
+      insertUpsert: vi.fn((c: { sourcebook_slug: string; item_name: string }) => { rows.push({ ...c, correction_type: 'item_upsert' }); return c; }),
+      insertRemove: vi.fn((c: { sourcebook_slug: string; item_name: string }) => { rows.push({ ...c, correction_type: 'item_remove' }); return c; }),
+      deleteBySlug: (slug: string) => {
+        const before = rows.length;
+        for (let i = rows.length - 1; i >= 0; i--) if (rows[i].sourcebook_slug === slug) rows.splice(i, 1);
+        return before - rows.length;
+      },
+      list: vi.fn(() => rows),
+    };
+  }
+  function held() {
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const syncGameData = vi.fn(() => gate.then(() => undefined));
+    return { syncGameData, release };
+  }
+
+  beforeEach(() => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 1024 } as any);
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+    vi.mocked(fs.renameSync).mockImplementation(() => undefined);
+  });
+
+  it('approve-reextracted-item: a DELETE during the held resync leaves no correction of the slug', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion());
+    const store = memoryStore();
+    const { syncGameData, release } = held();
+    const services = createMockServices({ correctionStore: store, vectorService: { syncGameData } });
+
+    const pending = request(buildApp(services))
+      .post('/api/admin/approve-reextracted-item')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'weapons', item: { name: 'New Pistol', damage: '2d6', cost: 60, availability: 'everyday' } })
+      .then(r => r);
+    await vi.waitFor(() => expect(syncGameData).toHaveBeenCalled());
+    expect(store.insertUpsert).toHaveBeenCalledTimes(1);
+    expect(store.deleteBySlug(SLUG)).toBe(1);
+    release();
+    expect((await pending).status).toBe(200);
+    expect(store.rows.filter(r => r.sourcebook_slug === SLUG)).toHaveLength(0);
+  });
+
+  it('remove-duplicates force_remove: a DELETE during the held resync leaves no correction of the slug', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion([
+      { name: 'ChainRipp', damage: '3d6', cost: 500, description: 'Cross-cat item', availability: 'everyday', source: SLUG },
+    ]));
+    const store = memoryStore();
+    const { syncGameData, release } = held();
+    const services = createMockServices({ correctionStore: store, vectorService: { syncGameData } });
+
+    const pending = request(buildApp(services))
+      .post('/api/admin/remove-duplicates')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'weapons', item_name: 'ChainRipp', force_remove: true })
+      .then(r => r);
+    await vi.waitFor(() => expect(syncGameData).toHaveBeenCalled());
+    expect(store.insertRemove).toHaveBeenCalledTimes(1);
+    expect(store.deleteBySlug(SLUG)).toBe(1);
+    release();
+    expect((await pending).status).toBe(200);
+    expect(store.rows.filter(r => r.sourcebook_slug === SLUG)).toHaveLength(0);
+  });
+});
+
+// #359 Phase 4 (decision 8): apply-gamedata-correction validates the patched row with the catalog guard (the same
+// coercion as the overlay) and answers a fixed 400 that never echoes the value; nothing is inserted.
+describe('apply-gamedata-correction validates the corrected row (#359)', () => {
+  const INVALID = 'Corrected item failed catalog validation';
+  const LIFEPATH_ROW = { table: 'cultural_origins', table_label: 'Cultural Origins', die: 10, roll_min: 1, roll_max: 1, result: 'North America' };
+  const INJURY_ROW = { name: 'Broken Arm', location: 'body', roll: 4, effect: 'e', quick_fix: 'Paramedic DV13', treatment: 'Surgery DV13', death_save_penalty: 0 };
+
+  beforeEach(() => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 1024 } as any);
+  });
+
+  const apply = (services: ReturnType<typeof createMockServices>, body: Record<string, unknown>) =>
+    request(buildApp(services)).post('/api/admin/apply-gamedata-correction').set('Authorization', bearerHeader()).send({ slug: SLUG, ...body });
+
+  it('lifepath result of 501 chars -> 400 fixed text, nothing inserted; 500 chars -> 200', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify({ lifepath: [LIFEPATH_ROW] }));
+    const services = createMockServices();
+    const tooLong = await apply(services, { category: 'lifepath', item_name: 'cultural_origins:1', field: 'result', value: 'x'.repeat(501) });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body).toEqual({ error: INVALID });
+    expect(services.correctionStore.insert).not.toHaveBeenCalled();
+
+    const ok = await apply(services, { category: 'lifepath', item_name: 'cultural_origins:1', field: 'result', value: 'x'.repeat(500) });
+    expect(ok.status).toBe(200);
+    expect(services.correctionStore.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('death_save_penalty "11" -> 400, "3" -> 200 (numeric coercion as in the overlay)', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify({ 'critical-injuries': [INJURY_ROW] }));
+    const services = createMockServices();
+    const bad = await apply(services, { category: 'critical-injuries', item_name: 'body:Broken Arm', field: 'death_save_penalty', value: '11' });
+    expect(bad.status).toBe(400);
+    expect(bad.body).toEqual({ error: INVALID });
+    expect(JSON.stringify(bad.body)).not.toContain('11');
+    expect(services.correctionStore.insert).not.toHaveBeenCalled();
+
+    const ok = await apply(services, { category: 'critical-injuries', item_name: 'body:Broken Arm', field: 'death_save_penalty', value: '3' });
+    expect(ok.status).toBe(200);
+    expect(services.correctionStore.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('a stored row that already fails the guard (weapon rof -1) refuses a valid description patch with the same 400', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue(makeExpansion([
+      { name: 'Medium Pistol', type: 'ranged', damage: '2d6', rof: -1, cost: 50, description: 'Standard sidearm', availability: 'everyday' },
+    ]));
+    const services = createMockServices();
+    const res = await apply(services, { category: 'weapons', item_name: 'Medium Pistol', field: 'description', value: 'Fine text' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: INVALID });
+    expect(services.correctionStore.insert).not.toHaveBeenCalled();
+    expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
   });
 });

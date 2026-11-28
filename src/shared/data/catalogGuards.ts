@@ -89,8 +89,22 @@ function num(v: unknown): boolean {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
-function optNum(v: unknown): boolean {
-  return v === undefined || num(v);
+// #359: the numeric ranges the extractor schemas (GameDataExtractor.ts Ajv) enforce, so hand-edited and overlay rows
+// are bounded like extracted ones.
+function nonNeg(v: unknown): boolean {
+  return num(v) && (v as number) >= 0;
+}
+
+function optNonNeg(v: unknown): boolean {
+  return v === undefined || nonNeg(v);
+}
+
+function numIn(v: unknown, min: number, max: number): boolean {
+  return num(v) && (v as number) >= min && (v as number) <= max;
+}
+
+function optNumIn(v: unknown, min: number, max: number): boolean {
+  return v === undefined || numIn(v, min, max);
 }
 
 function optBool(v: unknown): boolean {
@@ -110,13 +124,13 @@ function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
   return isRec(i) && base(i) &&
     oneOf(i.type, WEAPON_TYPES) &&
     str(i.damage, 50) &&
-    num(i.rof) &&
+    nonNeg(i.rof) &&
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
     // skill/concealable optional: extractor table fallback emits weapons without them
     optStr(i.skill, 100) &&
     optBool(i.concealable) &&
-    optNum(i.magazine) &&
+    optNonNeg(i.magazine) &&
     optOneOf(i.quality, WEAPON_QUALITIES) &&
     (i.hands === undefined || i.hands === 1 || i.hands === 2) &&
     optStr(i.category, 100) &&
@@ -132,8 +146,9 @@ function isArmor(i: unknown): i is CatalogItemMap['armor'] {
     i.covers.every(c => oneOf(c, COVER_ZONES)) &&
     // sp XOR hp (ARMOR_SCHEMA `not: { required: ['sp','hp'] }`): standard armor uses sp; a shield (CPR p.195) uses
     // hp with the isShield bound (integer 0-100), so every loaded hp row is a shield the inventory recognises
-    (i.hp === undefined ? num(i.sp) : i.sp === undefined && validShieldHp(i.hp)) &&
-    num(i.penalty) &&
+    // ARMOR_SCHEMA bounds: sp 0-50, penalty -10..0 (#359)
+    (i.hp === undefined ? numIn(i.sp, 0, 50) : i.sp === undefined && validShieldHp(i.hp)) &&
+    numIn(i.penalty, -10, 0) &&
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
     optBool(i.is_set) &&
@@ -154,13 +169,13 @@ function isCyberware(i: unknown): i is CatalogItemMap['cyberware'] {
     optStr(i.description, 2000) &&
     optOneOf(i.availability, AVAILABILITIES) &&
     optBool(i.foundational) &&
-    optNum(i.slots_provided) &&
+    optNonNeg(i.slots_provided) &&
     optStr(i.requires, 200) &&
-    optNum(i.slot_cost) &&
+    optNonNeg(i.slot_cost) &&
     optBool(i.paired) &&
     optBool(i.meat_limb) &&
     optStrArray(i.cross_slots, 10, 200) &&
-    optNum(i.max_per_character) &&
+    optNonNeg(i.max_per_character) &&
     optOneOf(i.limb_type, LIMB_TYPES) &&
     optBool(i.chipware) &&
     optBool(i.chipware_socket) &&
@@ -178,8 +193,9 @@ function isGear(i: unknown): i is CatalogItemMap['gear'] {
     optStr(i.notes, 1000) &&
     optOneOf(i.quality, GEAR_QUALITIES) &&
     // cross-category optional numerics retained by the extractor's gear schema
-    optNum(i.sp) && optNum(i.penalty) && optNum(i.rof) && optNum(i.magazine) &&
-    optNum(i.slot_cost) && optNum(i.seats) &&
+    // GEAR_SCHEMA bounds (#359): counts >= 0, penalty -10..0
+    optNonNeg(i.sp) && optNumIn(i.penalty, -10, 0) && optNonNeg(i.rof) && optNonNeg(i.magazine) &&
+    optNonNeg(i.slot_cost) && optNonNeg(i.seats) &&
     // shield hit points (#282): same integer 0-100 bound as GEAR_SCHEMA.hp and isShield, so an out-of-range value cannot load
     (i.hp === undefined || validShieldHp(i.hp)))) {
     return false;
@@ -188,6 +204,7 @@ function isGear(i: unknown): i is CatalogItemMap['gear'] {
     if (!isRec(i.skill_bonus)) return false;
     const sb = i.skill_bonus;
     if (!(Array.isArray(sb.skills) && sb.skills.length <= 50 && sb.skills.every(s => typeof s === 'string' && s.length <= 200))) return false;
+    // unbounded, as in GEAR_SCHEMA (a bonus may be negative)
     if (!num(sb.bonus)) return false;
     if (!optStr(sb.notes, 500)) return false;
   }
@@ -243,7 +260,7 @@ function isProgram(i: unknown): i is CatalogItemMap['programs'] {
     if (!(stat(s.atk) && stat(s.def) && rezOk && optStat(s.per) && optStat(s.spd))) return false;
   }
   if (COMBAT_PROGRAM_TYPES.includes(i.type as string)) {
-    if (!num(i.slot_cost) || i.stats === undefined) return false;
+    if (!nonNeg(i.slot_cost) || i.stats === undefined) return false;
   }
   return true;
 }
@@ -253,7 +270,7 @@ function isVehicle(i: unknown): i is CatalogItemMap['vehicles'] {
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
     optStr(i.category, 100) &&
-    optNum(i.seats) &&
+    optNonNeg(i.seats) &&
     optStr(i.description, 2000) &&
     optStr(i.notes, 1000);
 }
@@ -301,7 +318,7 @@ function isWeaponAttachment(i: unknown): i is CatalogItemMap['weapon-attachments
   return isRec(i) && base(i) &&
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
-    num(i.slot_cost) &&
+    nonNeg(i.slot_cost) &&
     Array.isArray(i.eligible_weapons) && i.eligible_weapons.length <= 50 &&
     i.eligible_weapons.every(s => typeof s === 'string' && s.length <= 200) &&
     typeof i.prevents_concealment === 'boolean' &&

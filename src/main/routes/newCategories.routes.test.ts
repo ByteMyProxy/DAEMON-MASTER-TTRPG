@@ -304,14 +304,17 @@ describe('admin corrections with the 4 new categories', () => {
     expect(services.correctionStore.insert).not.toHaveBeenCalled();
   });
 
+  // #359 Phase 4: the corrected row must pass the catalog guard, so the fixtures are complete catalog rows and enum
+  // fields get a valid enum value (any other allowlisted field keeps 'v').
+  const VALID_VALUE: Record<string, string> = { stat: 'COOL', category: 'social', availability: 'cheap' };
   it.each([
     ['skills', { name: 'Synthetic Skill', stat: 'INT', category: 'education', description: 'x' }, ['name', 'stat', 'category', 'description'], ['cost_multiplier', 'source']],
-    ['ammunition', { name: 'Test Round', effect: 'x', description: 'y', availability: 'costly' }, ['name', 'effect', 'description', 'availability'], ['cost', 'cost_unit', 'compatible_ammo_types']],
-    ['weapon-attachments', { name: 'Test Scope', effect: 'x', description: 'y', availability: 'premium' }, ['name', 'effect', 'description', 'availability'], ['cost', 'slot_cost', 'eligible_weapons', 'prevents_concealment']],
+    ['ammunition', { name: 'Test Round', effect: 'x', description: 'y', availability: 'costly', cost: 10, cost_unit: 'per_10_units', compatible_ammo_types: ['bullet'] }, ['name', 'effect', 'description', 'availability'], ['cost', 'cost_unit', 'compatible_ammo_types']],
+    ['weapon-attachments', { name: 'Test Scope', effect: 'x', description: 'y', availability: 'premium', cost: 100, slot_cost: 1, eligible_weapons: ['all_ranged'], prevents_concealment: false }, ['name', 'effect', 'description', 'availability'], ['cost', 'slot_cost', 'eligible_weapons', 'prevents_concealment']],
   ] as const)('%s corrections honour the field allowlist', async (category, item, allowed, denied) => {
     vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify({ [category]: [item] }));
     for (const field of allowed) {
-      const res = await correction(createServices(), { category, item_name: item.name, field, value: 'v' });
+      const res = await correction(createServices(), { category, item_name: item.name, field, value: VALID_VALUE[field] ?? 'v' });
       expect(res.status, `${category}.${field}`).toBe(200);
     }
     for (const field of denied) {

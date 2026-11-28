@@ -97,15 +97,16 @@ function setup(opts: Setup = {}) {
 const names = (items: unknown[]) => (items as Array<{ name: string }>).map(i => i.name);
 const byId = (store: CorrectionStoreService, id: string) => store.list().find(c => c.id === id)!;
 
-function patch(store: CorrectionStoreService, category: string, item_name: string, field: string, old_value: string, new_value: string) {
+// #359: corrections only touch rows of their own slug, so fixtures they target live in <slug>.json ('test' by default).
+function patch(store: CorrectionStoreService, category: string, item_name: string, field: string, old_value: string, new_value: string, slug = 'test') {
   return store.insert({
-    sourcebook_slug: 'test', category, item_name, field, old_value, new_value,
+    sourcebook_slug: slug, category, item_name, field, old_value, new_value,
     source: 'manual', approved_at: '2026-01-01T00:00:00.000Z',
   });
 }
 
-function upsert(store: CorrectionStoreService, category: string, item_name: string, item_json: string) {
-  return store.insertUpsert({ sourcebook_slug: 'test', category, item_name, item_json, source: 'manual' });
+function upsert(store: CorrectionStoreService, category: string, item_name: string, item_json: string, slug = 'test') {
+  return store.insertUpsert({ sourcebook_slug: slug, category, item_name, item_json, source: 'manual' });
 }
 
 describe('GameDataService catalog extension (#250 phase 1)', () => {
@@ -234,7 +235,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   it('critical-injury overlay matches on name AND location', () => {
     const X_BODY = { name: 'X', location: 'body', roll: 2, effect: 'body effect', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 };
     const X_HEAD = { name: 'X', location: 'head', roll: 2, effect: 'head effect', quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1 };
-    const { svc, store } = setup({ base: { 'critical-injuries': [X_BODY, X_HEAD] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { 'critical-injuries': [X_BODY, X_HEAD] } }, withStore: true });
     const c = patch(store!, 'critical-injuries', 'head:X', 'effect', 'head effect', 'patched');
     svc.init();
     expect(svc.getCriticalInjury('head', 2)?.effect).toBe('patched');
@@ -244,31 +245,31 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
 
   // ── S4: upsert validation ───────────────────────────────────────────────────
   it('invalid critical-injuries upsert correction is marked stale (invalid_item), not applied', () => {
-    const { svc, store } = setup({ base: { 'critical-injuries': [CI] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { 'critical-injuries': [CI] } }, withStore: true });
     const c = upsert(store!, 'critical-injuries', 'body:Broken Ribs', JSON.stringify({ ...CI, roll: 13, effect: 'bad' }));
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
-    expect(svc.getAll()['critical-injuries']).toEqual([CI]);
+    expect(svc.getAll()['critical-injuries']).toEqual([{ ...CI, source: 'test' }]);
   });
 
   it("upsert keyed 'head:X' whose record has location 'body' is marked stale (invalid_item)", () => {
-    const { svc, store } = setup({ base: { 'critical-injuries': [CI] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { 'critical-injuries': [CI] } }, withStore: true });
     const c = upsert(store!, 'critical-injuries', 'head:Broken Ribs', JSON.stringify({ ...CI, effect: 'changed' }));
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
-    expect(svc.getAll()['critical-injuries']).toEqual([CI]);
+    expect(svc.getAll()['critical-injuries']).toEqual([{ ...CI, source: 'test' }]);
   });
 
   it('negative-cost upsert is marked stale (invalid_item); the catalog is unchanged', () => {
-    const { svc, store } = setup({ base: { weapons: [W] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { weapons: [W] } }, withStore: true });
     const c = upsert(store!, 'weapons', 'Test Pistol', JSON.stringify({ ...W, cost: -5 }));
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
-    expect(svc.getWeapons()).toEqual([W]);
+    expect(svc.getWeapons()).toEqual([{ ...W, source: 'test' }]);
   });
 
   it('upsert with own __proto__/constructor keys and otherwise valid fields is applied without those keys', () => {
-    const { svc, store } = setup({ base: { weapons: [W] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { weapons: [W] } }, withStore: true });
     const raw = '{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}},' +
       '"name":"Test Pistol","type":"ranged","damage":"3d6","rof":2,"cost":75,"availability":"costly"}';
     const c = upsert(store!, 'weapons', 'Test Pistol', raw);
@@ -284,7 +285,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   });
 
   it('upsert whose item name differs from item_name is marked stale (invalid_item)', () => {
-    const { svc, store } = setup({ base: { weapons: [W] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { weapons: [W] } }, withStore: true });
     const c = upsert(store!, 'weapons', 'Test Pistol', JSON.stringify({ ...W, name: 'Other Gun' }));
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
@@ -292,7 +293,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   });
 
   it('field_patch setting cost to -5 is marked stale (invalid_item) and the item keeps its original cost', () => {
-    const { svc, store } = setup({ base: { weapons: [W] }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { weapons: [W] } }, withStore: true });
     const c = patch(store!, 'weapons', 'Test Pistol', 'cost', '50', '-5');
     svc.init();
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
@@ -350,7 +351,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
 
   it('extractor-shaped weapon without skill/concealable is kept; an approved upsert of that shape is applied, not marked stale', () => {
     const extracted = { name: 'Molotov', type: 'exotic', damage: '3d6', rof: 1, cost: 20, availability: 'cheap' };
-    const { svc, store } = setup({ expansions: { 'black-chrome': { weapons: [extracted] } }, withStore: true });
+    const { svc, store } = setup({ expansions: { test: { weapons: [extracted] } }, withStore: true });
     const c = upsert(store!, 'weapons', 'Molotov', JSON.stringify({ ...extracted, cost: 25 }));
     svc.init();
     expect(names(svc.getWeapons())).toEqual(['Molotov']);
@@ -457,7 +458,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
 
   it('S1a: an overlay upsert that re-creates a colliding program name is marked stale (invalid_item)', () => {
     const { svc, store } = setup({ expansions: { 'cyberpunk-red': { programs: [HELLHOUND, KILLER] } }, withStore: true });
-    const c = upsert(store!, 'programs', 'Hellhound\u00ae', JSON.stringify({ ...HELLHOUND, name: 'Hellhound\u00ae', stats: { ...HELLHOUND.stats, atk: 9 } }));
+    const c = upsert(store!, 'programs', 'Hellhound\u00ae', JSON.stringify({ ...HELLHOUND, name: 'Hellhound\u00ae', stats: { ...HELLHOUND.stats, atk: 9 } }), 'cyberpunk-red');
     svc.init();
     expect(byId(store!, c.id).stale).toBe(1);
     expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
@@ -467,7 +468,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
 
   it('collides() now covers programs, but an upsert replacing its own same-name target still applies', () => {
     const { svc, store } = setup({ expansions: { 'cyberpunk-red': { programs: [HELLHOUND, KILLER] } }, withStore: true });
-    const c = upsert(store!, 'programs', 'Hellhound', JSON.stringify({ ...HELLHOUND, stats: { ...HELLHOUND.stats, atk: 7 } }));
+    const c = upsert(store!, 'programs', 'Hellhound', JSON.stringify({ ...HELLHOUND, stats: { ...HELLHOUND.stats, atk: 7 } }), 'cyberpunk-red');
     svc.init();
     expect(byId(store!, c.id).stale).toBe(0);
     expect(byId(store!, c.id).applied_at).not.toBeNull();
@@ -488,7 +489,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
   it("'head:Whiplash' patches the head record; 'Foo:Bar' is a plain name; an ambiguous plain name is marked stale", () => {
     const rec = (name: string, location: string, roll: number) => ({ name, location, roll, effect: `${location}-${name}`, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 0 });
     const { svc, store } = setup({
-      base: { 'critical-injuries': [rec('Whiplash', 'body', 3), rec('Whiplash', 'head', 3), rec('Foo:Bar', 'body', 4)] },
+      expansions: { test: { 'critical-injuries': [rec('Whiplash', 'body', 3), rec('Whiplash', 'head', 3), rec('Foo:Bar', 'body', 4)] } },
       withStore: true,
     });
     const qualified = patch(store!, 'critical-injuries', 'head:Whiplash', 'effect', 'head-Whiplash', 'patched head');

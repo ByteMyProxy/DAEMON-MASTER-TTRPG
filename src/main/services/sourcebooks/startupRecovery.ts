@@ -26,6 +26,9 @@ import { recordOutcome } from './importOutcomes.js';
 import type { PdfStore } from './pdfStore.js';
 import { REBUILD_ERROR_MESSAGE, rebuildDocument, type RebuildDeps } from './rebuild.js';
 import { isTransientPartial, markSidecarCrashed, readSidecar, writeSidecarSync } from './sidecar.js';
+import { confinedPath } from './dirs.js';
+import { strandedDoneStatus } from '../../utils/startupExtraction.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../../shared/data/expansionLimits.js';
 
 export const IMPORT_INTERRUPTED_MESSAGE = 'Import interrupted, re-upload the PDF';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -734,6 +737,57 @@ export function parkDisabledStaged(db: StartupDeps['db'], id: string, disabledPa
   const row = db.getDatabase().prepare('SELECT enabled FROM documents WHERE id = ?').get(id) as { enabled: number } | undefined;
   if (!row || (row.enabled !== 0 && !fs.existsSync(disabledPath))) return false;
   db.getDatabase().prepare("UPDATE documents SET game_data_status = 'pending' WHERE id = ? AND game_data_status = 'staged'").run(id);
+  return true;
+}
+
+/** What startup Phase B found at `<name>.json.disabled` (#359): read before the idle check, size-capped. */
+export type DisabledExpansionRead = { kind: 'absent' } | { kind: 'parsed'; value: unknown } | { kind: 'invalid' };
+
+/** Size-capped read of `<name>.json.disabled`: absent, parsed JSON, or invalid (unreadable, over the cap, bad JSON). */
+export async function readDisabledExpansion(disabledPath: string): Promise<DisabledExpansionRead> {
+  try {
+    const { size } = await fs.promises.stat(disabledPath);
+    if (size > MAX_EXPANSION_FILE_BYTES) return { kind: 'invalid' };
+    return { kind: 'parsed', value: JSON.parse(await fs.promises.readFile(disabledPath, 'utf-8')) };
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'absent' } : { kind: 'invalid' };
+  }
+}
+
+/**
+ * Startup Phase B (#359, decision 5): a stranded 'extracting' row whose book is disabled (its own enabled = 0, or a
+ * `<name>.json.disabled` exists) is not extracted. Its status is restored from `.json.disabled` (strandedDoneStatus;
+ * unreadable/invalid -> 'extraction_failed'; absent -> 'pending', so enabling extracts it once). When the row's OWN
+ * enabled = 0 and no same-name row is enabled, a stray active `<name>.json` (left by a pre-#359 re-extract of a
+ * disabled book) is moved to `<name>.json.stray-<ms>`, never deleted; GameDataService loads only `*.json`.
+ * Synchronous: call it right after strandedRowIdle, with `disabled` read before that check. Returns true when parked
+ * (the caller skips extract()).
+ */
+export function parkDisabledExtracting(
+  db: StartupDeps['db'], row: { id: string; source_name: string }, paths: { expansionsDir: string }, disabled: DisabledExpansionRead,
+): boolean {
+  const database = db.getDatabase();
+  const own = database.prepare('SELECT enabled FROM documents WHERE id = ?').get(row.id) as { enabled: number } | undefined;
+  if (!own || (own.enabled !== 0 && disabled.kind === 'absent')) return false;
+  const status = disabled.kind === 'parsed' ? strandedDoneStatus(disabled.value)
+    : disabled.kind === 'invalid' ? 'extraction_failed' : 'pending';
+  const cas = database.prepare("UPDATE documents SET game_data_status = ? WHERE id = ? AND game_data_status = 'extracting'").run(status, row.id);
+  console.log('[startup] Phase B: disabled sourcebook not re-extracted, status restored'); // nosemgrep: console-log-express
+  if (cas.changes !== 1 || own.enabled !== 0) return true;
+  const enabledSibling = database.prepare(
+    "SELECT 1 FROM documents WHERE scope = 'global' AND source_name = ? AND id != ? AND enabled = 1 LIMIT 1",
+  ).get(row.source_name, row.id);
+  if (enabledSibling) return true;
+  try {
+    const base = path.basename(row.source_name);
+    const active = confinedPath(paths.expansionsDir, `${base}.json`);
+    if (fs.existsSync(active)) {
+      fs.renameSync(active, confinedPath(paths.expansionsDir, `${base}.json.stray-${Date.now()}`));
+      console.warn('[startup] Phase B: moved a stray active expansion file of a disabled sourcebook aside');
+    }
+  } catch {
+    console.warn('[startup] Phase B: could not move a stray active expansion file aside');
+  }
   return true;
 }
 

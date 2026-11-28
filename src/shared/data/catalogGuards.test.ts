@@ -270,3 +270,66 @@ describe('dedupNameKey input cap (#261 security run-2)', () => {
     expect(dedupNameKey('Kevlar ®')).toBe(dedupNameKey('kevlar®'));
   });
 });
+
+// #359 Phase 3 (decision 3): the guards enforce the numeric ranges the extractor schemas (GameDataExtractor.ts Ajv)
+// enforce. One reject (negative / out of range) and one boundary accept per field.
+describe('numeric bounds match the extractor schemas (#359)', () => {
+  const WEAPON = { name: 'Gun', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'costly' };
+  const ARMOR = { name: 'Jacket', sp: 11, penalty: 0, covers: ['body'], cost: 100, availability: 'costly' };
+  const SHIELD = { name: 'Shield', hp: 20, penalty: 0, covers: ['body'], cost: 100, availability: 'costly' };
+  const WARE = { name: 'Ware', type: 'neuralware', humanity_loss: '1d6', cost: 500, install: 'clinic' };
+  const GEAR = { name: 'Agent', category: 'Electronics', cost: 100, availability: 'costly' };
+  const VEHICLE = { name: 'Car', cost: 20000, availability: 'luxury' };
+  const v = CATALOG_VALIDATORS;
+
+  it.each([
+    ['weapons', 'rof', -1, 0, WEAPON],
+    ['weapons', 'magazine', -1, 0, WEAPON],
+    ['cyberware', 'slots_provided', -1, 0, WARE],
+    ['cyberware', 'slot_cost', -1, 0, WARE],
+    ['cyberware', 'max_per_character', -1, 0, WARE],
+    ['gear', 'sp', -1, 0, GEAR],
+    ['gear', 'rof', -1, 0, GEAR],
+    ['gear', 'magazine', -1, 0, GEAR],
+    ['gear', 'slot_cost', -1, 0, GEAR],
+    ['gear', 'seats', -1, 0, GEAR],
+    ['gear', 'penalty', 1, -10, GEAR],
+    ['gear', 'penalty', -11, 0, GEAR],
+    ['vehicles', 'seats', -1, 0, VEHICLE],
+    ['weapon-attachments', 'slot_cost', -1, 0, ATTACHMENT],
+    ['armor', 'sp', 51, 50, ARMOR],
+    ['armor', 'sp', -1, 0, ARMOR],
+    ['armor', 'penalty', 1, -10, ARMOR],
+    ['armor', 'penalty', -11, 0, ARMOR],
+  ] as const)('%s.%s: %s rejected, %s accepted', (category, field, bad, good, fixture) => {
+    const guard = v[category as keyof typeof v] as (i: unknown) => boolean;
+    expect(guard(fixture)).toBe(true);
+    expect(guard({ ...fixture, [field]: bad })).toBe(false);
+    expect(guard({ ...fixture, [field]: good })).toBe(true);
+  });
+
+  it('armor {sp: 51} rejected, {sp: 50, penalty: -10} accepted, {penalty: 1} rejected', () => {
+    expect(v.armor({ ...ARMOR, sp: 51 })).toBe(false);
+    expect(v.armor({ ...ARMOR, sp: 50, penalty: -10 })).toBe(true);
+    expect(v.armor({ ...ARMOR, penalty: 1 })).toBe(false);
+  });
+
+  it('a shield {hp: 20} with no sp is accepted; a shield with sp is still rejected (sp XOR hp)', () => {
+    expect(v.armor(SHIELD)).toBe(true);
+    expect(v.armor({ ...SHIELD, sp: 0 })).toBe(false);
+  });
+
+  it('weapon {rof: -1} rejected', () => {
+    expect(v.weapons({ ...WEAPON, rof: -1 })).toBe(false);
+  });
+
+  it('gear skill_bonus.bonus stays unbounded, as in the schema', () => {
+    expect(v.gear({ ...GEAR, skill_bonus: { skills: ['Stealth'], bonus: -3 } })).toBe(true);
+  });
+
+  it('a combat program with a negative slot_cost is rejected', () => {
+    const P = { name: 'Sword', type: 'attacker', class: 'Attacker', cost: 100, availability: 'premium', slot_cost: 1, stats: { atk: 1, def: 0, rez: 0 } };
+    expect(v.programs(P)).toBe(true);
+    expect(v.programs({ ...P, slot_cost: -1 })).toBe(false);
+  });
+});

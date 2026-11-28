@@ -24,6 +24,16 @@ describe('detailStatRows', () => {
     expect(pairs(detailStatRows('weapon', { damage: '2d6', rof: 1, concealable: false }, {})))
       .toEqual([['Damage', '2d6'], ['ROF', '1'], ['Conceal', 'No']]);
   });
+  // #359 Phase 3: catalog armor penalty is stored as -10..0 (ARMOR_SCHEMA); a legacy positive value prints the same
+  it('armor penalty -2 prints -2 REF/DEX', () => {
+    expect(pairs(detailStatRows('armor', { sp: 11, penalty: -2 }, {}))).toEqual([['SP', '11'], ['Penalty', '-2 REF/DEX']]);
+  });
+  it('armor penalty 2 (legacy positive) prints -2 REF/DEX', () => {
+    expect(pairs(detailStatRows('armor', { sp: 11, penalty: 2 }, {}))).toEqual([['SP', '11'], ['Penalty', '-2 REF/DEX']]);
+  });
+  it('armor penalty 0 adds no penalty row', () => {
+    expect(pairs(detailStatRows('armor', { sp: 11, penalty: 0 }, {}))).toEqual([['SP', '11']]);
+  });
   it("armor, no entry, parsed {sp:11,covers:['head','body'],penalty:0}", () => {
     expect(pairs(detailStatRows('armor', undefined, { sp: 11, covers: ['head', 'body'], penalty: 0 })))
       .toEqual([['SP', '11'], ['Covers', 'head / body']]);

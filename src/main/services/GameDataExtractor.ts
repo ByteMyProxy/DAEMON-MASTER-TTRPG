@@ -24,7 +24,10 @@ import {
   stripProtoKeys,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED } from '../utils/expansionMetadata.js';
+import {
+  reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
+  SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, incompleteReason,
+} from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE } from './recovery/types.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
@@ -2868,9 +2871,7 @@ export class GameDataExtractor {
 
     if (valid.length === 0 && suspiciousSignal) {
       status = 'suspicious';
-      suspicious_reason = evidenceCategory
-        ? '0 items extracted although the document contains this category\'s table or list'
-        : '0 items extracted for category that may cover priced items in document';
+      suspicious_reason = evidenceCategory ? SUSPICIOUS_REASON_EVIDENCE : SUSPICIOUS_REASON_PRICED;
       console.warn('[GameDataExtractor] %s: 0 valid items for %s (suspicious)', category, sanitizeLog(sourceName));
     }
 
@@ -2883,18 +2884,18 @@ export class GameDataExtractor {
 
     let incomplete_reason: string | undefined;
     if (category === 'critical-injuries' && evidence && valid.length < FULL_INJURY_COUNT) {
-      incomplete_reason = `${valid.length} of ${FULL_INJURY_COUNT} critical injury rows extracted`;
+      incomplete_reason = incompleteReason(valid.length, FULL_INJURY_COUNT, INCOMPLETE_INJURY_ROWS);
     } else if (category === 'skills' && sourceName === CORE_SLUG && valid.length < CORE_SKILL_COUNT) {
-      incomplete_reason = `${valid.length} of ${CORE_SKILL_COUNT} Core Rulebook skills extracted`;
+      incomplete_reason = incompleteReason(valid.length, CORE_SKILL_COUNT, INCOMPLETE_CORE_SKILLS);
     } else if (category === 'lifepath' && sourceName === CORE_SLUG && evidence) {
       // T1-A2: complete generic tables are counted, not slugs. Unlike skills/injuries a shortfall is not `success`:
       // the release gate counts lifepath success, so missing tables must not pass it.
       const complete = countCompleteLifepathTables(valid as LifepathEntry[]);
       if (complete < LIFEPATH_GENERIC_TABLES.length) {
-        incomplete_reason = `${complete} of ${LIFEPATH_GENERIC_TABLES.length} Core Rulebook lifepath tables extracted`;
+        incomplete_reason = incompleteReason(complete, LIFEPATH_GENERIC_TABLES.length, INCOMPLETE_LIFEPATH_TABLES);
         if (status === 'success' || status === 'failed') {
           status = 'suspicious';
-          suspicious_reason = 'Core Rulebook lifepath tables missing or incomplete';
+          suspicious_reason = SUSPICIOUS_REASON_LIFEPATH;
         }
       }
     }

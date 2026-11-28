@@ -38,6 +38,7 @@ import v8 from 'v8';
 import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
 import {
   bootSequence, runForceRebuilds, runPhaseSSync, runReconversions, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
+  parkDisabledExtracting, readDisabledExpansion,
   type PhaseSAsync, type PhaseSResult, type StartupDeps,
 } from './services/sourcebooks/startupRecovery.js';
 import { DIRS, extractStaged, mapDepsFor, pdfStoreFor, pipelineHooks, runSelfTestFor } from './services/sourcebooks/importPipeline.js';
@@ -474,6 +475,14 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
         }
         throw existErr;
       }
+
+      // #359 (decision 5): a disabled book is parked (status restored from <name>.json.disabled), never extracted. The
+      // size-capped .json.disabled read happens before the idle check; no await between that check and the park writes.
+      let disabledPathB: string;
+      try { disabledPathB = confinedPath(expansionDir, path.basename(doc.source_name) + '.json.disabled'); } catch { continue; }
+      const disabledRead = await readDisabledExpansion(disabledPathB);
+      if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
+      if (parkDisabledExtracting(db, doc, { expansionsDir: expansionDir }, disabledRead)) continue;
 
       // Determine which categories completed in the last successful write of the expansion JSON.
       // Categories with status:'success' are preserved; everything else is re-extracted.
