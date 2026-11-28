@@ -2,6 +2,7 @@ import type { WizardState } from './wizardState';
 import type { CharacterStats, CharacterSkill } from '@shared/types/character';
 import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, getSkillCostMultiplier } from './wizardState';
 import { parseDiceExpression } from './diceUtils';
+import { MAX_CHARACTER_MONEY } from '@shared/schemas/moneyLimits';
 import { getWeapons, getArmor, getCyberware } from '@shared/data/GameDataLoader';
 
 export interface ComplianceWarning {
@@ -111,13 +112,18 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
 }
 
 /**
- * Money left after creation purchases. With every selection priced this is `2550 - spent`.
- * When some selections are unpriced (missing from the current catalog, counted as 0), it is capped
- * at the money already in state (the saved money in edit mode, 2550 in create mode), so an unpriced
- * cost is never refunded. Trade-off: a priced item added during that same edit is not charged either;
- * the edit-mode money rule as a whole is #344.
+ * Money to save. Edit mode (#344, `spentAtLoad` and a saved money are finite numbers): the saved money moved by the
+ * change in equipment spend since load (an added item costs its price, a removed one is refunded at the price it was
+ * counted at load), clamped to [0, MAX_CHARACTER_MONEY]; unpriced items count 0 both times, so they never change it.
+ * Create mode (or an edited character without saved money): `2550 - spent`; when some selections are unpriced (counted
+ * as 0) it is capped at the money already in state, so an unpriced cost is never refunded (#251).
  */
 export function startingMoney(state: WizardState, budget: EquipmentBudget): number {
+  const saved = state.character.money;
+  if (typeof state.spentAtLoad === 'number' && Number.isFinite(state.spentAtLoad)
+    && typeof saved === 'number' && Number.isFinite(saved)) {
+    return Math.min(MAX_CHARACTER_MONEY, Math.max(0, saved - (budget.spent - state.spentAtLoad)));
+  }
   const remaining = Math.max(0, EQUIPMENT_BUDGET - budget.spent);
   if (budget.unpriced === 0) return remaining;
   const current = state.character.money;
