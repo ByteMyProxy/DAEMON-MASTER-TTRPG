@@ -196,3 +196,49 @@ describe('overlay scoping (#359 Phase 1)', () => {
     expect(w.find(x => x.name === 'Gone New')!.source).toBe('gone');
   });
 });
+
+// Epic #361 audit follow-through (Fix D): the overlay obeys loadAll's precedence. A lifepath table belongs to the first
+// source holding it (dedupByPrecedence), and a supplement program never takes the name of a raw core-file program row
+// (#261 S1b), even one the guard dropped. Expected values come from those rules, not from running the code.
+describe('overlay precedence: lifepath table owner and core raw program names (Fix D)', () => {
+  const lp = (table: string, roll: number) =>
+    ({ table, table_label: `Label ${table}`, die: 10, roll_min: roll, roll_max: roll, result: `${table}-${roll}` });
+  const program = (name: string, extra: Record<string, unknown> = {}) =>
+    ({ name, type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x', ...extra });
+
+  it('a supplement lifepath upsert into a core-owned table is stale invalid_item and not served', () => {
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { lifepath: [lp('friends', 1)] }, supp: { lifepath: [lp('supp_table', 1)] } } });
+    const c = upsert(store, 'supp', 'lifepath', 'friends:7', lp('friends', 7));
+    svc.init();
+    expect(rows(svc, 'lifepath').map(r => `${r.table}:${r.roll_min}`)).toEqual(['friends:1', 'supp_table:1']);
+    expect(byId(store, c.id).stale_reason).toBe('invalid_item');
+  });
+
+  it('a lifepath upsert into a table its own slug owns still applies', () => {
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { lifepath: [lp('friends', 1)] }, supp: { lifepath: [lp('supp_table', 1)] } } });
+    const c = upsert(store, 'supp', 'lifepath', 'supp_table:2', lp('supp_table', 2));
+    svc.init();
+    const added = rows(svc, 'lifepath').find(r => r.table === 'supp_table' && r.roll_min === 2);
+    expect(added?.source).toBe('supp');
+    expect(byId(store, c.id).stale).toBe(0);
+    expect(byId(store, c.id).applied_at).not.toBeNull();
+  });
+
+  it('a supplement program upsert named like a core row the guard dropped is stale invalid_item and not served', () => {
+    const statless = { name: 'Hellhound', type: 'black_ice', cost: 500, availability: 'luxury', effect: 'y' };
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { programs: [program('Sword'), statless] }, supp: { programs: [program('Blade')] } } });
+    const c = upsert(store, 'supp', 'programs', 'Hellhound', program('Hellhound'));
+    svc.init();
+    expect(rows(svc, 'programs').some(r => r.name === 'Hellhound')).toBe(false);
+    expect(byId(store, c.id).stale_reason).toBe('invalid_item');
+  });
+
+  it('a supplement field_patch renaming its program to a raw core program name is stale invalid_item', () => {
+    const statless = { name: 'Hellhound', type: 'black_ice', cost: 500, availability: 'luxury', effect: 'y' };
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { programs: [program('Sword'), statless] }, supp: { programs: [program('Blade')] } } });
+    const c = patch(store, 'supp', 'programs', 'Blade', 'name', 'Blade', 'Hellhound');
+    svc.init();
+    expect(rows(svc, 'programs').find(r => r.source === 'supp')!.name).toBe('Blade');
+    expect(byId(store, c.id).stale_reason).toBe('invalid_item');
+  });
+});

@@ -144,6 +144,37 @@ describe('catalog resync retry (#359)', () => {
     expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(1);
   });
 
+  // Epic #361 audit follow-through (Fix C): a full sync that reloaded the catalog BEFORE the request's reload indexed
+  // the old catalog (e.g. the deleted book's rows), so its success must not stop the chain.
+  it('a full sync started before the request that resolves synced afterwards does not stop the chain', async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let resolveR1!: (r: unknown) => void;
+    const r1 = deps(() => new Promise(r => { resolveR1 = r; }));
+    const earlier = reloadAndSync(r1 as never); // R1: reloaded before the DELETE, still syncing
+    const d = seq(FAILED, SYNCED);
+    const resync = createCatalogResync(d as never);
+    const own = resync.request(); // joins after R1's reload; its own run fails
+    resolveR1(SYNCED);
+    await earlier;
+    await expect(own).resolves.toEqual(FAILED);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(d.gameDataService.reloadGameData).toHaveBeenCalledTimes(2);
+    expect(log).not.toHaveBeenCalledWith('[gameDataSync] catalog resync stopped: a later full sync succeeded');
+  });
+
+  it('logs a fixed line when a later full sync stops the chain', async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resync = createCatalogResync(seq(FAILED) as never);
+    await resync.request();
+    await reloadAndSync(seq(SYNCED) as never);
+    await vi.advanceTimersByTimeAsync(HOUR);
+    expect(log).toHaveBeenCalledWith('[gameDataSync] catalog resync stopped: a later full sync succeeded');
+  });
+
   it('a category-only synced sync elsewhere does not stop the chain', async () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
