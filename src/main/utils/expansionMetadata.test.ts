@@ -201,6 +201,7 @@ describe('public metadata projections (#359)', () => {
     meta.expected_categories = ['weapons', 'evil', 'armor'];
     meta.normalization_version = 3;
     meta.upgrade_version = 1;
+    meta.upgrade_attempts = { version: 1, count: 2, note: 'leak-name' };
     meta.normalization_warnings = Array.from({ length: 120 }, () => ({ type: 'merged_row', rawLine: 'leak-name', costCell: 'x' }));
     return meta;
   }
@@ -224,7 +225,8 @@ describe('public metadata projections (#359)', () => {
     expect(out.expected_categories).toEqual(['weapons', 'armor']);
     expect(out.normalization_version).toBe(3);
     expect(out.upgrade_version).toBe(1);
-    expect(Object.keys(out).sort()).toEqual([...CATS, 'expected_categories', 'extracted_at', 'normalization_version', 'upgrade_version'].sort());
+    expect(out.upgrade_attempts).toEqual({ version: 1, count: 2 });
+    expect(Object.keys(out).sort()).toEqual([...CATS, 'expected_categories', 'extracted_at', 'normalization_version', 'upgrade_version', 'upgrade_attempts'].sort());
   });
 
   it('every fixed reason template passes unchanged', () => {

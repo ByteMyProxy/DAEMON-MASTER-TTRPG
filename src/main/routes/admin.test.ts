@@ -795,4 +795,16 @@ describe('apply-gamedata-correction validates the corrected row (#359)', () => {
     expect(services.correctionStore.insert).not.toHaveBeenCalled();
     expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
   });
+
+  // Epic #361 final review (S1): the loader drops a stored row that fails the guard, and the overlay then skips its
+  // corrections forever (rawHeld), so a patch that would make the row valid is refused too (fixed text).
+  it('a stored row that fails the guard (death_save_penalty 11) refuses a patch that would fix it, nothing inserted', async () => {
+    vi.mocked(fs.readFileSync).mockReturnValue(JSON.stringify({ 'critical-injuries': [{ ...INJURY_ROW, death_save_penalty: 11 }] }));
+    const services = createMockServices();
+    const res = await apply(services, { category: 'critical-injuries', item_name: 'body:Broken Arm', field: 'death_save_penalty', value: '3' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Stored item failed catalog validation' });
+    expect(services.correctionStore.insert).not.toHaveBeenCalled();
+    expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
+  });
 });
