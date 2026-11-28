@@ -80,6 +80,9 @@ export function createNetrunningRouter(service: NetrunningService): Router {
 
       if (architectureName !== undefined) {
         validateString(architectureName, 'Architecture name', 100);
+        if (architectureName.trim() === '') {
+          throw new ValidationError('Architecture name must not be empty');
+        }
       }
 
       // deepcode ignore PT: campaignId is UUID-validated (line 70), architectureName is string-validated (line 75) and regex-validated in service; validatePath() enforces directory containment
