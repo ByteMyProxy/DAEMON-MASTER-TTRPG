@@ -247,6 +247,16 @@ export function mmrSelect(
       if (mmrScore > bestScore) { bestScore = mmrScore; bestIdx = i; }
     }
 
+    // Every score NaN (e.g. NaN embeddings): no index wins. Fill the rest in relevance (input) order instead of
+    // selecting -1 (an undefined chunk).
+    if (bestIdx === -1) {
+      for (const i of remaining) {
+        if (selected.length >= k) break;
+        selected.push(i);
+      }
+      break;
+    }
+
     remaining.delete(bestIdx);
     selected.push(bestIdx);
   }

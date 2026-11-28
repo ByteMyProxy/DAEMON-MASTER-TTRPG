@@ -1732,6 +1732,16 @@ export class GameDataExtractor {
       const carriedCategories: ReadonlySet<string> = new Set(
         snapshot ? VALID_CATEGORIES.filter(c => !runCategories.has(c) && (prevMeta[c] || snapshot.items[c])) : [],
       );
+      // Checkpoints only: rows of the previous file for categories not finished yet. A full run reads the file too (same
+      // limits; unreadable means no rows, as before), because a reload during the run overlays the checkpoint and marks
+      // a field_patch whose row is missing stale for good. Nothing else in a full run reads it.
+      const checkpointBase = snapshot ?? (targetCategories ? null : await readExpansionSnapshot(outputPath, sourceName).catch(() => null));
+      // #358: a run category that failed (whole or some chunks), or came back empty, over a non-empty snapshot keeps the
+      // snapshot's items and metadata in upgrade runs; the same rule in every checkpoint and the final merge.
+      const failedResult = (r: CategoryResult): boolean => r.metadata.status === 'failed' || (r.metadata.failed_chunks ?? 0) > 0;
+      const keepsSnapshot = (cat: ValidCategory, r: CategoryResult | undefined): boolean =>
+        !!options?.keepSnapshotOnFailure && r !== undefined && (failedResult(r) || r.items.length === 0)
+        && (snapshot?.items[cat]?.length ?? 0) > 0;
 
       // Initialise category progress counters so the frontend can show N/total in real time.
       const total = categories.length;
@@ -1771,13 +1781,18 @@ export class GameDataExtractor {
           try {
             const ckpt = emptyExpansion(snapshot?.sourcebook ?? sourceName);
             const meta: Record<string, unknown> = {};
+            const carried = new Set(carriedCategories);
             for (const c of VALID_CATEGORIES) {
               const done = runCategories.has(c) ? catResults[c] : undefined;
-              if (done) {
+              if (keepsSnapshot(c, done)) {
+                ckpt[c] = [...(snapshot?.items[c] ?? [])];
+                if (prevMeta[c]) meta[c] = prevMeta[c];
+                carried.add(c);
+              } else if (done) {
                 ckpt[c] = this.stripConfidence(done.items);
                 meta[c] = done.metadata;
               } else {
-                ckpt[c] = [...(snapshot?.items[c] ?? [])];
+                ckpt[c] = [...(checkpointBase?.items[c] ?? [])];
                 if (!runCategories.has(c) && prevMeta[c]) meta[c] = prevMeta[c];
               }
             }
@@ -1787,7 +1802,7 @@ export class GameDataExtractor {
             if (snapshot?.normalizationVersion !== undefined) meta.normalization_version = snapshot.normalizationVersion;
             if (snapshot?.upgradeVersion !== undefined) meta.upgrade_version = snapshot.upgradeVersion;
             ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
-            reconcileExpansionMetadata(ckpt, { carried: carriedCategories });
+            reconcileExpansionMetadata(ckpt, { carried });
             const json = JSON.stringify(ckpt);
             if (Buffer.byteLength(json, 'utf8') > MAX_EXPANSION_FILE_BYTES) return; // never write an oversized file
             await fs.mkdir(path.dirname(outputPath), { recursive: true });
@@ -2078,13 +2093,15 @@ export class GameDataExtractor {
       if (snapshot?.version) expansion.version = snapshot.version;
       const metaByCategory: Record<string, ExtractionCategoryMetadata> = {};
       const finalCarried = new Set<string>(carriedCategories);
+      // Needed upgrade categories kept from the snapshot because the run failed them: the stamp is withheld for these.
+      let upgradeCarriedForFailure = false;
       for (const cat of VALID_CATEGORIES) {
         let result = runCategories.has(cat) ? catResults[cat] : undefined;
-        // #358: an upgrade run never writes [] over a failed category's good items; it keeps the snapshot copy.
-        // A category that failed, or came back empty over a non-empty snapshot (e.g. the LLM answered [] at boot), keeps it.
-        if (options?.keepSnapshotOnFailure && result && (result.metadata.status === 'failed' || result.items.length === 0)
-          && (snapshot?.items[cat]?.length ?? 0) > 0) {
+        // #358: an upgrade run never writes [] or a partial answer over a category's good items; it keeps the snapshot
+        // copy. A category that failed (whole or some chunks), or came back empty over a non-empty snapshot, keeps it.
+        if (keepsSnapshot(cat, result)) {
           console.warn('[GameDataExtractor] Upgrade run: %s failed or found no items; keeping the previous items', cat);
+          if (result && failedResult(result) && snapshot?.needs.includes(cat)) upgradeCarriedForFailure = true;
           result = undefined;
           finalCarried.add(cat);
         }
@@ -2107,8 +2124,9 @@ export class GameDataExtractor {
         ...metaByCategory,
         extracted_at: new Date().toISOString(),
         normalization_version: NORMALIZATION_VERSION,
-        // #358: stamp only when this run covers what the file still needed; otherwise keep the file's own value.
-        ...(!targetCategories || (snapshot?.needs ?? []).every(c => runCategories.has(c))
+        // #358: stamp only when this run covers what the file still needed and none of it was kept because it failed
+        // (the next boot retries that); otherwise keep the file's own value.
+        ...(!targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c)))
           ? { upgrade_version: UPGRADE_VERSION }
           : snapshot?.upgradeVersion !== undefined ? { upgrade_version: snapshot.upgradeVersion } : {}),
         normalization_warnings: normWarnings,
