@@ -346,7 +346,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
             spent={budget.fashionSpent}
           />
           <div className="text-sm">
-            <span className="text-text-muted">Starting Money:</span>{' '}
+            <span className="text-text-muted">{typeof state.spentAtLoad === 'number' && Number.isFinite(state.character.money) ? 'Money:' : 'Starting Money:'}</span>{' '}
             <span className="font-medium text-neon-green">{moneyRemaining}eb</span>
           </div>
           {fashionRemaining > 0 && (
