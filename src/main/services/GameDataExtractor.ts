@@ -27,6 +27,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE } from './recovery/types.js';
+import { upgradeCategories } from '../utils/extractionUpgrade.js';
 import {
   COSTED_CATEGORIES,
   CORE_SKILL_COUNT,
@@ -389,6 +390,13 @@ function findLastDataRowIndex(lines: string[]): number {
 /** Increment when normalization logic changes. server.ts startup scans
  *  expansion JSONs and re-extracts any with normalization_version < this value. */
 export const NORMALIZATION_VERSION = 2;
+
+/**
+ * #358: bumped when an extractor change needs existing files re-extracted for the categories their data shows are
+ * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
+ * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
+ */
+export const UPGRADE_VERSION = 1;
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -1179,6 +1187,10 @@ interface ExpansionSnapshot {
   version?: string;
   metadata: Readonly<Partial<Record<ValidCategory, ExtractionCategoryMetadata>>>;
   items: Readonly<Partial<Record<ValidCategory, readonly unknown[]>>>;
+  /** #358: the file's own top-level stamps (numbers only) and the categories it still needs (`upgradeCategories`). */
+  normalizationVersion?: number;
+  upgradeVersion?: number;
+  needs: readonly ValidCategory[];
 }
 
 /**
@@ -1186,7 +1198,7 @@ interface ExpansionSnapshot {
  * any other failure (unreadable, > MAX_EXPANSION_FILE_BYTES, invalid JSON, wrong shape) throws so the run
  * fails before any write and the existing file is never overwritten from a corrupt snapshot.
  */
-async function readExpansionSnapshot(outputPath: string): Promise<ExpansionSnapshot | null> {
+async function readExpansionSnapshot(outputPath: string, sourceName: string): Promise<ExpansionSnapshot | null> {
   let raw: string;
   try {
     raw = await fs.readFile(outputPath, 'utf-8');
@@ -1216,11 +1228,19 @@ async function readExpansionSnapshot(outputPath: string): Promise<ExpansionSnaps
     const m = rawMeta?.[c];
     if (isPlainObject(m)) metadata[c] = Object.freeze({ ...m }) as unknown as ExtractionCategoryMetadata;
   }
+  const stampOf = (k: string): number | undefined => {
+    const v = rawMeta && Object.hasOwn(rawMeta, k) ? rawMeta[k] : undefined;
+    return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+  };
   return Object.freeze({
     sourcebook: typeof parsed.sourcebook === 'string' ? parsed.sourcebook : undefined,
     version: typeof parsed.version === 'string' ? parsed.version : undefined,
     metadata: Object.freeze(metadata),
     items: Object.freeze(items),
+    normalizationVersion: stampOf('normalization_version'),
+    upgradeVersion: stampOf('upgrade_version'),
+    // Computed on the raw parsed object, exactly as startup Phase C does (claimForRenorm).
+    needs: Object.freeze(upgradeCategories(parsed, UPGRADE_VERSION, sourceName)),
   });
 }
 
@@ -1658,7 +1678,13 @@ export class GameDataExtractor {
     stagingPath: string,
     targetCategories?: ValidCategory[],
     expectedCategories?: Set<string>,   // stub; wired in Step 3C
-    options?: { maxItemsPerCategory?: number },
+    options?: {
+      maxItemsPerCategory?: number;
+      /** #358 startup upgrade runs: a run category that ends `failed`, or with 0 items, keeps the snapshot's items and
+       *  metadata instead of writing [] over them (an LLM outage at boot must not wipe a book). API and Phase B runs leave
+       *  it unset. */
+      keepSnapshotOnFailure?: boolean;
+    },
   ): Promise<void> {
     const database = this.db.getDatabase();
     let finalStatus: 'extraction_complete' | 'extraction_failed' | 'no_game_data' | 'error' = 'error';
@@ -1696,7 +1722,7 @@ export class GameDataExtractor {
       // Targeted re-extract: read + shape-validate the existing file ONCE, before any worker or write.
       // Untouched categories (items and metadata) come only from this frozen snapshot, in checkpoints
       // and in the final merge. Only ENOENT means "no file yet"; any other failure throws here.
-      const snapshot = targetCategories ? await readExpansionSnapshot(outputPath) : null;
+      const snapshot = targetCategories ? await readExpansionSnapshot(outputPath, sourceName) : null;
       const prevMeta = snapshot?.metadata ?? {};
       // Categories this run does not extract but keeps from the snapshot. Their metadata is flagged
       // carried_from_snapshot and count-checked against the carried items at every write (#281).
@@ -1753,6 +1779,10 @@ export class GameDataExtractor {
               }
             }
             meta.extracted_at = new Date().toISOString();
+            // #358: a checkpoint keeps the file's OLD stamps (never the new UPGRADE_VERSION), so a crash before the final
+            // write neither marks the upgrade done nor turns it into a full re-normalization at the next boot.
+            if (snapshot?.normalizationVersion !== undefined) meta.normalization_version = snapshot.normalizationVersion;
+            if (snapshot?.upgradeVersion !== undefined) meta.upgrade_version = snapshot.upgradeVersion;
             ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
             reconcileExpansionMetadata(ckpt, { carried: carriedCategories });
             const json = JSON.stringify(ckpt);
@@ -2044,8 +2074,17 @@ export class GameDataExtractor {
       const expansion = emptyExpansion(snapshot?.sourcebook ?? sourceName);
       if (snapshot?.version) expansion.version = snapshot.version;
       const metaByCategory: Record<string, ExtractionCategoryMetadata> = {};
+      const finalCarried = new Set<string>(carriedCategories);
       for (const cat of VALID_CATEGORIES) {
-        const result = runCategories.has(cat) ? catResults[cat] : undefined;
+        let result = runCategories.has(cat) ? catResults[cat] : undefined;
+        // #358: an upgrade run never writes [] over a failed category's good items; it keeps the snapshot copy.
+        // A category that failed, or came back empty over a non-empty snapshot (e.g. the LLM answered [] at boot), keeps it.
+        if (options?.keepSnapshotOnFailure && result && (result.metadata.status === 'failed' || result.items.length === 0)
+          && (snapshot?.items[cat]?.length ?? 0) > 0) {
+          console.warn('[GameDataExtractor] Upgrade run: %s failed or found no items; keeping the previous items', cat);
+          result = undefined;
+          finalCarried.add(cat);
+        }
         expansion[cat] = result ? this.stripConfidence(result.items) : [...(snapshot?.items[cat] ?? [])];
         const meta = result?.metadata ?? prevMeta[cat];
         if (meta) {
@@ -2065,6 +2104,10 @@ export class GameDataExtractor {
         ...metaByCategory,
         extracted_at: new Date().toISOString(),
         normalization_version: NORMALIZATION_VERSION,
+        // #358: stamp only when this run covers what the file still needed; otherwise keep the file's own value.
+        ...(!targetCategories || (snapshot?.needs ?? []).every(c => runCategories.has(c))
+          ? { upgrade_version: UPGRADE_VERSION }
+          : snapshot?.upgradeVersion !== undefined ? { upgrade_version: snapshot.upgradeVersion } : {}),
         normalization_warnings: normWarnings,
         // Set before the final write so it is persisted (it used to be assigned after the write and lost).
         ...(expectedCategories?.size ? { expected_categories: [...expectedCategories] } : {}),
@@ -2072,7 +2115,7 @@ export class GameDataExtractor {
 
       // Invariant: every metadata count equals the written array length, and carried categories are
       // flagged. Fresh categories are already consistent, so this repairs what a snapshot carried (#281).
-      for (const fix of reconcileExpansionMetadata(expansion, { carried: carriedCategories })) {
+      for (const fix of reconcileExpansionMetadata(expansion, { carried: finalCarried })) {
         console.warn('[GameDataExtractor] extraction_metadata.%s.count %d did not match %d items; corrected', fix.category, fix.recorded, fix.actual);
       }
 

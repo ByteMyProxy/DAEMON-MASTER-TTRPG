@@ -1,0 +1,63 @@
+import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
+import { COSTED_CATEGORIES } from '../services/extractorRules.js';
+
+/** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
+export const UPGRADE_SCAN_MAX_ROWS = 2000;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
+
+/**
+ * #358: categories an expansion file current by `normalization_version` still needs re-extracted, from its data:
+ * - `lifepath` when the metadata has no own `lifepath` entry (files written before #260; evidence-gated, so a book
+ *   without a Lifepath heading costs no LLM call);
+ * - `programs` (Core Rulebook only, `CORE_SLUG`) when a combat program has no `stats` object (#261);
+ * - every costed category when a non-precedence costed category holds two rows with the same `meaningNameKey` (#357:
+ *   the gear cross-category claims need every costed category in the run).
+ * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, and for any shape `readExpansionSnapshot`
+ * would reject (so a hand-edited file never ends a book `error` at boot). Own properties only; at most
+ * UPGRADE_SCAN_MAX_ROWS rows per category; keys only in a Set. Result in `CATALOG_CATEGORIES` order.
+ */
+export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourceName: string): CatalogCategory[] {
+  if (!isRecord(parsed)) return [];
+  const meta = own(parsed, 'extraction_metadata');
+  if (meta !== undefined && !isRecord(meta)) return [];
+  for (const c of CATALOG_CATEGORIES) {
+    const arr = own(parsed, c);
+    if (arr !== undefined && !Array.isArray(arr)) return [];
+  }
+  const m: Record<string, unknown> = meta ?? {};
+  const stamp = own(m, 'upgrade_version');
+  if (typeof stamp === 'number' && stamp >= currentUpgrade) return [];
+
+  const rows = (c: CatalogCategory): unknown[] => {
+    const arr = own(parsed, c);
+    return Array.isArray(arr) ? arr.slice(0, UPGRADE_SCAN_MAX_ROWS) : [];
+  };
+  const needs = new Set<CatalogCategory>();
+
+  if (!Object.hasOwn(m, 'lifepath')) needs.add('lifepath');
+
+  if (sourceName === CORE_SLUG && rows('programs').some(r =>
+    isRecord(r) && typeof own(r, 'type') === 'string' && COMBAT_PROGRAM_TYPES.includes(own(r, 'type') as string)
+    && !isRecord(own(r, 'stats')))) {
+    needs.add('programs');
+  }
+
+  const dedupCategories = COSTED_CATEGORIES.filter(c => !(PRECEDENCE_CATEGORIES as readonly string[]).includes(c));
+  const hasDuplicate = dedupCategories.some(c => {
+    const seen = new Set<string>();
+    for (const r of rows(c)) {
+      const name = isRecord(r) ? own(r, 'name') : undefined;
+      if (typeof name !== 'string' || name.trim() === '') continue;
+      const key = meaningNameKey(name);
+      if (seen.has(key)) return true;
+      seen.add(key);
+    }
+    return false;
+  });
+  if (hasDuplicate) for (const c of COSTED_CATEGORIES) needs.add(c);
+
+  return CATALOG_CATEGORIES.filter(c => needs.has(c));
+}
