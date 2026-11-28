@@ -155,6 +155,8 @@ describe('dedupKey', () => {
     expect(dedupKey('critical-injuries', { name: 'Foreign Object', location: 'body', roll: 7 })).toBe('body|7');
     expect(dedupKey('skills', { name: 'Martial Arts' })).toBe('martial arts');
     expect(dedupKey('weapons', { name: 'Heavy Pistol' })).toBe('Heavy Pistol');
+    // #261 S1a: programs are a precedence category keyed by dedupNameKey
+    expect(dedupKey('programs', { name: 'Hell\u00ae Hound ' })).toBe('hell hound');
   });
 
   it('returns undefined for object-valued key parts and non-objects', () => {
@@ -312,5 +314,54 @@ describe('lifepath rules (#260)', () => {
     ]);
     expect(items[0]).toMatchObject({ die: 6, roll_min: 2, roll_max: 3, role: 'Solo' });
     expect(items[1]).toMatchObject({ role: 'Wizard' });
+  });
+});
+
+describe('deriveFields programs (#261, slot rule PDF p.371)', () => {
+  const combat = (type: string, extra: Record<string, unknown> = {}) =>
+    ({ name: `Synthetic ${type}`, type, cost: 100, availability: 'premium', stats: { atk: 1, def: 0, rez: 0 }, ...extra });
+  const one = (item: Record<string, unknown>) => {
+    const { items, derivedFields } = deriveFields('programs', [item]);
+    return { item: items[0] as Record<string, unknown>, derivedFields };
+  };
+
+  it('Black ICE takes 2 option slots; booster, defender and attacker take 1', () => {
+    expect(one(combat('black_ice', { stats: { per: 2, spd: 2, atk: 2, def: 2, rez: 10 } })).item.slot_cost).toBe(2);
+    expect(one(combat('booster')).item.slot_cost).toBe(1);
+    expect(one(combat('defender')).item.slot_cost).toBe(1);
+    expect(one(combat('attacker')).item.slot_cost).toBe(1);
+    expect(one(combat('booster')).derivedFields).toContain('slot_cost');
+  });
+
+  it('an LLM slot_cost on a combat program is overwritten', () => {
+    expect(one(combat('attacker', { slot_cost: 3 })).item.slot_cost).toBe(1);
+    expect(one(combat('black_ice', { slot_cost: '1' })).item.slot_cost).toBe(2);
+  });
+
+  it('hardware keeps its extracted slot_cost; a cyberdeck keeps none', () => {
+    const hw = one({ name: 'Synthetic Hardware', type: 'hardware', cost: 100, availability: 'premium', slot_cost: 2 });
+    expect(hw.item.slot_cost).toBe(2);
+    expect(hw.derivedFields).not.toContain('slot_cost');
+    expect(one({ name: 'Synthetic Deck', type: 'cyberdeck', cost: 100, availability: 'premium' }).item.slot_cost).toBeUndefined();
+  });
+
+  it('stats are removed from non-combat types and announced only when one was removed', () => {
+    const demon = one({ name: 'Synthetic Demon', type: 'demon', cost: 1000, availability: 'expensive', stats: { rez: 15 } });
+    expect(demon.item.stats).toBeUndefined();
+    expect(demon.derivedFields).toContain('stats');
+    const deck = one({ name: 'Synthetic Deck', type: 'cyberdeck', cost: 100, availability: 'premium' });
+    expect(deck.derivedFields).not.toContain('stats');
+  });
+
+  it('integer strings inside stats become numbers; other strings are left for Ajv', () => {
+    const r = one(combat('black_ice', { stats: { per: '6', spd: '4', atk: '3', def: '2', rez: '20' } })).item;
+    expect(r.stats).toEqual({ per: 6, spd: 4, atk: 3, def: 2, rez: 20 });
+    const bad = one(combat('attacker', { stats: { atk: '1.5', def: '-1', rez: '0' } })).item;
+    expect(bad.stats).toEqual({ atk: '1.5', def: '-1', rez: 0 });
+  });
+
+  it('cost integer strings become numbers; non-object items pass through', () => {
+    expect(one(combat('booster', { cost: '100' })).item.cost).toBe(100);
+    expect(deriveFields('programs', [null, 'x']).items).toEqual([null, 'x']);
   });
 });

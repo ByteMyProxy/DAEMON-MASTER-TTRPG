@@ -71,6 +71,8 @@ export interface ExtractionCategoryMetadata {
   failed_chunks?: number;        // LLM chunks that threw, returned unparsable output, or a non-array answer (#285)
   carried_from_snapshot?: boolean; // untouched category copied from the previous file by a targeted re-extract (#281)
   count_corrected_from?: number;   // stale recorded count replaced by the real array length at write time (#281)
+  table_conflict_names?: string[];   // programs (#261): names whose table copies disagree on stats (max 50, <=200 chars)
+  unverified_stats_names?: string[]; // programs (#261): names whose stats came only from the LLM (max 50, <=200 chars)
 }
 
 export interface NormalizationWarning {

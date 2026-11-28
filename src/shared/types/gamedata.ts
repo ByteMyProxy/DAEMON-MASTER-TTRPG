@@ -290,8 +290,30 @@ export const CATEGORY_ERROR = `category must be one of: ${CATALOG_CATEGORIES.joi
 /** Slug of the Core Rulebook expansion file (`<expansionsDir>/cyberpunk-red.json`). */
 export const CORE_SLUG = 'cyberpunk-red';
 
-/** Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey. */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath'] as const satisfies readonly CatalogCategory[];
+/**
+ * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
+ * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
+ */
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs'] as const satisfies readonly CatalogCategory[];
+
+/**
+ * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
+ * "Kevlar ®" and "Kevlar®" collide. The signs are removed BEFORE NFKC, which would otherwise turn "™" into the
+ * letters "TM". Used only as a Map/Set key, never as an object key.
+ * The input is capped before NFKC (which can expand one code unit up to 18x): every schema rejects names over 200
+ * characters, so the cap only bounds the work on hostile table cells (#261 security run-2).
+ */
+export const DEDUP_NAME_KEY_MAX_INPUT = 512;
+export function dedupNameKey(name: string): string {
+  return name
+    .slice(0, DEDUP_NAME_KEY_MAX_INPUT)
+    .replace(/[®™©℠]/g, '')
+    .normalize('NFKC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .slice(0, DEDUP_NAME_KEY_MAX_INPUT);
+}
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -328,7 +350,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * undefined for other categories.
+ * dedupNameKey(name) for programs, undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -337,6 +359,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.location === 'string' && isKeyPart(item.roll) ? `${item.location}|${item.roll}` : undefined;
   }
   if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
+  if (category === 'programs') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
   if (category === 'lifepath') {
     return typeof item.table === 'string' && isKeyPart(item.roll_min) ? `${item.table}|${item.roll_min}` : undefined;
   }

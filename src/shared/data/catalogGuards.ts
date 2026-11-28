@@ -9,6 +9,7 @@ import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 import { LIFEPATH_SLUG_RE } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { validShieldHp } from './shields.js';
+import { iceStatInRange } from './iceStats.js';
 
 /** The 10 Cyberpunk Red stats. Shared with the character-library schema. */
 export const CHARACTER_STATS = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'] as const;
@@ -45,7 +46,8 @@ const INSTALL_TYPES = ['mall', 'clinic', 'hospital'];
 const LIMB_TYPES = ['arm', 'leg', 'both', 'covering'];
 const GEAR_QUALITIES = ['poor', 'standard', 'excellent'];
 export const PROGRAM_TYPES: readonly string[] = ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'];
-const COMBAT_PROGRAM_TYPES = ['booster', 'defender', 'attacker', 'black_ice'];
+/** Program types that need `stats` and `slot_cost` (guard, extractor schema and deriveFields share this list). */
+export const COMBAT_PROGRAM_TYPES: readonly string[] = ['booster', 'defender', 'attacker', 'black_ice'];
 /** Skill categories; shared with the extractor's SKILL_SCHEMA enum. */
 export const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'fighting', 'performance', 'ranged_weapon', 'social', 'technique'] as const;
 const SKILL_STATS: readonly string[] = CHARACTER_STATS;
@@ -202,10 +204,9 @@ function isFashion(i: unknown): i is CatalogItemMap['fashion'] {
     optStr(i.description, 2000);
 }
 
-// NOTE (#261): intentionally stricter than PROGRAMS_SCHEMA (T1-A4). `type` is required and combat
-// programs (booster/defender/attacker/black_ice) require `stats` + `slot_cost`, which the extractor
-// schema does not emit. Approved admin upserts of combat programs are therefore marked stale
-// (invalid_item) until #261 revisits this. Do not loosen here.
+// #261: PROGRAMS_SCHEMA (GameDataExtractor.ts) is as strict as this guard: `type` is required and combat
+// programs (booster/defender/attacker/black_ice) require `stats` + `slot_cost`; the extractor also runs this
+// guard on every programs row (passesSchema). Do not loosen here.
 function isProgram(i: unknown): i is CatalogItemMap['programs'] {
   if (!(isRec(i) && base(i) &&
     oneOf(i.type, PROGRAM_TYPES) &&
@@ -224,7 +225,13 @@ function isProgram(i: unknown): i is CatalogItemMap['programs'] {
   if (i.stats !== undefined) {
     if (!isRec(i.stats)) return false;
     const s = i.stats;
-    if (!(num(s.atk) && num(s.def) && num(s.rez) && optNum(s.per) && optNum(s.spd))) return false;
+    // #261: the iceStats.ts ranges (PER/SPD/ATK/DEF 0-20, REZ 0-100), so hand-edited and overlay rows are bounded too
+    // Integers only, matching PROGRAMS_SCHEMA; Black ICE REZ >= 1 (schema parity).
+    const stat = (v: unknown) => Number.isInteger(v) && iceStatInRange(v);
+    const optStat = (v: unknown) => v === undefined || stat(v);
+    const rezMin = i.type === 'black_ice' ? 1 : 0;
+    const rezOk = Number.isInteger(s.rez) && (s.rez as number) >= rezMin && (s.rez as number) <= 100;
+    if (!(stat(s.atk) && stat(s.def) && rezOk && optStat(s.per) && optStat(s.spd))) return false;
   }
   if (COMBAT_PROGRAM_TYPES.includes(i.type as string)) {
     if (!num(i.slot_cost) || i.stats === undefined) return false;

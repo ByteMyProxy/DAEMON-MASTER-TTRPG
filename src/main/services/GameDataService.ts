@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
-import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, dedupNameKey, parseInjuryKey, precedenceKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -99,6 +99,9 @@ export class GameDataService {
     expansionFiles.sort((a, b) => Number(isCore(b)) - Number(isCore(a)));
     const coreValidCount = {} as Record<CatalogCategory, number>;
     for (const key of CATALOG_CATEGORIES) coreValidCount[key] = 0;
+    // #261 S1b: folded names of every raw core-file program row (before validation), so a core row the guard drops
+    // (e.g. Black ICE without stats) still blocks a supplement row with the same name.
+    const coreRawProgramKeys = new Set<string>();
 
     const base = this.emptyCache();
     if (!skipBase) {
@@ -148,6 +151,9 @@ export class GameDataService {
           }
 
           const sourceName = path.basename(filePath, '.json');
+          if (key === 'programs' && sourceName === CORE_SLUG) {
+            for (const item of validItems) coreRawProgramKeys.add(dedupNameKey((item as { name: string }).name));
+          }
           // Filter __proto__/constructor/prototype keys before spreading to prevent prototype pollution
           const taggedItems = validItems.map(item => ({ ...stripProtoKeys(item as Record<string, unknown>), source: sourceName }));
           const categoryValidator = EXPANSION_VALIDATORS[key];
@@ -168,10 +174,9 @@ export class GameDataService {
       // Per-category fallback: if the core expansion produced 0 valid items for a category (not yet
       // extracted, or extraction errors), use the static base catalog. Only core items count: a
       // supplement's rows never suppress the fallback. Base rows are prepended so they keep core
-      // precedence over supplement rows. `programs` is handled by the per-item fallback below
-      // instead, so base programs are never appended twice (T1-A2).
+      // precedence over supplement rows. Programs follow the same rule since #261 (no per-item fallback).
       for (const key of CATALOG_CATEGORIES) {
-        if (key === 'programs' || coreValidCount[key] > 0) continue;
+        if (coreValidCount[key] > 0) continue;
         try {
           const fallback = this.readCategory(key);
           if (fallback.length > 0) {
@@ -182,22 +187,28 @@ export class GameDataService {
       }
     }
 
+    // #261 S1b: a supplement program never takes the name of a core-file program row, valid or not. Counts only.
+    if (coreRawProgramKeys.size > 0) {
+      const before = base.programs.length;
+      base.programs = base.programs.filter(item => {
+        const { source, name } = item as Record<string, unknown>;
+        return typeof source !== 'string' || source === CORE_SLUG || typeof name !== 'string'
+          || !coreRawProgramKeys.has(dedupNameKey(name));
+      });
+      const dropped = before - base.programs.length;
+      if (dropped > 0) {
+        console.warn(`[GameDataService] programs: dropped ${dropped} supplement item(s) whose name matches a core program row`);
+      }
+    }
+
     // One precedence pass in both modes, after the fallback and before the overlay: core/base rows come
-    // first, so a supplement can never shadow a core/base injury (location|roll) or skill (name).
+    // first, so a supplement can never shadow a core/base injury (location|roll), skill (name) or program (#261).
     this.dedupByPrecedence(base);
 
     // Apply correction overlay: re-apply active admin corrections.
     if (this.correctionStore) {
       this.applyOverlay(base);
     }
-
-    // Programs per-item base fallback (#261 scaffolding — remove in #261). Extracted programs have no
-    // `stats`, so combat programs/Black ICE fail validation. It runs AFTER the overlay on purpose: the
-    // overlay holds name-based item_remove corrections that were created to delete the stat-less
-    // extracted entries (24 on the live catalog); applied before this step they would also delete the
-    // base records appended here. Consequence: corrections cannot patch or remove fallback programs
-    // until #261 removes this block.
-    if (skipBase) this.appendBaseProgramFallback(base);
 
     this.cache = base;
     // Assigned with the cache, so a failed load never changes it (#254). Only core-file items count.
@@ -251,7 +262,7 @@ export class GameDataService {
 
   /**
    * True when `candidate` would share a key with an item other than items[skip]: the precedenceKey
-   * (injuries `location|roll`, skills lowercase name) or, for injuries, the `location:name` key
+   * (injuries `location|roll`, skills lowercase name, programs dedupNameKey) or, for injuries, the `location:name` key
    * (case-insensitive). Keeps the overlay from re-introducing what dedupByPrecedence removes.
    */
   private collides(category: CatalogCategory, items: Array<Record<string, unknown>>, candidate: Record<string, unknown>, skip: number): boolean {
@@ -262,30 +273,6 @@ export class GameDataService {
       (pk !== undefined && precedenceKey(category, it) === pk) ||
       (ik !== undefined && catalogItemKey(category, it)?.toLowerCase() === ik)
     ));
-  }
-
-  /**
-   * #261 scaffolding: under skipBase, append base programs whose name is not already present in the
-   * (post-overlay) merged list. Valid extracted items therefore win by name; appended items are tagged
-   * with the core slug and counted in the log. Called after applyOverlay (see loadAll) and never
-   * appends a name twice (T1-A2).
-   */
-  private appendBaseProgramFallback(base: GameDataCache): void {
-    const have = new Set(
-      (base.programs as Array<Record<string, unknown>>)
-        .map(p => (typeof p.name === 'string' ? p.name.toLowerCase() : ''))
-    );
-    let basePrograms: Array<Record<string, unknown>> = [];
-    try {
-      basePrograms = this.readCategory('programs') as Array<Record<string, unknown>>;
-    } catch { /* unreadable base catalog: nothing to append */ }
-    const missing = basePrograms
-      .filter(p => typeof p.name === 'string' && !have.has(p.name.toLowerCase()))
-      .map(p => ({ ...p, source: CORE_SLUG }));
-    if (missing.length > 0) {
-      base.programs.push(...missing);
-      console.log(`[GameDataService] programs: per-item base fallback appended ${missing.length} base programs missing from the core expansion (#261)`);
-    }
   }
 
   /**
