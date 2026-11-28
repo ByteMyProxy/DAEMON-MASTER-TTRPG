@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
-import { GameDataExtractor } from './GameDataExtractor.js';
+import { GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
@@ -87,6 +87,87 @@ afterEach(async () => {
 });
 
 describe('targeted re-extract (real fs)', () => {
+  // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
+  // lifepath entry, so it predates #260 and needs ['lifepath']).
+  it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
+    expect(UPGRADE_VERSION).toBe(1);
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    await extract(['skills']);
+    expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
+
+    await extract(['lifepath']);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(1);
+
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    await new GameDataExtractor(createMockDb() as any, createRoutedLlm() as any).extract(VALID_UUID, stagingPath);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(1);
+  });
+
+  it('(#358) any run stamps a file that needs nothing, and a non-covering run keeps an older stamp', async () => {
+    const meta = (extra: Record<string, unknown>) => existingExpansion({
+      extraction_metadata: { ...existingExpansion().extraction_metadata, lifepath: { status: 'success', count: 0 }, ...extra },
+    });
+    await fs.writeFile(outputPath, JSON.stringify(meta({})), 'utf-8');
+    await extract(['skills']);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(1);
+
+    // an old stamp (0) on a file that still needs lifepath (no lifepath entry) is carried by a skills run
+    const old = existingExpansion();
+    (old.extraction_metadata as Record<string, unknown>).upgrade_version = 0;
+    await fs.writeFile(outputPath, JSON.stringify(old), 'utf-8');
+    await extract(['skills']);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(0);
+  });
+
+  it('(#358) checkpoints carry the old stamps, never the new upgrade_version', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
+    const writes: string[] = [];
+    const real = fs.writeFile.bind(fs);
+    vi.spyOn(fs, 'writeFile').mockImplementation(async (file: any, data: any, opts?: any) => {
+      if (typeof data === 'string' && data.includes('extraction_metadata')) writes.push(data);
+      return real(file, data, opts);
+    });
+    await extract(['lifepath', 'skills']);
+    expect(writes.length).toBeGreaterThan(1);
+    for (const ckpt of writes.slice(0, -1).map(w => JSON.parse(w).extraction_metadata)) {
+      expect(ckpt.normalization_version).toBe(2);
+      expect(ckpt).not.toHaveProperty('upgrade_version');
+    }
+    expect(JSON.parse(writes[writes.length - 1]).extraction_metadata.upgrade_version).toBe(1);
+  });
+
+  it('(#358) an upgrade run keeps the previous items when a category comes back empty', async () => {
+    const program = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
+    const file = existingExpansion({ programs: [program] });
+    (file.extraction_metadata as Record<string, any>).programs = { status: 'success', count: 1 };
+    await fs.writeFile(outputPath, JSON.stringify(file), 'utf-8');
+    await new GameDataExtractor(createMockDb() as any, createRoutedLlm() as any)
+      .extract(VALID_UUID, stagingPath, ['programs'], undefined, { keepSnapshotOnFailure: true });
+    expect((await readOutput()).programs).toEqual([program]);
+  });
+
+  it('(#358) an upgrade run keeps a failed category\'s previous items; gear is untouched by a programs-only run', async () => {
+    const program = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
+    const gearRow = { name: 'Rope (60m/yd)', category: 'Survival', cost: 20, availability: 'cheap' };
+    const file = existingExpansion({ programs: [program], gear: [gearRow] });
+    (file.extraction_metadata as Record<string, any>).programs = { status: 'success', count: 1 };
+    (file.extraction_metadata as Record<string, any>).gear = { status: 'success', count: 1 };
+    // lifepath present: the file needs nothing else, so this programs run covers it and stamps it (one attempt, R2)
+    (file.extraction_metadata as Record<string, any>).lifepath = { status: 'success', count: 0 };
+    await fs.writeFile(outputPath, JSON.stringify(file), 'utf-8');
+    const failing = createRoutedLlm(category => { if (category === 'programs') throw new Error('CLI logged out'); return []; });
+
+    await new GameDataExtractor(createMockDb() as any, failing as any)
+      .extract(VALID_UUID, stagingPath, ['programs'], undefined, { keepSnapshotOnFailure: true });
+
+    const out = await readOutput();
+    expect(out.programs).toEqual([program]);
+    expect(out.extraction_metadata.programs.carried_from_snapshot).toBe(true);
+    expect(out.gear).toEqual([gearRow]);
+    expect(out.extraction_metadata.gear).toEqual({ status: 'success', count: 1, carried_from_snapshot: true });
+    expect(out.extraction_metadata.upgrade_version).toBe(1);
+  });
+
   it('[skills, critical-injuries] keeps untouched weapons/cyberware items and their metadata', async () => {
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     const llm = createRoutedLlm(cat => (cat === 'skills'

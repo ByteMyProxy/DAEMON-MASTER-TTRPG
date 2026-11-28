@@ -10,6 +10,8 @@ import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readSt
 import { getDataDir } from './dataDir.js';
 
 const CURRENT = 5;
+// #358: these fixtures carry lifepath metadata and no duplicate or stat-less rows, so no upgrade signal fires.
+const CURRENT_UPGRADE = 1;
 
 describe('claimForRenorm', () => {
   let raw: Database.Database;
@@ -25,7 +27,7 @@ describe('claimForRenorm', () => {
     // source is a literal fixture name in a temp dir; no external input reaches this path.
     // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
     fs.writeFileSync(path.join(expansionDir, `${source}.json`), JSON.stringify({
-      extraction_metadata: version === undefined ? {} : { normalization_version: version },
+      extraction_metadata: version === undefined ? {} : { normalization_version: version, lifepath: { status: 'success', count: 0 } },
     }));
   const doc = (id: string, source_name: string, game_data_status: string) => ({ id, source_name, game_data_status });
   const dirs = () => ({ expansionDir, stagingDir });
@@ -48,7 +50,7 @@ describe('claimForRenorm', () => {
     addDoc('1', 'book-a', 'extraction_failed');
     writeExpansion('book-a', CURRENT);
 
-    const job = await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT);
+    const job = await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT, CURRENT_UPGRADE);
 
     expect(job).toBeNull();
     expect(statusOf('1')).toBe('extraction_failed');
@@ -58,7 +60,7 @@ describe('claimForRenorm', () => {
     addDoc('1', 'book-a', 'extraction_complete');
     writeExpansion('book-a', CURRENT);
 
-    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT)).toBeNull();
+    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
     expect(statusOf('1')).toBe('extraction_complete');
   });
 
@@ -66,21 +68,21 @@ describe('claimForRenorm', () => {
     addDoc('1', 'book-a', 'extraction_failed');
     fs.writeFileSync(path.join(expansionDir, 'book-a.json'), '{');
 
-    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT)).toBeNull();
+    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
     expect(statusOf('1')).toBe('extraction_failed');
   });
 
   it('a missing expansion file (ENOENT, for example a disabled book) restores the book\'s own status', async () => {
     addDoc('1', 'book-a', 'extraction_complete');
 
-    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT)).toBeNull();
+    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
     expect(statusOf('1')).toBe('extraction_complete');
   });
 
   it('a source_name that escapes the expansion directory is refused and the status restored', async () => {
     addDoc('1', '../outside', 'extraction_failed');
 
-    expect(await claimForRenorm(raw, doc('1', '../outside', 'extraction_failed'), dirs(), CURRENT)).toBeNull();
+    expect(await claimForRenorm(raw, doc('1', '../outside', 'extraction_failed'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
     expect(statusOf('1')).toBe('extraction_failed');
   });
 
@@ -89,7 +91,7 @@ describe('claimForRenorm', () => {
     writeExpansion('book-a', CURRENT - 1);
 
     // ... but the caller read it as extraction_failed
-    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT)).toBeNull();
+    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
     expect(statusOf('1')).toBe('extraction_complete');
   });
 
@@ -97,7 +99,7 @@ describe('claimForRenorm', () => {
     addDoc('1', 'book-a', 'extraction_failed');
     writeExpansion('book-a', CURRENT - 1);
 
-    const job = await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT);
+    const job = await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT, CURRENT_UPGRADE);
 
     expect(job).toEqual({
       id: '1',
@@ -112,7 +114,7 @@ describe('claimForRenorm', () => {
     addDoc('1', 'book-a', 'extraction_complete');
     writeExpansion('book-a', undefined);
 
-    const job = await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT);
+    const job = await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT, CURRENT_UPGRADE);
 
     expect(job?.version).toBe(0);
     expect(statusOf('1')).toBe('extracting');
@@ -125,7 +127,7 @@ describe('claimForRenorm', () => {
     raw.exec(`CREATE TRIGGER race AFTER UPDATE ON documents WHEN NEW.game_data_status = 'extracting'
       BEGIN UPDATE documents SET game_data_status = 'error' WHERE id = NEW.id; END`);
 
-    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT)).toBeNull();
+    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_failed'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
     expect(statusOf('1')).toBe('error'); // not rewritten back to extraction_failed
   });
 });
@@ -251,7 +253,7 @@ describe('Phase C selection + claim (pickRenormRows then claimForRenorm on the p
     const hash = await readStagingHash(stagingDir, 'dup-book', 1048576);
     const picked = pickRenormRows(candidates, () => hash);
     const jobs = [];
-    for (const doc of picked) jobs.push(await claimForRenorm(raw, doc, { expansionDir, stagingDir }, CURRENT));
+    for (const doc of picked) jobs.push(await claimForRenorm(raw, doc, { expansionDir, stagingDir }, CURRENT, CURRENT_UPGRADE));
 
     expect(jobs.map(j => j?.id)).toEqual(['owner']);
     const status = (id: string) => (raw.prepare('SELECT game_data_status AS s FROM documents WHERE id = ?').get(id) as { s: string }).s;

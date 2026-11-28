@@ -844,6 +844,28 @@ describe('GET /api/sourcebooks/extraction-summary — corrupted metadata guard',
   });
 });
 
+describe('GET /api/sourcebooks/extraction-summary — #358 upgrade_version stamp', () => {
+  beforeEach(() => {
+    vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any);
+    vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify({
+      extraction_metadata: {
+        weapons: { count: 0, status: 'success' }, cyberware: { count: 0, status: 'success' },
+        gear: { count: 0, status: 'success' }, armor: { count: 0, status: 'success' },
+        fashion: { count: 0, status: 'success' }, extracted_at: '2026-11-28T00:00:00.000Z',
+        normalization_version: 2, upgrade_version: 1,
+      },
+      weapons: [], cyberware: [], gear: [], armor: [], fashion: [],
+    }) as any);
+  });
+
+  it('a stamped file is not treated as corrupted metadata', async () => {
+    const res = await request(buildApp(buildServicesForItems('extraction_complete'))).get('/api/sourcebooks/extraction-summary');
+    const summary = res.body.summaries.find((s: any) => s.id === VALID_UUID_FOR_ITEMS);
+    expect(summary.extraction_metadata).not.toBeNull();
+    expect(summary.extraction_metadata.upgrade_version).toBe(1);
+  });
+});
+
 describe('GET /api/sourcebooks/:id/items — corrupted metadata guard', () => {
   beforeEach(() => {
     vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any);

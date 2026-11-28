@@ -80,6 +80,7 @@ const validateExtractionMetadata = ajv.compile({
     extracted_at:            { type: 'string' },
     expected_categories:     { type: 'array', items: { type: 'string' } },
     normalization_version:   { type: 'number' },
+    upgrade_version:         { type: 'number' },   // #358
     normalization_warnings:  { type: 'array' },
   },
   required: ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'extracted_at'],

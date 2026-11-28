@@ -1,0 +1,189 @@
+// #358: startup Phase C re-extracts, for a file current by normalization_version, only the categories its data shows
+// are affected (lifepath missing #260, stat-less combat programs #261, same-meaning duplicates #357), once per
+// UPGRADE_VERSION. Expected values are hand-written from the plan; real SQLite (in memory) and real temp files.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Database from 'better-sqlite3';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { claimForRenorm, upgradeCategories } from './startupExtraction.js';
+import { UPGRADE_SCAN_MAX_ROWS } from './extractionUpgrade.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+
+const CORE = 'cyberpunk-red';
+
+// The 9 costed categories in CATALOG_CATEGORIES order (skills and critical-injuries are not costed).
+const COSTED = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments'];
+const UPGRADE = 1;
+const NORM = 2;
+
+/** A file written after #357 except for the stamp: lifepath present, programs with stats, no duplicate names. */
+function cleanFile(meta: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+  return {
+    extraction_metadata: {
+      weapons: { status: 'success', count: 1 }, lifepath: { status: 'success', count: 0 },
+      extracted_at: '2026-11-28T00:00:00.000Z', normalization_version: NORM, ...meta,
+    },
+    weapons: [{ name: 'Heavy Pistol', cost: 100 }],
+    programs: [{ name: 'Sword', type: 'attacker', stats: { atk: 3, def: 0, rez: 0 } }, { name: 'Backup Drive', type: 'hardware' }],
+    ...extra,
+  };
+}
+const withoutLifepath = () => {
+  const f = cleanFile();
+  delete (f.extraction_metadata as Record<string, unknown>).lifepath;
+  return f;
+};
+
+describe('upgradeCategories (#358)', () => {
+  it('a pre-#260 file (no lifepath metadata) needs lifepath only', () => {
+    expect(upgradeCategories(withoutLifepath(), UPGRADE, CORE)).toEqual(['lifepath']);
+  });
+
+  it('a pre-#261 file (an attacker without stats) needs programs only', () => {
+    const f = cleanFile({}, { programs: [{ name: 'Sword', type: 'attacker' }] });
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(['programs']);
+  });
+
+  it('a pre-#357 file (Heavy Pistol twice by meaning) needs every costed category, in catalog order', () => {
+    const f = cleanFile({}, { weapons: [{ name: 'Heavy Pistol' }, { name: 'heavy  pistol' }] });
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(COSTED);
+  });
+
+  it('all three signals give the costed categories plus lifepath, each once', () => {
+    const f = withoutLifepath() as Record<string, unknown>;
+    f.programs = [{ name: 'Sword', type: 'attacker' }];
+    f.gear = [{ name: 'Rope (60m/yd)' }, { name: 'Rope (60m/yds)' }];
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual([...COSTED, 'lifepath']);
+  });
+
+  it('a file stamped with the current upgrade_version needs nothing, whatever it holds', () => {
+    const f = withoutLifepath() as Record<string, unknown>;
+    (f.extraction_metadata as Record<string, unknown>).upgrade_version = UPGRADE;
+    f.programs = [{ name: 'Sword', type: 'attacker' }];
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual([]);
+  });
+
+  it('a clean unstamped file needs nothing; precedence categories may repeat a meaning key', () => {
+    expect(upgradeCategories(cleanFile(), UPGRADE, CORE)).toEqual([]);
+    // skills are a precedence category (#357 leaves them alone)
+    expect(upgradeCategories(cleanFile({}, { skills: [{ name: 'Brawling' }, { name: 'brawling' }] }), UPGRADE, CORE)).toEqual([]);
+  });
+
+  it('garbage input and prototype-named keys never produce work', () => {
+    for (const bad of [null, 42, 'x', [], { extraction_metadata: [] }]) expect(upgradeCategories(bad, UPGRADE, CORE)).toEqual([]);
+    // the only lifepath-like key sits under __proto__ (an own data property after JSON.parse): it must not count
+    const proto = JSON.parse('{"extraction_metadata": {"__proto__": {"lifepath": {"status":"success","count":0}}}, "weapons": []}');
+    expect(upgradeCategories(proto, UPGRADE, CORE)).toEqual(['lifepath']);
+    // a category that is not an array is a shape readExpansionSnapshot rejects: never work
+    expect(upgradeCategories({ ...withoutLifepath(), weapons: { name: 'x' } }, UPGRADE, CORE)).toEqual([]);
+  });
+  it('the programs signal is Core Rulebook only (supplements keep stat-less rows by design)', () => {
+    const f = cleanFile({}, { programs: [{ name: 'Sword', type: 'attacker' }] });
+    expect(upgradeCategories(f, UPGRADE, 'interface-red-vol-3')).toEqual([]);
+  });
+
+  it('fresh #357-style output (distinct names, spelling variants already folded) gives no signal', () => {
+    const f = cleanFile({}, {
+      weapons: [{ name: 'Light Melee Weapon' }, { name: 'Heavy Pistol' }, { name: 'Grenade Launcher' }, { name: 'Militech "Cowboy" U-56 Grenade Launcher' }],
+      gear: [{ name: 'Bug Detector' }, { name: 'Rope (60m/yd)' }, { name: 'Tent and Camping Equipment' }],
+      cyberware: [{ name: 'Bug Detector' }, { name: 'Low Light / Infrared/UV' }],
+      programs: [{ name: 'Cyberdeck (Poor Quality)', type: 'cyberdeck' }, { name: 'Cyberdeck (Excellent Quality)', type: 'cyberdeck' }],
+    });
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual([]);
+  });
+
+  it(`scans at most UPGRADE_SCAN_MAX_ROWS rows per category`, () => {
+    const many = Array.from({ length: UPGRADE_SCAN_MAX_ROWS }, (_, i) => ({ name: `Gun ${i}` }));
+    expect(upgradeCategories(cleanFile({}, { weapons: [...many, { name: 'Gun 0' }] }), UPGRADE, CORE)).toEqual([]);
+    expect(upgradeCategories(cleanFile({}, { weapons: [...many.slice(1), { name: 'Gun 1' }] }), UPGRADE, CORE)).toEqual(COSTED);
+  });
+});
+
+describe('claimForRenorm targeted upgrade (#358)', () => {
+  let raw: Database.Database;
+  let root: string;
+  let expansionDir: string;
+  let stagingDir: string;
+  const statusOf = (id: string) =>
+    (raw.prepare('SELECT game_data_status AS s FROM documents WHERE id = ?').get(id) as { s: string }).s;
+  const write = (source: string, body: unknown) =>
+    // source is a literal fixture name in a temp dir.
+    // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+    fs.writeFileSync(path.join(expansionDir, `${source}.json`), JSON.stringify(body));
+  const dirs = () => ({ expansionDir, stagingDir });
+
+  beforeEach(() => {
+    raw = new Database(':memory:');
+    raw.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, scope TEXT, source_name TEXT, game_data_status TEXT)');
+    raw.prepare("INSERT INTO documents VALUES ('1', 'global', 'book-a', 'extraction_complete')").run();
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-upgrade-'));
+    expansionDir = path.join(root, 'expansions');
+    stagingDir = path.join(expansionDir, 'staging');
+    fs.mkdirSync(stagingDir, { recursive: true });
+    fs.writeFileSync(path.join(stagingDir, 'book-a.md'), '# Book A\n');
+  });
+  afterEach(() => {
+    raw.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('a current-normalization pre-#260 file is claimed for lifepath only', async () => {
+    write('book-a', withoutLifepath());
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM, UPGRADE);
+    expect(job?.categories).toEqual(['lifepath']);
+    expect(statusOf('1')).toBe('extracting');
+  });
+
+  it('a stamped file is skipped and keeps its own status', async () => {
+    write('book-a', cleanFile({ upgrade_version: UPGRADE }, { programs: [{ name: 'Sword', type: 'attacker' }] }));
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM, UPGRADE);
+    expect(job).toBeNull();
+    expect(statusOf('1')).toBe('extraction_complete');
+  });
+
+  it('a missing staging file skips the upgrade and keeps the status (never error at boot)', async () => {
+    write('book-a', withoutLifepath());
+    fs.rmSync(path.join(stagingDir, 'book-a.md'));
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM, UPGRADE);
+    expect(job).toBeNull();
+    expect(statusOf('1')).toBe('extraction_complete');
+  });
+
+  it('a file over MAX_EXPANSION_FILE_BYTES is skipped and keeps its status (never error at boot)', async () => {
+    const big = withoutLifepath() as Record<string, unknown>;
+    big.padding = 'x'.repeat(MAX_EXPANSION_FILE_BYTES);
+    write('book-a', big);
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM, UPGRADE);
+    expect(job).toBeNull();
+    expect(statusOf('1')).toBe('extraction_complete');
+  });
+
+  it('an oversize old-normalization file still gets its full re-extract (the size check is upgrade-only)', async () => {
+    const big = withoutLifepath() as Record<string, unknown>;
+    big.padding = 'x'.repeat(MAX_EXPANSION_FILE_BYTES);
+    write('book-a', big);
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM + 1, UPGRADE);
+    expect(job).not.toBeNull();
+    expect(job?.categories).toBeUndefined();
+  });
+
+  it('invalid UTF-8 that only exceeds the cap once decoded is skipped for an upgrade (same measure as the snapshot)', async () => {
+    const json = Buffer.from(JSON.stringify({ ...withoutLifepath(), padding: '' }));
+    const pad = Math.floor((MAX_EXPANSION_FILE_BYTES - json.length) / 2) + 10; // raw bytes under the cap, decoded over it
+    const at = json.indexOf('"padding":"') + '"padding":"'.length;
+    const bytes = Buffer.concat([json.subarray(0, at), Buffer.alloc(pad, 0xff), json.subarray(at)]);
+    expect(bytes.length).toBeLessThanOrEqual(MAX_EXPANSION_FILE_BYTES);
+    fs.writeFileSync(path.join(expansionDir, 'book-a.json'), bytes);
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM, UPGRADE);
+    expect(job).toBeNull();
+    expect(statusOf('1')).toBe('extraction_complete');
+  });
+
+  it('an old-normalization file still gets a full re-extract (no category list)', async () => {
+    write('book-a', withoutLifepath());
+    const job = await claimForRenorm(raw, { id: '1', source_name: 'book-a', game_data_status: 'extraction_complete' }, dirs(), NORM + 1, UPGRADE);
+    expect(job).not.toBeNull();
+    expect(job?.categories).toBeUndefined();
+  });
+});

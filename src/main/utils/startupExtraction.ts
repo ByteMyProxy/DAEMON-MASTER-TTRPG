@@ -5,8 +5,13 @@ import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gam
 import { sanitizeLog } from './sanitizeLog.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
+import { upgradeCategories } from './extractionUpgrade.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
-export type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number };
+export { upgradeCategories };
+
+/** `categories` set: a #358 targeted upgrade of only those categories; absent: a full re-normalization. */
+export type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number; categories?: CatalogCategory[] };
 
 /**
  * Startup Phase C (auto re-normalization): claim one book and decide whether it needs re-extraction.
@@ -25,6 +30,7 @@ export async function claimForRenorm(
   doc: { id: string; source_name: string; game_data_status: string },
   dirs: { expansionDir: string; stagingDir: string },
   currentVersion: number,
+  currentUpgrade: number,
 ): Promise<RenormJob | null> {
   const claimed = database
     .prepare("UPDATE documents SET game_data_status='extracting' WHERE id=? AND game_data_status=?")
@@ -42,18 +48,37 @@ export async function claimForRenorm(
     try { jsonPath = confinedPath(dirs.expansionDir, doc.source_name + '.json'); } catch { return null; }
 
     let version = 0;
+    let parsed: unknown;
+    // #358 security: the decoded size readExpansionSnapshot checks (Buffer.byteLength of the UTF-8 string), so a targeted
+    // upgrade is never queued for a file whose snapshot read would throw and end the book 'error'. A full run (old
+    // normalization_version) does not read a snapshot, so it keeps today's behaviour.
+    let tooLargeForSnapshot = false;
     try {
+      if ((await fs.stat(jsonPath)).size > 4 * MAX_EXPANSION_FILE_BYTES) return null; // never decode a huge file
       const raw = await fs.readFile(jsonPath, 'utf-8');
-      version = (JSON.parse(raw) as { extraction_metadata?: { normalization_version?: number } })
+      tooLargeForSnapshot = Buffer.byteLength(raw, 'utf8') > MAX_EXPANSION_FILE_BYTES;
+      parsed = JSON.parse(raw);
+      version = (parsed as { extraction_metadata?: { normalization_version?: number } })
         ?.extraction_metadata?.normalization_version ?? 0;
     } catch {
       return null;
     }
-    if (version >= currentVersion) return null;
+    // #358: a file current by normalization_version may still need the categories its data shows are affected.
+    const categories = version >= currentVersion ? upgradeCategories(parsed, currentUpgrade, doc.source_name) : undefined;
+    if (categories !== undefined && (categories.length === 0 || tooLargeForSnapshot)) return null;
 
     let stagingFilePath: string;
     try { stagingFilePath = confinedPath(dirs.stagingDir, path.basename(doc.source_name) + '.md'); } catch { return null; }
 
+    if (categories !== undefined) {
+      // A missing staging file would end the book 'error' inside extract(); skip it and keep its status instead.
+      try {
+        if (!(await fs.stat(stagingFilePath)).isFile()) return null;
+      } catch {
+        return null;
+      }
+      return { id: doc.id, source_name: doc.source_name, stagingFilePath, version, categories };
+    }
     return { id: doc.id, source_name: doc.source_name, stagingFilePath, version };
   };
 
