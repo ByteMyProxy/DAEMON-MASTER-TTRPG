@@ -1201,6 +1201,21 @@ function makeChunk(id: string, score = 1.0): ChunkResult {
 }
 
 describe('mmrSelect', () => {
+  // Epic #361 audit follow-through (Fix E): a NaN MMR score never selects index -1.
+  it('all-NaN embeddings: returns k distinct defined chunks in relevance (input) order, never undefined', () => {
+    const chunks = [makeChunk('a'), makeChunk('b'), makeChunk('c')];
+    const nan = [NaN, NaN, NaN];
+    const result = mmrSelect(chunks, nan, [nan, nan, nan], 2);
+    expect(result.map(c => c?.chunk_id)).toEqual(['a', 'b']);
+  });
+
+  it('NaN embeddings with k above the candidate count: every candidate once, no undefined', () => {
+    const chunks = [makeChunk('a'), makeChunk('b')];
+    const nan = [NaN, NaN];
+    const result = mmrSelect(chunks, nan, [nan, nan], 5);
+    expect(result.map(c => c?.chunk_id)).toEqual(['a', 'b']);
+  });
+
   it('returns empty array for empty candidates', () => {
     expect(mmrSelect([], [1, 0], [], 3)).toEqual([]);
   });

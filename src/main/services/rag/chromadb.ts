@@ -60,8 +60,9 @@ class TEIEmbeddingFunction implements EmbeddingFunction {
       });
       clearTimeout(timeout);
       if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`TEI /embed HTTP ${res.status}: ${errText.slice(0, 200)}`);
+        // As RerankService (#350, A09): fixed text plus the status only; the body is never read (released unread).
+        res.body?.cancel().catch(() => {});
+        throw new Error(`TEI /embed HTTP ${res.status}`);
       }
       // SEC: streaming size guard before JSON.parse — rejects oversized responses
       // without buffering the full body into memory first (defense-in-depth against
@@ -79,11 +80,20 @@ class TEIEmbeddingFunction implements EmbeddingFunction {
         }
       }
       text += decoder.decode(); // flush remaining bytes
-      const body = JSON.parse(text) as number[][];
-      if (!Array.isArray(body) || body.length !== texts.length) {
+      let body: unknown;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        // Node's SyntaxError message quotes the body: fixed text only.
+        throw new Error('TEI /embed returned invalid JSON');
+      }
+      // One vector per input, all the same non-zero length, finite numbers only.
+      const dim = Array.isArray(body) && Array.isArray(body[0]) ? body[0].length : 0;
+      if (!Array.isArray(body) || body.length !== texts.length || !body.every(v => Array.isArray(v) && dim > 0
+        && v.length === dim && v.every(x => typeof x === 'number' && Number.isFinite(x)))) {
         throw new Error('TEI /embed returned unexpected response shape');
       }
-      return body;
+      return body as number[][];
     } catch (err) {
       clearTimeout(timeout);
       throw err;

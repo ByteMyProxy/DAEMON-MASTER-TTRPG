@@ -17,6 +17,10 @@ interface OverlayScope {
   loadedSources: Set<string>;
   /** slug -> category -> lowercase catalogItemKey of the raw rows (after the name gate, before validation/dedup). */
   rawKeys: Map<string, Map<CatalogCategory, Set<string>>>;
+  /** Lifepath table -> the source that owns it (dedupByPrecedence: the first source holding the table). */
+  tableOwner: Map<string, unknown>;
+  /** #261 S1b: dedupNameKey of every raw core-file program row; a supplement program never takes one of these names. */
+  coreRawProgramKeys: ReadonlySet<string>;
 }
 
 /**
@@ -126,7 +130,7 @@ export class GameDataService {
     // #261 S1b: folded names of every raw core-file program row (before validation), so a core row the guard drops
     // (e.g. Black ICE without stats) still blocks a supplement row with the same name.
     const coreRawProgramKeys = new Set<string>();
-    const scope: OverlayScope = { loadedSources: new Set(), rawKeys: new Map() };
+    const scope: OverlayScope = { loadedSources: new Set(), rawKeys: new Map(), tableOwner: new Map(), coreRawProgramKeys };
 
     const base = this.emptyCache();
     if (!skipBase) {
@@ -238,7 +242,7 @@ export class GameDataService {
 
     // One precedence pass in both modes, after the fallback and before the overlay: core/base rows come
     // first, so a supplement can never shadow a core/base injury (location|roll), skill (name) or program (#261).
-    this.dedupByPrecedence(base);
+    scope.tableOwner = this.dedupByPrecedence(base);
 
     // Apply correction overlay: re-apply active admin corrections.
     if (this.correctionStore) {
@@ -258,14 +262,15 @@ export class GameDataService {
   /**
    * Keep the first item per precedenceKey in each PRECEDENCE_CATEGORIES category; drop later duplicates.
    * Logs dropped counts per category and source only (never item text). Items without a key are kept.
+   * Returns the lifepath table owners, so the overlay applies the same rule.
    */
-  private dedupByPrecedence(data: GameDataCache): void {
+  private dedupByPrecedence(data: GameDataCache): Map<string, unknown> {
+    // Lifepath (#260 A7): the first source holding a table owns the whole table, so a supplement can never fill a
+    // gap in (or extend) a core table with its own rows.
+    const tableOwner = new Map<string, unknown>();
     for (const key of PRECEDENCE_CATEGORIES) {
       const seen = new Set<string>();
       const dropped = new Map<string, number>();
-      // Lifepath (#260 A7): the first source holding a table owns the whole table, so a supplement can never fill a
-      // gap in (or extend) a core table with its own rows.
-      const tableOwner = new Map<string, unknown>();
       data[key] = data[key].filter(item => {
         const k = precedenceKey(key, item);
         if (k === undefined) return true;
@@ -293,6 +298,21 @@ export class GameDataService {
         console.warn(`[GameDataService] ${key}: dropped ${n} item(s) from ${label} that duplicate an earlier core/base entry`);
       }
     }
+    return tableOwner;
+  }
+
+  /**
+   * Fix D (epic #361 audit): the loadAll precedence rules collides() does not cover. A lifepath row may only go into a
+   * table its own slug owns (or a table nobody holds yet), and a non-core program may not take the name of a raw
+   * core-file program row (S1b), even one the guard dropped.
+   */
+  private breaksPrecedence(category: CatalogCategory, candidate: Record<string, unknown>, slug: string, scope: OverlayScope): boolean {
+    if (category === 'lifepath') {
+      const table = candidate.table;
+      return typeof table === 'string' && scope.tableOwner.has(table) && scope.tableOwner.get(table) !== slug;
+    }
+    return category === 'programs' && slug !== CORE_SLUG && typeof candidate.name === 'string'
+      && scope.coreRawProgramKeys.has(dedupNameKey(candidate.name));
   }
 
   /**
@@ -440,7 +460,7 @@ export class GameDataService {
       if (idx === -1 && this.rawHeld(scope, c, category)) continue;
       // An injury may not take another injury's location|roll; a skill may not duplicate another name.
       // Collisions are checked against ALL rows, any source.
-      if (this.collides(category, items, upsertItem, idx)) {
+      if (this.collides(category, items, upsertItem, idx) || this.breaksPrecedence(category, upsertItem, c.sourcebook_slug, scope)) {
         store.markStale(c.id, 'invalid_item');
         continue;
       }
@@ -448,6 +468,10 @@ export class GameDataService {
         items[idx] = upsertItem;
       } else {
         items.push(upsertItem);
+      }
+      // A table this upsert starts is now owned by its slug, as it would be had the row been in the file.
+      if (category === 'lifepath' && typeof upsertItem.table === 'string' && !scope.tableOwner.has(upsertItem.table)) {
+        scope.tableOwner.set(upsertItem.table, c.sourcebook_slug);
       }
       store.markApplied(c.id);
     }
@@ -486,7 +510,8 @@ export class GameDataService {
       }
       // S1: patch a copy and re-validate; Number() can produce NaN/negatives that bypass validCost.
       const patched = applyFieldPatch(item, c.field, c.new_value);
-      if (!EXPANSION_VALIDATORS[category](patched) || this.collides(category, items, patched, idx)) {
+      if (!EXPANSION_VALIDATORS[category](patched) || this.collides(category, items, patched, idx)
+        || this.breaksPrecedence(category, patched, c.sourcebook_slug, scope)) {
         store.markStale(c.id, 'invalid_item');
         continue;
       }
