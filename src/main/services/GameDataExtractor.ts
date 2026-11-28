@@ -30,7 +30,7 @@ import {
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE } from './recovery/types.js';
-import { upgradeCategories } from '../utils/extractionUpgrade.js';
+import { readUpgradeAttempts, upgradeCategories } from '../utils/extractionUpgrade.js';
 import {
   COSTED_CATEGORIES,
   CORE_SKILL_COUNT,
@@ -1193,6 +1193,8 @@ interface ExpansionSnapshot {
   /** #358: the file's own top-level stamps (numbers only) and the categories it still needs (`upgradeCategories`). */
   normalizationVersion?: number;
   upgradeVersion?: number;
+  /** Epic #361 (C3): failed automatic upgrade runs recorded in the file (`upgrade_attempts`), when well-formed. */
+  upgradeAttempts?: Readonly<{ version: number; count: number }>;
   needs: readonly ValidCategory[];
 }
 
@@ -1242,6 +1244,7 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
     items: Object.freeze(items),
     normalizationVersion: stampOf('normalization_version'),
     upgradeVersion: stampOf('upgrade_version'),
+    upgradeAttempts: (() => { const a = readUpgradeAttempts(rawMeta); return a ? Object.freeze(a) : undefined; })(),
     // Computed on the raw parsed object, exactly as startup Phase C does (claimForRenorm).
     needs: Object.freeze(upgradeCategories(parsed, UPGRADE_VERSION, sourceName)),
   });
@@ -1739,9 +1742,18 @@ export class GameDataExtractor {
       // #358: a run category that failed (whole or some chunks), or came back empty, over a non-empty snapshot keeps the
       // snapshot's items and metadata in upgrade runs; the same rule in every checkpoint and the final merge.
       const failedResult = (r: CategoryResult): boolean => r.metadata.status === 'failed' || (r.metadata.failed_chunks ?? 0) > 0;
-      const keepsSnapshot = (cat: ValidCategory, r: CategoryResult | undefined): boolean =>
-        !!options?.keepSnapshotOnFailure && r !== undefined && (failedResult(r) || r.items.length === 0)
-        && (snapshot?.items[cat]?.length ?? 0) > 0;
+      // Epic #361 (C1/C2): the decision is taken from the category's OWN answer when the worker (or the auto-retry)
+      // records it, i.e. before gear dedup and routing touch catResults, so a row routed in from gear never makes a
+      // failed or empty category count as answered. Checkpoints, gear claims, routing and the final merge all read it.
+      const ownOutcome = new Map<ValidCategory, { keep: boolean; failed: boolean }>();
+      const recordOutcome = (cat: ValidCategory, r: CategoryResult): void => {
+        const failed = failedResult(r);
+        ownOutcome.set(cat, {
+          keep: !!options?.keepSnapshotOnFailure && (failed || r.items.length === 0) && (snapshot?.items[cat]?.length ?? 0) > 0,
+          failed,
+        });
+      };
+      const keepsSnapshot = (cat: ValidCategory): boolean => runCategories.has(cat) && ownOutcome.get(cat)?.keep === true;
 
       // Initialise category progress counters so the frontend can show N/total in real time.
       const total = categories.length;
@@ -1784,7 +1796,7 @@ export class GameDataExtractor {
             const carried = new Set(carriedCategories);
             for (const c of VALID_CATEGORIES) {
               const done = runCategories.has(c) ? catResults[c] : undefined;
-              if (keepsSnapshot(c, done)) {
+              if (done && keepsSnapshot(c)) {
                 ckpt[c] = [...(snapshot?.items[c] ?? [])];
                 if (prevMeta[c]) meta[c] = prevMeta[c];
                 carried.add(c);
@@ -1801,6 +1813,7 @@ export class GameDataExtractor {
             // write neither marks the upgrade done nor turns it into a full re-normalization at the next boot.
             if (snapshot?.normalizationVersion !== undefined) meta.normalization_version = snapshot.normalizationVersion;
             if (snapshot?.upgradeVersion !== undefined) meta.upgrade_version = snapshot.upgradeVersion;
+            if (snapshot?.upgradeAttempts) meta.upgrade_attempts = { ...snapshot.upgradeAttempts };
             ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
             reconcileExpansionMetadata(ckpt, { carried });
             const json = JSON.stringify(ckpt);
@@ -1830,6 +1843,7 @@ export class GameDataExtractor {
               err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : sanitizeLog(String(err).slice(0, 200)));
             catResults[cat] = { metadata: { status: 'failed', count: 0, error: CATEGORY_EXTRACTION_FAILED }, items: [] };
           }
+          recordOutcome(cat, catResults[cat]!);
           done++;
           database
             .prepare('UPDATE documents SET extraction_categories_done = ? WHERE id = ?')
@@ -1885,6 +1899,7 @@ export class GameDataExtractor {
               console.warn(`[GameDataExtractor] Retry failed for ${sanitizeLog(cat)}, keeping first pass:`, // nosemgrep: unsafe-formatstring
                 err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : 'unknown');
             }
+            recordOutcome(cat, catResults[cat]!); // still the category's own answer (gear dedup/routing run below)
           }
         }
       }
@@ -1903,8 +1918,9 @@ export class GameDataExtractor {
           else if (!cats.includes(cat)) cats.push(cat);
         };
         // Every other costed (purchasable) category claims names, incl. ammunition and weapon-attachments.
+        // Epic #361 (C2): a category kept from the snapshot writes the snapshot rows, so those are what it claims.
         for (const cat of COSTED_CATEGORIES.filter(c => c !== 'gear')) {
-          for (const item of catResults[cat]?.items ?? []) {
+          for (const item of (keepsSnapshot(cat) ? snapshot?.items[cat] : catResults[cat]?.items) ?? []) {
             const name = (item as { name?: string }).name;
             if (typeof name !== 'string' || !name) continue;
             claim(meaningNameKey(name), cat);
@@ -1989,6 +2005,14 @@ export class GameDataExtractor {
             if (!runCategories.has(target)) {
               routingDrops.push({ name: itemName, target, ajv_errors: 'target category not in this run', original_item: buildOriginalItem() });
               console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' not kept: ${target} is not part of this run`);
+              continue;
+            }
+            // Epic #361 (C1): a category kept from the snapshot (its own answer failed or was empty) writes the snapshot
+            // rows only. A row routed into it is dropped and listed, never added: adding it would either replace the
+            // good rows or mix one fresh row into the previous answer; the next successful run routes it again.
+            if (keepsSnapshot(target)) {
+              routingDrops.push({ name: itemName, target, ajv_errors: 'target category kept from the previous file', original_item: buildOriginalItem() });
+              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' not kept: ${target} keeps its previous items`);
               continue;
             }
 
@@ -2098,10 +2122,11 @@ export class GameDataExtractor {
       for (const cat of VALID_CATEGORIES) {
         let result = runCategories.has(cat) ? catResults[cat] : undefined;
         // #358: an upgrade run never writes [] or a partial answer over a category's good items; it keeps the snapshot
-        // copy. A category that failed (whole or some chunks), or came back empty over a non-empty snapshot, keeps it.
-        if (keepsSnapshot(cat, result)) {
+        // copy. A category that failed (whole or some chunks), or came back empty over a non-empty snapshot, keeps it
+        // (decided from its own answer, before gear routing: epic #361 C1).
+        if (result && keepsSnapshot(cat)) {
           console.warn('[GameDataExtractor] Upgrade run: %s failed or found no items; keeping the previous items', cat);
-          if (result && failedResult(result) && snapshot?.needs.includes(cat)) upgradeCarriedForFailure = true;
+          if (ownOutcome.get(cat)?.failed && snapshot?.needs.includes(cat)) upgradeCarriedForFailure = true;
           result = undefined;
           finalCarried.add(cat);
         }
@@ -2118,17 +2143,26 @@ export class GameDataExtractor {
         }
       }
 
+      // #358: stamp only when this run covers what the file still needed and none of it was kept because it failed
+      // (the next boot retries that); otherwise keep the file's own value.
+      const stamped = !targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c)));
+      // Epic #361 (C3): a run whose stamp is withheld for a failure counts one attempt at this UPGRADE_VERSION (an
+      // older version's count restarts at 1); upgradeCategories stops automatic runs at UPGRADE_MAX_ATTEMPTS.
+      const prevAttempts = snapshot?.upgradeAttempts;
+      const upgradeAttempts = stamped ? undefined
+        : upgradeCarriedForFailure
+          ? { version: UPGRADE_VERSION, count: (prevAttempts?.version === UPGRADE_VERSION ? prevAttempts.count : 0) + 1 }
+          : prevAttempts && { ...prevAttempts };
       // normalization_version and normalization_warnings are written unconditionally here,
       // intentionally overwriting any stale values from the existing JSON (targetCategories path).
       expansion.extraction_metadata = {
         ...metaByCategory,
         extracted_at: new Date().toISOString(),
         normalization_version: NORMALIZATION_VERSION,
-        // #358: stamp only when this run covers what the file still needed and none of it was kept because it failed
-        // (the next boot retries that); otherwise keep the file's own value.
-        ...(!targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c)))
+        ...(stamped
           ? { upgrade_version: UPGRADE_VERSION }
           : snapshot?.upgradeVersion !== undefined ? { upgrade_version: snapshot.upgradeVersion } : {}),
+        ...(upgradeAttempts ? { upgrade_attempts: upgradeAttempts } : {}),
         normalization_warnings: normWarnings,
         // Set before the final write so it is persisted (it used to be assigned after the write and lost).
         ...(expectedCategories?.size ? { expected_categories: [...expectedCategories] } : {}),

@@ -476,6 +476,15 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       return;
     }
 
+    // Epic #361 (S1): GameDataService drops a stored row that fails the guard (tagged with its source, proto keys
+    // stripped, as it loads it), and the overlay then skips its corrections forever (rawHeld): refuse even a
+    // patch that would make the row valid (fixed text).
+    const stored = { ...stripProtoKeys(items[idx] as Record<string, unknown>), source: slug };
+    if (!CATALOG_VALIDATORS[category as CatalogCategory](stored)) {
+      res.status(400).json({ error: 'Stored item failed catalog validation' });
+      return;
+    }
+
     // #359: a DELETE removing this name must not get a correction inserted under it (synchronous, before the insert)
     rejectIfDeletingName(slug);
     const old_value = String((items[idx] as Record<string, unknown>)[field] ?? '');

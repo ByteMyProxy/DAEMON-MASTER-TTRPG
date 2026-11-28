@@ -82,6 +82,13 @@ const validateExtractionMetadata = ajv.compile({
     expected_categories:     { type: 'array', items: { type: 'string' } },
     normalization_version:   { type: 'number' },
     upgrade_version:         { type: 'number' },   // #358
+    // epic #361 (C3): failed automatic upgrade runs at one UPGRADE_VERSION
+    upgrade_attempts:        {
+      type: 'object',
+      properties: { version: { type: 'number' }, count: { type: 'number' } },
+      required: ['version', 'count'],
+      additionalProperties: false,
+    },
     normalization_warnings:  { type: 'array' },
   },
   required: ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'extracted_at'],

@@ -4,9 +4,21 @@ import { COSTED_CATEGORIES } from '../services/extractorRules.js';
 
 /** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
 export const UPGRADE_SCAN_MAX_ROWS = 2000;
+/** Epic #361 (C3): failed automatic upgrade runs allowed per UPGRADE_VERSION (`extraction_metadata.upgrade_attempts`). */
+export const UPGRADE_MAX_ATTEMPTS = 3;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
+
+/** `extraction_metadata.upgrade_attempts` when it is `{ version, count }` with finite numbers, else undefined. */
+export function readUpgradeAttempts(meta: unknown): { version: number; count: number } | undefined {
+  const a = isRecord(meta) ? own(meta, 'upgrade_attempts') : undefined;
+  if (!isRecord(a)) return undefined;
+  const version = own(a, 'version');
+  const count = own(a, 'count');
+  return typeof version === 'number' && Number.isFinite(version) && typeof count === 'number' && Number.isFinite(count)
+    ? { version, count } : undefined;
+}
 
 /**
  * #358: categories an expansion file current by `normalization_version` still needs re-extracted, from its data:
@@ -15,9 +27,10 @@ const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o
  * - `programs` (Core Rulebook only, `CORE_SLUG`) when a combat program has no `stats` object (#261);
  * - every costed category when a non-precedence costed category holds two rows with the same `meaningNameKey` (#357:
  *   the gear cross-category claims need every costed category in the run).
- * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, and for any shape `readExpansionSnapshot`
- * would reject (so a hand-edited file never ends a book `error` at boot). Own properties only; at most
- * UPGRADE_SCAN_MAX_ROWS rows per category; keys only in a Set. Result in `CATALOG_CATEGORIES` order.
+ * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
+ * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
+ * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
+ * properties only; at most UPGRADE_SCAN_MAX_ROWS rows per category; keys only in a Set. Result in `CATALOG_CATEGORIES` order.
  */
 export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourceName: string): CatalogCategory[] {
   if (!isRecord(parsed)) return [];
@@ -30,6 +43,8 @@ export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourc
   const m: Record<string, unknown> = meta ?? {};
   const stamp = own(m, 'upgrade_version');
   if (typeof stamp === 'number' && stamp >= currentUpgrade) return [];
+  const attempts = readUpgradeAttempts(m);
+  if (attempts && attempts.version === currentUpgrade && attempts.count >= UPGRADE_MAX_ATTEMPTS) return [];
 
   const rows = (c: CatalogCategory): unknown[] => {
     const arr = own(parsed, c);

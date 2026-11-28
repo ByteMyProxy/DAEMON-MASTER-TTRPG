@@ -1,5 +1,6 @@
 import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
 import type { ExtractionMetadata } from '../../shared/types/rag.js';
+import { readUpgradeAttempts } from './extractionUpgrade.js';
 
 /** Fixed text stored in suspicious_reason when a success category turns out to hold no items (#281). */
 export const MISMATCH_REASON = 'recorded count did not match items; re-extract';
@@ -156,6 +157,8 @@ function projectTopLevel(meta: Record<string, unknown>, out: Record<string, unkn
     const v = own(meta, k);
     if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
   }
+  const attempts = readUpgradeAttempts(meta);
+  if (attempts) out.upgrade_attempts = attempts;
 }
 
 /** `/:id/status`: per-category counts, status, fixed reasons, allowlisted derived_fields, length-only arrays. */

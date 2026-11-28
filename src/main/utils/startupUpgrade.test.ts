@@ -7,7 +7,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { claimForRenorm, upgradeCategories } from './startupExtraction.js';
-import { UPGRADE_SCAN_MAX_ROWS } from './extractionUpgrade.js';
+import { UPGRADE_SCAN_MAX_ROWS, UPGRADE_MAX_ATTEMPTS } from './extractionUpgrade.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 const CORE = 'cyberpunk-red';
@@ -62,6 +62,19 @@ describe('upgradeCategories (#358)', () => {
     (f.extraction_metadata as Record<string, unknown>).upgrade_version = UPGRADE;
     f.programs = [{ name: 'Sword', type: 'attacker' }];
     expect(upgradeCategories(f, UPGRADE, CORE)).toEqual([]);
+  });
+
+  it('(C3) the attempt cap for the current UPGRADE_VERSION ends automatic upgrades; another version does not count', () => {
+    expect(UPGRADE_MAX_ATTEMPTS).toBe(3);
+    const withAttempts = (attempts: unknown) => {
+      const f = withoutLifepath();
+      (f.extraction_metadata as Record<string, unknown>).upgrade_attempts = attempts;
+      return f;
+    };
+    expect(upgradeCategories(withAttempts({ version: UPGRADE, count: 2 }), UPGRADE, CORE)).toEqual(['lifepath']);
+    expect(upgradeCategories(withAttempts({ version: UPGRADE, count: 3 }), UPGRADE, CORE)).toEqual([]);
+    expect(upgradeCategories(withAttempts({ version: UPGRADE - 1, count: 3 }), UPGRADE, CORE)).toEqual(['lifepath']);
+    expect(upgradeCategories(withAttempts('3'), UPGRADE, CORE)).toEqual(['lifepath']);
   });
 
   it('a clean unstamped file needs nothing; precedence categories may repeat a meaning key', () => {
