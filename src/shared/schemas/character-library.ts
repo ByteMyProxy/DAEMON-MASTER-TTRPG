@@ -91,8 +91,9 @@ const armorSchema = {
   additionalProperties: false
 };
 
-/** Upper bound of a character's money (schema maximum); the inventory seed caps a refunded balance at it too. */
-export const MAX_CHARACTER_MONEY = 100000000;
+// Lives in an Ajv-free module so the renderer can import it (#344); re-exported for the server callers.
+import { MAX_CHARACTER_MONEY } from './moneyLimits.js';
+export { MAX_CHARACTER_MONEY };
 
 /** characters.data CHECK(length(data) <= 65536). Compare with JS `length` (UTF-16 units >= SQLite characters): stricter. */
 export const MAX_CHARACTER_DATA_LENGTH = 65536;

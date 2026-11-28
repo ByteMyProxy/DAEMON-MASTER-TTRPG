@@ -8,6 +8,8 @@ import type {
   GearItem,
 } from '@shared/types/character';
 import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
+// Call-time only (no top-level use in either module), so this import cycle with compliance.ts is safe.
+import { computeEquipmentBudget } from './compliance';
 
 export interface FashionItem {
   name: string;
@@ -31,6 +33,9 @@ export interface WizardState {
   fashionItems: FashionItem[];
   programSelections: ProgramSelection[];
   sourcebookFilter: 'all' | string;
+  /** #344 edit mode: equipment spend of the character as loaded; money then moves only by the change since load.
+   *  Absent in create mode. Renderer-only: never part of the saved character. */
+  spentAtLoad?: number;
 }
 
 export type WizardAction =
@@ -514,7 +519,7 @@ export function wizardReducer(
  * Maps stored character data back into the wizard's state shape.
  */
 export function buildWizardStateFromCharacter(character: CyberpunkCharacter): WizardState {
-  return {
+  const state: WizardState = {
     step: 0,
     character: {
       name: character.name,
@@ -556,6 +561,10 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       }),
     sourcebookFilter: 'all',
   };
+  // #344: the spend as loaded (catalog hydrated by CatalogGate before the wizard renders). A sourcebook import while
+  // the wizard is open re-prices previously unpriced items and shifts the delta by their price (same cliff as the
+  // creation rule); accepted limitation.
+  return { ...state, spentAtLoad: computeEquipmentBudget(state).spent };
 }
 
 export function isFieldLocked(state: WizardState, fieldPath: string): boolean {
