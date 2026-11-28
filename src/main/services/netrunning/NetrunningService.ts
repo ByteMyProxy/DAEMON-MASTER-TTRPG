@@ -18,6 +18,7 @@ import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { GameDataService } from '../GameDataService.js';
+import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { getDataDir } from '../../utils/dataDir.js';
 
 const ajv = new Ajv();
@@ -280,10 +281,13 @@ export class NetrunningService {
   /**
    * Rolls damage for an attacker program against an ICE node.
    * Parses the program's effect field to determine dice (e.g. "3d6 REZ to a Black ICE Program,
-   * or 2d6 REZ to a Non-Black ICE Program"). Falls back to 2d6 if no pattern matches.
+   * or 2d6 REZ to a Non-Black ICE Program"). Returns undefined (never invented dice) when the program is not in
+   * the catalog, is a #258 template row (never rulebook data), or its effect has no damage pattern.
    */
-  private getDamageExpression(effect: string | undefined, isBlackIce: boolean): string {
-    if (!effect) return '2d6';
+  private getDamageExpression(program: NetrunnerProgram | null | undefined, isBlackIce: boolean): string | undefined {
+    if (!program || program.source === 'template') return undefined;
+    const effect = program.effect;
+    if (!effect) return undefined;
     const dual = effect.match(
       /(\d+)d(\d+)\s+REZ\s+to\s+a\s+(Black ICE|Non-Black ICE).*?or\s+(\d+)d(\d+)/i
     );
@@ -294,7 +298,7 @@ export class NetrunningService {
     }
     const simple = effect.match(/(\d+)d(\d+)\s+(?:REZ|damage)\s+to\s+a\s+Program/i);
     if (simple) return `${simple[1]}d${simple[2]}`;
-    return '2d6';
+    return undefined;
   }
 
 
@@ -1059,8 +1063,11 @@ Return ONLY the JSON array, no markdown fences.`;
           if (success) {
             const catalogEntry = attackingProgram ? this.gameDataService.getProgramByName(attackingProgram.name) : null;
             const isBlackIce = (VALID_ICE_TYPES as readonly string[]).includes(activeIce.type);
-            const diceExpr = this.getDamageExpression(catalogEntry?.effect, isBlackIce);
-            log += ` — HIT — Roll ${diceExpr} damage`;
+            const diceExpr = this.getDamageExpression(catalogEntry, isBlackIce);
+            const inCatalog = !!catalogEntry && catalogEntry.source !== 'template';
+            log += diceExpr ? ` — HIT — Roll ${diceExpr} damage`
+              : inCatalog ? ' — HIT — damage unknown (no damage in catalog entry)'
+              : ' — HIT — damage unknown (program not in catalog)';
           } else {
             // Miss — ICE does NOT get a free counterattack. ICE acts on its own turn (Defend chip next round).
             log += ` — MISS`;

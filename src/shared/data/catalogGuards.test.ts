@@ -242,6 +242,25 @@ describe('#261 programs guard: stats ranges (iceStats.ts)', () => {
   });
 });
 
+describe('programs guard: slot and name bounds (netrun state schema, epic #249 hardening)', () => {
+  const P = { name: 'Synthetic Blade', type: 'attacker', cost: 50, availability: 'costly', slot_cost: 1, stats: { atk: 1, def: 0, rez: 0 } };
+  const ok = (extra: Record<string, unknown>) => CATALOG_VALIDATORS.programs({ ...P, ...extra });
+  it('accepts slot_cost and slots 0-20 and a 100-char name', () => {
+    expect(ok({ slot_cost: 0, slots: 0 })).toBe(true);
+    expect(ok({ slot_cost: 20, slots: 20 })).toBe(true);
+    expect(ok({ name: 'x'.repeat(100) })).toBe(true);
+  });
+  it('rejects slot_cost or slots above 20, negative, fractional or non-finite', () => {
+    for (const v of [21, -1, 1.5, Infinity, NaN, 1e9]) {
+      expect(ok({ slot_cost: v })).toBe(false);
+      expect(ok({ slots: v })).toBe(false);
+    }
+  });
+  it('rejects a name over 100 characters', () => {
+    expect(ok({ name: 'x'.repeat(101) })).toBe(false);
+  });
+});
+
 describe('dedupNameKey input cap (#261 security run-2)', () => {
   it('caps the input before NFKC so a hostile name cannot expand without bound', async () => {
     const { dedupNameKey, DEDUP_NAME_KEY_MAX_INPUT } = await import('../types/gamedata.js');

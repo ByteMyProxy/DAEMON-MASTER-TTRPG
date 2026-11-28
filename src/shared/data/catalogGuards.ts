@@ -207,14 +207,23 @@ function isFashion(i: unknown): i is CatalogItemMap['fashion'] {
 // #261: PROGRAMS_SCHEMA (GameDataExtractor.ts) is as strict as this guard: `type` is required and combat
 // programs (booster/defender/attacker/black_ice) require `stats` + `slot_cost`; the extractor also runs this
 // guard on every programs row (passesSchema). Do not loosen here.
+/**
+ * Program slot counts: integers 0-20, and program names at most 100 chars. These are the netrun state schema caps
+ * (src/shared/schemas/world-state.ts, programs[].slots 0-20 and programs[].name maxLength 100), which a catalog row
+ * reaches through deriveActivePrograms. PROGRAMS_SCHEMA (GameDataExtractor.ts) uses the same bounds (parity).
+ */
+const PROGRAM_NAME_MAX = 100;
+const optProgramSlots = (v: unknown): boolean => v === undefined || (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 20);
+
 function isProgram(i: unknown): i is CatalogItemMap['programs'] {
   if (!(isRec(i) && base(i) &&
+    str(i.name, PROGRAM_NAME_MAX) &&
     oneOf(i.type, PROGRAM_TYPES) &&
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
     optStr(i.class, 100) &&
-    optNum(i.slot_cost) &&
-    optNum(i.slots) &&
+    optProgramSlots(i.slot_cost) &&
+    optProgramSlots(i.slots) &&
     optStr(i.effect, 2000) &&
     optStr(i.description, 2000) &&
     optStr(i.icon, 1000) &&

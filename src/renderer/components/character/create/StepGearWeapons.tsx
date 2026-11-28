@@ -17,6 +17,7 @@ import { WeaponTooltip } from './ItemTooltip';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
+import { programSlots } from './slotCount';
 import type { StepProps } from './WizardShell';
 import type { CharacterWeapon } from '@shared/types/character';
 import type { Weapon, NetrunnerProgram, Gear, Fashion } from '@shared/types/gamedata';
@@ -580,7 +581,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       selected={alreadySelected}
                       onAdd={alreadySelected ? undefined : () => dispatch({
                         type: 'ADD_PROGRAM',
-                        program: { name: p.name, cost: p.cost, type: p.type, slot_cost: p.slot_cost ?? 0 },
+                        program: { name: p.name, cost: p.cost, type: p.type, slot_cost: programSlots(p) },
                       })}
                       onRemove={alreadySelected ? () => {
                         const idx = state.programSelections.findIndex((s) => s.name === p.name);
@@ -590,9 +591,9 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                       <p className="text-xs text-text-muted line-clamp-2">{p.effect}</p>
                       <div className="flex gap-1 flex-wrap mt-1">
                         <Badge variant="outline" className="text-xs">{p.class}</Badge>
-                        {(p.slot_cost ?? 0) > 0 && (
+                        {programSlots(p) > 0 && (
                           <Badge variant="outline" className="text-xs">
-                            {p.slot_cost} slot{p.slot_cost !== 1 ? 's' : ''}
+                            {programSlots(p)} slot{programSlots(p) !== 1 ? 's' : ''}
                           </Badge>
                         )}
                         {p.stats && (

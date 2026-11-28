@@ -264,12 +264,12 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `name` | string | As printed (<=200) |
+| `name` | string | As printed (<=100, the netrun state schema cap) |
 | `type` | enum | `booster`, `defender`, `attacker`, `black_ice`, `cyberdeck`, `hardware`, `demon`, `utility`; required |
 | `class` | string? | Class cell as printed, without any "Icon:" text (<=100) |
 | `cost`, `availability` | number, enum | From the Cost cell |
-| `slot_cost` | number | Combat types: derived from the rule as written (Core Rulebook p.371: "Black ICE takes up 2 Option Slots in a Cyberdeck. All other Programs take 1 Option Slot."); hardware keeps its printed value ("one Option Slot unless otherwise noted") |
-| `slots` | number? | Option slots a Cyberdeck provides |
+| `slot_cost` | number | Combat types: derived from the rule as written (Core Rulebook p.371: "Black ICE takes up 2 Option Slots in a Cyberdeck. All other Programs take 1 Option Slot."); hardware keeps its printed value ("one Option Slot unless otherwise noted"). Integer 0-20 |
+| `slots` | number? | Option slots a Cyberdeck provides. Integer 0-20 |
 | `stats` | object | Combat types only: `{ atk, def, rez }` integers (ATK/DEF 0-20, REZ 0-100); Black ICE also `per`, `spd` (0-20) and REZ 1-100. Removed from non-combat types |
 | `effect`, `description`, `notes`, `icon` | string? | Prose (<=2000/2000/1000/1000) |
 

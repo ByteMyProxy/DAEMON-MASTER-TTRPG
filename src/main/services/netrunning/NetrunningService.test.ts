@@ -515,6 +515,49 @@ describe('NetrunningService', () => {
       expect(damageResult.log).toContain('DAMAGE');
     });
 
+    describe('attack HIT damage text (never invents dice for a program missing from the catalog)', () => {
+      async function diveWithProgram(programName: string) {
+        const campaign = await createCampaign();
+        const floors: NetFloor[] = [{
+          level: '0',
+          floor_type: 'black_ice',
+          ice: [{ name: 'WEAK_ICE', type: 'wisp', status: 'active', per: 4, spd: 4, atk: 6, def: 5, rez: { current: 10, max: 10 } }],
+        }];
+        await service.saveArchitecture(campaign.id, 'test', floors);
+        await service.initiateDive(campaign.id, 'test');
+        const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
+        const ws = JSON.parse(fs.readFileSync(wsPath, 'utf8'));
+        ws.netrun_state.programs = [
+          { name: programName, type: 'attacker', active: false, rez_cost: 0, rez: null, slots: 1, status: 'ready' },
+        ];
+        await writeJsonAtomic(wsPath, ws, TEST_DIR);
+        return campaign;
+      }
+
+      it('a catalog attacker keeps its parsed dice (Sword vs Black ICE: 3d6)', async () => {
+        const campaign = await diveWithProgram('Sword');
+        const res = await service.resolveICEEncounter(campaign.id, 'attack', 'Sword', undefined, createSeededRng([10]));
+        expect(res.success).toBe(true);
+        expect(res.log).toContain('HIT — Roll 3d6 damage');
+      });
+
+      it('a catalog program whose effect has no damage dice logs fixed text and no dice (DeckKRASH)', async () => {
+        const campaign = await diveWithProgram('DeckKRASH');
+        const res = await service.resolveICEEncounter(campaign.id, 'attack', 'DeckKRASH', undefined, createSeededRng([10]));
+        expect(res.success).toBe(true);
+        expect(res.log).toContain('HIT — damage unknown (no damage in catalog entry)');
+        expect(res.log).not.toMatch(/\d+d\d+/);
+      });
+
+      it('a program not in the catalog logs fixed text and no dice', async () => {
+        const campaign = await diveWithProgram('Synthetic Unlisted Program');
+        const res = await service.resolveICEEncounter(campaign.id, 'attack', 'Synthetic Unlisted Program', undefined, createSeededRng([10]));
+        expect(res.success).toBe(true);
+        expect(res.log).toContain('HIT — damage unknown (program not in catalog)');
+        expect(res.log).not.toMatch(/\d+d\d+/);
+      });
+    });
+
     it('should derez ICE when HP reaches 0', async () => {
       const campaign = await createCampaign();
 
