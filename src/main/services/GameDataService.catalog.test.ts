@@ -360,27 +360,26 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
     expect(rec.applied_at).not.toBeNull();
   });
 
-  // ── Programs per-item base fallback under skipBase (#261 scaffolding) ──────
-  it("skipBase + expansion programs without stats -> getBlackICEByType('hellhound') returns the base record; a valid extracted program with the same name wins", () => {
-    const extractedNoStats = { name: 'Hellhound', type: 'black_ice', cost: 500, availability: 'expensive', slot_cost: 2, effect: 'fire' };
-    const validExtractedKiller = { ...KILLER, stats: { ...KILLER.stats, atk: 99 } };
+  // ── Programs (#261): no per-item base fallback; core precedence over supplements ──────
+  const noStats = (p: Record<string, unknown>) => { const { stats: _s, ...rest } = p; return rest; };
+
+  it("skipBase + a valid extracted Killer and a stat-less Hellhound -> no base fallback: hellhound undefined, killer extracted, Armor absent", () => {
+    // atk 7 differs from the base Killer (6) and stays inside the 0-20 guard range
+    const validExtractedKiller = { ...KILLER, stats: { ...KILLER.stats, atk: 7 } };
     const { svc } = setup({
       base: { programs: [HELLHOUND, KILLER, ARMORER] },
-      expansions: { 'cyberpunk-red': { programs: [extractedNoStats, validExtractedKiller] } },
+      expansions: { 'cyberpunk-red': { programs: [noStats(HELLHOUND), validExtractedKiller] } },
     });
     svc.init();
-    const hh = svc.getBlackICEByType('hellhound');
-    expect(hh?.stats).toEqual(HELLHOUND.stats);
-    expect(hh?.source).toBe('cyberpunk-red');
-    expect(svc.getBlackICEByType('killer')?.stats?.atk).toBe(99);
-    const progNames = names(svc.getPrograms()).map(n => n.toLowerCase());
-    expect(progNames.filter(n => n === 'killer')).toHaveLength(1);
-    expect(progNames.filter(n => n === 'hellhound')).toHaveLength(1);
-    expect(progNames.filter(n => n === 'armor')).toHaveLength(1);
+    expect(svc.getBlackICEByType('hellhound')).toBeUndefined();
+    expect(svc.getBlackICEByType('killer')?.stats?.atk).toBe(7);
+    const killer = svc.getProgramByName('Killer');
+    expect(killer?.stats?.atk).toBe(7);
+    expect(killer?.source).toBe('cyberpunk-red');
+    expect(names(svc.getPrograms())).toEqual(['Killer']);
   });
 
-  it('skipBase + all expansion programs invalid -> each base program name appears exactly once (T1-A2)', () => {
-    const noStats = (p: Record<string, unknown>) => { const { stats: _s, ...rest } = p; return rest; };
+  it('skipBase + zero valid core programs -> generic category fallback (until #255)', () => {
     const { svc } = setup({
       base: { programs: [HELLHOUND, KILLER, ARMORER] },
       expansions: { 'cyberpunk-red': { weapons: [W], programs: [noStats(HELLHOUND), noStats(KILLER)] } },
@@ -389,27 +388,91 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
     expect(names(svc.getPrograms()).sort()).toEqual(['Armor', 'Hellhound', 'Killer']);
   });
 
-  it('skipBase: item_remove corrections aimed at stat-less extracted programs do NOT delete the base fallback records (production regression)', () => {
-    // Production state seen on the live container: the core expansion's combat programs have no stats
-    // (invalid), and 24 active item_remove corrections target those names. The base fallback must survive them.
-    const noStats = (p: Record<string, unknown>) => { const { stats: _s, ...rest } = p; return rest; };
+  it('skipBase: item_remove removes a valid extracted program; a removal whose target was dropped is marked applied (findIndex -1, T1 #8); no base program appears', () => {
     const extractedDeck = { name: 'Extracted Deck', type: 'cyberdeck', cost: 1000, availability: 'expensive' };
     const { svc, store } = setup({
       base: { programs: [HELLHOUND, KILLER, ARMORER] },
-      expansions: { 'cyberpunk-red': { programs: [noStats(HELLHOUND), noStats(KILLER), noStats(ARMORER), extractedDeck] } },
+      expansions: { 'cyberpunk-red': { programs: [KILLER, noStats(ARMORER), extractedDeck] } },
       withStore: true,
     });
     const rKiller = store!.insertRemove({ sourcebook_slug: 'cyberpunk-red', category: 'programs', item_name: 'Killer', source: 'manual' });
     const rArmor = store!.insertRemove({ sourcebook_slug: 'cyberpunk-red', category: 'programs', item_name: 'Armor', source: 'manual' });
-    const rDeck = store!.insertRemove({ sourcebook_slug: 'cyberpunk-red', category: 'programs', item_name: 'Extracted Deck', source: 'manual' });
     svc.init();
-    // Base records for the removed names are still served, with their full stats
-    expect(svc.getBlackICEByType('killer')?.stats).toEqual(KILLER.stats);
-    expect(names(svc.getPrograms()).sort()).toEqual(['Armor', 'Hellhound', 'Killer']);
-    // A removal for a name that exists only in the (valid) extracted data still takes effect
-    expect(names(svc.getPrograms())).not.toContain('Extracted Deck');
-    // None of the removals is left stale
-    for (const r of [rKiller, rArmor, rDeck]) expect(byId(store!, r.id).stale).toBe(0);
+    expect(names(svc.getPrograms())).toEqual(['Extracted Deck']);
+    expect(svc.getBlackICEByType('killer')).toBeUndefined();
+    expect(svc.getBlackICEByType('hellhound')).toBeUndefined();
+    for (const r of [rKiller, rArmor]) {
+      expect(byId(store!, r.id).stale).toBe(0);
+      expect(byId(store!, r.id).applied_at).not.toBeNull();
+    }
+  });
+
+  it('S1a: a supplement Black ICE never shadows the core one with the same (folded) name', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { svc } = setup({
+      expansions: {
+        'cyberpunk-red': { programs: [HELLHOUND] },
+        'synthetic-supplement': { programs: [{ ...HELLHOUND, stats: { ...HELLHOUND.stats, atk: 9 } }, { ...HELLHOUND, name: 'HELLHOUND\u00ae' }] },
+      },
+    });
+    svc.init();
+    expect(svc.getBlackICEByType('hellhound')?.stats).toEqual(HELLHOUND.stats);
+    expect(svc.getBlackICEByType('hellhound')?.source).toBe('cyberpunk-red');
+    expect(names(svc.getPrograms())).toEqual(['Hellhound']);
+    expect(warn.mock.calls.some(c => String(c[0]).includes('programs: dropped 2 supplement item(s)'))).toBe(true);
+  });
+
+  it('S1a: without a core file, dedupByPrecedence keeps the base program over a same-name supplement one', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { svc } = setup({
+      base: { programs: [HELLHOUND] },
+      expansions: { 'synthetic-supplement': { programs: [{ ...HELLHOUND, name: 'Hellhound\u2122', stats: { ...HELLHOUND.stats, atk: 9 } }] } },
+    });
+    svc.init();
+    expect(names(svc.getPrograms())).toEqual(['Hellhound']);
+    expect(svc.getBlackICEByType('hellhound')?.stats?.atk).toBe(6);
+    expect(warn.mock.calls.some(c => String(c[0]).includes('programs: dropped 1 item(s) from synthetic-supplement'))).toBe(true);
+  });
+
+  it('S1b: a stat-less core Hellhound blocks a valid supplement Hellhound; the log line carries counts only', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { svc } = setup({
+      expansions: {
+        'cyberpunk-red': { programs: [noStats(HELLHOUND), KILLER] },
+        'synthetic-supplement': { programs: [HELLHOUND, { ...ARMORER, name: 'Synthetic Supplement Armor' }] },
+      },
+    });
+    svc.init();
+    expect(svc.getBlackICEByType('hellhound')).toBeUndefined();
+    expect(names(svc.getPrograms()).sort()).toEqual(['Killer', 'Synthetic Supplement Armor']);
+    const line = warn.mock.calls.map(c => String(c[0])).find(m => m.includes('core program row'));
+    expect(line).toBe('[GameDataService] programs: dropped 1 supplement item(s) whose name matches a core program row');
+  });
+
+  it('S1b: without a core file a supplement program is kept', () => {
+    const { svc } = setup({ base: { programs: [KILLER] }, expansions: { 'synthetic-supplement': { programs: [HELLHOUND] } } });
+    svc.init();
+    expect(svc.getBlackICEByType('hellhound')?.source).toBe('synthetic-supplement');
+  });
+
+  it('S1a: an overlay upsert that re-creates a colliding program name is marked stale (invalid_item)', () => {
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { programs: [HELLHOUND, KILLER] } }, withStore: true });
+    const c = upsert(store!, 'programs', 'Hellhound\u00ae', JSON.stringify({ ...HELLHOUND, name: 'Hellhound\u00ae', stats: { ...HELLHOUND.stats, atk: 9 } }));
+    svc.init();
+    expect(byId(store!, c.id).stale).toBe(1);
+    expect(byId(store!, c.id).stale_reason).toBe('invalid_item');
+    expect(names(svc.getPrograms())).toEqual(['Hellhound', 'Killer']);
+    expect(svc.getBlackICEByType('hellhound')?.stats?.atk).toBe(6);
+  });
+
+  it('collides() now covers programs, but an upsert replacing its own same-name target still applies', () => {
+    const { svc, store } = setup({ expansions: { 'cyberpunk-red': { programs: [HELLHOUND, KILLER] } }, withStore: true });
+    const c = upsert(store!, 'programs', 'Hellhound', JSON.stringify({ ...HELLHOUND, stats: { ...HELLHOUND.stats, atk: 7 } }));
+    svc.init();
+    expect(byId(store!, c.id).stale).toBe(0);
+    expect(byId(store!, c.id).applied_at).not.toBeNull();
+    expect(svc.getBlackICEByType('hellhound')?.stats?.atk).toBe(7);
+    expect(names(svc.getPrograms())).toEqual(['Hellhound', 'Killer']);
   });
 
   // ── Critical injuries: normalization + correction keys ─────────────────────

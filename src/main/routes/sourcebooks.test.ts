@@ -866,6 +866,44 @@ describe('GET /api/sourcebooks/:id/items — corrupted metadata guard', () => {
   });
 });
 
+// ── #261 LOW (A04/A05): programs metadata name lists are bounded ─────────────
+describe('GET /api/sourcebooks/:id/items — #261 programs metadata name lists', () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `Synthetic Program ${i}`);
+  const expansion = (programsMeta: Record<string, unknown>) => JSON.stringify({
+    extraction_metadata: {
+      weapons: { count: 0, status: 'success' }, cyberware: { count: 0, status: 'success' },
+      gear: { count: 0, status: 'success' }, armor: { count: 0, status: 'success' },
+      fashion: { count: 0, status: 'success' }, extracted_at: '2026-11-28T00:00:00.000Z',
+      programs: { count: 1, status: 'success', ...programsMeta },
+    },
+    weapons: [], cyberware: [], gear: [], armor: [], fashion: [],
+    programs: [{ name: 'Synthetic Program 0', type: 'utility', cost: 1, availability: 'cheap' }],
+  });
+
+  beforeEach(() => { vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any); });
+
+  async function programsFor(meta: Record<string, unknown>) {
+    vi.mocked(fs.readFile).mockResolvedValue(expansion(meta) as any);
+    const res = await request(buildApp(buildServicesForItems('extraction_complete')))
+      .get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/items?category=programs`);
+    expect(res.status).toBe(200);
+    return res.body.programs as unknown[];
+  }
+
+  it('50 table_conflict_names and 50 unverified_stats_names pass', async () => {
+    expect(await programsFor({ table_conflict_names: names(50), unverified_stats_names: names(50) })).toHaveLength(1);
+  });
+
+  it('51 table_conflict_names are rejected (metadata guard returns empty arrays)', async () => {
+    expect(await programsFor({ table_conflict_names: names(51) })).toEqual([]);
+  });
+
+  it('51 unverified_stats_names, or one name over 200 chars, are rejected', async () => {
+    expect(await programsFor({ unverified_stats_names: names(51) })).toEqual([]);
+    expect(await programsFor({ unverified_stats_names: ['x'.repeat(201)] })).toEqual([]);
+  });
+});
+
 // ── #258 templates; #353: a 'template' row gets no pass-through ──────────
 describe('#258 templates', () => {
   it('GET /catalog?category=weapons drops a source "template" row like any disabled source (#353)', async () => {

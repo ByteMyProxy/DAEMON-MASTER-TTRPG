@@ -66,6 +66,9 @@ const EXTRACTION_CATEGORY_SCHEMA = {
     status:   { type: 'string' },
     incomplete_reason: { type: 'string' },                       // #259: fewer rows than the book prints
     derived_fields:    { type: 'array', items: { type: 'string' } }, // #259: fields set in code, not by the LLM
+    // #261 (programs): names only, bounded
+    table_conflict_names:   { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 200 } },
+    unverified_stats_names: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 200 } },
   },
   required: ['count', 'status'],
 };

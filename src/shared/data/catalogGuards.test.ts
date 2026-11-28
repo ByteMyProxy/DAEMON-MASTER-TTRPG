@@ -139,7 +139,15 @@ describe('catalog key helpers', () => {
     expect(precedenceKey('critical-injuries', LOST_EYE)).toBe('head|2');
     expect(precedenceKey('skills', { name: 'Martial Arts' })).toBe('martial arts');
     expect(precedenceKey('weapons', { name: 'Very Heavy Pistol' })).toBeUndefined();
-    expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills', 'lifepath']);
+    expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills', 'lifepath', 'programs']);
+  });
+
+  it('#261 S1a: precedenceKey for programs is dedupNameKey(name) (trademark signs, NFKC, whitespace, case folded)', () => {
+    expect(precedenceKey('programs', { name: '  Hell\u00aehound ' })).toBe('hellhound');
+    expect(precedenceKey('programs', { name: 'Hellhound' })).toBe(precedenceKey('programs', { name: 'HELLHOUND' }));
+    expect(precedenceKey('programs', { name: 'Black  ICE\u2122' })).toBe('black ice');
+    expect(precedenceKey('programs', { name: 5 })).toBeUndefined();
+    expect(precedenceKey('programs', { name: {} })).toBeUndefined();
   });
 
   it('returns undefined for {location:{toString:1}, roll:[7]} (never stringifies objects)', () => {
@@ -206,5 +214,40 @@ describe('CATALOG_VALIDATORS.armor sp/hp', () => {
 
   it('rejects a row with neither sp nor hp', () => {
     expect(isArmor(ARMOR)).toBe(false);
+  });
+});
+
+describe('#261 programs guard: stats ranges (iceStats.ts)', () => {
+  const P = { name: 'Synthetic Blade', type: 'attacker', cost: 50, availability: 'costly', slot_cost: 1, stats: { atk: 1, def: 0, rez: 0 } };
+  const ok = (stats: Record<string, unknown>) => CATALOG_VALIDATORS.programs({ ...P, stats });
+  it('accepts stats in range', () => {
+    expect(ok({ atk: 20, def: 0, rez: 100 })).toBe(true);
+    expect(ok({ per: 0, spd: 20, atk: 1, def: 2, rez: 7 })).toBe(true);
+  });
+  it('rejects out-of-range, negative or non-finite stats', () => {
+    expect(ok({ atk: 21, def: 0, rez: 0 })).toBe(false);
+    expect(ok({ atk: -1, def: 0, rez: 0 })).toBe(false);
+    expect(ok({ atk: 1, def: 0, rez: 101 })).toBe(false);
+    expect(ok({ atk: 1, def: 0, rez: -1 })).toBe(false);
+    expect(ok({ atk: 1, def: 0, rez: 0, per: 21 })).toBe(false);
+    expect(ok({ atk: 1, def: 0, rez: 0, spd: Infinity })).toBe(false);
+  });
+  it('rejects non-integer stats and Black ICE REZ 0 (schema parity, security run-2)', () => {
+    expect(ok({ atk: 1.5, def: 0, rez: 0 })).toBe(false);
+    expect(ok({ atk: 1, def: 0, rez: 7.5 })).toBe(false);
+    expect(ok({ atk: 1, def: 0, rez: 0, per: 2.5 })).toBe(false);
+    const ice = { ...P, type: 'black_ice', slot_cost: 2 };
+    expect(CATALOG_VALIDATORS.programs({ ...ice, stats: { per: 4, spd: 6, atk: 2, def: 2, rez: 0 } })).toBe(false);
+    expect(CATALOG_VALIDATORS.programs({ ...ice, stats: { per: 4, spd: 6, atk: 2, def: 2, rez: 15 } })).toBe(true);
+  });
+});
+
+describe('dedupNameKey input cap (#261 security run-2)', () => {
+  it('caps the input before NFKC so a hostile name cannot expand without bound', async () => {
+    const { dedupNameKey, DEDUP_NAME_KEY_MAX_INPUT } = await import('../types/gamedata.js');
+    const key = dedupNameKey('ﷺ'.repeat(1_000_000));
+    // U+FDFA expands to 18 code units under NFKC; the key is bounded by the cap, not the input.
+    expect(key.length).toBeLessThanOrEqual(DEDUP_NAME_KEY_MAX_INPUT);
+    expect(dedupNameKey('Kevlar ®')).toBe(dedupNameKey('kevlar®'));
   });
 });

@@ -19,10 +19,14 @@ import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, countCompleteLifepathTables, preced
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
-import { AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, KEY_DENY, SKILL_CATEGORIES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
+import {
+  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, PROGRAM_TYPES, SKILL_CATEGORIES,
+  stripProtoKeys,
+} from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
+import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE } from './recovery/types.js';
 import {
   COSTED_CATEGORIES,
   CORE_SKILL_COUNT,
@@ -178,6 +182,81 @@ function costToAvailability(cost: number): string {
   return 'super_luxury';
 }
 
+/** #261: "Icon:" label inside a recovered program Class cell. No leading/trailing whitespace run (slices are trimmed),
+ *  so a failed match never rescans a whitespace run: one bounded `\s*` per "Icon" occurrence. */
+const PROGRAM_ICON_RE = /\bIcon\s*:/i;
+/** #261: a program Class cell is read up to this many chars (a real one, Icon text included, is a few hundred). */
+const MAX_PROGRAM_CLASS_CELL = 4000;
+/** #261: fixed routing drop reason for a gear row whose name a programs table row owns. */
+const PROGRAM_OWNED_BY_TABLE = 'program owned by its table row';
+/** #261: cap and per-name length of the programs metadata name lists (sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA). */
+const MAX_METADATA_NAMES = 50;
+const MAX_METADATA_NAME_CHARS = 200;
+
+/** #261: split a program Class cell into the class and the "Icon:" text of a recovered row (both trimmed). */
+export function splitProgramClassCell(cell: string): { cls: string; icon: string } {
+  const capped = cell.slice(0, MAX_PROGRAM_CLASS_CELL);
+  const m = PROGRAM_ICON_RE.exec(capped);
+  if (!m) return { cls: capped.trim(), icon: '' };
+  return { cls: capped.slice(0, m.index).trim(), icon: capped.slice(m.index + m[0].length).trim() };
+}
+
+/** PROGRAMS_SCHEMA name maxLength; table rows with longer names are skipped before keying. */
+export const PROGRAM_TABLE_NAME_MAX = 200;
+/**
+ * Upper bound on program table rows read from one book (security run-4). The Core Rulebook prints about 60 program
+ * rows (two copies plus recovered blocks); the cap only bounds a hostile import's memory for name keys.
+ */
+export const MAX_PROGRAM_TABLE_ROWS = 2000;
+const programKey = (item: unknown): string | undefined => precedenceKey('programs', item) || undefined;
+const hasStats = (item: unknown): boolean => isPlainObject(item) && isPlainObject(item.stats);
+const statsSignature = (stats: Record<string, unknown>): string =>
+  ['per', 'spd', 'atk', 'def', 'rez'].map(k => String(stats[k] ?? '')).join('|');
+
+/**
+ * #261 T1 #4: the Core Rulebook prints each program table twice, plus #273 recovered copies. Keep one table row per
+ * dedupNameKey: prefer a row outside a `dm:block` span, then a row with stats; ties keep the first row. A name whose
+ * copies disagree on stats (or whose winner has none while another copy has stats) is listed in conflictNames
+ * (capped). `inBlock[i]` is true when rows[i] was read inside a recovered block.
+ */
+function collapseProgramTableRows(rows: unknown[], inBlock: readonly boolean[]): { rows: unknown[]; conflictNames: string[] } {
+  const groups = new Map<string, number[]>();
+  rows.forEach((row, i) => {
+    const key = programKey(row);
+    if (key === undefined) return;
+    const g = groups.get(key);
+    if (g) g.push(i); else groups.set(key, [i]);
+  });
+  const out: unknown[] = [];
+  const conflictNames: string[] = [];
+  const rank = (i: number) => (inBlock[i] ? 0 : 2) + (hasStats(rows[i]) ? 1 : 0);
+  for (const idx of groups.values()) {
+    let best = idx[0];
+    for (const i of idx) if (rank(i) > rank(best)) best = i;
+    const winner = rows[best] as Record<string, unknown>;
+    out.push(winner);
+    const sigs = new Set(idx.filter(i => hasStats(rows[i]))
+      .map(i => statsSignature((rows[i] as Record<string, Record<string, unknown>>).stats)));
+    if ((sigs.size > 1 || (sigs.size > 0 && !hasStats(winner))) && conflictNames.length < MAX_METADATA_NAMES) {
+      conflictNames.push(String(winner.name).slice(0, MAX_METADATA_NAME_CHARS));
+    }
+  }
+  return { rows: out, conflictNames };
+}
+
+/**
+ * #261: field-level table authority for programs, applied after the LLM-wins merge of a matched row. The table
+ * row's `stats` replace the LLM's (a table row whose stat cells did not parse removes them, so the row is dropped
+ * and counted rather than kept with unverified numbers); its `class` replaces the LLM's; its `type` replaces the
+ * LLM's only when it is a combat type, so an LLM `demon`/`hardware` is never overwritten by the table's 'utility'.
+ */
+function programTableWins(merged: Record<string, unknown>, table: Record<string, unknown>): void {
+  if (isPlainObject(table.stats)) merged.stats = { ...table.stats };
+  else delete merged.stats;
+  if (typeof table.class === 'string') merged.class = table.class;
+  if (typeof table.type === 'string' && COMBAT_PROGRAM_TYPES.includes(table.type)) merged.type = table.type;
+}
+
 /** Build a category-typed item from parsed table row cells. Returns null if required fields missing. */
 function buildTableItem(
   category: ValidCategory,
@@ -185,7 +264,7 @@ function buildTableItem(
   cost: number,
   get: (keyword: string) => string,
   cols: string[],
-  _cells: string[],
+  cells: string[],
 ): unknown | null {
   switch (category) {
     case 'cyberware': {
@@ -239,14 +318,35 @@ function buildTableItem(
       return { name, category: 'Gear', cost, availability: costToAvailability(cost), ...(desc ? { description: desc } : {}) };
     }
     case 'programs': {
-      const classRaw = get('class').toLowerCase();
+      // #261 security run-3: a name over the schema's 200-char cap can never be valid; skip it before it is keyed
+      // (dedupNameKey/NFKC), so a hostile table cannot hold many large keys in the collapse and merge maps.
+      if (name.length > PROGRAM_TABLE_NAME_MAX) return null;
+      // #261: a recovered row (#273) carries "Icon: ..." inside the Class cell; split it off. A plain row's icon is a
+      // trailing merged cell beyond the header width, which is never read.
+      const { cls, icon } = splitProgramClassCell(get('class'));
+      const classRaw = cls.toLowerCase();
       const type = classRaw.includes('black ice') || classRaw.includes('black_ice') ? 'black_ice'
         : classRaw.includes('attacker') ? 'attacker'
         : classRaw.includes('defender') ? 'defender'
         : classRaw.includes('booster') ? 'booster'
         : 'utility';
+      // Stat columns by exact header name only ("Default" never feeds DEF); a cell parses only as 1-3 digits.
+      const stat = (key: string): number | undefined => {
+        const idx = cols.indexOf(key);
+        const cell = idx >= 0 ? (cells[idx] ?? '') : '';
+        return /^\d{1,3}$/.test(cell) ? Number(cell) : undefined;
+      };
+      const [atk, def, rez, per, spd] = [stat('atk'), stat('def'), stat('rez'), stat('per'), stat('spd')];
+      const stats = atk === undefined || def === undefined || rez === undefined ? undefined
+        : per !== undefined && spd !== undefined ? { per, spd, atk, def, rez } : { atk, def, rez };
       const effect = get('effect');
-      return { name, type, cost, availability: costToAvailability(cost), ...(effect ? { effect } : {}) };
+      return {
+        name, type, cost, availability: costToAvailability(cost),
+        ...(cls && cls.length <= 100 ? { class: cls } : {}),
+        ...(icon && icon.length <= 1000 ? { icon } : {}),
+        ...(stats ? { stats } : {}),
+        ...(effect ? { effect } : {}),
+      };
     }
     case 'vehicles': {
       const seatsRaw = parseFloat(get('seats'));
@@ -833,6 +933,21 @@ const CYBERWARE_SCHEMA = {
   additionalProperties: false,
 };
 
+// #261: PER/SPD/ATK/DEF 0-20, REZ 0-100 (non-ICE REZ is 0 or 7; Black ICE 1-100 via PROGRAMS_SCHEMA): the iceStats.ts ranges.
+const PROGRAM_STAT = { type: 'integer', minimum: 0, maximum: 20 };
+const PROGRAM_STATS_SCHEMA = {
+  type: 'object',
+  required: ['atk', 'def', 'rez'],
+  properties: {
+    per: PROGRAM_STAT,
+    spd: PROGRAM_STAT,
+    atk: PROGRAM_STAT,
+    def: PROGRAM_STAT,
+    rez: { type: 'integer', minimum: 0, maximum: 100 },
+  },
+  additionalProperties: false,
+};
+
 const GEAR_SCHEMA = {
   type: 'object',
   required: ['name', 'category', 'cost', 'availability'],
@@ -868,6 +983,8 @@ const GEAR_SCHEMA = {
     skill:       { type: 'string', maxLength: 100 },
     concealable: { type: 'boolean' },
     type:        { type: 'string', maxLength: 100 },  // weapon/cyberware/program sub-type as applicable
+    // Programs (#261): kept so a routed combat program passes the programs schema
+    stats:       PROGRAM_STATS_SCHEMA,
     // Cyberware
     humanity_loss: { type: 'string', maxLength: 50 },
     install:       { type: 'string', enum: ['mall', 'clinic', 'hospital'] },
@@ -898,22 +1015,43 @@ const FASHION_SCHEMA = {
   additionalProperties: false,
 };
 
+// #261: as strict as the shared isProgram guard (catalogGuards.ts): `type` is required and combat programs need
+// `stats` + `slot_cost` (slot_cost is derived in extractorRules.deriveFields before validation).
 const PROGRAMS_SCHEMA = {
   type: 'object',
-  required: ['name', 'cost', 'availability'],
+  required: ['name', 'type', 'cost', 'availability'],
   properties: {
     name: { type: 'string', maxLength: 200 },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
-    type: { type: 'string', enum: ['booster', 'defender', 'attacker', 'black_ice', 'cyberdeck', 'hardware', 'demon', 'utility'], maxLength: 100 },
+    type: { type: 'string', enum: [...PROGRAM_TYPES], maxLength: 100 },
+    class: { type: 'string', maxLength: 100 },
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
     slot_cost: { type: 'number', minimum: 0 },
     slots: { type: 'number', minimum: 0 },
+    stats: PROGRAM_STATS_SCHEMA,
     effect: { type: 'string', maxLength: 2000 },
     description: { type: 'string', maxLength: 2000 },
+    icon: { type: 'string', maxLength: 1000 },
     notes: { type: 'string', maxLength: 1000 },
   },
   additionalProperties: false,
+  allOf: [
+    {
+      if: { type: 'object', required: ['type'], properties: { type: { enum: [...COMBAT_PROGRAM_TYPES] } } },
+      then: { type: 'object', required: ['stats', 'slot_cost'] },
+    },
+    {
+      if: { type: 'object', required: ['type'], properties: { type: { const: 'black_ice' } } },
+      then: {
+        type: 'object',
+        required: ['stats'],
+        properties: {
+          stats: { type: 'object', required: ['per', 'spd'], properties: { rez: { type: 'integer', minimum: 1 } } },
+        },
+      },
+    },
+  ],
 };
 
 const VEHICLES_SCHEMA = {
@@ -1115,11 +1253,15 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
 
 /** Fixed validateItem error for a lifepath row that passes Ajv but fails the shared guard (T1-S1). */
 const LIFEPATH_GUARD_ERROR = '/ roll range or field out of bounds';
+/** Fixed validateItem error for a programs row that passes Ajv but fails the shared guard (#261 T1 #1). */
+const PROGRAMS_GUARD_ERROR = '/ program fields out of bounds';
 
-/** Ajv schema plus, for lifepath, the shared catalog guard, so every written row also loads. */
+/** Ajv schema plus, for lifepath and programs, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (!VALIDATORS[category](item)) return false;
-  return category !== 'lifepath' || CATALOG_VALIDATORS.lifepath(item);
+  if (category === 'lifepath') return CATALOG_VALIDATORS.lifepath(item);
+  if (category === 'programs') return CATALOG_VALIDATORS.programs(item);
+  return true;
 }
 
 // ── System prompt templates per category ─────────────────────────────────────
@@ -1202,6 +1344,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   // Program fields — populate if this item is a netrunner program:
   slot_cost?: number;    // MU cost to run
   effect?: string;       // What the program does
+  stats?: { atk: number; def: number; rez: number; per?: number; spd?: number }; // booster/defender/attacker/black_ice only, copied exactly from the table
   // Vehicle fields — populate if this item is a vehicle:
   seats?: number;
 }`,
@@ -1220,10 +1363,15 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   // Use 'cyberdeck' for Cyberdeck items, 'hardware' for Cyberdeck Hardware option items, 'demon' for Demon programs
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  slot_cost?: number;    // Hardware/Program Option Slots consumed; 0 for Demons
+  class?: string;        // The Class cell as printed, e.g. "Anti-Program Attacker" (without any "Icon:" text)
+  slot_cost?: number;    // Set in code for booster/defender/attacker/black_ice; report it only for Hardware ("1 unless otherwise noted")
   slots?: number;        // Total option slots provided (Cyberdecks only)
+  // Only for booster/defender/attacker/black_ice: copy ATK/DEF/REZ (and PER/SPD for Black ICE) exactly from the
+  // table row; never estimate; omit stats if the row is not visible
+  stats?: { atk: number; def: number; rez: number; per?: number; spd?: number };
   effect?: string;       // What the program or hardware does
   description?: string;
+  icon?: string;         // The program's Icon description, if printed
   notes?: string;
 }`,
   vehicles: `interface Vehicle {
@@ -1692,6 +1840,10 @@ export class GameDataExtractor {
         const routingDrops: Array<{ name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> }> = [];
         const remainingGear: unknown[] = [];
         let armorCoversInferred = false;
+        // #261: names of every parsed programs table row (valid or dropped). The table owns a program's stats, so a
+        // gear row of that name is never routed in; computed once, on the first row routed to programs.
+        let programTableKeys: Set<string> | undefined;
+        const routedUnverified: string[] = [];
         for (const item of catResults.gear.items) {
           const raw = (item as { category?: string }).category ?? '';
           const key = raw.trim().toLowerCase();
@@ -1743,6 +1895,17 @@ export class GameDataExtractor {
               }
               candidate = normalized.item;
               coversInferred = normalized.coversInferred;
+            } else if (target === 'programs') {
+              programTableKeys ??= new Set(this.parseTableItems(normalized, 'programs')
+                .map(programKey).filter((k): k is string => k !== undefined));
+              const routedKey = programKey(item);
+              if (routedKey !== undefined && programTableKeys.has(routedKey)) {
+                routingDrops.push({ name: itemName, target, ajv_errors: PROGRAM_OWNED_BY_TABLE, original_item: buildOriginalItem() });
+                console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: ${PROGRAM_OWNED_BY_TABLE}`);
+                continue;
+              }
+              // #261: a routed combat program gets the same rule-derived slot_cost (PDF p.371) as an extracted one
+              candidate = deriveFields('programs', [item]).items[0];
             }
 
             // Ensure target bucket exists in catResults
@@ -1755,11 +1918,17 @@ export class GameDataExtractor {
             // false rejections. Items failing destination validation are dropped — #146
             // provides the remediation path for recovering these items via audit.
             const destValidate = VALIDATORS[target];
-            if (destValidate(candidate)) {
+            if (passesSchema(target, candidate)) {
               catResults[target]!.items.push(candidate);
               if (coversInferred) armorCoversInferred = true;
+              // #261 LOW (A08): a routed program never matches a table row (dropped above), so its stats are LLM-only
+              if (target === 'programs' && hasStats(candidate)) routedUnverified.push(itemName.slice(0, MAX_METADATA_NAME_CHARS));
             } else {
-              const ajvErrors = (destValidate.errors ?? []).map(e => `${e.instancePath || '(root)'} ${e.message}`).join('; ');
+              // Ajv errors, or the fixed guard text when only the shared guard failed (#261)
+              // (routing never targets lifepath, so programs is the only target with a guard)
+              const ajvErrors = destValidate(candidate)
+                ? PROGRAMS_GUARD_ERROR
+                : (destValidate.errors ?? []).map(e => `${e.instancePath || '(root)'} ${e.message}`).join('; ');
               routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500), original_item: buildOriginalItem() });
               console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
             }
@@ -1776,6 +1945,11 @@ export class GameDataExtractor {
           count: remainingGear.length,
           ...(routingDrops.length > 0 ? { dropped_routing_items: routingDrops } : {}),
         };
+        if (routedUnverified.length > 0 && catResults.programs) {
+          const listed = catResults.programs.metadata.unverified_stats_names ?? [];
+          const merged = [...listed, ...routedUnverified].slice(0, MAX_METADATA_NAMES);
+          catResults.programs.metadata = { ...catResults.programs.metadata, unverified_stats_names: merged };
+        }
         // Zones set in code (not read from the source) are announced like the other derived fields (#282).
         if (armorCoversInferred && catResults.armor) {
           const existing = catResults.armor.metadata.derived_fields ?? [];
@@ -1981,11 +2155,23 @@ export class GameDataExtractor {
    * Fashion is excluded: its style x slot matrix structure is handled by the
    * existing LLM matrix pass.
    */
-  private parseTableItems(markdown: string, category: ValidCategory): unknown[] {
+  private parseTableItems(markdown: string, category: ValidCategory, inBlock?: boolean[]): unknown[] {
     if (category === 'fashion') return [];
 
     const lines = markdown.split('\n');
     const results: unknown[] = [];
+    // #261: per line, inside a #273 recovered block (`<!-- dm:block ... -->` .. `<!-- /dm:block ... -->`)
+    let blockLines: boolean[] | undefined;
+    if (inBlock) {
+      blockLines = new Array<boolean>(lines.length);
+      let open = false;
+      for (let k = 0; k < lines.length; k++) {
+        const t = lines[k].trim();
+        if (BLOCK_OPEN_RE.test(t)) open = true;
+        else if (BLOCK_CLOSE_RE.test(t)) open = false;
+        blockLines[k] = open;
+      }
+    }
 
     // Header discriminators per category. A header line must contain ALL strings
     // in the discriminator set (case-insensitive) to be recognized as this category's table.
@@ -2045,7 +2231,12 @@ export class GameDataExtractor {
         if (parsedCost === null) continue; // no cost = not a priced item row
 
         const item = buildTableItem(category, rawName, parsedCost, get, cols, cells);
-        if (item) results.push(item);
+        if (item) {
+          results.push(item);
+          if (inBlock && blockLines) inBlock.push(blockLines[j]);
+          // #261 security run-4: bound how many program rows (and so NFKC name keys) one book can hold.
+          if (category === 'programs' && results.length >= MAX_PROGRAM_TABLE_ROWS) return results;
+        }
       }
     }
 
@@ -2075,6 +2266,8 @@ export class GameDataExtractor {
    * - `prefer: 'llm'` (default): LLM item wins on all fields when both passes found the item:
    *     { ...tableItem, ...llmItem } -- table fills required fields the LLM might omit.
    * - `prefer: 'table'`: the table row is kept as-is (critical injuries: the deterministic parse wins).
+   * - `tableWins` (programs, #261): after the LLM-wins merge, the table overrides selected fields (stats, class,
+   *   combat type); the LLM keeps its prose fields (effect, description, notes).
    * - Table-only items (no LLM match) enter the pipeline as-is.
    * - Merged output is capped (positional) at maxItemsPerCategory to prevent memory exhaustion.
    * - Returns merged array and the count of table-only items for metadata.
@@ -2089,6 +2282,9 @@ export class GameDataExtractor {
       /** Armor only (#266): keep the first table row per key (the Core book repeats its armor tables in a master list),
        *  and never let an LLM-reported `sp` override a table-read shield `hp`. */
       dedupeTableRows?: boolean;
+      /** Programs (#261): field-level table authority applied to a matched row after the LLM-wins merge
+       *  (programTableWins: stats, class, combat type). */
+      tableWins?: (merged: Record<string, unknown>, tableItem: Record<string, unknown>) => void;
     } = {},
   ): { merged: unknown[]; tableOnlyCount: number; truncatedCount: number } {
     if (tableItems.length === 0) return { merged: llmItems, tableOnlyCount: 0, truncatedCount: 0 };
@@ -2144,6 +2340,7 @@ export class GameDataExtractor {
             && isPlainObject(tableItem)) {
             safeItem.covers = tableItem.covers;
           }
+          if (options.tableWins && isPlainObject(tableItem)) options.tableWins(safeItem, tableItem);
           merged.push(safeItem);
         }
         llmByKey.delete(key); // prevent duplicate from llmItems sweep below
@@ -2418,9 +2615,17 @@ export class GameDataExtractor {
 
     // Pass 1: deterministic table parse (synchronous, no LLM). Critical injuries use the heading-anchored
     // Critical Injury table parser; the other new categories have no table pass.
-    const tableItems: unknown[] = category === 'critical-injuries'
+    let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
-      : category === 'lifepath' ? [] : this.parseTableItems(markdown, category);
+      : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category);
+    // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
+    let tableConflictNames: string[] = [];
+    if (category === 'programs') {
+      const inBlock: boolean[] = [];
+      const collapsed = collapseProgramTableRows(this.parseTableItems(markdown, category, inBlock), inBlock);
+      tableItems = collapsed.rows;
+      tableConflictNames = collapsed.conflictNames;
+    }
 
     // A complete injury parse (11 rows per location) needs no LLM pass.
     const injuryTableComplete = category === 'critical-injuries'
@@ -2490,7 +2695,9 @@ export class GameDataExtractor {
       ? { keyFn: (item: unknown) => precedenceKey('critical-injuries', item), prefer: 'table' as const }
       : category === 'armor'
         ? { dedupeTableRows: true }
-        : undefined;
+        : category === 'programs'
+          ? { keyFn: programKey, tableWins: programTableWins }
+          : undefined;
     const { merged: deduplicated, tableOnlyCount, truncatedCount } =
       this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory, mergeOptions);
 
@@ -2507,6 +2714,20 @@ export class GameDataExtractor {
 
     // Validate against category Ajv schema (additionalProperties: false).
     const { valid, dropped } = this.validateItems(category, derived);
+
+    // #261 LOW (A08): a matched table row always decides `stats` (programTableWins), so stats on a row with no table
+    // row came only from the LLM. Listed (names only, capped) for the PDF check.
+    const unverifiedStatsNames: string[] = [];
+    if (category === 'programs') {
+      const tableKeys = new Set(tableItems.map(programKey).filter((k): k is string => k !== undefined));
+      for (const item of valid) {
+        if (unverifiedStatsNames.length >= MAX_METADATA_NAMES) break;
+        const key = programKey(item);
+        if (hasStats(item) && key !== undefined && !tableKeys.has(key)) {
+          unverifiedStatsNames.push(String((item as Record<string, unknown>).name).slice(0, MAX_METADATA_NAME_CHARS));
+        }
+      }
+    }
 
     // Suspicious detection: 0 items although the document carries the category's signal:
     // Cost: lines for costed categories, bounded-regex evidence for skills/critical-injuries.
@@ -2564,6 +2785,8 @@ export class GameDataExtractor {
       ...(suspicious_reason ? { suspicious_reason } : {}),
       ...(incomplete_reason ? { incomplete_reason } : {}),
       ...(derivedFields.length > 0 ? { derived_fields: derivedFields } : {}),
+      ...(tableConflictNames.length > 0 ? { table_conflict_names: tableConflictNames } : {}),
+      ...(unverifiedStatsNames.length > 0 ? { unverified_stats_names: unverifiedStatsNames } : {}),
     };
 
     return { metadata, items: valid };
@@ -2686,8 +2909,10 @@ Rules:
     if (!valid) {
       return { valid, errors: (VALIDATORS[category].errors ?? []).map(e => `${e.instancePath || '/'} ${e.message}`) };
     }
-    // T1-S1: the admin replace/approve paths must never write a lifepath row the loader would drop
-    if (!passesSchema(category, item)) return { valid: false, errors: [LIFEPATH_GUARD_ERROR] };
+    // T1-S1 / #261 T1 #1: the admin replace/approve paths must never write a row the loader would drop
+    if (!passesSchema(category, item)) {
+      return { valid: false, errors: [category === 'programs' ? PROGRAMS_GUARD_ERROR : LIFEPATH_GUARD_ERROR] };
+    }
     return { valid: true, errors: [] };
   }
 }

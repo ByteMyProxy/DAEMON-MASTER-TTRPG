@@ -4,7 +4,8 @@
 // SEC (bounded-regex rule): no open-ended quantifier next to an overlapping class. Line-based regexes run
 // per line through evidenceLineIndices (lines > MAX_EVIDENCE_LINE_CHARS skipped); field regexes run on one
 // field string sliced to FIELD_SLICE chars.
-import { precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
+import { dedupNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
+import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 
@@ -22,7 +23,8 @@ export function isEvidenceCategory(category: CatalogCategory): category is Evide
 }
 
 /** Categories whose fields are derived/coerced in code before Ajv (integer strings, death save, cost unit, x2). */
-const DERIVED_CATEGORIES: readonly CatalogCategory[] = ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath'];
+const DERIVED_CATEGORIES: readonly CatalogCategory[] = ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'programs'];
+const STAT_FIELDS = ['per', 'spd', 'atk', 'def', 'rez'] as const;
 const INTEGER_FIELDS = ['roll', 'death_save_penalty', 'cost', 'slot_cost', 'die', 'roll_min', 'roll_max'] as const;
 
 /** Core Rulebook: 11 rows (2d6 = 2-12) per Critical Injury table, body and head. */
@@ -169,26 +171,14 @@ export function parseCriticalInjuryTables(markdown: string): InjuryTableRow[] {
   return rows;
 }
 
-/** LLM dedup / table-merge key: precedenceKey for skills and injuries, else the string name. undefined => drop. */
+/** LLM dedup / table-merge key: precedenceKey for PRECEDENCE_CATEGORIES, else the string name. undefined => drop. */
 export function dedupKey(category: CatalogCategory, item: unknown): string | undefined {
   if ((PRECEDENCE_CATEGORIES as readonly string[]).includes(category)) return precedenceKey(category, item);
   return isPlainObject(item) && typeof item.name === 'string' ? item.name : undefined;
 }
 
-/**
- * Key for the gear-vs-other-categories dedup (#282): names that differ only by a trademark sign, whitespace,
- * case or a Unicode compatibility form collide ("Kevlar ®" in the armor pass vs "Kevlar®" in the gear pass).
- * The signs are removed BEFORE NFKC, which would otherwise turn "™" into the letters "TM".
- * Used only as a Map key, never as an object key.
- */
-export function dedupNameKey(name: string): string {
-  return name
-    .replace(/[®™©℠]/g, '')
-    .normalize('NFKC')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
+/** Gear-vs-other-categories dedup key (#282); lives in src/shared since #261 (programs precedenceKey). */
+export { dedupNameKey };
 
 /**
  * Skills: trim raw LLM names and strip a trailing "(x2)" (before dedup); collect the lowercased names that
@@ -228,6 +218,10 @@ function ammoCostUnit(item: Record<string, unknown>): 'per_10_units' | 'per_unit
  * - skills: cost_multiplier = 2 when the name carried "(x2)" (x2Names), else 1, on every row.
  * - ammunition: cost_unit per_10_units on "for 10"/"box of 10", per_unit for grenade/rocket names or
  *   grenade/rocket-only ammo types, else per_10_units.
+ * - programs (#261): integer strings inside `stats` => numbers. Combat types (booster/defender/attacker/black_ice)
+ *   get slot_cost from the rule as written, Core Rulebook p.371: "Black ICE takes up 2 Option Slots in a Cyberdeck.
+ *   All other Programs take 1 Option Slot." Other types lose any `stats` (demons print REZ but no ATK/DEF); hardware
+ *   keeps its extracted slot_cost ("only takes up one Option Slot unless otherwise noted").
  * LLM values for derived fields are overwritten. Non-object items pass through (Ajv drops them).
  */
 export function deriveFields(
@@ -252,6 +246,22 @@ export function deriveFields(
     } else if (category === 'ammunition') {
       o.cost_unit = ammoCostUnit(o);
       derived.add('cost_unit');
+    } else if (category === 'programs') {
+      if (isPlainObject(o.stats)) {
+        const st: Record<string, unknown> = { ...o.stats };
+        for (const f of STAT_FIELDS) {
+          const v = st[f];
+          if (typeof v === 'string' && INTEGER_STRING_RE.test(v)) st[f] = Number(v);
+        }
+        o.stats = st;
+      }
+      if (typeof o.type === 'string' && COMBAT_PROGRAM_TYPES.includes(o.type)) {
+        o.slot_cost = o.type === 'black_ice' ? 2 : 1;
+        derived.add('slot_cost');
+      } else if ('stats' in o) {
+        delete o.stats;
+        derived.add('stats');
+      }
     } else if (category === 'lifepath' && typeof o.role === 'string') {
       // T1-A7: 'solo' -> 'Solo'; an unknown role stays as is and is dropped by the schema
       o.role = ROLE_BY_LOWER.get(o.role.slice(0, 50).toLowerCase()) ?? o.role;

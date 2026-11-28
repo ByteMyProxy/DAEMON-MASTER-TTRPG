@@ -28,6 +28,7 @@ vi.mock('fs', async (importOriginal) => {
 import adminRoutes from './admin.js';
 import fs from 'fs';
 import { beginDelete, endDelete } from '../utils/extractionGuard.js';
+import { GameDataExtractor } from '../services/GameDataExtractor.js';
 
 beforeEach(() => { vi.clearAllMocks(); });
 
@@ -615,5 +616,53 @@ describe('game-data index re-sync (#253)', () => {
     const res = await request(buildApp(services)).post('/api/admin/sync-gamedata');
     expect(res.status).toBe(401);
     expect(services.vectorService.syncGameData).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #261 T1 #1: the real extractor validator rejects a combat program without slot_cost
+// ---------------------------------------------------------------------------
+
+describe('#261 admin replace/approve of a combat program without slot_cost', () => {
+  const realExtractor = new GameDataExtractor({} as any, {} as any);
+  const STATLESS_SLOT = { name: 'Synthetic Sword', type: 'attacker', class: 'Anti-Program Attacker', cost: 100, availability: 'premium', stats: { atk: 1, def: 0, rez: 0 } };
+  const programsExpansion = JSON.stringify({ programs: [{ ...STATLESS_SLOT, slot_cost: 1 }], extraction_metadata: { programs: { count: 1 } } });
+
+  beforeEach(() => {
+    vi.mocked(fs.existsSync).mockReturnValue(true);
+    vi.mocked(fs.statSync).mockReturnValue({ size: 1024 } as any);
+    vi.mocked(fs.readFileSync).mockReturnValue(programsExpansion);
+    vi.mocked(fs.writeFileSync).mockImplementation(() => undefined);
+    vi.mocked(fs.renameSync).mockImplementation(() => undefined);
+  });
+
+  const services = () => createMockServices({
+    gameDataExtractor: { validateItem: realExtractor.validateItem.bind(realExtractor) },
+  });
+
+  it('replace-gamedata-item answers 422 and writes nothing', async () => {
+    const res = await request(buildApp(services()))
+      .post('/api/admin/replace-gamedata-item')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'programs', item_name: 'Synthetic Sword', item: STATLESS_SLOT });
+    expect(res.status).toBe(422);
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
+  });
+
+  it('approve-reextracted-item answers 422 and writes nothing', async () => {
+    const res = await request(buildApp(services()))
+      .post('/api/admin/approve-reextracted-item')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'programs', item: STATLESS_SLOT });
+    expect(res.status).toBe(422);
+    expect(fs.writeFileSync).not.toHaveBeenCalled();
+  });
+
+  it('the same program with slot_cost passes validation (replace answers 200)', async () => {
+    const res = await request(buildApp(services()))
+      .post('/api/admin/replace-gamedata-item')
+      .set('Authorization', bearerHeader())
+      .send({ slug: SLUG, category: 'programs', item_name: 'Synthetic Sword', item: { ...STATLESS_SLOT, slot_cost: 1 } });
+    expect(res.status).toBe(200);
   });
 });
