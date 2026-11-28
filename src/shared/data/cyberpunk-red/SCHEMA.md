@@ -258,6 +258,28 @@ The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the comm
 
 ---
 
+## Programs (`programs.json`, extracted, #261)
+
+Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one category (`NetrunnerProgram` in `gamedata.ts`).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string | As printed (<=200) |
+| `type` | enum | `booster`, `defender`, `attacker`, `black_ice`, `cyberdeck`, `hardware`, `demon`, `utility`; required |
+| `class` | string? | Class cell as printed, without any "Icon:" text (<=100) |
+| `cost`, `availability` | number, enum | From the Cost cell |
+| `slot_cost` | number | Combat types: derived from the rule as written (Core Rulebook p.371: "Black ICE takes up 2 Option Slots in a Cyberdeck. All other Programs take 1 Option Slot."); hardware keeps its printed value ("one Option Slot unless otherwise noted") |
+| `slots` | number? | Option slots a Cyberdeck provides |
+| `stats` | object | Combat types only: `{ atk, def, rez }` integers (ATK/DEF 0-20, REZ 0-100); Black ICE also `per`, `spd` (0-20) and REZ 1-100. Removed from non-combat types |
+| `effect`, `description`, `notes`, `icon` | string? | Prose (<=2000/2000/1000/1000) |
+
+- **Table authority**: stats come from the PDF program tables (exact `PER`/`SPD`/`ATK`/`DEF`/`REZ` headers). For a row the table pass found, the table decides `stats`, `class` and a combat `type`; a table row whose stat cells do not parse removes the stats, so the row is dropped and counted. The LLM keeps the prose fields.
+- **Duplicates**: the Core Rulebook prints its program tables twice, plus #273 recovered copies; one table row per folded name is kept (a row outside a recovered block first, then a row with stats). Disagreeing copies are listed in `extraction_metadata.programs.table_conflict_names`; names whose stats came only from the LLM in `unverified_stats_names` (each at most 50 names).
+- **Precedence**: programs are a precedence category keyed by the folded name (`dedupNameKey`): a supplement never shadows a core program, and a core-file row the guard drops still blocks a supplement row with its name.
+- **Existing installs**: re-extract the Core Rulebook with `categories: ['programs']` (`NORMALIZATION_VERSION` is unchanged). Until then, stat-less combat programs are dropped and netrunning answers 409 for Black ICE.
+
+---
+
 ## Lifepath (extracted, #260)
 
 **No lifepath data ships.** Owner decision (#260 / #249, 2026-11-08): lifepath is extracted at import from the player's own Core Rulebook, and there is no fallback or template. The former `lifepath.json` was deleted; `GameDataService` never reads a base lifepath file (`readCategory('lifepath')` is always `[]`).
