@@ -12,6 +12,30 @@ import { getDataDir } from '../utils/dataDir.js';
 
 type GameDataCache = Record<CatalogCategory, unknown[]>;
 
+/** #359: what the overlay needs from loadAll: the slugs whose file loaded, and every raw (pre-guard) item key per slug. */
+interface OverlayScope {
+  loadedSources: Set<string>;
+  /** slug -> category -> lowercase catalogItemKey of the raw rows (after the name gate, before validation/dedup). */
+  rawKeys: Map<string, Map<CatalogCategory, Set<string>>>;
+}
+
+/**
+ * Type-preserving coercion of one correction value (overlay field_patch and the apply-gamedata-correction route):
+ * numeric field -> Number, boolean field or 'true'/'false' -> boolean, else string. Returns a patched copy.
+ */
+export function applyFieldPatch(item: Record<string, unknown>, field: string, newValue: string): Record<string, unknown> {
+  const patched = { ...item };
+  const existingType = typeof item[field];
+  if (existingType === 'number') {
+    patched[field] = Number(newValue);
+  } else if (existingType === 'boolean' || newValue === 'true' || newValue === 'false') {
+    patched[field] = newValue === 'true';
+  } else {
+    patched[field] = newValue;
+  }
+  return patched;
+}
+
 export interface GameDataServiceOptions {
   baseDataDir?: string;
   expansionsDir?: string;
@@ -102,6 +126,7 @@ export class GameDataService {
     // #261 S1b: folded names of every raw core-file program row (before validation), so a core row the guard drops
     // (e.g. Black ICE without stats) still blocks a supplement row with the same name.
     const coreRawProgramKeys = new Set<string>();
+    const scope: OverlayScope = { loadedSources: new Set(), rawKeys: new Map() };
 
     const base = this.emptyCache();
     if (!skipBase) {
@@ -127,6 +152,11 @@ export class GameDataService {
           console.warn(`[GameDataService] Skipping expansion ${filePath}: expected object with category keys`);
           continue;
         }
+        const sourceName = path.basename(filePath, '.json');
+        // #359 (A3): a slug is "loaded" only once its file passed the object-shape check.
+        scope.loadedSources.add(sourceName);
+        const slugKeys = new Map<CatalogCategory, Set<string>>();
+        scope.rawKeys.set(sourceName, slugKeys);
 
         // SEC: Only iterate over VALID_CATEGORIES — prevents prototype pollution
         // and ignores unexpected keys (e.g., __proto__, constructor)
@@ -150,7 +180,12 @@ export class GameDataService {
             console.warn(`[GameDataService] Skipped ${skipped} invalid items in ${key} from ${path.basename(filePath)}`);
           }
 
-          const sourceName = path.basename(filePath, '.json');
+          const rawSet = new Set<string>();
+          for (const item of validItems) {
+            const k = catalogItemKey(key, item);
+            if (k !== undefined) rawSet.add(k.toLowerCase());
+          }
+          slugKeys.set(key, rawSet);
           if (key === 'programs' && sourceName === CORE_SLUG) {
             for (const item of validItems) coreRawProgramKeys.add(dedupNameKey((item as { name: string }).name));
           }
@@ -207,7 +242,7 @@ export class GameDataService {
 
     // Apply correction overlay: re-apply active admin corrections.
     if (this.correctionStore) {
-      this.applyOverlay(base);
+      this.applyOverlay(base, scope);
     }
 
     this.cache = base;
@@ -300,6 +335,8 @@ export class GameDataService {
     // SEC (#258): 'template' is a reserved sentinel that several consumers trust (catalog filter, RAG/audit exclusion,
     // first-run banner). Nothing produces it at runtime (#353), so a correction payload can never carry it.
     if (item.source === 'template') return null;
+    // #359: an upsert row always belongs to its correction's sourcebook (optStr(source, 200) below still bounds it).
+    item = { ...item, source: c.sourcebook_slug };
     let expectedName = c.item_name;
     if (category === 'critical-injuries') {
       const normalized = normalizeCriticalInjuries([item]);
@@ -317,9 +354,36 @@ export class GameDataService {
     return item;
   }
 
-  private applyOverlay(data: GameDataCache): void {
+  /**
+   * #359 (A2): true when the slug's raw file held the correction's key in this category, i.e. its row was dropped by
+   * the guard, the S1b program filter or dedupByPrecedence. A plain injury name matches the name part of a stored
+   * `location:name` key.
+   */
+  private rawHeld(scope: OverlayScope, c: GameDataCorrection, category: CatalogCategory): boolean {
+    const keys = scope.rawKeys.get(c.sourcebook_slug)?.get(category);
+    if (!keys) return false;
+    const wanted = c.item_name.toLowerCase();
+    if (keys.has(wanted)) return true;
+    if (category !== 'critical-injuries' || parseInjuryKey(c.item_name).location) return false;
+    for (const k of keys) {
+      if (k.slice(k.indexOf(':') + 1) === wanted) return true;
+    }
+    return false;
+  }
+
+  private applyOverlay(data: GameDataCache, scope: OverlayScope): void {
     const store = this.correctionStore!;
-    const corrections = store.listActive();
+    // #359: corrections whose sourcebook has no loaded file are skipped untouched (neither applied nor staled), so a
+    // disabled or not-yet-imported book gets them back once its file loads.
+    const corrections = store.listActive().filter(c => scope.loadedSources.has(c.sourcebook_slug));
+    // SEC (#259, #359): every phase only touches rows of the correction's own source, so untagged base fallback rows
+    // and other sourcebooks' same-named rows are never targets. Returns the matching index into the full array.
+    const findOwn = (category: CatalogCategory, items: Array<Record<string, unknown>>, c: GameDataCorrection): number | 'ambiguous' => {
+      const own: number[] = [];
+      items.forEach((it, k) => { if (it.source === c.sourcebook_slug) own.push(k); });
+      const found = this.findTarget(category, own.map(k => items[k]), c.item_name);
+      return found === 'ambiguous' || found === -1 ? found : own[found];
+    };
 
     // Phase 1: item_remove — process before upserts/patches so removed items don't get patched
     for (const c of corrections.filter(x => x.correction_type === 'item_remove')) {
@@ -329,22 +393,17 @@ export class GameDataService {
       }
       const category = c.category as CatalogCategory;
       const items = data[category] as Array<Record<string, unknown>>;
-      // SEC (#259): a removal only touches rows of its own source. Removals come from remove-duplicates, which only edits
-      // <slug>.json rows, so untagged base fallback rows and other sourcebooks' same-named rows are never targets
-      const owns = (i: Record<string, unknown>): boolean => i.source === c.sourcebook_slug;
-      const ownIdx: number[] = [];
-      items.forEach((it, k) => { if (owns(it)) ownIdx.push(k); });
-      const found = this.findTarget(category, ownIdx.map(k => items[k]), c.item_name);
-      if (found === 'ambiguous') {
+      const idx = findOwn(category, items, c);
+      if (idx === 'ambiguous') {
         store.markStale(c.id, 'item_not_found');
         continue;
       }
-      if (found === -1) {
+      if (idx === -1) {
         // Already gone — idempotent
         store.markApplied(c.id);
         continue;
       }
-      items.splice(ownIdx[found], 1);
+      items.splice(idx, 1);
       store.markApplied(c.id);
     }
 
@@ -372,12 +431,15 @@ export class GameDataService {
         continue;
       }
       const items = data[category] as Array<Record<string, unknown>>;
-      const idx = this.findTarget(category, items, c.item_name);
+      const idx = findOwn(category, items, c);
       if (idx === 'ambiguous') {
         store.markStale(c.id, 'item_not_found');
         continue;
       }
+      // #359 (A2): the own row was dropped before the overlay; re-adding it would undo the guard/dedup. Skip.
+      if (idx === -1 && this.rawHeld(scope, c, category)) continue;
       // An injury may not take another injury's location|roll; a skill may not duplicate another name.
+      // Collisions are checked against ALL rows, any source.
       if (this.collides(category, items, upsertItem, idx)) {
         store.markStale(c.id, 'invalid_item');
         continue;
@@ -396,14 +458,15 @@ export class GameDataService {
         store.markStale(c.id, 'item_not_found');
         continue;
       }
-      // SEC: never patch prototype-named fields
-      if (KEY_DENY.has(c.field)) {
+      // SEC: never patch prototype-named fields, nor the source tag (it scopes every correction, #359)
+      if (KEY_DENY.has(c.field) || c.field === 'source') {
         store.markStale(c.id, 'invalid_item');
         continue;
       }
       const category = c.category as CatalogCategory;
       const items = data[category] as Array<Record<string, unknown>>;
-      const idx = this.findTarget(category, items, c.item_name);
+      const idx = findOwn(category, items, c);
+      if (idx === -1 && this.rawHeld(scope, c, category)) continue; // #359 (A2): dropped own row, skipped
       if (idx === 'ambiguous' || idx === -1) {
         store.markStale(c.id, 'item_not_found');
         continue;
@@ -421,17 +484,8 @@ export class GameDataService {
         store.markStale(c.id, 'value_changed');
         continue;
       }
-      // Type-preserving coercion: numeric → Number, boolean string → boolean, else string.
       // S1: patch a copy and re-validate; Number() can produce NaN/negatives that bypass validCost.
-      const patched = { ...item };
-      const existingType = typeof item[c.field];
-      if (existingType === 'number') {
-        patched[c.field] = Number(c.new_value);
-      } else if (existingType === 'boolean' || c.new_value === 'true' || c.new_value === 'false') {
-        patched[c.field] = c.new_value === 'true';
-      } else {
-        patched[c.field] = c.new_value;
-      }
+      const patched = applyFieldPatch(item, c.field, c.new_value);
       if (!EXPANSION_VALIDATORS[category](patched) || this.collides(category, items, patched, idx)) {
         store.markStale(c.id, 'invalid_item');
         continue;

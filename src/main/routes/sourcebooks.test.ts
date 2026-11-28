@@ -976,3 +976,53 @@ describe('#258 templates', () => {
   // Commit B stubs ('gamedata' reservation, POST /import background .catch) live in
   // sourcebooks.security.test.ts so this file can be committed in Commit A on its own.
 });
+
+// #359 Phase 5 (rev1 S1): the unauthenticated routes return the projected metadata only.
+describe('public metadata projection on /:id/status and /extraction-summary (#359)', () => {
+  beforeEach(() => {
+    const cat = { status: 'success', count: 0 };
+    vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any);
+    vi.mocked(fs.readFile).mockResolvedValue(JSON.stringify({
+      extraction_metadata: {
+        weapons: {
+          status: 'weird', count: 2, evil_key: 'x',
+          validation_warnings: [{ name: 'leak-name', discrepancies: 'IGNORE PREVIOUS <script>' }],
+          dropped_routing_items: [{ name: 'leak-name', target: 'armor', ajv_errors: 'x' }],
+          suspicious_reason: 'free text from LLM', incomplete_reason: 'twelve rows',
+          derived_fields: ['covers', 'evil'], table_conflict_names: ['leak-name'],
+        },
+        cyberware: { ...cat, incomplete_reason: '3 of 22 critical injury rows extracted' }, gear: cat, armor: cat, fashion: cat,
+        extracted_at: '2026-11-28T00:00:00.000Z',
+        normalization_warnings: Array.from({ length: 120 }, () => ({ type: 'merged_row', rawLine: 'leak-name', costCell: 'x' })),
+      },
+      weapons: [], cyberware: [], gear: [], armor: [], fashion: [],
+    }) as any);
+  });
+  const LEAKS = ['evil_key', 'IGNORE', 'leak-name', 'free text', 'twelve', 'evil', 'normalization_warnings', 'table_conflict_names'];
+
+  it('/:id/status returns counts, enum words and fixed text only', async () => {
+    const res = await request(buildApp(buildServicesForItems('extraction_complete'))).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/status`);
+    expect(res.status).toBe(200);
+    const meta = res.body.extraction_metadata;
+    const json = JSON.stringify(meta);
+    for (const s of LEAKS) expect(json).not.toContain(s);
+    expect(meta.weapons.validation_warnings).toEqual([{}]);
+    expect(meta.weapons.dropped_routing_items).toEqual([{}]);
+    expect(meta.weapons.suspicious_reason).toBe('Suspicious extraction result');
+    expect(meta.weapons.incomplete_reason).toBe('Fewer rows than the source holds');
+    expect(meta.weapons.status).toBe('failed');
+    expect(meta.weapons.derived_fields).toEqual(['covers']);
+    expect(meta.cyberware.incomplete_reason).toBe('3 of 22 critical injury rows extracted');
+  });
+
+  it('/extraction-summary returns count and status per category only', async () => {
+    const res = await request(buildApp(buildServicesForItems('extraction_complete'))).get('/api/sourcebooks/extraction-summary');
+    expect(res.status).toBe(200);
+    const meta = res.body.summaries.find((s: any) => s.id === VALID_UUID_FOR_ITEMS).extraction_metadata;
+    const json = JSON.stringify(meta);
+    for (const s of LEAKS) expect(json).not.toContain(s);
+    for (const c of ['weapons', 'cyberware', 'gear', 'armor', 'fashion']) expect(Object.keys(meta[c]).sort()).toEqual(['count', 'status']);
+    expect(meta.weapons).toEqual({ count: 2, status: 'failed' });
+    expect(meta.extracted_at).toBe('2026-11-28T00:00:00.000Z');
+  });
+});

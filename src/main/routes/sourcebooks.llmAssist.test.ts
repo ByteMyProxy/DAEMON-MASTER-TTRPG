@@ -35,6 +35,8 @@ function makeApp(): express.Express {
     vectorService: { removeDocument: vi.fn(async () => undefined), removeVectorsByDocumentId: vi.fn(async () => undefined), syncGameData: vi.fn(async () => undefined) },
     chromadb: { deleteCollection: vi.fn(async () => undefined), isHealthy: vi.fn(async () => true) },
     gameDataService: { reloadGameData: vi.fn() },
+    // #359: DELETE removes the corrections of a fully gone name
+    correctionStore: { deleteBySlug: vi.fn(() => 0) },
     markdownExtractor: { maxExtractedTextBytes: 1024 * 1024 },
     gameDataExtractor: { extract: vi.fn(async () => undefined) },
   };

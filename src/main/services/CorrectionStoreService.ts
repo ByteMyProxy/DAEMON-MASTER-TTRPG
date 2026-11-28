@@ -77,6 +77,13 @@ export class CorrectionStoreService {
       .run(new Date().toISOString(), id);
   }
 
+  /** #359: remove every correction of a sourcebook name (all types, active and stale). Returns the row count. */
+  deleteBySlug(slug: string): number {
+    return this.db.getDatabase()
+      .prepare(`DELETE FROM gamedata_corrections WHERE sourcebook_slug = ?`)
+      .run(slug).changes;
+  }
+
   delete(id: string): boolean {
     const r = this.db.getDatabase()
       .prepare(`DELETE FROM gamedata_corrections WHERE id = ?`)

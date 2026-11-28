@@ -108,6 +108,21 @@ describe('CorrectionStoreService', () => {
     expect(svc.list()).toHaveLength(0);
   });
 
+  // #359 Phase 2: corrections die with the sourcebook name (DELETE route, no row left with the name)
+  it('deleteBySlug removes every correction of the slug (active and stale, all three types) and nothing else', () => {
+    svc.insert(makeBase({ sourcebook_slug: 'book-a' }));
+    const stale = svc.insert(makeBase({ sourcebook_slug: 'book-a', field: 'damage', old_value: '2d6', new_value: '3d6' })).id;
+    svc.markStale(stale, 'value_changed');
+    svc.insertUpsert({ sourcebook_slug: 'book-a', category: 'weapons', item_name: 'New Gun', item_json: '{}', source: 'manual' });
+    svc.insertRemove({ sourcebook_slug: 'book-a', category: 'weapons', item_name: 'Old Gun', source: 'manual' });
+    const other = svc.insert(makeBase({ sourcebook_slug: 'book-b' })).id;
+
+    expect(svc.deleteBySlug('book-a')).toBe(4);
+    expect(svc.list('book-a')).toHaveLength(0);
+    expect(svc.list().map(c => c.id)).toEqual([other]);
+    expect(svc.deleteBySlug('book-a')).toBe(0);
+  });
+
   it('delete returns false for unknown id', () => {
     const deleted = svc.delete('00000000-0000-4000-8000-000000000099');
     expect(deleted).toBe(false);

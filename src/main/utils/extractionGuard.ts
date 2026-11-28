@@ -19,6 +19,9 @@ export function rejectIfExtracting(db: { getDatabase(): Database.Database }, slu
 /** Fixed 409 text for a sourcebook with a DELETE in flight. */
 export const SOURCEBOOK_DELETING_ERROR = 'Sourcebook is being deleted.';
 
+/** Fixed 409 text for a re-extract of a disabled sourcebook (#359): a disabled book stays offline. */
+export const SOURCEBOOK_DISABLED_ERROR = 'This sourcebook is disabled. Enable it before re-extracting.';
+
 /** Fixed 409 text for a DELETE refused while a same-name row (or the row itself) is importing or re-indexing (#289). */
 export const SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR = 'A sourcebook with this name is being imported or re-indexed. Try again when it finishes.';
 
