@@ -75,7 +75,7 @@ import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
 import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
-import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, type RenormJob } from './utils/startupExtraction.js';
+import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, phaseBResumeTargets, resumeStrandedExtraction, type RenormJob } from './utils/startupExtraction.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
 import { createRequestOriginGuard, parseAllowedHosts, parseAllowedOrigins } from './middleware/requestOrigin.js';
 
@@ -458,6 +458,8 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     // Read the expansion JSON to find which categories already completed in a prior run,
     // then re-extract only the remaining ones. This preserves all completed category data.
     // Every catalog category (phaseBSplit); a file from before lifepath (#260) resumes lifepath only.
+    // A resume keeps a failed or empty category's previous rows (#364): any readable file gives a targeted run over its
+    // non-`success` categories (phaseBResumeTargets), run through resumeStrandedExtraction.
     for (const doc of strandedExtracting) {
       let stagingFilePath: string;
       try { stagingFilePath = confinedPath(stagingDir, path.basename(doc.source_name) + '.md'); } catch { continue; }
@@ -503,11 +505,13 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
             console.log(`[Server] Stranded-extracting ${sanitizeLog(doc.source_name)}: all categories already complete, status corrected`); // nosemgrep: unsafe-formatstring
             continue;
           }
-          if (doneCats.length > 0) {
-            targetCategories = pendingCats;
+          targetCategories = phaseBResumeTargets(parsedFile, pendingCats, Buffer.byteLength(raw, 'utf8'));
+          if (!targetCategories) {
+            console.log(`[Server] Resuming full extraction for ${sanitizeLog(doc.source_name)}: expansion data unusable as a snapshot`); // nosemgrep: unsafe-formatstring
+          } else if (doneCats.length > 0) {
             console.log(`[Server] Resuming partial extraction for ${doc.source_name}: keeping [${doneCats.join(', ')}], re-extracting [${pendingCats.join(', ')}]`);
           } else {
-            console.log(`[Server] Resuming full extraction for ${doc.source_name}: no prior completed categories`);
+            console.log(`[Server] Resuming extraction of every category for ${sanitizeLog(doc.source_name)}: none completed; previous rows kept on failure`); // nosemgrep: unsafe-formatstring
           }
         } catch {
           console.log(`[Server] Resuming full extraction for ${doc.source_name}: no prior expansion data`);
@@ -515,7 +519,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       }
 
       if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
-      gameDataExtractor.extract(doc.id, stagingFilePath, targetCategories)
+      resumeStrandedExtraction(gameDataExtractor, doc.id, stagingFilePath, targetCategories)
         .then(() => {
           void reloadAndSync({ gameDataService, vectorService });
         })
