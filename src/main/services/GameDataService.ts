@@ -23,6 +23,21 @@ interface OverlayScope {
   coreRawProgramKeys: ReadonlySet<string>;
 }
 
+/** #374: the row that won one precedenceKey in dedupByPrecedence (its source tag and lowercase catalogItemKey). */
+interface PrecedenceWinner {
+  source: unknown;
+  itemKey: string | undefined;
+}
+
+/** #374: precedence facts of the last successful load, taken after dedupByPrecedence and before the overlay. */
+interface PrecedenceSnapshot {
+  tableOwner: ReadonlyMap<string, unknown>;
+  coreRawProgramKeys: ReadonlySet<string>;
+  winners: ReadonlyMap<CatalogCategory, ReadonlyMap<string, PrecedenceWinner>>;
+  /** Load order of each loaded slug (core first, then readdir order of the files that passed the shape check). */
+  sourceOrder: ReadonlyMap<string, number>;
+}
+
 /**
  * Type-preserving coercion of one correction value (overlay field_patch and the apply-gamedata-correction route):
  * numeric field -> Number, boolean field or 'true'/'false' -> boolean, else string. Returns a patched copy.
@@ -62,6 +77,7 @@ const EXPANSION_VALIDATORS = CATALOG_VALIDATORS;
 
 export class GameDataService {
   private cache: GameDataCache | null = null;
+  private precedence: PrecedenceSnapshot | null = null;
   private readonly baseDir: string;
   private readonly expansionsDir: string;
   private readonly stagingDir: string;
@@ -242,7 +258,13 @@ export class GameDataService {
 
     // One precedence pass in both modes, after the fallback and before the overlay: core/base rows come
     // first, so a supplement can never shadow a core/base injury (location|roll), skill (name) or program (#261).
-    scope.tableOwner = this.dedupByPrecedence(base);
+    const { tableOwner, winners } = this.dedupByPrecedence(base);
+    scope.tableOwner = tableOwner;
+    // #374: snapshot before the overlay (upserts add table owners, patches may rename rows). tableOwner is copied
+    // because applyOverlay mutates the scope's map.
+    const sourceOrder = new Map<string, number>();
+    for (const slug of scope.loadedSources) sourceOrder.set(slug, sourceOrder.size);
+    const snapshot: PrecedenceSnapshot = { tableOwner: new Map(tableOwner), coreRawProgramKeys, winners, sourceOrder };
 
     // Apply correction overlay: re-apply active admin corrections.
     if (this.correctionStore) {
@@ -250,6 +272,7 @@ export class GameDataService {
     }
 
     this.cache = base;
+    this.precedence = snapshot;
     // Assigned with the cache, so a failed load never changes it (#254). Only core-file items count.
     this.coreStatus = !skipBase
       ? 'not_imported'
@@ -262,14 +285,16 @@ export class GameDataService {
   /**
    * Keep the first item per precedenceKey in each PRECEDENCE_CATEGORIES category; drop later duplicates.
    * Logs dropped counts per category and source only (never item text). Items without a key are kept.
-   * Returns the lifepath table owners, so the overlay applies the same rule.
+   * Returns the lifepath table owners, so the overlay applies the same rule, and the winner of each precedenceKey (#374).
    */
-  private dedupByPrecedence(data: GameDataCache): Map<string, unknown> {
+  private dedupByPrecedence(data: GameDataCache): { tableOwner: Map<string, unknown>; winners: Map<CatalogCategory, Map<string, PrecedenceWinner>> } {
     // Lifepath (#260 A7): the first source holding a table owns the whole table, so a supplement can never fill a
     // gap in (or extend) a core table with its own rows.
     const tableOwner = new Map<string, unknown>();
+    const winners = new Map<CatalogCategory, Map<string, PrecedenceWinner>>();
     for (const key of PRECEDENCE_CATEGORIES) {
-      const seen = new Set<string>();
+      const seen = new Map<string, PrecedenceWinner>();
+      winners.set(key, seen);
       const dropped = new Map<string, number>();
       data[key] = data[key].filter(item => {
         const k = precedenceKey(key, item);
@@ -286,7 +311,7 @@ export class GameDataService {
           }
         }
         if (!seen.has(k)) {
-          seen.add(k);
+          seen.set(k, { source: (item as Record<string, unknown>).source, itemKey: catalogItemKey(key, item)?.toLowerCase() });
           return true;
         }
         const src = (item as Record<string, unknown>).source;
@@ -298,7 +323,7 @@ export class GameDataService {
         console.warn(`[GameDataService] ${key}: dropped ${n} item(s) from ${label} that duplicate an earlier core/base entry`);
       }
     }
-    return tableOwner;
+    return { tableOwner, winners };
   }
 
   /**
@@ -306,13 +331,47 @@ export class GameDataService {
    * table its own slug owns (or a table nobody holds yet), and a non-core program may not take the name of a raw
    * core-file program row (S1b), even one the guard dropped.
    */
-  private breaksPrecedence(category: CatalogCategory, candidate: Record<string, unknown>, slug: string, scope: OverlayScope): boolean {
+  private breaksPrecedence(category: CatalogCategory, candidate: Record<string, unknown>, slug: string, scope: Pick<OverlayScope, 'tableOwner' | 'coreRawProgramKeys'>): boolean {
     if (category === 'lifepath') {
       const table = candidate.table;
       return typeof table === 'string' && scope.tableOwner.has(table) && scope.tableOwner.get(table) !== slug;
     }
     return category === 'programs' && slug !== CORE_SLUG && typeof candidate.name === 'string'
       && scope.coreRawProgramKeys.has(dedupNameKey(candidate.name));
+  }
+
+  /**
+   * #374: true when the LAST SUCCESSFUL LOAD dropped `row` (the stored form: proto keys stripped, `source: slug`) by
+   * precedence, so a correction on it would never apply (the overlay skips it: own row missing, raw key held).
+   * A file edited since that load can answer a false `false` (today's behaviour) or a false `true` (safe; clears on the
+   * next reload). Unknown slugs and keys fail open. Load-order aware: a source loading after `slug` never shadows it.
+   */
+  precedenceShadowed(category: CatalogCategory, slug: string, row: Record<string, unknown>): boolean {
+    const snap = this.precedence;
+    if (!snap) return false;
+    const slugOrder = snap.sourceOrder.get(slug);
+    if (slugOrder === undefined) return false;
+    // Untagged (base catalog) rows load before every expansion file.
+    const earlier = (owner: unknown) =>
+      (typeof owner === 'string' ? snap.sourceOrder.get(owner) ?? Number.POSITIVE_INFINITY : -1) < slugOrder;
+    if (category === 'lifepath') {
+      const table = row.table;
+      if (typeof table === 'string' && snap.tableOwner.has(table)) {
+        const owner = snap.tableOwner.get(table);
+        const coreOverBase = slug === CORE_SLUG && typeof owner !== 'string';
+        if (owner !== slug && !coreOverBase && earlier(owner)) return true;
+      }
+    }
+    if (category === 'programs' && slug !== CORE_SLUG && typeof row.name === 'string'
+      && snap.coreRawProgramKeys.has(dedupNameKey(row.name))) return true;
+    if (!(PRECEDENCE_CATEGORIES as readonly CatalogCategory[]).includes(category)) return false;
+    const pk = precedenceKey(category, row);
+    const winner = pk === undefined ? undefined : snap.winners.get(category)?.get(pk);
+    if (!winner) return false;
+    if (winner.source === slug) return winner.itemKey !== catalogItemKey(category, row)?.toLowerCase();
+    // Approving the first valid core row turns the base fallback off, so the core row then wins.
+    if (slug === CORE_SLUG && typeof winner.source !== 'string') return false;
+    return earlier(winner.source);
   }
 
   /**

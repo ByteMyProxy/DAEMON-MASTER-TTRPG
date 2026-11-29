@@ -60,6 +60,7 @@ function createMockServices(overrides: Record<string, unknown> = {}) {
       getCounts: vi.fn().mockReturnValue({}),
       reloadGameData: vi.fn(),
       getBaseCatalog: vi.fn().mockReturnValue([]),
+      precedenceShadowed: vi.fn().mockReturnValue(false),
     },
     vectorService: {
       syncGameData: vi.fn().mockResolvedValue(undefined),
@@ -791,7 +792,8 @@ describe('apply-gamedata-correction validates the corrected row (#359)', () => {
     const services = createMockServices();
     const res = await apply(services, { category: 'weapons', item_name: 'Medium Pistol', field: 'description', value: 'Fine text' });
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: INVALID });
+    // #374: target selection (first same-key row passing the guard) runs before the patched-row guard
+    expect(res.body).toEqual({ error: 'Stored item failed catalog validation' });
     expect(services.correctionStore.insert).not.toHaveBeenCalled();
     expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
   });
