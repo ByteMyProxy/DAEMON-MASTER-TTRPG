@@ -34,8 +34,14 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
  * properties only; at most UPGRADE_SCAN_MAX_ROWS rows per category; keys only in a Set. Result in `CATALOG_CATEGORIES` order.
+ * #376: the attempt cap governs automatic selection only (startup Phase C, `claimForRenorm`). `ignoreAttemptCap` is for
+ * the stamp decision (`readExpansionSnapshot`): a capped file still needs its categories, so a run after the cap stamps
+ * it only when it covers them. The stamp check and the shape rejections apply either way.
  */
-export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourceName: string): CatalogCategory[] {
+export function upgradeCategories(
+  parsed: unknown, currentUpgrade: number, sourceName: string,
+  options?: { ignoreAttemptCap?: boolean },
+): CatalogCategory[] {
   if (!isRecord(parsed)) return [];
   const meta = own(parsed, 'extraction_metadata');
   if (meta !== undefined && !isRecord(meta)) return [];
@@ -47,7 +53,8 @@ export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourc
   const stamp = own(m, 'upgrade_version');
   if (typeof stamp === 'number' && stamp >= currentUpgrade) return [];
   const attempts = readUpgradeAttempts(m);
-  if (attempts && attempts.version === currentUpgrade && attempts.count >= UPGRADE_MAX_ATTEMPTS) return [];
+  if (!options?.ignoreAttemptCap && attempts && attempts.version === currentUpgrade
+      && attempts.count >= UPGRADE_MAX_ATTEMPTS) return [];
 
   const rows = (c: CatalogCategory): unknown[] => {
     const arr = own(parsed, c);

@@ -95,6 +95,14 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(withAttempts('3'), UPGRADE, CORE)).toEqual(['lifepath']);
   });
 
+  it('#376: ignoreAttemptCap skips only the attempt cap (the stamp decision), never the stamp check', () => {
+    const f = withoutLifepath();
+    (f.extraction_metadata as Record<string, unknown>).upgrade_attempts = { version: UPGRADE, count: 3 };
+    expect(upgradeCategories(f, UPGRADE, CORE, { ignoreAttemptCap: true })).toEqual(['lifepath']);
+    (f.extraction_metadata as Record<string, unknown>).upgrade_version = UPGRADE;
+    expect(upgradeCategories(f, UPGRADE, CORE, { ignoreAttemptCap: true })).toEqual([]);
+  });
+
   it('a clean unstamped file needs nothing; precedence categories may repeat a meaning key', () => {
     expect(upgradeCategories(cleanFile(), UPGRADE, CORE)).toEqual([]);
     // skills are a precedence category (#357 leaves them alone)
