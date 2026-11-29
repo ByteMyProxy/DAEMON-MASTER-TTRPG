@@ -39,6 +39,8 @@ import {
   chunkHasEvidence,
   collapseX2Names,
   canonicalCyberdeckName,
+  isBodyweightSuit,
+  parseFashionMatrix,
   dedupKey,
   meaningItemKey,
   meaningNameKey,
@@ -169,6 +171,9 @@ function stripLabelPrefix(value: string): string {
   }
   return value;
 }
+
+/** #362: a programs row naming a cyberarm ("Cyberdeck Cyberarm Option") is cyberware, never a program. */
+const CYBERARM_RE = /\bcyber[- ]?arms?\b/i;
 
 /** Parse "500eb (Expensive)" -> 500. Returns null if no numeric cost found. */
 function parseCostEb(raw: string): number | null {
@@ -399,7 +404,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 2;  // 2: #379 Bodyweight Suit set armor
+export const UPGRADE_VERSION = 3;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -1828,7 +1833,7 @@ export class GameDataExtractor {
       const categoryWorker = async () => {
         for (const cat of catIter) {
           try {
-            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat));
+            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat), markdown);
             try {
               const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
               if (warnings.length > 0) result.metadata.validation_warnings = warnings;
@@ -2784,6 +2789,9 @@ export class GameDataExtractor {
     markdown: string,  // pre-normalized by caller (extract() hoists normalizeDoclingMarkdown)
     sourceName: string,
     maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
+    // #362: the fashion price table is read from the document before normalization: T2.4 drops its style-only rows
+    // ("Gang Colors" above "Dangerous Violent Rebellious"), which name the style of the priced row below them.
+    fashionSource: string = markdown,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -2791,8 +2799,11 @@ export class GameDataExtractor {
 
     // Pass 1: deterministic table parse (synchronous, no LLM). Critical injuries use the heading-anchored
     // Critical Injury table parser; the other new categories have no table pass.
+    // #362: fashion reads its style x slot price table in code; a complete parse needs no LLM pass.
+    const fashionMatrix = category === 'fashion' ? parseFashionMatrix(fashionSource) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
+      : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
     let tableConflictNames: string[] = [];
@@ -2807,7 +2818,7 @@ export class GameDataExtractor {
     const injuryTableComplete = category === 'critical-injuries'
       && (['body', 'head'] as const).every(loc =>
         tableItems.filter(r => (r as { location?: unknown }).location === loc).length >= INJURY_ROWS_PER_LOCATION);
-    const skipLlm = evidenceCategory && (!evidence || injuryTableComplete);
+    const skipLlm = (evidenceCategory && (!evidence || injuryTableComplete)) || fashionMatrix?.complete === true;
 
     const systemPrompt = this.buildSystemPrompt(category);
     const allChunks = skipLlm ? [] : this.chunkDocument(markdown, MAX_CHUNK_BYTES);
@@ -2855,6 +2866,8 @@ export class GameDataExtractor {
     // Programs (#357 owner decision): one row per standalone cyberdeck, under its canonical name, so
     // "Poor Quality Cyberdeck" and "Cyberdeck (Poor Quality)" collapse in the dedup below (first occurrence wins).
     if (category === 'programs') {
+      // #362: armor (Bodyweight Suit) and cyberarm options (cyberware, #357 owner decision) are never programs
+      rawItems = rawItems.filter(item => !isBodyweightSuit(item) && !(typeof item.name === 'string' && CYBERARM_RE.test(item.name)));
       rawItems = rawItems.map(item => {
         if (item.type !== 'cyberdeck' || typeof item.name !== 'string') return item;
         const canonical = canonicalCyberdeckName(item.name);
