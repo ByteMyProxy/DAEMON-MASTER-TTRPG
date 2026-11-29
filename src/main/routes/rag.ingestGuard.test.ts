@@ -10,6 +10,7 @@ import express from 'express';
 import http from 'http';
 import net from 'net';
 import fs from 'fs';
+import fsp from 'fs/promises';
 import path from 'path';
 import { EventEmitter } from 'events';
 
@@ -126,6 +127,18 @@ async function untilImmediate(cond: () => boolean, maxIterations = 200_000): Pro
   throw new Error('condition never held');
 }
 
+/**
+ * #373: waits for an observable condition instead of a fixed delay. Polls on real setImmediate with a Date.now()
+ * deadline (both untouched by the faked setTimeout), giving up under the 5 s vitest test timeout.
+ */
+async function waitFor(cond: () => boolean, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) throw new Error('condition never held');
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
 function fakeResponse(headersSent: boolean): express.Response & EventEmitter {
   const res = new EventEmitter() as express.Response & EventEmitter;
   Object.assign(res, { headersSent, set: () => res, status: () => ({ json: () => undefined }) });
@@ -145,7 +158,7 @@ afterAll(() => {
 beforeEach(async () => {
   db.getDatabase().prepare('DELETE FROM text_chunks').run();
   db.getDatabase().prepare('DELETE FROM documents').run();
-  for (const f of tempFiles()) fs.unlinkSync(path.join(UPLOAD_DIR, f));
+  for (const f of tempFiles()) fs.rmSync(path.join(UPLOAD_DIR, f), { force: true });
   hooks.statSize = null;
   await tick(20);
   process.env.ADMIN_TOKEN = '';
@@ -240,7 +253,7 @@ describe('iteration-8 rag routes in the indexing slot (#273 P5, O15, F7-1)', () 
   it('POST /api/rag/upload (global scope; campaign scope moved to campaignIndexSlot in iteration 9, O17) waits on indexingSlot before processUpload; processUpload never overlaps a held slot', async () => {
     const held = await indexingSlot.acquire();
     const pending = uploadReq('global', Buffer.from('# md\n\ntext'));
-    await tick(100);
+    await waitFor(() => indexingSlot.queueLength === 1);
     expect(svc.markdownExtractor.processUpload).not.toHaveBeenCalled();
     expect(indexingSlot.queueLength).toBe(1);
     if (held.status === 'ok') held.permit.release();
@@ -487,7 +500,8 @@ describe('iteration-10 upload gate and chunk-bytes vectorize check (#273 P5, O23
     const b = openHeldUpload();
     await a.headersSent;
     await b.headersSent;
-    await tick(50);
+    // The tempFiles() term means multer has set file.path for each held upload, so its abort cleanup removes them (#373).
+    await waitFor(() => ragUploadGate.publicInFlight === 2 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 2);
     expect(ragUploadGate.publicInFlight).toBe(2);
     const before = tempFiles().length;
     const res = await uploadReq('campaign', Buffer.from('# third'));
@@ -498,7 +512,7 @@ describe('iteration-10 upload gate and chunk-bytes vectorize check (#273 P5, O23
     expect(svc.markdownExtractor.processUpload).not.toHaveBeenCalled();
     a.close();
     b.close();
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 0 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 0);
   });
 
   it('the third concurrent upload in global scope gets the same 503 before auth runs (no 401), and nothing is written', async () => {
@@ -507,7 +521,7 @@ describe('iteration-10 upload gate and chunk-bytes vectorize check (#273 P5, O23
     const b = openHeldUpload();
     await a.headersSent;
     await b.headersSent;
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 2 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 2);
     const before = tempFiles().length;
     const res = await uploadReq('global', Buffer.from('# third'));
     expect(res.status).toBe(503);
@@ -516,20 +530,20 @@ describe('iteration-10 upload gate and chunk-bytes vectorize check (#273 P5, O23
     expect(svc.markdownExtractor.processUpload).not.toHaveBeenCalled();
     a.close();
     b.close();
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 0 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 0);
   });
 
   it("the gate is released exactly once per admitted request: a response emitting 'finish' then 'close' lowers the in-flight count by 1; a client abort ('close' only) lowers it by 1; the count is 0 after both requests end and a new upload is admitted", async () => {
     const res = await uploadReq('campaign', Buffer.from('# ok'));
     expect(res.status).toBe(201);
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 0);
     expect(ragUploadGate.publicInFlight).toBe(0);
     const a = openHeldUpload();
     await a.headersSent;
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 1 && tempFiles().length === 1);
     expect(ragUploadGate.publicInFlight).toBe(1);
     a.close();
-    await tick(100);
+    await waitFor(() => ragUploadGate.publicInFlight === 0 && tempFiles().length === 0);
     expect(ragUploadGate.publicInFlight).toBe(0);
     expect((await uploadReq('campaign', Buffer.from('# again'))).status).toBe(201);
     // the release itself is once-only
@@ -633,14 +647,14 @@ describe('iteration-11 upload gate position, admin pool and timer release (#273 
     const b = openHeldUpload();
     await a.headersSent;
     await b.headersSent;
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 2 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 2);
     expect(ragUploadGate.publicInFlight).toBe(2);
     const res = await uploadReq('global', Buffer.from('# admin'), {}, TEST_TOKEN);
     expect(res.status).toBe(201);
     expect(svc.markdownExtractor.processUpload).toHaveBeenCalledTimes(1);
     a.close();
     b.close();
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 0 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 0);
   });
 
   it("with ADMIN_TOKEN set, the admin slot held and the public pool full, a second valid-token upload answers 503 { error: 'Too many uploads in progress, try again later' } with Retry-After '60'", async () => {
@@ -651,14 +665,14 @@ describe('iteration-11 upload gate position, admin pool and timer release (#273 
     await a.headersSent;
     await b.headersSent;
     await admin.headersSent;
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 2 && ragUploadGate.adminInFlight === 1 && tempFiles().length === 3);
     expect(ragUploadGate.adminInFlight).toBe(1);
     const res = await uploadReq('global', Buffer.from('# admin 2'), {}, TEST_TOKEN);
     expect(res.status).toBe(503);
     expect(res.body).toEqual({ error: TOO_MANY_UPLOADS_MESSAGE });
     expect(res.headers['retry-after']).toBe('60');
     a.close(); b.close(); admin.close();
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 0 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 0);
   });
 
   it('an upload with an invalid or absent Bearer header uses the public pool and is never answered 401 by the gate (a global-scope one still gets 401 from the route after multer)', async () => {
@@ -681,13 +695,13 @@ describe('iteration-11 upload gate position, admin pool and timer release (#273 
     const b = openHeldUpload({ scope: 'campaign', bearer: 'anything' });
     await a.headersSent;
     await b.headersSent;
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 2 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 2);
     expect(ragUploadGate.adminInFlight).toBe(0);
     expect(ragUploadGate.publicInFlight).toBe(MAX_RAG_UPLOADS_IN_FLIGHT);
     const res = await uploadReq('campaign', Buffer.from('# third'), {}, 'anything');
     expect(res.status).toBe(503);
     a.close(); b.close();
-    await tick(50);
+    await waitFor(() => ragUploadGate.publicInFlight === 0 && ragUploadGate.adminInFlight === 0 && tempFiles().length === 0);
   });
 
   it('a 33554433-byte upload answers 413 (LIMIT_FILE_SIZE) and at 120001 ms (fake timers) req.destroy is called 0 times, no socket is destroyed and the body timer has been cleared by the release', async () => {
@@ -725,5 +739,47 @@ describe('iteration-11 upload gate position, admin pool and timer release (#273 
     expect(c.req.destroy).toHaveBeenCalledTimes(1);
     c.res.emit('close');
     expect(ragUploadGate.publicInFlight).toBe(0);
+  });
+});
+
+describe('#373 deterministic upload cleanup and gate reset', () => {
+  it('an error response (409, global scope, source_name ingesting) is written only after the temp file unlink settles', async () => {
+    const order: string[] = [];
+    let releaseUnlink!: () => void;
+    const held = new Promise<void>((r) => { releaseUnlink = r; });
+    const realUnlink = fsp.unlink.bind(fsp);
+    const spy = vi.spyOn(fsp, 'unlink').mockImplementation(async (p) => {
+      await held;
+      await realUnlink(p);
+      order.push('unlink');
+    });
+    beginIngest('other-row', 'guard-book');
+    try {
+      const pending = uploadReq('global', Buffer.from('# md\n\ntext')).then((res) => { order.push('response'); return res; });
+      await waitFor(() => spy.mock.calls.length > 0);
+      // Expected (plan Phase 1): the answer cannot overtake the held unlink; give it 500 ms to try.
+      await Promise.race([pending, new Promise((r) => setTimeout(r, 500))]);
+      releaseUnlink();
+      const res = await pending;
+      expect(res.status).toBe(409);
+      expect(order).toEqual(['unlink', 'response']);
+      expect(tempFiles()).toEqual([]);
+    } finally {
+      releaseUnlink();
+      endIngest('other-row');
+    }
+  });
+
+  it('a gate release from before _reset() does not change the counters after it', () => {
+    const stale = ragUploadGate.tryEnter({ admin: false });
+    expect(stale).not.toBeNull();
+    ragUploadGate._reset();
+    stale!();
+    expect(ragUploadGate.publicInFlight).toBe(0);
+    // MAX_RAG_UPLOADS_IN_FLIGHT is 2: two entries are admitted, the third is refused.
+    expect(ragUploadGate.tryEnter({ admin: false })).not.toBeNull();
+    expect(ragUploadGate.tryEnter({ admin: false })).not.toBeNull();
+    expect(ragUploadGate.tryEnter({ admin: false })).toBeNull();
+    ragUploadGate._reset();
   });
 });
