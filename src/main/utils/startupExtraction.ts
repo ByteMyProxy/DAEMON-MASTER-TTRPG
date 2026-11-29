@@ -6,6 +6,7 @@ import { sanitizeLog } from './sanitizeLog.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
 import { upgradeCategories } from './extractionUpgrade.js';
+import { reconcileExpansionMetadata } from './expansionMetadata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 export { upgradeCategories };
@@ -155,17 +156,34 @@ export function phaseBSplit(meta: unknown): { done: CatalogCategory[]; pending: 
   return { done: CATALOG_CATEGORIES.filter(ok), pending: CATALOG_CATEGORIES.filter(c => !ok(c)) };
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
 /**
- * Startup Phase B, "all categories already done" branch: the status for a stranded book whose categories are all
- * `success`. A file with no items at all is `no_game_data` (the text-only case), anything else `extraction_complete`.
- * An unparsable shape never claims "no data".
+ * Startup Phase B status for a stranded book whose extraction is already done (Phase B all-done branch), and for a
+ * disabled book's `.json.disabled` (parkDisabledExtracting, any metadata). Same rule as the extractor's final status,
+ * over the reconciled metadata (#307):
+ * - any category array holds an item -> `extraction_complete`;
+ * - all empty and every present metadata entry is `success` after reconcileExpansionMetadata -> `no_game_data`
+ *   (a missing metadata container or a missing entry counts as clean: legacy and pre-#260 files);
+ * - all empty otherwise -> `extraction_failed`.
+ * An unparsable shape never claims "no data". The input is never mutated (reconcile runs on a shallow copy).
  */
-export function strandedDoneStatus(parsed: unknown): 'no_game_data' | 'extraction_complete' {
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return 'extraction_complete';
-  const file = parsed as Record<string, unknown>;
+export function strandedDoneStatus(parsed: unknown): 'no_game_data' | 'extraction_complete' | 'extraction_failed' {
+  if (!isPlainObject(parsed)) return 'extraction_complete';
+  const file: Record<string, unknown> = { ...parsed };
   const allEmpty = CATALOG_CATEGORIES.every(cat => {
     const items = Object.hasOwn(file, cat) ? file[cat] : undefined;
     return items === undefined || (Array.isArray(items) && items.length === 0);
   });
-  return allEmpty ? 'no_game_data' : 'extraction_complete';
+  if (!allEmpty) return 'extraction_complete';
+  reconcileExpansionMetadata(file); // #307: reassigns file.extraction_metadata only; the caller's object is untouched
+  const meta = Object.hasOwn(file, 'extraction_metadata') ? file.extraction_metadata : undefined;
+  if (!isPlainObject(meta)) return 'no_game_data';
+  const clean = CATALOG_CATEGORIES.every(cat => {
+    const entry = Object.hasOwn(meta, cat) ? meta[cat] : undefined;
+    return !isPlainObject(entry) || entry.status === 'success';
+  });
+  return clean ? 'no_game_data' : 'extraction_failed';
 }
