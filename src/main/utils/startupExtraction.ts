@@ -6,7 +6,7 @@ import { sanitizeLog } from './sanitizeLog.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
 import { upgradeCategories } from './extractionUpgrade.js';
-import { reconcileExpansionMetadata } from './expansionMetadata.js';
+import { isPlainObject, isSnapshotShaped, reconcileExpansionMetadata } from './expansionMetadata.js';
 import type { GameDataExtractor } from '../services/GameDataExtractor.js'; // type-only: no runtime import cycle
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
@@ -157,10 +157,6 @@ export function phaseBSplit(meta: unknown): { done: CatalogCategory[]; pending: 
   return { done: CATALOG_CATEGORIES.filter(ok), pending: CATALOG_CATEGORIES.filter(c => !ok(c)) };
 }
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
 /**
  * Startup Phase B status for a stranded book whose extraction is already done (Phase B all-done branch), and for a
  * disabled book's `.json.disabled` (parkDisabledExtracting, any metadata). Same rule as the extractor's final status,
@@ -205,10 +201,7 @@ export const PHASE_B_RESUME_OPTIONS = Object.freeze({ keepSnapshotOnFailure: tru
 export function phaseBResumeTargets(
   parsed: unknown, pending: readonly CatalogCategory[], fileBytes: number,
 ): CatalogCategory[] | undefined {
-  if (pending.length === 0 || !(fileBytes <= MAX_EXPANSION_FILE_BYTES) || !isPlainObject(parsed)) return undefined;
-  const meta = Object.hasOwn(parsed, 'extraction_metadata') ? parsed.extraction_metadata : undefined;
-  if (meta !== undefined && !isPlainObject(meta)) return undefined;
-  if (CATALOG_CATEGORIES.some(c => Object.hasOwn(parsed, c) && !Array.isArray(parsed[c]))) return undefined;
+  if (pending.length === 0 || !(fileBytes <= MAX_EXPANSION_FILE_BYTES) || !isSnapshotShaped(parsed)) return undefined;
   return [...pending];
 }
 
