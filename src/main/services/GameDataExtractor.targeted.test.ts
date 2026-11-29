@@ -120,7 +120,7 @@ describe('targeted re-extract (real fs)', () => {
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(3);
+    expect(UPGRADE_VERSION).toBe(4);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
