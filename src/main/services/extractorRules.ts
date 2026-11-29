@@ -234,8 +234,36 @@ function ammoCostUnit(item: Record<string, unknown>): 'per_10_units' | 'per_unit
   return 'per_10_units';
 }
 
+const BODYWEIGHT_NAME_RE = /\bbodyweight[ \t]{0,3}suit\b/i;
+// Supplements print the armor type, e.g. Black Chrome's Lotos Netsuit: "Bodyweight Suit (Body & Head)".
+const BODYWEIGHT_TYPE_RE = /\bbodyweight[ \t]{0,3}suit[ \t]{0,3}\([ \t]{0,3}body[ \t]{0,3}(?:&|and)[ \t]{0,3}head[ \t]{0,3}\)/i;
+
+/** True for a Bodyweight Suit row: by name, or by its printed armor type (#379). */
+export function isBodyweightSuit(o: Record<string, unknown>): boolean {
+  if (BODYWEIGHT_NAME_RE.test(s(o.name))) return true;
+  return [o.category, o.notes, o.description].some(v => BODYWEIGHT_TYPE_RE.test(s(v)));
+}
+
+/**
+ * Armor (#379), Core Rulebook p.350: a Bodyweight Suit "isn't bought in two pieces, and must always be worn on both
+ * your body and head location". Such a row gets covers ["head","body"] and is_set true (one 'set' slot when
+ * equipped). Any LLM is_set is dropped on other rows, so only this rule sets it. Other armor rows are unchanged.
+ */
+function deriveSetArmor(items: unknown[]): { items: unknown[]; derivedFields: string[] } {
+  let setFound = false;
+  const out = items.map(item => {
+    if (!isPlainObject(item)) return item;
+    const { is_set: _llmIsSet, ...rest } = item;
+    if (!isBodyweightSuit(rest)) return 'is_set' in item ? rest : item;
+    setFound = true;
+    return { ...rest, covers: ['head', 'body'], is_set: true };
+  });
+  return { items: out, derivedFields: setFound ? ['covers', 'is_set'] : [] };
+}
+
 /**
  * Derived fields, set in code after stripConfidence and before Ajv (table and LLM rows alike):
+ * - armor (#379): Bodyweight Suits cover head and body as one set (deriveSetArmor).
  * - 4 new categories and lifepath: integer strings (/^\d{1,6}$/) in roll, death_save_penalty, cost, slot_cost,
  *   die, roll_min, roll_max => numbers.
  * - lifepath: role mapped case-insensitively to CYBERPUNK_ROLES.
@@ -254,6 +282,7 @@ export function deriveFields(
   items: unknown[],
   x2Names: ReadonlySet<string> = new Set(),
 ): { items: unknown[]; derivedFields: string[] } {
+  if (category === 'armor') return deriveSetArmor(items);
   if (!DERIVED_CATEGORIES.includes(category)) return { items, derivedFields: [] };
   const derived = new Set<string>();
   const out = items.map(item => {
