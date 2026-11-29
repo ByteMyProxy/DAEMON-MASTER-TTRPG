@@ -57,6 +57,17 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(f, UPGRADE, CORE)).toEqual([...COSTED, 'lifepath']);
   });
 
+  it('(#379) a Bodyweight Suit without is_set needs armor only; one with is_set true needs nothing', () => {
+    const suit = { name: 'Bodyweight Suit', sp: 11, covers: ['body'] };
+    expect(upgradeCategories(cleanFile({}, { armor: [suit] }), UPGRADE, CORE)).toEqual(['armor']);
+    expect(upgradeCategories(cleanFile({}, { armor: [{ ...suit, is_set: 'true' }] }), UPGRADE, CORE)).toEqual(['armor']);
+    expect(upgradeCategories(cleanFile({}, { armor: [{ ...suit, covers: ['head', 'body'], is_set: true }] }), UPGRADE, CORE)).toEqual([]);
+    // a supplement suit by its printed type (Black Chrome p.161), any book
+    const netsuit = { name: 'Lotos Netsuit', sp: 13, covers: ['body'], notes: 'Bodyweight Suit (Body & Head)' };
+    expect(upgradeCategories(cleanFile({}, { armor: [netsuit] }), UPGRADE, 'black-chrome')).toEqual(['armor']);
+    expect(upgradeCategories(cleanFile({}, { armor: [{ name: 'Kevlar', sp: 7, covers: ['body'] }] }), UPGRADE, CORE)).toEqual([]);
+  });
+
   it('a file stamped with the current upgrade_version needs nothing, whatever it holds', () => {
     const f = withoutLifepath() as Record<string, unknown>;
     (f.extraction_metadata as Record<string, unknown>).upgrade_version = UPGRADE;

@@ -1,6 +1,6 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
-import { COSTED_CATEGORIES } from '../services/extractorRules.js';
+import { COSTED_CATEGORIES, isBodyweightSuit } from '../services/extractorRules.js';
 
 /** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
 export const UPGRADE_SCAN_MAX_ROWS = 2000;
@@ -26,7 +26,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   without a Lifepath heading costs no LLM call);
  * - `programs` (Core Rulebook only, `CORE_SLUG`) when a combat program has no `stats` object (#261);
  * - every costed category when a non-precedence costed category holds two rows with the same `meaningNameKey` (#357:
- *   the gear cross-category claims need every costed category in the run).
+ *   the gear cross-category claims need every costed category in the run);
+ * - `armor` when a Bodyweight Suit row is not `is_set: true` (#379, UPGRADE_VERSION 2).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -59,6 +60,8 @@ export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourc
     && !isRecord(own(r, 'stats')))) {
     needs.add('programs');
   }
+
+  if (rows('armor').some(r => isRecord(r) && isBodyweightSuit(r) && own(r, 'is_set') !== true)) needs.add('armor');
 
   const dedupCategories = COSTED_CATEGORIES.filter(c => !(PRECEDENCE_CATEGORIES as readonly string[]).includes(c));
   const hasDuplicate = dedupCategories.some(c => {
