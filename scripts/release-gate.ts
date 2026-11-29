@@ -682,6 +682,23 @@ async function api(method: string, route: string, opts: { token?: string; body?:
   return { status: res.status, json };
 }
 
+/** Transient request failures tolerated inside a poll loop (the server can stall under whole-book work). */
+const POLL_MAX_FAILURES = 10;
+const POLL_RETRY_MS = 30_000;
+
+/** Runs one poll step, retrying a failed request up to POLL_MAX_FAILURES times in a row before giving up. */
+async function polled<T>(step: () => Promise<T>): Promise<T> {
+  for (let failures = 0; ; failures++) {
+    try {
+      return await step();
+    } catch (e) {
+      if (failures + 1 >= POLL_MAX_FAILURES) throw e;
+      checkAbort();
+      await sleep(POLL_RETRY_MS);
+    }
+  }
+}
+
 async function getJson(route: string): Promise<Rec> {
   const r = await api('GET', route);
   if (r.status !== 200 || !isRec(r.json)) throw new Error(`unexpected answer ${r.status}: GET ${route.split('?')[0]}`);
@@ -1270,7 +1287,7 @@ async function cmdRun(): Promise<number> {
       const statusEnd = Date.now() + STATUS_BOUND_MS;
       for (;;) {
         checkAbort();
-        const st = await getJson(`/api/sourcebooks/${newId}/status`);
+        const st = await polled(() => getJson(`/api/sourcebooks/${newId}/status`));
         const gds = typeof st.game_data_status === 'string' ? st.game_data_status : null;
         if ((isGameDataFinished(gds) || gds === 'error' || st.status === 'error') && st.stage === undefined) break;
         if (Date.now() > statusEnd) throw new Error('import did not finish within 4 hours');
@@ -1279,7 +1296,7 @@ async function cmdRun(): Promise<number> {
       timings.import_finished_at = new Date().toISOString();
 
       // 7. Recovery ran (a miss fails the run without the pending wait)
-      const rec1 = await getJson(`/api/sourcebooks/${newId}/recovery`);
+      const rec1 = await polled(() => getJson(`/api/sourcebooks/${newId}/recovery`));
       const regionTotal = (await sql<{ n: number }>('region total', 'SELECT COUNT(*) AS n FROM document_picture_regions WHERE document_id = ?', [newId]))[0].n;
       const recoveryRan = rec1.recovery === 'ok' && rec1.compose === 'ok' && rec1.current === true
         && Array.isArray(rec1.partial_reasons) && rec1.partial_reasons.length === 0 && regionTotal >= (state.regionBaseline ?? 0);
@@ -1291,8 +1308,8 @@ async function cmdRun(): Promise<number> {
         let zeroPolls = 0;
         for (;;) {
           checkAbort();
-          const rec = await getJson(`/api/sourcebooks/${newId}/recovery`);
-          const p = await pendingCounts(newId);
+          const rec = await polled(() => getJson(`/api/sourcebooks/${newId}/recovery`));
+          const p = await polled(() => pendingCounts(newId));
           pending = { askable: p.askable, unapplied: p.unapplied, neverAskable: p.neverAskable, capExhausted: p.capExhausted, timedOut: false, cliUnavailable: false };
           if (rec.llm_queue === 'cli_unavailable') { pending.cliUnavailable = true; break; }
           const n = p.askable + p.unapplied;
@@ -1307,8 +1324,9 @@ async function cmdRun(): Promise<number> {
       }
 
       // 9. Post-run probe, then evaluate
-      state.cliProbeAfter = await cliProbe();
-      const g = await gather(newId, { regionBaseline: state.regionBaseline, pending, cliProbeAfter: state.cliProbeAfter });
+      const probeAfter = await cliProbe();
+      state.cliProbeAfter = probeAfter;
+      const g = await polled(() => gather(newId, { regionBaseline: state.regionBaseline, pending, cliProbeAfter: probeAfter }));
       state.verdict = evaluateRun(g.input);
       state.extra = g.extra;
     } catch (e) {
