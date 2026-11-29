@@ -25,7 +25,7 @@ import {
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
-  reconcileExpansionMetadata, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
+  reconcileExpansionMetadata, isSnapshotShaped, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
   SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, incompleteReason,
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
@@ -1228,14 +1228,12 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
     throw new Error('[GameDataExtractor] Existing expansion file is not valid JSON; targeted re-extract aborted');
   }
   const bad = () => new Error('[GameDataExtractor] Existing expansion file has an invalid shape; targeted re-extract aborted');
-  if (!isPlainObject(parsed)) throw bad();
-  const rawMeta = parsed.extraction_metadata;
-  if (rawMeta !== undefined && !isPlainObject(rawMeta)) throw bad();
+  if (!isSnapshotShaped(parsed)) throw bad(); // the same rule as startup Phase B (phaseBResumeTargets)
+  const rawMeta = parsed.extraction_metadata as Record<string, unknown> | undefined;
   const metadata: Partial<Record<ValidCategory, ExtractionCategoryMetadata>> = {};
   const items: Partial<Record<ValidCategory, readonly unknown[]>> = {};
   for (const c of VALID_CATEGORIES) {
     const arr = parsed[c];
-    if (arr !== undefined && !Array.isArray(arr)) throw bad();
     if (Array.isArray(arr)) items[c] = Object.freeze([...arr]);
     const m = rawMeta?.[c];
     if (isPlainObject(m)) metadata[c] = Object.freeze({ ...m }) as unknown as ExtractionCategoryMetadata;
@@ -1740,7 +1738,13 @@ function withPreviousRows(category: ValidCategory, own: unknown[], previous: rea
     return out;
   };
   for (const row of own) for (const k of keysOf(row)) keys.add(k);
-  const extra = previous.filter(row => !keysOf(row).some(k => keys.has(k)));
+  // Lifepath: the first source owns a whole table, so a previous table is kept only when this answer has none of it.
+  const ownTables = category === 'lifepath'
+    ? new Set(own.map(r => (isPlainObject(r) && typeof r.table === 'string' ? r.table : undefined)).filter(t => t !== undefined))
+    : undefined;
+  const extra = previous.filter(row => ownTables
+    ? !(isPlainObject(row) && typeof row.table === 'string' && ownTables.has(row.table))
+    : !keysOf(row).some(k => keys.has(k)));
   return extra.length ? [...own, ...extra] : own;
 }
 
@@ -1908,7 +1912,10 @@ export class GameDataExtractor {
       const CATEGORY_CONCURRENCY = 2;
       const catResults: Partial<Record<ValidCategory, CategoryResult>> = {};
       const llmRun: LlmRunCalls = {
-        attempted: 0, responded: 0, rejected: 0, breaker: !!options?.keepSnapshotOnFailure && !!snapshot, breakerLogged: false,
+        attempted: 0, responded: 0, rejected: 0, breakerLogged: false,
+        // Final review N1: only when a run category has previous rows to keep; with none, a stopped call would only
+        // lose rows the run could still extract.
+        breaker: !!options?.keepSnapshotOnFailure && categories.some(c => (snapshot?.items[c]?.length ?? 0) > 0),
       };
       const catIter = categories[Symbol.iterator]();
 
@@ -1919,11 +1926,10 @@ export class GameDataExtractor {
       // rather than starting over. The final authoritative write (below) still
       // overwrites checkpoints with dedup/routing applied.
       //
-      // NOTE: Checkpoints written here are pre-dedup and pre-routing. In the rare
-      // window where the crash occurs after gear completes but before the final write,
-      // Phase B recovery will preserve unrouted gear items. A manual re-extract fixes this. A finished category also
-      // keeps the previous file's rows its own answer lacks (withPreviousRows), so a row only routing adds is never
-      // missing from a checkpoint.
+      // NOTE: Checkpoints written here are pre-dedup and pre-routing. A crash after gear completes but before the
+      // final write leaves gear unrouted, and Phase B keeps it so (a manual re-extract routes it). A finished category
+      // also keeps the previous file's rows its own answer lacks (withPreviousRows), so a row only routing adds is
+      // never missing from a checkpoint; a crash-resumed run can therefore keep previous rows the new run dropped.
       // #377: gear kept from the snapshot is deduped (and this run's routing drops listed on its metadata) in the
       // final merge only, never here: a checkpoint cannot know the claims and must not show gear emptier than the file.
       // The snapshot freeze is top-level only, so the previous drop lists are validated before they are merged.
