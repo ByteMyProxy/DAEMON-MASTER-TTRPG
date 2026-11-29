@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types/rag.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
-import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, countCompleteLifepathTables, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, catalogItemKey, countCompleteLifepathTables, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
@@ -1721,6 +1721,29 @@ function filterGearByClaims(
   return { kept, dropped };
 }
 
+/**
+ * Checkpoint rows of a finished run category (epic #382 audit): this run's own answer is written before gear routing and
+ * the suspicious retry, so it can lack a row the previous file held only because routing put it there. A reload over the
+ * checkpoint (or a boot after a crash, then a targeted Phase B resume that drops out-of-run routes) would stale a
+ * field_patch on that row for good. The checkpoint therefore also keeps every previous row whose catalog key and dedup
+ * key are both absent from this run's answer. Checkpoints only; the final write is this run's merge.
+ */
+function withPreviousRows(category: ValidCategory, own: unknown[], previous: readonly unknown[] | undefined): unknown[] {
+  if (!previous?.length) return own;
+  const keys = new Set<string>();
+  const keysOf = (row: unknown): string[] => {
+    const out: string[] = [];
+    const item = catalogItemKey(category, row);
+    if (item !== undefined) out.push(`k:${item.toLowerCase()}`);
+    const dedup = dedupKey(category, row);
+    if (dedup !== undefined) out.push(`d:${dedup}`);
+    return out;
+  };
+  for (const row of own) for (const k of keysOf(row)) keys.add(k);
+  const extra = previous.filter(row => !keysOf(row).some(k => keys.has(k)));
+  return extra.length ? [...own, ...extra] : own;
+}
+
 /** One entry of a gear `dropped_routing_items` list. */
 type RoutingDrop = { name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> };
 
@@ -1898,7 +1921,9 @@ export class GameDataExtractor {
       //
       // NOTE: Checkpoints written here are pre-dedup and pre-routing. In the rare
       // window where the crash occurs after gear completes but before the final write,
-      // Phase B recovery will preserve unrouted gear items. A manual re-extract fixes this.
+      // Phase B recovery will preserve unrouted gear items. A manual re-extract fixes this. A finished category also
+      // keeps the previous file's rows its own answer lacks (withPreviousRows), so a row only routing adds is never
+      // missing from a checkpoint.
       // #377: gear kept from the snapshot is deduped (and this run's routing drops listed on its metadata) in the
       // final merge only, never here: a checkpoint cannot know the claims and must not show gear emptier than the file.
       // The snapshot freeze is top-level only, so the previous drop lists are validated before they are merged.
@@ -1921,7 +1946,7 @@ export class GameDataExtractor {
                 if (prevMeta[c]) meta[c] = prevMeta[c];
                 carried.add(c);
               } else if (done) {
-                ckpt[c] = this.stripConfidence(done.items);
+                ckpt[c] = withPreviousRows(c, this.stripConfidence(done.items), checkpointBase?.items[c]);
                 meta[c] = done.metadata;
               } else {
                 ckpt[c] = [...(checkpointBase?.items[c] ?? [])];
