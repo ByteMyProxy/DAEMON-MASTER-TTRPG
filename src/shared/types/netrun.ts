@@ -11,6 +11,10 @@ export type ICEType = typeof ICE_TYPES[number];
 export const ICE_STATUSES = ['active', 'derezzed', 'destroyed', 'bypassed'] as const;
 export type ICEStatus = typeof ICE_STATUSES[number];
 
+/** Stable per-node ICE id (#369): `ice-<floor index>-<node index>`, plus `-<n>` when that id is already taken. */
+export const ICE_ID_PATTERN = '^ice-[0-9]{1,3}-[0-9]{1,3}(-[0-9]{1,4})?$';
+export const ICE_ID_RE = new RegExp(ICE_ID_PATTERN);
+
 export type ProgramType = 'booster' | 'defender' | 'attacker' | 'anti_program' | 'anti_personnel' | 'hardware';
 
 export type FloorType = 'password' | 'file' | 'control_node' | 'black_ice' | 'demon' | 'empty';
@@ -34,7 +38,12 @@ export interface ICENode {
   def: number;  // Defense
   rez: { current: number; max: number };  // renamed from hp
   effects?: string[];
+  id?: string;          // stable per-node id (#369), assigned by NetrunningService.normalizeFloors
+  pursuing?: boolean;   // source of truth for pursuit (#369); only ever stored as true on an active node in a run state
 }
+
+/** An ICE node after normalization: its id is always set. */
+export type NormalizedICENode = ICENode & { id: string };
 
 export interface ActiveProgram {
   name: string;
@@ -59,7 +68,7 @@ export interface NetrunState {
   encounter_log: string[];
   // New fields (added in issue #150)
   brain_damage: number;
-  pursuing_ice: string[];
+  pursuing_ice: string[];         // derived from node flags: one name per pursuing active node (#369)
   scouted_floors: string[];
   visited_floors: number[];  // array indices of floors the player has physically been on
   net_actions_per_turn: number;
@@ -76,7 +85,7 @@ export interface NetStatusEffect {
   type: 'cyberdeck_fire' | 'movement_locked' | 'slide_penalty' | 'net_actions_penalty' | 'stat_penalty'
   value: number          // dmg per turn, penalty amount, etc.
   expires_turn?: number  // undefined = condition-cleared (e.g., Hellhound fire)
-  source: string         // ICE/program name
+  source: string         // `<ice id>`, `<ice id>:<STAT>`, or a legacy ICE name (#369)
 }
 
 export type KeyActionType =

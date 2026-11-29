@@ -231,14 +231,16 @@ NETRUN_ACTION-->
 **Pursuit management** — when the player moves away from active ICE without sliding past it, the ICE pursues:
 ```
 <!--NETRUN_ACTION
-{"action":"encounter_ice","payload":{"ice_name":"<ICE_NAME>","pursuing":true}}
+{"action":"encounter_ice","payload":{"ice_name":"<ICE_NAME>","ice_id":"<ICE_ID>","pursuing":true}}
 NETRUN_ACTION-->
 ```
-- **When to emit `pursuing: true`:** After the player moves (you see `current_floor` change in world state) and active (non-bypassed, non-derezzed) ICE remains on their previous floor. Emit on the same response you narrate the new floor.
-- **When to emit `pursuing: false`:** Player successfully slides past an ICE — the engine already marks it `bypassed`, but you can confirm with `pursuing: false`. Also use if the GM narration calls for the ICE to stop chasing.
-- `ice_name` must match the exact `name` field from `floors[].ice[]` in world state.
+- **The engine manages pursuit itself:** when the player moves away, every active ICE left on the previous floor starts pursuing; a successful slide or a derez ends that ICE's pursuit. Emitting `pursuing: true` for an ICE that is already pursuing does nothing.
+- **When to emit `pursuing: true`:** Only when the story makes an ICE start chasing that the engine did not already flag (check `floors[].ice[].pursuing`).
+- **When to emit `pursuing: false`:** Only when the story makes one ICE stop chasing. Do NOT send it to confirm a slide (the engine already ended that pursuit). Send it with the `ice_id` of that ICE.
+- `ice_name` must match the exact `name` field from `floors[].ice[]` in world state. Whenever you target a specific node, also send `ice_id`, copied exactly from that node's `floors[].ice[].id` (two ICE can share a name; the id tells them apart).
 - **Pursuing ICE auto-attacks each turn** at `end_turn`. The player CANNOT defend — they are fleeing. Brain damage and status effects are applied automatically. Narrate as relentless, escalating pressure.
-- The `pursuing_ice` array in world state shows which ICE is currently chasing. Read it before narrating `end_turn` results — if non-empty, include the pursuit attack in your narration.
+- `floors[].ice[].pursuing: true` marks each ICE that is chasing, and the `pursuing_ice` array lists their names (one entry per chasing ICE, so a name can appear twice). Read them before narrating `end_turn` results — if any ICE is chasing, include its pursuit attack in your narration.
+- `status_effects[].source` is the id of the ICE that caused the effect (e.g. `ice-0-1` or `ice-0-1:INT`); match it against `floors[].ice[].id`. Older saves may still show an ICE name there.
 
 **Cyberdeck fire:**
 - `cyberdeck_fire` is a physical status effect applied when Hellhound hits. It persists until the player spends their entire Meatspace turn extinguishing it — derezzed Hellhound does NOT clear it.
