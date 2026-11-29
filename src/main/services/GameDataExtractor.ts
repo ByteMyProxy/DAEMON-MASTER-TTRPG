@@ -1668,6 +1668,93 @@ function isGearSideOfCyberwareName(item: unknown): boolean {
   return inferCategoryFromFields(item) !== 'cyberware';
 }
 
+/** #357 claims: meaningNameKey (and a programs row's canonical deck key) -> claimant categories, COSTED_CATEGORIES order. */
+type GearClaims = Map<string, ValidCategory[]>;
+
+/**
+ * Claims of every other costed (purchasable) category on gear rows, incl. ammunition and weapon-attachments. #357:
+ * keyed by meaningNameKey (so a gear "Speedboats" is still the vehicles "Speedboat"); every claimant is kept, in
+ * COSTED_CATEGORIES order, so "claimed only by cyberware" can be told apart. `rowsOf` gives the rows a category writes.
+ */
+function buildGearClaims(rowsOf: (cat: ValidCategory) => readonly unknown[] | undefined): GearClaims {
+  const claimedNames: GearClaims = new Map();
+  const claim = (key: string, cat: ValidCategory): void => {
+    const cats = claimedNames.get(key);
+    if (!cats) claimedNames.set(key, [cat]);
+    else if (!cats.includes(cat)) cats.push(cat);
+  };
+  for (const cat of COSTED_CATEGORIES.filter(c => c !== 'gear')) {
+    for (const item of rowsOf(cat) ?? []) {
+      const name = (item as { name?: string }).name;
+      if (typeof name !== 'string' || !name) continue;
+      claim(meaningNameKey(name), cat);
+      // Programs decks were renamed to their canonical name; claim that key too (it is the same string here).
+      const deck = cat === 'programs' ? canonicalCyberdeckName(name) : undefined;
+      if (deck) claim(meaningNameKey(deck), cat);
+    }
+  }
+  return claimedNames;
+}
+
+/** Keeps unclaimed gear rows and gear-side rows claimed only by cyberware; drops the rest (winner = last claimant). */
+function filterGearByClaims(
+  rows: readonly unknown[],
+  claimedNames: GearClaims,
+): { kept: unknown[]; dropped: Array<{ name: string; winning_category: string }> } {
+  const dropped: Array<{ name: string; winning_category: string }> = [];
+  const kept = rows.filter(item => {
+    const name = (item as { name?: string }).name;
+    if (typeof name !== 'string' || !name) return true;
+    // Claimants of the row's own key and of its canonical deck name (a gear "Cyberdeck" is the programs
+    // "Cyberdeck (Standard Quality)", not only the cyberarm Cyberdeck in cyberware), in COSTED_CATEGORIES order.
+    const deck = canonicalCyberdeckName(name);
+    const claimants = new Set([
+      ...(claimedNames.get(meaningNameKey(name)) ?? []),
+      ...(deck ? claimedNames.get(meaningNameKey(deck)) ?? [] : []),
+    ]);
+    if (claimants.size === 0) return true;
+    if ([...claimants].every(c => c === 'cyberware') && isGearSideOfCyberwareName(item)) return true;
+    const winner = COSTED_CATEGORIES.filter(c => claimants.has(c)).pop()!;
+    dropped.push({ name, winning_category: winner });
+    return false;
+  });
+  return { kept, dropped };
+}
+
+/** One entry of a gear `dropped_routing_items` list. */
+type RoutingDrop = { name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> };
+
+/** Entries kept in a merged dropped list (#377); the public projection lists at most this many too. */
+const MAX_MERGED_DROPS = 1000;
+
+/**
+ * #377: `{ [key]: previous entries then `added`, de-duplicated (first wins), capped }`, or `{}` when nothing is added.
+ * The previous list comes from the file (snapshot entries are frozen top-level only): a non-array is treated as empty,
+ * and only plain-object entries whose `keyFields` are all strings are kept. Never mutates `base` or its arrays.
+ */
+function mergeDrops<T extends object>(
+  key: 'dropped_dedup_items' | 'dropped_routing_items',
+  base: ExtractionCategoryMetadata,
+  added: readonly T[],
+  keyFields: readonly string[],
+): Record<string, unknown[]> {
+  if (added.length === 0) return {};
+  const prev: unknown = (base as unknown as Record<string, unknown>)[key];
+  const prior = Array.isArray(prev)
+    ? prev.filter((e): e is Record<string, unknown> => isPlainObject(e) && keyFields.every(f => typeof e[f] === 'string'))
+    : [];
+  const seen = new Set<string>();
+  const merged: unknown[] = [];
+  for (const entry of [...prior, ...added] as Array<Record<string, unknown>>) {
+    const k = JSON.stringify(keyFields.map(f => entry[f]));
+    if (seen.has(k)) continue;
+    seen.add(k);
+    merged.push(entry);
+    if (merged.length >= MAX_MERGED_DROPS) break;
+  }
+  return { [key]: merged };
+}
+
 export class GameDataExtractor {
   constructor(
     private db: DatabaseService,
@@ -1812,6 +1899,9 @@ export class GameDataExtractor {
       // NOTE: Checkpoints written here are pre-dedup and pre-routing. In the rare
       // window where the crash occurs after gear completes but before the final write,
       // Phase B recovery will preserve unrouted gear items. A manual re-extract fixes this.
+      // #377: gear kept from the snapshot is deduped (and this run's routing drops listed on its metadata) in the
+      // final merge only, never here: a checkpoint cannot know the claims and must not show gear emptier than the file.
+      // The snapshot freeze is top-level only, so the previous drop lists are validated before they are merged.
       let checkpointChain: Promise<void> = Promise.resolve();
 
       const writeCheckpoint = (_cat: ValidCategory): void => {
@@ -1939,45 +2029,12 @@ export class GameDataExtractor {
       // tables that include weapons/armor/programs — both extractors pick them up.
       // The specific extractor wins; gear keeps the rest.
       if (catResults.gear && catResults.gear.items.length > 0) {
-        // #357: keyed by meaningNameKey (so a gear "Speedboats" is still the vehicles "Speedboat"); every claimant is
-        // kept, in COSTED_CATEGORIES order, so "claimed only by cyberware" can be told apart.
-        const claimedNames = new Map<string, ValidCategory[]>();
-        const claim = (key: string, cat: ValidCategory): void => {
-          const cats = claimedNames.get(key);
-          if (!cats) claimedNames.set(key, [cat]);
-          else if (!cats.includes(cat)) cats.push(cat);
-        };
-        // Every other costed (purchasable) category claims names, incl. ammunition and weapon-attachments.
         // Epic #361 (C2): a category kept from the snapshot writes the snapshot rows, so those are what it claims.
-        for (const cat of COSTED_CATEGORIES.filter(c => c !== 'gear')) {
-          for (const item of (keepsSnapshot(cat) ? snapshot?.items[cat] : catResults[cat]?.items) ?? []) {
-            const name = (item as { name?: string }).name;
-            if (typeof name !== 'string' || !name) continue;
-            claim(meaningNameKey(name), cat);
-            // Programs decks were renamed to their canonical name; claim that key too (it is the same string here).
-            const deck = cat === 'programs' ? canonicalCyberdeckName(name) : undefined;
-            if (deck) claim(meaningNameKey(deck), cat);
-          }
-        }
+        const claimedNames = buildGearClaims(c => (keepsSnapshot(c) ? snapshot?.items[c] : catResults[c]?.items));
         if (claimedNames.size > 0) {
-          const dedupDropped: Array<{ name: string; winning_category: string }> = [];
           const before = catResults.gear.items.length;
-          catResults.gear.items = catResults.gear.items.filter(item => {
-            const name = (item as { name?: string }).name;
-            if (typeof name !== 'string' || !name) return true;
-            // Claimants of the row's own key and of its canonical deck name (a gear "Cyberdeck" is the programs
-            // "Cyberdeck (Standard Quality)", not only the cyberarm Cyberdeck in cyberware), in COSTED_CATEGORIES order.
-            const deck = canonicalCyberdeckName(name);
-            const claimants = new Set([
-              ...(claimedNames.get(meaningNameKey(name)) ?? []),
-              ...(deck ? claimedNames.get(meaningNameKey(deck)) ?? [] : []),
-            ]);
-            if (claimants.size === 0) return true;
-            if ([...claimants].every(c => c === 'cyberware') && isGearSideOfCyberwareName(item)) return true;
-            const winner = COSTED_CATEGORIES.filter(c => claimants.has(c)).pop()!;
-            dedupDropped.push({ name, winning_category: winner });
-            return false;
-          });
+          const { kept, dropped: dedupDropped } = filterGearByClaims(catResults.gear.items, claimedNames);
+          catResults.gear.items = kept;
           const removed = before - catResults.gear.items.length;
           if (removed > 0) {
             catResults.gear.metadata = {
@@ -1995,8 +2052,10 @@ export class GameDataExtractor {
       // tables of supplements but belong to a dedicated category (e.g. Cyberware,
       // Armor, Program, Vehicle). Name-dedup above is a secondary filter; routing
       // is the primary mechanism for correctly categorized LLM output.
+      // #377: this run's routing drops, kept for the gear metadata copy when gear itself is kept from the snapshot.
+      let gearRoutingDrops: RoutingDrop[] = [];
       if (catResults.gear && catResults.gear.items.length > 0) {
-        const routingDrops: Array<{ name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> }> = [];
+        const routingDrops: RoutingDrop[] = [];
         const remainingGear: unknown[] = [];
         let armorCoversInferred = false;
         let routedSetArmor = false;
@@ -2104,6 +2163,7 @@ export class GameDataExtractor {
           }
         }
 
+        gearRoutingDrops = routingDrops;
         const routedCount = catResults.gear.items.length - remainingGear.length;
         // Always update gear items + metadata (routing loop always produces remainingGear)
         catResults.gear.items = remainingGear;
@@ -2142,6 +2202,31 @@ export class GameDataExtractor {
         }
       }
 
+      // #377: gear kept from the snapshot (final merge only; checkpoints keep the snapshot rows as they are). Its rows
+      // are deduped against the rows this run's FRESH costed categories write (after routing); kept categories do not
+      // claim, since both are the previous file's rows (an outage leaves gear identical). This run's routing drops and
+      // the dedup drops are listed on a NEW metadata object (prevMeta entries are frozen top-level only, never mutated).
+      let keptGear: { items: unknown[]; metadata: ExtractionCategoryMetadata } | undefined;
+      if (keepsSnapshot('gear')) {
+        const claims = buildGearClaims(c => (runCategories.has(c) && !keepsSnapshot(c) ? catResults[c]?.items : undefined));
+        const { kept, dropped } = filterGearByClaims(snapshot?.items.gear ?? [], claims);
+        if (dropped.length > 0 || gearRoutingDrops.length > 0) {
+          const base: ExtractionCategoryMetadata = prevMeta.gear ?? { status: 'failed', count: 0 };
+          keptGear = {
+            items: kept,
+            metadata: {
+              ...base,
+              // Only when kept rows were removed; otherwise base.count stays, so the reconcile below still records a
+              // stale count in count_corrected_from.
+              ...(dropped.length > 0 ? { count: kept.length } : {}),
+              ...mergeDrops('dropped_dedup_items', base, dropped, ['name', 'winning_category']),
+              ...mergeDrops('dropped_routing_items', base, gearRoutingDrops, ['name', 'target', 'ajv_errors']),
+            } as ExtractionCategoryMetadata,
+          };
+          console.log(`[GameDataExtractor] Kept gear for ${sanitizeLog(sourceName)}: removed ${dropped.length} row(s) by dedup, listed ${gearRoutingDrops.length} routing drop(s)`);
+        }
+      }
+
       // Final merge. Targeted runs seed untouched categories from the frozen snapshot (never re-read).
       // Only this run's categories take catResults; a bucket created by gear routing for a category
       // outside this run is ignored, and that category keeps its snapshot items and prevMeta.
@@ -2165,8 +2250,9 @@ export class GameDataExtractor {
           result = undefined;
           finalCarried.add(cat);
         }
-        expansion[cat] = result ? this.stripConfidence(result.items) : [...(snapshot?.items[cat] ?? [])];
-        const meta = result?.metadata ?? prevMeta[cat];
+        const keptGearHere = cat === 'gear' && !result ? keptGear : undefined;
+        expansion[cat] = result ? this.stripConfidence(result.items) : keptGearHere ? keptGearHere.items : [...(snapshot?.items[cat] ?? [])];
+        const meta = result?.metadata ?? keptGearHere?.metadata ?? prevMeta[cat];
         if (meta) {
           metaByCategory[cat] = meta;
         } else if (cat !== 'lifepath') {
