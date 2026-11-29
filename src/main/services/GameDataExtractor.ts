@@ -399,7 +399,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 1;
+export const UPGRADE_VERSION = 2;  // 2: #379 Bodyweight Suit set armor
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -908,6 +908,7 @@ const ARMOR_SCHEMA = {
     penalty: { type: 'number', minimum: -10, maximum: 0 },
     // minItems 1: the catalog guard (isArmor) rejects covers: [], so the extractor must not write it (#266).
     covers: { type: 'array', items: { type: 'string', enum: ['head', 'body'] }, minItems: 1, maxItems: 2 },
+    is_set: { type: 'boolean' },  // #379: set only by deriveFields (Bodyweight Suits)
     cost: { type: 'number', minimum: 0 },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
     notes: { type: 'string', maxLength: 1000 },
@@ -1969,6 +1970,7 @@ export class GameDataExtractor {
         const routingDrops: Array<{ name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> }> = [];
         const remainingGear: unknown[] = [];
         let armorCoversInferred = false;
+        let routedSetArmor = false;
         // #261: names of every parsed programs table row (valid or dropped). The table owns a program's stats, so a
         // gear row of that name is never routed in; computed once, on the first row routed to programs.
         let programTableKeys: Set<string> | undefined;
@@ -2026,8 +2028,11 @@ export class GameDataExtractor {
                 console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: shield row without hp`);
                 continue;
               }
-              candidate = normalized.item;
+              // #379: the same Bodyweight Suit set rule as an extracted armor row
+              const setRule = deriveFields('armor', [normalized.item]);
+              candidate = setRule.items[0];
               coversInferred = normalized.coversInferred;
+              routedSetArmor ||= setRule.derivedFields.length > 0;
             } else if (target === 'programs') {
               programTableKeys ??= new Set(this.parseTableItems(normalized, 'programs')
                 .map(programKey).filter((k): k is string => k !== undefined));
@@ -2084,11 +2089,12 @@ export class GameDataExtractor {
           catResults.programs.metadata = { ...catResults.programs.metadata, unverified_stats_names: merged };
         }
         // Zones set in code (not read from the source) are announced like the other derived fields (#282).
-        if (armorCoversInferred && catResults.armor) {
+        if ((armorCoversInferred || routedSetArmor) && catResults.armor) {
           const existing = catResults.armor.metadata.derived_fields ?? [];
+          const added = routedSetArmor ? ['covers', 'is_set'] : ['covers'];
           catResults.armor.metadata = {
             ...catResults.armor.metadata,
-            derived_fields: existing.includes('covers') ? existing : [...existing, 'covers'],
+            derived_fields: [...existing, ...added.filter(f => !existing.includes(f))],
           };
         }
         if (routedCount > 0) {

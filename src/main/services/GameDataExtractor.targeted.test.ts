@@ -94,17 +94,17 @@ describe('targeted re-extract (real fs)', () => {
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(1);
+    expect(UPGRADE_VERSION).toBe(2);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
 
     await extract(['lifepath']);
-    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(1);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
 
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await new GameDataExtractor(createMockDb() as any, createRoutedLlm() as any).extract(VALID_UUID, stagingPath);
-    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(1);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
   });
 
   it('(#358) any run stamps a file that needs nothing, and a non-covering run keeps an older stamp', async () => {
@@ -113,7 +113,7 @@ describe('targeted re-extract (real fs)', () => {
     });
     await fs.writeFile(outputPath, JSON.stringify(meta({})), 'utf-8');
     await extract(['skills']);
-    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(1);
+    expect((await readOutput()).extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
 
     // an old stamp (0) on a file that still needs lifepath (no lifepath entry) is carried by a skills run
     const old = existingExpansion();
@@ -137,7 +137,7 @@ describe('targeted re-extract (real fs)', () => {
       expect(ckpt.normalization_version).toBe(2);
       expect(ckpt).not.toHaveProperty('upgrade_version');
     }
-    expect(JSON.parse(writes[writes.length - 1]).extraction_metadata.upgrade_version).toBe(1);
+    expect(JSON.parse(writes[writes.length - 1]).extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
   });
 
   it('(#358) an upgrade run keeps the previous items when a category comes back empty', async () => {
@@ -169,7 +169,7 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.extraction_metadata.programs.carried_from_snapshot).toBe(true);
     expect(out.gear).toEqual([gearRow]);
     expect(out.extraction_metadata.gear).toEqual({ status: 'success', count: 1, carried_from_snapshot: true });
-    expect(out.extraction_metadata.upgrade_version).toBe(1);
+    expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
   });
 
   // Epic #361 audit follow-through (Fix B): a partial chunk failure is a failure. The Core Rulebook file below needs
