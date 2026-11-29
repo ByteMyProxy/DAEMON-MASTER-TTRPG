@@ -276,6 +276,35 @@ describe('strandedDoneStatus', () => {
     expect(strandedDoneStatus(null)).toBe('extraction_complete');
     expect(strandedDoneStatus('oops')).toBe('extraction_complete');
   });
+
+  // #307: the decision uses the reconciled metadata, like the extractor's final-status rule.
+  it('is extraction_failed for an all-empty file whose success entry recorded items (legacy pre-#281 shape)', () => {
+    expect(strandedDoneStatus({ weapons: [], extraction_metadata: { weapons: { status: 'success', count: 3 } } })).toBe('extraction_failed');
+  });
+
+  it('is no_game_data for an all-empty file whose entries are success with count 0', () => {
+    expect(strandedDoneStatus({ weapons: [], extraction_metadata: { weapons: { status: 'success', count: 0 } } })).toBe('no_game_data');
+  });
+
+  it('is extraction_failed for an all-empty file with a non-success entry', () => {
+    expect(strandedDoneStatus({
+      weapons: [], gear: [],
+      extraction_metadata: { weapons: { status: 'success', count: 0 }, gear: { status: 'failed', count: 0 } },
+    })).toBe('extraction_failed');
+  });
+
+  it('is extraction_complete when items are present, whatever the metadata says', () => {
+    expect(strandedDoneStatus({ weapons: [{ name: 'x' }], extraction_metadata: { weapons: { status: 'success', count: 5 } } })).toBe('extraction_complete');
+  });
+
+  it('does not mutate its input (frozen metadata is fine)', () => {
+    const entry = Object.freeze({ status: 'success', count: 3 });
+    const meta = Object.freeze({ weapons: entry });
+    const input = { weapons: [], extraction_metadata: meta };
+    expect(strandedDoneStatus(input)).toBe('extraction_failed');
+    expect(input.extraction_metadata).toBe(meta);
+    expect(input.extraction_metadata.weapons.status).toBe('success');
+  });
 });
 
 describe('phaseBSplit (#260 T1-A8)', () => {
