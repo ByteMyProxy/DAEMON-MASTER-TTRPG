@@ -348,6 +348,171 @@ describe('targeted re-extract (real fs)', () => {
       expect(labelled.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'Audio Booster', winning_category: 'cyberware' }]);
     });
 
+    // #377: gear kept from the snapshot (partial answer or whole failure). Routing still runs; this run's routing drops
+    // are listed on the kept gear metadata, and kept gear rows claimed by this run's FRESH categories are dropped.
+    const ROPES = () => (seamFile().gear as unknown[]);
+    const ROUTED_IMPLANT = { name: 'Routed Implant', category: 'Cyberware', type: 'neuralware', humanity_loss: '2', cost: 500, availability: 'expensive', install: 'clinic', description: 'd' };
+    const ROUTED_BIKE = { name: 'Routed Bike', category: 'Vehicles', cost: 1000, availability: 'expensive' };
+    const MESH_VEST = { name: 'Mesh Vest', category: 'Armor', sp: 7, penalty: 0, cost: 100, availability: 'premium' };
+    const NO_VEHICLES = COSTED.filter(c => c !== 'vehicles');
+    const KEPT_TARGET = 'target category kept from the previous file';
+    const NOT_IN_RUN = 'target category not in this run';
+    // A gear answer with failed_chunks 1 (gear kept); every other category calls through. Spy once per test.
+    const partialGear = (rows: unknown[]) => {
+      const proto = GameDataExtractor.prototype as any;
+      const original = proto.extractCategory;
+      vi.spyOn(proto, 'extractCategory').mockImplementation(function (this: unknown, ...args: unknown[]) {
+        if (args[0] !== 'gear') return original.apply(this, args);
+        return Promise.resolve({
+          metadata: { status: 'success', count: rows.length, failed_chunks: 1 },
+          items: rows.map(r => ({ ...(r as object) })),
+        });
+      });
+    };
+    const cyberwareDown = (c: string): unknown[] => { if (c === 'cyberware') throw new Error('down'); return []; };
+    const runRoutedPartial = () => upgradeRun(cyberwareDown, undefined, NO_VEHICLES);
+    const writeFile = (gear: unknown[], gearMeta: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
+      const f = seamFile();
+      f.gear = gear;
+      Object.assign(f, extra);
+      (f.extraction_metadata as Record<string, unknown>).gear = gearMeta;
+      return fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
+    };
+    const routingNames = (out: any) => out.extraction_metadata.gear.dropped_routing_items.map((d: { name: string }) => d.name);
+
+    it('#377 (a): kept gear lists this run\'s routing drops into a kept or out-of-run target', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      const out = await runRoutedPartial();
+      expect(out.gear).toEqual(ROPES());
+      expect(out.cyberware).toEqual([AUDIO, CHIP]);
+      const drops = out.extraction_metadata.gear.dropped_routing_items;
+      expect(drops.map((d: { name: string }) => d.name)).toEqual(['Routed Implant', 'Routed Bike']);
+      expect(drops.map((d: { ajv_errors: string }) => d.ajv_errors)).toEqual([KEPT_TARGET, NOT_IN_RUN]);
+      expect(out.extraction_metadata.gear.count).toBe(2);
+      expect(out.extraction_metadata.gear.carried_from_snapshot).toBe(true);
+    });
+
+    it('#377 (a\'): with gear kept, a row routed into a fresh target still lands there (routing is not skipped)', async () => {
+      partialGear([MESH_VEST]);
+      const out = await upgradeRun(() => []);
+      expect(names(out.armor)).toEqual(['Mesh Vest']);
+      expect(out.gear).toEqual(ROPES());
+    });
+
+    it('#377 (b): kept gear rows claimed by fresh categories are dropped and listed after the previous entries', async () => {
+      await writeFile([
+        ...ROPES(),
+        { name: 'Kept Pistol', category: 'Electronics', cost: 50, availability: 'everyday' },
+        { name: 'Other Chip', category: 'Cyberware - Neuralware', cost: 100, availability: 'premium' },
+      ], { status: 'success', count: 4, dropped_dedup_items: [{ name: 'Old Row', winning_category: 'armor' }] });
+      const out = await upgradeRun(c => {
+        if (c === 'gear') throw new Error('down');
+        return c === 'weapons' ? [WEAPON] : c === 'cyberware' ? [AUDIO, CHIP] : [];
+      });
+      expect(names(out.gear)).toEqual(['Rope (60m/yd)', 'Rope (60m/yds)']);
+      expect(out.extraction_metadata.gear.dropped_dedup_items).toEqual([
+        { name: 'Old Row', winning_category: 'armor' },
+        { name: 'Kept Pistol', winning_category: 'weapons' },
+        { name: 'Other Chip', winning_category: 'cyberware' },
+      ]);
+      expect(out.extraction_metadata.gear.count).toBe(2);
+      expect(out.extraction_metadata.gear.status).toBe('success');
+      expect(out.extraction_metadata.gear).not.toHaveProperty('count_corrected_from');
+      expect(names(out.weapons)).toEqual(['Kept Pistol']);
+      expect(names(out.cyberware)).toEqual(['Audio Booster', 'Other Chip']);
+    });
+
+    it('#377 (c): a kept gear row claimed only by cyberware that says gear survives; metadata is the snapshot entry', async () => {
+      const booster = { name: 'Audio Booster', category: 'Electronics', cost: 100, availability: 'premium' };
+      await writeFile([...ROPES(), booster], { status: 'success', count: 3 });
+      const out = await upgradeRun(c => {
+        if (c === 'gear') throw new Error('down');
+        return c === 'cyberware' ? [AUDIO, CHIP] : [];
+      });
+      expect(out.gear).toEqual([...ROPES(), booster]);
+      expect(out.extraction_metadata.gear).toEqual({ status: 'success', count: 3, carried_from_snapshot: true });
+    });
+
+    it('#377 (d): kept categories do not claim against kept gear (an outage leaves gear as it was)', async () => {
+      const gear = [...ROPES(), { name: 'Kept Pistol', category: 'Electronics', cost: 50, availability: 'everyday' }];
+      await writeFile(gear, { status: 'success', count: 3 }, { weapons: [WEAPON] });
+      const f = JSON.parse(await fs.readFile(outputPath, 'utf-8'));
+      f.extraction_metadata.weapons = { status: 'success', count: 1 };
+      await fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
+      const out = await upgradeRun(outage);
+      expect(out.gear).toEqual(gear);
+      expect(out.weapons).toEqual([WEAPON]);
+      expect(out.extraction_metadata.gear).not.toHaveProperty('dropped_dedup_items');
+    });
+
+    it('#377 (H1): a malformed previous dropped_routing_items never aborts the run; only valid entries are kept', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      await writeFile(ROPES(), { status: 'success', count: 2, dropped_routing_items: 'x' });
+      expect(routingNames(await runRoutedPartial())).toEqual(['Routed Implant', 'Routed Bike']);
+
+      await writeFile(ROPES(), {
+        status: 'success', count: 2,
+        dropped_routing_items: [null, 5, { name: 1 }, { name: 'Prev', target: 'armor', ajv_errors: 'e' }],
+      });
+      expect(routingNames(await runRoutedPartial())).toEqual(['Prev', 'Routed Implant', 'Routed Bike']);
+    });
+
+    it('#377 (T2): a repeated kept run does not grow the list', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      await runRoutedPartial();
+      const out = await runRoutedPartial();
+      expect(routingNames(out)).toEqual(['Routed Implant', 'Routed Bike']);
+    });
+
+    it('#377 (T2): an entry with the same name, target and reason keeps the previous one (first wins)', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      await writeFile(ROPES(), {
+        status: 'success', count: 2,
+        dropped_routing_items: [{ name: 'Routed Implant', target: 'cyberware', ajv_errors: KEPT_TARGET, original_item: { marker: 'prev' } }],
+      });
+      const drops = (await runRoutedPartial()).extraction_metadata.gear.dropped_routing_items;
+      expect(drops).toHaveLength(2);
+      expect(drops[0].name).toBe('Routed Implant');
+      expect(drops[0].original_item).toEqual({ marker: 'prev' });
+    });
+
+    it('#377 (T3): the merged list is capped at 1000 entries, previous entries first', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      const prior = Array.from({ length: 1000 }, (_, i) => ({ name: `Prev ${i}`, target: 'armor', ajv_errors: 'e' }));
+      await writeFile(ROPES(), { status: 'success', count: 2, dropped_routing_items: prior });
+      const out = await runRoutedPartial();
+      expect(routingNames(out)).toEqual(prior.map(p => p.name));
+    });
+
+    it('#377: with only routing drops added, a stale kept count is still corrected and recorded', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      await writeFile(ROPES(), { status: 'success', count: 5 });
+      const out = await runRoutedPartial();
+      expect(routingNames(out)).toEqual(['Routed Implant', 'Routed Bike']);
+      expect(out.extraction_metadata.gear.count).toBe(2);
+      expect(out.extraction_metadata.gear.count_corrected_from).toBe(5);
+    });
+
+    it('#377: a row routed into a fresh target this run claims the same-name kept gear row', async () => {
+      await writeFile([...ROPES(), { name: 'Mesh Vest', category: 'Survival', cost: 100, availability: 'premium' }], { status: 'success', count: 3 });
+      partialGear([MESH_VEST]);
+      const out = await upgradeRun(() => []);
+      expect(names(out.armor)).toEqual(['Mesh Vest']);
+      expect(out.gear).toEqual(ROPES());
+      expect(out.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'Mesh Vest', winning_category: 'armor' }]);
+    });
+
+    it('#377: a kept gear Cyberdeck is claimed by the fresh programs deck under its canonical name', async () => {
+      await writeFile([...ROPES(), { name: 'Cyberdeck', category: 'Electronics', cost: 500, availability: 'expensive' }], { status: 'success', count: 3 });
+      const out = await upgradeRun(c => {
+        if (c === 'gear') throw new Error('down');
+        return c === 'programs' ? [{ name: 'Cyberdeck', type: 'cyberdeck', cost: 500, slots: 7, availability: 'expensive' }] : [];
+      });
+      expect(names(out.programs)).toEqual(['Cyberdeck (Standard Quality)']);
+      expect(out.gear).toEqual(ROPES());
+      expect(out.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'Cyberdeck', winning_category: 'programs' }]);
+    });
+
     it('C3: three failed upgrade runs record attempts; upgradeCategories then returns [] (no 4th automatic run)', async () => {
       const failing = (c: string) => { if (c === 'cyberware') throw new Error('down'); return []; };
       const needsAfter = async () => upgradeCategories(await readOutput(), UPGRADE_VERSION, slug);
