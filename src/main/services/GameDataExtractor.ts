@@ -1196,7 +1196,8 @@ interface ExpansionSnapshot {
   version?: string;
   metadata: Readonly<Partial<Record<ValidCategory, ExtractionCategoryMetadata>>>;
   items: Readonly<Partial<Record<ValidCategory, readonly unknown[]>>>;
-  /** #358: the file's own top-level stamps (numbers only) and the categories it still needs (`upgradeCategories`). */
+  /** #358: the file's own top-level stamps (numbers only) and the categories it still needs (`upgradeCategories`
+   *  without the attempt cap, #376: the cap stops automatic runs; it never makes a file count as upgraded). */
   normalizationVersion?: number;
   upgradeVersion?: number;
   /** Epic #361 (C3): failed automatic upgrade runs recorded in the file (`upgrade_attempts`), when well-formed. */
@@ -1251,8 +1252,9 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
     normalizationVersion: stampOf('normalization_version'),
     upgradeVersion: stampOf('upgrade_version'),
     upgradeAttempts: (() => { const a = readUpgradeAttempts(rawMeta); return a ? Object.freeze(a) : undefined; })(),
-    // Computed on the raw parsed object, exactly as startup Phase C does (claimForRenorm).
-    needs: Object.freeze(upgradeCategories(parsed, UPGRADE_VERSION, sourceName)),
+    // Computed on the raw parsed object with the same signals as startup Phase C (claimForRenorm), without the attempt
+    // cap (#376): the cap only stops automatic runs; it never makes a file count as upgraded.
+    needs: Object.freeze(upgradeCategories(parsed, UPGRADE_VERSION, sourceName, { ignoreAttemptCap: true })),
   });
 }
 
@@ -1260,6 +1262,25 @@ interface CategoryResult {
   metadata: ExtractionCategoryMetadata;
   items: unknown[];
 }
+
+/**
+ * #376: LLM extraction calls of one extract() run, shared live by every extractCategory call (both workers and the
+ * suspicious retry). In memory only: never written to a file, checkpoint or metadata. `attempted` counts calls made,
+ * `responded` calls whose `complete()` resolved (whatever the text), `rejected` calls whose `complete()` itself rejected
+ * (settled failures only: a call still in flight is neither). `breaker` is set only for keepSnapshotOnFailure runs.
+ */
+interface LlmRunCalls {
+  attempted: number;
+  responded: number;
+  rejected: number;
+  readonly breaker: boolean;
+  breakerLogged: boolean;
+}
+
+/** #376: a keepSnapshotOnFailure run stops calling the LLM after this many settled rejections with no response. With
+ *  CATEGORY_CONCURRENCY 2, at most this many + 1 extraction calls are started in an outage (one may be in flight when
+ *  the last rejection settles). */
+const LLM_OUTAGE_BREAKER_CALLS = 3;
 
 /**
  * Auto-retry replacement rule: a retry replaces the first pass only when it is better. Lifepath (T1-A5): more complete
@@ -1776,6 +1797,9 @@ export class GameDataExtractor {
       // immediately on completion (success or fail) so the progress bar reflects real work.
       const CATEGORY_CONCURRENCY = 2;
       const catResults: Partial<Record<ValidCategory, CategoryResult>> = {};
+      const llmRun: LlmRunCalls = {
+        attempted: 0, responded: 0, rejected: 0, breaker: !!options?.keepSnapshotOnFailure && !!snapshot, breakerLogged: false,
+      };
       const catIter = categories[Symbol.iterator]();
 
       // Per-category checkpoint writes for crash recovery (Phase B in server.ts).
@@ -1833,7 +1857,7 @@ export class GameDataExtractor {
       const categoryWorker = async () => {
         for (const cat of catIter) {
           try {
-            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat), markdown);
+            const result = await this.extractCategory(cat, normalized, sourceName, capFor(cat), markdown, llmRun);
             try {
               const warnings = await this.validateExtractedItems(cat, result.items, sourcebookId, sourceName);
               if (warnings.length > 0) result.metadata.validation_warnings = warnings;
@@ -1893,7 +1917,7 @@ export class GameDataExtractor {
             // A throwing retry must never abort extract(): keep the first pass, flag it, continue.
             try {
               const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
-              const retry = await this.extractCategory(cat, context, sourceName, capFor(cat));
+              const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun);
               if (retryWins(cat, retry, catResults[cat]!)) {
                 retry.metadata.auto_retried = true; // flag retry even on success
                 catResults[cat] = retry;            // retry succeeded — replace result
@@ -2154,14 +2178,21 @@ export class GameDataExtractor {
         }
       }
 
-      // #358: stamp only when this run covers what the file still needed and none of it was kept because it failed
-      // (the next boot retries that); otherwise keep the file's own value.
+      // #358: stamp only when this run covers what the file still needed (snapshot.needs, without the attempt cap, #376)
+      // and none of it was kept because it failed (the next boot retries that); otherwise keep the file's own value.
       const stamped = !targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c)));
       // Epic #361 (C3): a run whose stamp is withheld for a failure counts one attempt at this UPGRADE_VERSION (an
       // older version's count restarts at 1); upgradeCategories stops automatic runs at UPGRADE_MAX_ATTEMPTS.
+      // #376: a run in which no LLM extraction call returned a response (CLI outage: every complete() rejected) still
+      // withholds the stamp but counts no attempt, so the next boot retries.
+      const llmOutage = llmRun.attempted > 0 && llmRun.responded === 0;
+      if (upgradeCarriedForFailure && llmOutage) {
+        console.warn('[GameDataExtractor] Upgrade run for %s: no LLM response (%d calls); attempt not counted', // nosemgrep: unsafe-formatstring
+          sanitizeLog(sourceName), llmRun.attempted);
+      }
       const prevAttempts = snapshot?.upgradeAttempts;
       const upgradeAttempts = stamped ? undefined
-        : upgradeCarriedForFailure
+        : upgradeCarriedForFailure && !llmOutage
           ? { version: UPGRADE_VERSION, count: (prevAttempts?.version === UPGRADE_VERSION ? prevAttempts.count : 0) + 1 }
           : prevAttempts && { ...prevAttempts };
       // normalization_version and normalization_warnings are written unconditionally here,
@@ -2792,6 +2823,8 @@ export class GameDataExtractor {
     // #362: the fashion price table is read from the document before normalization: T2.4 drops its style-only rows
     // ("Gang Colors" above "Dangerous Violent Rebellious"), which name the style of the priced row below them.
     fashionSource: string = markdown,
+    // #376: the run's shared LLM call counters (and outage breaker); absent outside extract().
+    llmRun?: LlmRunCalls,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -2831,8 +2864,25 @@ export class GameDataExtractor {
     // no items and failed chunks is "could not read", not "found nothing" (#285).
     let failedChunks = 0;
     for (const chunk of chunks) {
+      // #376: in a keepSnapshotOnFailure run, after LLM_OUTAGE_BREAKER_CALLS settled rejections with no response, the
+      // remaining chunks are not sent (failed, not attempted). Calls still in flight do not count, so a slow call that
+      // later answers never trips it. The check and the increment below have no await between them.
+      if (llmRun?.breaker && llmRun.rejected >= LLM_OUTAGE_BREAKER_CALLS && llmRun.responded === 0) {
+        failedChunks++;
+        if (!llmRun.breakerLogged) {
+          llmRun.breakerLogged = true;
+          console.warn('[GameDataExtractor] No LLM response after %d failed calls for %s; skipping the remaining chunks of this run', // nosemgrep: unsafe-formatstring
+            llmRun.rejected, sanitizeLog(sourceName));
+        }
+        continue;
+      }
+      if (llmRun) llmRun.attempted++;
+      let resolved = false;
       try {
         const response = await this.llmClient.complete(systemPrompt, chunk);
+        // #376: a resolved call is a response, even prose (real outages reject inside LLMClient.complete).
+        resolved = true;
+        if (llmRun) llmRun.responded++;
         const parsed = this.llmClient.parseJSON(response.text);
         if (Array.isArray(parsed)) {
           // SEC: Cap per category to prevent memory exhaustion from crafted sourcebooks (A08 mitigation).
@@ -2848,6 +2898,7 @@ export class GameDataExtractor {
       } catch (err) {
         // Chunk-level failure: log and continue with remaining chunks.
         failedChunks++;
+        if (llmRun && !resolved) llmRun.rejected++; // #376: only complete() itself rejecting, never a parse error
         console.warn(
           `[GameDataExtractor] Chunk extraction failed for ${category} in ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
           err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : sanitizeLog(String(err).slice(0, 200)),

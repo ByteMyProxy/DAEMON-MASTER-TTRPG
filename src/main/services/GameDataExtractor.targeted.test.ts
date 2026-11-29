@@ -269,12 +269,31 @@ describe('targeted re-extract (real fs)', () => {
       f.extraction_metadata = meta;
       return f;
     };
-    const upgradeRun = async (responder: (category: string) => unknown[]) => {
+    const upgradeRun = async (
+      responder: (category: string) => unknown[],
+      llm: { complete: unknown; parseJSON: unknown } = createRoutedLlm(responder),
+      targets: string[] = COSTED,
+      options: { keepSnapshotOnFailure?: boolean } | undefined = { keepSnapshotOnFailure: true },
+    ) => {
       vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      await new GameDataExtractor(createMockDb() as any, createRoutedLlm(responder) as any)
-        .extract(VALID_UUID, stagingPath, COSTED as any, undefined, { keepSnapshotOnFailure: true });
+      await new GameDataExtractor(createMockDb() as any, llm as any)
+        .extract(VALID_UUID, stagingPath, targets as any, undefined, options);
       return readOutput();
+    };
+    // #376: extraction prompts sent (validation verdict calls carry no "Extract only <category> items" prompt).
+    const extractionCalls = (llm: ReturnType<typeof createRoutedLlm>) =>
+      llm.complete.mock.calls.map(([sys]: [string]) => categoryOf(sys)).filter((c: string) => c !== '?');
+    // #376: every complete() resolves with this text (the model answered, but not with a usable array).
+    const textLlm = (text: string) => ({
+      complete: vi.fn().mockImplementation(async () => ({ text, provider: 'cli' })),
+      parseJSON: vi.fn().mockImplementation((t: string) => JSON.parse(t)),
+    });
+    const outage = (): unknown[] => { throw new Error('CLI logged out'); };
+    const withAttempts = (count: number) => {
+      const f = seamFile();
+      (f.extraction_metadata as Record<string, unknown>).upgrade_attempts = { version: UPGRADE_VERSION, count };
+      return f;
     };
     const names = (rows: Array<{ name: string }>) => rows.map(r => r.name);
     beforeEach(async () => {
@@ -334,7 +353,10 @@ describe('targeted re-extract (real fs)', () => {
       const needsAfter = async () => upgradeCategories(await readOutput(), UPGRADE_VERSION, slug);
       expect(await needsAfter()).toEqual(COSTED_IN_CATALOG_ORDER);
       for (let n = 1; n <= UPGRADE_MAX_ATTEMPTS; n++) {
-        const out = await upgradeRun(failing);
+        const llm = createRoutedLlm(failing);
+        const out = await upgradeRun(failing, llm);
+        // #376: another category was asked and answered, so this is a failed run, not an outage
+        expect(extractionCalls(llm)).toContain('gear');
         expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
         expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: n });
         expect(await needsAfter()).toEqual(n < UPGRADE_MAX_ATTEMPTS ? COSTED_IN_CATALOG_ORDER : []);
@@ -351,6 +373,130 @@ describe('targeted re-extract (real fs)', () => {
       const ok = await upgradeRun(c => (c === 'cyberware' ? [AUDIO, CHIP] : []));
       expect(ok.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
       expect(upgradeCategories(ok, UPGRADE_VERSION, slug)).toEqual([]);
+    });
+
+    it('#376: three outage runs (every LLM call rejects) count no attempt; the file stays unstamped and needed', async () => {
+      for (let n = 1; n <= 3; n++) {
+        const llm = createRoutedLlm(outage);
+        const out = await upgradeRun(outage, llm);
+        expect(extractionCalls(llm).length).toBeGreaterThanOrEqual(1);
+        expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
+        expect(out.extraction_metadata).not.toHaveProperty('upgrade_attempts');
+        expect(out.cyberware).toEqual([AUDIO, CHIP]);
+        expect(upgradeCategories(out, UPGRADE_VERSION, slug)).toEqual(COSTED_IN_CATALOG_ORDER);
+        // the run counters are in memory only
+        expect(await fs.readFile(outputPath, 'utf-8')).not.toMatch(/attempted|responded|breaker/);
+      }
+    });
+
+    it('#376: an outage run at count 2 leaves the count at 2', async () => {
+      await fs.writeFile(outputPath, JSON.stringify(withAttempts(2)), 'utf-8');
+      const out = await upgradeRun(outage);
+      expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 2 });
+      expect(upgradeCategories(out, UPGRADE_VERSION, slug)).toEqual(COSTED_IN_CATALOG_ORDER);
+    });
+
+    it('#376: prose answers are responses, so failed runs count attempts (1, 2, 3, then no automatic run)', async () => {
+      for (let n = 1; n <= 3; n++) {
+        const out = await upgradeRun(() => [], textLlm('I cannot help with that'));
+        expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
+        expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: n });
+      }
+      expect(upgradeCategories(await readOutput(), UPGRADE_VERSION, slug)).toEqual([]);
+    });
+
+    it('#376: an object answer for every call of a cyberware-only upgrade run counts one attempt', async () => {
+      const out = await upgradeRun(() => [], textLlm('{}'), ['cyberware']);
+      expect(out.cyberware).toEqual([AUDIO, CHIP]);
+      expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 1 });
+    });
+
+    // Six ~16 KB priced gear sections: each is its own extraction chunk (MAX_CHUNK_BYTES 25 KB).
+    const bigGearDoc = (head = '') => head + Array.from({ length: 6 }, (_, i) =>
+      `## Gear ${i + 1}\nCost: 100eb (Premium)\n\n${'Survival gear line for the outage breaker test.\n'.repeat(330)}`).join('\n');
+
+    it('#376: the breaker stops an outage upgrade run after at most 4 extraction calls; a run without the keep option does not', async () => {
+      await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
+
+      // 3 settled rejections trip it; with 2 workers one more call can be in flight at that moment (K + 1)
+      const kept = createRoutedLlm(outage);
+      const out = await upgradeRun(outage, kept);
+      expect(extractionCalls(kept).length).toBeGreaterThanOrEqual(1);
+      expect(extractionCalls(kept).length).toBeLessThanOrEqual(4);
+      expect(out.cyberware).toEqual([AUDIO, CHIP]);
+      expect(out.gear).toEqual(seamFile().gear);
+      expect(out.extraction_metadata).not.toHaveProperty('upgrade_attempts');
+
+      await fs.writeFile(outputPath, JSON.stringify(seamFile()), 'utf-8');
+      const control = createRoutedLlm(outage);
+      await upgradeRun(outage, control, COSTED, {});
+      expect(extractionCalls(control).length).toBeGreaterThan(4);
+    });
+
+    it('#376: a call still in flight is not a failure: the breaker counts settled rejections only', async () => {
+      await fs.writeFile(stagingPath, bigGearDoc('## Cyberware\nCyberware section.\n\n'), 'utf-8');
+      let release!: (v: { text: string; provider: string }) => void;
+      const pending = new Promise<{ text: string; provider: string }>(r => { release = r; });
+      let cyberwareCalls = 0;
+      const llm = {
+        complete: vi.fn().mockImplementation(async (sys: string) => {
+          const c = categoryOf(sys);
+          if (c === 'gear') throw new Error('gear chunk rejected');
+          if (c === 'cyberware' && ++cyberwareCalls === 1) return pending;
+          return { text: '[]', provider: 'cli' };
+        }),
+        parseJSON: vi.fn().mockImplementation((t: string) => JSON.parse(t)),
+      };
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const run = new GameDataExtractor(createMockDb() as any, llm as any)
+        .extract(VALID_UUID, stagingPath, ['cyberware', 'gear'] as any, undefined, { keepSnapshotOnFailure: true });
+      // gear finishes (its checkpoint lands) while the first cyberware call is still pending
+      await vi.waitFor(async () => expect((await readOutput()).extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z'), { timeout: 5000 });
+      const gearCalls = () => extractionCalls(llm as any).filter((c: string) => c === 'gear').length;
+      expect(cyberwareCalls).toBe(1);
+      expect(gearCalls()).toBeGreaterThanOrEqual(3);
+      release({ text: '[]', provider: 'cli' });
+      await run;
+      const out = await readOutput();
+      // cyberware responded, so this is a failed run (gear kept for failure), not an outage: one attempt
+      expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 1 });
+      expect(out.gear).toEqual(seamFile().gear);
+    });
+
+    it('#376: the suspicious auto-retry shares the run counter, so an outage retry sends nothing past the breaker', async () => {
+      await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
+      const retrySpy = vi.spyOn(GameDataExtractor.prototype as any, 'buildRagAugmentedContext');
+      const llm = createRoutedLlm(outage);
+      const out = await upgradeRun(outage, llm, ['gear']);
+      // gear is suspicious (Cost: lines, 0 items), so the retry ran; one worker, so 3 settled rejections end the run
+      expect(retrySpy).toHaveBeenCalled();
+      expect(extractionCalls(llm).length).toBeGreaterThanOrEqual(1);
+      expect(extractionCalls(llm).length).toBeLessThanOrEqual(3);
+      expect(out.gear).toEqual(seamFile().gear);
+    });
+
+    it('#376: after the cap a skills-only re-extract (no options) does not stamp and keeps the attempts', async () => {
+      await fs.writeFile(outputPath, JSON.stringify(withAttempts(UPGRADE_MAX_ATTEMPTS)), 'utf-8');
+      await new GameDataExtractor(createMockDb() as any, createRoutedLlm() as any).extract(VALID_UUID, stagingPath, ['skills']);
+      const out = await readOutput();
+      expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
+      expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 3 });
+      expect((upgradeCategories as any)(out, UPGRADE_VERSION, slug, { ignoreAttemptCap: true })).toEqual(COSTED_IN_CATALOG_ORDER);
+      expect(upgradeCategories(out, UPGRADE_VERSION, slug)).toEqual([]);
+    });
+
+    it('#376: after the cap a covering clean run stamps and drops the attempts', async () => {
+      await fs.writeFile(outputPath, JSON.stringify(withAttempts(UPGRADE_MAX_ATTEMPTS)), 'utf-8');
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      await new GameDataExtractor(createMockDb() as any, createRoutedLlm(c => (c === 'cyberware' ? [AUDIO, CHIP] : [])) as any)
+        .extract(VALID_UUID, stagingPath, COSTED as any);
+      const out = await readOutput();
+      expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+      expect(out.extraction_metadata).not.toHaveProperty('upgrade_attempts');
+      expect(upgradeCategories(out, UPGRADE_VERSION, slug)).toEqual([]);
+      expect((upgradeCategories as any)(out, UPGRADE_VERSION, slug, { ignoreAttemptCap: true })).toEqual([]);
     });
   });
 
