@@ -496,7 +496,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
           const { done: doneCats, pending: pendingCats } = phaseBSplit(parsedFile?.extraction_metadata);
           if (pendingCats.length === 0) {
             if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
-            // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285).
+            // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285), unless its reconciled metadata shows a loss (extraction_failed, #307).
             db.getDatabase()
               .prepare("UPDATE documents SET game_data_status = ? WHERE id = ?")
               .run(strandedDoneStatus(parsedFile), doc.id);
