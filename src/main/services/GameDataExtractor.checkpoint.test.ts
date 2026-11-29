@@ -12,6 +12,7 @@ import { GameDataService } from './GameDataService.js';
 import { CorrectionStoreService } from './CorrectionStoreService.js';
 import { DatabaseService } from './database/sqlite.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { phaseBSplit, phaseBResumeTargets, resumeStrandedExtraction, PHASE_B_RESUME_OPTIONS } from '../utils/startupExtraction.js';
 
 const VALID_UUID = '12345678-1234-4234-8234-123456789012';
 const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
@@ -153,4 +154,53 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
         .find(r => r.name === itemName && r.source === slug);
       expect(served?.cost).toBe(150);
     });
+
+  it('a Phase B resume of a crashed upgrade checkpoint keeps a failed category\'s previous rows (#364)', async () => {
+    // The crashed upgrade run finished cyberware; programs was unfinished: rows still there, no metadata entry.
+    const ckpt = previousFile() as ReturnType<typeof previousFile> & { extraction_metadata: Record<string, unknown> };
+    delete ckpt.extraction_metadata.programs;
+    await fs.writeFile(outputPath, JSON.stringify(ckpt), 'utf-8');
+    const targets = phaseBSplit(ckpt.extraction_metadata).pending;
+    expect(targets).toContain('programs');
+    stubCategories({ gated: '(none)', fail: 'programs' });
+    await resumeStrandedExtraction(new GameDataExtractor(createMockDb() as any, {} as any), VALID_UUID, stagingPath, [...targets]);
+    expect(onDisk().programs).toEqual([PROGRAM]);
+    expect(onDisk().extraction_metadata.programs.count).toBe(1);
+    // A2: no prior metadata entry -> the final-merge `failed` default, rows kept and flagged as carried.
+    expect(onDisk().extraction_metadata.programs.status).toBe('failed');
+    expect(onDisk().extraction_metadata.programs.carried_from_snapshot).toBe(true);
+  });
+
+  function noSuccessCheckpoint() {
+    const ckpt = previousFile() as ReturnType<typeof previousFile> & { extraction_metadata: Record<string, unknown> };
+    ckpt.extraction_metadata = { extracted_at: '2026-01-01T00:00:00.000Z', normalization_version: 2 };
+    return ckpt;
+  }
+
+  it('a Phase B resume of a checkpoint with no success entry keeps every failed or empty category\'s rows (#364 A1)', async () => {
+    const ckpt = noSuccessCheckpoint();
+    const raw = JSON.stringify(ckpt);
+    await fs.writeFile(outputPath, raw, 'utf-8');
+    const { done, pending } = phaseBSplit(ckpt.extraction_metadata);
+    expect(done).toEqual([]);
+    expect(pending).toHaveLength(12);
+    const targets = phaseBResumeTargets(ckpt, pending, Buffer.byteLength(raw, 'utf8'));
+    expect(targets).toEqual(pending);
+    stubCategories({ gated: '(none)', fail: 'programs' });
+    await resumeStrandedExtraction(new GameDataExtractor(createMockDb() as any, {} as any), VALID_UUID, stagingPath, targets);
+    const out = onDisk();
+    expect(out.weapons).toEqual([WEAPON]);
+    expect(out.cyberware).toEqual([CYBERWARE]);
+    expect(out.programs).toEqual([PROGRAM]);
+    expect(out.extraction_metadata.programs).toMatchObject({ status: 'failed', count: 1, carried_from_snapshot: true });
+    expect(out.extraction_metadata.weapons).toMatchObject({ count: 1, carried_from_snapshot: true });
+  });
+
+  it('control: without a snapshot (full run) the option is a no-op and a failed category is written [] (residual)', async () => {
+    await fs.writeFile(outputPath, JSON.stringify(noSuccessCheckpoint()), 'utf-8');
+    stubCategories({ gated: '(none)', fail: 'programs' });
+    await new GameDataExtractor(createMockDb() as any, {} as any)
+      .extract(VALID_UUID, stagingPath, undefined, undefined, PHASE_B_RESUME_OPTIONS);
+    expect(onDisk().programs).toEqual([]);
+  });
 });
