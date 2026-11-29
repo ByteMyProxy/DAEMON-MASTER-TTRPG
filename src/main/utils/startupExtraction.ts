@@ -7,6 +7,7 @@ import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
 import { upgradeCategories } from './extractionUpgrade.js';
 import { reconcileExpansionMetadata } from './expansionMetadata.js';
+import type { GameDataExtractor } from '../services/GameDataExtractor.js'; // type-only: no runtime import cycle
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 export { upgradeCategories };
@@ -186,4 +187,37 @@ export function strandedDoneStatus(parsed: unknown): 'no_game_data' | 'extractio
     return !isPlainObject(entry) || entry.status === 'success';
   });
   return clean ? 'no_game_data' : 'extraction_failed';
+}
+
+/**
+ * #364: options of every startup Phase B resume. A resume follows a crash over a file that held good rows, so a run
+ * category that fails, or comes back empty, keeps the previous rows (same rule as #358 upgrade runs). Needs a snapshot:
+ * a no-op in a full run (targets undefined).
+ */
+export const PHASE_B_RESUME_OPTIONS = Object.freeze({ keepSnapshotOnFailure: true } as const);
+
+/**
+ * #364: Phase B targets for a stranded book whose expansion JSON parsed. Returns the pending categories (a targeted run,
+ * which reads the file as its snapshot, also when no category is `success`, so a failed category keeps its rows), or
+ * `undefined` (today's full run) when the extractor's snapshot read would refuse the file: over
+ * MAX_EXPANSION_FILE_BYTES, not a plain object, non-object extraction_metadata, or a category that is not an array.
+ */
+export function phaseBResumeTargets(
+  parsed: unknown, pending: readonly CatalogCategory[], fileBytes: number,
+): CatalogCategory[] | undefined {
+  if (pending.length === 0 || !(fileBytes <= MAX_EXPANSION_FILE_BYTES) || !isPlainObject(parsed)) return undefined;
+  const meta = Object.hasOwn(parsed, 'extraction_metadata') ? parsed.extraction_metadata : undefined;
+  if (meta !== undefined && !isPlainObject(meta)) return undefined;
+  if (CATALOG_CATEGORIES.some(c => Object.hasOwn(parsed, c) && !Array.isArray(parsed[c]))) return undefined;
+  return [...pending];
+}
+
+/** #364: the one Phase B resume call (server.ts); always passes PHASE_B_RESUME_OPTIONS. */
+export function resumeStrandedExtraction(
+  extractor: Pick<GameDataExtractor, 'extract'>,
+  id: string,
+  stagingPath: string,
+  targets: CatalogCategory[] | undefined,
+): Promise<void> {
+  return extractor.extract(id, stagingPath, targets, undefined, PHASE_B_RESUME_OPTIONS);
 }

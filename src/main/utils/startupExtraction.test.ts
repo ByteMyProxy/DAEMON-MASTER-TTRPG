@@ -1,12 +1,13 @@
 // #285: startup re-normalization claims a book with a compare-and-swap and puts its OWN status back on every skip
 // (before, every skipped extraction_failed book was rewritten to extraction_complete on each restart).
 // Real SQLite (in memory) and real temp files; expected values are hand-written from the plan/milestone.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash } from './startupExtraction.js';
+import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, PHASE_B_RESUME_OPTIONS, phaseBResumeTargets, resumeStrandedExtraction } from './startupExtraction.js';
+import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { getDataDir } from './dataDir.js';
 
 const CURRENT = 5;
@@ -323,5 +324,47 @@ describe('phaseBSplit (#260 T1-A8)', () => {
     expect(pending).toContain('armor');
     expect(pending).not.toContain('lifepath');
     expect(phaseBSplit(null).done).toEqual([]);
+  });
+});
+
+// #364: a Phase B resume keeps a failed or empty category's previous rows, like a startup upgrade run.
+describe('Phase B resume options (#364)', () => {
+  it('PHASE_B_RESUME_OPTIONS is frozen and sets keepSnapshotOnFailure: true', () => {
+    expect(PHASE_B_RESUME_OPTIONS).toEqual({ keepSnapshotOnFailure: true });
+    expect(Object.isFrozen(PHASE_B_RESUME_OPTIONS)).toBe(true);
+  });
+
+  it('server.ts resumes through resumeStrandedExtraction and phaseBResumeTargets, never a bare extract call', () => {
+    const src = fs.readFileSync(path.resolve('src/main/server.ts'), 'utf-8');
+    const count = (needle: string) => src.split(needle).length - 1;
+    expect(count('resumeStrandedExtraction(gameDataExtractor, doc.id, stagingFilePath, targetCategories)')).toBe(1);
+    expect(count("phaseBResumeTargets(parsedFile, pendingCats, Buffer.byteLength(raw, 'utf8'))")).toBe(1);
+    expect(src).not.toContain('gameDataExtractor.extract(doc.id, stagingFilePath');
+  });
+
+  it('phaseBResumeTargets returns a copy of pending for a snapshot-readable file, else undefined', () => {
+    const pending = ['programs', 'lifepath'] as const;
+    const ok = phaseBResumeTargets({ weapons: [], extraction_metadata: {} }, pending, MAX_EXPANSION_FILE_BYTES);
+    expect(ok).toEqual(['programs', 'lifepath']);
+    expect(ok).not.toBe(pending);
+    expect(phaseBResumeTargets({ weapons: [] }, pending, MAX_EXPANSION_FILE_BYTES + 1)).toBeUndefined();
+    expect(phaseBResumeTargets({ weapons: [] }, pending, NaN)).toBeUndefined();
+    for (const bad of [null, [], 'x']) expect(phaseBResumeTargets(bad, pending, 10)).toBeUndefined();
+    expect(phaseBResumeTargets({ extraction_metadata: 'x' }, pending, 10)).toBeUndefined();
+    expect(phaseBResumeTargets({}, pending, 10)).toEqual(['programs', 'lifepath']);
+    expect(phaseBResumeTargets({ weapons: {} }, pending, 10)).toBeUndefined();
+    expect(phaseBResumeTargets({ 'critical-injuries': 'x' }, pending, 10)).toBeUndefined();
+    expect(phaseBResumeTargets({}, [], 10)).toBeUndefined();
+  });
+
+  it('resumeStrandedExtraction always passes PHASE_B_RESUME_OPTIONS and propagates rejection', async () => {
+    const ex = { extract: vi.fn().mockResolvedValue(undefined) };
+    await resumeStrandedExtraction(ex as any, 'id-1', '/s.md', ['programs']);
+    expect(ex.extract).toHaveBeenCalledTimes(1);
+    expect(ex.extract).toHaveBeenLastCalledWith('id-1', '/s.md', ['programs'], undefined, PHASE_B_RESUME_OPTIONS);
+    await resumeStrandedExtraction(ex as any, 'id-1', '/s.md', undefined);
+    expect(ex.extract).toHaveBeenLastCalledWith('id-1', '/s.md', undefined, undefined, PHASE_B_RESUME_OPTIONS);
+    ex.extract.mockRejectedValueOnce(new Error('boom'));
+    await expect(resumeStrandedExtraction(ex as any, 'id-1', '/s.md', undefined)).rejects.toThrow('boom');
   });
 });

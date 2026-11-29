@@ -1692,9 +1692,9 @@ export class GameDataExtractor {
     expectedCategories?: Set<string>,   // stub; wired in Step 3C
     options?: {
       maxItemsPerCategory?: number;
-      /** #358 startup upgrade runs: a run category that ends `failed`, or with 0 items, keeps the snapshot's items and
-       *  metadata instead of writing [] over them (an LLM outage at boot must not wipe a book). API and Phase B runs leave
-       *  it unset. */
+      /** #358 startup upgrade runs and #364 startup Phase B resumes: a run category that ends `failed`, or with 0 items,
+       *  keeps the snapshot's items and metadata instead of writing [] over them (an LLM outage at boot must not wipe a
+       *  book). Needs a snapshot, so a full run (targetCategories undefined) ignores it. API runs leave it unset. */
       keepSnapshotOnFailure?: boolean;
     },
   ): Promise<void> {
