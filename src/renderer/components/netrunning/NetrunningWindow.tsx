@@ -73,8 +73,8 @@ export function NetrunningWindow() {
   const activeIce = currentFloorData?.ice.find((i) => i.status === 'active') ?? null
 
   // If no floor ICE is active, surface the first pursuing ICE so the player can Slide past it
-  const firstPursuingIce = activeIce === null && state.pursuing_ice.length > 0
-    ? state.floors.flatMap((f) => f.ice).find((i) => state.pursuing_ice.includes(i.name)) ?? null
+  const firstPursuingIce = activeIce === null
+    ? state.floors.flatMap((f) => f.ice).find((i) => i.status === 'active' && i.pursuing === true) ?? null
     : null
   const encounterIce = activeIce ?? firstPursuingIce
 
@@ -132,7 +132,6 @@ export function NetrunningWindow() {
             currentFloor={state.current_floor}
             visitedFloors={state.visited_floors ?? [state.current_floor]}
             scoutedFloors={state.scouted_floors}
-            pursuingIce={state.pursuing_ice}
             onNavigate={(idx) => { if (campaignId) void navigateToFloor(campaignId, idx) }}
           />
           <ProgramLoadout

@@ -226,7 +226,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       programs: netrunState.programs.map(({ name, type, status, rez }) => ({ name, type, status, rez })),
       floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }) => ({
         level, floor_type,
-        ice: ice.map(({ name, type, status, rez, per, spd, atk, def }) => ({ name, type, status, rez, per, spd, atk, def })),
+        // id lets the GM target one of several same-name nodes and read id-keyed status_effects sources (#369)
+        ice: ice.map(({ id, name, type, status, rez, per, spd, atk, def, pursuing }) => ({
+          id, name, type, status, rez, per, spd, atk, def, ...(pursuing ? { pursuing: true } : {}),
+        })),
         ...(files?.length ? { files: files.length } : {}),
         ...(controls?.length ? { controls: controls.length } : {}),
       })),
