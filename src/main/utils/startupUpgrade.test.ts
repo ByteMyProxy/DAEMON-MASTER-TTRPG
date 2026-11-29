@@ -50,6 +50,13 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(COSTED);
   });
 
+  it('(#311) the cyberarm Cyberdeck under two spellings is a duplicate; in another category it is not', () => {
+    const f = cleanFile({}, { cyberware: [{ name: 'Cyberdeck' }, { name: 'Cyberdeck Cyberarm Option' }] });
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(COSTED);
+    const g = cleanFile({}, { gear: [{ name: 'Cyberdeck' }, { name: 'Cyberdeck Cyberarm Option' }] });
+    expect(upgradeCategories(g, UPGRADE, CORE)).toEqual([]);
+  });
+
   it('all three signals give the costed categories plus lifepath, each once', () => {
     const f = withoutLifepath() as Record<string, unknown>;
     f.programs = [{ name: 'Sword', type: 'attacker' }];

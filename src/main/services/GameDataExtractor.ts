@@ -39,6 +39,7 @@ import {
   chunkHasEvidence,
   collapseX2Names,
   canonicalCyberdeckName,
+  canonicalCyberarmDeckName,
   isBodyweightSuit,
   parseFashionMatrix,
   dedupKey,
@@ -404,7 +405,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 3;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles
+export const UPGRADE_VERSION = 4;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -3039,6 +3040,14 @@ export class GameDataExtractor {
       rawItems = rawItems.map(item => {
         if (item.type !== 'cyberdeck' || typeof item.name !== 'string') return item;
         const canonical = canonicalCyberdeckName(item.name);
+        return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
+      });
+    }
+    // Cyberware (#311): the cyberarm Cyberdeck under any of its spellings is one row (first occurrence wins below).
+    if (category === 'cyberware') {
+      rawItems = rawItems.map(item => {
+        if (typeof item.name !== 'string') return item;
+        const canonical = canonicalCyberarmDeckName(item.name);
         return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
       });
     }

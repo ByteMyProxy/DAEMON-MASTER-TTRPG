@@ -1,6 +1,6 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
-import { CORE_FASHION_STYLES, COSTED_CATEGORIES, isBodyweightSuit } from '../services/extractorRules.js';
+import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName, isBodyweightSuit } from '../services/extractorRules.js';
 
 /** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
 export const UPGRADE_SCAN_MAX_ROWS = 2000;
@@ -26,7 +26,8 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   without a Lifepath heading costs no LLM call);
  * - `programs` (Core Rulebook only, `CORE_SLUG`) when a combat program has no `stats` object (#261);
  * - every costed category when a non-precedence costed category holds two rows with the same `meaningNameKey` (#357:
- *   the gear cross-category claims need every costed category in the run);
+ *   the gear cross-category claims need every costed category in the run); for cyberware the cyberarm Cyberdeck's
+ *   spellings count as one name (#311, UPGRADE_VERSION 4);
  * - `armor` when a Bodyweight Suit row is not `is_set: true` (#379, UPGRADE_VERSION 2);
  * - `fashion` (Core Rulebook only) when a row's `style` is not one of the 10 CORE_FASHION_STYLES (#362, UPGRADE_VERSION 3:
  *   an LLM run read the "Dangerous Violent Rebellious" description as an 11th style; the table pass costs no LLM call).
@@ -83,7 +84,8 @@ export function upgradeCategories(
     for (const r of rows(c)) {
       const name = isRecord(r) ? own(r, 'name') : undefined;
       if (typeof name !== 'string' || name.trim() === '') continue;
-      const key = meaningNameKey(name);
+      // #311: the cyberarm Cyberdeck has spellings the meaning key does not fold ("Cyberdeck Cyberarm Option").
+      const key = meaningNameKey(c === 'cyberware' ? canonicalCyberarmDeckName(name) ?? name : name);
       if (seen.has(key)) return true;
       seen.add(key);
     }
