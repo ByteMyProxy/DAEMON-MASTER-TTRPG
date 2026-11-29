@@ -52,7 +52,7 @@ function makeDb() {
 function createServices() {
   return {
     db: makeDb(),
-    gameDataService: { reloadGameData: vi.fn() },
+    gameDataService: { reloadGameData: vi.fn(), precedenceShadowed: vi.fn().mockReturnValue(false) },
     vectorService: { syncGameData: vi.fn().mockResolvedValue(undefined) },
     gameDataExtractor: { validateItem: vi.fn().mockReturnValue({ valid: true, errors: [] }) },
     correctionStore: { insertUpsert: vi.fn(), insertRemove: vi.fn() },

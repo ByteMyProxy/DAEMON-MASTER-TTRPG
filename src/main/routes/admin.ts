@@ -329,6 +329,9 @@ function resolveExpansionPath(slug: string): string | null {
   return resolved;
 }
 
+/** #374: fixed 409 text for a correction or approval on a row the last load drops by precedence. */
+export const CORRECTION_SHADOWED_ERROR = 'Item is shadowed by an earlier sourcebook and cannot be corrected';
+
 const EXPANSION_TOO_LARGE_ERROR = `Expansion file exceeds ${MAX_EXPANSION_FILE_BYTES / 1024 / 1024} MB limit`;
 
 /** Read expansion file with size cap; returns raw string or null (sends 413 if too large). */
@@ -462,26 +465,37 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
       return;
     }
 
-    const idx = items.findIndex((i) => keyMatches(category as CatalogCategory, i, item_name));
-    if (idx === -1) {
+    const cat = category as CatalogCategory;
+    // The row as GameDataService loads it: tagged with its source, proto keys stripped.
+    const stored = (i: number) => ({ ...stripProtoKeys(items[i] as Record<string, unknown>), source: slug });
+    const sameKey: number[] = [];
+    items.forEach((it, i) => { if (keyMatches(cat, it, item_name)) sameKey.push(i); });
+    if (sameKey.length === 0) {
       res.status(404).json({ error: `Item "${item_name}" not found in ${category}` });
+      return;
+    }
+
+    // Epic #361 (S1): GameDataService drops a stored row that fails the guard, and the overlay then skips its
+    // corrections forever (rawHeld): refuse even a patch that would make the row valid (fixed text). #374 (R2-S2):
+    // the target is the first same-key row that passes the guard, as the loader keeps it.
+    const valid = sameKey.filter(i => CATALOG_VALIDATORS[cat](stored(i)));
+    if (valid.length === 0) {
+      res.status(400).json({ error: 'Stored item failed catalog validation' });
+      return;
+    }
+
+    // #374: a row the last load drops by precedence never gets its correction applied (and never staled): refuse it.
+    const idx = valid.find(i => !svc.gameDataService.precedenceShadowed(cat, slug, stored(i)));
+    if (idx === undefined) {
+      res.status(409).json({ error: CORRECTION_SHADOWED_ERROR });
       return;
     }
 
     // #359 (decision 8): the corrected row must pass the catalog guard with the overlay's own coercion, else the overlay
     // would only stale it later. Fixed text, never the value.
     const candidate = applyFieldPatch(stripProtoKeys(items[idx] as Record<string, unknown>), field, value);
-    if (!CATALOG_VALIDATORS[category as CatalogCategory](candidate)) {
+    if (!CATALOG_VALIDATORS[cat](candidate)) {
       res.status(400).json({ error: 'Corrected item failed catalog validation' });
-      return;
-    }
-
-    // Epic #361 (S1): GameDataService drops a stored row that fails the guard (tagged with its source, proto keys
-    // stripped, as it loads it), and the overlay then skips its corrections forever (rawHeld): refuse even a
-    // patch that would make the row valid (fixed text).
-    const stored = { ...stripProtoKeys(items[idx] as Record<string, unknown>), source: slug };
-    if (!CATALOG_VALIDATORS[category as CatalogCategory](stored)) {
-      res.status(400).json({ error: 'Stored item failed catalog validation' });
       return;
     }
 
@@ -900,6 +914,11 @@ router.post('/approve-reextracted-item', async (req: Request, res: Response, nex
 
     const rawApprove = readExpansionSafe(filePath, res);
     if (rawApprove === null) return;
+    // #374: the loader would drop this row by precedence and skip its item_upsert forever: refuse before any write.
+    if (svc.gameDataService.precedenceShadowed(category as CatalogCategory, slug, { ...safe, source: slug })) {
+      res.status(409).json({ error: CORRECTION_SHADOWED_ERROR });
+      return;
+    }
     const parsed = JSON.parse(rawApprove) as Record<string, unknown>;
     if (!Array.isArray(parsed[category])) {
       parsed[category] = [];
