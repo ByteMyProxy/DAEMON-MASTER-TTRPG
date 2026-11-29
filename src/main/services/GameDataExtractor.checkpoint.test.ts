@@ -196,6 +196,85 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
     expect(out.extraction_metadata.weapons).toMatchObject({ count: 1, carried_from_snapshot: true });
   });
 
+  // Epic #382 audit: a finished category's checkpoint is this run's own answer, written before gear routing and the
+  // suspicious retry. A row the previous file held only because routing put it there must stay in the checkpoint, or a
+  // reload over it (or a boot after a crash) stales a field_patch on it for good.
+  const HELMET = { name: 'Test Helmet', covers: ['head'], sp: 7, penalty: 0, cost: 100, availability: 'everyday' };
+  const VEST = { name: 'Other Vest', covers: ['body'], sp: 11, penalty: 0, cost: 50, availability: 'everyday' };
+  const HELMET_AS_GEAR = { name: 'Test Helmet', category: 'Armor', sp: 7, penalty: 0, cost: 100, availability: 'everyday', description: 'A helmet.' };
+
+  async function withRoutedHelmet() {
+    const prev = previousFile() as Record<string, any>;
+    prev.armor = [HELMET];
+    prev.extraction_metadata.armor = { status: 'success', count: 1 };
+    await fs.writeFile(outputPath, JSON.stringify(prev), 'utf-8');
+  }
+  const armorPatch = (store: CorrectionStoreService) => store.insert({ sourcebook_slug: slug, category: 'armor', item_name: 'Test Helmet', field: 'cost', old_value: '100', new_value: '150', source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
+  const servedHelmetCost = (svc: GameDataService) => (svc.getAll() as unknown as Record<string, Array<Record<string, unknown>>>)
+    .armor.find(r => r.name === 'Test Helmet' && r.source === slug)?.cost;
+
+  it('a finished category\'s checkpoint keeps a previous row this run only adds by gear routing; a reload over it leaves the field_patch active', async () => {
+    await withRoutedHelmet();
+    const { svc, store } = makeService();
+    const c = armorPatch(store);
+    const release = stubCategories({ gated: 'gear', answers: { armor: [VEST], gear: [HELMET_AS_GEAR] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    await vi.waitFor(() => expect(onDisk().armor.map((r: { name: string }) => r.name)).toContain('Other Vest'), { timeout: 5000 });
+    expect(onDisk().armor.map((r: { name: string }) => r.name).sort()).toEqual(['Other Vest', 'Test Helmet']);
+
+    svc.reloadGameData(); // another book finishing, an enable/disable: a reload inside the window
+    const row = () => store.list().find(x => x.id === c.id)!;
+    expect(row().stale).toBe(0);
+
+    release();
+    await run;
+    svc.reloadGameData();
+    expect(row().stale).toBe(0);
+    expect(servedHelmetCost(svc)).toBe(150);
+  });
+
+  it('a crash in that window: boot load and the Phase B resume keep the routed row and the field_patch applies (#364)', async () => {
+    await withRoutedHelmet();
+    const release = stubCategories({ gated: 'gear', answers: { armor: [VEST], gear: [HELMET_AS_GEAR] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    await vi.waitFor(() => expect(onDisk().armor.map((r: { name: string }) => r.name)).toContain('Other Vest'), { timeout: 5000 });
+    const crashLeft = fsSync.readFileSync(outputPath, 'utf-8'); // the file a crash here would leave behind
+    release();
+    await run;
+    vi.restoreAllMocks();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await fs.writeFile(outputPath, crashLeft, 'utf-8');
+
+    const { svc, store } = makeService();
+    const c = armorPatch(store);
+    svc.reloadGameData(); // boot: gameDataService.init() over the stranded checkpoint
+    const row = () => store.list().find(x => x.id === c.id)!;
+    expect(row().stale).toBe(0);
+
+    const parsed = JSON.parse(crashLeft);
+    const { pending } = phaseBSplit(parsed.extraction_metadata);
+    expect(pending).toContain('gear');
+    expect(pending).not.toContain('armor');
+    const targets = phaseBResumeTargets(parsed, pending, Buffer.byteLength(crashLeft, 'utf8'));
+    stubCategories({ gated: '(none)', answers: { gear: [HELMET_AS_GEAR] } });
+    await resumeStrandedExtraction(new GameDataExtractor(createMockDb() as any, {} as any), VALID_UUID, stagingPath, targets);
+    expect(onDisk().armor.map((r: { name: string }) => r.name)).toContain('Test Helmet');
+    svc.reloadGameData();
+    expect(row().stale).toBe(0);
+    expect(servedHelmetCost(svc)).toBe(150);
+  });
+
+  it('a previous row is not added next to a same-meaning row of this run\'s answer (no duplicate in the checkpoint)', async () => {
+    await withRoutedHelmet();
+    const release = stubCategories({ gated: 'gear', answers: { armor: [VEST, { ...HELMET, name: 'Test  Helmets' }] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    await vi.waitFor(() => expect(onDisk().armor.map((r: { name: string }) => r.name)).toContain('Test  Helmets'), { timeout: 5000 });
+    expect(onDisk().armor.map((r: { name: string }) => r.name).sort()).toEqual(['Other Vest', 'Test  Helmets']);
+    release();
+    await run;
+  });
+
   it('control: without a snapshot (full run) the option is a no-op and a failed category is written [] (residual)', async () => {
     await fs.writeFile(outputPath, JSON.stringify(noSuccessCheckpoint()), 'utf-8');
     stubCategories({ gated: '(none)', fail: 'programs' });
