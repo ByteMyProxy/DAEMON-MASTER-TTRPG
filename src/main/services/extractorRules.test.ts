@@ -191,8 +191,36 @@ describe('collapseX2Names', () => {
   });
 });
 
+describe('deriveFields armor (#379, Core Rulebook p.350: a Bodyweight Suit is worn on both body and head)', () => {
+  const armor = (name: string, extra: Record<string, unknown> = {}) => ({
+    name, sp: 11, penalty: 0, covers: ['body'], cost: 1000, availability: 'very_expensive', ...extra,
+  });
+
+  it('a Bodyweight Suit gets covers head+body and is_set true, and the fields are announced', () => {
+    const { items, derivedFields } = deriveFields('armor', [armor('Bodyweight Suit'), armor('Kevlar ®', { sp: 7 })]);
+    expect(items[0]).toEqual(armor('Bodyweight Suit', { covers: ['head', 'body'], is_set: true }));
+    expect(items[1]).toEqual(armor('Kevlar ®', { sp: 7 }));
+    expect(derivedFields).toEqual(['covers', 'is_set']);
+  });
+
+  it('a supplement suit is matched by its printed type "Bodyweight Suit (Body & Head)", not by a passing mention', () => {
+    const { items } = deriveFields('armor', [
+      armor('Lotos Netsuit', { sp: 13, notes: 'Bodyweight Suit (Body & Head)' }),
+      armor('Street Jacket', { description: 'Often worn over a Bodyweight Suit.' }),
+    ]);
+    expect(items[0]).toMatchObject({ covers: ['head', 'body'], is_set: true });
+    expect(items[1]).toEqual(armor('Street Jacket', { description: 'Often worn over a Bodyweight Suit.' }));
+  });
+
+  it('an LLM is_set on any other row is dropped; no suit means no derived fields', () => {
+    const { items, derivedFields } = deriveFields('armor', [armor('Light Armorjack', { covers: ['head', 'body'], is_set: true })]);
+    expect(items[0]).toEqual(armor('Light Armorjack', { covers: ['head', 'body'] }));
+    expect(derivedFields).toEqual([]);
+  });
+});
+
 describe('deriveFields', () => {
-  const injury = (effect: string, extra: Record<string, unknown> = {}) => ({
+  const injury =(effect: string, extra: Record<string, unknown> = {}) => ({
     name: 'X', location: 'head', roll: 2, effect, quick_fix: 'N/A', treatment: 'Surgery DV17', ...extra,
   });
 
