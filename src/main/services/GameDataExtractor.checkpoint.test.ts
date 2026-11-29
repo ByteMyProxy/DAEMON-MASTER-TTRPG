@@ -275,6 +275,20 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
     await run;
   });
 
+  it('final review N2: lifepath tables are kept whole: a previous table the answer also has is not mixed in; another is kept', async () => {
+    const lp = (table: string, roll_min: number) => ({ table, table_label: table, die: 10, roll_min, roll_max: roll_min + 1, result: `${table} ${roll_min}` });
+    const prev = previousFile() as Record<string, any>;
+    prev.lifepath = [lp('T', 1), lp('T', 3), lp('T', 5), lp('U', 1)];
+    await fs.writeFile(outputPath, JSON.stringify(prev), 'utf-8');
+    const release = stubCategories({ gated: 'gear', answers: { lifepath: [lp('T', 1), lp('T', 4)] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    await vi.waitFor(() => expect(onDisk().lifepath.map((r: { roll_min: number }) => r.roll_min)).toContain(4), { timeout: 5000 });
+    const keys = onDisk().lifepath.map((r: { table: string; roll_min: number }) => `${r.table}:${r.roll_min}`);
+    expect(keys).toEqual(['T:1', 'T:4', 'U:1']);
+    release();
+    await run;
+  });
+
   it('control: without a snapshot (full run) the option is a no-op and a failed category is written [] (residual)', async () => {
     await fs.writeFile(outputPath, JSON.stringify(noSuccessCheckpoint()), 'utf-8');
     stubCategories({ gated: '(none)', fail: 'programs' });

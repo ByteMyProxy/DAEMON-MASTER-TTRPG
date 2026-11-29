@@ -641,6 +641,19 @@ describe('targeted re-extract (real fs)', () => {
       expect(out.gear).toEqual(seamFile().gear);
     });
 
+    it('epic #382 final review N1: no breaker when no run category has previous rows to keep (a Phase B resume of a first import)', async () => {
+      await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
+      const f = seamFile();
+      f.gear = [];
+      delete (f.extraction_metadata as Record<string, unknown>).gear; // the crashed first import never finished gear
+      await fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
+      let calls = 0;
+      const llm = createRoutedLlm(() => { if (++calls <= 3) throw new Error('transient CLI failure'); return []; });
+      await upgradeRun(outage, llm, ['gear']);
+      // 3 early rejections, then the CLI answers: every chunk is still sent (6 sections), nothing is skipped
+      expect(extractionCalls(llm).length).toBeGreaterThanOrEqual(6);
+    });
+
     it('#376: after the cap a skills-only re-extract (no options) does not stamp and keeps the attempts', async () => {
       await fs.writeFile(outputPath, JSON.stringify(withAttempts(UPGRADE_MAX_ATTEMPTS)), 'utf-8');
       await new GameDataExtractor(createMockDb() as any, createRoutedLlm() as any).extract(VALID_UUID, stagingPath, ['skills']);
