@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { ValidationError } from '../../shared/errors.js';
+import { ICE_ID_RE } from '../../shared/types/netrun.js';
 import type { KeyActionType, LootEntryType, LootValueTier, ArchitectureMeta } from '../../shared/types/netrun.js';
 
 export function createNetrunningRouter(service: NetrunningService): Router {
@@ -414,14 +415,18 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-      const { ice_name, pursuing } = req.body as { ice_name?: unknown; pursuing?: unknown };
+      const { ice_name, pursuing, ice_id } = req.body as { ice_name?: unknown; pursuing?: unknown; ice_id?: unknown };
       if (typeof ice_name !== 'string' || !ice_name.trim()) {
         return res.status(400).json({ error: 'ice_name must be a non-empty string' });
       }
       if (typeof pursuing !== 'boolean') {
         return res.status(400).json({ error: 'pursuing must be a boolean' });
       }
-      const state = await service.updatePursuit(campaignId, ice_name.trim(), pursuing);
+      // Optional node target (#369); fixed text, the value is never echoed
+      if (ice_id !== undefined && (typeof ice_id !== 'string' || !ICE_ID_RE.test(ice_id))) {
+        return res.status(400).json({ error: 'ice_id must be a valid ICE id' });
+      }
+      const state = await service.updatePursuit(campaignId, ice_name.trim(), pursuing, ice_id);
       res.json({ netrun_state: state });
     } catch (error) {
       next(error);

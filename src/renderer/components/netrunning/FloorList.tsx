@@ -16,7 +16,6 @@ interface FloorListProps {
   currentFloor: number
   visitedFloors: number[]
   scoutedFloors: string[]
-  pursuingIce: string[]
   onNavigate?: (targetIndex: number) => void
 }
 
@@ -48,11 +47,11 @@ const ICE_STATUS_TAG: Record<string, string> = {
   not_encountered: '',
 }
 
-function summarizeFloor(floor: NetFloor, pursuingIce: string[]): string | null {
+function summarizeFloor(floor: NetFloor): string | null {
   const parts: string[] = []
   if (floor.ice.length > 0) {
     const iceDesc = floor.ice.map((ic) => {
-      const tag = pursuingIce.includes(ic.name)
+      const tag = ic.status === 'active' && ic.pursuing === true
         ? 'PRSNG'
         : (ICE_STATUS_TAG[ic.status] ?? '')
       return tag ? `${ic.name}[${tag}]` : ic.name
@@ -68,7 +67,7 @@ function summarizeFloor(floor: NetFloor, pursuingIce: string[]): string | null {
   return parts.length > 0 ? parts.join(' | ') : null
 }
 
-export function FloorList({ floors, currentFloor, visitedFloors, scoutedFloors, pursuingIce, onNavigate }: FloorListProps) {
+export function FloorList({ floors, currentFloor, visitedFloors, scoutedFloors, onNavigate }: FloorListProps) {
   const statuses = floors.map((floor, i) => getFloorStatus(floor, i, currentFloor, visitedFloors, scoutedFloors))
   const hasHiddenFloors = statuses.some((s) => s === 'hidden')
   const knownCount = statuses.filter((s) => s !== 'hidden').length
@@ -101,7 +100,7 @@ export function FloorList({ floors, currentFloor, visitedFloors, scoutedFloors, 
               <FloorRow
                 level={floor.level}
                 floorType={floor.floor_type}
-                content={summarizeFloor(floor, pursuingIce)}
+                content={summarizeFloor(floor)}
                 status={status}
                 isCurrent={i === currentFloor}
                 isNavigable={isNavigable}
