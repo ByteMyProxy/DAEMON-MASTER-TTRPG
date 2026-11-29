@@ -1,0 +1,17 @@
+{
+  "comment": "Owner decisions, baseline-counts 2026-11-28",
+  "targets": {
+    "weapons": 29,
+    "armor": 9,
+    "cyberware": 96,
+    "gear": 56,
+    "fashion": 90,
+    "programs": 39,
+    "vehicles": 14,
+    "skills": 66,
+    "critical-injuries": 22,
+    "ammunition": 13,
+    "weapon-attachments": 8,
+    "lifepath": 522
+  }
+}

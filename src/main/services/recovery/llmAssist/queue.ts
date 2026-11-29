@@ -22,10 +22,9 @@ import {
   LLM_ASSIST_RETRY_MS,
 } from '../caps.js';
 import { tableLines } from '../format.js';
-import type { Bbox, EncodedLine } from '../types.js';
 import { assistCaps, takeAsk, utcDay } from './budget.js';
 import { backfillContentHashes, sweepOrphanAnswers } from './cache.js';
-import { ASK_OUTCOMES, applicableAnswerWhere, LLM_CLASSES } from './eligibility.js';
+import { applicableAnswerWhere, ASKABLE_WHERE, askableParams, parseRegion } from './eligibility.js';
 import { guardAnswer } from './guard.js';
 import { patchRepairSet, replayPatchJournal } from './journal.js';
 import { buildRegionPrompt, PROMPT_VERSION, promptLines } from './prompt.js';
@@ -236,17 +235,6 @@ function applicableDocs(database: Database.Database): string[] {
   return eligibleDocs(database, applicableAnswerWhere('r', { unapplied: true }));
 }
 
-const IN = (n: number): string => Array.from({ length: n }, () => '?').join(', ');
-
-/** A region the queue asks for (A11, S1): stored lines, LLM class, asked outcome, kept hash usable, no answer yet. */
-const ASKABLE_WHERE =
-  `r.lines_json IS NOT NULL AND r.content_hash IS NOT NULL
-   AND r.class IN (${IN(LLM_CLASSES.length)}) AND r.outcome IN (${IN(ASK_OUTCOMES.length)})
-   AND (r.kept_hash IS NULL OR r.kept_hash = r.content_hash)
-   AND NOT EXISTS (SELECT 1 FROM region_llm_answers x WHERE x.content_hash = r.content_hash
-                     AND ((x.prompt_version = ? AND x.model = ?) OR x.status = 'accepted'))`;
-const askableParams = (): unknown[] => [...LLM_CLASSES, ...ASK_OUTCOMES, PROMPT_VERSION, CLI_MODEL];
-
 /** A claimed `extracting` row anywhere (S3: a stranded one, no claim, never pauses). */
 function liveExtraction(): boolean {
   const database = cfg!.db.getDatabase();
@@ -316,19 +304,6 @@ function insertAnswer(
   ).run(contentHash, PROMPT_VERSION, CLI_MODEL, status, markdown, reason, new Date(now()).toISOString());
 }
 
-function parseRegion(json: { lines_json: string | null; bbox_json: string } | undefined): { lines: EncodedLine[]; bbox: Bbox } | null {
-  if (!json || typeof json.lines_json !== 'string') return null;
-  try {
-    const lines = JSON.parse(json.lines_json) as unknown;
-    const bbox = JSON.parse(json.bbox_json) as unknown;
-    if (!Array.isArray(lines) || !lines.every((l) => Array.isArray(l))) return null;
-    if (!Array.isArray(bbox) || bbox.length !== 4 || !bbox.every((v) => typeof v === 'number')) return null;
-    return { lines: lines as EncodedLine[], bbox: bbox as Bbox };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The asks for one doc. 'apply' -> go on to the apply step; 'drop' -> the doc is gone, being deleted or swapped
  * (S2): the rest of it is dropped, nothing more is written.
@@ -340,7 +315,7 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
   const rows = database.prepare(
     `SELECT r.id, r.content_hash AS contentHash FROM document_picture_regions r
       WHERE r.document_id = ? AND ${ASKABLE_WHERE} ORDER BY r.page, r.ordinal`,
-  ).all(doc.id, ...askableParams()) as Array<{ id: string; contentHash: string }>;
+  ).all(doc.id, ...askableParams(PROMPT_VERSION, CLI_MODEL)) as Array<{ id: string; contentHash: string }>;
   if (rows.length === 0) return 'apply';
   if (capSkipped.has(doc.id)) {
     flags.budget = true;
@@ -573,7 +548,7 @@ export async function runPhaseL(): Promise<void> {
   try {
     const { perDoc } = assistCaps();
     const asked = database.prepare('SELECT asks FROM llm_assist_doc_asks WHERE document_id = ?').pluck();
-    const askable = perDoc === 0 ? [] : eligibleDocs(database, ASKABLE_WHERE, askableParams());
+    const askable = perDoc === 0 ? [] : eligibleDocs(database, ASKABLE_WHERE, askableParams(PROMPT_VERSION, CLI_MODEL));
     for (const id of askable) {
       if (((asked.get(id) as number | undefined) ?? 0) >= perDoc) continue;
       void enqueue(id, 'trigger');
