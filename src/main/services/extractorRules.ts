@@ -202,6 +202,21 @@ export function canonicalCyberdeckName(name: string): string | undefined {
   return `Cyberdeck (${q[0].toUpperCase()}${q.slice(1)} Quality)`;
 }
 
+const CYBERARM_DECK_WORDS: ReadonlySet<string> = new Set(['cyberdeck', 'cyberarm', 'cyber', 'arm', 'option', 'installed', 'in', 'into']);
+
+/**
+ * Canonical cyberware name of the cyberarm Cyberdeck (Core Rulebook p.364; #311 run 1): names made only of
+ * cyberdeck / cyberarm (or "cyber arm") / option / installed / in / into, with both a cyberdeck and a cyberarm word
+ * ("Cyberdeck Cyberarm Option", "Cyberarm Cyberdeck", "Cyberdeck installed in Cyberarm") -> "Cyberdeck", so the
+ * programs chapter's cross-reference collapses into the p.364 row in the dedup below. Otherwise undefined.
+ */
+export function canonicalCyberarmDeckName(name: string): string | undefined {
+  const tokens = meaningNameKey(name).split(' ');
+  if (!tokens.includes('cyberdeck') || !tokens.every(t => CYBERARM_DECK_WORDS.has(t))) return undefined;
+  const cyberarm = tokens.includes('cyberarm') || (tokens.includes('cyber') && tokens.includes('arm'));
+  return cyberarm ? 'Cyberdeck' : undefined;
+}
+
 /** Gear-vs-other-categories dedup key (#282); lives in src/shared since #261 (programs precedenceKey). */
 export { dedupNameKey, meaningNameKey };
 

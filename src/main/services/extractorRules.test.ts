@@ -8,6 +8,7 @@ import {
   EVIDENCE_CATEGORIES,
   collapseX2Names,
   canonicalCyberdeckName,
+  canonicalCyberarmDeckName,
   dedupKey,
   meaningItemKey,
   dedupNameKey,
@@ -419,6 +420,23 @@ describe('meaningItemKey and canonicalCyberdeckName (#357)', () => {
   it.each(['Cyberdeck Cyberarm Option', 'Poor Excellent Cyberdeck', 'Backup Drive', 'Quality'])(
     'canonicalCyberdeckName(%s) is undefined', name => {
       expect(canonicalCyberdeckName(name)).toBeUndefined();
+    });
+
+  // #311 run 1: the programs chapter's cross-reference "Cyberdeck Cyberarm Option ... see pg. 364" came back as a
+  // second cyberware row next to the cyberarm "Cyberdeck" (Core Rulebook p.364): one item, one row.
+  it.each([
+    ['Cyberdeck Cyberarm Option', 'Cyberdeck'],
+    ['Cyberarm Cyberdeck', 'Cyberdeck'],
+    ['Cyberdeck (Cyberarm Option)', 'Cyberdeck'],
+    ['Cyber-Arm Cyberdeck Option', 'Cyberdeck'],
+    ['Cyberdeck installed in Cyberarm', 'Cyberdeck'],
+  ])('canonicalCyberarmDeckName(%s) = %s', (name, expected) => {
+    expect(canonicalCyberarmDeckName(name)).toBe(expected);
+  });
+
+  it.each(['Cyberdeck', 'Cyberarm', 'Popup Ranged Weapon', 'Cyberdeck (Poor Quality)', 'Cyberarm Popup Shield Cyberdeck Mount'])(
+    'canonicalCyberarmDeckName(%s) is undefined', name => {
+      expect(canonicalCyberarmDeckName(name)).toBeUndefined();
     });
 });
 
