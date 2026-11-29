@@ -216,6 +216,8 @@ export const campaignIndexSlot = new NoQueueSlot();
 export const ragUploadGate = {
   _public: 0,
   _admin: 0,
+  /** Bumped by `_reset()`: a release taken before a reset is a no-op after it (#373). */
+  _gen: 0,
   get publicInFlight(): number {
     return this._public;
   },
@@ -234,9 +236,11 @@ export const ragUploadGate = {
     this[pool]++;
     let released = false;
     const taken = pool;
+    const gen = this._gen;
     return () => {
       if (released) return;
       released = true;
+      if (gen !== this._gen) return;
       this[taken]--;
     };
   },
@@ -244,6 +248,7 @@ export const ragUploadGate = {
   _reset(): void {
     this._public = 0;
     this._admin = 0;
+    this._gen++;
   },
 };
 

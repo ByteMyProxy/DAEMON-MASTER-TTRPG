@@ -244,10 +244,8 @@ router.post('/upload',
         chunk_count: result.chunks.length
       });
     } catch (error) {
-      // Clean up temp file on any error to prevent disk exhaustion
-      if (req.file?.path) {
-        fs.unlink(req.file.path).catch(() => {});
-      }
+      // Clean up temp file on any error to prevent disk exhaustion; awaited so the file is gone before the answer (#373)
+      if (req.file?.path) await fs.unlink(req.file.path).catch(() => {});
       next(error);
     }
   }
