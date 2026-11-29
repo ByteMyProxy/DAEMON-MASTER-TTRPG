@@ -96,6 +96,7 @@ function createServices(overrides: Record<string, unknown> = {}) {
       getCounts: vi.fn().mockReturnValue({}),
       reloadGameData: vi.fn(),
       getBaseCatalog: vi.fn().mockReturnValue([]),
+      precedenceShadowed: vi.fn().mockReturnValue(false),
     },
     vectorService: { syncGameData: vi.fn().mockResolvedValue(undefined) },
     gameDataExtractor: {
