@@ -16,6 +16,7 @@ import {
   chunkHasEvidence,
   hasEvidence,
   parseCriticalInjuryTables,
+  parseFashionMatrix,
 } from './extractorRules.js';
 
 const HEADER = '|   Roll (2d6) | Injury | Injury Effect | Quick Fix | Treatment |';
@@ -419,4 +420,51 @@ describe('meaningItemKey and canonicalCyberdeckName (#357)', () => {
     'canonicalCyberdeckName(%s) is undefined', name => {
       expect(canonicalCyberdeckName(name)).toBeUndefined();
     });
+});
+
+describe('parseFashionMatrix (#362, Core Rulebook p.103 / p.357 price table)', () => {
+  const HEAD = '|  | Bottoms | Top | Jacket | Footwear | Jewelry | Mirrorshades | Glasses | Contact Lenses | Hats |';
+  const SEP = '|---|---|---|---|---|---|---|---|---|---|';
+  const EMPTY = '|  |  |  |  |  |  |  |  |  |';
+  const BAG = '| 20eb (Everyday) | 10eb (Cheap) | 20eb (Everyday) | 20eb (Everyday) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) | 10eb (Cheap) |';
+  const GANG = '| 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) |';
+  const HIGH = '| 1,000eb (V. Expensive) | 500eb (Expensive) | 1,000eb (V. Expensive) | 5,000eb (Luxury) | 50,000eb (Luxury) | 1,000eb (V. Expensive) | 1,000eb (V. Expensive) | 1,000eb (V. Expensive) | 5,000eb (Luxury) |';
+  // The Docling shape of p.103: style names split from or shifted across their price rows.
+  const P103 = [HEAD, SEP,
+    `| Bag Lady Chic Homeless Ragged ${BAG}`,
+    `| Gang Colors ${EMPTY}`,
+    `| Dangerous Violent Rebellious ${GANG}`,
+    `| High Fashion ${EMPTY}`,
+    `| Exclusive Designer Couture ${HIGH}`,
+    '', 'Prose.'].join('\n');
+
+  it('one row per style x slot; a style split from its price row takes the empty row before it; "Dangerous" is not a style', () => {
+    const { rows, complete } = parseFashionMatrix(P103);
+    expect(complete).toBe(true);
+    expect(rows).toHaveLength(27);
+    expect([...new Set(rows.map(r => r.style))]).toEqual(['Bag Lady Chic', 'Gang Colors', 'High Fashion']);
+    expect(rows.find(r => r.name === 'Gang Colors Jacket')).toEqual({ name: 'Gang Colors Jacket', category: 'Jacket', style: 'Gang Colors', cost: 50, availability: 'costly' });
+    expect(rows.find(r => r.name === 'High Fashion Jewelry')).toMatchObject({ cost: 50000, availability: 'luxury' });
+    expect(rows.find(r => r.name === 'High Fashion Bottoms')).toMatchObject({ cost: 1000, availability: 'very_expensive' });
+  });
+
+  it('a word shifted from the row above ("Modular Bohemian ...", "Athleticism Nomad Leathers ...") keeps the row style', () => {
+    const md = [HEAD, SEP, `| Modular Bohemian Folksy Retro ${GANG}`, `| Athleticism Nomad Leathers Western ${GANG}`].join('\n');
+    const { rows, complete } = parseFashionMatrix(md);
+    expect(complete).toBe(true);
+    expect([...new Set(rows.map(r => r.style))]).toEqual(['Bohemian', 'Nomad Leathers']);
+  });
+
+  it('the repeated table adds nothing; a repeat with another price is not complete', () => {
+    expect(parseFashionMatrix(`${P103}\n\n${P103}`).rows).toHaveLength(27);
+    const other = P103.replace('| Bag Lady Chic Homeless Ragged | 20eb', '| Bag Lady Chic Homeless Ragged | 30eb');
+    expect(parseFashionMatrix(`${P103}\n\n${other}`).complete).toBe(false);
+  });
+
+  it('not complete (LLM pass runs) for an unknown style, an unparsable cell, a missing cell, or no table', () => {
+    expect(parseFashionMatrix([HEAD, SEP, `| Corporate Island ${GANG}`].join('\n')).complete).toBe(false);
+    expect(parseFashionMatrix([HEAD, SEP, `| Bohemian ${GANG.replace('50eb (Costly)', 'see p.12')}`].join('\n')).complete).toBe(false);
+    expect(parseFashionMatrix([HEAD, SEP, `| Bohemian | 50eb (Costly) | 20eb (Everyday) |`].join('\n')).complete).toBe(false);
+    expect(parseFashionMatrix('| Name | Cost |\n|---|---|\n| Kevlar | 50eb (Costly) |')).toEqual({ rows: [], complete: false });
+  });
 });

@@ -1,6 +1,6 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
-import { COSTED_CATEGORIES, isBodyweightSuit } from '../services/extractorRules.js';
+import { CORE_FASHION_STYLES, COSTED_CATEGORIES, isBodyweightSuit } from '../services/extractorRules.js';
 
 /** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
 export const UPGRADE_SCAN_MAX_ROWS = 2000;
@@ -27,7 +27,9 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `programs` (Core Rulebook only, `CORE_SLUG`) when a combat program has no `stats` object (#261);
  * - every costed category when a non-precedence costed category holds two rows with the same `meaningNameKey` (#357:
  *   the gear cross-category claims need every costed category in the run);
- * - `armor` when a Bodyweight Suit row is not `is_set: true` (#379, UPGRADE_VERSION 2).
+ * - `armor` when a Bodyweight Suit row is not `is_set: true` (#379, UPGRADE_VERSION 2);
+ * - `fashion` (Core Rulebook only) when a row's `style` is not one of the 10 CORE_FASHION_STYLES (#362, UPGRADE_VERSION 3:
+ *   an LLM run read the "Dangerous Violent Rebellious" description as an 11th style; the table pass costs no LLM call).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -59,6 +61,11 @@ export function upgradeCategories(parsed: unknown, currentUpgrade: number, sourc
     isRecord(r) && typeof own(r, 'type') === 'string' && COMBAT_PROGRAM_TYPES.includes(own(r, 'type') as string)
     && !isRecord(own(r, 'stats')))) {
     needs.add('programs');
+  }
+
+  const coreStyles: ReadonlySet<string> = new Set(CORE_FASHION_STYLES);
+  if (sourceName === CORE_SLUG && rows('fashion').some(r => isRecord(r) && !coreStyles.has(String(own(r, 'style'))))) {
+    needs.add('fashion');
   }
 
   if (rows('armor').some(r => isRecord(r) && isBodyweightSuit(r) && own(r, 'is_set') !== true)) needs.add('armor');

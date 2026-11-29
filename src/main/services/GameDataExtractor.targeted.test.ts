@@ -91,10 +91,36 @@ afterEach(async () => {
 });
 
 describe('targeted re-extract (real fs)', () => {
+  it('(#362) a complete fashion price table is read in code with no LLM call; other categories still ask', async () => {
+    const head = '|  | Bottoms | Top | Jacket | Footwear | Jewelry | Mirrorshades | Glasses | Contact Lenses | Hats |';
+    const cells = ' 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) |';
+    await fs.writeFile(stagingPath, ['## Fashion', '', head, '|---|---|---|---|---|---|---|---|---|---|',
+      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Dangerous Violent Rebellious |${cells}`].join('\n'), 'utf-8');
+    const asked: string[] = [];
+    const llm = createRoutedLlm(c => { asked.push(c); return c === 'fashion' ? [{ name: 'Dangerous Hats', category: 'Hats', style: 'Dangerous', cost: 10, availability: 'cheap' }] : []; });
+    await extract(['fashion', 'programs'], llm);
+    const out = await readOutput();
+    expect(asked).not.toContain('fashion');
+    expect(out.fashion).toHaveLength(9);
+    expect(new Set(out.fashion.map((r: any) => r.style))).toEqual(new Set(['Gang Colors']));
+    expect(out.extraction_metadata.fashion).toMatchObject({ status: 'success', count: 9 });
+  });
+
+  it('(#362) the programs pass never keeps a Bodyweight Suit or a cyberarm cyberdeck option', async () => {
+    await fs.writeFile(stagingPath, '## Cyberdeck Hardware\nA cyberdeck program list. Cost: 100eb.', 'utf-8');
+    const llm = createRoutedLlm(c => c === 'programs' ? [
+      { name: 'Bodyweight Suit', type: 'hardware', cost: 1000, availability: 'very_expensive' },
+      { name: 'Cyberdeck Cyberarm Option', type: 'cyberdeck', cost: 500, availability: 'expensive' },
+      { name: 'Backup Drive', type: 'hardware', cost: 100, availability: 'premium' },
+    ] : []);
+    await extract(['programs'], llm);
+    expect((await readOutput()).programs.map((r: any) => r.name)).toEqual(['Backup Drive']);
+  });
+
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(2);
+    expect(UPGRADE_VERSION).toBe(3);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
