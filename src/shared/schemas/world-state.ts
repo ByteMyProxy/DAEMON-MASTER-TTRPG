@@ -1,3 +1,5 @@
+import { ICE_ID_PATTERN } from '../types/netrun.js';
+
 export const WorldStateSchema = {
   type: 'object' as const,
   properties: {
@@ -112,6 +114,8 @@ export const WorldStateSchema = {
                   required: ['name', 'type', 'status', 'per', 'spd', 'atk', 'def', 'rez'] as const,
                   properties: {
                     name: { type: 'string' as const, maxLength: 100 },
+                    id: { type: 'string' as const, pattern: ICE_ID_PATTERN, maxLength: 20 },
+                    pursuing: { type: 'boolean' as const },
                     type: { type: 'string' as const, enum: ['raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant', 'sabertooth', 'killer', 'dragon'] },
                     status: { type: 'string' as const, enum: ['active', 'derezzed', 'destroyed', 'bypassed'] },
                     per: { type: 'number' as const, minimum: 0, maximum: 20 },

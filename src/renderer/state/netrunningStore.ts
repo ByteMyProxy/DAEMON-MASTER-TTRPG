@@ -6,6 +6,7 @@ import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { rollRawDice, rollSkillCheck } from '@/lib/diceClient';
 import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
+import { ICE_ID_RE } from '@shared/types/netrun';
 import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import { isIceDataMissingError, type ArchitectureOutcome } from './netrunErrors';
@@ -42,6 +43,11 @@ interface NetrunningState {
   fetchLoadout: (campaignId: string) => Promise<void>;
   updateLoadout: (campaignId: string, deck: string, programs: string[]) => Promise<void>;
   importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta) => Promise<ArchitectureOutcome>;
+}
+
+/** A GM fence `ice_id` (#369) is used only when it is a valid ICE id. */
+function isIceId(value: unknown): value is string {
+  return typeof value === 'string' && ICE_ID_RE.test(value);
 }
 
 function syncGMContext(state: NetrunState | null): void {
@@ -369,6 +375,11 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
         console.warn('[netrunning] encounter_ice: payload.ice_name must be a string');
         return;
       }
+      // ice_id is optional (#369); when present it must be a valid ICE id
+      if (parsed.payload?.ice_id !== undefined && !isIceId(parsed.payload.ice_id)) {
+        console.warn('[netrunning] encounter_ice: payload.ice_id must be a valid ICE id');
+        return;
+      }
       // pursuing is optional — defaults to true if omitted (GM adds ICE to pursuit)
       break;
     case 'end_turn':
@@ -454,9 +465,10 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
     case 'encounter_ice': {
       const iceName = parsed.payload?.ice_name as string;
       const pursuing = parsed.payload?.pursuing !== false; // default true if omitted
+      const iceId = parsed.payload?.ice_id;
       await apiClient.post(
         `/api/netrunning/pursuit/${campaignId}`,
-        { ice_name: iceName, pursuing }
+        { ice_name: iceName, pursuing, ...(isIceId(iceId) ? { ice_id: iceId } : {}) }
       );
       await store.fetchState(campaignId);
       break;

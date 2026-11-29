@@ -11,8 +11,8 @@ import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete
 import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import { ICE_STATUSES, ICE_TYPES } from '../../../shared/types/netrun.js';
-import type { NetFloor, NetrunState, NetStatusEffect, ICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
+import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE } from '../../../shared/types/netrun.js';
+import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
@@ -118,15 +118,47 @@ export class NetrunningService {
    *   them; 'generate' (fresh LLM/template output) uses catalog stats only and starts REZ full.
    * @param fallbackType ICE type for an unknown (non-canonical) type.
    */
-  private normalizeFloors(raw: Array<Record<string, unknown>>, mode: IceStatsMode = 'load', fallbackType: ICEType = 'skunk'): NetFloor[] {
-    return raw.map((floor) => {
+  private normalizeFloors(
+    raw: Array<Record<string, unknown>>,
+    mode: IceStatsMode = 'load',
+    fallbackType: ICEType = 'skunk',
+    keepPursuit = false
+  ): NetFloor[] {
+    // Id pre-pass ('load' only; generated output never keeps an id): a stored valid id belongs to the first position
+    // (floor index, node index after the hasDangerousKeys filter) that carries it. A dangerous floor counts as an
+    // empty floor at its own index, exactly as the map below builds it, so positions match.
+    const owner = new Map<string, string>();
+    if (mode === 'load') {
+      raw.forEach((floor, fi) => {
+        if (hasDangerousKeys(floor)) return;
+        (floor.ice as Array<Record<string, unknown>> ?? [])
+          .filter(iceNode => !hasDangerousKeys(iceNode))
+          .forEach((iceNode, ni) => {
+            const id = iceNode.id;
+            if (typeof id === 'string' && ICE_ID_RE.test(id) && !owner.has(id)) owner.set(id, `${fi}:${ni}`);
+          });
+      });
+    }
+    const assigned = new Set<string>();
+    const nodeIdFor = (stored: unknown, fi: number, ni: number): string => {
+      if (typeof stored === 'string' && owner.get(stored) === `${fi}:${ni}`) {
+        assigned.add(stored);
+        return stored;
+      }
+      const base = `ice-${fi}-${ni}`;
+      let candidate = base;
+      for (let n = 2; owner.has(candidate) || assigned.has(candidate); n++) candidate = `${base}-${n}`;
+      assigned.add(candidate);
+      return candidate;
+    };
+    return raw.map((floor, fi) => {
       // Skip floors with prototype-pollution keys — return safe empty floor
       if (hasDangerousKeys(floor)) {
         return { level: '0', floor_type: 'empty' as FloorType, ice: [], files: [], controls: [] };
       }
       const ice = (floor.ice as Array<Record<string, unknown>> ?? [])
         .filter(iceNode => !hasDangerousKeys(iceNode))
-        .map((iceNode) => {
+        .map((iceNode, ni) => {
           // Clamp LLM-generated type to valid enum; unknown types become fallbackType to prevent schema rejection
           const rawType = String(iceNode.type ?? '').toLowerCase();
           const iceType: ICEType = (VALID_ICE_TYPES as readonly string[]).includes(rawType) ? rawType as ICEType : fallbackType;
@@ -141,18 +173,22 @@ export class NetrunningService {
             : canonicalName;
           // Explicit allowlisted construction — no spreads of input to prevent prototype pollution.
           // The cast stays: on display paths a node may lack stats; iceStatsComplete gates every use.
+          // A new architecture always starts with every ICE active; a stored status is kept only if it is a known one
+          const status: ICEStatus = mode === 'load' && (ICE_STATUSES as readonly unknown[]).includes(iceNode.status) ? iceNode.status as ICEStatus : 'active';
           return {
+            id: nodeIdFor(mode === 'load' ? iceNode.id : undefined, fi, ni),
             type: iceType,
             name: iceName,
-            // A new architecture always starts with every ICE active; a stored status is kept only if it is a known one
-            status: mode === 'load' && (ICE_STATUSES as readonly unknown[]).includes(iceNode.status) ? iceNode.status as ICEStatus : 'active',
+            status,
+            // Pursuit lives only in a run state (normalizeNetrunState) and only on an active node
+            ...(keepPursuit && iceNode.pursuing === true && status === 'active' ? { pursuing: true } : {}),
             ...(s.per !== undefined ? { per: s.per } : {}),
             ...(s.spd !== undefined ? { spd: s.spd } : {}),
             ...(s.atk !== undefined ? { atk: s.atk } : {}),
             ...(s.def !== undefined ? { def: s.def } : {}),
             ...(s.rez !== undefined ? { rez: s.rez } : {}),
             effects: Array.isArray(iceNode.effects) ? (iceNode.effects as unknown[]).filter((e): e is string => typeof e === 'string') : [],
-          } as ICENode;
+          } as NormalizedICENode;
         });
       // Explicit allowlisted floor construction — no spreads to prevent prototype pollution
       return {
@@ -164,6 +200,22 @@ export class NetrunningService {
         controls: Array.isArray(floor.controls) ? (floor.controls as unknown[]).filter((c): c is string => typeof c === 'string') : [],
       };
     });
+  }
+
+  /** Derived pursuit list (#369): one name per flagged active node, in floor order, capped at the schema's 20. */
+  private pursuingNames(floors: NetFloor[]): string[] {
+    return this.pursuers(floors).map(i => i.name).slice(0, 20);
+  }
+
+  /** Active nodes flagged as pursuing, in floor order (#369). */
+  private pursuers(floors: NetFloor[]): ICENode[] {
+    return floors.flatMap(f => f.ice).filter(i => i.status === 'active' && i.pursuing === true);
+  }
+
+  /** A normalized node's id; every run-state node has one (normalizeFloors), so a missing id is a bug. */
+  private nodeId(ice: ICENode): string {
+    if (typeof ice.id !== 'string') throw new Error('ICE node without id');
+    return ice.id;
   }
 
   /** Refuses (409) when any ICE node lacks complete in-range stats. */
@@ -247,12 +299,22 @@ export class NetrunningService {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const { max_floor: _max_floor, ...rawWithoutLegacy } = raw;
     const state = rawWithoutLegacy as unknown as NetrunState & { floors?: Array<Record<string, unknown>> };
-    const floors = this.normalizeFloors(state.floors as Array<Record<string, unknown>> ?? []);
+    const floors = this.normalizeFloors(state.floors as Array<Record<string, unknown>> ?? [], 'load', 'skunk', true);
+    // Pre-#369 compat: a stored name list with no node flags flags the first active node (floor order, exact name)
+    // per distinct listed name. Every write stores the derived list, so this only sees pre-#369 states.
+    const storedPursuing: unknown = state.pursuing_ice;
+    if (!floors.some(f => f.ice.some(i => i.pursuing === true)) && Array.isArray(storedPursuing)) {
+      const names = new Set((storedPursuing as unknown[]).filter((n): n is string => typeof n === 'string'));
+      for (const name of names) {
+        const node = floors.flatMap(f => f.ice).find(i => i.status === 'active' && i.name === name);
+        if (node) node.pursuing = true;
+      }
+    }
     return {
       ...state,
       floors,
       brain_damage: state.brain_damage ?? 0,
-      pursuing_ice: state.pursuing_ice ?? [],
+      pursuing_ice: this.pursuingNames(floors),
       scouted_floors: state.scouted_floors ?? [],
       visited_floors: state.visited_floors ?? [state.current_floor ?? 0],
       net_actions_per_turn: state.net_actions_per_turn ?? 2,
@@ -586,6 +648,21 @@ Return ONLY the JSON array, no markdown fences.`;
     return netrunState;
   }
 
+  /**
+   * Flags every active, not yet pursuing node on the floor being left (#369) and builds the pursuit log line
+   * naming the newly flagged nodes.
+   */
+  private flagLeftBehind(floors: NetFloor[], leftFloor: number, newFloor: number): { floors: NetFloor[]; pursuitLog: string[] } {
+    const newlyFlagged = (floors[leftFloor]?.ice ?? []).filter((ice) => ice.status === 'active' && ice.pursuing !== true);
+    if (newlyFlagged.length === 0) return { floors, pursuitLog: [] };
+    return {
+      floors: floors.map((f, i) => i === leftFloor
+        ? { ...f, ice: f.ice.map((ic) => ic.status === 'active' ? { ...ic, pursuing: true } : ic) }
+        : f),
+      pursuitLog: [`PURSUIT: ${newlyFlagged.map((ice) => ice.name).join(', ')} follows you to floor ${newFloor}`],
+    };
+  }
+
   async moveFloor(campaignId: string, direction: 'up' | 'down'): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
 
@@ -616,22 +693,14 @@ Return ONLY the JSON array, no markdown fences.`;
           : [...netrun.visited_floors, newFloor];
 
         // Any active ICE left behind on the current floor starts pursuing the player
-        const leftBehindIce = (netrun.floors[netrun.current_floor]?.ice ?? [])
-          .filter((ice) => ice.status === 'active');
-        const newPursuingNames = leftBehindIce.map((ice) => ice.name);
-        const updatedPursuing = [
-          ...netrun.pursuing_ice.filter((n) => !newPursuingNames.includes(n)),
-          ...newPursuingNames,
-        ];
-        const pursuitLog = newPursuingNames.length > 0
-          ? [`PURSUIT: ${newPursuingNames.join(', ')} follows you to floor ${newFloor}`]
-          : [];
+        const { floors, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, newFloor);
 
         updatedState = {
           ...netrun,
           current_floor: newFloor,
           visited_floors: visitedFloors,
-          pursuing_ice: updatedPursuing,
+          floors,
+          pursuing_ice: this.pursuingNames(floors),
           encounter_log: [...netrun.encounter_log, `Moved ${direction} to floor ${newFloor}`, ...pursuitLog],
         };
 
@@ -688,28 +757,19 @@ Return ONLY the JSON array, no markdown fences.`;
           ? netrun.visited_floors
           : [...netrun.visited_floors, newFloor];
 
-        const leftBehindIce = (netrun.floors[netrun.current_floor]?.ice ?? [])
-          .filter((ice) => ice.status === 'active');
-        const newPursuingNames = leftBehindIce.map((ice) => ice.name);
-        const updatedPursuing = [
-          ...netrun.pursuing_ice.filter((n) => !newPursuingNames.includes(n)),
-          ...newPursuingNames,
-        ];
-        const pursuitLog = newPursuingNames.length > 0
-          ? [`PURSUIT: ${newPursuingNames.join(', ')} follows you to floor ${newFloor}`]
-          : [];
+        const { floors: flaggedFloors, pursuitLog } = this.flagLeftBehind(netrun.floors, netrun.current_floor, newFloor);
 
         // Reactivate any bypassed ICE on the destination floor — the player is returning
         // to a floor they slid past before, so the ICE re-engages
-        const bypassedOnArrival = (netrun.floors[newFloor]?.ice ?? [])
+        const bypassedOnArrival = (flaggedFloors[newFloor]?.ice ?? [])
           .filter((ice) => ice.status === 'bypassed');
         const updatedFloors = bypassedOnArrival.length > 0
-          ? netrun.floors.map((f, i) =>
+          ? flaggedFloors.map((f, i) =>
               i === newFloor
                 ? { ...f, ice: f.ice.map((ic) => ic.status === 'bypassed' ? { ...ic, status: 'active' as const } : ic) }
                 : f
             )
-          : netrun.floors;
+          : flaggedFloors;
         const reactivationLog = bypassedOnArrival.length > 0
           ? [`ICE re-engages on floor ${newFloor}: ${bypassedOnArrival.map((ic) => ic.name).join(', ')}`]
           : [];
@@ -720,7 +780,7 @@ Return ONLY the JSON array, no markdown fences.`;
           current_floor: newFloor,
           visited_floors: visitedFloors,
           floors: updatedFloors,
-          pursuing_ice: updatedPursuing,
+          pursuing_ice: this.pursuingNames(updatedFloors),
           encounter_log: [...netrun.encounter_log, `Moved ${direction} to floor ${newFloor}`, ...pursuitLog, ...reactivationLog],
         };
 
@@ -760,6 +820,8 @@ Return ONLY the JSON array, no markdown fences.`;
   ): { brainDmg: number; logLines: string[]; statusEffects: NetStatusEffect[]; updatedPrograms: ActiveProgram[]; forceJackOut: boolean } {
     // Reads ice.atk; a written run state is schema-complete, so this only fires on a hand-edited file
     if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+    // Effects are keyed by the node id (#369), so same-name nodes keep separate effects; log lines keep the name
+    const source = this.nodeId(ice);
     const rollNd6 = (n: number): number => {
       let total = 0;
       for (let i = 0; i < n; i++) total += rollD6(rng);
@@ -793,14 +855,14 @@ Return ONLY the JSON array, no markdown fences.`;
       case 'wisp': {
         // 1d6 brain damage + NET Actions next turn -1 (min 2)
         rawBrainDmg = rollNd6(1);
-        newStatusEffects.push({ type: 'net_actions_penalty', value: 1, expires_turn: turnNumber + 1, source: ice.name });
+        newStatusEffects.push({ type: 'net_actions_penalty', value: 1, expires_turn: turnNumber + 1, source });
         logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — NET Actions reduced by 1 next turn`);
         break;
       }
       case 'scorpion': {
         // MOVE -1d6 for 1 hour (min 1) — no brain damage
         const movePenalty = Math.max(1, rollNd6(1));
-        newStatusEffects.push({ type: 'stat_penalty', value: movePenalty, source: `${ice.name}:MOVE` });
+        newStatusEffects.push({ type: 'stat_penalty', value: movePenalty, source: `${source}:MOVE` });
         logLines.push(`${ice.name} EFFECT: MOVE -${movePenalty} for 1 hour`);
         break;
       }
@@ -820,13 +882,13 @@ Return ONLY the JSON array, no markdown fences.`;
         // 2d6 brain damage + cyberdeck fire DoT (2 HP/turn until extinguished)
         // Stacking is handled by the caller: if fire already active, don't add again
         rawBrainDmg = rollNd6(2);
-        newStatusEffects.push({ type: 'cyberdeck_fire', value: 2, source: ice.name });
+        newStatusEffects.push({ type: 'cyberdeck_fire', value: 2, source });
         logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — Cyberdeck on fire (2 HP/turn until extinguished)`);
         break;
       }
       case 'skunk': {
         // Slide checks -2 until Skunk is derezzed — no brain damage
-        newStatusEffects.push({ type: 'slide_penalty', value: 2, source: ice.name });
+        newStatusEffects.push({ type: 'slide_penalty', value: 2, source });
         logLines.push(`${ice.name} EFFECT: Slide checks -2 until ${ice.name} is derezzed`);
         break;
       }
@@ -836,9 +898,9 @@ Return ONLY the JSON array, no markdown fences.`;
         const refPenalty = Math.max(1, rollNd6(1));
         const dexPenalty = Math.max(1, rollNd6(1));
         newStatusEffects.push(
-          { type: 'stat_penalty', value: intPenalty, source: `${ice.name}:INT` },
-          { type: 'stat_penalty', value: refPenalty, source: `${ice.name}:REF` },
-          { type: 'stat_penalty', value: dexPenalty, source: `${ice.name}:DEX` },
+          { type: 'stat_penalty', value: intPenalty, source: `${source}:INT` },
+          { type: 'stat_penalty', value: refPenalty, source: `${source}:REF` },
+          { type: 'stat_penalty', value: dexPenalty, source: `${source}:DEX` },
         );
         logLines.push(`${ice.name} EFFECT: INT -${intPenalty}, REF -${refPenalty}, DEX -${dexPenalty} for 1 hour`);
         break;
@@ -847,7 +909,7 @@ Return ONLY the JSON array, no markdown fences.`;
         // 3d6 brain damage + movement locked until end of next turn
         // expires_turn: turnNumber + 2 so the lock covers both the current turn remainder AND the entire next turn
         rawBrainDmg = rollNd6(3);
-        newStatusEffects.push({ type: 'movement_locked', value: 1, expires_turn: turnNumber + 2, source: ice.name });
+        newStatusEffects.push({ type: 'movement_locked', value: 1, expires_turn: turnNumber + 2, source });
         logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — movement locked until end of next turn`);
         break;
       }
@@ -928,10 +990,7 @@ Return ONLY the JSON array, no markdown fences.`;
 
         // Fall back to first pursuing ICE for all actions when no floor ICE is active
         // (pursuing ICE are valid targets for attack, defend, slide, and damage)
-        const activeIce: ICENode | null = floorActiveIce
-          ?? (netrun.pursuing_ice.length > 0
-            ? (netrun.floors.flatMap((f) => f.ice).find((ice) => ice.status === 'active' && netrun.pursuing_ice.includes(ice.name)) ?? null)
-            : null);
+        const activeIce: ICENode | null = floorActiveIce ?? this.pursuers(netrun.floors)[0] ?? null;
 
         if (!activeIce) {
           result = { success: true, log: 'No active ICE on this floor', iceRoll: 0, playerTotal: playerRoll ?? 0 };
@@ -962,23 +1021,23 @@ Return ONLY the JSON array, no markdown fences.`;
           // - Pursuing ICE: relocate from its home floor to current floor as 'bypassed'
           //   (home floor is irrelevant once pursuit started — the ICE is wherever it ended up)
           // - Floor ICE: mark bypassed in place (it already IS on the current floor)
-          const isPursuingIce = netrun.pursuing_ice.includes(activeIce.name);
+          const isPursuingIce = activeIce.pursuing === true;
+          // A slid-past node lies in wait and stops pursuing
+          const bypassedIce: ICENode = { ...activeIce, status: 'bypassed', pursuing: false };
           const updatedFloors = success
             ? isPursuingIce
               ? netrun.floors.map((f, i) => {
                   const withoutIce = f.ice.filter((ic) => ic !== activeIce);
                   return i === netrun.current_floor
-                    ? { ...f, ice: [...withoutIce, { ...activeIce, status: 'bypassed' as const }] }
+                    ? { ...f, ice: [...withoutIce, bypassedIce] }
                     : { ...f, ice: withoutIce };
                 })
               : netrun.floors.map((f) => ({
                   ...f,
-                  ice: f.ice.map((ic) => ic === activeIce ? { ...ic, status: 'bypassed' as const } : ic),
+                  ice: f.ice.map((ic) => ic === activeIce ? bypassedIce : ic),
                 }))
             : netrun.floors;
-          const updatedPursuing = success
-            ? netrun.pursuing_ice.filter((n) => n !== activeIce.name)
-            : netrun.pursuing_ice;
+          const updatedPursuing = this.pursuingNames(updatedFloors);
 
           return this.validateAndWrite({
             ...state,
@@ -1006,11 +1065,16 @@ Return ONLY the JSON array, no markdown fences.`;
             iceStatus = 'derezzed';
             dLog += ` — ${activeIce.name} DEREZZED`;
             // Remove from pursuit
-            updatedPursuing = netrun.pursuing_ice.filter((n) => n !== activeIce.name);
+            activeIce.pursuing = false;
+            updatedPursuing = this.pursuingNames(netrun.floors);
             // Clear targeting-based status effects from this ICE (slide_penalty, movement_locked, etc.)
-            // but preserve cyberdeck_fire — physical hardware damage that requires a dedicated extinguish action
+            // but preserve cyberdeck_fire — physical hardware damage that requires a dedicated extinguish action.
+            // Owned = this node's id sources, or (pre-#369 states) the exact legacy name sources.
+            const id = this.nodeId(activeIce);
+            const name = activeIce.name;
+            const owned = (s: string) => s === id || s.startsWith(id + ':') || s === name || s.startsWith(name + ':');
             updatedStatusEffects = netrun.status_effects.filter(
-              (e) => e.source.startsWith(activeIce.name) ? e.type === 'cyberdeck_fire' : true
+              (e) => owned(e.source) ? e.type === 'cyberdeck_fire' : true
             );
           }
           result = { success: true, damage: dmg, ice_status: iceStatus, log: dLog, iceRoll: 0, playerTotal: dmg };
@@ -1542,23 +1606,26 @@ Return ONLY the JSON array, no markdown fences.`;
           logEntries.push(`NET ACTIONS PENALTY: -${actionPenalty} this turn (Wisp effect, min 2)`);
         }
 
-        // Pursuing ICE attacks: each ICE in pursuing_ice applies its hit effect automatically
+        // Pursuing ICE attacks: each active node flagged as pursuing applies its hit effect automatically
         // (Player chose to flee rather than fight — no defense roll for pursuit hits)
         let programs = netrun.programs;
         let pursuingStatusEffects: NetStatusEffect[] = [];
-        const resolvedPursuing: string[] = [];
-        for (const iceName of netrun.pursuing_ice) {
-          const ice = netrun.floors.flatMap((f) => f.ice).find((ic) => ic.name === iceName && ic.status === 'active');
-          if (ice) {
-            const hitEffect = this.applyICEHitEffect(ice, programs, newTurn);
-            brainDamage += hitEffect.brainDmg;
-            programs = hitEffect.updatedPrograms;
-            pursuingStatusEffects = [...pursuingStatusEffects, ...hitEffect.statusEffects];
-            logEntries.push(`PURSUIT ATTACK — ${iceName}: ${hitEffect.logLines.join(' | ')}`);
-            if (hitEffect.forceJackOut) {
-              logEntries.push(`GIANT forced an unsafe Jack Out — dive terminated`);
-            }
-            resolvedPursuing.push(iceName);
+        const pursuers = this.pursuers(netrun.floors);
+        for (const ice of pursuers) {
+          const hitEffect = this.applyICEHitEffect(ice, programs, newTurn);
+          brainDamage += hitEffect.brainDmg;
+          programs = hitEffect.updatedPrograms;
+          // Hellhound fire does not stack (same rule as the defend path): drop a new fire when one is already
+          // burning or another pursuer set one this turn; the hit's brain damage still applies
+          const fireBurning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire')
+            || pursuingStatusEffects.some((e) => e.type === 'cyberdeck_fire');
+          const hitStatusEffects = fireBurning
+            ? hitEffect.statusEffects.filter((e) => e.type !== 'cyberdeck_fire')
+            : hitEffect.statusEffects;
+          pursuingStatusEffects = [...pursuingStatusEffects, ...hitStatusEffects];
+          logEntries.push(`PURSUIT ATTACK — ${ice.name}: ${hitEffect.logLines.join(' | ')}`);
+          if (hitEffect.forceJackOut) {
+            logEntries.push(`GIANT forced an unsafe Jack Out — dive terminated`);
           }
         }
 
@@ -1580,10 +1647,7 @@ Return ONLY the JSON array, no markdown fences.`;
         logEntries.push(`--- Turn ${newTurn} ---`);
 
         // If Giant hit during pursuit, end the dive
-        const giantForcedOut = netrun.pursuing_ice.some((iceName) => {
-          const ice = netrun.floors.flatMap((f) => f.ice).find((ic) => ic.name === iceName && ic.status === 'active');
-          return ice?.type === 'giant';
-        });
+        const giantForcedOut = pursuers.some((ice) => ice.type === 'giant');
 
         const updated: NetrunState = {
           ...netrun,
@@ -1678,10 +1742,14 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * GM-driven pursuit control. `pursuing: true` adds the ICE to the pursuit list;
-   * `pursuing: false` removes it. Called from the `encounter_ice` NETRUN_ACTION fence.
+   * GM-driven pursuit control, called from the `encounter_ice` NETRUN_ACTION fence (#369). Names match exactly.
+   * - `iceId` given: only that node, which must be active and named `iceName`; true flags it, false clears it.
+   * - name only, true: no-op while an active node with that name already pursues; else flags the first active node
+   *   with that name on the current floor, then visited floors, then any floor.
+   * - name only, false: clears the single pursuing node with that name; no-op when none or more than one pursue.
+   * A no-op writes nothing new and logs nothing.
    */
-  async updatePursuit(campaignId: string, iceName: string, pursuing: boolean): Promise<NetrunState> {
+  async updatePursuit(campaignId: string, iceName: string, pursuing: boolean, iceId?: string): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
     let updatedState: NetrunState | undefined;
@@ -1690,23 +1758,41 @@ Return ONLY the JSON array, no markdown fences.`;
       wsPath,
       (state) => {
         const netrun = this.getNetrun(state);
-        const currentPursuing = netrun.pursuing_ice;
-        let newPursuing: string[];
-        let logMsg: string;
+        const named = netrun.floors.flatMap((f) => f.ice).filter((i) => i.status === 'active' && i.name === iceName);
+        let target: ICENode | undefined;
 
-        if (pursuing) {
-          newPursuing = currentPursuing.includes(iceName)
-            ? currentPursuing
-            : [...currentPursuing, iceName];
-          logMsg = `GM: ${iceName} is now pursuing you`;
+        if (iceId !== undefined) {
+          const node = named.find((i) => i.id === iceId);
+          if (node && (node.pursuing === true) !== pursuing) target = node;
+        } else if (pursuing) {
+          if (!named.some((i) => i.pursuing === true)) {
+            const onFloors = (indices: number[]) => indices
+              .flatMap((fi) => netrun.floors[fi]?.ice ?? [])
+              .find((i) => i.status === 'active' && i.name === iceName);
+            target = onFloors([netrun.current_floor])
+              ?? onFloors([...netrun.visited_floors].sort((a, b) => a - b))
+              ?? named[0];
+          }
         } else {
-          newPursuing = currentPursuing.filter((n) => n !== iceName);
-          logMsg = `GM: ${iceName} broke off pursuit`;
+          const flagged = named.filter((i) => i.pursuing === true);
+          if (flagged.length === 1) target = flagged[0];
         }
 
+        if (!target) {
+          updatedState = netrun;
+          return state;
+        }
+
+        const changed = target;
+        const floors = netrun.floors.map((f) => ({
+          ...f,
+          ice: f.ice.map((ic) => ic === changed ? { ...ic, pursuing } : ic),
+        }));
+        const logMsg = pursuing ? `GM: ${iceName} is now pursuing you` : `GM: ${iceName} broke off pursuit`;
         const updated: NetrunState = {
           ...netrun,
-          pursuing_ice: newPursuing,
+          floors,
+          pursuing_ice: this.pursuingNames(floors),
           encounter_log: [...netrun.encounter_log, logMsg],
         };
         updatedState = updated;
