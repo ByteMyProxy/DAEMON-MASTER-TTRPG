@@ -509,12 +509,13 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
           if (!targetCategories) {
             console.log(`[Server] Resuming full extraction for ${sanitizeLog(doc.source_name)}: expansion data unusable as a snapshot`); // nosemgrep: unsafe-formatstring
           } else if (doneCats.length > 0) {
-            console.log(`[Server] Resuming partial extraction for ${doc.source_name}: keeping [${doneCats.join(', ')}], re-extracting [${pendingCats.join(', ')}]`);
+            console.log(`[Server] Resuming partial extraction for ${sanitizeLog(doc.source_name)}: keeping [${doneCats.join(', ')}], re-extracting [${pendingCats.join(', ')}]`); // nosemgrep: unsafe-formatstring
           } else {
             console.log(`[Server] Resuming extraction of every category for ${sanitizeLog(doc.source_name)}: none completed; previous rows kept on failure`); // nosemgrep: unsafe-formatstring
           }
-        } catch {
-          console.log(`[Server] Resuming full extraction for ${doc.source_name}: no prior expansion data`);
+        } catch (err) {
+          const why = (err as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'no prior expansion data' : 'expansion data unreadable';
+          console.log(`[Server] Resuming full extraction for ${sanitizeLog(doc.source_name)}: ${why}`); // nosemgrep: unsafe-formatstring
         }
       }
 

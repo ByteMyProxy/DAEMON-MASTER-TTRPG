@@ -24,8 +24,21 @@ interface MetadataCorrection {
   actual: number;
 }
 
-function isPlainObject(v: unknown): v is Record<string, unknown> {
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/**
+ * The expansion-file shape both the extractor's snapshot read (readExpansionSnapshot) and startup Phase B
+ * (phaseBResumeTargets) accept: a plain object, extraction_metadata absent or a plain object, every present catalog
+ * category an array. One rule, so Phase B never queues a targeted run the extractor then refuses. Size is checked by
+ * the callers.
+ */
+export function isSnapshotShaped(parsed: unknown): parsed is Record<string, unknown> {
+  if (!isPlainObject(parsed)) return false;
+  const meta = Object.hasOwn(parsed, 'extraction_metadata') ? parsed.extraction_metadata : undefined;
+  if (meta !== undefined && !isPlainObject(meta)) return false;
+  return !CATALOG_CATEGORIES.some(c => Object.hasOwn(parsed, c) && !Array.isArray(parsed[c]));
 }
 
 /**
