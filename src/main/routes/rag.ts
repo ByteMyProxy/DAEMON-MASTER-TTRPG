@@ -20,7 +20,7 @@ import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
 import {
-  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, rejectIfNameBusyForDelete, beginDelete, endDelete, isIngestingName,
+  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, isIngestingName,
   SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
 } from '../utils/extractionGuard.js';
 
@@ -393,6 +393,9 @@ router.get('/documents/:id', async (req: Request, res: Response, next: NextFunct
   }
 });
 
+/** #366: fixed 409 text for a global (sourcebook) row on DELETE /api/rag/documents/:id. */
+export const RAG_GLOBAL_DELETE_ERROR = 'Sourcebooks are deleted from the Sourcebooks library.';
+
 // DELETE /api/rag/documents/:id
 router.delete('/documents/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -408,7 +411,6 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
       throw new NotFoundError('Document');
     }
 
-    let deleteTarget: CollectionTarget;
     if (document.scope === 'global') {
       // SEC (#265): same gate as global upload
       const authFailure = getImportAuthFailure(req);
@@ -416,41 +418,28 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
         res.status(401).json(authFailure);
         return;
       }
-      if (!document.source_name) {
-        throw new ValidationError('Document missing source_name for global scope');
-      }
-      deleteTarget = { scope: 'global', sourceName: document.source_name };
+      // #366: a global row is a sourcebook; only DELETE /api/sourcebooks/:id removes it together with its expansion
+      // files, corrections, kept PDF and catalog. Refused here, before any claim or write.
+      throw new ConflictError(RAG_GLOBAL_DELETE_ERROR);
+    }
+    if (!document.campaign_id) {
+      throw new ValidationError('Document missing campaign_id for campaign scope');
+    }
+    const deleteTarget: CollectionTarget = { scope: 'campaign', campaignId: document.campaign_id };
+
+    await svc.vectorService.removeDocument(deleteTarget, documentId);
+
+    // Type-aware deletion: PDFs have disk files, markdown documents don't
+    if (document.source_type === 'pdf') {
+      await svc.pdfExtractor.deleteDocument(documentId);
     } else {
-      if (!document.campaign_id) {
-        throw new ValidationError('Document missing campaign_id for campaign scope');
-      }
-      deleteTarget = { scope: 'campaign', campaignId: document.campaign_id };
+      // Markdown documents: delete DB record only (no disk file to clean up)
+      svc.db.getDatabase().prepare(
+        'DELETE FROM documents WHERE id = ?'
+      ).run(documentId);
     }
-
-    // SEC (#259, #289): same claim as DELETE /api/sourcebooks/:id for a global row, so a same-name import, re-index,
-    // extraction or sibling DELETE cannot interleave with the chunk removal. No await between the guard and the claim.
-    const claimName = deleteTarget.scope === 'global' ? deleteTarget.sourceName : null;
-    if (claimName !== null) {
-      rejectIfNameBusyForDelete(svc.db, claimName, documentId);
-      beginDelete(documentId, claimName);
-    }
-    try {
-      await svc.vectorService.removeDocument(deleteTarget, documentId);
-
-      // Type-aware deletion: PDFs have disk files, markdown documents don't
-      if (document.source_type === 'pdf') {
-        await svc.pdfExtractor.deleteDocument(documentId);
-      } else {
-        // Markdown documents: delete DB record only (no disk file to clean up)
-        svc.db.getDatabase().prepare(
-          'DELETE FROM documents WHERE id = ?'
-        ).run(documentId);
-      }
-      // #332 (S5): both branches removed the row (and its regions, ON DELETE CASCADE); orphaned answers go with it
-      sweepOrphanAnswers(svc.db.getDatabase());
-    } finally {
-      if (claimName !== null) endDelete(documentId, claimName);
-    }
+    // #332 (S5): both branches removed the row (and its regions, ON DELETE CASCADE); orphaned answers go with it
+    sweepOrphanAnswers(svc.db.getDatabase());
 
     res.status(204).send();
   } catch (error) {

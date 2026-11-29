@@ -12,7 +12,7 @@ Validate the RAG pipeline end-to-end: upload → vectorize → search.
 
 ### 1. Upload a document
 
-Global-scope writes (upload, vectorize, delete) need the import token when `ADMIN_TOKEN` is set; campaign-scope calls need no header.
+Global-scope writes (upload, vectorize) need the import token when `ADMIN_TOKEN` is set; campaign-scope calls need no header. Global documents are deleted through the Sourcebooks route (section 6).
 
 ```bash
 TOKEN=$(docker compose exec daemon-master printenv ADMIN_TOKEN | tr -d '\r\n')
@@ -72,8 +72,18 @@ curl "http://localhost:3001/api/rag/documents?scope=global"
 
 ### 6. Delete a document
 
+Campaign-scope document (no header needed):
+
 ```bash
-curl -X DELETE http://localhost:3001/api/rag/documents/<doc-id> \
+curl -X DELETE http://localhost:3001/api/rag/documents/<doc-id>
+```
+
+Global-scope document: `DELETE /api/rag/documents/<id>` answers 409 for a global row (#366); use the Sourcebooks route.
+It removes everything stored under that `source_name` (expansion JSON, staging, corrections), so smoke-test with a
+throwaway slug, never a real book's name.
+
+```bash
+curl -X DELETE http://localhost:3001/api/sourcebooks/<doc-id> \
   -H "Authorization: Bearer $TOKEN"
 ```
 
