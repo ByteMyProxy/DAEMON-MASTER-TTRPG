@@ -324,3 +324,88 @@ export function deriveFields(
   });
   return { items: out, derivedFields: [...derived] };
 }
+
+/** #362: the 9 clothing slots of the Core Rulebook fashion price table (p.103, repeated p.357), in printed order. */
+export const FASHION_SLOTS = ['Bottoms', 'Top', 'Jacket', 'Footwear', 'Jewelry', 'Mirrorshades', 'Glasses', 'Contact Lenses', 'Hats'] as const;
+/**
+ * #362: the 10 Core Rulebook clothing styles (p.103 Fashion Trend table, p.357 price table, Lifepath p.47). The words
+ * after each style in the price table ("Dangerous Violent Rebellious") describe it; they are not styles.
+ */
+export const CORE_FASHION_STYLES = [
+  'Bag Lady Chic', 'Gang Colors', 'Generic Chic', 'Bohemian', 'Leisurewear',
+  'Nomad Leathers', 'Asia Pop', 'Urban Flash', 'Businesswear', 'High Fashion',
+] as const;
+
+const FASHION_CELL_MAX = 200;
+const FASHION_PRICE_RE = /^(\d{1,3}(?:,\d{3})*|\d{1,7})[ \t]{0,3}eb[ \t]{0,3}\(([A-Za-z. ]{1,30})\)$/i;
+const FASHION_AVAILABILITY: ReadonlyMap<string, string> = new Map([
+  ['cheap', 'cheap'], ['everyday', 'everyday'], ['costly', 'costly'], ['premium', 'premium'], ['expensive', 'expensive'],
+  ['v. expensive', 'very_expensive'], ['very expensive', 'very_expensive'], ['luxury', 'luxury'], ['super luxury', 'super_luxury'],
+]);
+const foldLetters = (v: string): string => v.toLowerCase().replace(/[^a-z]/g, '');
+const FOLDED_STYLES = CORE_FASHION_STYLES.map(st => [st, foldLetters(st)] as const);
+const FOLDED_SLOTS = FASHION_SLOTS.map(foldLetters);
+
+function tableCells(line: string): string[] | undefined {
+  const t = line.trim();
+  if (!t.startsWith('|') || !t.endsWith('|') || t.length < 2) return undefined;
+  return t.slice(1, -1).split('|').map(c => c.trim().slice(0, FASHION_CELL_MAX));
+}
+
+/** The one Core style a row label names ("Athleticism Nomad Leathers Western..." -> Nomad Leathers), else undefined. */
+function labelStyle(label: string): string | undefined {
+  const f = foldLetters(label);
+  const hits = FOLDED_STYLES.filter(([, k]) => f.includes(k));
+  return hits.length === 1 ? hits[0][0] : undefined;
+}
+
+export interface FashionMatrixResult {
+  rows: Record<string, unknown>[];
+  /** True when at least one price table was found and every priced row resolved to a Core style with 9 prices. */
+  complete: boolean;
+}
+
+/**
+ * #362: fashion rows read in code from the style x slot price table, so the count no longer depends on how the LLM
+ * reads the converted table. A table is one whose header holds the 9 FASHION_SLOTS. Docling splits a style name from
+ * its price row ("Gang Colors" row empty, "Dangerous Violent Rebellious" row priced) or shifts a word across rows
+ * ("Modular Bohemian ..."): a priced row takes the one Core style its own label names, else the style an empty row
+ * just before it named. One row per style x slot (`name` "{Style} {Slot}", `category` slot, `style`, `cost`,
+ * `availability` from the printed tier); the first table wins on a repeat. Not complete (the LLM pass runs as before)
+ * when a priced row has no style, an unparsable cell, a cell count other than 9, or a repeat with another price.
+ */
+export function parseFashionMatrix(markdown: string): FashionMatrixResult {
+  const lines = markdown.split('\n');
+  const byName = new Map<string, Record<string, unknown>>();
+  let found = false;
+  let ok = true;
+  for (let i = 0; i < lines.length; i++) {
+    const header = tableCells(lines[i]);
+    if (!header || header.length !== FASHION_SLOTS.length + 1) continue;
+    if (!header.slice(1).every((c, j) => foldLetters(c) === FOLDED_SLOTS[j])) continue;
+    found = true;
+    let pending: string | undefined;
+    for (i = i + 1; i < lines.length; i++) {
+      const cells = tableCells(lines[i]);
+      if (!cells) break;
+      if (cells.every(c => /^[-: ]*$/.test(c))) continue;
+      const [label, ...prices] = cells;
+      const own = labelStyle(label);
+      if (prices.every(c => c === '')) { pending = own; continue; }
+      const style = own ?? pending;
+      pending = undefined;
+      if (!style || prices.length !== FASHION_SLOTS.length) { ok = false; continue; }
+      prices.forEach((cell, j) => {
+        const m = FASHION_PRICE_RE.exec(cell);
+        const availability = m ? FASHION_AVAILABILITY.get(m[2].trim().toLowerCase().replace(/\s+/g, ' ')) : undefined;
+        if (!m || !availability) { ok = false; return; }
+        const slot = FASHION_SLOTS[j];
+        const row = { name: `${style} ${slot}`, category: slot, style, cost: Number(m[1].replace(/,/g, '')), availability };
+        const prev = byName.get(row.name);
+        if (!prev) byName.set(row.name, row);
+        else if (prev.cost !== row.cost || prev.availability !== row.availability) ok = false;
+      });
+    }
+  }
+  return { rows: [...byName.values()], complete: found && ok && byName.size > 0 };
+}

@@ -68,6 +68,13 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(cleanFile({}, { armor: [{ name: 'Kevlar', sp: 7, covers: ['body'] }] }), UPGRADE, CORE)).toEqual([]);
   });
 
+  it('(#362) a Core file with a fashion style outside the 10 Core styles needs fashion; a supplement does not', () => {
+    const row = (style: string) => ({ name: `${style} Hats`, category: 'Hats', style, cost: 10, availability: 'cheap' });
+    expect(upgradeCategories(cleanFile({}, { fashion: [row('Gang Colors'), row('Dangerous')] }), UPGRADE, CORE)).toEqual(['fashion']);
+    expect(upgradeCategories(cleanFile({}, { fashion: [row('Gang Colors'), row('High Fashion')] }), UPGRADE, CORE)).toEqual([]);
+    expect(upgradeCategories(cleanFile({}, { fashion: [row('Corporate Island')] }), UPGRADE, 'black-chrome')).toEqual([]);
+  });
+
   it('a file stamped with the current upgrade_version needs nothing, whatever it holds', () => {
     const f = withoutLifepath() as Record<string, unknown>;
     (f.extraction_metadata as Record<string, unknown>).upgrade_version = UPGRADE;
