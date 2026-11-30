@@ -289,6 +289,16 @@ describe('lifepath auto-retry (T1-A5)', () => {
     });
   });
 
+  it('#311 review: a retry spelling a role table slug differently replaces the gapped table, never duplicates it', async () => {
+    const label = { role: 'Nomad', table_label: 'If on Land, What Do They Do?' };
+    const first = [...ALL_GENERIC, ...lpTable('nomad_if_on_land_what_do_they_do', 10, undefined, label).filter(r => r.roll_min !== 10)];
+    const retry = [...ALL_GENERIC, ...lpTable('nomad_if_on_land', 10, undefined, { ...label, table_label: 'If on Land What Do They Do' })];
+    const { written } = await run(LP_DOC, twoPass(first, retry), CORE_STAGING_PATH);
+    expect(written.lifepath).toHaveLength(200);
+    expect(written.lifepath.some((r: Row) => r.table === 'nomad_if_on_land_what_do_they_do')).toBe(false);
+    expect(written.extraction_metadata.lifepath).toMatchObject({ status: 'success', count: 200 });
+  });
+
   it('a strictly more complete retry replaces the first pass', async () => {
     const { written } = await run(LP_DOC, twoPass(missingOne, ALL_GENERIC), CORE_STAGING_PATH);
     expect(written.lifepath).toHaveLength(190);

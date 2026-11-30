@@ -1282,11 +1282,6 @@ interface LlmRunCalls {
 const LLM_OUTAGE_BREAKER_CALLS = 3;
 
 /**
- * Auto-retry replacement rule: a retry replaces the first pass only when it is better. Lifepath (T1-A5): more complete
- * generic tables, or as many with more rows. Other categories: more rows (identical to the old `> 0` rule, since a
- * suspicious non-lifepath category always has 0 rows).
- */
-/**
  * Core lifepath completeness (T1-A2, #311): all 19 generic tables complete and no present table (role tables too) with a
  * gap or overlap. Returns the fixed incomplete_reason, or undefined when complete.
  */
@@ -1308,13 +1303,24 @@ function coreLifepathIncompleteReason(rows: LifepathEntry[]): string | undefined
 function mergeCoreLifepathRetry(first: CategoryResult, retry: CategoryResult): CategoryResult {
   const items = mergeLifepathPasses(first.items as LifepathEntry[], retry.items as LifepathEntry[]);
   const reason = coreLifepathIncompleteReason(items);
-  const { suspicious_reason: _s, incomplete_reason: _i, error: _e, ...rest } = first.metadata;
+  const { suspicious_reason: _s, incomplete_reason: _i, error, failed_chunks, ...rest } = first.metadata;
+  // An empty merge keeps the first pass's failure text; a complete merge drops failed_chunks (every printed table is
+  // covered, so a failed chunk no longer means missing rows and keepSnapshotOnFailure must not discard the merge).
+  const failure = {
+    ...(items.length === 0 && error ? { error } : {}),
+    ...(reason && failed_chunks !== undefined ? { failed_chunks } : {}),
+  };
   const metadata: ExtractionCategoryMetadata = reason
-    ? { ...rest, status: 'suspicious', count: items.length, suspicious_reason: SUSPICIOUS_REASON_LIFEPATH, incomplete_reason: reason }
-    : { ...rest, status: 'success', count: items.length };
+    ? { ...rest, ...failure, status: 'suspicious', count: items.length, suspicious_reason: SUSPICIOUS_REASON_LIFEPATH, incomplete_reason: reason }
+    : { ...rest, ...failure, status: 'success', count: items.length };
   return { metadata, items };
 }
 
+/**
+ * Auto-retry replacement rule: a retry replaces the first pass only when it is better. Lifepath (T1-A5): more complete
+ * generic tables, or as many with more rows. Other categories: more rows (identical to the old `> 0` rule, since a
+ * suspicious non-lifepath category always has 0 rows).
+ */
 function retryWins(category: ValidCategory, retry: CategoryResult, first: CategoryResult): boolean {
   if (category !== 'lifepath') return retry.metadata.count > first.metadata.count;
   const r = countCompleteLifepathTables(retry.items as LifepathEntry[]);
