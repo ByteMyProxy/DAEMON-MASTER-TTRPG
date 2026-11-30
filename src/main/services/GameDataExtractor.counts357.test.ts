@@ -176,6 +176,16 @@ describe('gear rows that share a name with cyberware (#357)', () => {
     expect(names(written.cyberware)).toEqual(['Bug Detector']);
   });
 
+  it('#311: drops gear "DNA Lock" claimed by the programs hardware row printed "DNALock"', async () => {
+    const written = await run('Text.\n', {
+      gear: [{ name: 'DNA Lock', category: 'Netrunning', cost: 100, availability: 'premium' },
+        { name: 'Tech Bag', category: 'Tools', cost: 500, availability: 'expensive' }],
+      programs: [{ name: 'DNALock', type: 'hardware', cost: 100, availability: 'premium' }],
+    });
+    expect(names(written.gear)).toEqual(['Tech Bag']);
+    expect(written.extraction_metadata.gear.dropped_dedup_items).toEqual([{ name: 'DNA Lock', winning_category: 'programs' }]);
+  });
+
   it('drops gear Cyberdeck (Netrunning) claimed by programs Cyberdeck and cyberware Cyberdeck, winner programs', async () => {
     const written = await run('Text.\n', {
       gear: [{ name: 'Cyberdeck', category: 'Netrunning', cost: 500, availability: 'expensive' }],
