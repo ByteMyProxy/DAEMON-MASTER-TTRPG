@@ -3043,13 +3043,18 @@ export class GameDataExtractor {
         return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
       });
     }
-    // Cyberware (#311): the cyberarm Cyberdeck under any of its spellings is one row (first occurrence wins below).
+    // Cyberware (#311): the cyberarm Cyberdeck under any of its spellings is one row (first occurrence wins below). Table
+    // rows get the same name, so a table row printed "Cyberdeck Cyberarm Option" joins the LLM row (epic #249 audit).
     if (category === 'cyberware') {
-      rawItems = rawItems.map(item => {
-        if (typeof item.name !== 'string') return item;
-        const canonical = canonicalCyberarmDeckName(item.name);
-        return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
-      });
+      const rename = <T,>(item: T): T => {
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) return item;
+        const name = (item as Record<string, unknown>).name;
+        if (typeof name !== 'string') return item;
+        const canonical = canonicalCyberarmDeckName(name);
+        return canonical && canonical !== name ? { ...item, name: canonical } : item;
+      };
+      rawItems = rawItems.map(rename);
+      tableItems = tableItems.map(rename);
     }
 
     // Deduplicate LLM results by dedupKey (precedence key for skills/injuries/lifepath/programs, else the #357 meaning key);
