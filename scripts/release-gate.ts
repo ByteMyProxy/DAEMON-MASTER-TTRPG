@@ -234,6 +234,16 @@ export function correctionsDiffer(live: Rec[], dump: Rec[]): CorrectionsDiff {
 export const GUARD_RESTORE_TEXT = 'Core corrections missing; run `release-gate.ts restore-corrections`';
 export const GUARD_DUMP_TEXT = 'Core corrections changed since the gate backup; run `release-gate.ts dump-corrections`, then retry';
 
+/**
+ * Non-Core books removed before the Core DELETE (#311 owner decision 2026-11-29: a wiped state is the whole
+ * sourcebook library; the owner keeps those PDFs elsewhere). Ids only, validated; the Core slug is never listed.
+ */
+export function otherBookIds(list: unknown, coreSlug: string): string[] {
+  const rows = Array.isArray(list) ? list : [];
+  return rows.filter((r): r is Rec => isRec(r) && typeof r.id === 'string' && UUID_RE.test(r.id) && r.source_name !== coreSlug)
+    .map((r) => r.id as string);
+}
+
 /** Fixed text for a corrections difference; missing ids never suggest a re-dump (it would shrink the backup). */
 export function guardMessage(diff: CorrectionsDiff): string | null {
   if (diff.missingLive.length > 0) return GUARD_RESTORE_TEXT;
@@ -1313,6 +1323,20 @@ async function cmdRun(): Promise<number> {
       token = await adminToken();
       checkAbort();
 
+      // 3b. Full-library wipe: every non-Core book first (owner decision 2026-11-29)
+      const listed = otherBookIds((await getJson('/api/sourcebooks')).sourcebooks, CORE_SLUG);
+      const others = await sql<{ n: number }>('other book count', "SELECT COUNT(*) AS n FROM documents WHERE scope = 'global' AND source_name <> ?", [CORE_SLUG]);
+      if (others[0]?.n !== listed.length) throw new Error('other book count differs between the list route and the database');
+      const otherCorr = await sql<{ n: number }>('other corrections count', 'SELECT COUNT(*) AS n FROM gamedata_corrections WHERE sourcebook_slug <> ?', [CORE_SLUG]);
+      if ((otherCorr[0]?.n ?? 0) > 0) throw new Error('other books have corrections; a full wipe would delete them (not backed up for restore)');
+      checkAbort();
+      if (listed.length > 0) state.deleteSent = true;
+      for (const id of listed) {
+        const r = await fetch(`${BASE_URL}/api/sourcebooks/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+        if (!r || r.status !== 204) throw new Error(`other book DELETE answered ${r ? r.status : 'no response'}`);
+      }
+      timings.other_books_deleted = listed.length;
+      checkAbort();
       // 4. Final re-read, synchronous compare, deleteSent and DELETE in one tick
       state.otherBefore = await otherActiveCorrectionIds();
       const liveFinal = await readCorrections();
