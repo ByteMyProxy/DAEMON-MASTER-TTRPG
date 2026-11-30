@@ -238,6 +238,57 @@ export function countCompleteLifepathTables(rows: readonly LifepathEntry[]): num
   return LIFEPATH_GENERIC_TABLES.filter(t => isCompleteLifepathTable(byTable.get(t) ?? [])).length;
 }
 
+/**
+ * #311: every table present in rows (generic or role) that is not complete, sorted. An LLM pass can drop one row of a
+ * column-split table (Nomad "If on Land", roll 10, gate run 3), which the generic-only count above cannot see.
+ */
+export function incompleteLifepathTables(rows: readonly LifepathEntry[]): string[] {
+  const byTable = new Map<string, LifepathEntry[]>();
+  for (const r of rows) {
+    const list = byTable.get(r.table);
+    if (list) list.push(r); else byTable.set(r.table, [r]);
+  }
+  return [...byTable].filter(([, list]) => !isCompleteLifepathTable(list)).map(([t]) => t).sort();
+}
+
+/**
+ * #311: per-table merge of two lifepath passes (first pass, suspicious retry). Each printed table takes the first complete
+ * version (first pass before retry), else the version with more rows (first pass on a tie). Rows are never mixed within
+ * a table (no overlap can appear). Generic tables match by slug (fixed by the prompt); role tables match by role plus
+ * normalised table_label, since the LLM writes their slugs and a retry can spell one differently (#401 review).
+ * Order follows the first pass, then tables only the retry has.
+ */
+export function mergeLifepathPasses(first: readonly LifepathEntry[], retry: readonly LifepathEntry[]): LifepathEntry[] {
+  const norm = (v: unknown) => (typeof v === 'string' ? v.toLowerCase().replace(/[^a-z0-9]+/g, '') : '');
+  const keyOf = (r: LifepathEntry) => (r.role ? `r:${norm(r.role)}|${norm(r.table_label)}` : `t:${r.table}`);
+  const group = (rows: readonly LifepathEntry[]) => {
+    const m = new Map<string, LifepathEntry[]>();
+    for (const r of rows) {
+      const k = keyOf(r);
+      const list = m.get(k);
+      if (list) list.push(r); else m.set(k, [r]);
+    }
+    return m;
+  };
+  const complete = (rows: LifepathEntry[]) => {
+    const slugs = new Map<string, LifepathEntry[]>();
+    for (const r of rows) {
+      const list = slugs.get(r.table);
+      if (list) list.push(r); else slugs.set(r.table, [r]);
+    }
+    return rows.length > 0 && [...slugs.values()].every(list => isCompleteLifepathTable(list));
+  };
+  const a = group(first);
+  const b = group(retry);
+  const out: LifepathEntry[] = [];
+  for (const k of [...a.keys(), ...[...b.keys()].filter(x => !a.has(x))]) {
+    const fa = a.get(k) ?? [];
+    const fb = b.get(k) ?? [];
+    out.push(...(complete(fa) ? fa : complete(fb) ? fb : fb.length > fa.length ? fb : fa));
+  }
+  return out;
+}
+
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
   name: string;
