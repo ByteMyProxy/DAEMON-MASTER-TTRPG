@@ -582,12 +582,24 @@ describe('#333 P1 conversion stamps', () => {
 
     splits.length = 0;
     let n = 0;
-    vi.stubGlobal('fetch', vi.fn(async () => {
+    // Chunk 2's sidecar keeps dropping the connection: all 3 attempts fail (#311 retry), with /health answering.
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).endsWith('/health')) return { ok: true, status: 200 };
       n += 1;
-      if (n === 2) throw new Error('fetch failed');
+      if (n >= 2) throw new Error('fetch failed');
       return fetchResponse(PAGE);
     }));
-    await expect(new DoclingHttpConverter().convert(kept)).rejects.toThrow('fetch failed');
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    let outcome: string | undefined;
+    void new DoclingHttpConverter().convert(kept).then(() => { outcome = 'resolved'; }, (e: Error) => { outcome = e.message; });
+    // Real file I/O runs between the faked retry waits: yield to the event loop, then advance the clock.
+    for (let i = 0; outcome === undefined && i < 500; i++) {
+      await new Promise(r => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(5_000);
+    }
+    vi.useRealTimers();
+    expect(outcome).toBe('fetch failed');
+    expect(n).toBe(4);
     expect(splits).toHaveLength(2);
     noScratch();
   });
