@@ -10,7 +10,7 @@ import { cliEnv, cliSettings } from '../services/llm/LLMClient.js';
 import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gamedata.js';
 import {
   backupPaths, classifyAskable, CLI_ENV_NAMES, CLI_PROBE_PROMPT, cliOutage, correctionsDiffer, distHash, droppedRows,
-  dumpAllowed, evaluateRun, guardMessage, parseAllowlist, parseManifest, parseTargets, probeSettings, staleRegressions,
+  dumpAllowed, evaluateRun, guardMessage, otherBookIds, parseAllowlist, parseManifest, parseTargets, probeSettings, staleRegressions,
   validateCorrectionsDump, type EvaluateInput, type TableColumn,
 } from '../../../scripts/release-gate.js';
 
@@ -84,8 +84,20 @@ describe('release gate: tracked inputs', () => {
     expect(() => parseTargets({ ...t, targets: { ...t.targets, extra: 1 } })).toThrow();
   });
 
-  it('allowlist.json parses to []', () => {
-    expect(parseAllowlist(readJson('scripts/release-gate/allowlist.json'))).toEqual([]);
+  it('allowlist.json holds exactly the owner-approved pages (2026-11-29)', () => {
+    const pages = parseAllowlist(readJson('scripts/release-gate/allowlist.json')).map((e) => e.page);
+    expect(pages).toEqual([43, 55, 59, 67, 79, 342, 371]);
+  });
+
+  it('otherBookIds lists every valid non-Core id and never the Core slug', () => {
+    const a = '11111111-1111-4111-8111-111111111111';
+    const b = '22222222-2222-4222-8222-222222222222';
+    const core = '33333333-3333-4333-8333-333333333333';
+    expect(otherBookIds([
+      { id: a, source_name: 'black-chrome' }, { id: core, source_name: 'cyberpunk-red' },
+      { id: 'not-a-uuid', source_name: 'x' }, null, { id: b, source_name: 'night-city-2045' },
+    ], 'cyberpunk-red')).toEqual([a, b]);
+    expect(otherBookIds(undefined, 'cyberpunk-red')).toEqual([]);
   });
 
   it('allowlist entries need a positive page and a reason', () => {

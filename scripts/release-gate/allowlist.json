@@ -1,1 +1,9 @@
-[]
+[
+  { "page": 43, "reason": "Lifepath table; LLM rebuild rejected by the guard, rows complete in lifepath (owner 2026-11-29, #397)" },
+  { "page": 55, "reason": "Lifepath table; LLM rebuild rejected by the guard, rows complete in lifepath (owner 2026-11-29, #397)" },
+  { "page": 59, "reason": "Lifepath table; LLM rebuild rejected by the guard, rows complete in lifepath (owner 2026-11-29, #397)" },
+  { "page": 67, "reason": "Lifepath table; LLM rebuild rejected by the guard, rows complete in lifepath (owner 2026-11-29, #397)" },
+  { "page": 79, "reason": "Complete Packages table, not a catalog category (owner 2026-11-29, #397)" },
+  { "page": 342, "reason": "Night Market repeat of the ranged weapons table; p.95 rebuilt (owner 2026-11-29, #397)" },
+  { "page": 371, "reason": "Black ICE table; stats come from the text-layer program table, 27/27 match (owner 2026-11-29, #397)" }
+]
