@@ -1702,8 +1702,16 @@ function isGearSideOfCyberwareName(item: unknown): boolean {
   return inferCategoryFromFields(item) !== 'cyberware';
 }
 
-/** #357 claims: meaningNameKey (and a programs row's canonical deck key) -> claimant categories, COSTED_CATEGORIES order. */
+/** #357 claims: gearClaimKey (and a programs row's canonical deck key) -> claimant categories, COSTED_CATEGORIES order. */
 type GearClaims = Map<string, ValidCategory[]>;
+
+/**
+ * #311: the claim key is meaningNameKey without its word breaks, so a gear "DNA Lock" (read from prose) meets the programs
+ * "DNALock" (the Core table prints it run together, p.369; gate run 6 kept both). Used for claims and lookups alike.
+ */
+function gearClaimKey(name: string): string {
+  return meaningNameKey(name).replace(/\s+/g, '');
+}
 
 /**
  * Claims of every other costed (purchasable) category on gear rows, incl. ammunition and weapon-attachments. #357:
@@ -1721,10 +1729,10 @@ function buildGearClaims(rowsOf: (cat: ValidCategory) => readonly unknown[] | un
     for (const item of rowsOf(cat) ?? []) {
       const name = (item as { name?: string }).name;
       if (typeof name !== 'string' || !name) continue;
-      claim(meaningNameKey(name), cat);
+      claim(gearClaimKey(name), cat);
       // Programs decks were renamed to their canonical name; claim that key too (it is the same string here).
       const deck = cat === 'programs' ? canonicalCyberdeckName(name) : undefined;
-      if (deck) claim(meaningNameKey(deck), cat);
+      if (deck) claim(gearClaimKey(deck), cat);
     }
   }
   return claimedNames;
@@ -1743,8 +1751,8 @@ function filterGearByClaims(
     // "Cyberdeck (Standard Quality)", not only the cyberarm Cyberdeck in cyberware), in COSTED_CATEGORIES order.
     const deck = canonicalCyberdeckName(name);
     const claimants = new Set([
-      ...(claimedNames.get(meaningNameKey(name)) ?? []),
-      ...(deck ? claimedNames.get(meaningNameKey(deck)) ?? [] : []),
+      ...(claimedNames.get(gearClaimKey(name)) ?? []),
+      ...(deck ? claimedNames.get(gearClaimKey(deck)) ?? [] : []),
     ]);
     if (claimants.size === 0) return true;
     if ([...claimants].every(c => c === 'cyberware') && isGearSideOfCyberwareName(item)) return true;
