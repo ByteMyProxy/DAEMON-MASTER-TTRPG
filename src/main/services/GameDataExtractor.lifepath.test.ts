@@ -203,6 +203,15 @@ describe('lifepath completeness on the Core Rulebook (T1-A2)', () => {
     expect(written.extraction_metadata.lifepath.incomplete_reason).toBe('18 of 19 Core Rulebook lifepath tables extracted');
   });
 
+  it('#311: all 19 generic tables complete but a role table with a gap -> suspicious (n of m tables)', async () => {
+    const nomad = lpTable('nomad_if_on_land_what_do_they_do', 10, undefined, { role: 'Nomad' }).filter(r => r.roll_min !== 10);
+    const rows = [...ALL_GENERIC, ...lpTable('solo_type', 10, undefined, { role: 'Solo' }), ...nomad];
+    const { written } = await run(LP_DOC, cat => (cat === 'lifepath' ? rows : []), CORE_STAGING_PATH);
+    expect(written.extraction_metadata.lifepath).toMatchObject({
+      status: 'suspicious', incomplete_reason: '20 of 21 Core Rulebook lifepath tables extracted',
+    });
+  });
+
   it('a supplement with a few lifepath tables stays success (completeness is Core-only)', async () => {
     const { written } = await run(LP_DOC, cat => (cat === 'lifepath' ? lpTable('personality') : []));
     expect(written.extraction_metadata.lifepath).toMatchObject({ status: 'success', count: 10 });
@@ -237,14 +246,16 @@ describe('lifepath auto-retry (T1-A5)', () => {
   }
   const missingOne = ALL_GENERIC.filter(r => r.table !== 'life_goals');
 
-  it('a retry with more rows but fewer complete tables keeps the first pass', async () => {
+  it('a retry with fewer complete tables keeps the first pass tables and adds only the tables it completes (#311 merge)', async () => {
     const retry = [...ALL_GENERIC.filter(r => !['life_goals', 'hairstyle', 'personality'].includes(r.table)),
       ...lpTable('solo_type', 10, undefined, { role: 'Solo' }), ...lpTable('nomad_type', 10, undefined, { role: 'Nomad' }),
       ...lpTable('fixer_type', 10, undefined, { role: 'Fixer' })];
     expect(retry.length).toBeGreaterThan(missingOne.length);
     const { llm, written } = await run(LP_DOC, twoPass(missingOne, retry), CORE_STAGING_PATH);
     expect(callsFor(llm, 'lifepath').length).toBeGreaterThanOrEqual(2);
-    expect(written.lifepath).toHaveLength(missingOne.length);
+    // every first-pass table is kept (hairstyle, personality too); the retry adds its 3 role tables, never life_goals
+    expect(written.lifepath).toHaveLength(missingOne.length + 30);
+    expect(written.lifepath.filter((r: Row) => r.table === 'hairstyle')).toHaveLength(10);
     expect(written.extraction_metadata.lifepath).toMatchObject({
       auto_retried: true, incomplete_reason: '18 of 19 Core Rulebook lifepath tables extracted',
     });
@@ -254,6 +265,28 @@ describe('lifepath auto-retry (T1-A5)', () => {
     const { written } = await run(LP_DOC, twoPass(missingOne, lpTable('personality')), CORE_STAGING_PATH);
     expect(written.lifepath).toHaveLength(missingOne.length);
     expect(written.extraction_metadata.lifepath.auto_retried).toBe(true);
+  });
+
+  it('#311: tables are merged per table, so each pass fills the table the other dropped a row of', async () => {
+    const nomad = lpTable('nomad_if_on_land_what_do_they_do', 10, undefined, { role: 'Nomad' });
+    const first = [...ALL_GENERIC, ...nomad.filter(r => r.roll_min !== 10)];
+    const retry = [...ALL_GENERIC.filter(r => !(r.table === 'friends' && r.roll_min === 3)), ...nomad];
+    const { written } = await run(LP_DOC, twoPass(first, retry), CORE_STAGING_PATH);
+    expect(written.lifepath).toHaveLength(200);
+    expect(written.lifepath.filter((r: Row) => r.table === 'friends')).toHaveLength(10);
+    expect(written.lifepath.filter((r: Row) => r.table === 'nomad_if_on_land_what_do_they_do')).toHaveLength(10);
+    expect(written.extraction_metadata.lifepath).toMatchObject({ status: 'success', auto_retried: true, count: 200 });
+    expect(written.extraction_metadata.lifepath.incomplete_reason).toBeUndefined();
+  });
+
+  it('#311: a role table still missing a row after the retry stays suspicious', async () => {
+    const nomad = lpTable('nomad_if_on_land_what_do_they_do', 10, undefined, { role: 'Nomad' }).filter(r => r.roll_min !== 10);
+    const rows = [...ALL_GENERIC, ...nomad];
+    const { written } = await run(LP_DOC, twoPass(rows, rows), CORE_STAGING_PATH);
+    expect(written.lifepath).toHaveLength(199);
+    expect(written.extraction_metadata.lifepath).toMatchObject({
+      status: 'suspicious', auto_retried: true, incomplete_reason: '19 of 20 Core Rulebook lifepath tables extracted',
+    });
   });
 
   it('a strictly more complete retry replaces the first pass', async () => {
