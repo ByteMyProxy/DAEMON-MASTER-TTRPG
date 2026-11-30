@@ -370,7 +370,8 @@ export function evaluateRun(input: EvaluateInput): Verdict {
     }
     const { kept, dropped } = droppedRows(cat, rows);
     if (dropped > 0) push(cat, `${cat}: ${dropped} row(s) dropped by the loader`);
-    if (kept !== input.targets[cat]) push(cat, `${cat}: kept ${kept}, target ${input.targets[cat]}`);
+    // Over target is never an outage (an outage cannot add rows): tagged null so a CLI signal cannot excuse it.
+    if (kept !== input.targets[cat]) push(kept > input.targets[cat] ? null : cat, `${cat}: kept ${kept}, target ${input.targets[cat]}`);
   }
 
   const rec = input.recovery;
@@ -412,7 +413,10 @@ export function evaluateRun(input: EvaluateInput): Verdict {
         || (typeof e.error === 'string' && FULL_FAIL_RE.test(e.error)));
     }));
     const explained = (cat: string | null): boolean => cat !== null && (cat === GDS ? outageCats.size > 0 : outageCats.has(cat));
-    if (hardCat.every(explained)) return { verdict: 'inconclusive', reason: 'cli', failures, notes };
+    // Unrebuilt image tables are the CLI's doing only when the queue itself reports the CLI unavailable (a rejected
+    // answer or a never-askable region is not).
+    const imageExplained = imageFailures.length === 0 || input.pending.cliUnavailable;
+    if (hardCat.every(explained) && imageExplained) return { verdict: 'inconclusive', reason: 'cli', failures, notes };
     notes.push('a CLI signal was present, but some failures lie outside the categories it explains');
     return { verdict: 'fail', failures, notes };
   }
