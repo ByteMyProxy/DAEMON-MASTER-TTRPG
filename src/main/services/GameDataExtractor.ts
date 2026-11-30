@@ -1736,6 +1736,11 @@ function withPreviousRows(category: ValidCategory, own: unknown[], previous: rea
     if (item !== undefined) out.push(`k:${item.toLowerCase()}`);
     const dedup = dedupKey(category, row);
     if (dedup !== undefined) out.push(`d:${dedup}`);
+    // #311: a previous "Cyberdeck Cyberarm Option" is the answer's renamed "Cyberdeck" (same rule as the upgrade signal)
+    const name = isPlainObject(row) ? row.name : undefined;
+    const deck = category === 'cyberware' && typeof name === 'string' ? canonicalCyberarmDeckName(name) : undefined;
+    if (deck !== undefined) out.push(`c:${meaningNameKey(deck)}`, `c:${meaningNameKey(name as string)}`);
+    else if (category === 'cyberware' && typeof name === 'string') out.push(`c:${meaningNameKey(name)}`);
     return out;
   };
   for (const row of own) for (const k of keysOf(row)) keys.add(k);

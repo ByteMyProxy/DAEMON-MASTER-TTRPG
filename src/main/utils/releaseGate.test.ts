@@ -405,6 +405,22 @@ describe('release gate: CLI outage signature', () => {
     expect(r.notes).toContain('a CLI signal was present, but some failures lie outside the categories it explains');
   });
 
+  it('an outage category over its target is never excused (an outage cannot add rows) -> fail', () => {
+    const input = goodInput();
+    input.metadata!.cyberware = { ...input.metadata!.cyberware, failed_chunks: 1 };
+    input.targets = { ...input.targets, cyberware: input.rows.cyberware.length - 1 };
+    expect(evaluateRun({ ...input, cliProbeAfter: false }).verdict).toBe('fail');
+  });
+
+  it('an unrebuilt image table under a failed probe alone -> fail; with the queue reporting the CLI unavailable -> inconclusive', () => {
+    const input = goodInput();
+    input.regions = [...input.regions, { page: 43, class: 'table', outcome: 'lines_low' }];
+    expect(evaluateRun({ ...input, cliProbeAfter: false }).verdict).toBe('fail');
+    const r = evaluateRun({ ...input, pending: { ...input.pending, cliUnavailable: true } });
+    expect(r.verdict).toBe('inconclusive');
+    expect(r.reason).toBe('cli');
+  });
+
   it('cliUnavailable plus a recovery failure -> fail', () => {
     const input = goodInput();
     input.recovery = { ...input.recovery, compose: 'fallback' };
