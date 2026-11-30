@@ -329,7 +329,8 @@ describe('release gate: CLI outage signature', () => {
     for (const c of CATALOG_CATEGORIES) {
       m[c] = { status: 'failed', count: 0, failed_chunks: 5, error: 'LLM extraction failed for 5 of 5 chunks' };
     }
-    m.fashion = { status: 'success', count: 90, table_only_count: 90, failed_chunks: 0 };
+    // fashion is table-only (no LLM call); its count matches the one fixture row, as a real table-only pass would
+    m.fashion = { status: 'success', count: 1, table_only_count: 1, failed_chunks: 0 };
     return m;
   }
 
@@ -379,12 +380,51 @@ describe('release gate: CLI outage signature', () => {
     expect(cliOutage(goodMetadata())).toBe(false);
   });
 
-  it('any failure with cliProbeAfter false -> inconclusive(cli)', () => {
+  it('cliProbeAfter false: a failure in a category whose chunks failed -> inconclusive(cli)', () => {
     const input = goodInput();
-    input.metadata!.weapons.status = 'suspicious';
+    input.metadata!.weapons = { ...input.metadata!.weapons, status: 'suspicious', failed_chunks: 2 };
     const r = evaluateRun({ ...input, cliProbeAfter: false });
     expect(r.verdict).toBe('inconclusive');
     expect(r.reason).toBe('cli');
+  });
+
+  // Epic #249 audit run-2: a CLI signal never masks a failure the CLI cannot cause (a wrong count in a category whose
+  // LLM calls all succeeded), so it can never keep a broken extractor from resetting the consecutive-pass counter.
+  it('cliProbeAfter false: a failure in a category with no failed chunks -> fail', () => {
+    const input = goodInput();
+    input.metadata!.weapons.status = 'suspicious';
+    expect(evaluateRun({ ...input, cliProbeAfter: false }).verdict).toBe('fail');
+  });
+
+  it('outage signature (b) on weapons plus a cyberware count 97 vs 96 -> fail, not inconclusive', () => {
+    const input = goodInput();
+    input.metadata = outageB(10);
+    input.targets = { ...input.targets, cyberware: input.rows.cyberware.length - 1 };
+    const r = evaluateRun(input);
+    expect(r.verdict).toBe('fail');
+    expect(r.notes).toContain('a CLI signal was present, but some failures lie outside the categories it explains');
+  });
+
+  it('an outage category over its target is never excused (an outage cannot add rows) -> fail', () => {
+    const input = goodInput();
+    input.metadata!.cyberware = { ...input.metadata!.cyberware, failed_chunks: 1 };
+    input.targets = { ...input.targets, cyberware: input.rows.cyberware.length - 1 };
+    expect(evaluateRun({ ...input, cliProbeAfter: false }).verdict).toBe('fail');
+  });
+
+  it('an unrebuilt image table under a failed probe alone -> fail; with the queue reporting the CLI unavailable -> inconclusive', () => {
+    const input = goodInput();
+    input.regions = [...input.regions, { page: 43, class: 'table', outcome: 'lines_low' }];
+    expect(evaluateRun({ ...input, cliProbeAfter: false }).verdict).toBe('fail');
+    const r = evaluateRun({ ...input, pending: { ...input.pending, cliUnavailable: true } });
+    expect(r.verdict).toBe('inconclusive');
+    expect(r.reason).toBe('cli');
+  });
+
+  it('cliUnavailable plus a recovery failure -> fail', () => {
+    const input = goodInput();
+    input.recovery = { ...input.recovery, compose: 'fallback' };
+    expect(evaluateRun({ ...input, pending: { ...input.pending, cliUnavailable: true } }).verdict).toBe('fail');
   });
 });
 
@@ -499,9 +539,9 @@ describe('release gate: evaluateRun', () => {
     expect(evaluateRun({ ...input, pending: { ...input.pending, askable: 2, unapplied: 1 } }).verdict).toBe('fail');
   });
 
-  it('cliUnavailable is inconclusive(cli)', () => {
+  it('cliUnavailable with regions still pending is inconclusive(cli)', () => {
     const input = goodInput();
-    const r = evaluateRun({ ...input, pending: { ...input.pending, cliUnavailable: true } });
+    const r = evaluateRun({ ...input, pending: { ...input.pending, askable: 2, cliUnavailable: true } });
     expect(r.verdict).toBe('inconclusive');
     expect(r.reason).toBe('cli');
   });

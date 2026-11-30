@@ -102,6 +102,21 @@ describe('repeated tables give one row per item (#357 cyberware, #345 weapons)',
     expect(written.extraction_metadata.cyberware.count).toBe(2);
   });
 
+  // #311 / epic #249 audit: the cyberarm Cyberdeck (Core Rulebook p.364, 500eb) under another spelling is one row,
+  // whether the alternate spelling comes from the LLM or from a printed table row.
+  it('cyberware: "Cyberdeck Cyberarm Option" from a table row and "Cyberdeck" from the LLM give one Cyberdeck row', async () => {
+    const md = table('| Type | Name | Data | Install | Humanity Loss | Cost |', [
+      '| Cyberarm | Cyberdeck Cyberarm Option | Cyberdeck installed in a Cyberarm. | Clinic | 1d6 | 500eb (Expensive) |',
+    ]);
+    const llm = [
+      { name: 'Cyberdeck', type: 'cyberlimbs', cost: 500, install: 'clinic', humanity_loss: '1d6', description: 'Cyberdeck installed in Cyberarm.' },
+      { name: 'Cyberdeck Cyberarm Option', type: 'cyberlimbs', cost: 500, install: 'clinic', humanity_loss: '0', description: 'See pg. 364.' },
+    ];
+    const written = await run(md, { cyberware: llm });
+    expect(names(written.cyberware)).toEqual(['Cyberdeck']);
+    expect(written.extraction_metadata.cyberware.count).toBe(1);
+  });
+
   it('weapons: a melee table printed 3 times and a ranged table printed twice give 4 rows', async () => {
     const melee = table('| Melee Weapon Type | Damage | ROF | Cost |', [
       '| Light Melee Weapon | 1d6 | 2 | 50eb (Costly) |',
