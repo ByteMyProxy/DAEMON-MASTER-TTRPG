@@ -335,6 +335,53 @@ describe('DoclingHttpConverter.convert()', () => {
     expect(result.markdown).toContain('## Page 1');
   });
 
+  it('#311 – a dropped sidecar connection waits for /health, then retries the chunk', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/health')) return { ok: true, status: 200 };
+      if (fetchMock.mock.calls.filter(([u]) => !String(u).endsWith('/health')).length === 1) {
+        throw new TypeError('fetch failed');
+      }
+      return makeFetchResponse(MOCK_DOCLING_RESPONSE);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const p = new DoclingHttpConverter().convert(TEST_FILE);
+    await vi.runAllTimersAsync();
+    const result = await p;
+    vi.useRealTimers();
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.filter(u => u.endsWith('/v1/convert/file'))).toHaveLength(2);
+    expect(urls.some(u => u.endsWith('/health'))).toBe(true);
+    expect(result.markdown).toContain('## Page 1');
+  });
+
+  it('#311 – a sidecar that keeps dropping the connection fails after 3 attempts', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/health')) return { ok: true, status: 200 };
+      throw new TypeError('fetch failed');
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const p = new DoclingHttpConverter().convert(TEST_FILE);
+    const settled = p.then(() => 'resolved', (e: Error) => e.message);
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    expect(await settled).toBe('fetch failed');
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/v1/convert/file'))).toHaveLength(3);
+  });
+
+  it('#311 – a timeout abort is not retried', async () => {
+    // the per-attempt timer fired: the request's own controller reports aborted
+    const fetchMock = vi.fn(async () => {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(AbortController.prototype, 'signal', 'get').mockReturnValue({ aborted: true } as AbortSignal);
+    await expect(new DoclingHttpConverter().convert(TEST_FILE)).rejects.toThrow('aborted');
+    vi.restoreAllMocks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('T15 – dispatcher option: fetch is called with dispatcher set to the undici Agent', async () => {
     let capturedOptions: RequestInit | undefined;
     vi.stubGlobal('fetch', vi.fn().mockImplementation((_url: string, options: RequestInit) => {

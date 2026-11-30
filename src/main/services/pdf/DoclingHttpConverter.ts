@@ -20,6 +20,9 @@ import {
 import { pdfDirResolved } from '../sourcebooks/dirs.js';
 
 const ALLOWED_BASE_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
+/** #311: after a dropped sidecar connection, wait up to 3 min (polled every 5 s) for docling-serve to come back. */
+const SIDECAR_RECOVERY_WAIT_MS = 180_000;
+const SIDECAR_RECOVERY_POLL_MS = 5_000;
 const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1800; large PDFs (179MB+) need >10 min
 // Align undici's independent headersTimeout/bodyTimeout with AbortController budget.
 // Node's built-in fetch uses undici internally; default headersTimeout is 300s.
@@ -618,6 +621,24 @@ export class DoclingHttpConverter implements PdfConverter {
    * @param filename     Name sent to Docling (used in logs; chunk N uses `original-chunk-N`)
    * @param pageOffset   i * CHUNK_SIZE_PAGES — added to every chunk-relative Docling page number
    */
+  /**
+   * Poll the sidecar's /health until it answers 200 (a restarted docling-serve reloads its models first), at most
+   * SIDECAR_RECOVERY_WAIT_MS. Never throws: the retry that follows fails on its own if the sidecar is still down.
+   */
+  private async waitForSidecar(): Promise<void> {
+    const deadline = Date.now() + SIDECAR_RECOVERY_WAIT_MS;
+    for (;;) {
+      await new Promise(r => setTimeout(r, SIDECAR_RECOVERY_POLL_MS));
+      try {
+        const res = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(SIDECAR_RECOVERY_POLL_MS) });
+        if (res.ok) return;
+      } catch {
+        // still restarting
+      }
+      if (Date.now() >= deadline) return;
+    }
+  }
+
   private async convertChunk(
     chunkBuffer: Buffer,
     filename: string,
@@ -625,7 +646,9 @@ export class DoclingHttpConverter implements PdfConverter {
     nonce: string,
     pdfSha256: string | undefined,
   ): Promise<ChunkConversion> {
-    const MAX_ATTEMPTS = 2;
+    // 3 attempts: a 502/503 answer, or a dropped connection (the sidecar process died, e.g. a native abort, and Docker
+    // restarted it; #311 gate run 5), is retried. A dropped connection first waits for /health. A timeout abort is not.
+    const MAX_ATTEMPTS = 3;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -664,6 +687,12 @@ export class DoclingHttpConverter implements PdfConverter {
           signal: controller.signal,
           dispatcher: httpAgent,
         } as RequestInit);
+      } catch (err) {
+        if (controller.signal.aborted || attempt >= MAX_ATTEMPTS) throw err;
+        // Fixed text: the error detail can carry sidecar output (A09).
+        console.warn(`[DoclingHttpConverter] sidecar connection failed on attempt ${attempt}/${MAX_ATTEMPTS}; waiting for it to recover`);
+        await this.waitForSidecar();
+        continue;
       } finally {
         clearTimeout(timer);
       }
