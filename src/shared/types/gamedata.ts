@@ -238,6 +238,46 @@ export function countCompleteLifepathTables(rows: readonly LifepathEntry[]): num
   return LIFEPATH_GENERIC_TABLES.filter(t => isCompleteLifepathTable(byTable.get(t) ?? [])).length;
 }
 
+/**
+ * #311: every table present in rows (generic or role) that is not complete, sorted. An LLM pass can drop one row of a
+ * column-split table (Nomad "If on Land", roll 10, gate run 3), which the generic-only count above cannot see.
+ */
+export function incompleteLifepathTables(rows: readonly LifepathEntry[]): string[] {
+  const byTable = new Map<string, LifepathEntry[]>();
+  for (const r of rows) {
+    const list = byTable.get(r.table);
+    if (list) list.push(r); else byTable.set(r.table, [r]);
+  }
+  return [...byTable].filter(([, list]) => !isCompleteLifepathTable(list)).map(([t]) => t).sort();
+}
+
+/**
+ * #311: per-table merge of two lifepath passes (first pass, suspicious retry). Each table takes the first complete
+ * version (first pass before retry), else the version with more rows (first pass on a tie). Table order follows the
+ * first pass, then tables only the retry has. Rows are never mixed within a table (no overlap can appear).
+ */
+export function mergeLifepathPasses(first: readonly LifepathEntry[], retry: readonly LifepathEntry[]): LifepathEntry[] {
+  const group = (rows: readonly LifepathEntry[]) => {
+    const m = new Map<string, LifepathEntry[]>();
+    for (const r of rows) {
+      const list = m.get(r.table);
+      if (list) list.push(r); else m.set(r.table, [r]);
+    }
+    return m;
+  };
+  const a = group(first);
+  const b = group(retry);
+  const out: LifepathEntry[] = [];
+  for (const t of [...a.keys(), ...[...b.keys()].filter(k => !a.has(k))]) {
+    const fa = a.get(t) ?? [];
+    const fb = b.get(t) ?? [];
+    const ca = fa.length > 0 && isCompleteLifepathTable(fa);
+    const cb = fb.length > 0 && isCompleteLifepathTable(fb);
+    out.push(...(ca ? fa : cb ? fb : fb.length > fa.length ? fb : fa));
+  }
+  return out;
+}
+
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
   name: string;

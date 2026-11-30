@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types/rag.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
-import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, catalogItemKey, countCompleteLifepathTables, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
@@ -1286,6 +1286,35 @@ const LLM_OUTAGE_BREAKER_CALLS = 3;
  * generic tables, or as many with more rows. Other categories: more rows (identical to the old `> 0` rule, since a
  * suspicious non-lifepath category always has 0 rows).
  */
+/**
+ * Core lifepath completeness (T1-A2, #311): all 19 generic tables complete and no present table (role tables too) with a
+ * gap or overlap. Returns the fixed incomplete_reason, or undefined when complete.
+ */
+function coreLifepathIncompleteReason(rows: LifepathEntry[]): string | undefined {
+  const complete = countCompleteLifepathTables(rows);
+  if (complete < LIFEPATH_GENERIC_TABLES.length) {
+    return incompleteReason(complete, LIFEPATH_GENERIC_TABLES.length, INCOMPLETE_LIFEPATH_TABLES);
+  }
+  const tables = new Set(rows.map(r => r.table)).size;
+  const gaps = incompleteLifepathTables(rows).length;
+  return gaps > 0 ? incompleteReason(tables - gaps, tables, INCOMPLETE_LIFEPATH_TABLES) : undefined;
+}
+
+/**
+ * #311: the Core lifepath retry is merged per table with the first pass (mergeLifepathPasses), so a retry that fixes one
+ * table but drops a row elsewhere cannot lose either pass's complete tables. Count, status and reasons are recomputed;
+ * other metadata (low_confidence_count, failed_chunks, ...) is the first pass's.
+ */
+function mergeCoreLifepathRetry(first: CategoryResult, retry: CategoryResult): CategoryResult {
+  const items = mergeLifepathPasses(first.items as LifepathEntry[], retry.items as LifepathEntry[]);
+  const reason = coreLifepathIncompleteReason(items);
+  const { suspicious_reason: _s, incomplete_reason: _i, error: _e, ...rest } = first.metadata;
+  const metadata: ExtractionCategoryMetadata = reason
+    ? { ...rest, status: 'suspicious', count: items.length, suspicious_reason: SUSPICIOUS_REASON_LIFEPATH, incomplete_reason: reason }
+    : { ...rest, status: 'success', count: items.length };
+  return { metadata, items };
+}
+
 function retryWins(category: ValidCategory, retry: CategoryResult, first: CategoryResult): boolean {
   if (category !== 'lifepath') return retry.metadata.count > first.metadata.count;
   const r = countCompleteLifepathTables(retry.items as LifepathEntry[]);
@@ -2045,7 +2074,10 @@ export class GameDataExtractor {
             try {
               const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
               const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun);
-              if (retryWins(cat, retry, catResults[cat]!)) {
+              if (cat === 'lifepath' && sourceName === CORE_SLUG) {
+                catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
+                catResults[cat]!.metadata.auto_retried = true;
+              } else if (retryWins(cat, retry, catResults[cat]!)) {
                 retry.metadata.auto_retried = true; // flag retry even on success
                 catResults[cat] = retry;            // retry succeeded — replace result
               } else {
@@ -3148,9 +3180,9 @@ export class GameDataExtractor {
     } else if (category === 'lifepath' && sourceName === CORE_SLUG && evidence) {
       // T1-A2: complete generic tables are counted, not slugs. Unlike skills/injuries a shortfall is not `success`:
       // the release gate counts lifepath success, so missing tables must not pass it.
-      const complete = countCompleteLifepathTables(valid as LifepathEntry[]);
-      if (complete < LIFEPATH_GENERIC_TABLES.length) {
-        incomplete_reason = incompleteReason(complete, LIFEPATH_GENERIC_TABLES.length, INCOMPLETE_LIFEPATH_TABLES);
+      const reason = coreLifepathIncompleteReason(valid as LifepathEntry[]);
+      if (reason) {
+        incomplete_reason = reason;
         if (status === 'success' || status === 'failed') {
           status = 'suspicious';
           suspicious_reason = SUSPICIOUS_REASON_LIFEPATH;
