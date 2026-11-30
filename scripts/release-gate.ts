@@ -338,48 +338,49 @@ const pageList = (pages: number[]): string => [...new Set(pages)].sort((a, b) =>
 /** The gate verdict for one run. Failure and note texts are fixed templates with numbers and page refs only. */
 export function evaluateRun(input: EvaluateInput): Verdict {
   const notes: string[] = [];
-  if (cliOutage(input.metadata)) {
-    return { verdict: 'inconclusive', reason: 'cli', failures: ['extraction metadata matches the CLI outage signature'], notes };
-  }
-
+  // Every hard failure carries the category it belongs to (null: not a category; GDS: the game data status, which an
+  // outage that failed categories also explains), so a CLI signal can only excuse the failures an outage can cause.
+  const GDS = '#game-data-status';
   const hard: string[] = [];
-  if (input.status !== 'ready') hard.push('document status is not ready');
-  if (input.gameDataStatus !== 'extraction_complete') hard.push('game data status is not extraction_complete');
-  if (input.stageActive) hard.push('an ingest stage is still active');
+  const hardCat: (string | null)[] = [];
+  const push = (cat: string | null, msg: string): void => { hard.push(msg); hardCat.push(cat); };
+  if (input.status !== 'ready') push(null, 'document status is not ready');
+  if (input.gameDataStatus !== 'extraction_complete') push(GDS, 'game data status is not extraction_complete');
+  if (input.stageActive) push(null, 'an ingest stage is still active');
 
   for (const cat of CATALOG_CATEGORIES) {
     const e = input.metadata?.[cat];
     const rows = input.rows[cat] ?? [];
     if (!isRec(e)) {
-      hard.push(`${cat}: no extraction metadata`);
+      push(cat, `${cat}: no extraction metadata`);
     } else {
-      if (e.status !== 'success') hard.push(`${cat}: status is not success`);
-      if (num(e.failed_chunks) > 0) hard.push(`${cat}: ${num(e.failed_chunks)} failed chunk(s)`);
-      if (num(e.truncated_count) > 0) hard.push(`${cat}: ${num(e.truncated_count)} truncated chunk(s)`);
-      if (e.suspicious_reason !== undefined) hard.push(`${cat}: has a suspicious_reason`);
-      if (e.incomplete_reason !== undefined) hard.push(`${cat}: has an incomplete_reason`);
-      if (e.error !== undefined) hard.push(`${cat}: has an error`);
-      if (e.carried_from_snapshot !== undefined && e.carried_from_snapshot !== false) hard.push(`${cat}: carried from a snapshot`);
-      if (e.count_corrected_from !== undefined) hard.push(`${cat}: count corrected from ${num(e.count_corrected_from)}`);
-      if (e.count !== rows.length) hard.push(`${cat}: metadata count ${num(e.count)} != ${rows.length} rows`);
+      if (e.status !== 'success') push(cat, `${cat}: status is not success`);
+      if (num(e.failed_chunks) > 0) push(cat, `${cat}: ${num(e.failed_chunks)} failed chunk(s)`);
+      if (num(e.truncated_count) > 0) push(cat, `${cat}: ${num(e.truncated_count)} truncated chunk(s)`);
+      if (e.suspicious_reason !== undefined) push(cat, `${cat}: has a suspicious_reason`);
+      if (e.incomplete_reason !== undefined) push(cat, `${cat}: has an incomplete_reason`);
+      if (e.error !== undefined) push(cat, `${cat}: has an error`);
+      if (e.carried_from_snapshot !== undefined && e.carried_from_snapshot !== false) push(cat, `${cat}: carried from a snapshot`);
+      if (e.count_corrected_from !== undefined) push(cat, `${cat}: count corrected from ${num(e.count_corrected_from)}`);
+      if (e.count !== rows.length) push(cat, `${cat}: metadata count ${num(e.count)} != ${rows.length} rows`);
       if (num(e.low_confidence_count) > 0) notes.push(`${cat}: ${num(e.low_confidence_count)} low-confidence row(s)`);
       if (Array.isArray(e.validation_warnings) && e.validation_warnings.length > 0) {
         notes.push(`${cat}: ${e.validation_warnings.length} validation warning(s)`);
       }
     }
     const { kept, dropped } = droppedRows(cat, rows);
-    if (dropped > 0) hard.push(`${cat}: ${dropped} row(s) dropped by the loader`);
-    if (kept !== input.targets[cat]) hard.push(`${cat}: kept ${kept}, target ${input.targets[cat]}`);
+    if (dropped > 0) push(cat, `${cat}: ${dropped} row(s) dropped by the loader`);
+    if (kept !== input.targets[cat]) push(cat, `${cat}: kept ${kept}, target ${input.targets[cat]}`);
   }
 
   const rec = input.recovery;
-  if (rec.recovery !== 'ok') hard.push('recovery did not run ok');
-  if (rec.compose !== 'ok') hard.push('compose did not run ok');
-  if (rec.current !== true) hard.push('recovery is not current');
-  if (!Array.isArray(rec.partial_reasons) || rec.partial_reasons.length > 0) hard.push('recovery has partial reasons');
+  if (rec.recovery !== 'ok') push(null, 'recovery did not run ok');
+  if (rec.compose !== 'ok') push(null, 'compose did not run ok');
+  if (rec.current !== true) push(null, 'recovery is not current');
+  if (!Array.isArray(rec.partial_reasons) || rec.partial_reasons.length > 0) push(null, 'recovery has partial reasons');
   if (input.regionBaseline === null) notes.push('no region baseline recorded yet');
   else if (input.regions.length < input.regionBaseline) {
-    hard.push(`region total ${input.regions.length} below the baseline ${input.regionBaseline}`);
+    push(null, `region total ${input.regions.length} below the baseline ${input.regionBaseline}`);
   }
 
   const allowed = new Set(input.allowlist.map((a) => a.page));
@@ -400,13 +401,29 @@ export function evaluateRun(input: EvaluateInput): Verdict {
   }
 
   const failures = [...hard, ...imageFailures];
-  if (failures.length > 0 && !input.cliProbeAfter) return { verdict: 'inconclusive', reason: 'cli', failures, notes };
-  if (input.pending.cliUnavailable) return { verdict: 'inconclusive', reason: 'cli', failures, notes };
+  // A CLI signal (outage signature, failed post-run probe, queue reporting the CLI unavailable) makes the run
+  // inconclusive only when every hard failure lies in a category whose LLM calls failed (or is the game data status
+  // they caused); any other failure is not the CLI's doing and fails the run (epic #249 audit run-2).
+  const cliSignal = cliOutage(input.metadata) || !input.cliProbeAfter || input.pending.cliUnavailable;
+  if (cliSignal && failures.length > 0) {
+    const outageCats = new Set<string>(CATALOG_CATEGORIES.filter((c) => {
+      const e = input.metadata?.[c];
+      return isRec(e) && (num(e.failed_chunks) > 0 || e.error === CATEGORY_FAILED_TEXT
+        || (typeof e.error === 'string' && FULL_FAIL_RE.test(e.error)));
+    }));
+    const explained = (cat: string | null): boolean => cat !== null && (cat === GDS ? outageCats.size > 0 : outageCats.has(cat));
+    if (hardCat.every(explained)) return { verdict: 'inconclusive', reason: 'cli', failures, notes };
+    notes.push('a CLI signal was present, but some failures lie outside the categories it explains');
+    return { verdict: 'fail', failures, notes };
+  }
   if (hard.length > 0) return { verdict: 'fail', failures, notes };
 
   const pending = input.pending.askable + input.pending.unapplied;
   if (pending > 0) {
     const msg = `${pending} region(s) still pending for the LLM queue`;
+    if (input.pending.cliUnavailable || !input.cliProbeAfter) {
+      return { verdict: 'inconclusive', reason: 'cli', failures: [msg, ...failures], notes };
+    }
     if (input.pending.capExhausted || input.pending.timedOut) {
       return { verdict: 'inconclusive', reason: input.pending.capExhausted ? 'cap' : 'timeout', failures: [msg, ...failures], notes };
     }
@@ -662,6 +679,19 @@ async function readColumns(): Promise<TableColumn[]> {
 
 async function readCorrections(): Promise<Rec[]> {
   return sql<Rec>('corrections read', 'SELECT * FROM gamedata_corrections WHERE sourcebook_slug = ?', [CORE_SLUG]);
+}
+
+/** Ids of other books' corrections that are active (stale = 0). Read only: the gate never writes other books' rows. */
+async function otherActiveCorrectionIds(): Promise<string[]> {
+  const rows = await sql<{ id: unknown }>('other corrections read', 'SELECT id FROM gamedata_corrections WHERE sourcebook_slug <> ? AND stale = 0', [CORE_SLUG]);
+  return rows.map((r) => (typeof r.id === 'string' ? r.id : '')).filter((id) => id !== '');
+}
+
+/** Other books' corrections active before the DELETE and stale now (a Core-absent reload can stale them; #249 audit run-2). */
+async function otherBookStaleRegressions(before: readonly string[]): Promise<string[]> {
+  if (before.length === 0) return [];
+  const active = new Set(await otherActiveCorrectionIds());
+  return before.filter((id) => !active.has(id));
 }
 
 // ---- HTTP ----
@@ -1044,16 +1074,32 @@ function refusedPath(): string {
   return confinedPath(EVIDENCE_DIR, `issue-311-refused-${new Date().toISOString().replace(/[-:.]/g, '')}.json`);
 }
 
-/** The region baseline recorded by the first numbered run that has one (numbered runs all sent their DELETE). */
+/** The region baseline, written before the first DELETE (so a hard kill mid-run cannot lose it). */
+const BASELINE_FILE = path.join(EVIDENCE_DIR, 'issue-311-baseline.json');
+
+/**
+ * The region baseline: the baseline file, else the first numbered run that recorded one. Fails closed: when numbered
+ * run evidence exists but no baseline can be read, the run refuses (a baseline taken now would come from a gate
+ * import, not the original book).
+ */
 function runOneBaseline(): number | null {
+  if (fs.existsSync(BASELINE_FILE)) {
+    let v: unknown;
+    try { v = (JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf-8')) as Rec).baseline; } catch { v = undefined; }
+    if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v;
+    throw new Error('region baseline file invalid; refusing');
+  }
+  let anyRun = false;
   for (let k = 1; fs.existsSync(evidencePath(k)); k++) {
+    anyRun = true;
     try {
       const ev = JSON.parse(fs.readFileSync(evidencePath(k), 'utf-8')) as Rec;
       if (typeof ev.region_baseline === 'number') return ev.region_baseline;
     } catch {
-      return null;
+      // unreadable evidence: keep looking, then fail closed below
     }
   }
+  if (anyRun) throw new Error('run evidence exists but holds no region baseline; refusing');
   return null;
 }
 
@@ -1146,7 +1192,7 @@ async function cmdCheck(): Promise<number> {
   const v = evaluateRun(g.input);
   const info = await containerInfo();
   fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
-  const file = path.join(EVIDENCE_DIR, `issue-311-check-${utcTs()}.json`);
+  const file = confinedPath(EVIDENCE_DIR, `issue-311-check-${utcTs()}.json`);
   fs.writeFileSync(file, JSON.stringify({
     kind: 'check', ...v, warnings, ...g.extra, ...image, cli_probe_after: cliProbeAfter, corrections_restored: null,
     stale_regressions: [], backup_ts: readManifest()?.ts ?? null, git_head: await gitHead(), image_id: info.imageId,
@@ -1195,7 +1241,7 @@ async function cmdRun(): Promise<number> {
       staleRegressions: [] as { id: string; stale_reason: unknown }[], backupTs: null as string | null,
       distHash: null as string | null, imageId: null as string | null, gitHead: null as string | null,
       cliProbeAfter: null as boolean | null, regionBaseline: null as number | null, error: null as string | null,
-      newId: null as string | null,
+      newId: null as string | null, otherBefore: [] as string[], otherBookStale: [] as string[],
     };
     let token: string | null = null;
     let manifest: Manifest | null = null;
@@ -1205,6 +1251,8 @@ async function cmdRun(): Promise<number> {
       const rows = await coreRows();
       if (rows.length !== 1) throw new Error(`expected exactly one Core Rulebook row, found ${rows.length}`);
       const row = rows[0];
+      const en = (row as { enabled?: unknown }).enabled;
+      if (en === false || en === 0) throw new Error('the Core Rulebook is disabled; enable it before a gate run');
       if (row.source_name !== CORE_SLUG) throw new Error('Core row source_name mismatch');
       if (rows.some((r) => isImportActive(r))) throw new Error('a Core import is active');
       checkAbort();
@@ -1235,6 +1283,8 @@ async function cmdRun(): Promise<number> {
       const priorBaseline = runOneBaseline();
       if (priorBaseline === null) {
         state.regionBaseline = (await sql<{ n: number }>('region total', 'SELECT COUNT(*) AS n FROM document_picture_regions WHERE document_id = ?', [row.id]))[0].n;
+        fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
+        fs.writeFileSync(BASELINE_FILE, JSON.stringify({ baseline: state.regionBaseline, document_id: row.id }), { flag: 'wx', mode: 0o600 });
       } else {
         state.regionBaseline = priorBaseline;
         const p = await pendingCounts(row.id);
@@ -1260,6 +1310,7 @@ async function cmdRun(): Promise<number> {
       checkAbort();
 
       // 4. Final re-read, synchronous compare, deleteSent and DELETE in one tick
+      state.otherBefore = await otherActiveCorrectionIds();
       const liveFinal = await readCorrections();
       const finalMsg = guardMessage(correctionsDiffer(liveFinal, dumpRows));
       if (finalMsg) throw new Error(finalMsg);
@@ -1355,6 +1406,14 @@ async function cmdRun(): Promise<number> {
           log(NOT_RESTORED_TEXT);
           warnings.push(NOT_RESTORED_TEXT);
         }
+        try {
+          state.otherBookStale = await otherBookStaleRegressions(state.otherBefore);
+        } catch {
+          warnings.push('other books\' corrections could not be re-read');
+        }
+        for (const id of state.otherBookStale) {
+          warnings.push(`another book's correction ${safeId(id)} became stale during the run (Core-absent reload); review it in Admin`);
+        }
       }
       fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
       const v = state.verdict;
@@ -1363,7 +1422,7 @@ async function cmdRun(): Promise<number> {
         kind: state.deleteSent ? 'run' : 'refused', run: state.deleteSent ? k : null,
         verdict: v ? v.verdict : 'error', reason: v?.reason ?? state.error, failures: v?.failures ?? [], notes: v?.notes ?? [],
         warnings, ...state.extra, region_baseline: state.regionBaseline, cli_probe_after: state.cliProbeAfter,
-        corrections_restored: state.correctionsRestored,
+        corrections_restored: state.correctionsRestored, other_book_stale_regressions: state.otherBookStale,
         stale_regressions: state.staleRegressions, backup_ts: state.backupTs, git_head: state.gitHead, dist_hash: state.distHash,
         image_id: state.imageId, document_id: state.newId ?? state.extra.document_id ?? null, delete_sent: state.deleteSent,
         started_at: startedAt, finished_at: new Date().toISOString(), run_timings: timings,
@@ -1393,6 +1452,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const onSignal = (): void => { aborted = true; };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
+  process.on('SIGHUP', onSignal); // a closed terminal must unwind through the restore like Ctrl-C
   main(process.argv.slice(2)).then(
     (code) => { process.exitCode = code; },
     (err: unknown) => {
