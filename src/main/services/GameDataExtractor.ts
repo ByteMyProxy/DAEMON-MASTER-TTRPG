@@ -1736,6 +1736,11 @@ function withPreviousRows(category: ValidCategory, own: unknown[], previous: rea
     if (item !== undefined) out.push(`k:${item.toLowerCase()}`);
     const dedup = dedupKey(category, row);
     if (dedup !== undefined) out.push(`d:${dedup}`);
+    // #311: a previous "Cyberdeck Cyberarm Option" is the answer's renamed "Cyberdeck" (same rule as the upgrade signal)
+    const name = isPlainObject(row) ? row.name : undefined;
+    const deck = category === 'cyberware' && typeof name === 'string' ? canonicalCyberarmDeckName(name) : undefined;
+    if (deck !== undefined) out.push(`c:${meaningNameKey(deck)}`, `c:${meaningNameKey(name as string)}`);
+    else if (category === 'cyberware' && typeof name === 'string') out.push(`c:${meaningNameKey(name)}`);
     return out;
   };
   for (const row of own) for (const k of keysOf(row)) keys.add(k);
@@ -3043,13 +3048,18 @@ export class GameDataExtractor {
         return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
       });
     }
-    // Cyberware (#311): the cyberarm Cyberdeck under any of its spellings is one row (first occurrence wins below).
+    // Cyberware (#311): the cyberarm Cyberdeck under any of its spellings is one row (first occurrence wins below). Table
+    // rows get the same name, so a table row printed "Cyberdeck Cyberarm Option" joins the LLM row (epic #249 audit).
     if (category === 'cyberware') {
-      rawItems = rawItems.map(item => {
-        if (typeof item.name !== 'string') return item;
-        const canonical = canonicalCyberarmDeckName(item.name);
-        return canonical && canonical !== item.name ? { ...item, name: canonical } : item;
-      });
+      const rename = <T,>(item: T): T => {
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) return item;
+        const name = (item as Record<string, unknown>).name;
+        if (typeof name !== 'string') return item;
+        const canonical = canonicalCyberarmDeckName(name);
+        return canonical && canonical !== name ? { ...item, name: canonical } : item;
+      };
+      rawItems = rawItems.map(rename);
+      tableItems = tableItems.map(rename);
     }
 
     // Deduplicate LLM results by dedupKey (precedence key for skills/injuries/lifepath/programs, else the #357 meaning key);

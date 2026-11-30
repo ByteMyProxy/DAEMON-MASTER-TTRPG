@@ -265,6 +265,21 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
     expect(servedHelmetCost(svc)).toBe(150);
   });
 
+  // #311 / epic #249 review: a crash after cyberware finished must not leave the old cyberarm-deck spelling next to
+  // the renamed row (Phase B would not resume a `success` category).
+  it('a previous "Cyberdeck Cyberarm Option" is not kept next to this run\'s "Cyberdeck" in the checkpoint', async () => {
+    const prev = previousFile();
+    prev.cyberware = [{ ...CYBERWARE, name: 'Cyberdeck Cyberarm Option', type: 'cyberlimbs' }];
+    await fs.writeFile(outputPath, JSON.stringify(prev), 'utf-8');
+    const release = stubCategories({ gated: 'gear', answers: { cyberware: [{ ...CYBERWARE, name: 'Cyberdeck', type: 'cyberlimbs' }] } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    // the previous file already has a cyberware entry: wait for this run's last category (lifepath) instead
+    await vi.waitFor(() => expect(onDisk().extraction_metadata).toHaveProperty('lifepath'), { timeout: 5000 });
+    expect(onDisk().cyberware.map((r: { name: string }) => r.name)).toEqual(['Cyberdeck']);
+    release();
+    await run;
+  });
+
   it('a previous row is not added next to a same-meaning row of this run\'s answer (no duplicate in the checkpoint)', async () => {
     await withRoutedHelmet();
     const release = stubCategories({ gated: 'gear', answers: { armor: [VEST, { ...HELMET, name: 'Test  Helmets' }] } });
