@@ -14,5 +14,7 @@ test-data*/
 *.md
 !.claude/agents/*.md
 *.test.ts
+# #255: synthetic test catalog (tests only, never shipped)
+src/shared/data/__fixtures__/
 vitest.config.*
 tsconfig.json

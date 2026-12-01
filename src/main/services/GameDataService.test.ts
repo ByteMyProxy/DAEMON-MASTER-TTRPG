@@ -26,12 +26,13 @@ describe('GameDataService', () => {
     fs.writeFileSync(path.join(expansionsDir, file), JSON.stringify(content));
   }
 
-  it('loads base catalogs without error', async () => {
+  it('with no Core file and no baseDataDir every category is empty and core status is not_imported (#255)', async () => {
     const { GameDataService } = await import('./GameDataService.js');
+    const { CATALOG_CATEGORIES } = await import('../../shared/types/gamedata.js');
     const svc = new GameDataService(undefined, { expansionsDir: tempExpansionsDir() });
-    // Should not throw — base catalogs exist in the repo
     expect(() => svc.init()).not.toThrow();
-    expect(svc.getWeapons().length).toBeGreaterThan(0);
+    for (const cat of CATALOG_CATEGORIES) expect(svc.getAll()[cat], cat).toEqual([]);
+    expect(svc.getCoreStatus()).toBe('not_imported');
   });
 
   it('reloadGameData returns fresh data', async () => {

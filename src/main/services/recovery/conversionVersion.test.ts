@@ -592,8 +592,10 @@ describe('#333 P1 conversion stamps', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] });
     let outcome: string | undefined;
     void new DoclingHttpConverter().convert(kept).then(() => { outcome = 'resolved'; }, (e: Error) => { outcome = e.message; });
-    // Real file I/O runs between the faked retry waits: yield to the event loop, then advance the clock.
-    for (let i = 0; outcome === undefined && i < 500; i++) {
+    // Real file I/O runs between the faked retry waits: yield to the event loop, then advance the clock. Bounded by real
+    // elapsed time (only setTimeout is faked), not an iteration count: under full-suite load the I/O needs more turns.
+    const deadline = Date.now() + 20_000;
+    while (outcome === undefined && Date.now() < deadline) {
       await new Promise(r => setImmediate(r));
       await vi.advanceTimersByTimeAsync(5_000);
     }
@@ -602,7 +604,7 @@ describe('#333 P1 conversion stamps', () => {
     expect(n).toBe(4);
     expect(splits).toHaveLength(2);
     noScratch();
-  });
+  }, 30_000);
 
   it("doclingBaseUrl(): DOCLING_URL unset -> 'http://docling:5001'; 'http://d:5001/' -> 'http://d:5001' (probe URL 'http://d:5001/health')", async () => {
     const { doclingBaseUrl } = await import('../pdf/DoclingHttpConverter.js');

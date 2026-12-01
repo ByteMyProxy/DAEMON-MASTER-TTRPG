@@ -18,5 +18,5 @@
     }
   },
   "include": ["src/renderer/**/*", "src/shared/**/*"],
-  "exclude": ["node_modules", "**/*.test.ts", "**/*.test.tsx"]
+  "exclude": ["node_modules", "**/*.test.ts", "**/*.test.tsx", "**/__fixtures__/**"]
 }

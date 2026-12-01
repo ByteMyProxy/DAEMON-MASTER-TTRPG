@@ -32,6 +32,7 @@ import { confinedPath } from '../services/sourcebooks/dirs.js';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
+import { projectFilename } from '../utils/projectFilename.js';
 import { reloadAndSync, reloadAndSyncWithRetry } from '../services/rag/gameDataSync.js';
 import type { RAGDocument, GameDataStatus, SourcebookStageTimings, ExtractionMetadata } from '../../shared/types/rag.js';
 import { isGameDataFinished } from '../../shared/types/rag.js';
@@ -463,11 +464,17 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const svc = (req as ServiceRequest).services;
     // SEC: Enumerate specific columns to avoid exposing internal fields (file_hash, campaign_id, etc.)
     const documents = svc.db.getDatabase().prepare(
-      "SELECT id, source_name, status, game_data_status, enabled, error_message, uploaded_at, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
-    ).all() as Pick<RAGDocument, 'id' | 'source_name' | 'status' | 'game_data_status' | 'enabled' | 'error_message' | 'uploaded_at' | 'extraction_categories_done' | 'extraction_categories_total'>[];
+      "SELECT id, source_name, filename, status, game_data_status, enabled, error_message, uploaded_at, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
+    ).all() as Pick<RAGDocument, 'id' | 'source_name' | 'filename' | 'status' | 'game_data_status' | 'enabled' | 'error_message' | 'uploaded_at' | 'extraction_categories_done' | 'extraction_categories_total'>[];
     // #273 (O24): `stage` is 'queued' while the id waits on doclingSlot/indexingSlot, 'active' while its ingest claim
     // is live, else absent; only these two fixed words are ever emitted.
-    res.json({ sourcebooks: documents.map((d) => { const stage = stageOf(d.id); return stage ? { ...d, stage } : d; }) });
+    // #255 (S2): the raw filename never leaves the server; only its projection (invisible chars stripped, 120 code
+    // points, null when empty).
+    res.json({ sourcebooks: documents.map((d) => {
+      const row = { ...d, filename: projectFilename(d.filename) };
+      const stage = stageOf(d.id);
+      return stage ? { ...row, stage } : row;
+    }) });
   } catch (error) {
     next(error);
   }

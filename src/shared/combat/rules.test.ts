@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import fs from 'fs';
-import { fileURLToPath } from 'url';
 import {
   parseTreatmentOptions,
   woundState,
@@ -13,6 +11,7 @@ import {
   orderInitiative,
 } from './rules.js';
 import type { RngFn } from '../dice/index.js';
+import { SYNTHETIC_CORE } from '../data/__fixtures__/syntheticCatalog.js';
 
 function seq(values: number[]): { rng: RngFn; calls: () => number } {
   let i = 0;
@@ -145,9 +144,8 @@ describe('parseTreatmentOptions', () => {
     expect(parseTreatmentOptions('Quick Fix removes Injury Effect permanently')).toBe('permanent');
   });
 
-  it('every quick_fix/treatment cell of the base critical-injuries.json parses non-null', () => {
-    const file = fileURLToPath(new URL('../data/cyberpunk-red/critical-injuries.json', import.meta.url));
-    const rows = JSON.parse(fs.readFileSync(file, 'utf8')) as { quick_fix: string; treatment: string }[];
+  it('every quick_fix/treatment cell of the synthetic critical-injuries rows parses non-null', () => {
+    const rows = SYNTHETIC_CORE['critical-injuries'] as { quick_fix: string; treatment: string }[];
     expect(rows.length).toBe(22);
     for (const row of rows) {
       expect(parseTreatmentOptions(row.quick_fix), row.quick_fix).not.toBeNull();

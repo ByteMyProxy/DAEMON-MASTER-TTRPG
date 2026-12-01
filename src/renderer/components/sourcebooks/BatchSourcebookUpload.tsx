@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { AlertCircle, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useSourcebookStore } from '@/state/sourcebookStore';
-import { bestRegistryMatch } from '@/lib/slugMatch';
-import registryData from '@shared/data/cyberpunk-red/sourcebook-registry.json';
+import { selectListState, useSourcebookStore } from '@/state/sourcebookStore';
+import {
+  deriveSlug, findHint, registryHints, rowConfirm, uploadBlocked, uploadBlockedCause, isConfirmed,
+  type BlockedCause, type Confirm, type MatchKind, type PendingRow,
+} from '@/lib/sourcebookRegistry';
 import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry';
-
-const registry = registryData as SourcebookRegistryEntry[];
-
-const SOURCE_NAME_REGEX = /^[a-z0-9-]{1,45}$/;
 
 type FileState = 'pending' | 'uploading' | 'done' | 'error';
 
@@ -17,8 +16,36 @@ interface StagedFile {
   file: File;
   slug: string;
   customSlug: boolean;
+  /** The matched or chosen hint; null when none. */
+  hint: SourcebookRegistryEntry | null;
+  /** How the slug was derived from the filename; null after a manual choice (F4). */
+  kind: MatchKind | null;
+  /** True once the user picked or typed a slug. */
+  manual: boolean;
+  /** The confirmation the user ticked (S1d); counts only while it equals the row's current rowConfirm. */
+  confirmed: Confirm | null;
   state: FileState;
   errorMsg?: string;
+}
+
+/** A8: one fixed message per blocked cause. */
+const BLOCKED_TEXT: Record<BlockedCause, string> = {
+  loading: 'Checking imported sourcebooks...',
+  slug: 'Some files need a valid sourcebook slug',
+  duplicate: 'Two files use the same sourcebook slug',
+  confirm: 'Tick the confirmation for each marked file',
+};
+
+const NOT_MATCHED_NOTE = 'Not matched to a known book; if this is the Core Rulebook, choose it from the list';
+
+function confirmText(c: Confirm): string {
+  if (c.reason === 'replace') return `Replace ${c.name}`;
+  if (c.reason === 'core') return 'Import as the Core Rulebook';
+  return `Import as ${c.name} (could not check imported books)`;
+}
+
+function gateRow(s: StagedFile): PendingRow {
+  return { slug: s.slug, fileName: s.file.name, kind: s.kind, confirmed: s.confirmed };
 }
 
 function makeKey(file: File): string {
@@ -27,6 +54,7 @@ function makeKey(file: File): string {
 
 export function BatchSourcebookUpload() {
   const { uploadSourcebook, startPolling } = useSourcebookStore();
+  const listState = useSourcebookStore(useShallow(selectListState));
   const [staged, setStaged] = useState<StagedFile[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -41,13 +69,20 @@ export function BatchSourcebookUpload() {
       const existingKeys = new Set(prev.map(s => makeKey(s.file)));
       const newEntries: StagedFile[] = pdfs
         .filter(f => !existingKeys.has(makeKey(f)))
-        .map(f => ({
-          key: makeKey(f),
-          file: f,
-          slug: bestRegistryMatch(f.name)?.slug ?? '',
-          customSlug: false,
-          state: 'pending' as const,
-        }));
+        .map(f => {
+          const d = deriveSlug(f.name);
+          return {
+            key: makeKey(f),
+            file: f,
+            slug: d.slug,
+            customSlug: false,
+            hint: d.hint,
+            kind: d.kind,
+            manual: false,
+            confirmed: null,
+            state: 'pending' as const,
+          };
+        });
       return [...prev, ...newEntries];
     });
   }
@@ -67,15 +102,26 @@ export function BatchSourcebookUpload() {
     setStaged(prev => prev.filter(s => s.key !== key));
   }
 
+  // F4: any dropdown/custom change is an explicit choice: kind null, hint = the chosen entry, tick cleared.
   function updateSlug(key: string, slug: string) {
     if (slug === '__custom') {
-      setStaged(prev => prev.map(s => s.key === key ? { ...s, slug: '', customSlug: true } : s));
+      setStaged(prev => prev.map(s => s.key === key ? { ...s, slug: '', customSlug: true, hint: null, kind: null, manual: true, confirmed: null } : s));
     } else {
-      setStaged(prev => prev.map(s => s.key === key ? { ...s, slug } : s));
+      setStaged(prev => prev.map(s => s.key === key ? { ...s, slug, hint: findHint(slug) ?? null, kind: null, manual: true, confirmed: null } : s));
     }
   }
 
+  // S1d: the tick stores the {reason, name} the user saw.
+  function toggleConfirm(key: string, checked: boolean) {
+    setStaged(prev => prev.map(s => s.key === key
+      ? { ...s, confirmed: checked ? rowConfirm(gateRow(s), listState) : null }
+      : s));
+  }
+
   async function handleUploadAll() {
+    // I-1: re-check against live store state, never a value from the last render.
+    const pendingRows = staged.filter(s => s.state === 'pending').map(gateRow);
+    if (uploadBlocked(pendingRows, selectListState(useSourcebookStore.getState()))) return;
     setUploading(true);
     for (const entry of staged) {
       if (entry.state !== 'pending' || !entry.slug) continue;
@@ -96,10 +142,9 @@ export function BatchSourcebookUpload() {
     setStaged(prev => prev.filter(s => s.state !== 'done'));
   }
 
-  const pendingCount = staged.filter(s => s.state === 'pending').length;
-  const hasUnsluggedPending = staged.some(
-    s => s.state === 'pending' && (!s.slug || s.slug === '__custom' || !SOURCE_NAME_REGEX.test(s.slug))
-  );
+  const pending = staged.filter(s => s.state === 'pending');
+  const pendingCount = pending.length;
+  const blockedCause = uploadBlockedCause(pending.map(gateRow), listState);
 
   if (staged.length === 0) {
     return (
@@ -169,8 +214,16 @@ export function BatchSourcebookUpload() {
       </div>
 
       <div className="divide-y divide-border">
-        {staged.map(entry => (
-          <div key={entry.key} className="flex items-center gap-2 px-3 py-2 text-xs">
+        {staged.map(entry => {
+          const needed = entry.state === 'pending' ? rowConfirm(gateRow(entry), listState) : null;
+          // F4: a manual choice shows the chosen hint's name or no note.
+          const note = entry.state !== 'pending' ? null
+            : entry.manual ? (entry.hint ? `Chosen: ${entry.hint.display_name}` : null)
+            : entry.hint ? `Matched to ${entry.hint.display_name}` : NOT_MATCHED_NOTE;
+          const derivedOption = entry.slug !== '' && findHint(entry.slug) === undefined;
+          return (
+          <div key={entry.key} className="px-3 py-2 text-xs">
+          <div className="flex items-center gap-2">
             <span className="flex-1 truncate text-text min-w-0" title={entry.file.name}>
               {entry.file.name}
             </span>
@@ -194,7 +247,8 @@ export function BatchSourcebookUpload() {
                     aria-label={`Sourcebook for ${entry.file.name}`}
                   >
                     <option value="">— select sourcebook —</option>
-                    {registry.map(r => (
+                    {derivedOption && <option value={entry.slug}>{entry.slug}</option>}
+                    {registryHints().map(r => (
                       <option key={r.slug} value={r.slug}>{r.display_name}</option>
                     ))}
                     <option value="__custom">Custom slug...</option>
@@ -226,14 +280,34 @@ export function BatchSourcebookUpload() {
               </button>
             )}
           </div>
-        ))}
+          {note && <p className="mt-1 text-text-muted">{note}</p>}
+          {needed && (
+            <label className="mt-1 flex items-start gap-1.5 text-amber-400 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={isConfirmed(gateRow(entry), listState)}
+                onChange={e => toggleConfirm(entry.key, e.target.checked)}
+                disabled={uploading}
+              />
+              <span>
+                {confirmText(needed)}
+                {needed.reason === 'replace' && (
+                  <span className="block text-text-muted">This replaces the imported book with this file as a new edition.</span>
+                )}
+              </span>
+            </label>
+          )}
+          </div>
+          );
+        })}
       </div>
 
       <div className="flex items-center justify-between px-3 py-2 border-t border-border bg-surface">
-        {hasUnsluggedPending ? (
+        {pendingCount > 0 && blockedCause ? (
           <span className="text-xs text-amber-400 flex items-center gap-1">
             <AlertCircle className="w-3 h-3" />
-            Some files need a sourcebook assigned
+            {BLOCKED_TEXT[blockedCause]}
           </span>
         ) : (
           <span />
@@ -253,7 +327,7 @@ export function BatchSourcebookUpload() {
             size="sm"
             className="text-xs h-7 gap-1"
             onClick={handleUploadAll}
-            disabled={uploading || pendingCount === 0 || hasUnsluggedPending}
+            disabled={uploading || pendingCount === 0 || blockedCause !== null}
           >
             <Upload className="w-3 h-3" />
             {uploading ? 'Uploading...' : `Upload ${pendingCount}`}

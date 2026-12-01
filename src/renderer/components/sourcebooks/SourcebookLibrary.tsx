@@ -12,9 +12,7 @@ import { ExtractionReviewCard } from './ExtractionReviewCard';
 import { cardFlags } from './cardFlags';
 import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry';
 import { isGameDataFinished } from '@shared/types/rag';
-import registryData from '@shared/data/cyberpunk-red/sourcebook-registry.json';
-
-const registry = registryData as SourcebookRegistryEntry[];
+import { displayNameFor, findHint, registryHints } from '@/lib/sourcebookRegistry';
 
 function isImportInProgress(s: UploadedSourcebook): boolean {
   if (s.status === 'error' || s.game_data_status === 'error') return false;
@@ -37,9 +35,9 @@ export function SourcebookLibrary() {
     sourcebooks.filter(s => s.enabled).map(s => s.source_name).filter(Boolean) as string[]
   );
 
-  // Core Rulebook always shown first, keyed by slug (is_baseline is intentionally false in registry)
+  // Core Rulebook always shown first, keyed by slug
   const CORE_SLUG = 'cyberpunk-red';
-  const coreEntry = registry.find(e => e.slug === CORE_SLUG);
+  const coreEntry = findHint(CORE_SLUG);
   const coreUploaded = sourcebooks.find(s => s.source_name === CORE_SLUG);
 
   // All other uploaded sourcebooks sorted by import date
@@ -49,7 +47,7 @@ export function SourcebookLibrary() {
     .sort((a, b) => a.uploaded_at.localeCompare(b.uploaded_at))
     .map(s => ({
       key: s.source_name ?? s.id,
-      entry: registry.find(e => e.slug === s.source_name) ?? null,
+      entry: findHint(s.source_name) ?? null,
       uploaded: s,
     }));
 
@@ -86,14 +84,14 @@ export function SourcebookLibrary() {
                 enabledSlugs.has(slug);
 
               const conflictingDlcs = entry
-                ? registry.filter(e => e.consolidated_in === slug && enabledSlugs.has(e.slug))
+                ? registryHints().filter(e => e.consolidated_in === slug && enabledSlugs.has(e.slug))
                 : [];
               const hasConflictAsParent = conflictingDlcs.length > 0;
               const hasConflict = hasConflictAsDlc || hasConflictAsParent;
 
               let conflictTooltip = '';
               if (hasConflictAsDlc && entry?.consolidated_in) {
-                const parent = registry.find(e => e.slug === entry.consolidated_in);
+                const parent = findHint(entry.consolidated_in);
                 conflictTooltip = `Duplicate items likely -- both ${entry.display_name} and ${parent?.display_name ?? entry.consolidated_in} are active. Consider disabling one.`;
               } else if (hasConflictAsParent) {
                 const names = conflictingDlcs.map(e => e.display_name).join(', ');
@@ -146,7 +144,7 @@ function SourcebookCard({ entry, uploaded, hasConflict, conflictTooltip }: Sourc
   const [overlapEntries, setOverlapEntries] = useState<SourcebookOverlapEntry[]>([]);
 
   const isBaseline = entry?.slug === 'cyberpunk-red';
-  const displayName = entry?.display_name ?? uploaded?.source_name ?? 'Unknown';
+  const displayName = entry?.display_name ?? displayNameFor(uploaded?.source_name, uploaded?.filename);
   // A text-only book (no_game_data) is ready too: its rules text is searchable, it just has no catalog items (#285)
   const isReady = uploaded?.status === 'ready'
     && (uploaded?.game_data_status === 'extraction_complete' || uploaded?.game_data_status === 'no_game_data');

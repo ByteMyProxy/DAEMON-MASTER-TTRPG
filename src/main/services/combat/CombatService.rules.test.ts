@@ -3,7 +3,6 @@
 // (-8, x2, x3 with an active Cracked Skull), Stabilization DVs 10/13/15, natural healing, ties go to the Defender.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { CombatService } from './CombatService.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
@@ -14,6 +13,7 @@ import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import { SYN_INJURY_CRACKED_SKULL, synInjury, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
 let dir: string;
 let db: DatabaseService;
@@ -28,18 +28,25 @@ function seq(values: number[]): RngFn {
   };
 }
 
-const TABLE: Record<string, Partial<ActiveCriticalInjury>> = {
-  'body:Broken Ribs': { roll: 5, quick_fix: 'Paramedic DV13', treatment: 'Paramedic DV15 or Surgery DV13', death_save_penalty: 0 },
-  'body:Foreign Object': { roll: 7, quick_fix: 'First Aid or Paramedic DV13', treatment: 'Quick Fix removes Injury Effect permanently', death_save_penalty: 0 },
-  'head:Foreign Object': { roll: 7, quick_fix: 'First Aid or Paramedic DV13', treatment: 'Quick Fix removes Injury Effect permanently', death_save_penalty: 0 },
-  'body:Dismembered Arm': { roll: 2, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1 },
-  'body:Collapsed Lung': { roll: 4, quick_fix: 'Paramedic DV15', treatment: 'Surgery DV15', death_save_penalty: 1 },
-  'head:Cracked Skull': { roll: 9, quick_fix: 'Paramedic DV15', treatment: 'Paramedic or Surgery DV15', death_save_penalty: 1 },
+// #255: synthetic Core rows with the cell shapes these rules need (see __fixtures__/syntheticCatalog.ts).
+const RIBS = synInjury('body', 5);    // Paramedic DV13 / Paramedic DV15 or Surgery DV13
+const FOREIGN = synInjury('body', 7); // First Aid or Paramedic DV13 / Quick Fix removes Injury Effect permanently (same name at head 7)
+const ARM = synInjury('body', 2);     // N/A / Surgery DV17
+const LUNG = synInjury('body', 4);    // Paramedic DV15 / Surgery DV15, penalty 1
+const SKULL = SYN_INJURY_CRACKED_SKULL;
+
+const TABLE: Record<string, { name: string; location: 'body' | 'head'; roll: number; quick_fix: string; treatment: string; death_save_penalty: number }> = {
+  ribs: RIBS,
+  'foreign-body': FOREIGN,
+  'foreign-head': synInjury('head', 7),
+  arm: ARM,
+  lung: LUNG,
+  skull: SKULL,
 };
 
 function injury(key: keyof typeof TABLE & string, extra: Partial<ActiveCriticalInjury> = {}): ActiveCriticalInjury {
-  const [bodyPart, name] = key.split(':') as ['head' | 'body', string];
-  return { name, effect: 'e', body_part: bodyPart, treated: false, ...TABLE[key], ...extra };
+  const { name, location, roll, quick_fix, treatment, death_save_penalty } = TABLE[key];
+  return { name, effect: 'e', body_part: location, treated: false, roll, quick_fix, treatment, death_save_penalty, ...extra };
 }
 
 const wsPath = (id: string) => path.join(dir, 'campaigns', id, 'world-state.json');
@@ -77,9 +84,10 @@ const armor = (head: number, body: number) => ({
 });
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'combat-rules-'));
+  dir = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'combat-rules-'));
   db = new DatabaseService(path.join(dir, 'test.sqlite'));
   campaignManager = new CampaignManager(db, dir);
+  writeSyntheticCore(path.join(dir, 'expansions'));
   const gameData = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
   gameData.init();
   service = new CombatService(db, campaignManager, gameData, dir);
@@ -97,9 +105,9 @@ describe('treatInjury', () => {
   const treatment = (injuryName: string, bodyPart: 'head' | 'body', skill: 'First Aid' | 'Paramedic' | 'Surgery', skillLevel: number, actorTech?: number) =>
     ({ injuryName, bodyPart, kind: 'treatment' as const, skill, skillLevel, actorTech });
 
-  it('Broken Ribs Quick Fix, Paramedic 4, TECH 6, d10 4 => 14 vs DV13 succeeds and sets quick_fixed', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs')] });
-    const r = await service.treatInjury(id, quickFix('Broken Ribs', 'body', 'Paramedic', 4, 6), seq([4]));
+  it('body roll 5 injury Quick Fix, Paramedic 4, TECH 6, d10 4 => 14 vs DV13 succeeds and sets quick_fixed', async () => {
+    const id = await setup({ critical_injuries: [injury('ribs')] });
+    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([4]));
     expect(r).toMatchObject({ success: true, roll: 14, dv: 13, kind: 'quick_fix', skill_used: 'Paramedic' });
     const stored = (await character(id)).critical_injuries![0];
     expect(stored.quick_fixed).toBe(true);
@@ -107,56 +115,56 @@ describe('treatInjury', () => {
   });
 
   it('d10 3 => 13 vs DV13 fails (the Defender wins ties)', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs')] });
-    const r = await service.treatInjury(id, quickFix('Broken Ribs', 'body', 'Paramedic', 4, 6), seq([3]));
+    const id = await setup({ critical_injuries: [injury('ribs')] });
+    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([3]));
     expect(r.success).toBe(false);
     expect((await character(id)).critical_injuries![0].quick_fixed).toBeUndefined();
   });
 
-  it('First Aid is not an option for a Broken Ribs Quick Fix => ValidationError', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs')] });
-    await expect(service.treatInjury(id, quickFix('Broken Ribs', 'body', 'First Aid', 4, 6), seq([9])))
+  it('First Aid is not an option for a body roll 5 injury Quick Fix => ValidationError', async () => {
+    const id = await setup({ critical_injuries: [injury('ribs')] });
+    await expect(service.treatInjury(id, quickFix(RIBS.name, 'body', 'First Aid', 4, 6), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('Foreign Object Quick Fix (First Aid) success sets treated (removes the effect permanently)', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Foreign Object')] });
-    const r = await service.treatInjury(id, quickFix('Foreign Object', 'body', 'First Aid', 4, 6), seq([4]));
+  it('body roll 7 injury Quick Fix (First Aid) success sets treated (removes the effect permanently)', async () => {
+    const id = await setup({ critical_injuries: [injury('foreign-body')] });
+    const r = await service.treatInjury(id, quickFix(FOREIGN.name, 'body', 'First Aid', 4, 6), seq([4]));
     expect(r.success).toBe(true);
     const stored = (await character(id)).critical_injuries![0];
     expect(stored.treated).toBe(true);
     expect(stored.quick_fixed).toBeUndefined();
   });
 
-  it('Treatment on Foreign Object => ValidationError', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Foreign Object')] });
-    await expect(service.treatInjury(id, treatment('Foreign Object', 'body', 'Paramedic', 4, 6), seq([9])))
+  it('Treatment on body roll 7 injury => ValidationError', async () => {
+    const id = await setup({ critical_injuries: [injury('foreign-body')] });
+    await expect(service.treatInjury(id, treatment(FOREIGN.name, 'body', 'Paramedic', 4, 6), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('Dismembered Arm Quick Fix (N/A) => ValidationError', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Dismembered Arm')] });
-    await expect(service.treatInjury(id, quickFix('Dismembered Arm', 'body', 'Paramedic', 4, 6), seq([9])))
+  it('body roll 2 injury Quick Fix (N/A) => ValidationError', async () => {
+    const id = await setup({ critical_injuries: [injury('arm')] });
+    await expect(service.treatInjury(id, quickFix(ARM.name, 'body', 'Paramedic', 4, 6), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
-  it('Dismembered Arm Treatment Surgery DV17, TECH 8, level 6, d10 2 => 16 fails, injury unchanged', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Dismembered Arm')] });
-    const r = await service.treatInjury(id, treatment('Dismembered Arm', 'body', 'Surgery', 6, 8), seq([2]));
+  it('body roll 2 injury Treatment Surgery DV17, TECH 8, level 6, d10 2 => 16 fails, injury unchanged', async () => {
+    const id = await setup({ critical_injuries: [injury('arm')] });
+    const r = await service.treatInjury(id, treatment(ARM.name, 'body', 'Surgery', 6, 8), seq([2]));
     expect(r).toMatchObject({ success: false, roll: 16, dv: 17 });
-    expect((await character(id)).critical_injuries![0]).toEqual(injury('body:Dismembered Arm'));
+    expect((await character(id)).critical_injuries![0]).toEqual(injury('arm'));
   });
 
   it('Treatment without actorTech => ValidationError (cannot be self-performed)', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs')] });
-    await expect(service.treatInjury(id, treatment('Broken Ribs', 'body', 'Surgery', 6), seq([9])))
+    const id = await setup({ critical_injuries: [injury('ribs')] });
+    await expect(service.treatInjury(id, treatment(RIBS.name, 'body', 'Surgery', 6), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('Treatment success sets treated and clears quick_fixed', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs', { quick_fixed: true })] });
+    const id = await setup({ critical_injuries: [injury('ribs', { quick_fixed: true })] });
     // Paramedic DV15: TECH 6 + 5 + 5 = 16
-    const r = await service.treatInjury(id, treatment('Broken Ribs', 'body', 'Paramedic', 5, 6), seq([5]));
+    const r = await service.treatInjury(id, treatment(RIBS.name, 'body', 'Paramedic', 5, 6), seq([5]));
     expect(r).toMatchObject({ success: true, dv: 15, kind: 'treatment' });
     const stored = (await character(id)).critical_injuries![0];
     expect(stored.treated).toBe(true);
@@ -164,48 +172,48 @@ describe('treatInjury', () => {
   });
 
   it('cybertech: true with the Paramedic option uses DV15 and records skill_used Cybertech', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs')] });
-    const r = await service.treatInjury(id, { ...treatment('Broken Ribs', 'body', 'Paramedic', 4, 6), cybertech: true }, seq([6]));
+    const id = await setup({ critical_injuries: [injury('ribs')] });
+    const r = await service.treatInjury(id, { ...treatment(RIBS.name, 'body', 'Paramedic', 4, 6), cybertech: true }, seq([6]));
     expect(r).toMatchObject({ success: true, roll: 16, dv: 15, skill_used: 'Cybertech' });
   });
 
   it('Quick Fix on an already quick-fixed injury => ValidationError', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs', { quick_fixed: true })] });
-    await expect(service.treatInjury(id, quickFix('Broken Ribs', 'body', 'Paramedic', 4, 6), seq([9])))
+    const id = await setup({ critical_injuries: [injury('ribs', { quick_fixed: true })] });
+    await expect(service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([9])))
       .rejects.toBeInstanceOf(ValidationError);
   });
 
   it('a treated injury is not found', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Broken Ribs', { treated: true })] });
-    await expect(service.treatInjury(id, treatment('Broken Ribs', 'body', 'Paramedic', 4, 6), seq([9])))
+    const id = await setup({ critical_injuries: [injury('ribs', { treated: true })] });
+    await expect(service.treatInjury(id, treatment(RIBS.name, 'body', 'Paramedic', 4, 6), seq([9])))
       .rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('same name on head and body: only the given bodyPart changes', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Foreign Object'), injury('head:Foreign Object')] });
-    await service.treatInjury(id, quickFix('Foreign Object', 'head', 'Paramedic', 4, 6), seq([4]));
+    const id = await setup({ critical_injuries: [injury('foreign-body'), injury('foreign-head')] });
+    await service.treatInjury(id, quickFix(FOREIGN.name, 'head', 'Paramedic', 4, 6), seq([4]));
     const [bodyInj, headInj] = (await character(id)).critical_injuries!;
     expect(bodyInj.treated).toBe(false);
     expect(headInj.treated).toBe(true);
   });
 
   it('an old stored injury without table text resolves its options from the catalog', async () => {
-    const id = await setup({ critical_injuries: [{ name: 'Broken Ribs', effect: 'e', body_part: 'body', treated: false }] });
-    const r = await service.treatInjury(id, quickFix('Broken Ribs', 'body', 'Paramedic', 4, 6), seq([4]));
+    const id = await setup({ critical_injuries: [{ name: RIBS.name, effect: 'e', body_part: 'body', treated: false }] });
+    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 4, 6), seq([4]));
     expect(r).toMatchObject({ success: true, dv: 13 });
   });
 
   it('Quick Fix without actorTech uses stats.TECH (TECH 7, level 3, d10 4 => 14 > 13)', async () => {
-    const id = await setup({ ...withStats({ TECH: 7 }), critical_injuries: [injury('body:Broken Ribs')] });
-    const r = await service.treatInjury(id, quickFix('Broken Ribs', 'body', 'Paramedic', 3), seq([4]));
+    const id = await setup({ ...withStats({ TECH: 7 }), critical_injuries: [injury('ribs')] });
+    const r = await service.treatInjury(id, quickFix(RIBS.name, 'body', 'Paramedic', 3), seq([4]));
     expect(r).toMatchObject({ success: true, roll: 14 });
   });
 });
 
 // ── 2b-2 Rest / penalty ──────────────────────────────────────────────────────
 describe('rest', () => {
-  it('a quick-fixed Collapsed Lung is excluded from the penalty and counted again after rest', async () => {
-    const id = await setup({ critical_injuries: [injury('body:Collapsed Lung', { quick_fixed: true })] });
+  it('a quick-fixed body roll 4 injury is excluded from the penalty and counted again after rest', async () => {
+    const id = await setup({ critical_injuries: [injury('lung', { quick_fixed: true })] });
     expect((await service.getStatus(id)).death_save_penalty).toBe(0);
     await service.rest(id);
     expect((await service.getStatus(id)).death_save_penalty).toBe(1);
@@ -214,13 +222,13 @@ describe('rest', () => {
   it('reverts every quick_fixed, returns their names and leaves treated injuries', async () => {
     const id = await setup({
       critical_injuries: [
-        injury('body:Broken Ribs', { quick_fixed: true }),
-        injury('head:Foreign Object', { treated: true }),
-        injury('head:Cracked Skull', { quick_fixed: true }),
+        injury('ribs', { quick_fixed: true }),
+        injury('foreign-head', { treated: true }),
+        injury('skull', { quick_fixed: true }),
       ],
     });
     const r = await service.rest(id);
-    expect(r.reverted).toEqual([{ name: 'Broken Ribs', body_part: 'body' }, { name: 'Cracked Skull', body_part: 'head' }]);
+    expect(r.reverted).toEqual([{ name: RIBS.name, body_part: 'body' }, { name: 'Cracked Skull', body_part: 'head' }]);
     const stored = (await character(id)).critical_injuries!;
     expect(stored.some(i => i.quick_fixed)).toBe(false);
     expect(stored[1].treated).toBe(true);
@@ -289,23 +297,23 @@ describe('resolveAttack armor and hit location', () => {
   });
 
   it('aimed head with an active Cracked Skull => x3 = 24', async () => {
-    const id = await setup({ ...armor(4, 11), critical_injuries: [injury('head:Cracked Skull')] });
+    const id = await setup({ ...armor(4, 11), critical_injuries: [injury('skull')] });
     const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 3, 4, 5]));
     expect(r.damage).toMatchObject({ penetrating_damage: 24, multiplier: 3 });
   });
 
   it('a quick-fixed Cracked Skull gives x2 = 16', async () => {
-    const id = await setup({ ...armor(4, 11), critical_injuries: [injury('head:Cracked Skull', { quick_fixed: true })] });
+    const id = await setup({ ...armor(4, 11), critical_injuries: [injury('skull', { quick_fixed: true })] });
     const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 3, 4, 5]));
     expect(r.damage).toMatchObject({ penetrating_damage: 16, multiplier: 2 });
   });
 
   it('head dice [6,6,1] vs SP11 => 2 through x2 = 4, +5 bonus (not multiplied) => HP -9', async () => {
     const id = await setup();
-    // injury 2d6 [2,3] = 5 => Concussion (head)
+    // injury 2d6 [2,3] = 5 => head roll 5
     const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 6, 6, 1, 2, 3]));
     expect(r.damage).toMatchObject({ penetrating_damage: 4, bonus_damage: 5, multiplier: 2 });
-    expect(r.critical_injury!.name).toBe('Concussion');
+    expect(r.critical_injury!.name).toBe(synInjury('head', 5).name);
     expect(r.hp_after).toBe(31);
   });
 
@@ -362,7 +370,7 @@ describe('stabilize', () => {
   });
 
   it('mortal success => HP 1, running penalty cleared, injury penalties remain, unconscious', async () => {
-    const id = await setup({ ...hp(0), death_save_penalty: 4, critical_injuries: [injury('body:Collapsed Lung')] });
+    const id = await setup({ ...hp(0), death_save_penalty: 4, critical_injuries: [injury('lung')] });
     const r = await service.stabilize(id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }, seq([5]));
     expect(r).toEqual({ success: true, roll: 17, dv: 15, wound_state: 'mortal', hp_before: 0, hp_after: 1, unconscious: true });
     const c = await character(id);
@@ -446,9 +454,9 @@ describe('rest natural healing', () => {
   });
 
   it('pushed: true => +0, stabilized cleared, reopened, Quick Fixes still reverted', async () => {
-    const id = await setup({ hp: { current: 20, max: 40 }, stabilized: true, critical_injuries: [injury('body:Broken Ribs', { quick_fixed: true })] });
+    const id = await setup({ hp: { current: 20, max: 40 }, stabilized: true, critical_injuries: [injury('ribs', { quick_fixed: true })] });
     const r = await service.rest(id, { pushed: true });
-    expect(r).toMatchObject({ healed: 0, hp_after: 20, reopened: true, reverted: [{ name: 'Broken Ribs', body_part: 'body' }] });
+    expect(r).toMatchObject({ healed: 0, hp_after: 20, reopened: true, reverted: [{ name: RIBS.name, body_part: 'body' }] });
     const c = await character(id);
     expect(c.stabilized).toBeUndefined();
     expect(c.critical_injuries![0].quick_fixed).toBeUndefined();
