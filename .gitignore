@@ -71,6 +71,9 @@ chroma/
 # Snyk Security Extension - AI Rules (auto-generated)
 .github/instructions/snyk_rules.instructions.md
 
+# #255: RTG-derived baseline catalogs are never committed (the catalog comes from imported sourcebooks)
+/src/shared/data/cyberpunk-red/*.json
+
 # Test database artifacts
 test-data-*/
 

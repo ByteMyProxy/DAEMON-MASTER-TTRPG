@@ -3,7 +3,6 @@
 // ('Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.').
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { NetrunningService } from './NetrunningService.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
@@ -13,14 +12,13 @@ import { LLMClient } from '../llm/LLMClient.js';
 import { readJson, writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError, ValidationError } from '../../../shared/errors.js';
 import type { WorldState } from '../../../shared/types/session.js';
+import { SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
 const BLACK_ICE_DATA_MISSING_ERROR = 'Black ICE data is missing from the catalog. Import or re-extract the Core Rulebook in Sourcebooks to run this architecture.';
-// Kraken (Core Rulebook PDF p.208): PER 6, SPD 2, ATK 8, DEF 4, REZ 30
-const KRAKEN_STATS = { per: 6, spd: 2, atk: 8, def: 4, rez: { current: 30, max: 30 } };
-// Asp (Core Rulebook PDF p.371): PER 4, SPD 6, ATK 2, DEF 2, REZ 15
-const ASP_STATS = { per: 4, spd: 6, atk: 2, def: 2, rez: { current: 15, max: 15 } };
-// Skunk (base programs.json / Core Rulebook): PER 2, SPD 4, ATK 4, DEF 2, REZ 10
-const SKUNK_STATS = { per: 2, spd: 4, atk: 4, def: 2, rez: { current: 10, max: 10 } };
+// #255: synthetic Core catalog stats (node form), written to this file's DATA_DIR before each test.
+const KRAKEN_STATS = synIceNodeStats('kraken');
+const ASP_STATS = synIceNodeStats('asp');
+const SKUNK_STATS = synIceNodeStats('skunk');
 
 let dir: string;
 let db: DatabaseService;
@@ -71,9 +69,10 @@ async function expectRefusal(p: Promise<unknown>): Promise<void> {
 }
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'netrun-catalog-'));
+  dir = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'netrun-catalog-'));
   db = new DatabaseService(path.join(dir, 'test.sqlite'));
   campaignManager = new CampaignManager(db, dir);
+  writeSyntheticCore(path.join(dir, 'expansions'));
   gameData = new GameDataService(undefined, { expansionsDir: path.join(dir, 'expansions') });
   gameData.init();
   service = new NetrunningService(db, campaignManager, llm as unknown as LLMClient, gameData, dir);
@@ -219,7 +218,7 @@ describe('NetrunningService on a partial catalog (only Kraken complete)', () => 
   });
 });
 
-describe('NetrunningService with the real base catalog (GameDataService.init())', () => {
+describe('NetrunningService with the full synthetic Core catalog (GameDataService.init())', () => {
   it('ICE status: generate forces active; load keeps a known status and coerces an unknown one to active', async () => {
     const id = await createCampaign();
     llm.complete.mockResolvedValue({ text: JSON.stringify([{ level: '0', floor_type: 'black_ice', ice: [{ type: 'kraken', name: 'Kraken', status: 'derezzed' }] }]) });
@@ -227,8 +226,8 @@ describe('NetrunningService with the real base catalog (GameDataService.init())'
     expect((await service.loadArchitecture(id, 'gen'))![0].ice[0].status).toBe('active');
 
     await writeArch(id, 'stored', [
-      { type: 'kraken', name: 'Kraken', status: 'bypassed', per: 6, spd: 2, atk: 8, def: 4, rez: { current: 30, max: 30 } },
-      { type: 'kraken', name: 'Kraken 2', status: 'pwned', per: 6, spd: 2, atk: 8, def: 4, rez: { current: 30, max: 30 } },
+      { type: 'kraken', name: 'Kraken', status: 'bypassed', ...KRAKEN_STATS },
+      { type: 'kraken', name: 'Kraken 2', status: 'pwned', ...KRAKEN_STATS },
     ]);
     const ice = (await service.loadArchitecture(id, 'stored'))![0].ice;
     expect(ice.map(n => n.status)).toEqual(['bypassed', 'active']);
@@ -239,7 +238,8 @@ describe('NetrunningService with the real base catalog (GameDataService.init())'
     await writeArch(id, 'k', [{ type: 'kraken', name: 'Kraken', status: 'active', per: 1, spd: 1, atk: 1, def: 1, rez: { current: 1, max: 1 } }]);
     const floors = await service.loadArchitecture(id, 'k');
     const n = floors![0].ice[0];
-    expect({ per: n.per, spd: n.spd, atk: n.atk, def: n.def }).toEqual({ per: 6, spd: 2, atk: 8, def: 4 });
+    const k = SYN_ICE.kraken.stats;
+    expect({ per: n.per, spd: n.spd, atk: n.atk, def: n.def }).toEqual({ per: k.per, spd: k.spd, atk: k.atk, def: k.def });
   });
 
   it('LLM rejects => template fallback', async () => {

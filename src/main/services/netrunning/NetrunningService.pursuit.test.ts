@@ -13,9 +13,10 @@ import path from 'path';
 import type { WorldState } from '../../../shared/types/session.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { ICENode, NetFloor } from '../../../shared/types/netrun.js';
+import { SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
-const TEST_DIR = './test-data-netrunning-pursuit';
-const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
+// #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
+let TEST_DIR: string;
 
 let db: DatabaseService;
 let campaignManager: CampaignManager;
@@ -44,7 +45,8 @@ async function createCampaign() {
 }
 
 function ice(name: string, type: ICENode['type'], status: ICENode['status']): ICENode {
-  return { name, type, status, per: 4, spd: 4, atk: 6, def: 5, rez: { current: 10, max: 10 } };
+  // The synthetic catalog stats for the type, so a dive's catalog normalisation keeps them.
+  return { name, type, status, ...synIceNodeStats(type) };
 }
 
 /** Floor 0 (player) has no ICE; the given floors follow. Dives, then sets the pursuit list. */
@@ -64,10 +66,10 @@ async function startDive(extraFloors: ICENode[][], pursuing: string[]) {
 }
 
 beforeEach(() => {
-  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true, force: true });
-  fs.mkdirSync(TEST_DIR, { recursive: true });
-  db = new DatabaseService(TEST_DB);
+  TEST_DIR = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'netrunning-pursuit-'));
+  db = new DatabaseService(path.join(TEST_DIR, 'test.sqlite'));
   campaignManager = new CampaignManager(db, TEST_DIR);
+  writeSyntheticCore(path.join(TEST_DIR, 'expansions'));
   const gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
   gameDataService.init();
   service = new NetrunningService(db, campaignManager, mockLLMClient, gameDataService, TEST_DIR);
@@ -75,7 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
-  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true, force: true });
+  fs.rmSync(TEST_DIR, { recursive: true, force: true });
 });
 
 describe('ICE pursuit binding (#347)', () => {
@@ -83,9 +85,10 @@ describe('ICE pursuit binding (#347)', () => {
     const { campaign, read } = await startDive([[ice('Skunk', 'skunk', 'derezzed'), ice('Skunk', 'skunk', 'active')]], ['Skunk']);
     await service.resolveICEEncounter(campaign.id, 'damage', undefined, 3);
     const nodes = read().netrun_state.floors[1].ice;
-    expect(nodes[0].rez.current).toBe(10);
+    const rez = SYN_ICE.skunk.stats.rez;
+    expect(nodes[0].rez.current).toBe(rez);
     expect(nodes[0].status).toBe('derezzed');
-    expect(nodes[1].rez.current).toBe(7);
+    expect(nodes[1].rez.current).toBe(rez - 3);
   });
 
   it('slide success relocates only the bound pursuer; a same-name node on another floor is untouched', async () => {

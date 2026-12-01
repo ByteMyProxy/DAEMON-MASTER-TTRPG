@@ -7,18 +7,19 @@ import { InventoryService } from './InventoryService.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import { v4 as uuidv4 } from 'uuid';
 import { ValidationError } from '../../../shared/errors.js';
+import { SYN_WEAPON_MELEE_LIGHT, synKey, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
-const TEST_DIR = './test-data-inventory-svc';
-const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
+// #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
+let TEST_DIR: string;
 
 let db: DatabaseService;
 let gameDataService: GameDataService;
 let inventoryService: InventoryService;
 
-// A real item key from the base catalog (Light Melee Weapon, cost 50eb).
-// GameDataService.getItemByKey() does a case-insensitive name lookup,
+// An item key of the synthetic Core catalog. GameDataService.getItemByKey() does a case-insensitive name lookup,
 // so lowercase keys work correctly.
-const KNOWN_ITEM_KEY = 'weapons:light melee weapon';
+const KNOWN_ITEM = SYN_WEAPON_MELEE_LIGHT;
+const KNOWN_ITEM_KEY = synKey('weapons', KNOWN_ITEM);
 
 // Minimal character fixture
 const makeChar = (overrides: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
@@ -31,12 +32,11 @@ const makeChar = (overrides: Partial<CyberpunkCharacter> = {}): CyberpunkCharact
 });
 
 beforeEach(() => {
-  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
-  fs.mkdirSync(TEST_DIR, { recursive: true });
-
-  db = new DatabaseService(TEST_DB);
+  TEST_DIR = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'inventory-svc-'));
+  db = new DatabaseService(path.join(TEST_DIR, 'test.sqlite'));
   // SEC: temp expansionsDir inside TEST_DIR (removed in afterEach) so the test never touches the
   // developer's real ./data/expansions.
+  writeSyntheticCore(path.join(TEST_DIR, 'expansions'));
   gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
   gameDataService.init();
   inventoryService = new InventoryService(db, gameDataService);
@@ -44,7 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
-  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
+  fs.rmSync(TEST_DIR, { recursive: true, force: true });
 });
 
 // ── Helper: register a fake character row (bypasses CharacterManager) ─────────
@@ -120,10 +120,10 @@ describe('InventoryService', () => {
       );
 
       expect(items).toHaveLength(1);
-      expect(items[0].item_name).toBe('Light Melee Weapon');
-      expect(items[0].purchase_price).toBe(50);
-      expect(newBalance).toBe(1950);
-      expect(inventoryService.getBalance(id)).toBe(1950);
+      expect(items[0].item_name).toBe(KNOWN_ITEM.name);
+      expect(items[0].purchase_price).toBe(KNOWN_ITEM.cost);
+      expect(newBalance).toBe(2000 - KNOWN_ITEM.cost);
+      expect(inventoryService.getBalance(id)).toBe(2000 - KNOWN_ITEM.cost);
     });
 
     it('throws ValidationError when balance is insufficient', () => {
@@ -175,7 +175,7 @@ describe('InventoryService', () => {
       insertCharacter(id);
       inventoryService.adjustBalance(id, 200, 'Seed');
 
-      // First item (50eb) OK; fake second item causes lookup failure
+      // First item OK; fake second item causes lookup failure
       expect(() =>
         inventoryService.checkout(id, [
           { itemKey: KNOWN_ITEM_KEY, quantity: 1 },
@@ -200,8 +200,8 @@ describe('InventoryService', () => {
 
       const { sellPrice, newBalance } = inventoryService.sellItem(id, items[0].id);
 
-      expect(sellPrice).toBe(50);          // full price, not half
-      expect(newBalance).toBe(2000 - 50 + 50); // net zero (bought then sold same item)
+      expect(sellPrice).toBe(KNOWN_ITEM.cost); // full price, not half
+      expect(newBalance).toBe(2000); // net zero (bought then sold same item)
     });
 
     it('removes item from inventory after sale', () => {
@@ -236,7 +236,7 @@ describe('InventoryService', () => {
       const id = uuidv4();
       insertCharacter(id);
       const item = inventoryService.addWishlistItem(id, KNOWN_ITEM_KEY);
-      expect(item.item_name).toBe('Light Melee Weapon');
+      expect(item.item_name).toBe(KNOWN_ITEM.name);
       expect(item.item_key).toBe(KNOWN_ITEM_KEY);
       expect(inventoryService.getWishlist(id)).toHaveLength(1);
     });
@@ -298,11 +298,11 @@ describe('InventoryService', () => {
       const id = uuidv4();
       insertCharacter(id);
       const char = makeChar({
-        weapons: [{ name: 'Light Melee Weapon', type: 'melee', damage: '1d6', equipped: true }],
+        weapons: [{ name: KNOWN_ITEM.name, type: 'melee', damage: KNOWN_ITEM.damage, equipped: true }],
       });
       inventoryService.seedFromCreation(id, char);
       const inv = inventoryService.getInventory(id);
-      expect(inv.some(i => i.item_name === 'Light Melee Weapon')).toBe(true);
+      expect(inv.some(i => i.item_name === KNOWN_ITEM.name)).toBe(true);
     });
 
     it('records a seed transaction', () => {

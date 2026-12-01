@@ -1,11 +1,21 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
-import { app } from '../server.js';
+import { app, gameDataService } from '../server.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { getDataDir } from '../utils/dataDir.js';
+import { synInjury, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 process.env.NODE_ENV = 'test';
+
+// #255: the synthetic Core catalog in this file's DATA_DIR. File scope, so it runs before every describe-level hook.
+beforeAll(() => {
+  writeSyntheticCore(path.join(getDataDir(), 'expansions'));
+  gameDataService.reloadGameData();
+});
+
+// Body roll 6 of the synthetic table: Quick Fix 'Paramedic DV13', Treatment 'Paramedic DV15 or Surgery DV13'.
+const INJURY = synInjury('body', 6);
 
 let campaignId: string;
 
@@ -370,7 +380,7 @@ describe('Game API - treat injury', () => {
         cyberware: [],
         skills: [],
         critical_injuries: [
-          { name: 'Broken Arm', effect: 'Cannot use arm', body_part: 'body', treated: false }
+          { name: INJURY.name, effect: 'Cannot use arm', body_part: 'body', treated: false }
         ],
         death_save: 0
       },
@@ -386,7 +396,7 @@ describe('Game API - treat injury', () => {
   const treat = (body: Record<string, unknown>) =>
     request(app).post('/api/game/treat-injury').send({
       campaign_id: injuryCampaignId,
-      injury_name: 'Broken Arm',
+      injury_name: INJURY.name,
       body_part: 'body',
       kind: 'quick_fix',
       skill: 'Paramedic',
@@ -436,7 +446,7 @@ describe('Game API - treat injury', () => {
 
   it('POST /api/game/treat-injury - rejects the removed medtech_skill-only body', async () => {
     const res = await request(app).post('/api/game/treat-injury')
-      .send({ campaign_id: injuryCampaignId, injury_name: 'Broken Arm', medtech_skill: 5 });
+      .send({ campaign_id: injuryCampaignId, injury_name: INJURY.name, medtech_skill: 5 });
     expect(res.status).toBe(400);
   });
 
@@ -463,11 +473,11 @@ describe('Game API - rest and stabilize', () => {
 
   it('POST /api/game/rest - 200 and reports reverted Quick Fixes', async () => {
     await setupCharacter(restCampaignId, {
-      critical_injuries: [{ name: 'Broken Arm', effect: 'e', body_part: 'body', treated: false, quick_fixed: true }],
+      critical_injuries: [{ name: INJURY.name, effect: 'e', body_part: 'body', treated: false, quick_fixed: true }],
     });
     const res = await request(app).post('/api/game/rest').send({ campaign_id: restCampaignId });
     expect(res.status).toBe(200);
-    expect(res.body.reverted).toEqual([{ name: 'Broken Arm', body_part: 'body' }]);
+    expect(res.body.reverted).toEqual([{ name: INJURY.name, body_part: 'body' }]);
   });
 
   it('POST /api/game/rest - pushed: true 200, pushed: "y" 400', async () => {

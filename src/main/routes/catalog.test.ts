@@ -1,13 +1,12 @@
 // Issue #250 Phase 2: catalog route + backend service migration.
 // Expected values come from .omc/02_plans/resolved/issue-250.md (Phase 2 + Testing Strategy) and the
-// ralplan milestone, not from running the code. Every GameDataService uses a temp expansionsDir so a
-// local data/expansions/cyberpunk-red.json cannot flip skipBase. The server.ts app singleton cannot take
+// ralplan milestone, not from running the code. Every GameDataService uses a temp expansionsDir under this file's
+// DATA_DIR; the default one holds the synthetic Core catalog (#255). The server.ts app singleton cannot take
 // an injected service, so the router is mounted on a minimal express app with a stub services object.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import catalogRoutes from './catalog.js';
 import { AppError, ValidationError } from '../../shared/errors.js';
@@ -22,12 +21,12 @@ import { writeJsonAtomic } from '../utils/json.js';
 import type { LLMClient } from '../services/llm/LLMClient.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { RngFn } from '../../shared/dice/index.js';
+import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
   'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
 ];
-const REAL_BASE_DIR = path.resolve('./src/shared/data/cyberpunk-red');
 const VALID_UUID = '00000000-0000-4000-8000-0000000000aa';
 
 // ── Temp-dir harness ─────────────────────────────────────────────────────────
@@ -38,15 +37,18 @@ afterEach(() => {
 });
 
 function tempRoot(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-route-'));
+  const root = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'catalog-route-'));
   cleanups.push(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
 }
 
-/** GameDataService over a base dir (real one by default, or temp fixtures) and a temp expansionsDir. */
+/**
+ * GameDataService over a temp expansionsDir: the synthetic Core catalog by default; with `base` or `expansions`, an
+ * injected temp base dir and/or those expansion files instead.
+ */
 function makeService(opts: { base?: Record<string, unknown>; expansions?: Record<string, unknown> } = {}) {
   const root = tempRoot();
-  let baseDataDir = REAL_BASE_DIR;
+  let baseDataDir: string | undefined;
   if (opts.base) {
     baseDataDir = path.join(root, 'base');
     fs.mkdirSync(baseDataDir);
@@ -55,6 +57,7 @@ function makeService(opts: { base?: Record<string, unknown>; expansions?: Record
   const expansionsDir = path.join(root, 'expansions');
   fs.mkdirSync(expansionsDir);
   for (const [k, v] of Object.entries(opts.expansions ?? {})) fs.writeFileSync(path.join(expansionsDir, `${k}.json`), JSON.stringify(v));
+  if (!opts.base && !opts.expansions) writeSyntheticCore(expansionsDir);
   const svc = new GameDataService(undefined, { baseDataDir, expansionsDir });
   svc.init();
   return { svc, root, expansionsDir };
@@ -303,7 +306,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     await (extractor as unknown as { buildRagAugmentedContext(c: string, n: string, id: string, s: string): Promise<string> })
       .buildRagAugmentedContext('weapons', 'narrowed', VALID_UUID, 'some-book');
     const query = vectorService.search.mock.calls[0][1] as string;
-    // 'Light Melee Weapon' is in the static base weapons.json; it must not leak in via a module import
+    // 'Light Melee Weapon' was in the static base weapons.json (removed in #255); no catalog name may leak in via a module import
     expect(query).not.toContain('Light Melee Weapon');
   });
 
