@@ -1,6 +1,6 @@
 # Audit Sourcebook Normalization
 
-Audit a Docling-converted sourcebook cache for PDF artifact signatures and track normalization state across all cached sourcebooks.
+Audit the raw Docling export of an imported sourcebook for PDF artifact signatures and track normalization state across all cached sourcebooks.
 
 **Usage**:
 - `/audit-sourcebook <name>` — audit a specific sourcebook cache for new debris signatures
@@ -38,7 +38,9 @@ black-chrome        | NO     | NO                 | NO      | —
 Check for `.omc/cache/<name>.md`.
 
 - **Found**: proceed.
-- **Not found**: report "No cache file found for '<name>'. Run /extract-gamedata to generate it first." and exit.
+- **Not found**: report "No cache file found for '<name>'." and how to create it, then exit. The cache file is a copy of the raw Docling export the import writes: import the PDF in the Sourcebooks window, then copy `sourcebook-md/<slug>.docling.md` from the data directory (`<slug>` is the book's `source_name`; use the same value as `<name>`):
+  - Docker (data volume at `/app/data`): `docker compose cp daemon-master:/app/data/sourcebook-md/<slug>.docling.md .omc/cache/<slug>.md`
+  - Dev (default `./data`): `cp data/sourcebook-md/<slug>.docling.md .omc/cache/<slug>.md`
 
 Read the state file at `.omc/state/normalized-sourcebooks.json`. If the file does not exist, create it as `{ "sourcebooks": {} }`.
 
@@ -60,7 +62,9 @@ Build a `Set<string>` of all currently-known anchor signatures.
 
 ### Step 3: Scan for candidate debris patterns
 
-Read the cache file line by line. For each `<!-- image -->` occurrence, inspect the surrounding ±20 lines. Collect lines that match ANY of the following:
+If the file has no `<!-- dm:pic ` lines (no picture regions were placed, or the book was converted by `ClaudeDoclingConverter`), report "No picture anchors found: nothing to scan." (never "clean"), skip Steps 4 and 5, and in Step 6 set `"notes": "no picture anchors"`.
+
+Otherwise read the cache file line by line. For each picture anchor (a line starting with `<!-- dm:pic `, which marks where Docling saw a picture in `.docling.md`), inspect the surrounding ±20 lines. Collect lines that match ANY of the following:
 
 | Pattern | Description |
 |---------|-------------|
@@ -69,7 +73,7 @@ Read the cache file line by line. For each `<!-- image -->` occurrence, inspect 
 | `/^[0-9a-f]{4,12}$/i` | Hex-like short strings |
 | `/^[A-Za-z]{1,4}[\d]{1,4}$/` | Short alphanumeric tokens (e.g. `5b`, `e2`, `3e`) |
 
-Also collect any standalone lines that are exact matches for known T1.8/T1.9 patterns (`T2AT`, `ag`, standalone CJK 1–4 chars) in proximity to image tags.
+Also collect any standalone lines that are exact matches for known T1.8/T1.9 patterns (`T2AT`, `ag`, standalone CJK 1–4 chars) in proximity to picture anchors.
 
 Deduplicate candidates. Remove any already in the known anchors Set.
 
@@ -83,7 +87,7 @@ If candidates found, show a table grouped by pattern type:
 
 ```
 New debris signature candidates for: black-chrome
-Found near <!-- image --> tags (±20 lines)
+Found near <!-- dm:pic --> anchors (±20 lines)
 
 PURE NUMERIC:
   Line 1234: "829473"        (appears 3×)

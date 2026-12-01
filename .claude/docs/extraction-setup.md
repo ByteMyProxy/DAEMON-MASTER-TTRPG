@@ -12,7 +12,9 @@ Importing a sourcebook (`POST /api/sourcebooks/import`, or the Sourcebooks windo
 4. **Vectorization**: markdown is chunked, embedded by TEI (`mxbai-embed-large-v1`), and stored in ChromaDB; a BM25 (FTS5) index is built alongside.
 5. **Extraction**: `GameDataExtractor` uses the LLM to pull items out of the markdown for the catalog categories. Results are validated, normalized, and deduplicated, and stored as expansions under `data/expansions/`.
 
-Extraction categories: `weapons`, `armor`, `cyberware`, `gear`, `fashion`, `programs`, `vehicles`.
+Extraction categories (12, `CATALOG_CATEGORIES` in `src/shared/types/gamedata.ts`): `weapons`, `armor`, `cyberware`, `gear`, `fashion`, `programs`, `vehicles`, `skills`, `critical-injuries`, `ammunition`, `weapon-attachments`, `lifepath`.
+
+The extracted files are the only catalog: no catalog data ships with the repo, and `GameDataService` serves the merged result through `GET /api/catalog`. The catalog is empty until a sourcebook is imported. Import the Core Rulebook first: character creation, sheets, combat and netrunning stay locked until its game data is available (#353).
 
 Progress is available at `GET /api/sourcebooks/:id/status`.
 
@@ -80,4 +82,4 @@ Note: the markdown cache holds copyrighted text, so `data/` is gitignored. Norma
 
 - [Type definitions](../../src/shared/types/gamedata.ts)
 - [Catalog schema](../../src/shared/data/cyberpunk-red/SCHEMA.md)
-- [Game data feature doc](../../.omc/00_docs/16-game-data.md)
+- [CLAUDE.md](../../CLAUDE.md) ("Game Data Layer" section)
