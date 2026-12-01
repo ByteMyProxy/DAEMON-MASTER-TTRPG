@@ -60,7 +60,6 @@ export interface GameDataServiceOptions {
   expansionsDir?: string;
 }
 
-const DEFAULT_BASE_DATA_DIR = './src/shared/data/cyberpunk-red';
 const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 
 // SEC: Explicit allowlist of valid category keys — prevents prototype pollution
@@ -78,10 +77,10 @@ const EXPANSION_VALIDATORS = CATALOG_VALIDATORS;
 export class GameDataService {
   private cache: GameDataCache | null = null;
   private precedence: PrecedenceSnapshot | null = null;
-  private readonly baseDir: string;
+  private readonly baseDir: string | null;
   private readonly expansionsDir: string;
   private readonly stagingDir: string;
-  private readonly baseCatalogs: Record<CatalogCategory, string>;
+  private readonly baseCatalogs: Record<CatalogCategory, string> | null;
   private readonly bootEpoch = Date.now();
   private reloadCount = 0;
   private coreStatus: CoreRulebookStatus = 'not_imported';
@@ -92,16 +91,24 @@ export class GameDataService {
   private readonly categoryJsonCache = new Map<CatalogCategory, string>();
 
   // SEC: `opts` is a developer/test-supplied constructor option (injectable dirs for tests: baseDataDir,
-  // expansionsDir), never request input: server.ts passes no options and uses the fixed DEFAULT_*
-  // dirs. The join suffixes below are constants ('staging', CATALOG_CATEGORIES keys), so there is no
+  // expansionsDir), never request input: server.ts passes no options and uses the fixed DEFAULT_EXPANSIONS_DIR.
+  // The join suffixes below are constants ('staging', CATALOG_CATEGORIES keys), so there is no
   // user-controlled path segment.
+  // SEC (#255): there is no production base catalog dir. `baseDataDir` exists for test injection only; without it
+  // no base file is ever read, and the catalog is empty until a sourcebook is imported (#353).
   constructor(private correctionStore?: CorrectionStoreService, opts: GameDataServiceOptions = {}) {
-    this.baseDir = path.resolve(opts.baseDataDir ?? DEFAULT_BASE_DATA_DIR); // nosemgrep: path-join-resolve-traversal -- constructor option set by code/tests only, not request input
     this.expansionsDir = path.resolve(opts.expansionsDir ?? DEFAULT_EXPANSIONS_DIR); // nosemgrep: path-join-resolve-traversal -- constructor option set by code/tests only, not request input
     this.stagingDir = path.join(this.expansionsDir, 'staging'); // nosemgrep: path-join-resolve-traversal -- expansionsDir is code-supplied; 'staging' is a constant segment
-    const catalogs = {} as Record<CatalogCategory, string>;
-    for (const key of CATALOG_CATEGORIES) catalogs[key] = path.join(this.baseDir, `${key}.json`); // nosemgrep: path-join-resolve-traversal -- key comes from the CATALOG_CATEGORIES constant tuple, baseDir is code-supplied
-    this.baseCatalogs = catalogs;
+    if (opts.baseDataDir !== undefined) {
+      const baseDir = path.resolve(opts.baseDataDir); // nosemgrep: path-join-resolve-traversal -- test-injected constructor option, not request input
+      const catalogs = {} as Record<CatalogCategory, string>;
+      for (const key of CATALOG_CATEGORIES) catalogs[key] = path.join(baseDir, `${key}.json`); // nosemgrep: path-join-resolve-traversal -- key comes from the CATALOG_CATEGORIES constant tuple, baseDir is code-supplied
+      this.baseDir = baseDir;
+      this.baseCatalogs = catalogs;
+    } else {
+      this.baseDir = null;
+      this.baseCatalogs = null;
+    }
   }
 
   init(): void {
@@ -617,9 +624,12 @@ export class GameDataService {
     return Array.isArray(inner) ? inner : [];
   }
 
-  /** Read a base category file as an array. Lifepath has no base file and no fallback (#260 owner decision, T1-A6). */
+  /**
+   * Read a base category file as an array. Lifepath has no base file and no fallback (#260 owner decision, T1-A6).
+   * Without an injected baseDataDir (production, #255) this is [] with no filesystem access.
+   */
   private readCategory(key: CatalogCategory): unknown[] {
-    if (key === 'lifepath') return [];
+    if (key === 'lifepath' || this.baseCatalogs === null) return [];
     return this.readCategoryFile(this.baseCatalogs[key], key, 'base catalog');
   }
 

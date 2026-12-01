@@ -1,14 +1,21 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, combatService } from '../server.js';
+import { app, combatService, gameDataService } from '../server.js';
 import { readJson, writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { RngFn } from '../../shared/dice/index.js';
+import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 // Set test environment to prevent server from listening
 process.env.NODE_ENV = 'test';
+
+// #255: the synthetic Core catalog in this file's DATA_DIR. File scope, so it runs before every describe-level hook.
+beforeAll(() => {
+  writeSyntheticCore(path.join(getDataDir(), 'expansions'));
+  gameDataService.reloadGameData();
+});
 
 describe('Campaign API - security', () => {
   it('sets security headers', async () => {

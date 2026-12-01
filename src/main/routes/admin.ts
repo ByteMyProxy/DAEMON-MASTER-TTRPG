@@ -597,6 +597,7 @@ router.post('/corrections/scan-legacy', (req: Request, res: Response, next: Next
 
     // Base catalogs are read through GameDataService (#258): one guarded read path that honours the injectable
     // baseDataDir, returns [] for a missing file and never includes example templates or expansions.
+    // #255: production has no base catalog dir, so without an injected baseDataDir this proposes nothing.
     const PROPOSAL_CATEGORIES = CATALOG_CATEGORIES;
 
     type ProposedCorrection = {

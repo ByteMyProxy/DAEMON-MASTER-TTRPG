@@ -10,9 +10,14 @@ import path from 'path';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { NetFloor } from '../../../shared/types/netrun.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import {
+  SYN_ICE, SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_ATTACKER_SIMPLE, writeSyntheticCore,
+} from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
-const TEST_DIR = './test-data-netrunning';
-const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
+// #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
+let TEST_DIR: string;
+// Catalog Wisp stats: dives normalise every wisp node to these.
+const WISP = SYN_ICE.wisp.stats;
 
 let db: DatabaseService;
 let campaignManager: CampaignManager;
@@ -61,14 +66,10 @@ async function createCampaign() {
 }
 
 beforeEach(() => {
-  if (fs.existsSync(TEST_DIR)) {
-    fs.rmSync(TEST_DIR, { recursive: true, force: true });
-  }
-  fs.mkdirSync(TEST_DIR, { recursive: true });
-
-  db = new DatabaseService(TEST_DB);
+  TEST_DIR = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'netrunning-'));
+  db = new DatabaseService(path.join(TEST_DIR, 'test.sqlite'));
   campaignManager = new CampaignManager(db, TEST_DIR);
-  // Real base catalog; temp expansionsDir so a local data/expansions/cyberpunk-red.json can't flip skipBase
+  writeSyntheticCore(path.join(TEST_DIR, 'expansions'));
   const gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
   gameDataService.init();
   service = new NetrunningService(db, campaignManager, mockLLMClient as LLMClient, gameDataService, TEST_DIR);
@@ -76,9 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
-  if (fs.existsSync(TEST_DIR)) {
-    fs.rmSync(TEST_DIR, { recursive: true, force: true });
-  }
+  fs.rmSync(TEST_DIR, { recursive: true, force: true });
   vi.clearAllMocks();
 });
 
@@ -297,11 +296,11 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test-arch', floors);
       const loaded = await service.loadArchitecture(campaign.id, 'test-arch');
 
-      // loadArchitecture normalizes ICE stats AND names from catalog (wisp → 'Wisp', atk→4, def→2, rez.max→15)
+      // loadArchitecture normalizes ICE stats AND names from catalog (wisp → the catalog Wisp row)
       expect(loaded).toHaveLength(1);
       expect(loaded![0].level).toBe('0');
       expect(loaded![0].ice).toHaveLength(1);
-      expect(loaded![0].ice[0].name).toBe('Wisp');
+      expect(loaded![0].ice[0].name).toBe(SYN_ICE.wisp.name);
       expect(loaded![0].ice[0].type).toBe('wisp');
       expect(loaded![0].ice[0].status).toBe('active');
     });
@@ -376,11 +375,11 @@ describe('NetrunningService', () => {
       expect(state.architecture_name).toBe('corp-server');
       expect(state.current_floor).toBe(0);
       expect(state.floor_count).toBe(2);
-      // loadArchitecture normalizes ICE stats AND names from catalog (wisp → 'Wisp', atk→4, def→2, rez.max→15)
+      // loadArchitecture normalizes ICE stats AND names from catalog (wisp → the catalog Wisp row)
       expect(state.floors).toHaveLength(2);
       expect(state.floors[0].level).toBe('0');
       expect(state.floors[0].ice).toHaveLength(1);
-      expect(state.floors[0].ice[0].name).toBe('Wisp');
+      expect(state.floors[0].ice[0].name).toBe(SYN_ICE.wisp.name);
       expect(state.floors[1].ice).toHaveLength(0);
     });
 
@@ -499,7 +498,7 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test', floors);
       await service.initiateDive(campaign.id, 'test');
 
-      // Attack step: seeded roll 10 → iceRoll=def(2)+10=12, playerTotal=skill(6)+10=16 → HIT
+      // Attack step: seeded roll 10 → iceRoll=catalog Wisp DEF + 10 (< 16), playerTotal=skill(6)+10=16 → HIT
       const rng = createSeededRng([10]);
       const attackResult = await service.resolveICEEncounter(campaign.id, 'attack', undefined, undefined, rng);
 
@@ -534,16 +533,26 @@ describe('NetrunningService', () => {
         return campaign;
       }
 
-      it('a catalog attacker keeps its parsed dice (Sword vs Black ICE: 3d6)', async () => {
-        const campaign = await diveWithProgram('Sword');
-        const res = await service.resolveICEEncounter(campaign.id, 'attack', 'Sword', undefined, createSeededRng([10]));
+      it('a catalog attacker keeps its parsed dice (simple attacker vs Black ICE: 3d6)', async () => {
+        const name = SYN_PROGRAM_ATTACKER_SIMPLE.name;
+        const campaign = await diveWithProgram(name);
+        const res = await service.resolveICEEncounter(campaign.id, 'attack', name, undefined, createSeededRng([10]));
         expect(res.success).toBe(true);
         expect(res.log).toContain('HIT — Roll 3d6 damage');
       });
 
-      it('a catalog program whose effect has no damage dice logs fixed text and no dice (DeckKRASH)', async () => {
-        const campaign = await diveWithProgram('DeckKRASH');
-        const res = await service.resolveICEEncounter(campaign.id, 'attack', 'DeckKRASH', undefined, createSeededRng([10]));
+      it('a dual-damage attacker uses its Black ICE dice against Black ICE (4d6)', async () => {
+        const name = SYN_PROGRAM_ATTACKER_DUAL.name;
+        const campaign = await diveWithProgram(name);
+        const res = await service.resolveICEEncounter(campaign.id, 'attack', name, undefined, createSeededRng([10]));
+        expect(res.success).toBe(true);
+        expect(res.log).toContain('HIT — Roll 4d6 damage');
+      });
+
+      it('a catalog program whose effect has no damage dice logs fixed text and no dice', async () => {
+        const name = SYN_PROGRAM_ATTACKER_NODAMAGE.name;
+        const campaign = await diveWithProgram(name);
+        const res = await service.resolveICEEncounter(campaign.id, 'attack', name, undefined, createSeededRng([10]));
         expect(res.success).toBe(true);
         expect(res.log).toContain('HIT — damage unknown (no damage in catalog entry)');
         expect(res.log).not.toMatch(/\d+d\d+/);
@@ -621,7 +630,7 @@ describe('NetrunningService', () => {
       await service.initiateDive(campaign.id, 'test');
 
       // Seeded RNG [10]: player slide roll high (interface_skill=6, d10=10 crit, extra=10 → total=26),
-      // ICE speed roll low (spd=4 + d10=10 cycling → 14). Player 26 >= 14 → ESCAPED.
+      // ICE roll low (catalog Wisp stat + d10=10 cycling, well under 26) → ESCAPED.
       const rng = createSeededRng([10]);
       const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, undefined, rng);
 
@@ -695,36 +704,36 @@ describe('NetrunningService', () => {
       return campaign;
     }
 
-    it('attack: player 12 vs ICE DEF 12 => fail', async () => {
+    it('attack: player equal to ICE DEF + d10 => fail', async () => {
       const campaign = await diveWithIce();
-      // Dive stats come from the catalog Wisp (PER 4, SPD 4, ATK 4, DEF 2): DEF 2 + d10 10 = 12
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, 12, createSeededRng([10]));
-      expect(result.iceRoll).toBe(12);
+      // Dive stats come from the catalog Wisp: DEF + d10 10
+      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, WISP.def + 10, createSeededRng([10]));
+      expect(result.iceRoll).toBe(WISP.def + 10);
       expect(result.success).toBe(false);
       expect(result.log).toContain('MISS');
     });
 
-    it('attack: player 13 vs ICE DEF 12 => success', async () => {
+    it('attack: player one above ICE DEF + d10 => success', async () => {
       const campaign = await diveWithIce();
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, 13, createSeededRng([10]));
-      expect(result.iceRoll).toBe(12);
+      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, WISP.def + 11, createSeededRng([10]));
+      expect(result.iceRoll).toBe(WISP.def + 10);
       expect(result.success).toBe(true);
     });
 
-    it('defend: player 12 vs ICE ATK 12 => success (Netrunner is the Defender)', async () => {
+    it('defend: player equal to ICE ATK + d10 => success (Netrunner is the Defender)', async () => {
       const campaign = await diveWithIce();
-      // ICE ATK 4 + d10 8 = 12
-      const result = await service.resolveICEEncounter(campaign.id, 'defend', undefined, 12, createSeededRng([8]));
-      expect(result.iceRoll).toBe(12);
+      // ICE ATK + d10 8
+      const result = await service.resolveICEEncounter(campaign.id, 'defend', undefined, WISP.atk + 8, createSeededRng([8]));
+      expect(result.iceRoll).toBe(WISP.atk + 8);
       expect(result.success).toBe(true);
       expect(result.damage).toBeUndefined();
     });
 
-    it('Slide: player 13 vs ICE PER 13 => fail', async () => {
+    it('Slide: player equal to ICE PER + d10 => fail', async () => {
       const campaign = await diveWithIce();
-      // ICE PER 4 + d10 9 = 13
-      const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, 13, createSeededRng([9]));
-      expect(result.iceRoll).toBe(13);
+      // ICE PER + d10 9
+      const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, WISP.per + 9, createSeededRng([9]));
+      expect(result.iceRoll).toBe(WISP.per + 9);
       expect(result.success).toBe(false);
       expect(result.log).toContain('CAUGHT');
     });
@@ -741,7 +750,7 @@ describe('NetrunningService', () => {
 
   // CPR: Initiative ties are re-rolled until they differ.
   describe('Initiative tie re-roll', () => {
-    async function diveWithSpd4Ice() {
+    async function diveWithWispIce() {
       const campaign = await createCampaign();
       const floors: NetFloor[] = [
         {
@@ -766,42 +775,42 @@ describe('NetrunningService', () => {
       return campaign;
     }
 
-    it('tie (14 vs SPD 4 + 10), re-roll player 2 vs ICE 8 => ICE first, iceRoll stays 14', async () => {
-      const campaign = await diveWithSpd4Ice();
-      const result = await service.resolveInitiative(campaign.id, 14, createSeededRng([10, 2, 8]));
+    it('tie (player vs catalog SPD + 10), re-roll player 2 vs ICE 8 => ICE first, iceRoll unchanged', async () => {
+      const campaign = await diveWithWispIce();
+      const result = await service.resolveInitiative(campaign.id, WISP.spd + 10, createSeededRng([10, 2, 8]));
       expect(result.success).toBe(false);
-      expect(result.iceRoll).toBe(14);
+      expect(result.iceRoll).toBe(WISP.spd + 10);
       expect(result.log).toContain('tie re-rolled');
       expect(result.log).toContain('ICE ACTS FIRST');
     });
 
     it('tie, re-roll player 8 vs ICE 2 => player first', async () => {
-      const campaign = await diveWithSpd4Ice();
-      const result = await service.resolveInitiative(campaign.id, 14, createSeededRng([10, 8, 2]));
+      const campaign = await diveWithWispIce();
+      const result = await service.resolveInitiative(campaign.id, WISP.spd + 10, createSeededRng([10, 8, 2]));
       expect(result.success).toBe(true);
-      expect(result.iceRoll).toBe(14);
+      expect(result.iceRoll).toBe(WISP.spd + 10);
       expect(result.log).toContain('tie re-rolled');
       expect(result.log).toContain('YOU ACT FIRST');
     });
 
     it('re-rolls always equal => ICE first after 20 rounds', async () => {
-      const campaign = await diveWithSpd4Ice();
+      const campaign = await diveWithWispIce();
       let calls = 0;
       const rng: RngFn = () => { calls++; return 10; };
-      const result = await service.resolveInitiative(campaign.id, 14, rng);
+      const result = await service.resolveInitiative(campaign.id, WISP.spd + 10, rng);
       expect(result.success).toBe(false);
-      expect(result.iceRoll).toBe(14);
+      expect(result.iceRoll).toBe(WISP.spd + 10);
       // 1 original ICE d10 + 20 rounds x (player d10 + ICE d10)
       expect(calls).toBe(41);
     });
 
     it('no tie => no re-roll', async () => {
-      const campaign = await diveWithSpd4Ice();
+      const campaign = await diveWithWispIce();
       let calls = 0;
       const rng: RngFn = () => { calls++; return 5; };
-      const result = await service.resolveInitiative(campaign.id, 14, rng);
+      const result = await service.resolveInitiative(campaign.id, WISP.spd + 10, rng);
       expect(result.success).toBe(true);
-      expect(result.iceRoll).toBe(9);
+      expect(result.iceRoll).toBe(WISP.spd + 5);
       expect(result.log).not.toContain('tie re-rolled');
       expect(calls).toBe(1);
     });
@@ -825,7 +834,7 @@ describe('NetrunningService', () => {
         (state) => {
           if (state.netrun_state) {
             state.netrun_state.programs = [
-              { name: 'Hammer', type: 'attacker', active: false },
+              { name: SYN_PROGRAM_ATTACKER_SIMPLE.name, type: 'attacker', active: false },
             ];
           }
           return state;
@@ -841,10 +850,10 @@ describe('NetrunningService', () => {
         TEST_DIR
       );
 
-      const program = await service.activateProgram(campaign.id, 'Hammer');
+      const program = await service.activateProgram(campaign.id, SYN_PROGRAM_ATTACKER_SIMPLE.name);
 
       expect(program.active).toBe(true);
-      expect(program.name).toBe('Hammer');
+      expect(program.name).toBe(SYN_PROGRAM_ATTACKER_SIMPLE.name);
     });
   });
 
