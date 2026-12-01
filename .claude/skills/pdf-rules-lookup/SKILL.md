@@ -5,7 +5,7 @@ description: Look up Cyberpunk Red rules, tables and game data in the indexed so
 
 # PDF rules lookup (RAG first)
 
-The sourcebook PDFs are the authority for every game rule in this project. Do not answer from memory and do not trust the repo's JSON catalogs over the PDF. Query the RAG index first, quote what it returns, and say which source and page it came from.
+The sourcebook PDFs are the authority for every game rule in this project. Do not answer from memory and do not trust the extracted catalog over the PDF. Query the RAG index first, quote what it returns, and say which source and page it came from.
 
 ## 1. Query RAG
 
