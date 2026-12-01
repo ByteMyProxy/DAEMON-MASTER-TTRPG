@@ -91,7 +91,7 @@ When a floor has more than one ICE, the backend always targets the **first ICE w
   {"action":"move_floor","payload":{"level":"<target_floor_level_string>"}}
   NETRUN_ACTION-->
   ```
-- **Floor movement does NOT cost a NET action** (Core Rulebook: "Every Turn you can go down through the Architecture as many floors as you want")
+- **Floor movement does NOT cost a NET action** (Core Rulebook p.210: a Netrunner may descend any number of floors each Turn, one floor at a time, until a Password or other obstruction blocks the way)
 
 ---
 
@@ -186,7 +186,7 @@ NETRUN_ACTION-->
 The `interface_ability` fence triggers the backend to deduct `net_actions_remaining` automatically (1 action, or 2 for Virus). **Do NOT emit a MECHANICS block with `state_mutations` for `net_actions_remaining`** — that would double-deduct. The fence alone is sufficient. If you narrate an Interface ability use without emitting this fence, the action cost is never applied and world state drifts.
 - **Pathfinder narration:** On a successful Pathfinder roll, `scouted_floors` in world state is updated to include all floor levels. When narrating what the scan reveals, read the actual `netrun_state.floors[]` array from `[OPEN WINDOWS]` to enumerate real floor levels, types, and ICE names. Do NOT invent floor or ICE data — use only what is in the floors array.
 
-**Zap damage flow** — Zap deals 1d6 REZ damage on a successful hit (CPR p.203):
+**Zap damage flow** — on a successful Zap the app injects the damage chip (Core Rulebook p.202):
 - After the fence dispatches, if the roll was a SUCCESS, the frontend **automatically injects a 1d6 Zap Damage chip** into the player's input. Do NOT issue a separate ROLL_REQUEST for it.
 - When the player submits that damage roll, apply it via the `damage` action:
   ```
@@ -199,14 +199,14 @@ The `interface_ability` fence triggers the backend to deduct `net_actions_remain
 
 ## Programs
 
-**Rezzed Booster roll bonuses** (CPR p.201) — check `netrun_state.programs[]` before narrating. When a relevant Booster is rezzed, the player's roll chip already includes the +2 — do not add it manually. Use the roll total from their PLAYER_ROLL fence as-is.
+**Rezzed Booster roll bonuses** (Core Rulebook p.204; the program's catalog row holds its exact effect) — check `netrun_state.programs[]` before narrating. When a relevant Booster is rezzed, the player's roll chip already includes the +2 — do not add it manually. Use the roll total from their PLAYER_ROLL fence as-is.
 
 | Program | Bonus applies to |
 |---|---|
 | **Eraser** | Cloak checks (+2) |
 | **See Ya** | Pathfinder checks (+2) |
 | **Worm** | Backdoor checks (+2) |
-| **Speedy Gonzalvez** | Slide checks (+2 vs ICE PER) |
+| **Speedy Gonzalvez** | Slide checks (+2 vs ICE PER) — this is the app's current behaviour; the book's program table differs, see #411 |
 
 When narrating a roll that used a Booster bonus, reference the program by name: *"With Eraser masking your trail, you slip through the cloak check — 16 against their 11."*
 
@@ -300,11 +300,11 @@ DIVE_LOG-->
 
 ## LOOT_LOG Fence
 
-### Rule Basis (RAG-verified, CPR Core Rulebook p.49)
+### Rule Basis (summary, Core Rulebook p.200)
 
 **Backdoor** — breaks through **Password nodes only**. It clears a lock between floors. It does NOT read file contents.
 
-**Eye-Dee** — "Allows you to know what a found piece of data (like a File) is and its value using a NET Action. Some Files have a DV that must be beaten to learn anything from them."
+**Eye-Dee** — one NET Action that identifies a found piece of data (such as a File) and what it is worth; a File can have a DV the roll must beat before anything is learned. You set that DV as the `target_roll` of the `interface_ability` fence, in line with the architecture's difficulty; take the book's DV guidance from the sourcebook chunks of `<world_context>` when retrieved, never from memory.
 
 Eye-Dee is the intelligence-extraction ability. When it succeeds on a File node, it reveals what the data is and its value — that is the correct trigger for LOOT_LOG.
 

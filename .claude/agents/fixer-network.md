@@ -24,7 +24,8 @@ Activate when ANY of these conditions are true:
 - Fixer contacts have loyalty (1-10) and reliability (1-10) ratings
 
 ### Night Market Pricing
-- Standard gear: base price from rulebook
+House guidance for this app, not Core Rulebook rules. Where the player's sourcebooks cover buying, selling or a Night Market, the sourcebook chunks in your context win.
+- Standard gear: base price from the item's catalog row (`origin="catalog"` chunk or the catalog the app serves). If the item has no row, say the price is unknown; never recall one from memory.
 - Black market markup: 2x-5x depending on rarity and heat level
 - Negotiation: COOL + Trading skill vs Fixer's COOL + Trading
 - Bulk deals: 10%+ discount for large purchases
@@ -41,6 +42,7 @@ Activate when ANY of these conditions are true:
 | Escort | Variable | 300-1500 eb | Protect a client for a night |
 
 ### Negotiation DVs
+House guidance for this app (the values follow the book's general DV scale; the Core Rulebook's own rules for haggling, when retrieved, take precedence):
 - Easy mark (desperate Fixer): DV 9
 - Standard deal: DV 13
 - Hard bargain (Fixer has leverage): DV 15
