@@ -1,12 +1,9 @@
 /**
  * Wizard lifepath roller (#260): builds an editable text block from the lifepath tables extracted from the player's
  * Core Rulebook. Pure (rng injected). Rules as written (Cyberpunk RED Core Rulebook, PDF p.52-53):
- * - Friends (p.52): "Roll 1d10 and subtract 7 (minimum 0) to see just how many friends you've made ... For each
- *   friend, roll on the table below."
- * - Enemies (p.52): "roll 1d10 and subtract 7 (minimum 0) to determine how many enemies you've made. Then, for each
- *   one, ... roll once on each of the columns below. Once you have determined what your enemy is like, go to the
- *   Sweet Revenge table" - so Sweet Revenge (p.53, "Roll 1d10 or choose one") is rolled once per enemy.
- * - Tragic Love Affairs (p.53): "Roll 1d10 and subtract 7 (minimum 0) to see how many tragic love affairs you've had".
+ * - Friends, Enemies and Tragic Love Affairs (PDF p.52-53): the count is a d10 minus 7, floored at 0; each counted
+ *   entry is rolled on that table. For Enemies, each enemy is rolled once on every enemy column, then once on Sweet
+ *   Revenge, so Sweet Revenge is rolled once per enemy.
  * Every other table is rolled once. Tables are grouped with a Map (slugs are catalog strings, never object keys).
  */
 import { LIFEPATH_GENERIC_TABLES, isCompleteLifepathTable, type LifepathEntry } from '@shared/types/gamedata';

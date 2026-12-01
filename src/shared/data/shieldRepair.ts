@@ -1,8 +1,7 @@
 /**
  * Item repair hint shared by server and renderer (issue #295).
- * Core Rulebook PDF p.480 "Item Repair" (printed CP:R p.140 sidebar): "The DV and amount of time it takes you
- * to repair a damaged/destroyed item with a TECH Skill to perfect condition is based on the Price Category of
- * the item". The app does not roll the check or track time; it only shows these values.
+ * Core Rulebook PDF p.480 "Item Repair": the TECH check DV and the repair time for a damaged or destroyed item
+ * depend on its Price Category. The app does not roll the check or track time; it only shows these values.
  */
 import type { ItemRepairHint } from '../types/combat.js';
 import { parseItemData } from './shields.js';
