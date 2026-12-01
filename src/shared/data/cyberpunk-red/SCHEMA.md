@@ -1,12 +1,12 @@
 # Cyberpunk Red Game Data Schema
 
-**Purpose**: This document explains what each field means in the game data JSON files. Use this for interpreting data when generating narrative, making rulings, or explaining mechanics to players.
+**Purpose**: This document explains what each field means in the game data catalog. Use this for interpreting data when generating narrative, making rulings, or explaining mechanics to players.
 
-**Source**: R. Talsorian Games - Cyberpunk Red Core Rulebook (2020)
+**Source**: catalog rows are extracted from the player's own sourcebook PDFs at import and written to `data/expansions/<slug>.json` (served by `GET /api/catalog`). No catalog data is committed to the repo. Types live in `src/shared/types/gamedata.ts`; validators in `src/shared/data/catalogGuards.ts`. Field meanings follow the Cyberpunk Red Core Rulebook (R. Talsorian Games, 2020).
 
 ---
 
-## Weapons (`weapons.json`)
+## Weapons (`weapons`)
 
 ### Core Fields
 
@@ -43,7 +43,7 @@ Applies only to weapons with the `quality` field:
 
 ---
 
-## Weapon Attachments (`weapon-attachments.json`)
+## Weapon Attachments (`weapon-attachments`)
 
 ### Core Fields
 
@@ -70,7 +70,7 @@ Applies only to weapons with the `quality` field:
 
 ---
 
-## Ammunition (`ammunition.json`)
+## Ammunition (`ammunition`)
 
 ### Core Fields
 
@@ -116,7 +116,7 @@ special_effect?: {
 
 ---
 
-## Armor (`armor.json`)
+## Armor (`armor`)
 
 ### Core Fields
 
@@ -177,9 +177,7 @@ The `availability` field indicates how common an item is in the Night City marke
 
 ---
 
-## Skills (`skills.json`)
-
-*Coming in Phase 7*
+## Skills (`skills`)
 
 ### Core Fields
 
@@ -195,9 +193,7 @@ The `availability` field indicates how common an item is in the Night City marke
 
 ---
 
-## Gear (`gear.json`)
-
-*Coming in Phase 4*
+## Gear (`gear`)
 
 ### Core Fields
 
@@ -210,9 +206,7 @@ The `availability` field indicates how common an item is in the Night City marke
 
 ---
 
-## Fashion (`fashion.json`)
-
-*Coming in Phase 5*
+## Fashion (`fashion`)
 
 ### Core Fields
 
@@ -227,17 +221,15 @@ The `availability` field indicates how common an item is in the Night City marke
 
 ---
 
-## Cyberware (Reference)
+## Cyberware (`cyberware`)
 
-*Already complete - see `cyberware.json` and TypeScript interface in `gamedata.ts`*
-
-Cyberware has a complex hierarchical structure (Neural Link → Chipware Socket → Skill Chips) and is fully documented in the existing codebase.
+See the TypeScript interface in `gamedata.ts`. Cyberware has a complex hierarchical structure (Neural Link → Chipware Socket → Skill Chips) and is documented there.
 
 ---
 
-## Critical Injuries (Reference)
+## Critical Injuries (`critical-injuries`)
 
-*Already complete - see `critical-injuries.json` and `CriticalInjuryRecord` in `gamedata.ts`*
+See `CriticalInjuryRecord` in `gamedata.ts`.
 
 At runtime critical injuries are a **flat array of named records** (like every other category):
 
@@ -254,11 +246,11 @@ interface CriticalInjuryRecord {
 }
 ```
 
-The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the committed `critical-injuries.json` is a flat array of 22 records (11 body + 11 head). `death_save_penalty` is 1 for rows whose effect reads "Base Death Save Penalty is increased by 1", else 0. `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) keeps only integer rolls 2-12 and returns `[]` for non-array input, so the old d6 `{ body: { "1": {...} }, head: {...} }` table is no longer read. Names repeat across body and head (Foreign Object), so corrections address records as `location:name` (e.g. `head:Whiplash`); a plain name applies only when it is unique. A later source never shadows an earlier core/base row with the same `location|roll` (GameDataService precedence pass).
+The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the Core tables have 22 rows (11 body + 11 head, 2d6), extracted at import as a flat array of records; no critical-injury data is committed. `death_save_penalty` is 1 for rows whose effect reads "Base Death Save Penalty is increased by 1", else 0. `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) keeps only integer rolls 2-12 and returns `[]` for non-array input, so the old d6 `{ body: { "1": {...} }, head: {...} }` table is no longer read. Names repeat across body and head (Foreign Object), so corrections address records as `location:name` (e.g. `head:Whiplash`); a plain name applies only when it is unique. A later source never shadows an earlier core/base row with the same `location|roll` (GameDataService precedence pass).
 
 ---
 
-## Programs (`programs.json`, extracted, #261)
+## Programs (`programs`, extracted, #261)
 
 Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one category (`NetrunnerProgram` in `gamedata.ts`).
 
@@ -280,7 +272,24 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 
 ---
 
-## Lifepath (extracted, #260)
+## Vehicles (`vehicles`)
+
+`Vehicle` in `gamedata.ts`, mirroring `VEHICLES_SCHEMA` in `src/main/services/GameDataExtractor.ts` (`additionalProperties: false`).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name` | string | Vehicle name; required (<=200) |
+| `cost` | number | Price in Eurodollars (eb), >= 0; required |
+| `availability` | enum | Market rarity tier (see Availability section); required |
+| `category` | string? | Vehicle type as printed (<=100) |
+| `seats` | number? | Number of seats, >= 0 |
+| `description` | string? | Prose (<=2000) |
+| `notes` | string? | Special rules (<=1000) |
+| `source` | string? | Sourcebook slug, set by the loader (not the extractor); Core Rulebook rows carry `source: cyberpunk-red` |
+
+---
+
+## Lifepath (`lifepath`, extracted, #260)
 
 **No lifepath data ships.** Owner decision (#260 / #249, 2026-11-08): lifepath is extracted at import from the player's own Core Rulebook, and there is no fallback or template. The former `lifepath.json` was deleted; `GameDataService` never reads a base lifepath file (`readCategory('lifepath')` is always `[]`).
 
@@ -307,17 +316,14 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 
 ## Usage in Production
 
-### For RAG Ingestion
-This document can be ingested into ChromaDB alongside the Core Rulebook PDF. When the LLM needs to interpret game data fields, it can query:
-- "What does armor penalty mean?"
-- "How does weapon quality affect damage?"
-- "What ammo types work with armor-piercing rounds?"
+### Developer reference
+This document is a developer reference; it is not ingested automatically (no code reads it into ChromaDB or a prompt).
 
 ### For System Prompts
 Key sections (like Armor Mechanics or Ammo Compatibility) can be injected into system prompts when the LLM is working with character sheets or combat scenarios.
 
 ### For GameDataLoader Context
-When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /api/catalog`; the loader no longer imports these JSON files), this schema provides semantic context for what the raw numbers mean in game terms.
+When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /api/catalog`, this schema provides semantic context for what the raw numbers mean in game terms.
 
 ---
 
@@ -327,7 +333,7 @@ When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /
 
 - **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, which has no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
-- **Validation**: every shipped item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`.
+- **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.
 
 ---
@@ -335,9 +341,9 @@ When the `GameDataLoader.ts` accessors return catalog data (hydrated from `GET /
 ## Maintenance
 
 This schema should be updated whenever:
-1. New game data categories are extracted (Gear, Fashion; Lifepath since #260)
+1. A category is added to `CATALOG_CATEGORIES`
 2. TypeScript interfaces are modified
 3. New fields are added to existing data types
 4. Cyberpunk Red errata or supplements change mechanics
 
-**Last Updated**: 2026-11-28 (#260: Lifepath extracted at import)
+**Last Updated**: 2026-11-30 (#256: runtime catalog; Vehicles section)
