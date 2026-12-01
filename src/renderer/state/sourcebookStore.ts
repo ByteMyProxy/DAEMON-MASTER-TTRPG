@@ -4,6 +4,7 @@ import type { DocumentStatus, GameDataStatus } from '@shared/types/rag';
 import { isGameDataFinished, isImportActive } from '@shared/types/rag';
 import { useCatalogStore } from './catalogStore';
 import { useOnboardingStore } from './onboardingStore';
+import type { ListState, ListStatus } from '@/lib/sourcebookRegistry';
 
 export interface SourcebookOverlapEntry {
   document_id: string;
@@ -29,6 +30,8 @@ export async function fetchSourcebookOverlap(id: string): Promise<SourcebookOver
 export interface UploadedSourcebook {
   id: string;
   source_name: string | null;
+  /** #255: the server-projected filename (`projectFilename`), or the staged file name on the optimistic row. */
+  filename?: string | null;
   status: DocumentStatus;
   game_data_status: GameDataStatus;
   enabled: boolean;
@@ -45,6 +48,11 @@ export const EDITION_NOT_INSTALLED_NOTICE = 'The new edition was not installed. 
 
 interface SourcebookState {
   sourcebooks: UploadedSourcebook[];
+  /**
+   * #255 (S1c): whether `sourcebooks` reflects the server list. Set only by fetchSourcebooks ('loaded'/'failed') and a
+   * successful resumeActiveImports list GET ('loaded'); upload, delete, toggle and import never touch it.
+   */
+  listStatus: ListStatus;
   pollingIds: Set<string>;
   loading: boolean;
   error: string | null;
@@ -52,7 +60,7 @@ interface SourcebookState {
   importNotice: string | null;
   catalogVersion: number;
   fetchSourcebooks: () => Promise<void>;
-  /** #254: one list GET, merge, then poll every in-progress import. Single-flight, never rejects, never touches loading/error. */
+  /** #254: one list GET, merge, then poll every in-progress import. Single-flight, never rejects, never touches loading/error; a successful GET sets listStatus 'loaded' (#255 A7). */
   resumeActiveImports: () => Promise<void>;
   uploadSourcebook: (file: File, sourceName: string) => Promise<string>;
   deleteSourcebook: (id: string) => Promise<void>;
@@ -71,6 +79,7 @@ const MAX_BACKOFF_MS = 60_000;
 const POLL_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes of successful polls without progress
 const RESUME_SKIP_MS = 15 * 60 * 1000;  // a timed-out id is not resumed again within this window unless it carries stage
 const BUSY_ERROR = 'The sourcebook is busy, try again later.';
+const LIST_TIMEOUT_MS = 15_000; // A4: a hung list GET ends 'failed' instead of leaving the upload gate closed
 
 // #254: one store-level polling tick for every polled id (gate-4: one GET /api/sourcebooks per tick per tab,
 // backoff on errors, slow while hidden). Module-level so timer handles are not stored in Zustand state.
@@ -153,6 +162,12 @@ export function mergeRows(local: UploadedSourcebook[], server: UploadedSourceboo
   }
   return merged;
 }
+
+/** #255 (S1c): the only way the upload form reads list state; use as `useSourcebookStore(useShallow(selectListState))`. */
+export const selectListState = (s: Pick<SourcebookState, 'listStatus' | 'sourcebooks'>): ListState => ({
+  status: s.listStatus,
+  items: s.sourcebooks,
+});
 
 export const useSourcebookStore = create<SourcebookState>((set, get) => {
   const isLive = (id: string) => get().pollingIds.has(id) && !tombstones.has(id);
@@ -336,6 +351,7 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => {
 
   return {
     sourcebooks: [],
+    listStatus: 'loading',
     pollingIds: new Set(),
     loading: false,
     error: null,
@@ -345,15 +361,20 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => {
     fetchSourcebooks: async () => {
       set({ loading: true, error: null });
       const g0 = gen;
+      // setTimeout (not AbortSignal.timeout) so fake timers can drive it.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), LIST_TIMEOUT_MS);
       try {
-        const data = await apiClient.get<{ sourcebooks: SourcebookListRow[] }>('/api/sourcebooks');
+        const data = await apiClient.get<{ sourcebooks: SourcebookListRow[] }>('/api/sourcebooks', controller.signal);
         // Normalize enabled: SQLite returns 0/1 (number); normalize to boolean for consistency
         const server: UploadedSourcebook[] = (data.sourcebooks ?? []).map(normalizeRow);
-        set(state => ({ sourcebooks: mergeRows(state.sourcebooks, server, mergeCtx(g0)), loading: false }));
+        set(state => ({ sourcebooks: mergeRows(state.sourcebooks, server, mergeCtx(g0)), loading: false, listStatus: 'loaded' }));
         startActive(server, g0);
       } catch (err) {
         console.error('[sourcebookStore] fetchSourcebooks:', err);
-        set({ error: 'Failed to load sourcebooks. Please try again.', loading: false });
+        set({ error: 'Failed to load sourcebooks. Please try again.', loading: false, listStatus: 'failed' });
+      } finally {
+        clearTimeout(timer);
       }
     },
 
@@ -366,7 +387,7 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => {
         try {
           const data = await apiClient.get<{ sourcebooks: SourcebookListRow[] }>('/api/sourcebooks');
           const server: UploadedSourcebook[] = (data?.sourcebooks ?? []).map(normalizeRow);
-          set(state => ({ sourcebooks: mergeRows(state.sourcebooks, server, mergeCtx(g0)) }));
+          set(state => ({ sourcebooks: mergeRows(state.sourcebooks, server, mergeCtx(g0)), listStatus: 'loaded' }));
           startActive(server, g0);
         } catch (err) {
           console.warn('[sourcebookStore] resume failed:', errorName(err));
@@ -413,6 +434,8 @@ export const useSourcebookStore = create<SourcebookState>((set, get) => {
             {
               id: data.id,
               source_name: sourceName,
+              // F5: the staged name, so a re-stage of the same file before the next list compares equal stems.
+              filename: file.name,
               status: 'uploaded' as const,
               game_data_status: 'pending' as const,
               enabled: false,

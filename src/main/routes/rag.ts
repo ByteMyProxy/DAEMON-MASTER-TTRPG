@@ -19,6 +19,7 @@ import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
+import { projectFilename } from '../utils/projectFilename.js';
 import {
   rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, isIngestingName,
   SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
@@ -343,6 +344,15 @@ router.post('/documents/:id/vectorize',
   }
 );
 
+/**
+ * #255 (INFO-rag): the HTTP shape of a documents row: never `file_hash`, `filename` only through `projectFilename`.
+ * Applied at the response, so internal `getDocument`/`listDocuments` callers keep the full row.
+ */
+function publicDocument(doc: Omit<RAGDocument, 'file_hash'> & { file_hash?: unknown }): Omit<RAGDocument, 'file_hash' | 'filename'> & { filename: string | null } {
+  const { file_hash: _fileHash, ...rest } = doc;
+  return { ...rest, filename: projectFilename(rest.filename) };
+}
+
 // GET /api/rag/documents?campaign_id=xxx  OR  ?scope=global
 router.get('/documents', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -351,9 +361,9 @@ router.get('/documents', async (req: Request, res: Response, next: NextFunction)
 
     if (scopeParam === 'global') {
       const documents = svc.db.getDatabase().prepare(
-        "SELECT id, scope, campaign_id, source_name, filename, file_hash, page_count, file_size_bytes, uploaded_at, status, game_data_status, error_message, enabled, source_type, processing_started_at, stage_timings_json, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
-      ).all() as RAGDocument[];
-      res.json({ documents });
+        "SELECT id, scope, campaign_id, source_name, filename, page_count, file_size_bytes, uploaded_at, status, game_data_status, error_message, enabled, source_type, processing_started_at, stage_timings_json, extraction_categories_done, extraction_categories_total FROM documents WHERE scope = 'global' ORDER BY uploaded_at DESC LIMIT 200"
+      ).all() as Omit<RAGDocument, 'file_hash'>[];
+      res.json({ documents: documents.map(publicDocument) });
       return;
     }
 
@@ -366,7 +376,7 @@ router.get('/documents', async (req: Request, res: Response, next: NextFunction)
     }
 
     const documents = await svc.pdfExtractor.listDocuments(campaignId);
-    res.json({ documents });
+    res.json({ documents: documents.map(publicDocument) });
   } catch (error) {
     next(error);
   }
@@ -387,7 +397,7 @@ router.get('/documents/:id', async (req: Request, res: Response, next: NextFunct
       throw new NotFoundError('Document');
     }
 
-    res.json({ document });
+    res.json({ document: publicDocument(document) });
   } catch (error) {
     next(error);
   }

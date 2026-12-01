@@ -1,0 +1,299 @@
+// #255: the synthetic Core catalog that tests use instead of the deleted RTG baseline JSONs.
+// Every row is invented. The only real names are the 12 ICE_TYPES Black ICE names (the type enum needs them) and
+// 'Cracked Skull' (CombatService's aimed-shot x3 rule matches it by name). Every row passes CATALOG_VALIDATORS
+// (syntheticCatalog.test.ts). Test-only: excluded from both tsconfigs and the Docker build context.
+import fs from 'fs';
+import path from 'path';
+import { CATALOG_CATEGORIES } from '../../types/gamedata.js';
+import type { CatalogCategory } from '../../types/gamedata.js';
+import { ICE_TYPES } from '../../types/netrun.js';
+import type { ICEType } from '../../types/netrun.js';
+
+// ── weapons ──────────────────────────────────────────────────────────────────
+export const SYN_WEAPON_MELEE_LIGHT = {
+  name: 'Practice Baton', type: 'melee', damage: '1d6', rof: 2, cost: 40, skill: 'Melee Weapon', concealable: true,
+  availability: 'costly', quality: 'average', description: 'A padded training baton.',
+};
+export const SYN_WEAPON_MELEE_MEDIUM = {
+  name: 'Practice Cleaver', type: 'melee', damage: '2d6', rof: 2, cost: 60, skill: 'Melee Weapon', concealable: false,
+  availability: 'costly', quality: 'average', description: 'A blunt training cleaver.',
+};
+export const SYN_WEAPON_PISTOL = {
+  name: 'Training Sidearm', type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 80, skill: 'Handgun',
+  concealable: true, availability: 'costly', quality: 'average', description: 'A low-power training pistol.',
+};
+
+// ── armor ────────────────────────────────────────────────────────────────────
+export const SYN_BODY_ARMOR = {
+  name: 'Padded Vest', sp: 7, penalty: 0, covers: ['body'], cost: 90, availability: 'premium', description: 'A quilted vest.',
+};
+export const SYN_HEAD_ARMOR = {
+  name: 'Padded Cap', sp: 7, penalty: 0, covers: ['head'], cost: 90, availability: 'premium', description: 'A quilted cap.',
+};
+export const SYN_SHIELD = {
+  name: 'Riot Board', hp: 10, penalty: 0, covers: ['body'], cost: 110, availability: 'premium', description: 'A plastic board.',
+};
+
+// ── cyberware ────────────────────────────────────────────────────────────────
+export const SYN_CYBER_FOUNDATION = {
+  name: 'Synapse Spine', type: 'neuralware', humanity_loss: '2d6', cost: 450, install: 'clinic', foundational: true,
+  slots_provided: 4, description: 'Foundation for synthetic neural options.',
+};
+export const SYN_CYBER_OPTION = {
+  name: 'Reflex Tap', type: 'neuralware', humanity_loss: '1d6', cost: 300, install: 'clinic',
+  requires: SYN_CYBER_FOUNDATION.name, slot_cost: 1, description: 'An option for the Synapse Spine.',
+};
+/** A single-unit item (one install, not a shield or foundation). */
+export const SYN_CYBER_SINGLE = {
+  name: 'Vitals Tag', type: 'fashionware', humanity_loss: '0', cost: 70, install: 'mall', max_per_character: 1,
+  description: 'Shows a vitals readout on the skin.',
+};
+
+// ── critical injuries (2d6 rolls 2-12 per location) ──────────────────────────
+type Injury = {
+  name: string; location: 'body' | 'head'; roll: number; effect: string;
+  quick_fix: string; treatment: string; death_save_penalty: number;
+};
+const inj = (location: 'body' | 'head', roll: number, name: string, quick_fix: string, treatment: string, death_save_penalty: number): Injury =>
+  ({ name, location, roll, effect: `Synthetic effect: ${name}.`, quick_fix, treatment, death_save_penalty });
+
+export const SYN_INJURY_BODY_2 = inj('body', 2, 'Shorn Arm', 'N/A', 'Surgery DV17', 1);
+export const SYN_INJURY_BODY_3 = inj('body', 3, 'Shorn Hand', 'N/A', 'Surgery DV17', 1);
+export const SYN_INJURY_BODY_4 = inj('body', 4, 'Punctured Lung', 'Paramedic DV15', 'Surgery DV15', 1);
+export const SYN_INJURY_BODY_5 = inj('body', 5, 'Cracked Ribcage', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
+export const SYN_INJURY_BODY_6 = inj('body', 6, 'Snapped Forearm', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
+export const SYN_INJURY_BODY_7 = inj('body', 7, 'Lodged Shrapnel', 'First Aid or Paramedic DV13', 'Quick Fix removes Injury Effect permanently', 0);
+export const SYN_INJURY_BODY_8 = inj('body', 8, 'Snapped Shin', 'Paramedic DV13', 'Paramedic DV15 or Surgery DV13', 0);
+export const SYN_INJURY_BODY_9 = inj('body', 9, 'Ripped Tendon', 'First Aid DV10', 'Quick Fix removes Injury Effect permanently', 0);
+export const SYN_INJURY_BODY_10 = inj('body', 10, 'Spine Trauma', 'Paramedic DV15', 'Surgery DV15', 1);
+export const SYN_INJURY_BODY_11 = inj('body', 11, 'Mashed Knuckles', 'First Aid DV10', 'First Aid or Paramedic DV13', 0);
+export const SYN_INJURY_BODY_12 = inj('body', 12, 'Shorn Leg', 'N/A', 'Surgery DV17', 1);
+
+export const SYN_INJURY_HEAD_2 = inj('head', 2, 'Ruined Eye', 'N/A', 'Surgery DV17', 1);
+export const SYN_INJURY_HEAD_3 = inj('head', 3, 'Brain Bruise', 'N/A', 'Surgery DV17', 1);
+export const SYN_INJURY_HEAD_4 = inj('head', 4, 'Split Jaw', 'Paramedic DV13', 'Paramedic or Surgery DV13', 0);
+export const SYN_INJURY_HEAD_5 = inj('head', 5, 'Rattled Brain', 'First Aid DV13', 'Quick Fix removes Injury Effect permanently', 0);
+export const SYN_INJURY_HEAD_6 = inj('head', 6, 'Shattered Nose', 'Paramedic DV13', 'Paramedic or Surgery DV13', 0);
+/** Same name as the body roll 7 row: the two locations are separate injuries. */
+export const SYN_INJURY_HEAD_7 = inj('head', 7, 'Lodged Shrapnel', 'First Aid or Paramedic DV13', 'Quick Fix removes Injury Effect permanently', 0);
+export const SYN_INJURY_HEAD_8 = inj('head', 8, 'Neck Strain', 'Paramedic DV13', 'Paramedic or Surgery DV13', 1);
+/** Real name on purpose: CombatService's aimed-shot x3 rule matches 'cracked skull' (#259). */
+export const SYN_INJURY_CRACKED_SKULL = inj('head', 9, 'Cracked Skull', 'Paramedic DV15', 'Paramedic or Surgery DV15', 1);
+export const SYN_INJURY_HEAD_10 = inj('head', 10, 'Damaged Eardrum', 'Paramedic DV13', 'Surgery DV13', 1);
+export const SYN_INJURY_HEAD_11 = inj('head', 11, 'Torn Scalp', 'First Aid DV10', 'First Aid DV10', 0);
+export const SYN_INJURY_HEAD_12 = inj('head', 12, 'Clipped Ear', 'N/A', 'Surgery DV17', 1);
+
+/** Body rows in roll order (index 0 = roll 2). */
+export const SYN_INJURIES_BODY: readonly Injury[] = [
+  SYN_INJURY_BODY_2, SYN_INJURY_BODY_3, SYN_INJURY_BODY_4, SYN_INJURY_BODY_5, SYN_INJURY_BODY_6, SYN_INJURY_BODY_7,
+  SYN_INJURY_BODY_8, SYN_INJURY_BODY_9, SYN_INJURY_BODY_10, SYN_INJURY_BODY_11, SYN_INJURY_BODY_12,
+];
+/** Head rows in roll order (index 0 = roll 2). */
+export const SYN_INJURIES_HEAD: readonly Injury[] = [
+  SYN_INJURY_HEAD_2, SYN_INJURY_HEAD_3, SYN_INJURY_HEAD_4, SYN_INJURY_HEAD_5, SYN_INJURY_HEAD_6, SYN_INJURY_HEAD_7,
+  SYN_INJURY_HEAD_8, SYN_INJURY_CRACKED_SKULL, SYN_INJURY_HEAD_10, SYN_INJURY_HEAD_11, SYN_INJURY_HEAD_12,
+];
+
+/** The synthetic row at a location and 2d6 roll (2-12). */
+export function synInjury(location: 'body' | 'head', roll: number): Injury {
+  const row = (location === 'body' ? SYN_INJURIES_BODY : SYN_INJURIES_HEAD).find(r => r.roll === roll);
+  if (!row) throw new Error(`no synthetic ${location} injury at roll ${roll}`);
+  return row;
+}
+
+// ── programs ─────────────────────────────────────────────────────────────────
+export const SYN_PROGRAM_BOOSTER = {
+  name: 'Glimmerscan', type: 'booster', class: 'Booster', cost: 120, availability: 'premium', slot_cost: 1,
+  stats: { atk: 0, def: 0, rez: 6 }, effect: 'Adds a synthetic bonus to Pathfinder checks.',
+};
+export const SYN_PROGRAM_DEFENDER = {
+  name: 'Lattice Wall', type: 'defender', class: 'Defender', cost: 160, availability: 'premium', slot_cost: 1,
+  stats: { atk: 0, def: 0, rez: 8 }, effect: 'Absorbs the first synthetic hit each turn.',
+};
+export const SYN_PROGRAM_CYBERDECK = {
+  name: 'Practice Deck', type: 'cyberdeck', class: 'Cyberdeck', cost: 400, availability: 'premium', slot_cost: 0,
+  slots: 6, effect: 'A synthetic training deck.',
+};
+/** Dual-damage attacker: 4d6 vs Black ICE, 2d6 vs other programs. */
+export const SYN_PROGRAM_ATTACKER_DUAL = {
+  name: 'Spikefork', type: 'attacker', class: 'Anti-Program Attacker', cost: 140, availability: 'premium', slot_cost: 1,
+  stats: { atk: 1, def: 0, rez: 0 },
+  effect: 'Deals 4d6 REZ to a Black ICE Program, or 2d6 REZ to a Non-Black ICE Program',
+};
+/** Simple-damage attacker: 3d6 to any program. */
+export const SYN_PROGRAM_ATTACKER_SIMPLE = {
+  name: 'Needlecast', type: 'attacker', class: 'Anti-Program Attacker', cost: 90, availability: 'costly', slot_cost: 1,
+  stats: { atk: 1, def: 0, rez: 0 }, effect: 'Deals 3d6 damage to a Program',
+};
+/** Attacker whose effect has no damage dice. */
+export const SYN_PROGRAM_ATTACKER_NODAMAGE = {
+  name: 'Dullhex', type: 'attacker', class: 'Anti-Program Attacker', cost: 70, availability: 'costly', slot_cost: 1,
+  stats: { atk: 0, def: 0, rez: 0 }, effect: 'Lowers target DEF by 1',
+};
+
+type IceStats = { per: number; spd: number; atk: number; def: number; rez: number };
+// Invented stats (PER/SPD/ATK/DEF 0-20, REZ 1-100); only the type names are real.
+const ICE_STATS: Record<ICEType, IceStats> = {
+  raven: { per: 5, spd: 3, atk: 2, def: 3, rez: 12 },
+  wisp: { per: 3, spd: 5, atk: 3, def: 1, rez: 13 },
+  scorpion: { per: 2, spd: 7, atk: 4, def: 3, rez: 18 },
+  asp: { per: 3, spd: 5, atk: 5, def: 2, rez: 16 },
+  hellhound: { per: 5, spd: 5, atk: 7, def: 5, rez: 22 },
+  skunk: { per: 3, spd: 3, atk: 2, def: 3, rez: 9 },
+  liche: { per: 7, spd: 1, atk: 7, def: 4, rez: 26 },
+  kraken: { per: 5, spd: 3, atk: 9, def: 7, rez: 31 },
+  giant: { per: 1, spd: 3, atk: 9, def: 5, rez: 28 },
+  sabertooth: { per: 7, spd: 5, atk: 7, def: 6, rez: 27 },
+  killer: { per: 3, spd: 9, atk: 7, def: 8, rez: 21 },
+  dragon: { per: 7, spd: 5, atk: 7, def: 9, rez: 32 },
+};
+
+type IceRow = {
+  name: string; type: 'black_ice'; class: string; cost: number; availability: string; slot_cost: number;
+  stats: IceStats; effect: string;
+};
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** One Black ICE row per ICE_TYPES entry: name = capitalised type, slot_cost 2. */
+export const SYN_ICE: Readonly<Record<ICEType, IceRow>> = Object.fromEntries(ICE_TYPES.map((t, i) => [t, {
+  name: capitalise(t), type: 'black_ice', class: 'Synthetic Black ICE', cost: 500 + i * 50, availability: 'expensive',
+  slot_cost: 2, stats: ICE_STATS[t], effect: `Synthetic ${capitalise(t)} effect.`,
+}])) as Record<ICEType, IceRow>;
+
+/** A Black ICE row's stats in world-state node form (`rez: { current, max }`). */
+export function synIceNodeStats(t: ICEType): { per: number; spd: number; atk: number; def: number; rez: { current: number; max: number } } {
+  const s = SYN_ICE[t].stats;
+  return { per: s.per, spd: s.spd, atk: s.atk, def: s.def, rez: { current: s.rez, max: s.rez } };
+}
+
+// ── skills ───────────────────────────────────────────────────────────────────
+export const SYN_SKILL_X2 = {
+  name: 'Zero-G Grappling', stat: 'DEX', category: 'fighting', description: 'A synthetic (x2) skill.', cost_multiplier: 2,
+};
+export const SYN_SKILL_X1 = {
+  name: 'Signal Reading', stat: 'INT', category: 'awareness', description: 'A synthetic ordinary skill.',
+};
+
+// ── the rest ─────────────────────────────────────────────────────────────────
+export const SYN_GEAR = {
+  name: 'Pocket Lamp', category: 'Tools', cost: 20, availability: 'everyday', description: 'A small synthetic lamp.',
+};
+export const SYN_GEAR_2 = {
+  name: 'Fold Ladder', category: 'Tools', cost: 50, availability: 'costly', description: 'A synthetic folding ladder.',
+};
+export const SYN_FASHION = {
+  name: 'Plain Weave Tops', category: 'Tops', style: 'Plain Weave', cost: 20, availability: 'everyday',
+};
+export const SYN_FASHION_2 = {
+  name: 'Plain Weave Footwear', category: 'Footwear', style: 'Plain Weave', cost: 20, availability: 'everyday',
+};
+export const SYN_AMMO = {
+  name: 'Practice Rounds', cost: 10, cost_unit: 'per_10_units', availability: 'cheap', compatible_ammo_types: ['bullet'],
+  effect: 'Synthetic rounds with no special effect.',
+};
+export const SYN_ATTACHMENT = {
+  name: 'Rail Clip', cost: 100, availability: 'premium', slot_cost: 1, eligible_weapons: ['all_ranged'],
+  prevents_concealment: false, effect: 'A synthetic attachment.',
+};
+export const SYN_VEHICLE = {
+  name: 'Delivery Scooter', category: 'Bike', cost: 500, availability: 'luxury', seats: 1, description: 'A synthetic scooter.',
+};
+/** One complete d6 lifepath table (rolls 1-6). */
+export const SYN_LIFEPATH = [1, 2, 3, 4, 5, 6].map(r => ({
+  table: 'synthetic_origin', table_label: 'Synthetic Origin', die: 6, roll_min: r, roll_max: r, result: `Synthetic origin ${r}`,
+}));
+
+/** The whole synthetic Core catalog. No category is empty. */
+export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
+  weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
+  armor: [SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD],
+  cyberware: [SYN_CYBER_FOUNDATION, SYN_CYBER_OPTION, SYN_CYBER_SINGLE],
+  gear: [SYN_GEAR, SYN_GEAR_2],
+  fashion: [SYN_FASHION, SYN_FASHION_2],
+  programs: [
+    SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_CYBERDECK,
+    SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE,
+    ...ICE_TYPES.map(t => SYN_ICE[t]),
+  ],
+  vehicles: [SYN_VEHICLE],
+  skills: [SYN_SKILL_X2, SYN_SKILL_X1],
+  'critical-injuries': [...SYN_INJURIES_BODY, ...SYN_INJURIES_HEAD],
+  ammunition: [SYN_AMMO],
+  'weapon-attachments': [SYN_ATTACHMENT],
+  lifepath: SYN_LIFEPATH,
+};
+
+/** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */
+export function synKey(category: CatalogCategory, row: { name: string }): string {
+  return `${category}:${row.name.toLowerCase()}`;
+}
+
+const CORE_FILE = 'cyberpunk-red.json';
+
+function inside(root: string, p: string): boolean {
+  return p === root || p.startsWith(root + path.sep);
+}
+
+/** Nearest existing entry at or above p (lstat: symlinks count as existing, dangling ones too). */
+function nearestExisting(p: string): string {
+  let cur = p;
+  for (;;) {
+    try {
+      fs.lstatSync(cur);
+      return cur;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) throw new Error('writeSyntheticCore: no existing ancestor');
+    cur = parent;
+  }
+}
+
+/**
+ * Write `<expansionsDir>/cyberpunk-red.json` holding SYNTHETIC_CORE; an override replaces that one category.
+ * SEC (#255 S3): only ever writes inside realpath(DAEMON_TEST_ROOT), checked lexically and through the nearest
+ * existing ancestor before any mkdir; a symlinked (or dangling) target file is refused and the write is `wx`.
+ * Returns the written file path.
+ */
+export function writeSyntheticCore(expansionsDir: string, overrides: Partial<Record<CatalogCategory, readonly unknown[]>> = {}): string {
+  const data: Record<string, unknown> = {};
+  const meta: Record<string, { status: 'success'; count: number }> = {};
+  for (const cat of CATALOG_CATEGORIES) {
+    const rows = overrides[cat] ?? SYNTHETIC_CORE[cat];
+    if (rows.length === 0) throw new Error(`writeSyntheticCore: override for ${cat} is empty`);
+    data[cat] = rows;
+    meta[cat] = { status: 'success', count: rows.length };
+  }
+  // 1. The only accepted root: never cwd or os.tmpdir().
+  const rootEnv = process.env.DAEMON_TEST_ROOT;
+  if (!rootEnv) throw new Error('writeSyntheticCore: DAEMON_TEST_ROOT is unset');
+  const root = fs.realpathSync(rootEnv);
+  // 2. Lexical containment.
+  const target = path.resolve(expansionsDir); // nosemgrep: path-join-resolve-traversal -- test-only helper; contained by the inside(root, ...) checks below (lexical, nearest existing ancestor, post-mkdir) before any fs change (#255 S3)
+  if (!inside(root, target)) throw new Error('writeSyntheticCore: target is outside the test root');
+  // 3. Real containment of the nearest existing ancestor (realpathSync throws on a dangling link).
+  const existing = nearestExisting(target);
+  let realExisting: string;
+  try {
+    realExisting = fs.realpathSync(existing);
+  } catch {
+    throw new Error('writeSyntheticCore: an ancestor of the target does not resolve');
+  }
+  if (!inside(root, realExisting)) throw new Error('writeSyntheticCore: target resolves outside the test root');
+  // 4. Create, then re-check where it resolves.
+  fs.mkdirSync(target, { recursive: true });
+  if (!inside(root, fs.realpathSync(target))) throw new Error('writeSyntheticCore: target resolves outside the test root');
+  // 5. Never follow a link at the file itself.
+  const file = path.join(target, CORE_FILE); // nosemgrep: path-join-resolve-traversal -- target was verified inside DAEMON_TEST_ROOT above; CORE_FILE is a constant and the leaf is lstat-checked and written with 'wx' (#255 S3)
+  try {
+    const st = fs.lstatSync(file);
+    if (st.isSymbolicLink() || !st.isFile()) throw new Error('writeSyntheticCore: refusing a non-regular cyberpunk-red.json');
+    fs.unlinkSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+
+  fs.writeFileSync(file, JSON.stringify({ extraction_metadata: meta, ...data }), { flag: 'wx' });
+  return file;
+}

@@ -1,5 +1,5 @@
 // Issue #286 (plan: .omc/02_plans/resolved/issue-286.md, Phase 2). Uses the app via supertest.
-// Fixture: <per-file DATA_DIR>/expansions/cyberpunk-red.json with the p.725 Bulletproof Shield and an sp 11 body armor.
+// Fixture: <per-file DATA_DIR>/expansions/cyberpunk-red.json = the synthetic Core catalog (#255), armor = a shield + body armor.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'fs';
@@ -7,12 +7,15 @@ import path from 'path';
 import { app, gameDataService, inventoryService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
+import { SYN_BODY_ARMOR, SYN_CYBER_SINGLE, SYN_SHIELD, synKey, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 process.env.NODE_ENV = 'test';
 
-const SHIELD = { name: 'Bulletproof Shield', hp: 10, covers: ['body'], penalty: 0, cost: 100, availability: 'premium' };
-const BODY_ARMOR = { name: 'Light Armorjack', sp: 11, covers: ['body'], penalty: 0, cost: 100, availability: 'premium' };
-const coreFile = path.join(getDataDir(), 'expansions', 'cyberpunk-red.json');
+const expansionsDir = path.join(getDataDir(), 'expansions');
+const coreFile = path.join(expansionsDir, 'cyberpunk-red.json');
+const SHIELD_KEY = synKey('armor', SYN_SHIELD);
+const BODY_ARMOR_KEY = synKey('armor', SYN_BODY_ARMOR);
+const CYBERWARE_KEY = synKey('cyberware', SYN_CYBER_SINGLE);
 
 const baseCharacter = {
   name: 'Shield Bearer',
@@ -23,8 +26,7 @@ const baseCharacter = {
 };
 
 beforeAll(() => {
-  fs.mkdirSync(path.dirname(coreFile), { recursive: true });
-  fs.writeFileSync(coreFile, JSON.stringify({ armor: [SHIELD, BODY_ARMOR] }));
+  writeSyntheticCore(expansionsDir, { armor: [SYN_SHIELD, SYN_BODY_ARMOR] });
   gameDataService.reloadGameData();
 });
 
@@ -53,7 +55,7 @@ describe('PATCH /api/inventory/:characterId/items/:inventoryId shield slot', () 
   });
 
   it("accepts slot 'shield' for a shield", async () => {
-    const shieldId = await buy(characterId, 'armor:bulletproof shield');
+    const shieldId = await buy(characterId, SHIELD_KEY);
     const res = await request(app).patch(`/api/inventory/${characterId}/items/${shieldId}`)
       .send({ equipped: true, slot: 'shield' });
     expect(res.status).toBe(200);
@@ -61,10 +63,10 @@ describe('PATCH /api/inventory/:characterId/items/:inventoryId shield slot', () 
   });
 
   it("a shield PATCHed with slot 'body' leaves equipped body armor equipped", async () => {
-    const bodyId = await buy(characterId, 'armor:light armorjack');
+    const bodyId = await buy(characterId, BODY_ARMOR_KEY);
     const bodyRes = await request(app).patch(`/api/inventory/${characterId}/items/${bodyId}`).send({ equipped: true });
     expect(bodyRes.status).toBe(200);
-    const shieldId = await buy(characterId, 'armor:bulletproof shield');
+    const shieldId = await buy(characterId, SHIELD_KEY);
     const res = await request(app).patch(`/api/inventory/${characterId}/items/${shieldId}`)
       .send({ equipped: true, slot: 'body' });
     expect(res.status).toBe(200);
@@ -76,7 +78,7 @@ describe('PATCH /api/inventory/:characterId/items/:inventoryId shield slot', () 
   });
 
   it("returns 400 for slot 'shield' on a non-shield item", async () => {
-    const bodyId = await buy(characterId, 'armor:light armorjack');
+    const bodyId = await buy(characterId, BODY_ARMOR_KEY);
     const res = await request(app).patch(`/api/inventory/${characterId}/items/${bodyId}`)
       .send({ equipped: true, slot: 'shield' });
     expect(res.status).toBe(400);
@@ -84,14 +86,14 @@ describe('PATCH /api/inventory/:characterId/items/:inventoryId shield slot', () 
   });
 
   it("returns 400 for cyberware with slot 'shield'", async () => {
-    const cwId = await buy(characterId, 'cyberware:biomonitor');
+    const cwId = await buy(characterId, CYBERWARE_KEY);
     const res = await request(app).patch(`/api/inventory/${characterId}/items/${cwId}`)
       .send({ equipped: true, slot: 'shield' });
     expect(res.status).toBe(400);
   });
 
   it("returns 400 for cyberware with slot 'head' (forced slots narrowed to left|right)", async () => {
-    const cwId = await buy(characterId, 'cyberware:biomonitor');
+    const cwId = await buy(characterId, CYBERWARE_KEY);
     const res = await request(app).patch(`/api/inventory/${characterId}/items/${cwId}`)
       .send({ equipped: true, slot: 'head' });
     expect(res.status).toBe(400);
@@ -106,7 +108,7 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
     const data = {
       ...baseCharacter,
       name: 'Shield Exporter',
-      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Bulletproof Shield' },
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: SYN_SHIELD.name },
     };
     const libraryId = await createCharacter(data);
     expect(inventoryService.getShieldStatus(libraryId).shields).toHaveLength(1);
@@ -125,16 +127,16 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
     const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
     expect(res.status).toBe(201);
     const exportedId = res.body.id as string;
-    const shieldRows = inventoryService.getInventory(exportedId).filter(r => r.item_key === 'armor:Bulletproof Shield');
+    const shieldRows = inventoryService.getInventory(exportedId).filter(r => r.item_key === `armor:${SYN_SHIELD.name}`);
     expect(shieldRows).toHaveLength(1);
-    expect(inventoryService.getShieldStatus(exportedId).shields).toEqual([expect.objectContaining({ current: 3, max: 10 })]);
+    expect(inventoryService.getShieldStatus(exportedId).shields).toEqual([expect.objectContaining({ current: SYN_SHIELD.hp - 7, max: SYN_SHIELD.hp })]);
   });
 
   it('succeeds when the campaign shield left the catalog, and the library copy gets the cloned inventory', async () => {
     const data = {
       ...baseCharacter,
       name: 'Orphan Shield Exporter',
-      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Bulletproof Shield' },
+      armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: SYN_SHIELD.name },
     };
     const libraryId = await createCharacter(data);
     const campRes = await request(app).post('/api/campaigns').send({ name: 'Orphan Shield Export', tone: 'gritty' });
@@ -145,17 +147,17 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
     expect(campaignCharId).toBeTruthy();
 
     // The shield leaves the catalog (sourcebook deleted or corrected away).
-    fs.writeFileSync(coreFile, JSON.stringify({ armor: [BODY_ARMOR] }));
+    writeSyntheticCore(expansionsDir, { armor: [SYN_BODY_ARMOR] });
     gameDataService.reloadGameData();
     try {
       const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
       expect(res.status).toBe(201);
       const exportedId = res.body.id as string;
       const rows = inventoryService.getInventory(exportedId);
-      expect(rows.map(r => r.item_key)).toEqual(['armor:Bulletproof Shield']);
+      expect(rows.map(r => r.item_key)).toEqual([`armor:${SYN_SHIELD.name}`]);
       expect(inventoryService.getBalance(exportedId)).toBe(2550);
     } finally {
-      fs.writeFileSync(coreFile, JSON.stringify({ armor: [SHIELD, BODY_ARMOR] }));
+      writeSyntheticCore(expansionsDir, { armor: [SYN_SHIELD, SYN_BODY_ARMOR] });
       gameDataService.reloadGameData();
     }
   });

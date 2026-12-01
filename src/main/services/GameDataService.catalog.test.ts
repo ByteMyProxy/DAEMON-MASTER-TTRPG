@@ -380,7 +380,7 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
     expect(names(svc.getPrograms())).toEqual(['Killer']);
   });
 
-  it('skipBase + zero valid core programs -> generic category fallback (until #255)', () => {
+  it('skipBase + zero valid core programs -> generic category fallback (injected base dir only)', () => {
     const { svc } = setup({
       base: { programs: [HELLHOUND, KILLER, ARMORER] },
       expansions: { 'cyberpunk-red': { weapons: [W], programs: [noStats(HELLHOUND), noStats(KILLER)] } },

@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { GameDataService } from '../../main/services/GameDataService.js';
+import {
+  SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD, SYN_ICE, SYN_PROGRAM_BOOSTER, SYN_WEAPON_PISTOL,
+  SYN_CYBER_FOUNDATION, SYN_SKILL_X1, SYN_SKILL_X2, SYN_INJURY_CRACKED_SKULL, synInjury, writeSyntheticCore,
+} from './__fixtures__/syntheticCatalog.js';
+import type { NetrunnerProgram } from '../types/gamedata.js';
 import {
   setCatalogSnapshot,
   getWeapons,
@@ -23,25 +27,26 @@ import {
   getLifepath
 } from './GameDataLoader.js';
 
-// The loader starts empty (#250): seed it from the real base catalog via GameDataService.
-// A temp empty expansionsDir keeps a local data/expansions/cyberpunk-red.json from flipping skipBase.
-// #255 replaces this seed with fixtures.
-let expansionsDir: string;
+// The loader starts empty (#250): seed it from the synthetic Core catalog (#255) through GameDataService, in a dir
+// under this file's DATA_DIR.
+let rootDir: string;
 let baseCatalog: ReturnType<GameDataService['getAll']>;
 
+const SYN_PROGRAMS = SYNTHETIC_CORE.programs as NetrunnerProgram[];
+const countOfType = (t: NetrunnerProgram['type']) => SYN_PROGRAMS.filter(p => p.type === t).length;
+
 beforeAll(() => {
-  expansionsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gdl-test-expansions-'));
-  const svc = new GameDataService(undefined, {
-    baseDataDir: path.resolve(__dirname, 'cyberpunk-red'),
-    expansionsDir,
-  });
+  rootDir = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'gdl-test-'));
+  const expansionsDir = path.join(rootDir, 'expansions');
+  writeSyntheticCore(expansionsDir);
+  const svc = new GameDataService(undefined, { expansionsDir });
   svc.init();
   baseCatalog = svc.getAll();
   setCatalogSnapshot(baseCatalog);
 });
 
 afterAll(() => {
-  fs.rmSync(expansionsDir, { recursive: true, force: true });
+  fs.rmSync(rootDir, { recursive: true, force: true });
 });
 
 describe('GameDataLoader', () => {
@@ -64,15 +69,17 @@ describe('GameDataLoader', () => {
   });
 
   describe('getArmor', () => {
-    // Base armor.json is intentionally empty and there is no runtime template fill (#353), so with no armor
-    // expansion imported armor is empty. The armor item shape is covered by catalogGuards.test.ts.
-    it('returns an array (may be empty when expansion data is the source)', () => {
-      const armor = getArmor();
-      expect(Array.isArray(armor)).toBe(true);
+    it('returns the imported Core armor rows', () => {
+      expect(getArmor().map(a => a.name)).toEqual([SYN_BODY_ARMOR.name, SYN_HEAD_ARMOR.name, SYN_SHIELD.name]);
     });
 
-    it('is empty with no armor imported (no runtime template fill, #353)', () => {
-      expect(getArmor()).toEqual([]);
+    it('is empty with no armor in the snapshot (no runtime template fill, #353)', () => {
+      try {
+        setCatalogSnapshot({ ...baseCatalog, armor: [] });
+        expect(getArmor()).toEqual([]);
+      } finally {
+        setCatalogSnapshot(baseCatalog);
+      }
     });
   });
 
@@ -96,7 +103,7 @@ describe('GameDataLoader', () => {
     it('returns an array of programs', () => {
       const programs = getNetrunnerPrograms();
       expect(Array.isArray(programs)).toBe(true);
-      expect(programs.length).toBe(40);
+      expect(programs.length).toBe(SYN_PROGRAMS.length);
     });
 
     it('validates program structure', () => {
@@ -186,7 +193,7 @@ describe('GameDataLoader', () => {
   describe('getProgramsByType', () => {
     it('returns only boosters', () => {
       const boosters = getProgramsByType('booster');
-      expect(boosters.length).toBe(4);
+      expect(boosters.length).toBe(countOfType('booster'));
       boosters.forEach(program => {
         expect(program.type).toBe('booster');
       });
@@ -194,7 +201,7 @@ describe('GameDataLoader', () => {
 
     it('returns only defenders', () => {
       const defenders = getProgramsByType('defender');
-      expect(defenders.length).toBe(3);
+      expect(defenders.length).toBe(countOfType('defender'));
       defenders.forEach(program => {
         expect(program.type).toBe('defender');
       });
@@ -202,7 +209,7 @@ describe('GameDataLoader', () => {
 
     it('returns only attackers', () => {
       const attackers = getProgramsByType('attacker');
-      expect(attackers.length).toBe(9);
+      expect(attackers.length).toBe(countOfType('attacker'));
       attackers.forEach(program => {
         expect(program.type).toBe('attacker');
       });
@@ -229,25 +236,25 @@ describe('GameDataLoader', () => {
     it('returns correct Black ICE names', () => {
       const blackICE = getBlackICE();
       const names = blackICE.map(ice => ice.name);
-      expect(names).toContain('Kraken');
-      expect(names).toContain('Dragon');
-      expect(names).toContain('Killer');
-      expect(names).toContain('Sabertooth');
+      expect(names).toContain(SYN_ICE.kraken.name);
+      expect(names).toContain(SYN_ICE.dragon.name);
+      expect(names).toContain(SYN_ICE.killer.name);
+      expect(names).toContain(SYN_ICE.sabertooth.name);
     });
   });
 
   describe('getProgramByName', () => {
     it('finds program by exact name', () => {
-      const program = getProgramByName('Eraser');
+      const program = getProgramByName(SYN_PROGRAM_BOOSTER.name);
       expect(program).toBeDefined();
-      expect(program?.name).toBe('Eraser');
+      expect(program?.name).toBe(SYN_PROGRAM_BOOSTER.name);
       expect(program?.type).toBe('booster');
     });
 
     it('finds Black ICE by name', () => {
-      const program = getProgramByName('Kraken');
+      const program = getProgramByName(SYN_ICE.kraken.name);
       expect(program).toBeDefined();
-      expect(program?.name).toBe('Kraken');
+      expect(program?.name).toBe(SYN_ICE.kraken.name);
       expect(program?.type).toBe('black_ice');
     });
 
@@ -257,16 +264,16 @@ describe('GameDataLoader', () => {
     });
 
     it('is case-sensitive', () => {
-      const program = getProgramByName('eraser');
+      const program = getProgramByName(SYN_PROGRAM_BOOSTER.name.toLowerCase());
       expect(program).toBeUndefined();
     });
   });
 
   describe('getWeaponByName', () => {
     it('finds weapon by exact name', () => {
-      const weapon = getWeaponByName('Medium Pistol');
+      const weapon = getWeaponByName(SYN_WEAPON_PISTOL.name);
       expect(weapon).toBeDefined();
-      expect(weapon?.name).toBe('Medium Pistol');
+      expect(weapon?.name).toBe(SYN_WEAPON_PISTOL.name);
     });
 
     it('returns undefined for non-existent weapon', () => {
@@ -277,9 +284,9 @@ describe('GameDataLoader', () => {
 
   describe('getCyberwareByName', () => {
     it('finds cyberware by exact name', () => {
-      const cyberware = getCyberwareByName('Neural Link');
+      const cyberware = getCyberwareByName(SYN_CYBER_FOUNDATION.name);
       expect(cyberware).toBeDefined();
-      expect(cyberware?.name).toBe('Neural Link');
+      expect(cyberware?.name).toBe(SYN_CYBER_FOUNDATION.name);
     });
   });
 
@@ -295,10 +302,10 @@ describe('GameDataLoader', () => {
 
   describe('getCyberwareOptions', () => {
     it('returns options for a foundation', () => {
-      const options = getCyberwareOptions('Neural Link');
-      expect(Array.isArray(options)).toBe(true);
+      const options = getCyberwareOptions(SYN_CYBER_FOUNDATION.name);
+      expect(options.length).toBeGreaterThan(0);
       options.forEach(item => {
-        expect(item.requires).toBe('Neural Link');
+        expect(item.requires).toBe(SYN_CYBER_FOUNDATION.name);
       });
     });
   });
@@ -312,30 +319,30 @@ describe('GameDataLoader', () => {
         expect(records.filter(r => r.location === location).map(r => r.roll).sort((a, b) => a - b))
           .toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
       }
-      // PDF: body 2 Dismembered Arm, body 12 Dismembered Leg, head 2 Lost Eye, head 12 Lost Ear
-      expect(records.find(r => r.location === 'body' && r.roll === 2)?.name).toBe('Dismembered Arm');
-      expect(records.find(r => r.location === 'body' && r.roll === 12)?.name).toBe('Dismembered Leg');
-      expect(records.find(r => r.location === 'head' && r.roll === 2)?.name).toBe('Lost Eye');
-      expect(records.find(r => r.location === 'head' && r.roll === 12)?.name).toBe('Lost Ear');
+      expect(records.find(r => r.location === 'body' && r.roll === 2)?.name).toBe(synInjury('body', 2).name);
+      expect(records.find(r => r.location === 'body' && r.roll === 12)?.name).toBe(synInjury('body', 12).name);
+      expect(records.find(r => r.location === 'head' && r.roll === 2)?.name).toBe(synInjury('head', 2).name);
+      expect(records.find(r => r.location === 'head' && r.roll === 12)?.name).toBe(synInjury('head', 12).name);
     });
   });
 
   describe('getCriticalInjury', () => {
-    it('returns the PDF body roll 7 record with quick_fix and treatment text', () => {
+    it('returns the body roll 7 record with quick_fix and treatment text', () => {
       const injury = getCriticalInjury('body', 7);
-      expect(injury.name).toBe('Foreign Object');
-      expect(injury.quick_fix).toBe('First Aid or Paramedic DV13');
-      expect(injury.treatment).toBe('Quick Fix removes Injury Effect permanently');
-      expect(injury.death_save_penalty).toBe(0);
+      const row = synInjury('body', 7);
+      expect(injury.name).toBe(row.name);
+      expect(injury.quick_fix).toBe(row.quick_fix);
+      expect(injury.treatment).toBe(row.treatment);
+      expect(injury.death_save_penalty).toBe(row.death_save_penalty);
       expect(injury).not.toHaveProperty('treatment_dv');
     });
 
-    it('returns the PDF head roll 9 record (Cracked Skull, penalty 1)', () => {
+    it('returns the head roll 9 record (Cracked Skull)', () => {
       const injury = getCriticalInjury('head', 9);
       expect(injury.name).toBe('Cracked Skull');
-      expect(injury.quick_fix).toBe('Paramedic DV15');
-      expect(injury.treatment).toBe('Paramedic or Surgery DV15');
-      expect(injury.death_save_penalty).toBe(1);
+      expect(injury.quick_fix).toBe(SYN_INJURY_CRACKED_SKULL.quick_fix);
+      expect(injury.treatment).toBe(SYN_INJURY_CRACKED_SKULL.treatment);
+      expect(injury.death_save_penalty).toBe(SYN_INJURY_CRACKED_SKULL.death_save_penalty);
     });
 
     it('clamps roll to the 2-12 range', () => {
@@ -353,32 +360,39 @@ describe('GameDataLoader', () => {
   });
 
   describe('getSkillCostMultiplier (catalog-driven (x2))', () => {
-    it('is 2 for the base-catalog (x2) skills, case-insensitive and for specialisation variants', () => {
-      expect(getSkillCostMultiplier('Martial Arts')).toBe(2);
-      expect(getSkillCostMultiplier('martial arts')).toBe(2);
-      expect(getSkillCostMultiplier('Martial Arts (Karate)')).toBe(2);
-      expect(getSkillCostMultiplier('Autofire')).toBe(2);
+    it('is 2 for the catalog (x2) skills, case-insensitive and for specialisation variants', () => {
+      expect(getSkillCostMultiplier(SYN_SKILL_X2.name)).toBe(2);
+      expect(getSkillCostMultiplier(SYN_SKILL_X2.name.toLowerCase())).toBe(2);
+    });
+
+    it('a specialisation variant takes its base skill multiplier (base names are SPECIALISATION_BASES)', () => {
+      try {
+        setCatalogSnapshot({ skills: [{ name: 'Language', stat: 'INT', category: 'education', description: 'x', cost_multiplier: 2 }] });
+        expect(getSkillCostMultiplier('Language (Synthetic)')).toBe(2);
+      } finally {
+        setCatalogSnapshot(baseCatalog);
+      }
     });
 
     it('is 1 for typical and unknown skills', () => {
-      expect(getSkillCostMultiplier('Handgun')).toBe(1);
+      expect(getSkillCostMultiplier(SYN_SKILL_X1.name)).toBe(1);
       expect(getSkillCostMultiplier('No Such Skill')).toBe(1);
     });
 
     it('rebuilds the map after a new snapshot', () => {
       try {
         setCatalogSnapshot({ skills: [
-          { name: 'Handgun', stat: 'REF', category: 'ranged_weapon', description: 'x', cost_multiplier: 2 },
-          { name: 'Martial Arts', stat: 'DEX', category: 'fighting', description: 'x' },
+          { ...SYN_SKILL_X1, cost_multiplier: 2 },
+          { ...SYN_SKILL_X2, cost_multiplier: undefined },
         ] });
-        expect(getSkillCostMultiplier('Handgun')).toBe(2);
-        expect(getSkillCostMultiplier('Martial Arts')).toBe(1);
+        expect(getSkillCostMultiplier(SYN_SKILL_X1.name)).toBe(2);
+        expect(getSkillCostMultiplier(SYN_SKILL_X2.name)).toBe(1);
         setCatalogSnapshot({ skills: [] });
-        expect(getSkillCostMultiplier('Handgun')).toBe(1);
+        expect(getSkillCostMultiplier(SYN_SKILL_X1.name)).toBe(1);
       } finally {
         setCatalogSnapshot(baseCatalog);
       }
-      expect(getSkillCostMultiplier('Martial Arts')).toBe(2);
+      expect(getSkillCostMultiplier(SYN_SKILL_X2.name)).toBe(2);
     });
   });
 

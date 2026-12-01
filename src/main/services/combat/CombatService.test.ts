@@ -8,9 +8,10 @@ import fs from 'fs';
 import path from 'path';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import { synInjury, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
-const TEST_DIR = './test-data-combat';
-const TEST_DB = path.join(TEST_DIR, 'test.sqlite');
+// #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
+let TEST_DIR: string;
 
 let db: DatabaseService;
 let campaignManager: CampaignManager;
@@ -49,11 +50,10 @@ async function createCampaignWithCharacter(hp: number = 40, bodySp: number = 11,
 }
 
 beforeEach(() => {
-  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
-  fs.mkdirSync(TEST_DIR, { recursive: true });
-  db = new DatabaseService(TEST_DB);
+  TEST_DIR = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'combat-'));
+  db = new DatabaseService(path.join(TEST_DIR, 'test.sqlite'));
   campaignManager = new CampaignManager(db, TEST_DIR);
-  // Real base catalog; temp expansionsDir so a local data/expansions/cyberpunk-red.json can't flip skipBase
+  writeSyntheticCore(path.join(TEST_DIR, 'expansions'));
   const gameDataService = new GameDataService(undefined, { expansionsDir: path.join(TEST_DIR, 'expansions') });
   gameDataService.init();
   service = new CombatService(db, campaignManager, gameDataService, TEST_DIR);
@@ -61,7 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   db.close();
-  if (fs.existsSync(TEST_DIR)) fs.rmSync(TEST_DIR, { recursive: true });
+  fs.rmSync(TEST_DIR, { recursive: true, force: true });
 });
 
 describe('CombatService', () => {
@@ -94,13 +94,13 @@ describe('CombatService', () => {
 
     it('assigns a critical injury when two or more damage dice show 6', async () => {
       const campaign = await createCampaignWithCharacter(5, 0);
-      // d10=8 (hit), damage: 3d6=[6,6,6]=18, injury 2d6=[2,3]=5 (Broken Ribs)
+      // d10=8 (hit), damage: 3d6=[6,6,6]=18, injury 2d6=[2,3]=5 (synthetic body roll 5)
       const rng = createSeededRng([8, 6, 6, 6, 2, 3]);
       const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
       expect(result.hp_after).toBe(0);
       expect(result.death_save_required).toBe(true);
       expect(result.critical_injury).toBeDefined();
-      expect(result.critical_injury!.name).toBe('Broken Ribs');
+      expect(result.critical_injury!.name).toBe(synInjury('body', 5).name);
       expect(result.critical_injury!.body_part).toBe('body');
       expect(result.critical_injury!.treated).toBe(false);
     });
@@ -169,17 +169,19 @@ describe('CombatService', () => {
   });
 
   describe('treatInjury', () => {
-    it('Quick Fixes a Broken Arm (Paramedic DV13) on success', async () => {
+    it('Quick Fixes the body roll 6 injury (Paramedic DV13) on success', async () => {
       const campaign = await createCampaignWithCharacter(5, 0);
-      // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, injury 2d6=[3,3]=6 (Broken Arm)
+      const row = synInjury('body', 6);
+      expect(row.quick_fix).toBe('Paramedic DV13');
+      // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, injury 2d6=[3,3]=6
       const rng1 = createSeededRng([8, 6, 6, 6, 3, 3]);
       const attackResult = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
-      expect(attackResult.critical_injury!.name).toBe('Broken Arm');
+      expect(attackResult.critical_injury!.name).toBe(row.name);
 
       // Quick Fix: d10=9, total = TECH (default 5) + Paramedic 6 + 9 = 20 vs DV13 => success
       const rng2 = createSeededRng([9]);
       const treatResult = await service.treatInjury(campaign.id, {
-        injuryName: 'Broken Arm', bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 6,
+        injuryName: row.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 6,
       }, rng2);
       expect(treatResult.success).toBe(true);
       expect(treatResult.dv).toBe(13);

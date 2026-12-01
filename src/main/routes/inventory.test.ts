@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import request from 'supertest';
-import { app } from '../server.js';
+import path from 'path';
+import { app, gameDataService } from '../server.js';
+import { getDataDir } from '../utils/dataDir.js';
+import { SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, synKey, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { validateCheckout, validateWishlist } from '../../shared/schemas/inventory.js';
 
 process.env.NODE_ENV = 'test';
@@ -17,9 +20,16 @@ const validCharacter = {
   skills: [], cyberware: [], gear: [], weapons: [],
 };
 
-// Item that exists in the base catalog (Light Melee Weapon, cost 50eb).
-// Pattern requires lowercase: '^[a-z]+:[a-z0-9 _-]+$'. Lookup is case-insensitive.
-const KNOWN_ITEM_KEY = 'weapons:light melee weapon';
+// Item of the synthetic Core catalog (#255). Pattern requires lowercase: '^[a-z]+:[a-z0-9 _-]+$'. Lookup is
+// case-insensitive.
+const KNOWN_ITEM = SYN_WEAPON_MELEE_LIGHT;
+const KNOWN_ITEM_KEY = synKey('weapons', KNOWN_ITEM);
+
+// File scope, so it runs before every describe-level hook: the app singleton reads this file's DATA_DIR.
+beforeAll(() => {
+  writeSyntheticCore(path.join(getDataDir(), 'expansions'));
+  gameDataService.reloadGameData();
+});
 
 describe('Inventory API', () => {
   let characterId: string;
@@ -155,10 +165,10 @@ describe('Inventory API', () => {
       .send({ items: [{ itemKey: KNOWN_ITEM_KEY, quantity: 1 }], source: 'street' });
     expect(res.status).toBe(201);
     expect(res.body.items).toHaveLength(1);
-    expect(res.body.items[0].item_name).toBe('Light Melee Weapon');
-    // Server-derived price: 50eb
-    expect(res.body.items[0].purchase_price).toBe(50);
-    expect(res.body.newBalance).toBe(balanceBefore - 50);
+    expect(res.body.items[0].item_name).toBe(KNOWN_ITEM.name);
+    // Server-derived price
+    expect(res.body.items[0].purchase_price).toBe(KNOWN_ITEM.cost);
+    expect(res.body.newBalance).toBe(balanceBefore - KNOWN_ITEM.cost);
   });
 
   it('POST /checkout - rejects unknown item key', async () => {
@@ -202,9 +212,9 @@ describe('Inventory API', () => {
       .post(`/api/inventory/${characterId}/sell`)
       .send({ inventoryId });
     expect(sellRes.status).toBe(200);
-    // Full price returned (50eb), not half
-    expect(sellRes.body.sellPrice).toBe(50);
-    expect(sellRes.body.newBalance).toBe(balanceAfterBuy + 50);
+    // Full price returned, not half
+    expect(sellRes.body.sellPrice).toBe(KNOWN_ITEM.cost);
+    expect(sellRes.body.newBalance).toBe(balanceAfterBuy + KNOWN_ITEM.cost);
   });
 
   it('POST /sell - returns 404 for non-existent inventory item', async () => {
@@ -266,7 +276,7 @@ describe('Inventory API', () => {
       .post(`/api/inventory/${characterId}/wishlist`)
       .send({ itemKey: KNOWN_ITEM_KEY });
     expect(addRes.status).toBe(201);
-    expect(addRes.body.item_name).toBe('Light Melee Weapon');
+    expect(addRes.body.item_name).toBe(KNOWN_ITEM.name);
     // item_key stored as supplied (lowercase), item_name comes from catalog
     expect(addRes.body.item_key).toBe(KNOWN_ITEM_KEY);
 
@@ -286,7 +296,7 @@ describe('Inventory API', () => {
     // Add first
     const addRes = await request(app)
       .post(`/api/inventory/${characterId}/wishlist`)
-      .send({ itemKey: 'weapons:medium melee weapon' });
+      .send({ itemKey: synKey('weapons', SYN_WEAPON_MELEE_MEDIUM) });
     expect(addRes.status).toBe(201);
     const wishlistItemId = addRes.body.id;
 

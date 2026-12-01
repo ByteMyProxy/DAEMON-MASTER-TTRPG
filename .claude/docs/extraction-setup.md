@@ -10,11 +10,13 @@ Importing a sourcebook (`POST /api/sourcebooks/import`, or the Sourcebooks windo
 2. **Conversion**: the PDF is converted to markdown by the Docling sidecar (`DoclingHttpConverter`). Converter selection lives in `src/main/services/pdf/index.ts`: `DOCLING_URL`/`PDF_CONVERTER=docling-http` picks the sidecar, with `ClaudeDoclingConverter` (Docling MCP via `.mcp.json`) and `PdfParseConverter` as fallbacks. Heading artifacts from stylized fonts are normalized after conversion.
 3. **Cache**: the markdown is cached under `data/sourcebook-md/` so re-chunking and re-extraction do not need the PDF converted again.
 4. **Vectorization**: markdown is chunked, embedded by TEI (`mxbai-embed-large-v1`), and stored in ChromaDB; a BM25 (FTS5) index is built alongside.
-5. **Extraction**: `GameDataExtractor` uses the LLM to pull items out of the markdown for the categories the sourcebook is expected to contain (see `src/shared/data/cyberpunk-red/sourcebook-registry.json`). Results are validated, normalized, and deduplicated, and stored as expansions under `data/expansions/`.
+5. **Extraction**: `GameDataExtractor` uses the LLM to pull items out of the markdown for the catalog categories. Results are validated, normalized, and deduplicated, and stored as expansions under `data/expansions/`.
 
 Extraction categories: `weapons`, `armor`, `cyberware`, `gear`, `fashion`, `programs`, `vehicles`.
 
 Progress is available at `GET /api/sourcebooks/:id/status`.
+
+The upload form suggests a slug and a display name from the filename, using the optional hint table `src/shared/data/sourcebook-registry.json` (read only through `src/renderer/lib/sourcebookRegistry.ts`). Extraction does not read that table; a book missing from it imports the same way under a slug derived from its filename.
 
 ## Prerequisites
 

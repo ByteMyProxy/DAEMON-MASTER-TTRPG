@@ -4,10 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiClient } from '@/lib/api';
-import registryData from '@shared/data/cyberpunk-red/sourcebook-registry.json';
-import type { SourcebookRegistryEntry } from '@shared/types/sourcebook-registry';
-
-const registry = registryData as SourcebookRegistryEntry[];
+import { displayNameFor } from '@/lib/sourcebookRegistry';
 
 interface CacheEntry {
   id: string;
@@ -20,10 +17,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function displayName(sourceName: string): string {
-  return registry.find(e => e.slug === sourceName)?.display_name ?? sourceName;
 }
 
 export function SourcebookCacheCard() {
@@ -60,7 +53,7 @@ export function SourcebookCacheCard() {
   };
 
   const filtered = entries.filter(e =>
-    displayName(e.source_name).toLowerCase().includes(filter.toLowerCase()) ||
+    displayNameFor(e.source_name).toLowerCase().includes(filter.toLowerCase()) ||
     e.source_name.toLowerCase().includes(filter.toLowerCase())
   );
 
@@ -102,7 +95,7 @@ export function SourcebookCacheCard() {
             {filtered.map(entry => (
               <div key={entry.id} className="flex items-center justify-between py-2.5">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-text truncate">{displayName(entry.source_name)}</p>
+                  <p className="text-sm font-medium text-text truncate">{displayNameFor(entry.source_name)}</p>
                   <p className="text-xs text-text-muted">
                     {formatBytes(entry.cache_size_bytes)} · cached {new Date(entry.cached_at).toLocaleDateString()}
                   </p>
