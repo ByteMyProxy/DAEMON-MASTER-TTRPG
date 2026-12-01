@@ -1,5 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
+
+/** multer 2.x accepts `defParamCharset` (passed to busboy); @types/multer does not declare it yet. */
+type MulterOptionsWithCharset = multer.Options & { defParamCharset?: string };
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -46,6 +49,9 @@ const storage = multer.diskStorage({
 export const RAG_UPLOAD_FILE_LIMIT = MAX_INDEX_MD_BYTES;
 const upload = multer({
   storage,
+  // Browsers send the multipart filename as raw UTF-8; multer's default (latin1) stored mojibake, which #255 now
+  // shows as the book name and compares in the upload gate (epic #249 final review).
+  defParamCharset: 'utf8',
   limits: {
     fileSize: RAG_UPLOAD_FILE_LIMIT,
     files: 1
@@ -61,7 +67,7 @@ const upload = multer({
       cb(new ValidationError('Only Markdown files are accepted'));
     }
   }
-});
+} as MulterOptionsWithCharset);
 
 const vectorizeRateLimit = rateLimit({
   windowMs: 60000,

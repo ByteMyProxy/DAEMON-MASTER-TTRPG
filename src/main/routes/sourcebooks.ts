@@ -1,6 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { importAuthMiddleware } from '../middleware/importAuth.js';
 import multer from 'multer';
+
+/** multer 2.x accepts `defParamCharset` (passed to busboy); @types/multer does not declare it yet. */
+type MulterOptionsWithCharset = multer.Options & { defParamCharset?: string };
 import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
@@ -117,6 +120,9 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
+  // Browsers send the multipart filename as raw UTF-8; multer's default (latin1) stored mojibake, which #255 now
+  // shows as the book name and compares in the upload gate (epic #249 final review).
+  defParamCharset: 'utf8',
   limits: { fileSize: parseInt(process.env.MAX_PDF_SIZE_MB || '500', 10) * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
@@ -129,7 +135,7 @@ const upload = multer({
       cb(new ValidationError('Only PDF and Markdown files are accepted'));
     }
   }
-});
+} as MulterOptionsWithCharset);
 
 /** Fixed text stored in documents.error_message for a duplicate upload's orphan placeholder row. */
 const DUPLICATE_IMPORT_MESSAGE = 'This sourcebook has already been imported.';
