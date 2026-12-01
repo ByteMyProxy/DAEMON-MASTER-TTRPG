@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
+import { activeSpeedBonus } from './speedBonus'
 import type { PlayerRollBlock } from '@shared/types/chat'
 import { RollFeedback } from './RollFeedback'
 import { rollSkillCheck } from '@/lib/diceClient'
@@ -80,23 +81,24 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
   }
 
   function handleCombatAction(action: 'defend' | 'slide') {
-    const speedyBonus = action === 'slide' &&
-      (state?.programs ?? ([] as ActiveProgram[])).some((p: ActiveProgram) => p.name === 'Speedy Gonzalvez' && p.status === 'rezzed')
-      ? 2 : 0
     const labels = {
       defend: `Defend vs ${ice?.name ?? 'ICE'} ATK`,
-      slide: speedyBonus > 0
-        ? `Slide vs ${ice?.name ?? 'ICE'} PER [+${speedyBonus} Speedy Gonzalvez]`
-        : `Slide vs ${ice?.name ?? 'ICE'} PER`,
+      slide: `Slide vs ${ice?.name ?? 'ICE'} PER`,
     }
-    const rollBlock = rollSkillCheck(labels[action], interfaceRank, 0, speedyBonus)
+    const rollBlock = rollSkillCheck(labels[action], interfaceRank, 0, 0)
     setPendingRoll(rollBlock)
     // Slide is now GM-driven (same pipeline as Attack/Defend):
     // player sends the roll card to the GM, GM emits the ice_combat fence, backend resolves.
   }
 
   function handleInitiative() {
-    const rollBlock = rollSkillCheck(`Initiative vs ${ice?.name ?? 'ICE'}`, interfaceRank, 0, 0)
+    // #411: the encounter check is Interface + any active SPEED bonus + 1d10 vs the ICE's SPD + 1d10 (Core Rulebook
+    // PDF p.206); a rezzed Speedy Gonzalvez adds +2 Speed (PDF p.204).
+    const speedBonus = activeSpeedBonus(state?.programs)
+    const label = speedBonus > 0
+      ? `Initiative vs ${ice?.name ?? 'ICE'} SPD [+${speedBonus} Speedy Gonzalvez]`
+      : `Initiative vs ${ice?.name ?? 'ICE'}`
+    const rollBlock = rollSkillCheck(label, interfaceRank, 0, speedBonus)
     setPendingRoll(rollBlock)
   }
 

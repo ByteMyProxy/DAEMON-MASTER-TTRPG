@@ -206,7 +206,7 @@ The `interface_ability` fence triggers the backend to deduct `net_actions_remain
 | **Eraser** | Cloak checks (+2) |
 | **See Ya** | Pathfinder checks (+2) |
 | **Worm** | Backdoor checks (+2) |
-| **Speedy Gonzalvez** | Slide checks (+2 vs ICE PER) — this is the app's current behaviour; the book's program table differs, see #411 |
+| **Speedy Gonzalvez** | Initiative (encounter) checks: +2 Speed on Interface + 1d10 vs the ICE's SPD + 1d10 (Core Rulebook p.204, p.206) |
 
 When narrating a roll that used a Booster bonus, reference the program by name: *"With Eraser masking your trail, you slip through the cloak check — 16 against their 11."*
 
