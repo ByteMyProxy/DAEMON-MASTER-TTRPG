@@ -366,3 +366,18 @@ describe('POST /api/sourcebooks/:id/re-index error_message (#265 Phase B3)', () 
     }
   });
 });
+
+describe('POST /api/sourcebooks/import UTF-8 filename (epic #249 final review)', () => {
+  it('stores a non-ASCII filename as sent (multer defParamCharset utf8), not latin1 mojibake', async () => {
+    const services = createMockServices();
+    const res = await request(buildApp(services))
+      .post('/api/sourcebooks/import')
+      .field('source_name', 'black-chrome')
+      .attach('file', Buffer.from('# Test'), 'Black Chrome – Édition.md');
+    expect(res.status).toBe(202);
+    const run = services.db.getDatabase().prepare('x').run as ReturnType<typeof vi.fn>;
+    const args = run.mock.calls.flat().map(String);
+    expect(args).toContain('Black Chrome – Édition.md');
+    expect(args.some(a => a.includes('â\u0080\u0093'))).toBe(false);
+  });
+});

@@ -241,3 +241,10 @@ describe('uploadBlocked (#255 S1, S1d)', () => {
     expect(uploadBlocked([ticked], loaded())).toBe(false);
   });
 });
+
+describe('rowConfirm stem with a double quote (epic #249 final review)', () => {
+  it('a staged `The "Big" Book.pdf` matches its stored `The %22Big%22 Book.md` (no false replace)', () => {
+    const row: PendingRow = { slug: 'big-book', fileName: 'The "Big" Book.pdf', kind: null, confirmed: null };
+    expect(rowConfirm(row, loaded([{ source_name: 'big-book', filename: 'The %22Big%22 Book.md' }]))).toBeNull();
+  });
+});
