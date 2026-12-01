@@ -2,7 +2,7 @@
 
 > AI-driven Game Master for solo Cyberpunk Red players
 
-A self-hosted, privacy-first companion for running single-player Cyberpunk Red campaigns. DAEMON//MASTER uses Claude as your Game Master. It narrates the story, answers rules questions from your own sourcebooks, and tracks the mechanical state of your campaign so you can focus on playing. All campaign data stays on your machine.
+A self-hosted, privacy-first companion for running single-player Cyberpunk Red campaigns. DAEMON//MASTER uses Claude as your Game Master. It narrates the story, answers rules questions from your own sourcebooks, and tracks the mechanical state of your campaign so you can focus on playing. Campaign data and the item catalogs extracted from your PDFs are stored on your machine. PDF conversion (Docling, in the Docker setup), embeddings and the search index run locally. Anything that uses AI sends text to the LLM provider (the Claude CLI, your Anthropic account): sourcebook text during import (chunk tagging, game-data extraction, table recovery) and your queries, campaign text and sourcebook excerpts during play (GM chat, rules search, missions, NPCs, netrunning, session titles) and when you use the Sourcebook Audit tools.
 
 ## Features
 
@@ -10,18 +10,18 @@ A self-hosted, privacy-first companion for running single-player Cyberpunk Red c
 - **AI Game Master**: streaming, in-character chat with a configurable campaign tone. Each reply is grounded in retrieved sourcebook rules, world state, session history, and the NPCs in play.
 - **Narrative pacing**: session beat charts (hook, development, cliffhanger, climax, resolution) generated with each mission and used for GM guidance.
 - **Missions**: AI-generated datasteal, extraction, and sabotage missions with objectives, NPCs, complications, and rewards.
-- **Characters**: a guided creation wizard (62 stat points, 86 skill points, 2550eb equipment and 800eb fashion budgets), a standalone character library, and campaign-bound characters.
-- **Combat**: initiative, damage, armor ablation, and critical injuries.
-- **Netrunning**: AI-generated NET architectures, floor navigation, ICE combat, program rezzing, brain damage, and dive logs.
+- **Characters**: a guided creation wizard (62 stat points, 86 skill points, 2550eb equipment and 800eb fashion budgets), a standalone character library, and campaign-bound characters. Character creation and sheets unlock once your Core Rulebook is imported.
+- **Combat**: initiative, damage, armor ablation, and critical injuries. Unlocks once your Core Rulebook is imported.
+- **Netrunning**: AI-generated NET architectures, floor navigation, ICE combat, program rezzing, brain damage, and dive logs. Unlocks once your Core Rulebook is imported.
 - **NPCs and intel**: persistent NPCs with relationships, interaction history, and collected intel, injected into GM context when relevant.
 - **Reputation and consequences**: reputation with faction modifiers, corporate heat with decay, and condition-based narrative consequences.
-- **Inventory and Night Market**: purchase and resale pricing, plus Night Market availability rolls.
+- **Inventory and Night Market**: purchase and resale pricing, plus Night Market availability rolls. The market, inventory and cyberdeck tabs of the character sheet unlock once your Core Rulebook is imported.
 - **Improvement Points**: IP awarded per session across four playstyles (warrior, socializer, explorer, roleplayer) and spent on skill advancement, with an earned/spent history.
 - **Dice tray**, **command palette** (Ctrl/Cmd+K), and a **windowed desktop-style UI** (Session Hub, Chat, Dossier, Combat, Netrunning, and more).
 
 **Knowledge**
 - **RAG over your sourcebooks**: import your own PDFs; they are converted, chunked, embedded, and searched with hybrid BM25 and semantic retrieval, cross-encoder reranking, HyDE query expansion, and query decomposition.
-- **Game data extraction**: weapons, armor, cyberware, gear, fashion, programs, and vehicles are extracted from imported sourcebooks into catalogs, with a Sourcebook Audit page for reviewing and correcting results.
+- **Game data extraction**: weapons, armor, cyberware, gear, fashion, programs, vehicles, skills, critical injuries, ammunition, weapon attachments, and lifepath tables are extracted from imported sourcebooks into catalogs, with a Sourcebook Audit page for reviewing and correcting results. The catalogs come only from your own PDFs: no item data ships with the app, so they are empty until you import a sourcebook.
 
 ## Tech Stack
 
@@ -30,7 +30,7 @@ A self-hosted, privacy-first companion for running single-player Cyberpunk Red c
 | Frontend | React 18, Vite, Tailwind CSS v4, shadcn/ui, Zustand |
 | Backend | Node.js 22, Express, TypeScript (ESM) |
 | Database | SQLite (better-sqlite3, WAL mode, auto-migrating schema) |
-| LLM | Claude CLI (primary, used in Docker). Anthropic SDK and OpenRouter as fallbacks |
+| LLM | Claude CLI (the only provider) |
 | Vector DB | ChromaDB |
 | Embeddings and reranking | Hugging Face Text Embeddings Inference (TEI): `mxbai-embed-large-v1` and `bge-reranker-v2-m3` |
 | PDF conversion | Docling (docling-serve sidecar) |
@@ -62,7 +62,7 @@ daemon-master/
 │   │   ├── server.ts          # Service wiring, middleware, routes
 │   │   ├── routes/            # REST endpoints under /api
 │   │   ├── services/          # Domain services
-│   │   │   ├── llm/           #   LLM client (Claude CLI / Anthropic / OpenRouter)
+│   │   │   ├── llm/           #   LLM client (Claude CLI)
 │   │   │   ├── rag/           #   Embedding, vector search, rerank, HyDE, decomposition
 │   │   │   ├── pdf/           #   PDF conversion (Docling and fallbacks)
 │   │   │   ├── database/      #   SQLite and migrations
@@ -76,11 +76,10 @@ daemon-master/
 │   │   ├── pages/             # Window content pages
 │   │   ├── state/             # Zustand stores
 │   │   └── lib/               # API client and helpers
-│   └── shared/                # Types, schemas, dice, game data catalogs (both layers)
+│   └── shared/                # Types, schemas, dice, validators (both layers); no catalog data (generated into data/expansions/ at import)
 ├── .claude/agents/            # GM persona and specialist agent prompts (shipped in the image)
-├── .omc/                      # Project docs, research, plans, and workflow state
+├── .omc/                      # Local project docs and workflow state (gitignored, not shipped)
 ├── scripts/                   # setup.sh and worktree helpers
-├── Taskfile.yml               # Task shortcuts
 ├── docker-compose.yml
 └── Dockerfile
 ```
@@ -91,7 +90,7 @@ daemon-master/
 
 - Docker with Docker Compose v2
 - NVIDIA GPU with the NVIDIA Container Toolkit. TEI and Docling run on the GPU. The compose file targets Blackwell (RTX 50-series) TEI images; see the comments in `docker-compose.yml` for the right tag for other GPUs. Driver 570+ is required for the CUDA 12.9 images.
-- A Claude account for the Claude CLI (`claude login`), or an Anthropic or OpenRouter API key
+- A Claude account for the Claude CLI (`claude login`)
 - Node.js 22 for local development (native modules are built for Node 22)
 - Your own legally obtained Cyberpunk Red sourcebook PDFs
 
@@ -119,7 +118,9 @@ First start downloads the embedding and reranking models, so allow a few minutes
 
 ### Import sourcebooks
 
-Use the Sourcebooks window in the UI, or the API:
+Import your Core Rulebook first. Until it is imported and its game data is extracted, character creation, character sheets (with the market, inventory/gear and cyberdeck tabs), combat and netrunning are locked and point you to the Sourcebooks window; they unlock by themselves once the Core Rulebook data is available. Everything else stays open, including Sourcebooks, settings, dice, campaigns and sessions, GM chat (with a reminder), Missions, World, Reputation, Maps, NPCs, Journal, IP, Adjust EB and Agents.
+
+Use the Sourcebooks window in the UI, or the API. In the upload form, the slug (`source_name`) and display name come from the filename (a known-book hint table is checked first). The form asks you to tick a confirmation box before uploading when the book would replace an imported book with the same slug and a different filename, when the filename contains the Core Rulebook slug but is not an exact match, or when the list of imported books could not be loaded.
 
 ```bash
 TOKEN=$(docker compose exec daemon-master printenv ADMIN_TOKEN | tr -d '\r\n')
@@ -132,6 +133,8 @@ curl -X POST http://localhost:3000/api/sourcebooks/import \
 curl http://localhost:3000/api/sourcebooks/<id>/status
 ```
 
+`source_name` is the book's slug; `cyberpunk-red` is the Core Rulebook. An API import skips the upload form's confirmation boxes.
+
 Importing converts the PDF, indexes it for search, and extracts game data. See [Extraction setup](.claude/docs/extraction-setup.md) for details.
 
 ### Local development
@@ -143,16 +146,13 @@ npm install
 npm run dev          # Vite on :3000 (proxies /api) + Express on :3001, hot reload
 ```
 
-You will still need ChromaDB, TEI, and Docling reachable (for example by running those services from `docker-compose.yml`) for RAG and import features.
+You will still need ChromaDB, TEI, and Docling reachable (for example by running those services from `docker-compose.yml`) for RAG and import features. Without `DOCLING_URL`, PDF conversion runs through the Claude CLI when it is installed, so the whole book is sent to the LLM provider.
 
 ```bash
 npm test -- --run    # Vitest, single run
 npm run typecheck    # Backend and renderer tsconfigs, both must pass
 npm run build        # tsc + vite build
 ```
-
-[Taskfile.yml](Taskfile.yml) wraps these along with Docker and log shortcuts (`task --list`).
-
 ## Configuration
 
 Copy `.env.example` to `.env` (or run `./scripts/setup.sh`). Key variables:
@@ -162,7 +162,7 @@ Copy `.env.example` to `.env` (or run `./scripts/setup.sh`). Key variables:
 | `CHROMADB_TOKEN` | ChromaDB auth token (generated by setup.sh) |
 | `ADMIN_TOKEN` | Protects `/api/admin/*`, sourcebook import/delete/enable/re-index, and global-scope `/api/rag` writes (upload, vectorize, delete, extract-entities, entity delete). Generated by setup.sh |
 | `VITE_ADMIN_TOKEN` | Must match `ADMIN_TOKEN`; visible in the browser bundle, so keep the app on localhost |
-| `CLAUDE_API_KEY`, `OPENROUTER_API_KEY` | Fallback LLM providers when the Claude CLI is unavailable |
+| `CLAUDE_API_KEY`, `OPENROUTER_API_KEY` | Not used: the Claude CLI is the only LLM provider. These are unused leftovers; their removal is tracked in [#406](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/406) |
 | `ALLOWED_ORIGINS` | Browser origins allowed to call the API cross-origin (CORS) and to write; entries are normalised to scheme://host[:port] (path, query, userinfo, `*`, `null` are ignored with a startup warning). Their hostnames are also accepted as `Host`. Compose default: `http://localhost:${PORT}` |
 | `ALLOWED_HOSTS` | Optional extra hostnames accepted in the `Host` header. localhost, 127.0.0.1 and [::1] are always accepted; any other Host gets 403 |
 | `RERANKER_*`, `TEI_*` | Reranking and embedding tuning |
@@ -252,10 +252,10 @@ The core play loop is implemented: GM chat with RAG, characters, combat, netrunn
 
 ## Contributing and Project Docs
 
-Feature-by-feature documentation lives in [.omc/00_docs/](.omc/00_docs/). [CLAUDE.md](CLAUDE.md) describes the architecture, conventions, and workflow used when developing with Claude Code.
+[CLAUDE.md](CLAUDE.md) describes the architecture (including the "Game Data Layer" section on the runtime catalog), conventions, and workflow used when developing with Claude Code.
 
 ## License
 
 Released under the [Apache License 2.0](LICENSE). Redistributions and derivative works, including hosted services, must retain the [NOTICE](NOTICE) file and credit the original project.
 
-DAEMON//MASTER is unofficial content provided under the Homebrew Content Policy of R. Talsorian Games and is not approved or endorsed by R. Talsorian Games. It references materials that are the property of R. Talsorian Games and its licensees. This project does not distribute RTG sourcebooks; bring your own PDFs. If you build on it, you are responsible for following the [Homebrew Content Policy](https://rtalsoriangames.com/homebrew-content-policy/), which among other things requires that homebrew content be free.
+DAEMON//MASTER is unofficial content provided under the Homebrew Content Policy of R. Talsorian Games and is not approved or endorsed by R. Talsorian Games. It references materials that are the property of R. Talsorian Games and its licensees. This project does not distribute RTG sourcebooks; bring your own PDFs. No R. Talsorian sourcebooks or item catalogs are included; code and docs cite rule numbers and short rule phrases with page references. Catalogs are extracted from your own PDFs at import and stored locally under `data/`. PDF conversion (Docling, in the Docker setup), embeddings and the search index run locally. Anything that uses AI sends text to the LLM provider (the Claude CLI, your Anthropic account): sourcebook text during import (chunk tagging, game-data extraction, table recovery) and your queries, campaign text and sourcebook excerpts during play (GM chat, rules search, missions, NPCs, netrunning, session titles) and when you use the Sourcebook Audit tools. If you build on it, you are responsible for following the [Homebrew Content Policy](https://rtalsoriangames.com/homebrew-content-policy/), which among other things requires that homebrew content be free.

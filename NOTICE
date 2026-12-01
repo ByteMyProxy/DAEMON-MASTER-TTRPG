@@ -18,7 +18,18 @@ R. Talsorian Games and its licensees. Cyberpunk and Cyberpunk RED are
 trademarks of R. Talsorian Games.
 
 This project does not include or distribute R. Talsorian Games sourcebooks.
-Users supply their own legally obtained PDFs, which are processed locally.
+Users supply their own legally obtained PDFs. No R. Talsorian
+sourcebooks or item catalogs are included; code and docs cite rule
+numbers and short rule phrases with page references. Catalogs are
+extracted from your own PDFs at import and stored locally under `data/`.
+
+PDF conversion (Docling, in the Docker setup), embeddings and the search
+index run locally. Anything that uses AI sends text to the LLM provider
+(the Claude CLI, your Anthropic account): sourcebook text during import
+(chunk tagging, game-data extraction, table recovery) and your queries,
+campaign text and sourcebook excerpts during play (GM chat, rules search,
+missions, NPCs, netrunning, session titles) and when you use the
+Sourcebook Audit tools.
 
 Anyone building on this project and using it with R. Talsorian Games
 material is responsible for complying with that policy
