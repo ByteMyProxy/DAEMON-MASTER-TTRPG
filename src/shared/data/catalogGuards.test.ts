@@ -14,7 +14,7 @@ const LOST_EYE = {
   name: 'Lost Eye',
   location: 'head',
   roll: 2,
-  effect: 'The Lost Eye is gone. -4 to Ranged Attacks & Perception Checks involving vision. Base Death Save Penalty is increased by 1.',
+  effect: '[EXAMPLE] Vision-based checks suffer a penalty; the base Death Save Penalty rises.',
   quick_fix: 'N/A',
   treatment: 'Surgery DV17',
   death_save_penalty: 1,

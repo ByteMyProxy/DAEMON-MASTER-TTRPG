@@ -2,12 +2,13 @@
 import { describe, it, expect } from 'vitest';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
 
-// PDF body roll 7 row (Quick Fix / Treatment columns verbatim).
+// Shape of a body roll 7 row. The effect text is invented; the Quick Fix / Treatment cells keep the formats the
+// parser reads (`rules.ts` parseTreatmentOptions), not book text.
 const FOREIGN_OBJECT = {
   name: 'Foreign Object',
   location: 'body',
   roll: 7,
-  effect: 'At the end of every Turn where you move further than 4m/yds on foot, you re-suffer this Critical Injury\'s Bonus Damage directly to your Hit Points.',
+  effect: '[EXAMPLE] Moving far on foot re-applies this injury\'s bonus damage.',
   quick_fix: 'First Aid or Paramedic DV13',
   treatment: 'Quick Fix removes Injury Effect permanently',
   death_save_penalty: 0,

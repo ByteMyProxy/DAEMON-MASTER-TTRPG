@@ -342,8 +342,8 @@ export class NetrunningService {
 
   /**
    * Rolls damage for an attacker program against an ICE node.
-   * Parses the program's effect field to determine dice (e.g. "3d6 REZ to a Black ICE Program,
-   * or 2d6 REZ to a Non-Black ICE Program"). Returns undefined (never invented dice) when the program is not in
+   * Parses the program's effect field to determine dice: an "<n>d<m> REZ to a Black ICE ... or <n>d<m>" pair, or
+   * "<n>d<m> (REZ|damage) to a Program" (see the regexes below). Returns undefined (never invented dice) when the program is not in
    * the catalog, is a #258 template row (never rulebook data), or its effect has no damage pattern.
    */
   private getDamageExpression(program: NetrunnerProgram | null | undefined, isBlackIce: boolean): string | undefined {
