@@ -2,6 +2,7 @@ import { Database, ShieldAlert } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useDockStore } from '@/state/dockStore';
+import { DATA_NOTICE, RTG_DISCLAIMER } from '@/lib/legalNotice';
 
 export function SettingsPage() {
   const { openWindow } = useWindowManagerStore();
@@ -67,6 +68,17 @@ export function SettingsPage() {
             </CardContent>
           </Card>
         </div>
+      </section>
+
+      {/* About: R. Talsorian Games Homebrew Content Policy disclaimer (required wording, see NOTICE) */}
+      <section className="space-y-3" aria-labelledby="settings-about">
+        <h3 id="settings-about" className="text-sm font-semibold text-text-muted uppercase tracking-widest">About</h3>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm text-text-muted">
+            <p data-testid="rtg-disclaimer">{RTG_DISCLAIMER}</p>
+            <p>{DATA_NOTICE}</p>
+          </CardContent>
+        </Card>
       </section>
     </div>
   );

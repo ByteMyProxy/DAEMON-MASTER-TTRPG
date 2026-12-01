@@ -353,6 +353,7 @@ At conversation start, BEFORE any work:
 - API routes follow REST conventions under `/api/`
 - Cyberpunk Red ruleset (R. Talsorian Games)
 - **Planning interviews**: Use conversational plain-text questions, NOT the AskUserQuestion tool
+- **RTG Homebrew Content Policy** (https://rtalsoriangames.com/homebrew-content-policy/): never commit text, tables or stat blocks copied from R. Talsorian books (docs, SCHEMA.md examples, agent prompts, tests, fixtures). Name the rule, summarise it in your own words and cite the PDF page (PDF page numbering, the same as a chunk's `pages=`); exact values come at runtime from the player's imported PDF (RAG chunks) or catalog rows. Examples and fixtures use invented `[EXAMPLE]` data. The required disclaimer lives in NOTICE, README and Settings > About (`src/renderer/lib/legalNotice.ts`, wording pinned by its test).
 
 ## Security Review Hard Rules
 

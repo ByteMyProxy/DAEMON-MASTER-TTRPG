@@ -4,6 +4,8 @@
 
 **Source**: catalog rows are extracted from the player's own sourcebook PDFs at import and written to `data/expansions/<slug>.json` (served by `GET /api/catalog`). No catalog data is committed to the repo. Types live in `src/shared/types/gamedata.ts`; validators in `src/shared/data/catalogGuards.ts`. Field meanings follow the Cyberpunk Red Core Rulebook (R. Talsorian Games, 2020).
 
+**Content policy**: this file documents row *shapes* only. It reproduces no R. Talsorian stat blocks, price tables or rule text; every example below is invented and marked `[EXAMPLE]`. Rules are summarised in our own words with page references; the player's own imported PDF is the authority for real values.
+
 ---
 
 ## Weapons (`weapons`)
@@ -12,34 +14,28 @@
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `name` | string | Weapon name (e.g., "Medium Pistol") |
+| `name` | string | Weapon name (e.g., "[EXAMPLE] Sample Pistol") |
 | `type` | enum | Weapon category: `melee`, `ranged`, or `exotic` |
-| `damage` | string | Dice notation for damage (e.g., "2d6" = roll 2 six-sided dice) |
+| `damage` | string | Dice notation for damage (e.g., "2d6" = roll 2 six-sided dice; the value is illustrative) |
 | `rof` | number | **Rate of Fire** - Number of shots per turn. `1` = semi-auto, `2` = standard auto, `3+` = high ROF |
 | `magazine` | number? | Ammo capacity before reload (undefined for melee weapons) |
 | `cost` | number | Price in Eurodollars (eb) |
-| `skill` | string | Governing skill name (e.g., "Handgun", "Martial Arts", "Shoulder Arms") |
-| `concealable` | boolean | **Can this weapon be hidden under clothing?** `true` = easily concealed (pistols, knives), `false` = obvious (rifles, swords) |
+| `skill` | string | Governing skill name (a skill name from the `skills` category) |
+| `concealable` | boolean | **Can this weapon be hidden under clothing?** `true` = can be hidden under clothing, `false` = obvious |
 | `availability` | enum | Market rarity tier (see Availability section) |
-| `quality` | enum? | Weapon quality tier: `poor` (cheaper, -1 damage), `average` (standard), `excellent` (expensive, +1 damage). Defaults to `average` if omitted. |
+| `quality` | enum? | Weapon quality tier: `poor`, `average`, `excellent` (the price and damage effect of each tier is defined by the rulebook; see the Core Rulebook weapon quality rules). Defaults to `average` if omitted. |
 | `notes` | string? | Special rules or restrictions |
 | `description` | string? | Brief mechanical description |
 | `flavorText` | string? | Narrative description from sourcebook |
 
 ### Weapon Quality System
 
-Applies only to weapons with the `quality` field:
+Applies only to weapons with the `quality` field. `poor` and `excellent` change the listed cost and apply a small damage adjustment relative to `average`; the exact multipliers and modifiers are in the Core Rulebook (weapon quality rules) and are not reproduced here.
 
-| Quality | Cost Modifier | Damage Modifier | Notes |
-|---------|---------------|-----------------|-------|
-| `poor` | 50% of listed cost | -1 to damage roll | Cheap, unreliable |
-| `average` | Listed cost | No modifier | Standard production |
-| `excellent` | 500% of listed cost | +1 to damage roll | Premium craftsmanship |
-
-**Example:**
-- Heavy Pistol (average): 50eb, 3d6 damage
-- Heavy Pistol (poor): 25eb, 3d6-1 damage (minimum 2d6)
-- Heavy Pistol (excellent): 250eb, 3d6+1 damage
+**Illustrative example (invented numbers):**
+- [EXAMPLE] Sample Pistol (average): 100eb, damage `2d6`
+- [EXAMPLE] Sample Pistol (poor): cost lower than listed, damage adjusted down
+- [EXAMPLE] Sample Pistol (excellent): cost higher than listed, damage adjusted up
 
 ---
 
@@ -52,21 +48,18 @@ Applies only to weapons with the `quality` field:
 | `name` | string | Attachment name |
 | `cost` | number | Price in Eurodollars (eb) |
 | `availability` | enum | Market rarity tier |
-| `slot_cost` | number | **Attachment slots consumed** - Most weapons have 3 slots. Exotic weapons have 0 slots (no attachments allowed). Each attachment uses 1-2 slots. |
+| `slot_cost` | number | **Attachment slots consumed** - Slots an attachment uses (see Attachment Slot Rules). |
 | `eligible_weapons` | string[] | **What weapons can use this?** Categories: `"shoulder_arms"`, `"all_ranged"`, `"all_ranged_except_bows_crossbows"`, specific weapon names |
-| `prevents_concealment` | boolean | **Does this attachment make the weapon impossible to hide?** `true` = weapon can no longer be concealed (e.g., bayonet, drum magazine). `false` = doesn't affect concealability (e.g., scopes) |
+| `prevents_concealment` | boolean | **Does this attachment make the weapon impossible to hide?** `true` = weapon can no longer be concealed `false` = doesn't affect concealability |
 | `effect` | string | Mechanical benefit description |
-| `special_requirements` | string? | Prerequisites (e.g., "Requires Interface Plugs + Neural Link" for smartgun) |
-| `restrictions` | string? | Usage limitations (e.g., "Only one clip attachment per weapon") |
-| `does_not_stack_with` | string[]? | Incompatible with other items (e.g., smartgun link doesn't stack with TeleOptics cyberware) |
+| `special_requirements` | string? | Prerequisites (e.g., "[EXAMPLE] Requires some other installed item") |
+| `restrictions` | string? | Usage limitations (e.g., "[EXAMPLE] Only one of this kind per weapon") |
+| `does_not_stack_with` | string[]? | Incompatible with other items (e.g., "[EXAMPLE] Other Sample Item") |
 | `description` | string? | Brief explanation |
 
 ### Attachment Slot Rules
 
-- **Non-exotic ranged weapons**: 3 attachment slots
-- **Exotic weapons**: 0 slots (cannot take attachments)
-- **Melee weapons**: Cannot take attachments (except special exotic melee)
-- **Stacking**: You can install multiple attachments until slots are full (e.g., Sniping Scope (2 slots) + IR Nightvision Scope (1 slot) = all 3 slots used)
+Summary (Core Rulebook, weapon attachment rules): ordinary ranged weapons have a fixed number of attachment slots, exotic and melee weapons take none, and an attachment may use more than one slot. Attachments can be combined until the slots are full. The slot counts are rulebook values, held in `slot_cost` on imported rows.
 
 ---
 
@@ -83,8 +76,8 @@ Applies only to weapons with the `quality` field:
 | `compatible_ammo_types` | enum[] | **What ammo categories can use this?** Options: `bullet` (pistols, rifles), `slug` (shotgun solid projectile), `shell` (shotgun pellets), `arrow` (bows/crossbows), `grenade` (grenade launchers), `rocket` (rocket launchers) |
 | `effect` | string | Primary mechanical effect description |
 | `special_effect` | object? | Structured special mechanics (see Special Effect Structure) |
-| `requirements` | string? | What you need to use this (e.g., "Targeting Scope Cyberware" for smart rounds) |
-| `restrictions` | string? | Usage limitations (e.g., "Only affects meat targets", "Does not stack") |
+| `requirements` | string? | What you need to use this (e.g., "[EXAMPLE] Some installed item") |
+| `restrictions` | string? | Usage limitations (e.g., "[EXAMPLE] Does not stack") |
 | `description` | string? | Brief explanation |
 
 ### Special Effect Structure
@@ -95,7 +88,7 @@ When ammo has complex mechanics, the `special_effect` object provides structured
 special_effect?: {
   damage_type?: 'direct_hp' | 'standard';           // 'direct_hp' bypasses armor SP
   resistance_check?: {                                // Target must make a resistance roll
-    skill: string;                                    // e.g., "Resist Torture/Drugs", "Cybertech"
+    skill: string;                                    // a skill name
     dv: number;                                       // Difficulty Value to beat
   };
   critical_injury?: string;                           // Critical injury type if resistance fails
@@ -106,13 +99,9 @@ special_effect?: {
 
 ### Ammo Compatibility Notes
 
-- **Bullets**: Standard pistol/rifle/SMG ammo (includes arrows for crossbows)
-- **Slugs**: Shotgun solid projectiles (single large bullet, categorized as "bullet type" for ammo compatibility)
-- **Shells**: Shotgun pellet loads (buckshot, multiple small projectiles)
-- **Arrows**: Bows and crossbows only
-- **Grenades/Rockets**: Launcher-only, cannot be used in standard firearms
+`compatible_ammo_types` lists the ammo categories (`bullet`, `slug`, `shell`, `arrow`, `grenade`, `rocket`) a row can be used with. Launcher categories (`grenade`, `rocket`) are launcher-only. Which categories a given ammo type allows is a rulebook statement (Core Rulebook, ammunition section); the row carries it as data.
 
-**Example:** Armor-Piercing ammo works with `["bullet", "slug", "arrow", "grenade", "rocket"]` but NOT `"shell"` because shotgun shells disperse into multiple pellets (AP effect requires a single solid projectile).
+**Illustrative example:** `[EXAMPLE] Sample Rounds` with `compatible_ammo_types: ["bullet", "slug"]` can be loaded in weapons that fire those categories but not in a shell weapon.
 
 ---
 
@@ -124,56 +113,34 @@ special_effect?: {
 |-------|------|---------|
 | `name` | string | Armor name |
 | `sp` | number | **Stopping Power** - How much damage the armor blocks per hit. When armor takes damage, SP is reduced (ablation). When SP reaches 0, armor is destroyed. |
-| `penalty` | number | **REF/DEX/MOVE stat penalty** - How much this armor reduces Reflexes, Dexterity, and Movement stats while worn. `0` = no penalty (light armor), `-2` = moderate penalty (medium armor), `-4` = heavy penalty (heavy armor). **Penalties stack if wearing multiple armor pieces with penalties.** |
-| `covers` | enum[] | **Body locations protected**: `head`, `body`, or both. Most armor covers one location. Bodyweight Suit is unique - sold as one item but covers both head and body with SP11 each. |
+| `penalty` | number | **REF/DEX/MOVE stat penalty** - How much this armor reduces Reflexes, Dexterity, and Movement stats while worn. Integer, 0 or negative (catalog guard accepts -10..0); `0` = no penalty. Penalties from several worn pieces add up. |
+| `covers` | enum[] | **Body locations protected**: `head`, `body`, or both. Most armor covers one location; a "set" item may cover both (`is_set: true`, see the extraction pipeline notes in CLAUDE.md). |
 | `cost` | number | Price in Eurodollars (eb) |
 | `availability` | enum | Market rarity tier |
-| `notes` | string? | Special rules (e.g., "Sold as a single item but covers both head and body", "Always takes up one arm") |
+| `notes` | string? | Special rules (e.g., "[EXAMPLE] covers both locations") |
 | `description` | string? | Brief mechanical description |
 | `flavorText` | string? | Narrative description from sourcebook |
 
 ### Armor Mechanics
 
-**Stopping Power (SP):**
-- Armor reduces incoming damage by its SP value
-- Each hit reduces the armor's SP by 1 (ablation)
-- When SP reaches 0, the armor is destroyed
-- Head and body armor track SP separately
+Summary of the rules these fields feed (Core Rulebook armor and damage rules, and its armor tables):
 
-**Penalties:**
-- Apply immediately when armor is worn
-- Stack if wearing multiple pieces with penalties (e.g., Medium Armorjack + Heavy Helmet)
-- Affect combat performance: lower REF = harder to hit, lower DEX = worse skill checks, lower MOVE = slower movement
+- Armor reduces incoming damage by its SP, and a hit that gets through wears the armor down (ablation). Head and body armor track SP separately.
+- A worn piece's `penalty` applies immediately and penalties from several pieces add up; they lower REF, DEX and MOVE.
+- Only one armor per location (one head, one body) is worn at a time; a shield is the exception and is used alongside body armor.
+- A shield is an armor row with `hp` (integer 0-100) and no `sp`: it tracks Hit Points instead of SP and occupies an arm. See "Shields (#286)" in CLAUDE.md for how the app handles `current_hp`, equip and repair.
 
-**Layering:**
-- You can only wear one armor per body location (one head, one body)
-- Exception: Bulletproof Shield can be used WITH body armor (doesn't replace it)
-- Some armor is subtle (Kevlar business suit), others are obvious combat gear (Flak, Metalgear)
-
-**Special Case - Bulletproof Shield:**
-- Uses HP (Hit Points) instead of SP
-- Functions differently: HP is reduced by damage taken, doesn't ablate like armor SP
-- Always takes up one arm (can't use two-handed weapons or dual wield)
-- Can be used simultaneously with body armor
+**Illustrative example (invented):** `{ "name": "[EXAMPLE] Sample Vest", "sp": 7, "penalty": -1, "covers": ["body"], "cost": 120, "availability": "costly" }`
 
 ---
 
 ## Availability Tiers
 
-The `availability` field indicates how common an item is in the Night City market:
+The `availability` field indicates how hard an item is to find on the market. The tier names are code constants (the enum accepted by the guards); the price bands that go with each tier are defined by the Core Rulebook (price categories table) and are not reproduced here.
 
-| Tier | Cost Range (eb) | Market Presence |
-|------|-----------------|-----------------|
-| `cheap` | ~10 | Street vendors, everywhere |
-| `everyday` | ~20-50 | Common stores, easy to find |
-| `costly` | ~50-100 | Specialty shops, some searching |
-| `premium` | ~100-500 | Quality gear stores, deliberate purchase |
-| `expensive` | ~500-1000 | High-end shops, not readily available |
-| `very_expensive` | ~1000-5000 | Rare, requires connections |
-| `luxury` | ~5000-10000 | Elite markets, difficult to source |
-| `super_luxury` | ~10000+ | Extremely rare, custom orders |
+Tiers, from most to least common: `cheap`, `everyday`, `costly`, `premium`, `expensive`, `very_expensive`, `luxury`, `super_luxury`.
 
-**Note:** Cost doesn't always perfectly align with availability (e.g., some premium items cost 100eb, others 500eb). Availability reflects market rarity, not just price.
+**Note:** `cost` is the printed price and `availability` the printed tier; the two are stored independently and need not agree with any band.
 
 ---
 
@@ -184,12 +151,12 @@ The `availability` field indicates how common an item is in the Night City marke
 | Field | Type | Meaning |
 |-------|------|---------|
 | `name` | string | Skill name |
-| `stat` | string | Governing stat (e.g., 'REF', 'INT', 'TECH') |
+| `stat` | string | Governing stat abbreviation (e.g., 'REF', 'INT', 'TECH') |
 | `category` | enum | Skill category: `awareness`, `body`, `control`, `education`, `fighting`, `performance`, `ranged_weapon`, `social`, `technique` |
 | `description` | string | What the skill does and when to use it |
-| `cost_multiplier` | number? | IP cost multiplier for improvement. `2` = "x2 skill" costs double Improvement Points. Defaults to `1` if omitted. |
+| `cost_multiplier` | number? | IP cost multiplier for improvement. `2` = a "x2 skill" costs double Improvement Points. Defaults to `1` if omitted. |
 
-**x2 Skills**: Some skills (like Martial Arts) have `cost_multiplier: 2`, meaning they cost twice as many Improvement Points to raise.
+**x2 Skills**: a skill the rulebook marks as x2 has `cost_multiplier: 2`, meaning it costs twice as many Improvement Points to raise.
 
 ---
 
@@ -200,7 +167,7 @@ The `availability` field indicates how common an item is in the Night City marke
 | Field | Type | Meaning |
 |-------|------|---------|
 | `name` | string | Item name |
-| `category` | string | Item category (e.g., "Electronics", "Medical", "Tools") |
+| `category` | string | Item category (e.g., "[EXAMPLE] Tools") |
 | `cost` | number | Price in Eurodollars (eb) |
 | `description` | string? | What it does and how to use it |
 
@@ -213,11 +180,11 @@ The `availability` field indicates how common an item is in the Night City marke
 | Field | Type | Meaning |
 |-------|------|---------|
 | `name` | string | Clothing/accessory name |
-| `category` | string | Style category (e.g., "Streetwear", "Businesswear", "Generic Chic") |
+| `category` | string | Style category (a style name as printed, e.g., "[EXAMPLE] Sample Style") |
 | `cost` | number | Price in Eurodollars (eb) |
 | `description` | string? | Style description |
 
-**Fashion vs Armor**: Fashion items provide style but no protection. Armor provides protection but may not be socially acceptable (e.g., showing up to a corporate ball in Flak armor).
+**Fashion vs Armor**: Fashion items provide style but no protection. Armor provides protection but may not be socially acceptable (e.g., combat armor at a formal event).
 
 ---
 
@@ -239,14 +206,14 @@ interface CriticalInjuryRecord {
   location: 'body' | 'head';
   roll: number;               // 2d6 result, integer 2-12
   effect: string;             // "Injury Effect" column, max 2000 chars
-  quick_fix: string;          // "Quick Fix" column verbatim, e.g. "Paramedic DV13", "N/A" (max 500)
-  treatment: string;          // "Treatment" column verbatim, e.g. "Paramedic DV15 or Surgery DV13" (max 500)
+  quick_fix: string;          // "Quick Fix" column verbatim, e.g. "[EXAMPLE] Paramedic DV10", "N/A" (max 500)
+  treatment: string;          // "Treatment" column verbatim, e.g. "[EXAMPLE] Surgery DV10" (max 500)
   death_save_penalty: number; // Base Death Save Penalty increase, integer 0-10
   source?: string;
 }
 ```
 
-The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the Core tables have 22 rows (11 body + 11 head, 2d6), extracted at import as a flat array of records; no critical-injury data is committed. `death_save_penalty` is 1 for rows whose effect reads "Base Death Save Penalty is increased by 1", else 0. `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) keeps only integer rolls 2-12 and returns `[]` for non-array input, so the old d6 `{ body: { "1": {...} }, head: {...} }` table is no longer read. Names repeat across body and head (Foreign Object), so corrections address records as `location:name` (e.g. `head:Whiplash`); a plain name applies only when it is unique. A later source never shadows an earlier core/base row with the same `location|roll` (GameDataService precedence pass).
+The Core Rulebook tables are 2d6 (rolls 2-12, 11 rows per location), so the Core tables have 22 rows (11 body + 11 head, 2d6), extracted at import as a flat array of records; no critical-injury data is committed. `death_save_penalty` is 1 for rows whose effect text states the base Death Save Penalty increases (Core Rulebook critical injury tables), else 0. `normalizeCriticalInjuries()` (`src/shared/data/criticalInjuries.ts`) keeps only integer rolls 2-12 and returns `[]` for non-array input, so the old d6 `{ body: { "1": {...} }, head: {...} }` table is no longer read. Names can repeat across body and head, so corrections address records as `location:name` (e.g. `head:[EXAMPLE] Sample Injury`); a plain name applies only when it is unique. A later source never shadows an earlier core/base row with the same `location|roll` (GameDataService precedence pass).
 
 ---
 
@@ -260,7 +227,7 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 | `type` | enum | `booster`, `defender`, `attacker`, `black_ice`, `cyberdeck`, `hardware`, `demon`, `utility`; required |
 | `class` | string? | Class cell as printed, without any "Icon:" text (<=100) |
 | `cost`, `availability` | number, enum | From the Cost cell |
-| `slot_cost` | number | Combat types: derived from the rule as written (Core Rulebook p.371: "Black ICE takes up 2 Option Slots in a Cyberdeck. All other Programs take 1 Option Slot."); hardware keeps its printed value ("one Option Slot unless otherwise noted"). Integer 0-20 |
+| `slot_cost` | number | Combat types: derived from the rule as written (Core Rulebook p.371: Black ICE uses more Option Slots than other programs); hardware keeps its printed value. Integer 0-20 |
 | `slots` | number? | Option slots a Cyberdeck provides. Integer 0-20 |
 | `stats` | object | Combat types only: `{ atk, def, rez }` integers (ATK/DEF 0-20, REZ 0-100); Black ICE also `per`, `spd` (0-20) and REZ 1-100. Removed from non-combat types |
 | `effect`, `description`, `notes`, `icon` | string? | Prose (<=2000/2000/1000/1000) |
@@ -295,7 +262,7 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `table` | string | Slug `^[a-z][a-z0-9_]{0,63}$`: one of the 19 generic slugs (`LIFEPATH_GENERIC_TABLES`), or `<role>_<heading slug>` for role tables (e.g. `solo_type`) |
+| `table` | string | Slug `^[a-z][a-z0-9_]{0,63}$`: one of the 19 generic slugs (`LIFEPATH_GENERIC_TABLES`), or `<role>_<heading slug>` for role tables (e.g. `<role>_<heading slug>`) |
 | `table_label` | string | Heading or column header as printed (<=120) |
 | `role` | string? | One of the 10 Core roles, only on role tables (extractor maps it case-insensitively) |
 | `die` | 6 \| 10 | From "Roll 1d6" / "Roll 1d10" |
@@ -304,12 +271,12 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 | `detail` | string? | A second, describing column (languages, a description) (<=500) |
 
 - **Key and precedence**: corrections address a row as `table:roll_min` (`catalogItemKey`); the precedence key is `table|roll_min`. The first source holding a table owns it: a supplement never shadows a core row or fills a gap in a core table. Lifepath is not purchasable.
-- **Split columns**: a table with several result columns becomes one table per column (Enemies -> `enemies_who`, `enemies_cause`, `enemies_power`).
-- **Completeness (Core only)**: a generic table is complete when its rows share one die and cover `1..die` with no gap or overlap (`isCompleteLifepathTable`). Fewer than all 19 (`LIFEPATH_GENERIC_TABLES.length`) complete tables gives `status: suspicious` and `incomplete_reason: "<n> of 19 Core Rulebook lifepath tables extracted"`. The 19 include "Most Valued Person in Your Life?" (`valued_person`, PDF p.49). A present role table with a gap or overlap also gives `suspicious`, with `incomplete_reason: "<complete> of <present> Core Rulebook lifepath tables extracted"` (#311); the auto-retry is merged per table with the first pass (`mergeLifepathPasses`).
+- **Split columns**: a table with several result columns becomes one table per column (a table with columns A and B becomes `<table>_a` and `<table>_b`).
+- **Completeness (Core only)**: a generic table is complete when its rows share one die and cover `1..die` with no gap or overlap (`isCompleteLifepathTable`). Fewer than all `LIFEPATH_GENERIC_TABLES.length` complete tables gives `status: suspicious` and `incomplete_reason: "<n> of <total> Core Rulebook lifepath tables extracted"`. A present role table with a gap or overlap also gives `suspicious`, with `incomplete_reason: "<complete> of <present> Core Rulebook lifepath tables extracted"` (#311); the auto-retry is merged per table with the first pass (`mergeLifepathPasses`).
 - **Evidence gating**: the LLM pass runs only on a document with a heading line naming Lifepath; chunks are sent only when they carry that heading or a `Roll 1d6`/`Roll 1d10` line. A supplement without that heading is `success`/0 with no LLM call.
 - **Chunk-boundary risk**: a table split across a 25 KB chunk boundary loses its heading in the continuation chunk, which is not sent; the table is then incomplete and the Core entry `suspicious` (tested), never silently `success`.
-- **Item cap**: lifepath uses `max(max_items_per_category, 1500)`, so a lower admin cap does not apply to it (the Core book prints about 500 rows).
-- **Roller (rules as written, Core Rulebook PDF p.52-53)**: Friends, Enemies and Tragic Love Affairs roll "1d10 and subtract 7 (minimum 0)" for how many (p.52, p.53); each enemy rolls once on each enemy column and then on Sweet Revenge, a 1d10 table (p.52-53). Every other table is rolled once. Incomplete tables are skipped.
+- **Item cap**: lifepath uses `max(max_items_per_category, 1500)`, so a lower admin cap does not apply to it (the Core book has several hundred rows).
+- **Roller (rules as written, Core Rulebook PDF lifepath chapter, p.52-53)**: The count-based tables (friends, enemies, tragic love affairs) roll a die-based count with a floor of 0 (p.52-53); each enemy then rolls on each enemy column and a revenge table. Every other table is rolled once. Incomplete tables are skipped.
 - **Existing installs**: re-extract the Core Rulebook with `categories: ['lifepath']` (`NORMALIZATION_VERSION` is unchanged).
 
 ---
@@ -344,6 +311,6 @@ This schema should be updated whenever:
 1. A category is added to `CATALOG_CATEGORIES`
 2. TypeScript interfaces are modified
 3. New fields are added to existing data types
-4. Cyberpunk Red errata or supplements change mechanics
+4. Cyberpunk Red errata or supplements change field meanings (summarise, never paste rulebook text)
 
-**Last Updated**: 2026-11-30 (#256: runtime catalog; Vehicles section)
+**Last Updated**: 2026-11-30 (homebrew compliance: invented examples, no RTG values or rule text)
