@@ -78,7 +78,8 @@ export function fileStem(name: string | null | undefined): string {
  * to `documents.filename` (`<original minus .pdf>.md`, strip, 120 code points), so both sides project identically.
  */
 function stemKey(name: string): string {
-  return fileStem(projectFilenameText(name.replace(/\.pdf$/i, '.md')));
+  // Browsers percent-encode `"` in the multipart filename, so the stored name holds `%22` (epic #249 final review).
+  return fileStem(projectFilenameText(name.replace(/\.pdf$/i, '.md').replace(/%22/g, '"')));
 }
 
 /**

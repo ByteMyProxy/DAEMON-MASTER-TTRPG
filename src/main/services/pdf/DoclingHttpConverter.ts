@@ -630,7 +630,7 @@ export class DoclingHttpConverter implements PdfConverter {
     for (;;) {
       await new Promise(r => setTimeout(r, SIDECAR_RECOVERY_POLL_MS));
       try {
-        const res = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(SIDECAR_RECOVERY_POLL_MS) });
+        const res = await fetch(`${this.baseUrl}/health`, { redirect: 'manual', signal: AbortSignal.timeout(SIDECAR_RECOVERY_POLL_MS) });
         if (res.ok) return;
       } catch {
         // still restarting
