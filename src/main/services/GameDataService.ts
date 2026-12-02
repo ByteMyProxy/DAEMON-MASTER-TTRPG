@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
-import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, dedupNameKey, parseInjuryKey, precedenceKey } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
 import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
@@ -19,7 +19,7 @@ interface OverlayScope {
   rawKeys: Map<string, Map<CatalogCategory, Set<string>>>;
   /** Lifepath table -> the source that owns it (dedupByPrecedence: the first source holding the table). */
   tableOwner: Map<string, unknown>;
-  /** #261 S1b: dedupNameKey of every raw core-file program row; a supplement program never takes one of these names. */
+  /** #261 S1b: programNameKey (#257) of every raw core-file program row; a supplement program never takes one of these names. */
   coreRawProgramKeys: ReadonlySet<string>;
 }
 
@@ -214,7 +214,7 @@ export class GameDataService {
           }
           slugKeys.set(key, rawSet);
           if (key === 'programs' && sourceName === CORE_SLUG) {
-            for (const item of validItems) coreRawProgramKeys.add(dedupNameKey((item as { name: string }).name));
+            for (const item of validItems) coreRawProgramKeys.add(programNameKey((item as { name: string }).name));
           }
           // Filter __proto__/constructor/prototype keys before spreading to prevent prototype pollution
           const taggedItems = validItems.map(item => ({ ...stripProtoKeys(item as Record<string, unknown>), source: sourceName }));
@@ -255,7 +255,7 @@ export class GameDataService {
       base.programs = base.programs.filter(item => {
         const { source, name } = item as Record<string, unknown>;
         return typeof source !== 'string' || source === CORE_SLUG || typeof name !== 'string'
-          || !coreRawProgramKeys.has(dedupNameKey(name));
+          || !coreRawProgramKeys.has(programNameKey(name));
       });
       const dropped = before - base.programs.length;
       if (dropped > 0) {
@@ -344,7 +344,7 @@ export class GameDataService {
       return typeof table === 'string' && scope.tableOwner.has(table) && scope.tableOwner.get(table) !== slug;
     }
     return category === 'programs' && slug !== CORE_SLUG && typeof candidate.name === 'string'
-      && scope.coreRawProgramKeys.has(dedupNameKey(candidate.name));
+      && scope.coreRawProgramKeys.has(programNameKey(candidate.name));
   }
 
   /**
@@ -370,7 +370,7 @@ export class GameDataService {
       }
     }
     if (category === 'programs' && slug !== CORE_SLUG && typeof row.name === 'string'
-      && snap.coreRawProgramKeys.has(dedupNameKey(row.name))) return true;
+      && snap.coreRawProgramKeys.has(programNameKey(row.name))) return true;
     if (!(PRECEDENCE_CATEGORIES as readonly CatalogCategory[]).includes(category)) return false;
     const pk = precedenceKey(category, row);
     const winner = pk === undefined ? undefined : snap.winners.get(category)?.get(pk);
@@ -383,7 +383,7 @@ export class GameDataService {
 
   /**
    * True when `candidate` would share a key with an item other than items[skip]: the precedenceKey
-   * (injuries `location|roll`, skills lowercase name, programs dedupNameKey) or, for injuries, the `location:name` key
+   * (injuries `location|roll`, skills lowercase name, programs programNameKey) or, for injuries, the `location:name` key
    * (case-insensitive). Keeps the overlay from re-introducing what dedupByPrecedence removes.
    */
   private collides(category: CatalogCategory, items: Array<Record<string, unknown>>, candidate: Record<string, unknown>, skip: number): boolean {

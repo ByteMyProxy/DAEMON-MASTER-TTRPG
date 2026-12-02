@@ -44,6 +44,7 @@ import {
   parseFashionMatrix,
   dedupKey,
   meaningItemKey,
+  dedupNameKey,
   meaningNameKey,
   deriveFields,
   evidenceLineIndices,
@@ -200,6 +201,8 @@ const PROGRAM_ICON_RE = /\bIcon\s*:/i;
 /** #261: a program Class cell is read up to this many chars (a real one, Icon text included, is a few hundred). */
 const MAX_PROGRAM_CLASS_CELL = 4000;
 /** #261: fixed routing drop reason for a gear row whose name a programs table row owns. */
+/** #257: categories whose items are named stat blocks under headings (the out-of-place block prompt rule). */
+const NAMED_BLOCK_CATEGORIES: readonly ValidCategory[] = ['weapons', 'armor', 'cyberware', 'gear', 'programs', 'vehicles'];
 const PROGRAM_OWNED_BY_TABLE = 'program owned by its table row';
 /** #257: a complete fashion price table (#362) is the whole fashion category; gear-routed fashion rows are dropped. */
 const FASHION_OWNED_BY_TABLE = 'fashion owned by its price table';
@@ -224,6 +227,7 @@ export const PROGRAM_TABLE_NAME_MAX = 100;
 export const MAX_PROGRAM_TABLE_ROWS = 2000;
 /** #357 security: the same bound for every category's table pass (each row now gets an NFKC meaning key too). */
 export const MAX_TABLE_ROWS_PER_CATEGORY = MAX_PROGRAM_TABLE_ROWS;
+/** Programs key = precedenceKey (programNameKey: whitespace ignored since #257, so "DNALock" = "DNA Lock"). */
 const programKey = (item: unknown): string | undefined => precedenceKey('programs', item) || undefined;
 const hasStats = (item: unknown): boolean => isPlainObject(item) && isPlainObject(item.stats);
 const statsSignature = (stats: Record<string, unknown>): string =>
@@ -267,6 +271,10 @@ function collapseProgramTableRows(rows: unknown[], inBlock: readonly boolean[]):
  * LLM's only when it is a combat type, so an LLM `demon`/`hardware` is never overwritten by the table's 'utility'.
  */
 function programTableWins(merged: Record<string, unknown>, table: Record<string, unknown>): void {
+  // #257: a name that matched only once spaces were ignored keeps the table's spelling (the book's); other matches keep
+  // the LLM name as before.
+  if (typeof table.name === 'string' && typeof merged.name === 'string'
+    && dedupNameKey(merged.name) !== dedupNameKey(table.name)) merged.name = table.name;
   if (isPlainObject(table.stats)) merged.stats = { ...table.stats };
   else delete merged.stats;
   if (typeof table.class === 'string') merged.class = table.class;
@@ -3314,7 +3322,8 @@ Rules:
 - cost must be a number (extract the numeric value, e.g., 100 from "100eb" or "100 Eurodollars")
 - availability must be one of the enum values; map text like "Cheap" → "cheap", "Everyday" → "everyday", "Very Expensive" → "very_expensive"` : ''}
 - Include a "confidence" field (0.0–1.0) on each item indicating your extraction confidence
-- Return [] if no ${category} items are found in this text${category === 'weapons' ? `
+- Return [] if no ${category} items are found in this text${NAMED_BLOCK_CATEGORIES.includes(category) ? `
+- Headings and stat blocks can be out of place in this text. If the text of a stat block itself names a different item than the heading above it (for example the block describes the AV-4 under another heading), do not output a row for that heading. Items that merely share numbers or prices are separate items: output each.` : ''}${category === 'weapons' ? `
 - Ranged weapon table rows have up to 9 columns after normalization:
   Name | Skill | Damage | Magazine | ROF | Hands | Concealable | Cost | Alt-Fire Modes
   The 9th column (alt-fire modes) is present only for weapons with special fire modes

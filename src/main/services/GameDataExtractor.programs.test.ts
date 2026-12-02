@@ -339,6 +339,30 @@ describe('programs table pass (#261 Phase 2)', () => {
   });
 });
 
+describe('program names that differ only by spaces (#257 gate run 2: "DNALock" and "DNA Lock")', () => {
+  it('an LLM name matches the table row with spaces ignored and keeps the table spelling', async () => {
+    const md = doc(table(COMBAT_HEADER, COMBAT_SEP, [combatRow('SynthBlade', 'Anti-Program Attacker', [1, 0, 0])]));
+    const { written, llm } = await run(md, cat => (cat === 'programs'
+      ? [llmProgram('Synth Blade', { type: 'attacker', stats: { atk: 9, def: 9, rez: 9 } })]
+      : []));
+    expect(programsOf(written).map(p => p.name)).toEqual(['SynthBlade']);
+    // #257 gate run 2: a stat block printed under another item's heading is not output under that heading
+    const prompts = llm.complete.mock.calls.map(([sys]: [string]) => sys);
+    const ruleIn = (c: string) => prompts.filter((s: string) => s.includes(`Extract only ${c} items`)).every((s: string) => s.includes('do not output a row for that heading'));
+    expect(ruleIn('programs') && ruleIn('vehicles')).toBe(true);
+    expect(prompts.some((s: string) => s.includes('Extract only skills items') && s.includes('do not output a row for that heading'))).toBe(false);
+    expect(byName(written, 'SynthBlade')[0]).toMatchObject({ description: 'LLM description of Synth Blade.', stats: { atk: 1, def: 0, rez: 0 } });
+  });
+
+  it('two LLM rows that differ only by spaces are one row (first wins); other names stay apart', async () => {
+    const { written } = await run(doc('Synthetic hardware list. Cost: 100eb.'), cat => (cat === 'programs'
+      ? [llmProgram('Synth Lock', { type: 'hardware' }), llmProgram('SynthLock', { type: 'hardware' }),
+        llmProgram('Synth Locker', { type: 'hardware' })]
+      : []));
+    expect(programsOf(written).map(p => p.name)).toEqual(['Synth Lock', 'Synth Locker']);
+  });
+});
+
 // ── Security audit run-1 (#261) ──────────────────────────────────────────────
 describe('splitProgramClassCell (audit item 2: no quadratic backtracking)', () => {
   it('splits a normal "X Icon: Y" cell and leaves a plain class alone', () => {

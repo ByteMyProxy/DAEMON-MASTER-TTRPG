@@ -366,6 +366,15 @@ export function dedupNameKey(name: string): string {
     .slice(0, DEDUP_NAME_KEY_MAX_INPUT);
 }
 
+/**
+ * Programs precedence/dedup name key (#257): dedupNameKey without whitespace, so the Core table's "DNALock" (printed run
+ * together) and "DNA Lock" are one program for the extractor, dedupByPrecedence, the S1b core-name rule and overlay
+ * collision checks alike. Map/Set key only.
+ */
+export function programNameKey(name: string): string {
+  return dedupNameKey(name).replace(/\s+/g, '');
+}
+
 const MEANING_STOPWORDS: ReadonlySet<string> = new Set(['and', 'or', 'other', 'another', 'the', 'a', 'an']);
 
 /**
@@ -418,7 +427,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * dedupNameKey(name) for programs, undefined for other categories.
+ * programNameKey(name) for programs, undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -427,7 +436,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
     return typeof item.location === 'string' && isKeyPart(item.roll) ? `${item.location}|${item.roll}` : undefined;
   }
   if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
-  if (category === 'programs') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
+  if (category === 'programs') return typeof item.name === 'string' ? programNameKey(item.name) : undefined;
   if (category === 'lifepath') {
     return typeof item.table === 'string' && isKeyPart(item.roll_min) ? `${item.table}|${item.roll_min}` : undefined;
   }
