@@ -106,6 +106,32 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.extraction_metadata.fashion).toMatchObject({ status: 'success', count: 9 });
   });
 
+  it('(#257) a complete fashion price table drops gear-routed fashion rows; without one they are still routed', async () => {
+    const head = '|  | Bottoms | Top | Jacket | Footwear | Jewelry | Mirrorshades | Glasses | Contact Lenses | Hats |';
+    const cells = ' 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) |';
+    const table = ['## Fashion', '', head, '|---|---|---|---|---|---|---|---|---|---|',
+      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Dangerous Violent Rebellious |${cells}`].join('\n');
+    const routed = { name: 'Dangerous Hats', category: 'Fashion', style: 'Dangerous', cost: 10, availability: 'cheap' };
+    const llm = () => createRoutedLlm(c => (c === 'gear' ? [routed, { name: 'Synthetic Rope', category: 'Gear', cost: 20, availability: 'everyday' }] : []));
+
+    await fs.writeFile(stagingPath, `${table}\n\n## Gear\nGear list. Cost: 20eb.`, 'utf-8');
+    await extract(['gear', 'fashion'], llm());
+    const out = await readOutput();
+    expect(out.fashion).toHaveLength(9);
+    expect(out.fashion.some((r: any) => r.style === 'Dangerous')).toBe(false);
+    expect(out.gear.map((r: any) => r.name)).toEqual(['Synthetic Rope']);
+    expect(out.extraction_metadata.fashion).toMatchObject({ status: 'success', count: 9 });
+    expect(out.extraction_metadata.fashion.tableOwned).toBeUndefined();
+    expect(out.extraction_metadata.gear.dropped_routing_items).toEqual([
+      expect.objectContaining({ name: 'Dangerous Hats', target: 'fashion', ajv_errors: 'fashion owned by its price table' }),
+    ]);
+
+    await fs.rm(outputPath, { force: true });
+    await fs.writeFile(stagingPath, '## Gear\nGear list. Cost: 20eb.', 'utf-8');
+    await extract(['gear', 'fashion'], llm());
+    expect((await readOutput()).fashion.map((r: any) => r.name)).toEqual(['Dangerous Hats']);
+  });
+
   it('(#362) the programs pass never keeps a Bodyweight Suit or a cyberarm cyberdeck option', async () => {
     await fs.writeFile(stagingPath, '## Cyberdeck Hardware\nA cyberdeck program list. Cost: 100eb.', 'utf-8');
     const llm = createRoutedLlm(c => c === 'programs' ? [

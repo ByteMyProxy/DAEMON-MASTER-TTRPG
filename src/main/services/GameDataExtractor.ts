@@ -201,6 +201,8 @@ const PROGRAM_ICON_RE = /\bIcon\s*:/i;
 const MAX_PROGRAM_CLASS_CELL = 4000;
 /** #261: fixed routing drop reason for a gear row whose name a programs table row owns. */
 const PROGRAM_OWNED_BY_TABLE = 'program owned by its table row';
+/** #257: a complete fashion price table (#362) is the whole fashion category; gear-routed fashion rows are dropped. */
+const FASHION_OWNED_BY_TABLE = 'fashion owned by its price table';
 /** #261: cap and per-name length of the programs metadata name lists (sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA). */
 const MAX_METADATA_NAMES = 50;
 const MAX_METADATA_NAME_CHARS = 200;
@@ -1260,6 +1262,8 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
 interface CategoryResult {
   metadata: ExtractionCategoryMetadata;
   items: unknown[];
+  /** #257: in memory only (never written): fashion came from a complete price table, so gear routing adds no rows. */
+  tableOwned?: true;
 }
 
 /**
@@ -2204,6 +2208,12 @@ export class GameDataExtractor {
               candidate = setRule.items[0];
               coversInferred = normalized.coversInferred;
               routedSetArmor ||= setRule.derivedFields.length > 0;
+            } else if (target === 'fashion' && catResults.fashion?.tableOwned) {
+              // #257: the gear pass can read the fashion price table too and name a style from a descriptor (Gang
+              // Colors rows as "Dangerous"); the table already holds every style x slot row.
+              routingDrops.push({ name: itemName, target, ajv_errors: FASHION_OWNED_BY_TABLE, original_item: buildOriginalItem() });
+              console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: ${FASHION_OWNED_BY_TABLE}`);
+              continue;
             } else if (target === 'programs') {
               programTableKeys ??= new Set(this.parseTableItems(normalized, 'programs')
                 .map(programKey).filter((k): k is string => k !== undefined));
@@ -3220,7 +3230,7 @@ export class GameDataExtractor {
       ...(unverifiedStatsNames.length > 0 ? { unverified_stats_names: unverifiedStatsNames } : {}),
     };
 
-    return { metadata, items: valid };
+    return { metadata, items: valid, ...(fashionMatrix?.complete === true ? { tableOwned: true as const } : {}) };
   }
 
   /**
