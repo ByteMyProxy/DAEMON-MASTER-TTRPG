@@ -161,8 +161,8 @@ describe('dedupKey', () => {
     expect(dedupKey('weapons', { name: 'Heavy Pistol' })).toBe('heavy pistol');
     expect(dedupKey('gear', { name: 'Rope (60m/yds)' })).toBe(dedupKey('gear', { name: 'Rope (60m/yd)' }));
     expect(dedupKey('gear', { name: '   ' })).toBeUndefined();
-    // #261 S1a: programs are a precedence category keyed by dedupNameKey
-    expect(dedupKey('programs', { name: 'Hell\u00ae Hound ' })).toBe('hell hound');
+    // #261 S1a: programs are a precedence category keyed by programNameKey (whitespace removed since #257)
+    expect(dedupKey('programs', { name: 'Hell\u00ae Hound ' })).toBe('hellhound');
   });
 
   it('returns undefined for object-valued key parts and non-objects', () => {

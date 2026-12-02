@@ -142,10 +142,11 @@ describe('catalog key helpers', () => {
     expect(PRECEDENCE_CATEGORIES).toEqual(['critical-injuries', 'skills', 'lifepath', 'programs']);
   });
 
-  it('#261 S1a: precedenceKey for programs is dedupNameKey(name) (trademark signs, NFKC, whitespace, case folded)', () => {
+  it('#261 S1a: precedenceKey for programs is programNameKey(name) (trademark signs, NFKC, case folded, whitespace removed: #257)', () => {
     expect(precedenceKey('programs', { name: '  Hell\u00aehound ' })).toBe('hellhound');
     expect(precedenceKey('programs', { name: 'Hellhound' })).toBe(precedenceKey('programs', { name: 'HELLHOUND' }));
-    expect(precedenceKey('programs', { name: 'Black  ICE\u2122' })).toBe('black ice');
+    expect(precedenceKey('programs', { name: 'Black  ICE\u2122' })).toBe('blackice');
+    expect(precedenceKey('programs', { name: 'DNA Lock' })).toBe(precedenceKey('programs', { name: 'DNALock' }));
     expect(precedenceKey('programs', { name: 5 })).toBeUndefined();
     expect(precedenceKey('programs', { name: {} })).toBeUndefined();
   });

@@ -450,6 +450,19 @@ describe('GameDataService catalog extension (#250 phase 1)', () => {
     expect(line).toBe('[GameDataService] programs: dropped 1 supplement item(s) whose name matches a core program row');
   });
 
+  it('#257: a supplement program spelled with a space ("Hell Hound") never shadows the core run-together name', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { svc } = setup({
+      expansions: {
+        'cyberpunk-red': { programs: [HELLHOUND] },
+        'synthetic-supplement': { programs: [{ ...HELLHOUND, name: 'Hell Hound', stats: { ...HELLHOUND.stats, atk: 9 } }] },
+      },
+    });
+    svc.init();
+    expect(names(svc.getPrograms())).toEqual(['Hellhound']);
+    expect(svc.getBlackICEByType('hellhound')?.stats).toEqual(HELLHOUND.stats);
+  });
+
   it('S1b: without a core file a supplement program is kept', () => {
     const { svc } = setup({ base: { programs: [KILLER] }, expansions: { 'synthetic-supplement': { programs: [HELLHOUND] } } });
     svc.init();
