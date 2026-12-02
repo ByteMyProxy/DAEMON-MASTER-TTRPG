@@ -22,6 +22,11 @@ const dir = fs.mkdtempSync(path.join(realRoot, FILE_PREFIX));
 process.env.DATA_DIR = dir;
 // #273: the kept-PDF store (`<PDF_DIR>/<sha>.pdf`) is per file too, so tests never touch ./pdfs.
 process.env.PDF_DIR = path.join(dir, 'pdfs');
+// #257: multer and the converters default to ./temp-uploads (relative to the cwd). Files that mock
+// fs/promises.mkdir then depend on that directory already existing, which a fresh clone lacks, and
+// every run left files in the checkout. Default it per file and create it; files may still override.
+process.env.UPLOAD_TEMP_DIR = path.join(dir, 'temp-uploads');
+fs.mkdirSync(process.env.UPLOAD_TEMP_DIR, { recursive: true });
 
 afterAll(() => {
   // Only ever remove the directory created above, after re-checking where it resolves.
