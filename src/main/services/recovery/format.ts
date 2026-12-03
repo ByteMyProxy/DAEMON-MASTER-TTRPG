@@ -24,7 +24,12 @@ export function labelLineLlm(page: number): string {
   return `[Recovered table, PDF p.${page}, LLM-assisted, verified]`;
 }
 
-export const LABEL_LINE_RE = /^\[Recovered (?:(table|stat block|text), PDF p\.\d+, (high|medium|low) confidence|table, PDF p\.\d+, LLM-assisted, verified)\]$/;
+/** The label of an accepted OCR text (#335): always low confidence, never a table. */
+export function labelLineOcr(page: number): string {
+  return `[Recovered text (OCR), PDF p.${page}, low confidence]`;
+}
+
+export const LABEL_LINE_RE = /^\[Recovered (?:(table|stat block|text), PDF p\.\d+, (high|medium|low) confidence|table, PDF p\.\d+, LLM-assisted, verified|text \(OCR\), PDF p\.\d+, low confidence)\]$/;
 export const SEPARATOR_ROW_RE = /^\|( *:?-{3,}:? *\|)+$/;
 
 /** PDF text for output: whitespace collapsed, then the §C.3 neutralisation (control characters first). */
@@ -90,6 +95,14 @@ export function tableLines(header: string[] | null, body: string[][]): string[] 
     `| ${Array.from({ length: width }, () => '---').join(' | ')} |`,
     ...body.map(row),
   ];
+}
+
+/**
+ * An accepted OCR text's block body (#335): the OCR label, then one `safeCell` line per OCR line (pipes escaped,
+ * line-start `#` and `[Recovered ` neutralised), so it is never a table and never a forged label or block.
+ */
+export function ocrBody(page: number, lines: readonly string[]): string[] {
+  return [labelLineOcr(page), ...lines.map((l) => safeCell(l)).filter((l) => l !== '')];
 }
 
 /** An accepted LLM answer's block body (#332): the LLM label, then the table. Used by compose and replace. */

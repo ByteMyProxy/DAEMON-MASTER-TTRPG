@@ -7,6 +7,7 @@ import fs from 'fs';
 import { pipeline } from 'stream/promises';
 import type Database from 'better-sqlite3';
 import { removeMapsFor } from '../maps/mapStore.js';
+import { removeOcrFor } from '../recovery/ocr/ocrStore.js';
 import { SHA256_RE } from '../recovery/types.js';
 import { confinedPath } from './dirs.js';
 
@@ -23,11 +24,14 @@ export interface PdfStore {
   renameTmp(sha: string): void;
   /** `<sha>.pdf` exists, or this process holds a completed copy in `<sha>.pdf.tmp`. */
   canCommit(sha: string): boolean;
-  /** No claim and no row with the hash -> unlink `<sha>.pdf` and `<sha>.pdf.tmp`, and `<mapsDir>/<sha>/` when `mapsDir` is set (synchronous). */
+  /**
+   * No claim and no row with the hash -> unlink `<sha>.pdf` and `<sha>.pdf.tmp`, `<mapsDir>/<sha>/` when `mapsDir` is
+   * set, and the sha's OCR rows and unreferenced OCR results (#335 D4) (synchronous).
+   */
   releaseIfUnreferenced(sha: string): void;
   /** Startup (G.3): every `<64hex>.pdf.tmp`, and every `<64hex>.pdf` no row references. */
   sweepSync(): void;
-  /** Tests only. */
+  /** In-flight claim count (`retain` until the hash is written to a row); read by `sweepOrphanOcr` (#335). */
   refcount(sha: string): number;
   /** Tests only. */
   copiedFlag(sha: string): boolean;
@@ -134,6 +138,11 @@ export function createPdfStore(deps: PdfStoreDeps): PdfStore {
       unlinkQuiet(pdfPath(sha));
       unlinkQuiet(tmpPath(sha));
       if (deps.mapsDir) removeMapsFor(deps.mapsDir, sha);
+      try {
+        removeOcrFor(deps.db.getDatabase(), sha);
+      } catch {
+        console.warn('[ocr] could not remove OCR rows');
+      }
       copied.delete(sha);
     },
     sweepSync() {

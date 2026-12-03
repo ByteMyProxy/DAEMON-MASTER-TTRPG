@@ -43,6 +43,8 @@ import { redactCategoryErrors, projectStatusMetadata, projectSummaryMetadata } f
 import { CATALOG_CATEGORIES, CATEGORY_ERROR, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
+import { sweepOrphanOcr } from '../services/recovery/ocr/ocrStore.js';
+import { OCR_ENGINE_KEY } from '../services/recovery/ocr/version.js';
 import { regionAssistStatus, scheduleRegionAssist } from '../services/recovery/llmAssist/queue.js';
 import {
   rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete, rejectIfDeletingName, rejectIfNameBusyForDelete,
@@ -560,6 +562,39 @@ router.get('/:id/status', async (req: Request, res: Response, next: NextFunction
   }
 });
 
+/**
+ * #335: the OCR counts of a book (fixed keys, non-negative integers): mappings of its PDF at the current engine key
+ * by verdict, `recovered` = its regions with outcome `text_ocr`, `rejected` = candidate mappings whose result was
+ * rejected, `waiting` = accepted texts whose region is still class `unknown` / `no_text` (applied at the next compose).
+ */
+function ocrCounts(database: ReturnType<ServiceRequest['services']['db']['getDatabase']>, docId: string, sha: string | null) {
+  const out = { art: 0, map_like: 0, candidate: 0, recovered: 0, rejected: 0, failed: 0, capped: 0, waiting: 0 };
+  out.recovered = (database.prepare(
+    "SELECT COUNT(*) AS n FROM document_picture_regions WHERE document_id = ? AND outcome = 'text_ocr'",
+  ).get(docId) as { n: number }).n;
+  if (typeof sha !== 'string' || !SHA256_RE.test(sha)) return out;
+  const rows = database.prepare(
+    'SELECT verdict, COUNT(*) AS n FROM region_ocr_regions WHERE pdf_sha = ? AND engine_key = ? GROUP BY verdict',
+  ).all(sha, OCR_ENGINE_KEY) as Array<{ verdict: string; n: number }>;
+  for (const r of rows) {
+    const word = recoveryWord(r.verdict);
+    if (word === 'art' || word === 'map_like' || word === 'failed' || word === 'capped') out[word] += r.n;
+    else if (r.verdict === 'candidate') out.candidate += r.n;
+  }
+  out.rejected = (database.prepare(
+    `SELECT COUNT(*) AS n FROM region_ocr_regions m JOIN region_ocr_results r ON r.crop_hash = m.crop_hash AND r.engine_key = m.engine_key
+      WHERE m.pdf_sha = ? AND m.engine_key = ? AND m.verdict = 'candidate' AND r.status = 'rejected'`,
+  ).get(sha, OCR_ENGINE_KEY) as { n: number }).n;
+  out.waiting = (database.prepare(
+    `SELECT COUNT(*) AS n FROM region_ocr_regions m
+       JOIN region_ocr_results r ON r.crop_hash = m.crop_hash AND r.engine_key = m.engine_key
+       JOIN document_picture_regions d ON d.id = m.region_id AND d.document_id = ?
+      WHERE m.pdf_sha = ? AND m.engine_key = ? AND m.verdict = 'candidate' AND r.status = 'accepted'
+        AND d.class = 'unknown' AND d.outcome = 'no_text'`,
+  ).get(docId, sha, OCR_ENGINE_KEY) as { n: number }).n;
+  return out;
+}
+
 // GET /api/sourcebooks/:id/recovery (#273 P6 route, plan Phase 6): fixed words and counts only. Every word goes
 // through RECOVERY_WORDS (unknown -> 'unknown'); never lines_json, features_json, region text or exception text.
 router.get('/:id/recovery', async (req: Request, res: Response, next: NextFunction) => {
@@ -591,12 +626,14 @@ router.get('/:id/recovery', async (req: Request, res: Response, next: NextFuncti
     for (const r of regionRows) regionCounts[recoveryWord(r.outcome)] = (regionCounts[recoveryWord(r.outcome)] ?? 0) + r.n;
     // #332 (Phase 5): counts and an allowlisted word only
     const llmAssisted = regionCounts['table_llm'] ?? 0;
+    // #335 (Phase 5): OCR counts only, at the current engine key; never OCR text
+    const ocr = ocrCounts(svc.db.getDatabase(), id, doc.pdf_source_hash);
     const llmQueue = recoveryWord(regionAssistStatus());
     // #333 (Phase 4): booleans only; no path, sha or version string leaves the server (the sha comes from the DB).
     const sourcePdfKept = typeof doc.pdf_source_hash === 'string' && SHA256_RE.test(doc.pdf_source_hash)
       && existsSync(pdfStoreFor(svc.db).pdfPath(doc.pdf_source_hash));
     if (!sc || sc.pdf_sha256 !== doc.pdf_source_hash) {
-      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, llm_assisted: llmAssisted, llm_queue: llmQueue, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null, source_pdf_kept: sourcePdfKept });
+      res.json({ id: doc.id, recovery: 'not_run', regions: regionCounts, llm_assisted: llmAssisted, llm_queue: llmQueue, ocr, self_test: check ? { result: recoveryWord(check.result), reason: check.reason === null ? null : recoveryWord(check.reason), attempt: check.attempt } : null, source_pdf_kept: sourcePdfKept });
       return;
     }
     res.json({
@@ -611,6 +648,7 @@ router.get('/:id/recovery', async (req: Request, res: Response, next: NextFuncti
       regions: regionCounts,
       llm_assisted: llmAssisted,
       llm_queue: llmQueue,
+      ocr,
       page_box_mismatch_pages: typeof sc.page_box_mismatch_pages === 'number' ? sc.page_box_mismatch_pages : 0,
       suppressed_content_words: typeof sc.suppressed_content_words === 'number' ? sc.suppressed_content_words : 0,
       last_upload: sc.last_upload === undefined ? null : recoveryWord(sc.last_upload),
@@ -1146,9 +1184,16 @@ router.delete('/:id',
         const disposable = new Set(disposablePlaceholderIds(database, doc.source_name));
         const rows = database.prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ?").all(doc.source_name) as Array<{ id: string }>;
         if (!rows.some(r => !disposable.has(r.id))) svc.correctionStore.deleteBySlug(doc.source_name);
+        // #335 (C4): OCR rows of a sha no row or import keeps go in the DELETE transaction
+        sweepOrphanOcr(database, pdfStoreFor(svc.db));
       })();
       // #332 (S5): answers whose content hash only this book's regions had go with it
       sweepOrphanAnswers(svc.db.getDatabase());
+      try {
+        sweepOrphanOcr(svc.db.getDatabase(), pdfStoreFor(svc.db));
+      } catch {
+        console.warn('[ocr] orphan sweep failed');
+      }
       // #273 (appendix §G.1): the kept PDF goes when no row references its hash and no import retains it
       if (doc.pdf_source_hash) pdfStoreFor(svc.db).releaseIfUnreferenced(doc.pdf_source_hash);
       let survivorId: string | null = null;

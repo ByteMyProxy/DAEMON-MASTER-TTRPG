@@ -166,6 +166,40 @@ export const LLM_ASSIST_CLI_RETRIES = 0;
 /** Heap bytes per UTF-8 md byte a replace holds (md + new md as UTF-16, worst case 4C). */
 export const LLM_ASSIST_REPLACE_MD_FACTOR = 4;
 
+// ---- OCR of no-text picture regions (#335, plan .omc/02_plans/resolved/issue-335.md Phase 1, A6, A7) ----
+/** Regions per OCR child, at most. */
+export const OCR_BATCH = 8;
+/** Longest side of a rendered OCR crop in pixels (A6). */
+export const OCR_MAX_SIDE_PX = 2400;
+/** Render resolution of an OCR crop (A6). */
+export const OCR_RENDER_DPI = 300;
+/** Summed crop pixels per OCR child; a batch is cut by count or pixels, whichever is reached first. */
+export const OCR_BATCH_MAX_PIXELS = (OCR_BATCH * OCR_MAX_SIDE_PX * OCR_MAX_SIDE_PX) / 2;
+/** Per OCR child: SIGKILL, reason `timeout`. */
+export const OCR_CHILD_TIMEOUT_MS = 120 * 1000;
+/** The child starts no new recognition after it (the batch's first region is always processed) and replies `partial`. */
+export const OCR_CHILD_SOFT_DEADLINE_MS = 90 * 1000;
+/** RSS per OCR child (worker thread + WASM included; `--max-old-space-size` is per isolate). */
+export const OCR_RSS_CAP_BYTES = 1024 * MiB;
+/** Characters of one stored and sent OCR text. */
+export const OCR_TEXT_MAX_CHARS = 4096;
+/** Lines of one stored and sent OCR text. */
+export const OCR_MAX_LINES = 200;
+/** Regions read per OCR pass (per book); the rest are mapped `capped`. */
+export const OCR_MAX_RENDERS_PER_BOOK = 1000;
+/** Default engine runs per book (env `OCR_MAX_REGIONS_PER_BOOK`, A7). */
+export const OCR_DEFAULT_MAX_REGIONS = 200;
+/** Children per OCR pass beyond `ceil(N / OCR_BATCH)` (retries, bisection, singles). */
+export const OCR_PASS_EXTRA_CHILDREN = 10;
+/** Wall clock per OCR pass (one book). */
+export const OCR_PASS_DEADLINE_MS = 20 * 60 * 1000;
+/** Child run time of the separate OCR `ImportScheduler` (import, Phase D). */
+export const OCR_IMPORT_BUDGET_MS = 10 * 60 * 1000;
+/** Failed attempts at one engine key before a region is `failed`. */
+export const OCR_MAX_ATTEMPTS = 2;
+/** Cached crop hashes sent per OCR request (`skipHashes`). */
+export const OCR_MAX_SKIP_HASHES = OCR_MAX_RENDERS_PER_BOOK;
+
 // ---------------------------------------------------------------------------------------------------------------
 // Module-load assertions (appendix §A, R1, O11, O14, O17, O21, O25)
 // ---------------------------------------------------------------------------------------------------------------
@@ -194,6 +228,11 @@ export interface CapValues {
   MAX_MAPS_PER_BOOK: number;
   LLM_ASSIST_OVERLAY_MAX_BYTES: number;
   LLM_ASSIST_REPLACE_MD_FACTOR: number;
+  TEXTLAYER_RSS_CAP_BYTES: number;
+  OCR_RSS_CAP_BYTES: number;
+  OCR_TEXT_MAX_CHARS: number;
+  OCR_MAX_RENDERS_PER_BOOK: number;
+  OCR_DEFAULT_MAX_REGIONS: number;
 }
 
 export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
@@ -219,6 +258,11 @@ export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
   MAX_MAPS_PER_BOOK,
   LLM_ASSIST_OVERLAY_MAX_BYTES,
   LLM_ASSIST_REPLACE_MD_FACTOR,
+  TEXTLAYER_RSS_CAP_BYTES,
+  OCR_RSS_CAP_BYTES,
+  OCR_TEXT_MAX_CHARS,
+  OCR_MAX_RENDERS_PER_BOOK,
+  OCR_DEFAULT_MAX_REGIONS,
 });
 
 /** `ceil(DOCLING_MAX_RESPONSE_BYTES x DOCLING_RESPONSE_HEAP_PER_BYTE / MiB)` for any value set (O25). */
@@ -230,7 +274,7 @@ function assert(cond: boolean, name: string): void {
   if (!cond) throw new Error(`recovery caps: assertion ${name} failed`);
 }
 
-/** The module-load assertions of appendix §A (1-9), #50 (10) and #332 (11); throws on the first failure. Called at import on `CAP_VALUES`. */
+/** The module-load assertions of appendix §A (1-9), #50 (10), #332 (11) and #335 (12-15); throws on the first failure. Called at import on `CAP_VALUES`. */
 export function assertCapInvariants(c: CapValues): void {
   // 1. writer <= reader <= compose
   assert(c.TEXTLAYER_BOOK_MAX_BYTES <= c.TEXTLAYER_GZ_MAX_OUTPUT && c.TEXTLAYER_GZ_MAX_OUTPUT <= c.COMPOSE_INPUT_MAX_BYTES, '1 (writer <= reader <= compose)');
@@ -263,6 +307,14 @@ export function assertCapInvariants(c: CapValues): void {
   assert(c.MAX_MAPS_PER_BOOK <= c.MAX_REGIONS_PER_BOOK, '10 (maps per book <= regions per book)');
   // 11. a replace (md + new md) fits the one indexingSlot md budget (#332)
   assert(c.LLM_ASSIST_REPLACE_MD_FACTOR <= c.HEAP_PER_MD_BYTE, '11 (replace md factor <= heap per md byte)');
+  // 12. an OCR child stays under the text-layer child RSS cap (#335)
+  assert(c.OCR_RSS_CAP_BYTES <= c.TEXTLAYER_RSS_CAP_BYTES, '12 (OCR RSS <= text-layer RSS)');
+  // 13. one OCR text (UTF-8, at most 3 bytes per UTF-16 unit) fits the shared overlay budget (#335)
+  assert(c.OCR_TEXT_MAX_CHARS * 3 <= c.LLM_ASSIST_OVERLAY_MAX_BYTES, '13 (OCR text <= overlay budget)');
+  // 14. an OCR pass never reads more regions than a book holds (#335)
+  assert(c.OCR_MAX_RENDERS_PER_BOOK <= c.MAX_REGIONS_PER_BOOK, '14 (OCR renders per book <= regions per book)');
+  // 15. the default engine-run cap fits the render cap (#335)
+  assert(c.OCR_DEFAULT_MAX_REGIONS <= c.OCR_MAX_RENDERS_PER_BOOK, '15 (OCR default runs <= OCR renders per book)');
 }
 
 assertCapInvariants(CAP_VALUES);

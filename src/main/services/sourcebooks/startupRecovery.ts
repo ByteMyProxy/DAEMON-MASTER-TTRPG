@@ -36,6 +36,8 @@ const CACHE_TMP_RE = /^([a-z0-9-]{1,45})\.(docling\.md|textlayer\.json\.gz|regio
 const STAGING_TMP_RE = /^([a-z0-9-]{1,45})\.md\.tmp$/;
 /** #332 (A12): the `.llm.tmp` files of a live LLM patch, in the cache and the staging dir. */
 const LLM_TMP_RE = /^([a-z0-9-]{1,45})\.(md|regions\.json)\.llm\.tmp$/;
+/** #335 (TIER 1 item 1): the `.ocr` temp files of a second (OCR) compose, in the cache and the staging dir. */
+const OCR_TMP_RE = /^([a-z0-9-]{1,45})\.md\.tmp\.ocr$/;
 
 export interface StartupDeps {
   db: { getDatabase(): Database.Database };
@@ -89,7 +91,11 @@ function unlinkQuiet(p: string): void {
   }
 }
 
-/** Exact-suffix sweeps (appendix §G.2, §G.3). */
+/**
+ * Exact-suffix sweeps (appendix §G.2, §G.3). #335: a crash between the write and the rename/unlink of a second
+ * compose can leave `<name>.md.tmp.ocr` and `staging/<name>.md.tmp.ocr`; they are never read and are removed by the
+ * next `unlinkTmpCompanions` for that name, by `editionSwap.unlinkTmps`, or here at boot (Phase S).
+ */
 export function sweepTmpFiles(deps: Pick<StartupDeps, 'dirs' | 'pdfStore'>): void {
   const sweepDir = (dir: string, re: RegExp): void => {
     let names: string[];
@@ -109,6 +115,8 @@ export function sweepTmpFiles(deps: Pick<StartupDeps, 'dirs' | 'pdfStore'>): voi
   sweepDir(deps.dirs.stagingDir, STAGING_TMP_RE);
   sweepDir(deps.dirs.cacheDir, LLM_TMP_RE);
   sweepDir(deps.dirs.stagingDir, LLM_TMP_RE);
+  sweepDir(deps.dirs.cacheDir, OCR_TMP_RE);
+  sweepDir(deps.dirs.stagingDir, OCR_TMP_RE);
   deps.pdfStore.sweepSync();
 }
 

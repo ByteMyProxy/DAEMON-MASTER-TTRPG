@@ -211,6 +211,25 @@ function countRows(prefix: string, counts: Record<string, number> | undefined): 
   return out;
 }
 
+/**
+ * #335: "recovered N, skipped art N, map-like N, rejected N, waiting for re-index N" (fixed phrases, counts only);
+ * null when the route sent no OCR counts or any of them is not a non-negative integer.
+ */
+function ocrText(o: SourcebookRecovery['ocr']): string | null {
+  if (!o || typeof o !== 'object') return null;
+  const parts: Array<[string, unknown]> = [
+    ['recovered', o.recovered], ['skipped art', o.art], ['map-like', o.map_like], ['rejected', o.rejected],
+    ['waiting for re-index', o.waiting],
+  ];
+  const out: string[] = [];
+  for (const [phrase, n] of parts) {
+    const t = countText(n);
+    if (t === null) return null;
+    out.push(`${phrase} ${t}`);
+  }
+  return out.join(', ');
+}
+
 /** #333: "Source PDF" and "Conversion" rows from the route's booleans; fixed phrases only. */
 function conversionRows(r: SourcebookRecovery | null): RecoveryRow[] {
   if (!r || typeof r.source_pdf_kept !== 'boolean') return [];
@@ -255,6 +274,8 @@ export function recoveryRows(r: SourcebookRecovery | null): RecoveryRow[] {
   const llmAssisted = countText(r.llm_assisted);
   if (llmAssisted !== null) rows.push({ label: 'LLM-assisted regions', value: llmAssisted });
   if (r.llm_queue !== undefined) rows.push({ label: 'LLM queue', value: recoveryWordText(r.llm_queue) });
+  const ocr = ocrText(r.ocr);
+  if (ocr !== null) rows.push({ label: 'OCR', value: ocr });
   rows.push(...countRows('Regions', r.regions), ...countRows('Hidden lines', r.hidden_counts));
   return rows;
 }

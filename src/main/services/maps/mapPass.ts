@@ -33,6 +33,7 @@ import { deriveMapMeta } from './mapMeta.js';
 import { mapDir, mapPngPath, removeMapsFor, sweepOrphans } from './mapStore.js';
 import { runRenderChild, type RenderRequest } from './render.child.js';
 import { MAP_MAX_SIDE_PX, MAP_RENDER_VERSION } from './version.js';
+import { sweepOrphanOcr, type OcrClaims } from '../recovery/ocr/ocrStore.js';
 
 export interface MapPassDeps {
   db: { getDatabase(): Database.Database };
@@ -445,4 +446,10 @@ export async function runPhaseM(deps: MapPassDeps): Promise<void> {
   ).all() as Array<{ id: string }>).map((r) => r.id);
   for (const id of ids) await scheduleMapPass(deps, id, { priority: 'low' });
   sweepOrphans(deps.mapsDir, deps.db);
+  // #335 (C4): the startup OCR orphan sweep, next to the map sweep (absent refcount: every sha counts as claimed)
+  try {
+    sweepOrphanOcr(deps.db.getDatabase(), deps.pdfStore as OcrClaims);
+  } catch {
+    console.warn('[ocr] orphan sweep failed');
+  }
 }

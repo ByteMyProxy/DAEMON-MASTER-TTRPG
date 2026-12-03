@@ -59,6 +59,7 @@ import {
 } from '../services/recovery/caps.js';
 import { isSidecarCurrent, type PictureRegion, type Sidecar } from '../services/recovery/types.js';
 import { DOCLING_FORMAT, RECOVERY_VERSION, SIDECAR_FORMAT, TEXTLAYER_FORMAT } from '../services/recovery/version.js';
+import { OCR_ENGINE_KEY } from '../services/recovery/ocr/version.js';
 import { childSemaphore, doclingSlot, indexingSlot } from '../utils/isolatedChild.js';
 import { beginIngest, endIngest, isIngesting, isIngestingName, beginDelete, endDelete } from '../utils/extractionGuard.js';
 import { logHeapChecks } from '../server.js';
@@ -643,6 +644,18 @@ describe('kept PDF store and companions (#273 P5, appendix §G)', () => {
     expect(fs.readdirSync(DIRS.pdfDir).sort()).toEqual([`${sha}.pdf`, `${uuid}.pdf`, `${uuid}.pdf.tmp`].sort());
   });
 
+  it('#335 TIER 1 item 1: the startup sweep removes a planted <name>.md.tmp.ocr in the cache dir and in the staging dir; a non-matching neighbour survives', () => {
+    fs.mkdirSync(DIRS.cacheDir, { recursive: true });
+    fs.mkdirSync(DIRS.stagingDir, { recursive: true });
+    const planted = [path.join(DIRS.cacheDir, 'ocr-book.md.tmp.ocr'), path.join(DIRS.stagingDir, 'ocr-book.md.tmp.ocr')];
+    const neighbours = [path.join(DIRS.cacheDir, 'ocr-book.md.ocr'), path.join(DIRS.stagingDir, 'ocr-book.md.tmp.ocr.bak')];
+    for (const f of [...planted, ...neighbours]) fs.writeFileSync(f, '[EXAMPLE]');
+    sweepTmpFiles({ dirs: DIRS, pdfStore: pdfStoreFor(db) });
+    for (const f of planted) expect(fs.existsSync(f)).toBe(false);
+    for (const f of neighbours) expect(fs.existsSync(f)).toBe(true);
+    for (const f of neighbours) fs.unlinkSync(f);
+  });
+
   it('DELETE removes .docling.md, .regions.json and .textlayer.json.gz', async () => {
     const { id } = await importFresh('comp');
     const p = swapPaths(DIRS, 'comp');
@@ -816,6 +829,42 @@ describe('startup Phase S and Phase R (#273 P5)', () => {
 });
 
 describe('GET /api/sourcebooks/:id/recovery (#273 P6)', () => {
+  it('#335: reports OCR counts only (art, map_like, candidate, recovered, rejected, failed, capped, waiting) at the current engine key; never OCR text', async () => {
+    const { id, sha } = await importFresh('ocrcounts');
+    const raw = db.getDatabase();
+    const K = OCR_ENGINE_KEY;
+    const h = (c: string) => c.repeat(64);
+    const addRegion = (rid: string, outcome: string) => raw.prepare(
+      `INSERT INTO document_picture_regions (document_id, id, page, ordinal, bbox_json, class, outcome, placement, hidden_count, features_json, lines_json, recovery_version)
+       VALUES (?, ?, 2, 0, '[0,0,10,10]', 'unknown', ?, 'none', 0, '{}', '[]', 3)`,
+    ).run(id, rid, outcome);
+    addRegion(h('1'), 'no_text');
+    addRegion(h('2'), 'text_ocr');
+    const map = (rid: string, verdict: string, crop: string | null, key = K) => raw.prepare(
+      'INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, ?, ?, NULL, ?, 0)',
+    ).run(sha, rid, key, verdict, crop);
+    const result = (crop: string, status: string) => raw.prepare(
+      "INSERT INTO region_ocr_results (crop_hash, engine_key, status, text, confidence, reason, created_at) VALUES (?, ?, ?, ?, 80, NULL, 'x')",
+    ).run(crop, K, status, status === 'accepted' ? 'SECRET OCR TEXT' : null);
+    map(h('1'), 'candidate', h('a'));
+    result(h('a'), 'accepted');
+    map(h('2'), 'candidate', h('b'));
+    result(h('b'), 'accepted');
+    map(h('3'), 'candidate', h('c'));
+    result(h('c'), 'rejected');
+    map(h('4'), 'art', h('d'));
+    map(h('5'), 'map_like', h('e'));
+    map(h('6'), 'failed', null);
+    map(h('7'), 'capped', null);
+    map(h('8'), 'art', h('f'), 'old-engine-key');
+    const res = await request(app).get(`/api/sourcebooks/${id}/recovery`);
+    expect(res.status).toBe(200);
+    expect(res.body.ocr).toEqual({ art: 1, map_like: 1, candidate: 3, recovered: 1, rejected: 1, failed: 1, capped: 1, waiting: 1 });
+    expect(res.body.regions.text_ocr).toBe(1);
+    expect(JSON.stringify(res.body)).not.toContain('SECRET OCR TEXT');
+  });
+
+
   it('answers 400 for a non-UUID id', async () => {
     const res = await request(app).get('/api/sourcebooks/not-a-uuid/recovery');
     expect(res.status).toBe(400);
@@ -824,7 +873,7 @@ describe('GET /api/sourcebooks/:id/recovery (#273 P6)', () => {
     const { id } = await importFresh('keys');
     const res = await request(app).get(`/api/sourcebooks/${id}/recovery`);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(['compose', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here', 'counts', 'current', 'hidden_counts', 'id', 'last_upload', 'llm_assisted', 'llm_queue', 'page_box_mismatch_pages', 'partial_reasons', 'recovery', 'recovery_version', 'regions', 'self_test', 'source_pdf_kept', 'suppressed_content_words']);
+    expect(Object.keys(res.body).sort()).toEqual(['compose', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here', 'counts', 'current', 'hidden_counts', 'id', 'last_upload', 'llm_assisted', 'llm_queue', 'ocr', 'page_box_mismatch_pages', 'partial_reasons', 'recovery', 'recovery_version', 'regions', 'self_test', 'source_pdf_kept', 'suppressed_content_words']);
     const text = JSON.stringify(res.body);
     expect(text).not.toContain('lines_json');
     expect(text).not.toContain('features_json');

@@ -61,7 +61,7 @@ function seedBook(name: string, opts: { sidecar?: Record<string, unknown> | null
     fs.writeFileSync(p.sidecar.final, JSON.stringify(sc));
     fs.writeFileSync(p.textlayer.final, gzipSync(Buffer.from('{"seeded":true}')));
   }
-  if (opts.kept && sha) fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), Buffer.from('%PDF-1.4 synthetic\n%%EOF'));
+  if (opts.kept && sha) fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), Buffer.from('%PDF-1.4 synthetic\n%%EOF')); // nosemgrep: path-join-resolve-traversal -- test-only; sha is a test constant under the per-file test dir
   return id;
 }
 
@@ -166,7 +166,7 @@ describe('#333 P4 recovery route and Audit rows', () => {
     const documented = [
       'id', 'recovery', 'recovery_version', 'current', 'compose', 'partial_reasons', 'counts', 'hidden_counts', 'regions',
       'llm_assisted', 'llm_queue', 'page_box_mismatch_pages', 'suppressed_content_words', 'last_upload', 'self_test',
-      'source_pdf_kept', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here',
+      'source_pdf_kept', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here', 'ocr',
     ];
     const newKeys = ['source_pdf_kept', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here'];
     const kept = seedBook('keys', { sidecar: { converter_version: 0, phase_d_skipped_signature: '1:1:v1.13.0:1:1' }, kept: true });

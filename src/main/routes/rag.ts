@@ -22,6 +22,7 @@ import type { EntityType, RAGDocument, DocumentScope } from '../../shared/types/
 import type { CollectionTarget } from '../services/rag/VectorizationService.js';
 import { SOURCE_NAME_REGEX as SOURCE_NAME_ROUTE_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
+import { sweepOrphanOcr } from '../services/recovery/ocr/ocrStore.js';
 import { projectFilename } from '../utils/projectFilename.js';
 import {
   rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, isIngestingName,
@@ -456,6 +457,12 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
     }
     // #332 (S5): both branches removed the row (and its regions, ON DELETE CASCADE); orphaned answers go with it
     sweepOrphanAnswers(svc.db.getDatabase());
+    // #335 (C4): campaign rows carry no kept PDF; no claim source here, so every sha counts as claimed (orphan results only)
+    try {
+      sweepOrphanOcr(svc.db.getDatabase(), {});
+    } catch {
+      console.warn('[ocr] orphan sweep failed');
+    }
 
     res.status(204).send();
   } catch (error) {

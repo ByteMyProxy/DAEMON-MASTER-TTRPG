@@ -784,6 +784,15 @@ describe('swap journal replay at startup (#273 Phase S, appendix §D.5)', () => 
     expect(journalRowOf().phase).toBe('aborted');
   });
 
+  it('#335 TIER 1 item 2: the roll back (unlinkTmps) also removes a planted <name>.md.tmp.ocr pair (cache and staging)', () => {
+    seedSwapState('building');
+    const planted = [cache(`${NAME}.md.tmp.ocr`), staging(`${NAME}.md.tmp.ocr`)];
+    for (const f of planted) nodeFs.writeFileSync(f, '[EXAMPLE]');
+    replayJournalSync(core());
+    expect(journalRowOf().phase).toBe('aborted');
+    for (const f of planted) expect(exists(f)).toBe(false);
+  });
+
   it("phase 'tested' with every .tmp present and the old row present rolls forward: one row (the new id), files renamed, phase 'committed'", () => {
     seedSwapState('tested');
     replayJournalSync(core());
@@ -988,5 +997,58 @@ describe('iteration-6 swap step 3 (#273 P5, Critic iteration 5 B-1)', () => {
     expect(await runSwap(h.deps, INPUT)).toBe('swapped');
     expect(h.processCalls[0]).toMatchObject({ id: NEW, leaveStatus: true, blockNonce: NONCE });
     expect(statusAtVectorize).toEqual({ status: 'chunking' });
+  });
+});
+
+describe('roll-forward keeps the new edition OCR mappings (#335 hardening 4)', () => {
+  it('crash-recovery roll-forward with no claim held on the new sha does not sweep the new edition mappings', () => {
+    seedSwapState('tested');
+    const regionId = 'c'.repeat(64);
+    raw.prepare(
+      `INSERT INTO document_picture_regions (document_id, id, page, ordinal, bbox_json, class, outcome, placement, features_json, recovery_version)
+       VALUES (?, ?, 1, 0, '[0,0,10,10]', 'table', 'kept', 'token', '{}', 1)`,
+    ).run(NEW, regionId);
+    raw.prepare(
+      "INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, 'e1', 'art', 'tones', NULL, 0)",
+    ).run(NEW_SHA, regionId);
+    const h = harness();
+    // Phase S crash recovery holds no claim: refcount is 0 for every sha.
+    const store = Object.assign(Object.create(pdfStore), { refcount: () => 0 });
+    rollForward({ ...h.deps, pdfStore: store }, journalRowOf());
+    expect(raw.prepare('SELECT COUNT(*) AS n FROM region_ocr_regions WHERE pdf_sha = ?').get(NEW_SHA)).toEqual({ n: 1 });
+  });
+
+  const mapping = (sha: string, regionId: string): void => {
+    raw.prepare(
+      "INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, 'e1', 'art', 'tones', NULL, 0)",
+    ).run(sha, regionId);
+  };
+  const count = (sha: string): unknown => raw.prepare('SELECT COUNT(*) AS n FROM region_ocr_regions WHERE pdf_sha = ?').get(sha);
+
+  it('with no claim held: the old edition mappings are removed and a new-sha mapping with no region row is removed (step 2)', () => {
+    seedSwapState('tested');
+    const kept = 'c'.repeat(64);
+    const stale = 'd'.repeat(64);
+    raw.prepare(
+      `INSERT INTO document_picture_regions (document_id, id, page, ordinal, bbox_json, class, outcome, placement, features_json, recovery_version)
+       VALUES (?, ?, 1, 0, '[0,0,10,10]', 'table', 'kept', 'token', '{}', 1)`,
+    ).run(NEW, kept);
+    mapping(OLD_SHA, 'e'.repeat(64));
+    mapping(NEW_SHA, kept);
+    mapping(NEW_SHA, stale);
+    const store = Object.assign(Object.create(pdfStore), { refcount: () => 0 });
+    rollForward({ ...harness().deps, pdfStore: store }, journalRowOf());
+    expect(count(OLD_SHA)).toEqual({ n: 0 });
+    expect(raw.prepare('SELECT region_id FROM region_ocr_regions WHERE pdf_sha = ?').all(NEW_SHA)).toEqual([{ region_id: kept }]);
+  });
+
+  it('claim held on the new sha (main path): new mappings are kept even without a region row; the old edition mappings still go', () => {
+    seedSwapState('tested');
+    mapping(OLD_SHA, 'e'.repeat(64));
+    mapping(NEW_SHA, 'd'.repeat(64));
+    const store = Object.assign(Object.create(pdfStore), { refcount: (sha: string) => (sha === NEW_SHA ? 1 : 0) });
+    rollForward({ ...harness().deps, pdfStore: store }, journalRowOf());
+    expect(count(NEW_SHA)).toEqual({ n: 1 });
+    expect(count(OLD_SHA)).toEqual({ n: 0 });
   });
 });

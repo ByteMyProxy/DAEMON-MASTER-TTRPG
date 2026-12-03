@@ -118,6 +118,19 @@ export interface SourcebookRecovery {
   conversion_current?: boolean;
   conversion_retry_stopped?: boolean;
   conversion_runs_here?: boolean;
+  /** #335: OCR counts only (no text). */
+  ocr?: SourcebookOcrCounts | null;
+}
+
+export interface SourcebookOcrCounts {
+  art: number;
+  map_like: number;
+  candidate: number;
+  recovered: number;
+  rejected: number;
+  failed: number;
+  capped: number;
+  waiting: number;
 }
 
 export function getSourcebookRecovery(id: string, signal?: AbortSignal): Promise<SourcebookRecovery> {
