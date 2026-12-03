@@ -16,5 +16,7 @@ test-data*/
 *.test.ts
 # #255: synthetic test catalog (tests only, never shipped)
 src/shared/data/__fixtures__/
+# #335: synthetic OCR test PDFs (tests only, never shipped)
+src/main/services/recovery/ocr/__fixtures__/
 vitest.config.*
 tsconfig.json

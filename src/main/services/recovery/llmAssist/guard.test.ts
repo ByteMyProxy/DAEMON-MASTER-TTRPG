@@ -305,7 +305,7 @@ describe('#332 Phase 1: budget, GM activity, schema v37', () => {
   });
 
   it('creates region_llm_answers at schema v37', () => {
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(37);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(38);
     const h = 'a'.repeat(64);
     expect(() => addAnswer(h, 'accepted', null)).toThrow(/CHECK/);
     expect(() => addAnswer(h, 'rejected', '| a |')).toThrow(/CHECK/);
@@ -385,7 +385,8 @@ describe('#332 Phase 1: caps and purity', () => {
     const total = slot + 4 * c.MAX_INDEX_MD_BYTES + docling + c.BACKEND_BASELINE_HEAP_MB * MiB + 3 * c.LLM_ASSIST_OVERLAY_MAX_BYTES;
     expect(total).toBe(958 * MiB);
     // B = 150: 1014 without the 24 MiB overlay term (holds), 1038 with it (throws).
-    expect(() => assertCapInvariants({ ...CAP_VALUES, BACKEND_BASELINE_HEAP_MB: 150, LLM_ASSIST_OVERLAY_MAX_BYTES: 0 })).not.toThrow();
+    // #335 assertion 13 ties the OCR text cap to the overlay budget, so the zero-overlay copy zeroes it too.
+    expect(() => assertCapInvariants({ ...CAP_VALUES, BACKEND_BASELINE_HEAP_MB: 150, LLM_ASSIST_OVERLAY_MAX_BYTES: 0, OCR_TEXT_MAX_CHARS: 0 })).not.toThrow();
     expect(() => assertCapInvariants({ ...CAP_VALUES, BACKEND_BASELINE_HEAP_MB: 150 })).toThrow(/assertion 9b/);
   });
 

@@ -7,10 +7,11 @@ import { contentWords, findTemplates, textWords } from './boilerplate.js';
 import { COMPOSE_REGION_OPS, MAX_INDEX_MD_BYTES, COMPOSE_DOCLING_MD_MAX_BYTES } from './caps.js';
 import { classifyRegion } from './classify.js';
 import { buildFragments, cmpStr, compareLines, computeFeatures, median } from './features.js';
-import { LABEL_LINE_RE, conserves, labelLineLlm, rawLinesBody, renderRegion } from './format.js';
+import { LABEL_LINE_RE, conserves, labelLineLlm, ocrBody, rawLinesBody, renderRegion } from './format.js';
 import { OpsExceeded, reconstructGrid, type OpsCounter } from './grid.js';
 import { isAskOutcome, isLlmClass } from './llmAssist/eligibility.js';
 import { hashFromTextLines } from './llmAssist/hash.js';
+import { ocrOverlayApplies } from './ocr/eligibility.js';
 import { dedupShadows, hasOverlayConflict, ownLines, visibleLines } from './ownership.js';
 import {
   BLOCK_CLOSE_RE,
@@ -33,7 +34,7 @@ import { RECOVERY_VERSION } from './version.js';
 /** Every outcome word, in the fixed order the counts are written. */
 export const REGION_OUTCOMES: readonly RegionOutcome[] = [
   'table_high', 'table_medium', 'stat_block', 'lines_low', 'skipped_duplicate', 'skipped_class', 'no_text', 'error',
-  'table_llm',
+  'table_llm', 'text_ocr',
 ];
 
 /**
@@ -65,6 +66,11 @@ export interface ComposeOptions {
    * of its kept lines and the answer conserves their ink. Absent or empty: output identical to no overlay.
    */
   llmOverlay?: ReadonlyMap<string, { contentHash: string; lines: string[] }>;
+  /**
+   * #335: accepted OCR texts by region id. An entry gives a block (`text_ocr`, low confidence, never a table) only to
+   * a region of class `unknown` with outcome `no_text` and no error. Absent or empty: output identical to no overlay.
+   */
+  ocrOverlay?: ReadonlyMap<string, { lines: string[] }>;
 }
 
 type ComposeInput = Pick<TextlayerFile, 'regions'> & Partial<Pick<TextlayerFile, 'hidden_counts'>>;
@@ -344,6 +350,12 @@ export function compose(doclingMd: string, textlayer: ComposeInput, version: num
         }
       }
     }
+    const ocrEntry = opts.ocrOverlay?.get(r.id);
+    if (ocrOverlayApplies({ cls: report.cls, outcome: report.outcome, error: r.error }, ocrEntry)) {
+      report.outcome = 'text_ocr';
+      report.confidence = 'low';
+      body = ocrBody(r.page, ocrEntry!.lines);
+    }
     if (body.length > 0 && r.placement !== 'none') {
       report.placement = r.placement === 'token' && tokenIds.has(r.id) && r.error === null ? 'token' : 'page_end';
     }
@@ -356,10 +368,11 @@ export function compose(doclingMd: string, textlayer: ComposeInput, version: num
   const results = regions.map((_, i) => processRegion(i));
 
   // Suppression never loses a word: a template group whose words are not all in the output elsewhere keeps its
-  // first copy (rendered as ordinary content); the other copies stay suppressed.
+  // first copy (rendered as ordinary content); the other copies stay suppressed. OCR text (#335) never counts as
+  // emitted, so an OCR line can never keep a template group suppressed.
   const emitted = textWords(doclingMd);
   results.forEach(({ report, body }) => {
-    if (report.placement !== 'none') for (const w of bodyWords(body)) emitted.add(w);
+    if (report.placement !== 'none' && report.outcome !== 'text_ocr') for (const w of bodyWords(body)) emitted.add(w);
   });
   for (const group of templateGroups) {
     const words = contentWords(prepared[group[0]].kept);

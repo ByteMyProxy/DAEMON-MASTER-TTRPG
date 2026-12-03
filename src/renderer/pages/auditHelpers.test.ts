@@ -210,6 +210,15 @@ describe('recoveryRows (#273 P6 Recovery tab)', () => {
     expect(recoveryRows({ ...full, llm_assisted: -1 }).find((r) => r.label === 'LLM-assisted regions')).toBeUndefined();
   });
 
+  it('#335: shows one OCR row with fixed phrases and counts only; a missing or invalid count drops the row', () => {
+    const ocr = { art: 4, map_like: 2, candidate: 7, recovered: 3, rejected: 1, failed: 0, capped: 0, waiting: 2 };
+    expect(recoveryRows({ ...full, ocr })).toContainEqual({ label: 'OCR', value: 'recovered 3, skipped art 4, map-like 2, rejected 1, waiting for re-index 2' });
+    expect(recoveryRows({ ...full, ocr: { ...ocr, waiting: -1 } }).find((r) => r.label === 'OCR')).toBeUndefined();
+    expect(recoveryRows({ ...full, ocr: { ...ocr, art: '<b>' as unknown as number } }).find((r) => r.label === 'OCR')).toBeUndefined();
+    expect(recoveryRows({ ...full, ocr: null }).find((r) => r.label === 'OCR')).toBeUndefined();
+    expect(recoveryRows({ ...full }).find((r) => r.label === 'OCR')).toBeUndefined();
+  });
+
   it('never renders a non-word string or a negative or non-integer count', () => {
     const rows = recoveryRows({
       ...full, recovery: '<script>', compose: 'Exception: ENOENT /app/data', partial_reasons: ['ok', 'a b'],

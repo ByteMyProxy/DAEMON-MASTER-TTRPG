@@ -146,6 +146,9 @@ export class DatabaseService {
     if (currentVersion < 37) {
       this.migrateToV37();
     }
+    if (currentVersion < 38) {
+      this.migrateToV38();
+    }
   }
 
   private migrateToV14(): void {
@@ -1302,6 +1305,39 @@ export class DatabaseService {
         );
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(37);
+    })();
+  }
+
+  // #335 (plan .omc/02_plans/resolved/issue-335.md Phase 3, A8, D3): the OCR result cache keyed by crop content
+  // hash + engine key (accepted | rejected only; an engine failure is never stored here) and the per-PDF region
+  // mapping keyed by (pdf_sha, region_id, engine_key). Additive: dropping them loses cached OCR text only.
+  private migrateToV38(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS region_ocr_results (
+          crop_hash TEXT NOT NULL CHECK (length(crop_hash) = 64),
+          engine_key TEXT NOT NULL CHECK (length(engine_key) BETWEEN 1 AND 128),
+          status TEXT NOT NULL CHECK (status IN ('accepted','rejected')),
+          text TEXT CHECK (text IS NULL OR length(text) <= 4096),
+          confidence REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 100)),
+          reason TEXT CHECK (reason IS NULL OR length(reason) <= 32),
+          created_at TEXT NOT NULL,
+          CHECK ((status = 'accepted') = (text IS NOT NULL)),
+          PRIMARY KEY (crop_hash, engine_key)
+        );
+        CREATE TABLE IF NOT EXISTS region_ocr_regions (
+          pdf_sha TEXT NOT NULL CHECK (length(pdf_sha) = 64),
+          region_id TEXT NOT NULL CHECK (length(region_id) = 64),
+          engine_key TEXT NOT NULL CHECK (length(engine_key) BETWEEN 1 AND 128),
+          verdict TEXT NOT NULL CHECK (verdict IN ('candidate','art','map_like','failed','capped')),
+          rule TEXT CHECK (rule IS NULL OR length(rule) <= 32),
+          crop_hash TEXT CHECK (crop_hash IS NULL OR length(crop_hash) = 64),
+          attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+          PRIMARY KEY (pdf_sha, region_id, engine_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_ror_crop_hash ON region_ocr_regions(crop_hash, engine_key);
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(38);
     })();
   }
 

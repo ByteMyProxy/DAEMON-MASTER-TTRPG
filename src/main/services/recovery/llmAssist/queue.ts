@@ -24,6 +24,7 @@ import {
 import { tableLines } from '../format.js';
 import { assistCaps, takeAsk, utcDay } from './budget.js';
 import { backfillContentHashes, sweepOrphanAnswers } from './cache.js';
+import { sweepOrphanOcr } from '../ocr/ocrStore.js';
 import { applicableAnswerWhere, ASKABLE_WHERE, askableParams, parseRegion } from './eligibility.js';
 import { guardAnswer } from './guard.js';
 import { patchRepairSet, replayPatchJournal } from './journal.js';
@@ -536,6 +537,7 @@ export async function runPhaseL(): Promise<void> {
     if (healthy) await replayPatchJournal({ db: c.db, vectorService: c.replaceDeps.vectorService, log: c.log });
     await runForceRebuilds(c.startupDeps, repair, new Map());
     sweepOrphanAnswers(database);
+    sweepOrphanOcr(database, c.startupDeps.pdfStore);
     for (const id of applicableDocs(database)) {
       if (myGen !== gen) return;
       await apply(id);

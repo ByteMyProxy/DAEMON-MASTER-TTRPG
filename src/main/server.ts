@@ -46,6 +46,7 @@ import { confinedPath } from './services/sourcebooks/dirs.js';
 import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
 import { doclingBaseUrl } from './services/pdf/DoclingHttpConverter.js';
 import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
+import { runPhaseO } from './services/recovery/ocr/ocrPass.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
 import campaignRoutes from './routes/campaigns.js';
 import sessionRoutes from './routes/sessions.js';
@@ -351,7 +352,7 @@ const gameDataExtractor = new GameDataExtractor(db, extractionLlmClient, vectorS
 
 // #273 (O9, plan §5.6): the startup recovery deps; Phase S runs synchronously in `bootSequence` at the end of this
 // module, then the IIFE below (forceRebuild rebuilds first, Phase A..C, #333 Phase D re-conversions, then Phase R
-// parts 2-3, Phase M, Phase L), then listen.
+// parts 2-3, Phase M, Phase L, then the #335 Phase O OCR cache pass), then listen.
 const startupDeps: StartupDeps = {
   db, dirs: DIRS, pdfStore: pdfStoreFor(db), vectorService, markdownExtractor,
   waitForChromaDB: () => waitForChromaDB(chromadb),
@@ -592,7 +593,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));
   }
   // #333 Phase D: re-conversion from the kept PDF for conversion-stale docling-http books, after the Phase C pool
-  // and before Phase R part 2. Order: S -> R1 -> A -> B -> C -> D -> R2 -> R3 -> M -> L.
+  // and before Phase R part 2. Order: S -> R1 -> A -> B -> C -> D -> R2 -> R3 -> M -> L -> O.
   let phaseD = { claimed: new Set<string>(), selfTestedIds: new Set<string>() };
   try {
     phaseD = await runReconversions(startupDeps, { skipIds: r1Ids });
@@ -617,6 +618,13 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     await runPhaseL();
   } catch {
     console.warn('[Server] Startup Phase L failed');
+  }
+  // #335 Phase O (last; nothing waits on it): OCR text cached for existing books, claim-free, low priority behind any
+  // import pass; applied at each book's next natural compose (A9).
+  try {
+    await runPhaseO({ db, pdfStore: pdfStoreFor(db) });
+  } catch {
+    console.warn('[Server] Startup Phase O failed');
   }
 };
 

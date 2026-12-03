@@ -10,7 +10,7 @@ import { makeFileRegionRowsWriter, makeRegionRowsWriter } from '../sourcebooks/c
 import { rollBack, rollForward, type JournalRow } from '../sourcebooks/editionSwap.js';
 import { encodeRegion, encodeTextlayerGz } from './codec.js';
 import { compose } from './compose.js';
-import { DEFAULT_COMPOSE_LIMITS, handleComposeRequest } from './compose.child.js';
+import { DEFAULT_COMPOSE_LIMITS, handleComposeRequest, sanitiseOcrOverlay, sanitiseOverlay } from './compose.child.js';
 import { tableLines } from './format.js';
 import { linesJsonKept } from './linesJsonKept.js';
 import { backfillContentHashes, sweepOrphanAnswers } from './llmAssist/cache.js';
@@ -543,4 +543,118 @@ describe('#332 Phase 2: compose overlay, kept hash, region columns, retention', 
 // The child's caps are part of its contract: the overlay limit is the plan's 8 MiB.
 it('compose child overlay cap is LLM_ASSIST_OVERLAY_MAX_BYTES', () => {
   expect(DEFAULT_COMPOSE_LIMITS.overlayMaxBytes).toBe(8 * 1024 * 1024);
+});
+
+// #335 (plan .omc/02_plans/resolved/issue-335.md Phase 4, A1, A2, D6): the OCR overlay in compose and the compose
+// child. Synthetic [EXAMPLE] lines only.
+describe('#335 OCR overlay in compose', () => {
+  const OCR_LABEL_P3 = '[Recovered text (OCR), PDF p.3, low confidence]';
+  const pic = (): RegionRecord => region('ocr-pic', 3, []);
+  const ocrMap = (r: RegionRecord, lines: string[]) => new Map([[r.id, { lines }]]);
+  const composeOcr = (regions: RegionRecord[], ocrOverlay?: Map<string, { lines: string[] }>) =>
+    compose(mdFor(regions), { regions }, RECOVERY_VERSION, NONCE, ocrOverlay ? { ocrOverlay } : {});
+
+  it('an empty OCR overlay gives a byte-identical md; counts carry text_ocr: 0', () => {
+    const regions = [pic(), region('unk', 3, unknownLines())];
+    const plain = composeOcr(regions);
+    const empty = composeOcr(regions, new Map());
+    expect(empty.md).toBe(plain.md);
+    expect(plain.counts.text_ocr).toBe(0);
+    expect(plain.regions.find((r) => r.id === regions[0].id)).toMatchObject({ cls: 'unknown', outcome: 'no_text', placement: 'none' });
+  });
+
+  it("an entry for a class-unknown no_text region gives a 'text_ocr' block with the OCR label, low confidence, at its token", () => {
+    const r = pic();
+    const out = composeOcr([r], ocrMap(r, ['Item Cost Mass', 'Alpha 10 2']));
+    expect(out.md).toContain(`${OCR_LABEL_P3}\nItem Cost Mass\nAlpha 10 2`);
+    expect(out.regions[0]).toMatchObject({ outcome: 'text_ocr', confidence: 'low', placement: 'token' });
+    expect(out.counts.text_ocr).toBe(1);
+    expect(out.counts.no_text).toBe(0);
+  });
+
+  it('an entry for a non-no_text region (lines_low) is ignored', () => {
+    const r = region('unk', 3, unknownLines());
+    const plain = composeOcr([r]);
+    const out = composeOcr([r], ocrMap(r, ['Alpha 10 2']));
+    expect(out.md).toBe(plain.md);
+    expect(out.regions[0].outcome).toBe(plain.regions[0].outcome);
+  });
+
+  it('an entry for an error region is ignored', () => {
+    const r = region('err', 3, [], { error: 'page_box_mismatch', placement: 'page_end' });
+    const plain = composeOcr([r]);
+    expect(composeOcr([r], ocrMap(r, ['Alpha 10 2'])).md).toBe(plain.md);
+  });
+
+  it('D6 compose (Phase 4, compose.overlay.test.ts): an OCR overlay entry for a region classified art with kept lines is ignored: outcome no_text, md byte-identical to the compose without the overlay', () => {
+    const r = region('art', 3, [line(' ', 60, 110)]);
+    const plain = composeOcr([r]);
+    expect(plain.regions[0]).toMatchObject({ cls: 'art', outcome: 'no_text' });
+    const out = composeOcr([r], ocrMap(r, ['Alpha 10 2']));
+    expect(out.regions[0].outcome).toBe('no_text');
+    expect(out.md).toBe(plain.md);
+  });
+
+  it('hardening 10: an OCR line holding U+2028 then a page-marker text renders on one line and creates no new page marker', () => {
+    const r = pic();
+    const plain = composeOcr([r], ocrMap(r, ['Alpha 10 2']));
+    const out = composeOcr([r], ocrMap(r, ['Alpha 10 2\u2028## Page 9']));
+    const markers = (md: string) => md.split(/\r\n|\n|\r|\u2028|\u2029|\u0085|\v|\f/).filter((l) => /^## Page 9\b/.test(l));
+    expect(markers(out.md)).toEqual(markers(plain.md));
+    expect(out.md).not.toMatch(/\u2028/);
+    expect(out.md.split('\n').filter((l) => l.includes('Alpha 10 2')).length).toBe(1);
+    expect(out.md.split('\n').some((l) => l.includes('Alpha 10 2') && l.includes('## Page 9'))).toBe(true);
+  });
+
+  it('the OCR body is never a table: no line is a separator row and every pipe is escaped', () => {
+    const r = pic();
+    const out = composeOcr([r], ocrMap(r, ['| Item | Cost |', '|---|---|', '| Alpha | 10 |']));
+    const lines = out.md.split('\n');
+    expect(lines.some((l) => /^\|( *:?-{3,}:? *\|)+$/.test(l))).toBe(false);
+    expect(out.md).toContain('\\| Item \\| Cost \\|');
+  });
+
+  it('compose (Phase 4, compose.overlay.test.ts): an OCR line sharing all words of a template group does not keep it suppressed; the text-layer copy is still emitted', () => {
+    const nav = (): TextLine[] => [line('Harborgate', 560, 100), line('Ledgerline', 560, 115), line('Quaywatch', 560, 130)];
+    const regions: RegionRecord[] = [1, 2, 3, 4].map((p) => region(`nav${p}`, p, nav(), { placement: 'page_end' }));
+    const ocr = region('ocr-pic', 1, [], { placement: 'page_end', bbox: [T(40), T(400), T(300), T(500)] });
+    const md = ['## Page 1', '', 'a', '## Page 2', '', 'b', '## Page 3', '', 'c', '## Page 4', '', 'd'].join('\n');
+    const plain = compose(md, { regions: [...regions, ocr] }, RECOVERY_VERSION, NONCE);
+    expect(plain.counts.skipped_class).toBe(3);
+    const out = compose(md, { regions: [...regions, ocr] }, RECOVERY_VERSION, NONCE, {
+      ocrOverlay: new Map([[ocr.id, { lines: ['Harborgate Ledgerline Quaywatch'] }]]),
+    });
+    expect(out.counts.text_ocr).toBe(1);
+    expect(out.counts.skipped_class).toBe(3);
+    // one copy from the OCR block, one from the kept text-layer nav strip
+    expect(count(out.md, 'Ledgerline')).toBe(2);
+  });
+});
+
+describe('#335 OCR overlay in the compose child (A1 shared budget)', () => {
+  const RID = 'c'.repeat(64);
+  const llm = (lines: string[]): ComposeOverlayEntry[] => [{ regionId: 'a'.repeat(64), contentHash: 'b'.repeat(64), lines }];
+
+  it('combined LLM + OCR bytes over the limit drop only the OCR list; within the limit both stay', () => {
+    const limits = { ...DEFAULT_COMPOSE_LIMITS, overlayMaxBytes: 10 };
+    const llmS = sanitiseOverlay(llm(['| a | b |']), limits);
+    expect(llmS.entries.size).toBe(1);
+    expect(llmS.bytes).toBe(9);
+    expect(sanitiseOcrOverlay([{ regionId: RID, lines: ['xy'] }], limits, llmS.bytes).entries.size).toBe(0);
+    expect(sanitiseOcrOverlay([{ regionId: RID, lines: ['x'] }], limits, llmS.bytes).entries.size).toBe(1);
+  });
+
+  it('an invalid OCR entry drops the whole OCR list (bad id, duplicate id, no lines, 201 lines, a 4097-char line, a non-string line)', () => {
+    const bad: unknown[] = [
+      [{ regionId: 'x', lines: ['a'] }],
+      [{ regionId: RID, lines: ['a'] }, { regionId: RID, lines: ['b'] }],
+      [{ regionId: RID, lines: [] }],
+      [{ regionId: RID, lines: Array(201).fill('a') }],
+      [{ regionId: RID, lines: ['a'.repeat(4097)] }],
+      [{ regionId: RID, lines: [7] }],
+      'x',
+    ];
+    for (const raw of bad) expect(sanitiseOcrOverlay(raw, DEFAULT_COMPOSE_LIMITS, 0).entries.size).toBe(0);
+    expect(sanitiseOcrOverlay([{ regionId: RID, lines: Array(200).fill('a') }], DEFAULT_COMPOSE_LIMITS, 0).entries.size).toBe(1);
+  });
 });

@@ -39,6 +39,32 @@ function unlinkQuiet(p: string): void {
   }
 }
 
+/**
+ * The device-pixel rectangle of a crop (#335: shared with the OCR child). `bounds` is `page.getBounds()`, `bbox` the
+ * region in integer tenths of a point relative to its origin; the scale is `min(dpiScale, maxSide / longest side in
+ * points)`. Null when a value is not finite or the crop has no pixel.
+ */
+export function cropRect(
+  bounds: readonly number[],
+  bbox: Bbox,
+  dpiScale: number,
+  maxSidePx: number,
+): { s: number; x0: number; y0: number; x1: number; y1: number } | null {
+  const [l, t, r, bt] = bbox;
+  const X0 = l / 10 + bounds[0];
+  const Y0 = t / 10 + bounds[1];
+  const wPt = (r - l) / 10;
+  const hPt = (bt - t) / 10;
+  const s = Math.min(dpiScale, maxSidePx / Math.max(wPt, hPt));
+  if (![X0, Y0, wPt, hPt, s].every(Number.isFinite)) return null;
+  const x0 = Math.round(s * X0);
+  const y0 = Math.round(s * Y0);
+  const x1 = x0 + Math.round(s * wPt);
+  const y1 = y0 + Math.round(s * hPt);
+  if (x1 - x0 <= 0 || y1 - y0 <= 0) return null;
+  return { s, x0, y0, x1, y1 };
+}
+
 function renderOne(doc: mupdf.Document, region: RenderRegionInput, outDir: string, maxPngBytes: number): RenderRegionResult {
   let page: mupdf.Page | null = null;
   let pix: mupdf.Pixmap | null = null;
@@ -47,20 +73,10 @@ function renderOne(doc: mupdf.Document, region: RenderRegionInput, outDir: strin
   const tmpPath = `${finalPath}.tmp`;
   try {
     page = doc.loadPage(region.page - 1);
-    const b = page.getBounds();
-    const [l, t, r, bt] = region.bbox;
-    const X0 = l / 10 + b[0];
-    const Y0 = t / 10 + b[1];
-    const wPt = (r - l) / 10;
-    const hPt = (bt - t) / 10;
-    const s = Math.min(DPI_SCALE, MAP_MAX_SIDE_PX / Math.max(wPt, hPt));
-    if (![X0, Y0, wPt, hPt, s].every(Number.isFinite)) return { id: region.id, status: 'failed' };
-    const x0 = Math.round(s * X0);
-    const y0 = Math.round(s * Y0);
-    const x1 = x0 + Math.round(s * wPt);
-    const y1 = y0 + Math.round(s * hPt);
+    const rect = cropRect(page.getBounds(), region.bbox, DPI_SCALE, MAP_MAX_SIDE_PX);
     // A region under ~0.25 pt has no pixel: failed, without a throw and without a file.
-    if (x1 - x0 <= 0 || y1 - y0 <= 0) return { id: region.id, status: 'failed' };
+    if (!rect) return { id: region.id, status: 'failed' };
+    const { s, x0, y0, x1, y1 } = rect;
     pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [x0, y0, x1, y1], false);
     pix.clear(255);
     dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pix);

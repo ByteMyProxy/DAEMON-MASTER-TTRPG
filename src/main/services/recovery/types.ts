@@ -110,7 +110,9 @@ export type RegionOutcome =
   | 'table_high' | 'table_medium' | 'stat_block' | 'lines_low'
   | 'skipped_duplicate' | 'skipped_class' | 'no_text' | 'error'
   // #332: a region whose block is an accepted, guard-verified LLM answer (compose overlay or live patch).
-  | 'table_llm';
+  | 'table_llm'
+  // #335: a no-text region whose block is accepted OCR text (compose OCR overlay); always low confidence.
+  | 'text_ocr';
 
 /** Hidden-text reason codes, order fixed (appendix §F): code = index + 1, 0 = visible. */
 export const HIDDEN_REASONS = Object.freeze([
@@ -407,6 +409,8 @@ const RECOVERY_WORD_LIST: readonly string[] = [
   'queued', 'active', 'swapped', 'capped',
   // #332: LLM-assist region outcome, queue states and region note
   'table_llm', 'idle', 'running', 'paused', 'budget', 'cli_unavailable', 'inapplicable',
+  // #335: OCR region outcome and the Audit OCR count words
+  'text_ocr', 'map_like', 'ocr_rejected', 'ocr_empty', 'ocr_low_confidence', 'ocr_few_words', 'ocr_failed',
 ];
 
 /** `Map` so that `__proto__`, `constructor` and other prototype names never resolve (plan Phase 0). */
@@ -484,6 +488,14 @@ export interface ComposeImportRequest {
   nonce: string;
   /** #332: accepted LLM answers to substitute (the child drops the whole list unless every entry is valid). */
   overlay?: ComposeOverlayEntry[];
+  /** #335: accepted OCR texts for no-text regions (dropped whole when invalid or over the shared byte budget). */
+  ocrOverlay?: ComposeOcrOverlayEntry[];
+}
+
+/** #335: one accepted OCR text for a region: the self-checked lines, no label. */
+export interface ComposeOcrOverlayEntry {
+  regionId: string;
+  lines: string[];
 }
 
 /** #332: one accepted LLM answer for a region: the table lines (no label), bound to the region's content hash. */
@@ -502,6 +514,8 @@ export interface ComposeFileRequest {
   expectSha: string;
   /** #332: as `ComposeImportRequest.overlay`. */
   overlay?: ComposeOverlayEntry[];
+  /** #335: as `ComposeImportRequest.ocrOverlay`. */
+  ocrOverlay?: ComposeOcrOverlayEntry[];
 }
 
 export type ComposeRequest = ComposeImportRequest | ComposeFileRequest;

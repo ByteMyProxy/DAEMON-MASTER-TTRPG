@@ -17,6 +17,7 @@ import { SOURCE_NAME_REGEX, type CollectionTarget, type VectorizationService } f
 import { INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES, SIDECAR_MAX_READ } from '../recovery/caps.js';
 import { SHA256_RE } from '../recovery/types.js';
 import { sweepOrphanAnswers } from '../recovery/llmAssist/cache.js';
+import { sweepOrphanOcr } from '../recovery/ocr/ocrStore.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Types and dependencies
@@ -71,6 +72,8 @@ export interface SwapPdfStore {
   release(sha: string): void;
   /** No claim and no row with the hash -> unlink `<sha>.pdf` and `<sha>.pdf.tmp`. Synchronous. */
   releaseIfUnreferenced(sha: string): void;
+  /** #335: in-flight claim count, read by `sweepOrphanOcr` (absent: every sha counts as claimed). */
+  refcount?(sha: string): number;
 }
 
 /** Dependencies of the synchronous journal operations (ABORT's synchronous part, roll forward, ADOPT finish, replay). */
@@ -235,11 +238,14 @@ function renameAll(deps: SwapCoreDeps, row: JournalRow): boolean {
   return results.every(Boolean);
 }
 
-/** Unlinks the name's `.tmp` set (exact suffixes, G.2). The PDF `.tmp` is pdfStore's (`releaseIfUnreferenced`). */
+/**
+ * Unlinks the name's `.tmp` set (exact suffixes, G.2) and the two `.ocr` temp files of a second (OCR) compose (#335
+ * TIER 1 item 2). The PDF `.tmp` is pdfStore's (`releaseIfUnreferenced`).
+ */
 function unlinkTmps(deps: SwapCoreDeps, name: string): void {
   const fs = fsOf(deps);
   const p = swapPaths(deps.dirs, name);
-  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp]) {
+  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp, `${p.md.tmp}.ocr`, `${p.staging.tmp}.ocr`]) {
     try {
       if (fs.existsSync(f)) fs.unlinkSync(f);
     } catch {
@@ -377,6 +383,7 @@ export function rollBack(deps: SwapCoreDeps, row: JournalRow): void {
       db.prepare("DELETE FROM documents WHERE id = ? AND scope = 'global' AND source_name = ?").run(row.new_id, row.name);
       // #332 (S5): the aborted edition's cached answers go unless another region row still references their hash
       sweepOrphanAnswers(db);
+      sweepOrphanOcr(db, deps.pdfStore);
     }
     setPhase(db, row, 'aborted');
   })();
@@ -406,6 +413,8 @@ export function rollForward(deps: SwapCoreDeps, row: JournalRow): { renamesCompl
       'UPDATE documents SET md_cache_path = ?, pdf_source_hash = ?, enabled = ?, game_data_status = ? WHERE id = ?',
     ).run(path.relative(path.resolve(deps.dirs.cacheDir), p.md.final), row.new_pdf_sha, enabled, // nosemgrep: path-join-resolve-traversal -- relative path stored for a swapPaths result (validated name, confinedJoin)
       isStaged ? 'staged' : 'pending', row.new_id);
+    // After the UPDATE: the new row now references its sha, so crash-recovery (no claim held) never sweeps its OCR mappings.
+    if (oldRow) sweepOrphanOcr(db, deps.pdfStore);
     setPhase(db, row, 'committed');
     return isStaged;
   })();

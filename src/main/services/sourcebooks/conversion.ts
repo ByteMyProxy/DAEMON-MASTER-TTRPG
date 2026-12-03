@@ -16,7 +16,10 @@ import { runTextLayer, TEXTLAYER_REQUEST_CAPS } from '../pdf/textlayer/runTextLa
 import { encodeRegion, fitRegion } from '../recovery/codec.js';
 import {
   DOCLING_SLOT_WAIT_MS,
+  LLM_ASSIST_OVERLAY_MAX_BYTES,
   MAX_INDEX_MD_BYTES,
+  OCR_IMPORT_BUDGET_MS,
+  OCR_PASS_DEADLINE_MS,
   MAX_RECOVERY_PAGES,
   MAX_REGIONS_PER_BOOK,
   ROW_FEATURES_JSON_MAX,
@@ -30,13 +33,20 @@ import { linesJsonKept } from '../recovery/linesJsonKept.js';
 import { sweepOrphanAnswers } from '../recovery/llmAssist/cache.js';
 import { hashFromEncoded } from '../recovery/llmAssist/hash.js';
 import { overlayForEncoded, overlayForPdf } from '../recovery/llmAssist/overlay.js';
+import { sweepOrphanOcr, type OcrClaims } from '../recovery/ocr/ocrStore.js';
+import { runOcrChild } from '../recovery/ocr/ocr.child.js';
+import { scheduleOcrPass, type OcrChildRun, type OcrPassRegion } from '../recovery/ocr/ocrPass.js';
+import { ocrOverlayForPdf, overlayBytes } from '../recovery/ocr/overlay.js';
+import { ocrSelectableReport } from '../recovery/ocr/targets.js';
 import {
   CONVERSION_KEYS,
   NONCE_RE,
   SHA256_RE,
   conversionStamp,
   newNonce,
+  type ComposeFileRequest,
   type ComposeImportRequest,
+  type ComposeOcrOverlayEntry,
   type ComposeOverlayEntry,
   type ComposeRegionReport,
   type ComposeResponse,
@@ -237,6 +247,16 @@ function keptHashOf(report: ComposeRegionReport): string | null {
   return typeof k === 'string' && SHA256_RE.test(k) ? k : null;
 }
 
+/** #335: the OCR overlay for a compose, in the bytes the LLM overlay left; a DB failure composes without one (fixed log). */
+function safeOcrOverlay(db: Database.Database, sha: string, llm: ComposeOverlayEntry[], log: (l: string) => void): ComposeOcrOverlayEntry[] {
+  try {
+    return ocrOverlayForPdf(db, sha, LLM_ASSIST_OVERLAY_MAX_BYTES - overlayBytes(llm));
+  } catch {
+    log('[ocr] overlay unavailable');
+    return [];
+  }
+}
+
 /** #332: the overlay for a compose; a DB failure composes without one (fixed log). */
 function safeOverlay(get: () => ComposeOverlayEntry[], log: (l: string) => void): ComposeOverlayEntry[] {
   try {
@@ -259,6 +279,7 @@ export function makeRegionRowsWriter(
   reports: ComposeRegionReport[] | undefined,
   records: Map<string, RegionRecord>,
   linesLimits?: { rowMax: number; docMax: number },
+  claims: OcrClaims = {},
 ): RegionRowsWriter {
   const reportById = new Map((reports ?? []).map((r) => [r.id, r]));
   return (docId: string) => {
@@ -294,6 +315,8 @@ export function makeRegionRowsWriter(
         );
       }
       sweepOrphanAnswers(database);
+      // #335 (C4): OCR mappings of old region ids and orphan results go with them (claims keep in-flight shas)
+      sweepOrphanOcr(database, claims);
     })();
   };
 }
@@ -303,13 +326,17 @@ export function makeRegionRowsWriter(
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Unlinks the five `.tmp` companions of a name (exact suffixes, appendix §G.2) and the three `.llm.tmp` files of a
- * live LLM patch (#332 A12); never throws.
+ * Unlinks the five `.tmp` companions of a name (exact suffixes, appendix §G.2), the three `.llm.tmp` files of a
+ * live LLM patch (#332 A12) and the two `.ocr` temp files of a second (OCR) compose (#335: `<name>.md.tmp.ocr` and
+ * `staging/<name>.md.tmp.ocr`); never throws. A crash between the write and the rename/unlink of the `.ocr` files can
+ * leave them on disk; they are never read and are removed by the next `unlinkTmpCompanions` for that name, by
+ * `editionSwap.unlinkTmps`, or at boot by `sweepTmpFiles` (Phase S).
  */
 export function unlinkTmpCompanions(dirs: SwapDirs, name: string): void {
   const p = swapPaths(dirs, name);
   const llmTmp = [p.md.final, p.sidecar.final, p.staging.final].map((f) => `${f}.llm.tmp`);
-  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp, ...llmTmp]) {
+  const ocrTmp = [p.md.tmp, p.staging.tmp].map((f) => `${f}.ocr`);
+  for (const f of [p.docling.tmp, p.textlayer.tmp, p.sidecar.tmp, p.md.tmp, p.staging.tmp, ...llmTmp, ...ocrTmp]) {
     try {
       fs.unlinkSync(f);
     } catch {
@@ -459,7 +486,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
     for (const r of scheduler.reasons) acc.reasons.add(r);
 
     return await composeStage(deps, {
-      p, nonce, scheduler, acc, pdfSha: input.pdfSha, carry: input.carry ?? null, log, docId: input.id,
+      p, nonce, scheduler, acc, pdfSha: input.pdfSha, carry: input.carry ?? null, log, docId: input.id, name: input.name,
     });
   } finally {
     acc.releaseBudget();
@@ -468,7 +495,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
 
 async function composeStage(deps: ConversionDeps, s: {
   p: SwapPaths; nonce: string; scheduler: ImportScheduler; acc: RegionAccumulator; pdfSha: string;
-  carry: Record<string, unknown> | null; log: (l: string) => void; docId: string;
+  carry: Record<string, unknown> | null; log: (l: string) => void; docId: string; name: string;
 }): Promise<ConversionOutcome> {
   const { p, nonce, scheduler, acc } = s;
   const records = [...acc.regions.values()];
@@ -484,11 +511,14 @@ async function composeStage(deps: ConversionDeps, s: {
   const choice = composePathFor(doclingBytes);
   if (choice.run === 'fallback') acc.reasons.add(choice.partialReason);
 
+  let overlay: ComposeOverlayEntry[] = [];
   if (choice.run === 'child') {
-    const overlay = safeOverlay(() => overlayForEncoded(deps.db.getDatabase(), { docId: s.docId, regions: encoded }), s.log);
+    overlay = safeOverlay(() => overlayForEncoded(deps.db.getDatabase(), { docId: s.docId, regions: encoded }), s.log);
+    // #335 (C5): the first compose always gets the cached OCR overlay of this PDF (shared budget, LLM first)
+    const ocrOverlay = safeOcrOverlay(deps.db.getDatabase(), s.pdfSha, overlay, s.log);
     const request: ComposeImportRequest = {
       mode: 'import', doclingMdPath: p.docling.tmp, header, pages, regions: encoded, gzTmpPath: p.textlayer.tmp, version: RECOVERY_VERSION, nonce,
-      overlay,
+      overlay, ocrOverlay,
     };
     const job = await scheduler.run(async () => {
       const r = await runComposeChild(request);
@@ -500,7 +530,8 @@ async function composeStage(deps: ConversionDeps, s: {
       const r = job.value;
       if (r.status === 'ok' && typeof r.md === 'string') {
         if (derivedBytes > MAX_INDEX_MD_BYTES) return { status: 'over_cap' };
-        composed = { md: '', response: r, compose: 'ok' };
+        // #335 (D5): the md is dropped from the kept reply (regions and counts stay), so the 9b compose-md term holds
+        composed = { md: '', response: withoutMd(r), compose: 'ok' };
       } else if (r.status === 'over_cap') {
         return { status: 'over_cap' };
       } else if (r.status === 'partial') {
@@ -525,6 +556,16 @@ async function composeStage(deps: ConversionDeps, s: {
     composed = { md: '', counts: job.value.counts, compose: 'fallback' };
   }
 
+  // #335 (D5, E3, E4): OCR pass after a successful first compose; a second compose only when it accepted new text.
+  // Both `.ocr` renames happen here, before `buildSidecar` reads `p.md.tmp`.
+  if (composed.compose === 'ok') {
+    const second = await ocrStage(deps, s, encoded, overlay, composed.response);
+    if (second) {
+      composed = { md: '', response: second.response, compose: 'ok' };
+      derivedBytes = second.bytes;
+    }
+  }
+
   const response = composed.compose === 'ok' ? composed.response : null;
   const counts = response?.sidecarCounts?.counts ?? (composed.compose === 'fallback' ? composed.counts : {});
   const mismatch = response?.sidecarCounts?.page_box_mismatch_pages ?? acc.mismatchPages.size;
@@ -543,8 +584,122 @@ async function composeStage(deps: ConversionDeps, s: {
     derivedMdBytes: derivedBytes,
     paths: p,
     sidecar,
-    writeRegionRows: makeRegionRowsWriter(deps.db, encoded, response?.regions, acc.regions),
+    writeRegionRows: makeRegionRowsWriter(deps.db, encoded, response?.regions, acc.regions, undefined, deps.pdfStore),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// OCR stage (#335 plan Phase 4, C2, D5, E3, E4; milestone TIER 1 item 4)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Fixed text of a failed `.ocr` rename: `composeStage` ends with an error and nothing is committed. */
+export const OCR_RENAME_ERROR = 'conversion: OCR temp rename failed';
+
+function withoutMd(r: ComposeResponse): ComposeResponse {
+  const { md: _md, ...rest } = r;
+  return rest;
+}
+
+function unlinkQuiet(p: string): void {
+  try {
+    fs.unlinkSync(p);
+  } catch {
+    /* absent */
+  }
+}
+
+/** The PDF the OCR child reads: `<sha>.pdf`, else this import's completed `<sha>.pdf.tmp`; null when neither exists. */
+function ocrPdfPath(store: PdfStore, sha: string): string | null {
+  try {
+    const kept = path.resolve(store.pdfPath(sha)); // nosemgrep: path-join-resolve-traversal -- pdfStore confines `<PDF_DIR>/<sha>.pdf`; resolve only normalises
+    if (fs.existsSync(kept)) return kept;
+    if (store.canCommit(sha)) {
+      const tmp = path.resolve(store.tmpPath(sha)); // nosemgrep: path-join-resolve-traversal -- pdfStore confines `<PDF_DIR>/<sha>.pdf.tmp`; resolve only normalises
+      if (fs.existsSync(tmp)) return tmp;
+    }
+  } catch {
+    /* no kept PDF */
+  }
+  return null;
+}
+
+/**
+ * Runs the OCR pass on the first compose's selectable regions with a separate `ImportScheduler`
+ * (`OCR_IMPORT_BUDGET_MS`, same `childSemaphore`; its reasons never reach `acc.reasons` or the sidecar). When the
+ * pass accepted at least one new text, composes once more (file mode over this import's `.tmp` companions, same
+ * nonce, OCR overlay re-read) into `p.md.tmp.ocr` and `p.staging.tmp.ocr`. Only an ok reply within
+ * `MAX_INDEX_MD_BYTES` renames both over `p.md.tmp` and `p.staging.tmp`; a throw from either rename unlinks every
+ * temp companion and throws `OCR_RENAME_ERROR` (never a commit with one rename done). Every other outcome keeps the
+ * first compose (null). Both `.ocr` files are unlinked in `finally`.
+ */
+async function ocrStage(
+  deps: ConversionDeps,
+  s: { p: SwapPaths; nonce: string; pdfSha: string; log: (l: string) => void; name: string },
+  encoded: EncodedRegion[],
+  overlay: ComposeOverlayEntry[],
+  first: ComposeResponse,
+): Promise<{ response: ComposeResponse; bytes: number } | null> {
+  const byId = new Map(encoded.map((e) => [e.id, e]));
+  const regions: OcrPassRegion[] = (first.regions ?? []).filter(ocrSelectableReport).flatMap((r) => {
+    const e = byId.get(r.id);
+    return e ? [{ id: r.id, page: r.page, ordinal: r.ordinal, bbox: e.bbox, cls: r.cls, outcome: r.outcome }] : [];
+  });
+  if (regions.length === 0) return null;
+  const pdfPath = ocrPdfPath(deps.pdfStore, s.pdfSha);
+  if (!pdfPath) return null;
+  const ocrScheduler = new ImportScheduler({ budgetMs: OCR_IMPORT_BUDGET_MS });
+  const runChild: OcrChildRun = async (request) => {
+    const r = await ocrScheduler.run(() => runOcrChild(request));
+    return r.status === 'ok' ? r.value : { status: 'skipped' };
+  };
+  const summary = await scheduleOcrPass(
+    { db: deps.db, log: s.log },
+    { pdfSha: s.pdfSha, pdfPath, regions, runChild, deadlineAt: Date.now() + OCR_PASS_DEADLINE_MS },
+  );
+  if (summary.accepted === 0) return null;
+
+  const { p } = s;
+  const mdOcr = `${p.md.tmp}.ocr`;
+  const stagingOcr = `${p.staging.tmp}.ocr`;
+  const request: ComposeFileRequest = {
+    mode: 'file', doclingMdPath: p.docling.tmp, gzPath: p.textlayer.tmp, version: RECOVERY_VERSION, nonce: s.nonce, expectSha: s.pdfSha,
+    overlay, ocrOverlay: safeOcrOverlay(deps.db.getDatabase(), s.pdfSha, overlay, s.log),
+  };
+  let bytes = 0;
+  let written = false;
+  try {
+    const job = await ocrScheduler.run(async () => {
+      const r = await runComposeChild(request);
+      if (r.status === 'ok' && typeof r.md === 'string') {
+        bytes = Buffer.byteLength(r.md);
+        if (bytes <= MAX_INDEX_MD_BYTES) {
+          try {
+            fs.writeFileSync(mdOcr, r.md);
+            fs.writeFileSync(stagingOcr, r.md);
+            written = true;
+          } catch {
+            written = false;
+          }
+        }
+      }
+      return r;
+    });
+    if (job.status !== 'ok') return null;
+    const r = job.value;
+    if (r.status !== 'ok' || typeof r.md !== 'string' || !written) return null;
+    try {
+      fs.renameSync(mdOcr, p.md.tmp);
+      fs.renameSync(stagingOcr, p.staging.tmp);
+    } catch {
+      unlinkTmpCompanions(deps.dirs, s.name);
+      s.log('[ocr] temp rename failed');
+      throw new Error(OCR_RENAME_ERROR);
+    }
+    return { response: withoutMd(r), bytes };
+  } finally {
+    unlinkQuiet(mdOcr);
+    unlinkQuiet(stagingOcr);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -572,11 +727,13 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
   const scheduler = input.scheduler ?? new ImportScheduler();
   const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
   const overlay = safeOverlay(() => overlayForPdf(deps.db.getDatabase(), input.expectSha), log);
+  // #335 (C5, A9): the cached OCR text of this PDF (Phase O fills it) applies at this compose; no OCR pass here
+  const ocrOverlay = safeOcrOverlay(deps.db.getDatabase(), input.expectSha, overlay, log);
   let derivedBytes = 0;
   const job = await scheduler.run(async () => {
     const r = await runComposeChild({
       mode: 'file', doclingMdPath: p.docling.final, gzPath: p.textlayer.final, version: RECOVERY_VERSION, nonce, expectSha: input.expectSha,
-      overlay,
+      overlay, ocrOverlay,
     });
     if (r.status === 'ok' && typeof r.md === 'string') derivedBytes = writeDerived(p, r.md);
     return r;
@@ -605,7 +762,7 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
     derivedMdBytes: derivedBytes,
     paths: p,
     sidecar,
-    writeRegionRows: makeFileRegionRowsWriter(deps.db, reports),
+    writeRegionRows: makeFileRegionRowsWriter(deps.db, reports, deps.pdfStore),
   };
 }
 
@@ -614,7 +771,7 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
  * classification columns and `kept_hash` are refreshed from the reports. `llm_note` is kept, except that a
  * `kept_mismatch` whose new `kept_hash` equals `content_hash` is cleared (#332 F2). Ends with the orphan sweep (S5).
  */
-export function makeFileRegionRowsWriter(db: { getDatabase(): Database.Database }, reports: ComposeRegionReport[]): RegionRowsWriter {
+export function makeFileRegionRowsWriter(db: { getDatabase(): Database.Database }, reports: ComposeRegionReport[], claims: OcrClaims = {}): RegionRowsWriter {
   return (docId) => {
     const database = db.getDatabase();
     const upd = database.prepare(
@@ -630,6 +787,7 @@ export function makeFileRegionRowsWriter(db: { getDatabase(): Database.Database 
         upd.run(rep.cls, rep.outcome, rep.placement, rep.hidden_count, featuresJson, RECOVERY_VERSION, kept, kept, docId, rep.id);
       }
       sweepOrphanAnswers(database);
+      sweepOrphanOcr(database, claims);
     })();
   };
 }
