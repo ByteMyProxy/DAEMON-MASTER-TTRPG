@@ -91,7 +91,8 @@ export type FileComposeOutcome =
 // Accumulator (appendix §A: book cap, parent budget, region cap)
 // ---------------------------------------------------------------------------------------------------------------
 
-class RegionAccumulator {
+/** Exported for #336 harness. */
+export class RegionAccumulator {
   readonly regions = new Map<string, RegionRecord>();
   readonly pages = new Map<number, PageSize>();
   readonly reasons = new Set<PartialReason>();
@@ -141,12 +142,13 @@ class RegionAccumulator {
   }
 }
 
-function toRecord(pr: PictureRegion, lines: RegionRecord['lines'], error: RegionRecord['error'], placement: RegionRecord['placement']): RegionRecord {
+/** Exported for #336 harness. */
+export function toRecord(pr: PictureRegion, lines: RegionRecord['lines'], error: RegionRecord['error'], placement: RegionRecord['placement']): RegionRecord {
   return { id: pr.id, page: pr.page, ordinal: pr.ordinal, bbox: pr.bbox, pageSize: pr.pageSize, placement, error, lines };
 }
 
-/** The `onChunk` hook (appendix §E.5): one text-layer job per chunk with regions; never throws. */
-function makeOnChunk(acc: RegionAccumulator, scheduler: ImportScheduler, log: (l: string) => void) {
+/** The `onChunk` hook (appendix §E.5): one text-layer job per chunk with regions; never throws. Exported for #336 harness. */
+export function makeOnChunk(acc: RegionAccumulator, scheduler: ImportScheduler, log: (l: string) => void) {
   return async (chunkBuffer: Buffer, pageOffset: number, regions: PictureRegion[], pageSizes: PageSize[]): Promise<void> => {
     try {
       for (const ps of pageSizes) if (!acc.pages.has(ps.page)) acc.pages.set(ps.page, ps);
