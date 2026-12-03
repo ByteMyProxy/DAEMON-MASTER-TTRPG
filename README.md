@@ -21,6 +21,7 @@ A self-hosted, privacy-first companion for running single-player Cyberpunk Red c
 
 **Knowledge**
 - **RAG over your sourcebooks**: import your own PDFs; they are converted, chunked, embedded, and searched with hybrid BM25 and semantic retrieval, cross-encoder reranking, HyDE query expansion, and query decomposition.
+- **Maps**: maps in your sourcebooks are found at import and cropped from the PDF. The Maps window lists them by book, shows each with its page and the labels read from it, and lets you search by name or label. When a retrieved passage sits on a map, the GM is told which map.
 - **Game data extraction**: weapons, armor, cyberware, gear, fashion, programs, vehicles, skills, critical injuries, ammunition, weapon attachments, and lifepath tables are extracted from imported sourcebooks into catalogs, with a Sourcebook Audit page for reviewing and correcting results. The catalogs come only from your own PDFs: no item data ships with the app, so they are empty until you import a sourcebook.
 
 ## Tech Stack
@@ -97,21 +98,25 @@ daemon-master/
 ### Deploy with Docker
 
 ```bash
-# 1. Generate .env with required secrets (idempotent, safe to re-run)
+# 1. Get the code
+git clone https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG.git daemon-master
+cd daemon-master
+
+# 2. Generate .env with required secrets (idempotent, safe to re-run)
 ./scripts/setup.sh
 
-# 2. Set VITE_ADMIN_TOKEN in .env to the same value as ADMIN_TOKEN.
+# 3. Set VITE_ADMIN_TOKEN in .env to the same value as ADMIN_TOKEN.
 #    It is baked into the UI bundle at build time.
 
-# 3. Build the UI, then the images. The Dockerfile copies the local dist/ folder,
+# 4. Build the UI, then the images. The Dockerfile copies the local dist/ folder,
 #    so skipping the build bakes a stale UI into the image.
 npm install
 npm run build && docker compose up -d --build
 
-# 4. Authenticate the Claude CLI inside the container (once; persisted in a volume)
-docker exec -it daemon-master-daemon-master-1 claude login
+# 5. Authenticate the Claude CLI inside the container (once; persisted in a volume)
+docker compose exec daemon-master claude login
 
-# 5. Open http://localhost:3000
+# 6. Open http://localhost:3000
 ```
 
 First start downloads the embedding and reranking models, so allow a few minutes for the services to become healthy.
@@ -221,8 +226,8 @@ sudo systemctl restart docker && docker compose up -d
 The Claude OAuth session lives in the `claude-config` volume. To reset it:
 
 ```bash
-docker exec daemon-master-daemon-master-1 rm -f /home/appuser/.claude/.claude.json
-docker exec -it daemon-master-daemon-master-1 claude login
+docker compose exec daemon-master rm -f /home/appuser/.claude/.claude.json
+docker compose exec daemon-master claude login
 ```
 
 ### ChromaDB stuck in "starting"
@@ -248,7 +253,6 @@ The core play loop is implemented: GM chat with RAG, characters, combat, netrunn
 - **Inventory, cyberware and market UX** overhaul ([#196](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/196))
 - **Night Market**: timed events ([#121](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/121)) and barter flow ([#122](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/122))
 - **Frontend suite**: mission board, world knowledge panel, agent dashboard ([#16](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/16), [#117](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/117))
-- **Maps**: ingestion from sourcebooks and data packs ([#50](https://github.com/ByteMyProxy/DAEMON-MASTER-TTRPG/issues/50))
 
 ## Contributing and Project Docs
 
