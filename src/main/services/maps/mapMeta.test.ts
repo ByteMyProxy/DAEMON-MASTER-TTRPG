@@ -16,13 +16,13 @@ function line(text: string, bbox: [number, number, number, number], hidden = 0, 
 // "12" centred on the region centre (2000, 3000) -> x = 0.5, y = 0.5; labels are 10 pt and 12 pt tall, the title 30 pt.
 const BASE: EncodedLine[] = [
   line('12', [1900, 2900, 2100, 3100]),
-  line('Lightning Cats Influence', [1100, 2100, 2500, 2220]),
+  line('[EXAMPLE] Harbor Ward', [1100, 2100, 2500, 2220]),
   line('NIGHT CITY', [1100, 3500, 2900, 3800]),
 ];
 
 describe('deriveMapMeta (#50)', () => {
   it('picks the tallest non-marker line with >=3 letters as the title', () => {
-    // lines "12", "Lightning Cats Influence", "NIGHT CITY" (tallest) -> title "NIGHT CITY"
+    // lines "12", "[EXAMPLE] Harbor Ward", "NIGHT CITY" (tallest) -> title "NIGHT CITY"
     expect(deriveMapMeta(JSON.stringify(BASE), 29, BBOX).title).toBe('NIGHT CITY');
     // A taller marker ("12" at 50 pt) and a taller line with < 3 letters ("A-1" at 40 pt) are never the title.
     const tallMarker = [line('12', [1900, 2000, 2100, 2500]), line('A-1', [1000, 2000, 1500, 2400]), ...BASE.slice(1)];
@@ -33,9 +33,9 @@ describe('deriveMapMeta (#50)', () => {
   });
 
   it('splits marker lines from labels, deduped, with marker centres as 0..1 fractions of the region bbox', () => {
-    // labels ["Lightning Cats Influence","NIGHT CITY"], markers [{label:"12", x, y}] with 0<=x,y<=1
+    // labels ["[EXAMPLE] Harbor Ward","NIGHT CITY"], markers [{label:"12", x, y}] with 0<=x,y<=1
     const meta = deriveMapMeta(JSON.stringify([...BASE, line('NIGHT CITY', [1000, 2000, 1500, 2100])]), 29, BBOX);
-    expect(meta.labels).toEqual(['Lightning Cats Influence', 'NIGHT CITY']);
+    expect(meta.labels).toEqual(['[EXAMPLE] Harbor Ward', 'NIGHT CITY']);
     expect(meta.markers).toEqual([{ label: '12', x: 0.5, y: 0.5 }]);
     // A letter marker in the top-left corner -> (0, 0); one outside the bbox is clamped to 1.
     const corner = deriveMapMeta(JSON.stringify([line('B', [1000, 2000, 1000, 2000]), line('7a', [4000, 5000, 4200, 5200])]), 29, BBOX);
@@ -48,7 +48,7 @@ describe('deriveMapMeta (#50)', () => {
     expect(deriveMapMeta(JSON.stringify(withHidden), 29, BBOX)).toEqual(base);
     expect(base).toEqual({
       title: 'NIGHT CITY',
-      labels: ['Lightning Cats Influence', 'NIGHT CITY'],
+      labels: ['[EXAMPLE] Harbor Ward', 'NIGHT CITY'],
       markers: [{ label: '12', x: 0.5, y: 0.5 }],
     });
   });
@@ -57,13 +57,13 @@ describe('deriveMapMeta (#50)', () => {
     // NC2045 station labels start with U+F075 (an icon-font glyph) + U+2006; the title must read "NCART Red Line Station".
     const lines = [
       line('\uF075\u2006NCART Red Line Station', [1100, 3500, 2900, 3800]),
-      line('Lightning \u{F0000}Cats', [1100, 2100, 2500, 2220]),
+      line('[EXAMPLE] Dock \u{F0000}Gate', [1100, 2100, 2500, 2220]),
       line('\uE000', [1000, 2000, 1500, 2600]),
       line('\uF8FF 12', [1900, 2900, 2100, 3100]),
     ];
     expect(deriveMapMeta(JSON.stringify(lines), 56, BBOX)).toEqual({
       title: 'NCART Red Line Station',
-      labels: ['NCART Red Line Station', 'Lightning Cats'],
+      labels: ['NCART Red Line Station', '[EXAMPLE] Dock Gate'],
       markers: [{ label: '12', x: 0.5, y: 0.5 }],
     });
   });

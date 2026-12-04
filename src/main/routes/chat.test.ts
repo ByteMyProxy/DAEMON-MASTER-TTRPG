@@ -402,4 +402,30 @@ describe('Chat API - beat_chart RAG injection', () => {
     expect(gmContextSpy).toHaveBeenCalledTimes(1);
     expect(gmContextSpy.mock.calls[0][1]).toBe(4000);
   });
+
+  it('opts only the player query into map legends (#339 A12)', async () => {
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    await request(app)
+      .put(`/api/sessions/${sessionId}/beat-chart`)
+      .send({
+        beats: [{ type: 'hook', subtype: 'Ambush', summary: 'Attacked leaving the bar', completed: false }],
+        current_index: 0,
+        session_start_iso: new Date().toISOString(),
+      })
+      .expect(200);
+
+    const gmContextSpy = vi.spyOn(ragSearch, 'getGMContext');
+    mockCompleteStream();
+
+    await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'Where is the dock?' });
+
+    expect(gmContextSpy).toHaveBeenCalledTimes(2);
+    const calls = gmContextSpy.mock.calls;
+    expect(calls[0][0].query).toBe('Where is the dock?');
+    expect(calls[0][2]).toEqual({ mapLegends: true });
+    expect(calls[1][2]).toBeUndefined();
+  });
 });

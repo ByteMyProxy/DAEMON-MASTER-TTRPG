@@ -7,7 +7,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { ServiceRequest } from '../server.js';
-import type { MapDetail, MapListResponse, MapMarker, MapSummary } from '../../shared/types/maps.js';
+import type { MapDetail, MapListResponse, MapSummary } from '../../shared/types/maps.js';
+import { parseMapMarkers } from '../../shared/utils/mapMarkers.js';
 import { MAP_SUMMARY_COLUMNS, mapsForChunks } from '../services/maps/mapQueries.js';
 import { mapPngPath } from '../services/maps/mapStore.js';
 import path from 'path';
@@ -57,18 +58,6 @@ function parseStringArray(json: string): string[] {
   try {
     const v: unknown = JSON.parse(json);
     return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-function parseMarkers(json: string): MapMarker[] {
-  try {
-    const v: unknown = JSON.parse(json);
-    if (!Array.isArray(v)) return [];
-    return v.filter((m): m is MapMarker =>
-      !!m && typeof m === 'object' && typeof (m as MapMarker).label === 'string'
-      && Number.isFinite((m as MapMarker).x) && Number.isFinite((m as MapMarker).y));
   } catch {
     return [];
   }
@@ -158,7 +147,7 @@ router.get('/:documentId/:regionId', (req: Request, res: Response, next: NextFun
       return;
     }
     const { labels_json: labelsJson, markers_json: markersJson, ...summary } = row;
-    const body: MapDetail = { ...summary, labels: parseStringArray(labelsJson), markers: parseMarkers(markersJson) };
+    const body: MapDetail = { ...summary, labels: parseStringArray(labelsJson), markers: parseMapMarkers(markersJson) };
     res.json(body);
   } catch (err) {
     next(err);

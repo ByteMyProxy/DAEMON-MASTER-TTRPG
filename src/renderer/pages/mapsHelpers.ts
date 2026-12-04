@@ -1,5 +1,5 @@
 // #50 Phase 5: pure helpers for the Maps window.
-import type { MapSummary } from '@shared/types/maps';
+import type { MapMarker, MapSummary } from '@shared/types/maps';
 
 export interface MapBookGroup {
   book: string;
@@ -22,4 +22,34 @@ export function groupByBook(maps: readonly MapSummary[]): MapBookGroup[] {
 /** "<title> · PDF p.<page>" */
 export function mapCaption(map: Pick<MapSummary, 'title' | 'page'>): string {
   return `${map.title} · PDF p.${map.page}`;
+}
+
+function clamp01(v: number): number {
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+}
+
+/** #339 (A13): ring position on the crop (the crop is the region, so x/y map 1:1), as clamped percentages. */
+export function markerStyle(m: Pick<MapMarker, 'x' | 'y'>): { left: string; top: string } {
+  const pct = (v: number): string => `${Math.round(clamp01(v) * 10000) / 100}%`;
+  return { left: pct(m.x), top: pct(m.y) };
+}
+
+export interface LegendRow {
+  /** Index of the marker in `markers` (links a row to its ring). */
+  index: number;
+  number: string;
+  name: string;
+  page?: number;
+  area?: string;
+  near?: string;
+}
+
+/** #339 (A13): one Locations row per marker with a legend name, in marker order. */
+export function legendRows(markers: readonly MapMarker[]): LegendRow[] {
+  const rows: LegendRow[] = [];
+  markers.forEach((m, index) => {
+    if (typeof m.name !== 'string' || m.name === '') return;
+    rows.push({ index, number: m.label, name: m.name, page: m.ref_page, area: m.area, near: m.near });
+  });
+  return rows;
 }

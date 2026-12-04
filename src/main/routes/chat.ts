@@ -161,7 +161,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     const playerRagMaxLen = beatTypeQuery ? 2000 : 4000;
 
     const [playerRagContext, beatRagContext] = await Promise.all([
-      svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, playerRagMaxLen),
+      svc.ragSearch.getGMContext({ query: ragQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, playerRagMaxLen, { mapLegends: true }),
       beatTypeQuery
         ? svc.ragSearch.getGMContext({ query: beatTypeQuery, mmr_lambda: MMR_LAMBDA_DEFAULT }, 2000).catch(() => '')
         : Promise.resolve(''),

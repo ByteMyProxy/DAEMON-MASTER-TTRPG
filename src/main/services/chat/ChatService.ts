@@ -151,6 +151,8 @@ export class ChatService {
       ragContextXml,
       // #50: map references in the RAG XML block
       'A <chunk> with a map attribute comes from a sourcebook map; when you use it, reference the map as [map: <value of the map attribute>].',
+      // #339: map legends (player query only)
+      'A <map_legend> inside a <chunk> lists numbered locations on that map: name, book page, area of the map and the nearest map label; use it to say where a location is on the map.',
       // #253: catalog chunks are extracted item data (PDF over JSON)
       'A <chunk> with origin="catalog" is extracted item data, not sourcebook text; when it disagrees with a sourcebook <chunk>, the sourcebook wins.',
       // Advisory 3 (milestone): wrap conversation history in XML delimiters.
