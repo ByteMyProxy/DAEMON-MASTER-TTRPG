@@ -10,8 +10,11 @@ export const SIDECAR_FORMAT = 1;
 export const DOCLING_FORMAT = 1;
 /** `<name>.textlayer.json.gz` codec (appendix §B.1). */
 export const TEXTLAYER_FORMAT = 1;
-/** The compose/classify/format algorithm; one Phase R pass per value. */
-export const RECOVERY_VERSION = 3;
+/**
+ * The compose/classify/format algorithm, and (#334) the chunking of a nonce book: any change to compose output or to
+ * how a nonce book is chunked bumps it. One Phase R pass per value.
+ */
+export const RECOVERY_VERSION = 4;
 
 /** docling-serve image tag; must equal docker-compose.yml (test). Bump with the pin. */
 export const DOCLING_SERVE_VERSION = 'v1.13.0';

@@ -15,7 +15,7 @@ import type { PdfConverter } from '../pdf/PdfConverter.js';
 import { SOURCE_NAME_REGEX, type VectorizationService } from '../rag/VectorizationService.js';
 import { PHASE_D_SLOT_WAIT_MS, PHASE_R_MAX_ATTEMPTS, PHASE_S_CLEANUP_WAIT_MS } from '../recovery/caps.js';
 import {
-  conversionSignature, isConversionCurrent, isSidecarCurrent, phaseDAttempts, phaseDSkipped,
+  conversionSignature, isConversionCurrent, isSidecarCurrent, phaseDAttempts, phaseDSkipped, phaseRAttempts,
 } from '../recovery/types.js';
 import { CONVERSION_BASELINE, RECOVERY_VERSION } from '../recovery/version.js';
 import { composeFromFiles, convertAndCompose, unlinkTmpCompanions, type ConversionOutcome } from './conversion.js';
@@ -351,13 +351,39 @@ export async function runForceRebuilds(deps: StartupDeps, ids: string[], cleanup
 function bumpAttempts(sidecarPath: string, restoreMarker?: unknown): void {
   const sc = readSidecar(sidecarPath);
   if (!sc) return;
-  const prev = sc.phase_r_attempts;
-  const count = prev && typeof prev === 'object' && (prev as { version?: unknown }).version === RECOVERY_VERSION
-    ? Number((prev as { count?: unknown }).count ?? 0) + 1 : 1;
+  const count = phaseRAttempts(sc) + 1; // #334: validated, fails closed (a string count no longer gives NaN)
   const next: Record<string, unknown> = { ...sc, phase_r_attempts: { version: RECOVERY_VERSION, count } };
   if (restoreMarker === undefined) delete next.phase_r_partial_retry_version;
   else next.phase_r_partial_retry_version = restoreMarker;
   if (count >= PHASE_R_MAX_ATTEMPTS) next.phase_r_skipped_version = RECOVERY_VERSION;
+  writeSidecarSync(sidecarPath, next);
+}
+
+/**
+ * #334: puts the raw `phase_r_attempts` / `phase_r_skipped_version` back (deleting a value that was absent) after a
+ * pre-counted attempt that turned out not to be one (rebuild `busy`, ChromaDB down, compose contention). Removes the
+ * tmp companions first; the read-modify-write is guarded by the PDF sha.
+ */
+function restorePhaseR(deps: StartupDeps, name: string, sidecarPath: string, sha: string, prevAttempts: unknown, prevSkipped: unknown): void {
+  unlinkTmpCompanions(deps.dirs, name);
+  const cur = readSidecar(sidecarPath);
+  if (!cur || cur.pdf_sha256 !== sha) return;
+  const next: Record<string, unknown> = { ...cur };
+  if (prevAttempts === undefined) delete next.phase_r_attempts;
+  else next.phase_r_attempts = prevAttempts;
+  if (prevSkipped === undefined) delete next.phase_r_skipped_version;
+  else next.phase_r_skipped_version = prevSkipped;
+  writeSidecarSync(sidecarPath, next);
+}
+
+/** #334 (transient branch): puts `phase_r_partial_retry_version` back as if the boot never tried (absent stays absent). */
+function restoreMarker(deps: StartupDeps, name: string, sidecarPath: string, previousMarker: unknown): void {
+  unlinkTmpCompanions(deps.dirs, name);
+  const cur = readSidecar(sidecarPath);
+  if (!cur) return;
+  const next: Record<string, unknown> = { ...cur };
+  if (previousMarker === undefined) delete next.phase_r_partial_retry_version;
+  else next.phase_r_partial_retry_version = previousMarker;
   writeSidecarSync(sidecarPath, next);
 }
 
@@ -367,6 +393,11 @@ function bumpAttempts(sidecarPath: string, restoreMarker?: unknown): void {
  */
 export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: ReadonlySet<string> } = {}): Promise<void> {
   const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
+  // #334: a RECOVERY_VERSION bump makes every book stale at once; a boot with ChromaDB down must not burn attempts.
+  if (!(await deps.waitForChromaDB())) {
+    log('[phase-r] chroma unavailable');
+    return;
+  }
   const database = deps.db.getDatabase();
   const rows = database.prepare(
     "SELECT id, source_name, status, enabled, game_data_status, md_cache_path, pdf_source_hash, file_hash FROM documents WHERE scope = 'global' AND status = 'ready' AND pdf_source_hash IS NOT NULL ORDER BY uploaded_at DESC",
@@ -388,6 +419,19 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
       const sha = row.pdf_source_hash as string;
       const keptPdf = deps.pdfStore.pdfPath(sha);
       if (transient && !fs.existsSync(keptPdf)) continue;
+      // #334: the file-mode attempt is counted before the rebuild (an OOM crash still counts), synchronously and before
+      // the claim (a failed write throws with no claim held). A successful 3rd attempt keeps the pre-written
+      // `phase_r_skipped_version` (carried into the new sidecar); harmless: it is read only after `isSidecarCurrent`
+      // and the next bump makes it stale.
+      const prevAttempts = sc.phase_r_attempts;
+      const prevSkipped = sc.phase_r_skipped_version;
+      if (!transient) {
+        if (phaseRAttempts(sc) >= PHASE_R_MAX_ATTEMPTS) {
+          writeSidecarSync(p.sidecar.final, { ...sc, phase_r_skipped_version: RECOVERY_VERSION });
+          continue;
+        }
+        bumpAttempts(p.sidecar.final, sc.phase_r_partial_retry_version);
+      }
       beginIngest(row.id, row.source_name);
       let rebuilt = false;
       try {
@@ -428,7 +472,17 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
           const result = await rebuildDocument(rebuildDeps(deps), row.id, conv.paths.md.tmp, {
             writeStaging, nonce: conv.nonce, writeRegionRows: conv.writeRegionRows, pdfSha: sha,
           });
+          if (result === 'busy') {
+            restoreMarker(deps, row.source_name, p.sidecar.final, previousMarker); // not an attempt
+            continue;
+          }
+          if (result === 'chroma_unavailable' && !(await deps.waitForChromaDB())) {
+            restoreMarker(deps, row.source_name, p.sidecar.final, previousMarker); // ChromaDB down: not an attempt
+            log('[phase-r] chroma unavailable');
+            return;
+          }
           if (result !== 'ok') {
+            // `error`, or `chroma_unavailable` with ChromaDB healthy (a persistent per-document failure): counted.
             unlinkTmpCompanions(deps.dirs, row.source_name);
             bumpAttempts(p.sidecar.final, previousMarker);
             continue;
@@ -440,20 +494,31 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
             { name: row.source_name, expectSha: sha },
           );
           if (composed.status === 'unreadable') {
-            writeSidecarSync(p.sidecar.final, { ...sc, phase_r_skipped_version: RECOVERY_VERSION });
+            writeSidecarSync(p.sidecar.final, { ...(readSidecar(p.sidecar.final) ?? sc), phase_r_skipped_version: RECOVERY_VERSION });
             continue;
           }
-          if (composed.status !== 'ok') {
-            bumpAttempts(p.sidecar.final, sc.phase_r_partial_retry_version);
+          if (composed.status === 'queue_timeout' || composed.status === 'budget') {
+            // Contention (child queue wait, import budget), not an attempt. `budget` is unreachable in R2 in practice.
+            restorePhaseR(deps, row.source_name, p.sidecar.final, sha, prevAttempts, prevSkipped);
             continue;
           }
+          if (composed.status !== 'ok') continue; // counted before the rebuild
           const writeStaging = row.game_data_status === 'pending' || stagingHash !== fileHashOrNull(composed.paths.md.tmp);
           const result = await rebuildDocument(rebuildDeps(deps), row.id, composed.paths.md.tmp, {
             writeStaging, nonce: composed.nonce, writeRegionRows: composed.writeRegionRows, pdfSha: sha,
           });
+          if (result === 'busy') {
+            restorePhaseR(deps, row.source_name, p.sidecar.final, sha, prevAttempts, prevSkipped);
+            continue;
+          }
+          if (result === 'chroma_unavailable' && !(await deps.waitForChromaDB())) {
+            restorePhaseR(deps, row.source_name, p.sidecar.final, sha, prevAttempts, prevSkipped);
+            log('[phase-r] chroma unavailable');
+            return;
+          }
           if (result !== 'ok') {
+            // `error`, or `chroma_unavailable` with ChromaDB healthy: the pre-count stands.
             unlinkTmpCompanions(deps.dirs, row.source_name);
-            bumpAttempts(p.sidecar.final, sc.phase_r_partial_retry_version);
             continue;
           }
           rebuilt = true;

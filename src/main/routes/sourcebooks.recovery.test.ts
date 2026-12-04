@@ -54,7 +54,7 @@ import { readSidecar, writeSidecarSync } from '../services/sourcebooks/sidecar.j
 import { convertAndCompose, makeRegionRowsWriter } from '../services/sourcebooks/conversion.js';
 import { encodedRegionBytes, regionId } from '../services/recovery/codec.js';
 import {
-  DOCLING_SLOT_WAIT_MS, INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES, MiB, PHASE_R_MAX_ATTEMPTS, PHASE_S_CLEANUP_WAIT_MS,
+  DOCLING_SLOT_WAIT_MS, INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES, MiB, PHASE_R_MAX_ATTEMPTS, PHASE_S_CLEANUP_WAIT_MS, TEXTLAYER_QUEUE_WAIT_PER_JOB_MS,
   RECOVERY_PARENT_HEAP_MAX, ROW_LINES_JSON_MAX, parentBudget, regionReservationBytes,
 } from '../services/recovery/caps.js';
 import { isSidecarCurrent, type PictureRegion, type Sidecar } from '../services/recovery/types.js';
@@ -1795,7 +1795,7 @@ describe('iteration-7 import lifecycle (#273 P5, O14, N6-1, hardening A note, ha
 
   it("hardening B (1): sidecar row, Phase S cleanup promise never settles: J.4 part 1 skips after PHASE_S_CLEANUP_WAIT_MS (30000 ms, fake timers), logs one fixed line, rebuildDocument 0 calls; the sidecar is rewritten with textlayer_status 'partial', partial_reasons ['crash'] and the previous phase_r_* fields, and the next runPhaseR part 2 rebuilds from the kept <sha>.pdf (1 conversion)", async () => {
     const bytes = pdfBytes('hb1');
-    const { id, sha } = seedBook('hb1', { sidecar: { phase_r_attempts: { version: 3, count: 1 } }, sha: sha256(bytes) });
+    const { id, sha } = seedBook('hb1', { sidecar: { phase_r_attempts: { version: RECOVERY_VERSION, count: 1 } }, sha: sha256(bytes) });
     fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), bytes);
     const lines: string[] = [];
     fakeTimers();
@@ -1809,7 +1809,7 @@ describe('iteration-7 import lifecycle (#273 P5, O14, N6-1, hardening A note, ha
     const sc = readSidecar(swapPaths(DIRS, 'hb1').sidecar.final)!;
     expect(sc.textlayer_status).toBe('partial');
     expect(sc.partial_reasons).toEqual(['crash']);
-    expect(sc.phase_r_attempts).toEqual({ version: 3, count: 1 });
+    expect(sc.phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
     await runVersionedRebuilds(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(1);
   });
@@ -1944,7 +1944,7 @@ describe('iteration-8 import lifecycle (#273 P5, O15, O16, H2, architect iterati
     if (held.status === 'ok') held.permit.release();
   });
 
-  it("Phase R part 2 busy (O10 branch): after rebuildDocument returns 'busy' the sidecar has phase_r_attempts.count + 1 and phase_r_partial_retry_version equal to its value before the run (no marker kept); the next runPhaseR converts again", async () => {
+  it("Phase R part 2 busy (O10 branch): after rebuildDocument returns 'busy' the sidecar keeps phase_r_attempts as before (#334: busy is not an attempt; absent stays absent) and phase_r_partial_retry_version equal to its value before the run (no marker kept); the next runPhaseR converts again", async () => {
     const bytes = pdfBytes('p2busy');
     const { sha } = seedBook('p2busy', { sha: sha256(bytes), sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'] } });
     fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), bytes);
@@ -1956,7 +1956,7 @@ describe('iteration-8 import lifecycle (#273 P5, O15, O16, H2, architect iterati
     vi.useRealTimers();
     await run;
     const sc = readSidecar(swapPaths(DIRS, 'p2busy').sidecar.final)!;
-    expect(sc.phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(sc.phase_r_attempts).toBeUndefined();
     expect(sc.phase_r_partial_retry_version).toBeUndefined();
     if (held.status === 'ok') held.permit.release();
     await runVersionedRebuilds(phaseDeps());
@@ -2428,5 +2428,189 @@ describe('iteration-11 stage on the polled list and boot drift warning (#273 P5,
     lines.length = 0;
     logHeapChecks({ heapLimit: 4096 * MiB, heapUsed: BACKEND_BASELINE_HEAP_MB * MiB }, (l) => lines.push(l));
     expect(lines).toEqual([]);
+  });
+});
+
+describe('#334 R2 attempt handling (plan Phase 2)', () => {
+  const sc = (name: string) => readSidecar(swapPaths(DIRS, name).sidecar.final)!;
+  const vectors = () => svc.vectorService as { removeVectorsByDocumentId: ReturnType<typeof vi.fn>; vectorizeDocument: ReturnType<typeof vi.fn> };
+  const tmpCompanions = (name: string) => {
+    const p = swapPaths(DIRS, name);
+    return [p.md.tmp, p.staging.tmp, p.sidecar.tmp].filter((f) => fs.existsSync(f));
+  };
+  const transientBook = (name: string, extra: Partial<Sidecar> = {}) => {
+    const bytes = pdfBytes(name);
+    const seeded = seedBook(name, { sha: sha256(bytes), sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'], recovery_version: RECOVERY_VERSION - 1, ...extra } });
+    // nosemgrep: path-join-resolve-traversal -- test-local temp dir; sha is a computed sha256 hex digest
+    fs.writeFileSync(path.join(DIRS.pdfDir, `${seeded.sha}.pdf`), bytes);
+    return seeded;
+  };
+
+  it('isSidecarCurrent: a sidecar stamped RECOVERY_VERSION - 1 is not current (R2 rebuilds it); RECOVERY_VERSION is current (other fields valid)', async () => {
+    expect(RECOVERY_VERSION).toBe(4);
+    seedBook('cur334');
+    seedBook('old334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    await runVersionedRebuilds(phaseDeps());
+    expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
+    expect(sc('old334').recovery_version).toBe(RECOVERY_VERSION);
+    expect(sc('cur334').phase_r_attempts).toBeUndefined();
+  });
+
+  it('R2 file-mode counts the attempt before rebuilding: the sidecar read inside the stubbed rebuild holds phase_r_attempts { RECOVERY_VERSION, 1 }; after an "error" rebuild the count is still 1', async () => {
+    seedBook('pre334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    let inside: unknown = null;
+    vectors().vectorizeDocument.mockImplementationOnce(async () => {
+      inside = sc('pre334').phase_r_attempts;
+      throw new Error('synthetic');
+    });
+    await runVersionedRebuilds(phaseDeps());
+    expect(inside).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(sc('pre334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(tmpCompanions('pre334')).toEqual([]);
+  });
+
+  it('R2 rebuild "busy", and "chroma_unavailable" with waitForChromaDB() false at the re-probe, restore phase_r_attempts and phase_r_skipped_version to their raw prior values (absent stays absent; count 2 stays 2 with no skipped marker)', async () => {
+    // busy: the indexing slot wait times out (fake timers).
+    seedBook('busy334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    const held = await indexingSlot.acquire();
+    fakeTimers();
+    const run = runVersionedRebuilds(phaseDeps());
+    await until(() => indexingSlot.queueLength === 1);
+    await vi.advanceTimersByTimeAsync(INDEXING_SLOT_WAIT_MS + 1);
+    vi.useRealTimers();
+    await run;
+    if (held.status === 'ok') held.permit.release();
+    expect(sc('busy334').phase_r_attempts).toBeUndefined();
+    expect(sc('busy334').phase_r_skipped_version).toBeUndefined();
+    expect(tmpCompanions('busy334')).toEqual([]);
+    // chroma_unavailable with ChromaDB down at the re-probe (healthy at the gate).
+    seedBook('down334', { sidecar: { recovery_version: RECOVERY_VERSION - 1, phase_r_attempts: { version: RECOVERY_VERSION, count: 2 } } });
+    vectors().removeVectorsByDocumentId.mockRejectedValue(new Error('down'));
+    let probes = 0;
+    await runVersionedRebuilds(phaseDeps({ waitForChromaDB: async () => ++probes === 1 }));
+    expect(probes).toBe(2);
+    expect(sc('down334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 2 });
+    expect(sc('down334').phase_r_skipped_version).toBeUndefined();
+    expect(tmpCompanions('down334')).toEqual([]);
+  });
+
+  it('R2 composeFromFiles "queue_timeout" (seam: hold childSemaphore) and "budget" (seam: the compose child reports it; unreachable in R2 in practice) restore phase_r_attempts / phase_r_skipped_version to their raw prior values and remove the tmp companions (count 2 stays 2, absent stays absent); "timeout" still counts 1 per boot (iteration 4, LOW-1)', async () => {
+    const qt = seedBook('qt334', { sidecar: { recovery_version: RECOVERY_VERSION - 1, phase_r_attempts: { version: RECOVERY_VERSION, count: 2 } } });
+    const held = await childSemaphore.acquire();
+    fakeTimers();
+    const run = runVersionedRebuilds(phaseDeps());
+    await until(() => childSemaphore.queueLength === 1);
+    await vi.advanceTimersByTimeAsync(TEXTLAYER_QUEUE_WAIT_PER_JOB_MS + 1);
+    vi.useRealTimers();
+    await run;
+    if (held.status === 'ok') held.permit.release();
+    expect(composeMock.runComposeChild).not.toHaveBeenCalled();
+    expect(sc('qt334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 2 });
+    expect(sc('qt334').phase_r_skipped_version).toBeUndefined();
+    expect(tmpCompanions('qt334')).toEqual([]);
+    // qt334 stays R2-eligible; drop its row so the next runs see only the book under test (row order is by uploaded_at).
+    db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(qt.id);
+    seedBook('bud334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    composeMock.runComposeChild.mockImplementationOnce(async () => ({ status: 'partial', reason: 'budget' }));
+    await runVersionedRebuilds(phaseDeps());
+    expect(sc('bud334').phase_r_attempts).toBeUndefined();
+    expect(sc('bud334').phase_r_skipped_version).toBeUndefined();
+    expect(tmpCompanions('bud334')).toEqual([]);
+    seedBook('to334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    for (let boot = 1; boot <= 2; boot++) {
+      composeMock.runComposeChild.mockImplementationOnce(async () => ({ status: 'partial', reason: 'timeout' }));
+      await runVersionedRebuilds(phaseDeps());
+      expect(sc('to334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: boot });
+    }
+  });
+
+  it('R2 transient branch, rebuildDocument "busy" (or "chroma_unavailable" with ChromaDB down at the re-probe) after an ok conversion: phase_r_partial_retry_version is back to its prior value (absent stays absent, 3 stays 3), phase_r_attempts unchanged, tmp companions removed; "error" still bumps the count by 1 (iteration 4, advisory 4)', async () => {
+    transientBook('tb334');
+    const held = await indexingSlot.acquire();
+    fakeTimers();
+    const run = runVersionedRebuilds(phaseDeps());
+    await until(() => indexingSlot.queueLength === 1);
+    await vi.advanceTimersByTimeAsync(INDEXING_SLOT_WAIT_MS + 1);
+    vi.useRealTimers();
+    await run;
+    if (held.status === 'ok') held.permit.release();
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sc('tb334').phase_r_partial_retry_version).toBeUndefined();
+    expect(sc('tb334').phase_r_attempts).toBeUndefined();
+    expect(tmpCompanions('tb334')).toEqual([]);
+    transientBook('tc334', { phase_r_partial_retry_version: 3, phase_r_attempts: { version: RECOVERY_VERSION, count: 1 } });
+    vectors().removeVectorsByDocumentId.mockRejectedValueOnce(new Error('down'));
+    let probes = 0;
+    await runVersionedRebuilds(phaseDeps({ waitForChromaDB: async () => ++probes === 1 }));
+    expect(sc('tc334').phase_r_partial_retry_version).toBe(3);
+    expect(sc('tc334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(tmpCompanions('tc334')).toEqual([]);
+    transientBook('te334');
+    vectors().vectorizeDocument.mockRejectedValueOnce(new Error('synthetic'));
+    await runVersionedRebuilds(phaseDeps());
+    expect(sc('te334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(sc('te334').phase_r_partial_retry_version).toBeUndefined();
+  });
+
+  it('R2 with waitForChromaDB() false writes no sidecar and calls no rebuild', async () => {
+    seedBook('gate334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    const before = fs.readFileSync(swapPaths(DIRS, 'gate334').sidecar.final, 'utf8');
+    const lines: string[] = [];
+    await runVersionedRebuilds(phaseDeps({ waitForChromaDB: async () => false, log: (l) => lines.push(l) }));
+    expect(fs.readFileSync(swapPaths(DIRS, 'gate334').sidecar.final, 'utf8')).toBe(before);
+    expect(composeMock.runComposeChild).not.toHaveBeenCalled();
+    expect(vectors().removeVectorsByDocumentId).not.toHaveBeenCalled();
+    expect(lines).toEqual(['[phase-r] chroma unavailable']);
+  });
+
+  it('chroma_unavailable with ChromaDB healthy at the re-probe parks after 3 boots, non-transient branch: waitForChromaDB() always true, removeVectorsByDocumentId always throws -> boots 1-3 each call the rebuild once and leave phase_r_attempts { RECOVERY_VERSION, 1..3 } (pre-count stands); after boot 3 phase_r_skipped_version === RECOVERY_VERSION; boot 4 makes no rebuild call (iteration 5, item 2)', async () => {
+    seedBook('park334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    vectors().removeVectorsByDocumentId.mockRejectedValue(new Error('persistent'));
+    for (let boot = 1; boot <= 3; boot++) {
+      await runVersionedRebuilds(phaseDeps());
+      expect(vectors().removeVectorsByDocumentId).toHaveBeenCalledTimes(boot);
+      expect(sc('park334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: boot });
+    }
+    expect(sc('park334').phase_r_skipped_version).toBe(RECOVERY_VERSION);
+    await runVersionedRebuilds(phaseDeps());
+    expect(vectors().removeVectorsByDocumentId).toHaveBeenCalledTimes(3);
+    expect(composeMock.runComposeChild).toHaveBeenCalledTimes(3);
+  });
+
+  it('chroma_unavailable with ChromaDB healthy at the re-probe parks after 3 boots, transient branch (ok conversion each boot): the error path bumps with previousMarker (marker absent stays absent), phase_r_attempts { RECOVERY_VERSION, 1..3 }; after boot 3 phase_r_skipped_version === RECOVERY_VERSION; boot 4 makes no conversion and no rebuild call (iteration 5, item 2)', async () => {
+    transientBook('parkt334');
+    vectors().removeVectorsByDocumentId.mockRejectedValue(new Error('persistent'));
+    for (let boot = 1; boot <= 3; boot++) {
+      await runVersionedRebuilds(phaseDeps());
+      expect(converter.convert).toHaveBeenCalledTimes(boot);
+      expect(vectors().removeVectorsByDocumentId).toHaveBeenCalledTimes(boot);
+      expect(sc('parkt334').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: boot });
+      expect(sc('parkt334').phase_r_partial_retry_version).toBeUndefined();
+    }
+    expect(sc('parkt334').phase_r_skipped_version).toBe(RECOVERY_VERSION);
+    await runVersionedRebuilds(phaseDeps());
+    expect(converter.convert).toHaveBeenCalledTimes(3);
+    expect(vectors().removeVectorsByDocumentId).toHaveBeenCalledTimes(3);
+  });
+
+  it('a successful 3rd R2 attempt leaves a current sidecar carrying phase_r_skipped_version = RECOVERY_VERSION (pre-count wrote it) and the next R2 run skips the book', async () => {
+    seedBook('third334', { sidecar: { recovery_version: RECOVERY_VERSION - 1, phase_r_attempts: { version: RECOVERY_VERSION, count: 2 } } });
+    await runVersionedRebuilds(phaseDeps());
+    const after = sc('third334');
+    expect(after.recovery_version).toBe(RECOVERY_VERSION);
+    expect(after.phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 3 });
+    expect(after.phase_r_skipped_version).toBe(RECOVERY_VERSION);
+    await runVersionedRebuilds(phaseDeps());
+    expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
+  });
+
+  it('phaseRAttempts fails closed: a count of "2", {}, -1 or 1.5 makes R2 write phase_r_skipped_version and never rebuild', async () => {
+    for (const [i, count] of (['2', {}, -1, 1.5] as unknown[]).entries()) {
+      const name = `bad${i}334`;
+      seedBook(name, { sidecar: { recovery_version: RECOVERY_VERSION - 1, phase_r_attempts: { version: RECOVERY_VERSION, count } as never } });
+      await runVersionedRebuilds(phaseDeps());
+      expect(sc(name).phase_r_skipped_version).toBe(RECOVERY_VERSION);
+    }
+    expect(composeMock.runComposeChild).not.toHaveBeenCalled();
   });
 });

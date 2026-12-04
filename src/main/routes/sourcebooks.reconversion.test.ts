@@ -58,6 +58,7 @@ import type { PdfConverter } from '../services/pdf/PdfConverter.js';
 import { DoclingMdOverCapError } from '../services/pdf/DoclingHttpConverter.js';
 import { childSemaphore, doclingSlot, indexingSlot } from '../utils/isolatedChild.js';
 import { beginDelete, beginIngest, endDelete, endIngest, isIngesting } from '../utils/extractionGuard.js';
+import { RECOVERY_VERSION } from '../services/recovery/version.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Harness
@@ -183,11 +184,12 @@ function seedBook(name: string, opts: { sidecar?: Record<string, unknown>; statu
   fs.writeFileSync(p.staging.final, md);
   fs.writeFileSync(p.textlayer.final, gzipSync(Buffer.from('{"seeded":true}')));
   const sc = {
-    format: 1, pdf_sha256: sha, nonce: NONCE, recovery_version: 3, docling_format: 1, textlayer_format: 1,
+    format: 1, pdf_sha256: sha, nonce: NONCE, recovery_version: RECOVERY_VERSION, docling_format: 1, textlayer_format: 1,
     md_sha: markdownFileHash(md), counts: { table_high: 1 }, hidden_counts: {}, page_box_mismatch_pages: 0,
     textlayer_status: 'ok', partial_reasons: [], compose: 'ok', ...(opts.sidecar ?? {}),
   };
   fs.writeFileSync(p.sidecar.final, JSON.stringify(sc));
+  // nosemgrep: path-join-resolve-traversal -- test-local temp dir; sha is a computed sha256 hex digest
   if (opts.kept !== false) fs.writeFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`), bytes);
   db.getDatabase().prepare(
     `INSERT INTO documents (id, scope, source_name, filename, file_hash, file_size_bytes, uploaded_at, status, game_data_status, enabled, md_cache_path, pdf_source_hash)
@@ -783,7 +785,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     const d = await runReconversions(phaseDeps());
     expect(d.claimed.has(id)).toBe(true);
     const sc = sidecarOf('both');
-    expect(sc.recovery_version).toBe(3);
+    expect(sc.recovery_version).toBe(RECOVERY_VERSION);
     expect(sc.converter_version).toBe(1);
     convSpy.composeFromFiles.mockClear();
     await runVersionedRebuilds(phaseDeps(), { skipIds: d.claimed });
@@ -835,12 +837,12 @@ describe('#333 P2 Phase D runReconversions', () => {
       fs.writeFileSync(swapPaths(DIRS, name).docling.tmp, 'partial');
       return { status: 'busy' };
     });
-    seedBook('o10busy', { sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'], phase_r_attempts: { version: 3, count: 2 }, phase_r_partial_retry_version: 2 } });
+    seedBook('o10busy', { sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'], phase_r_attempts: { version: RECOVERY_VERSION, count: 2 }, phase_r_partial_retry_version: RECOVERY_VERSION - 1 } });
     busyOnce('o10busy');
     await runVersionedRebuilds(phaseDeps());
     expect(convSpy.convertAndCompose).toHaveBeenCalledTimes(1);
-    expect(sidecarOf('o10busy').phase_r_attempts).toEqual({ version: 3, count: 2 });
-    expect(sidecarOf('o10busy').phase_r_partial_retry_version).toBe(2);
+    expect(sidecarOf('o10busy').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 2 });
+    expect(sidecarOf('o10busy').phase_r_partial_retry_version).toBe(RECOVERY_VERSION - 1);
     expect(sidecarOf('o10busy').phase_r_skipped_version).toBeUndefined();
     expect(tmpLeft('o10busy')).toEqual([]);
 
@@ -876,7 +878,7 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(1);
     expect(converter.convert).toHaveBeenCalledTimes(0);
     const sc = sidecarOf('r2nopdf');
-    expect(sc.recovery_version).toBe(3);
+    expect(sc.recovery_version).toBe(RECOVERY_VERSION);
     expect(sc.converter_version).toBe(0);
     await runVersionedRebuilds(phaseDeps(), { skipIds: new Set() });
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(1);
@@ -890,7 +892,7 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(1);
     expect(converter.convert).toHaveBeenCalledTimes(0);
     const sc = sidecarOf('r2gaveup');
-    expect(sc.recovery_version).toBe(3);
+    expect(sc.recovery_version).toBe(RECOVERY_VERSION);
     expect(sc.converter_version).toBe(0);
     expect(sc.phase_d_skipped_signature).toBe('1:1:v1.13.0:1:1');
   });
@@ -909,7 +911,7 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     await runVersionedRebuilds(phaseDeps(), { skipIds: d.claimed });
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(1);
     expect(converter.convert).toHaveBeenCalledTimes(0);
-    expect(sidecarOf('r2busy').recovery_version).toBe(3);
+    expect(sidecarOf('r2busy').recovery_version).toBe(RECOVERY_VERSION);
     expect(sidecarOf('r2busy').converter_version).toBe(0);
     const d2 = await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(1);
