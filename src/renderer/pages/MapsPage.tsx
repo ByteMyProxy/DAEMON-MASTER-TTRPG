@@ -5,7 +5,7 @@ import { Map as MapIcon, RefreshCw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { ApiError, getMap, listMaps, mapImageUrl } from '@/lib/api';
 import type { MapDetail, MapImageStatus, MapSummary } from '@shared/types/maps';
-import { groupByBook, mapCaption } from './mapsHelpers';
+import { groupByBook, legendRows, mapCaption, markerStyle } from './mapsHelpers';
 
 /** Search is debounced so typing never approaches the server's 60/min map search limiter. */
 const SEARCH_DEBOUNCE_MS = 400;
@@ -31,6 +31,8 @@ export function MapsPage() {
   const [selected, setSelected] = useState<{ documentId: string; regionId: string } | null>(null);
   const [detail, setDetail] = useState<MapDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // #339: the marker index highlighted by hovering or focusing its ring or its Locations row.
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query.trim()), SEARCH_DEBOUNCE_MS);
@@ -55,6 +57,7 @@ export function MapsPage() {
   useEffect(() => {
     setDetail(null);
     setDetailError(null);
+    setHoveredIndex(null);
     if (!selected) return;
     const ac = new AbortController();
     getMap(selected.documentId, selected.regionId, ac.signal)
@@ -64,6 +67,8 @@ export function MapsPage() {
   }, [selected]);
 
   const groups = groupByBook(maps);
+  const rows = detail ? legendRows(detail.markers) : [];
+  const rowByIndex = new Map(rows.map((r) => [r.index, r]));
 
   return (
     <div className="p-6 h-full flex flex-col gap-4 overflow-hidden">
@@ -145,14 +150,67 @@ export function MapsPage() {
                 <p className="text-xs text-text-muted">{detail.book} · PDF p.{detail.page}</p>
               </div>
               {detail.image_status === 'ready' ? (
-                <img
-                  src={mapImageUrl(detail.document_id, detail.region_id)}
-                  alt={detail.title}
-                  className="max-w-full h-auto border border-border bg-void"
-                  {...(detail.width && detail.height ? { width: detail.width, height: detail.height } : {})}
-                />
+                // #339 (A13): the wrapper carries the border, so its content box equals the image and the rings
+                // (x/y fractions of the crop) sit on the printed numbers.
+                <div className="relative block w-fit max-w-full border border-border bg-void">
+                  <img
+                    src={mapImageUrl(detail.document_id, detail.region_id)}
+                    alt={detail.title}
+                    className="block max-w-full h-auto"
+                    {...(detail.width && detail.height ? { width: detail.width, height: detail.height } : {})}
+                  />
+                  {detail.markers.map((m, i) => {
+                    const row = rowByIndex.get(i);
+                    const active = hoveredIndex === i;
+                    const ringClass = `absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${
+                      active ? 'border-neon-cyan bg-neon-cyan/30' : 'border-neon-cyan/60'
+                    }`;
+                    return row ? (
+                      <span
+                        key={`${i}:${m.label}`}
+                        role="img"
+                        tabIndex={0}
+                        aria-label={`#${row.number} ${row.name}`}
+                        title={`#${row.number} ${row.name}`}
+                        className={ringClass}
+                        style={markerStyle(m)}
+                        onMouseEnter={() => setHoveredIndex(i)}
+                        onMouseLeave={() => setHoveredIndex(null)}
+                        onFocus={() => setHoveredIndex(i)}
+                        onBlur={() => setHoveredIndex(null)}
+                      />
+                    ) : (
+                      <span key={`${i}:${m.label}`} aria-hidden="true" className={ringClass} style={markerStyle(m)} />
+                    );
+                  })}
+                </div>
               ) : (
                 <p className="text-xs text-text-muted italic">{IMAGE_STATUS_TEXT[detail.image_status] ?? 'Image unavailable.'}</p>
+              )}
+              {rows.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-semibold text-neon-cyan/80 uppercase tracking-wider border-b border-border pb-1.5 mb-2">
+                    Locations
+                  </h4>
+                  <ul className="space-y-0.5">
+                    {rows.map((r) => (
+                      <li
+                        key={`${r.index}:${r.number}`}
+                        tabIndex={0}
+                        className={`rounded px-2 py-0.5 text-xs ${hoveredIndex === r.index ? 'bg-neon-cyan/15 text-neon-cyan' : 'text-text'}`}
+                        onMouseEnter={() => setHoveredIndex(r.index)}
+                        onMouseLeave={() => setHoveredIndex(null)}
+                        onFocus={() => setHoveredIndex(r.index)}
+                        onBlur={() => setHoveredIndex(null)}
+                      >
+                        #{r.number} {r.name}
+                        {r.page !== undefined && <span className="text-text-muted"> · p.{r.page}</span>}
+                        {r.area !== undefined && <span className="text-text-muted"> · {r.area}</span>}
+                        {r.near !== undefined && <span className="text-text-muted"> · near {r.near}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
               <div>
                 <h4 className="text-xs font-semibold text-neon-cyan/80 uppercase tracking-wider border-b border-border pb-1.5 mb-2">

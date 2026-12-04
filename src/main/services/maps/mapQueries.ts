@@ -5,9 +5,11 @@
 // Only maps of enabled, ready books (assumption A8).
 import type Database from 'better-sqlite3';
 import type { ChunkResult } from '../../../shared/types/rag.js';
-import type { MapSummary } from '../../../shared/types/maps.js';
+import type { MapMarker, MapSummary } from '../../../shared/types/maps.js';
+import { parseMapMarkers } from '../../../shared/utils/mapMarkers.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REGION_ID_RE = /^[0-9a-f]{64}$/;
 /** Bounds the rows one call reads (results are capped at 20 by search, so at most 40 ids). */
 const MAX_ROWS = 1000;
 
@@ -80,6 +82,33 @@ export function mapsForChunks(
     }
     const maps = [...direct, ...sibling].slice(0, cap);
     if (maps.length > 0) out.set(r.chunk_id, maps);
+  }
+  return out;
+}
+
+/** #339: at most this many maps per `legendMarkersFor` call. */
+const MAX_LEGEND_KEYS = 20;
+
+/**
+ * #339 (A11): the stored markers that carry a legend name, per `<document_id>/<region_id>`, for maps of enabled, ready
+ * books. One query for at most 20 keys (later keys are ignored); markers pass `parseMapMarkers`.
+ */
+export function legendMarkersFor(
+  db: { getDatabase(): Database.Database },
+  keys: ReadonlyArray<{ document_id: string; region_id: string }>,
+): Map<string, MapMarker[]> {
+  const out = new Map<string, MapMarker[]>();
+  const valid = keys.filter((k) => UUID_RE.test(k.document_id) && REGION_ID_RE.test(k.region_id)).slice(0, MAX_LEGEND_KEYS);
+  if (valid.length === 0) return out;
+  const rows = db.getDatabase().prepare(`
+    SELECT m.document_id, m.region_id, m.markers_json
+    FROM document_maps m JOIN documents d ON d.id = m.document_id
+    WHERE d.status = 'ready' AND d.enabled = 1
+      AND (${valid.map(() => '(m.document_id = ? AND m.region_id = ?)').join(' OR ')})
+  `).all(...valid.flatMap((k) => [k.document_id, k.region_id])) as Array<{ document_id: string; region_id: string; markers_json: string }>;
+  for (const r of rows) {
+    const named = parseMapMarkers(r.markers_json).filter((m) => m.name !== undefined);
+    if (named.length > 0) out.set(`${r.document_id}/${r.region_id}`, named);
   }
   return out;
 }

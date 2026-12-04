@@ -2,6 +2,10 @@
 // in the parent from a region's stored `lines_json` (`EncodedLine[]`, recovery/types.ts). Pure and bounded: never
 // throws, every list and string is capped so the `document_maps` CHECKs never fire.
 import { BARE_NUM_RE, LETTER_RE } from '../recovery/features.js';
+import { legendForMarkers, type LegendMarker } from './mapLegend.js';
+import type { MapMarker } from '../../../shared/types/maps.js';
+
+export type { MapMarker };
 
 export const MAP_TITLE_MAX_CHARS = 200;
 export const MAP_MAX_LABELS = 200;
@@ -11,14 +15,6 @@ export const MAP_MARKER_LABEL_MAX_CHARS = 16;
 /** `labels_json` / `markers_json` stay strictly below this (the `length(...) < 65536` CHECKs). */
 const MAP_JSON_MAX_LENGTH = 65536;
 const MIN_TITLE_LETTERS = 3;
-
-export interface MapMarker {
-  label: string;
-  /** Centre as a 0..1 fraction of the region bbox width, from the left. */
-  x: number;
-  /** Centre as a 0..1 fraction of the region bbox height, from the top. */
-  y: number;
-}
 
 export interface MapMeta {
   title: string;
@@ -48,7 +44,7 @@ function fraction(v: number, lo: number, hi: number): number {
 }
 
 /** Drops trailing entries until `JSON.stringify(list).length < MAP_JSON_MAX_LENGTH`. */
-function fitJson<T>(list: T[]): T[] {
+export function fitJson<T>(list: T[]): T[] {
   let n = list.length;
   while (n > 0 && JSON.stringify(list.slice(0, n)).length >= MAP_JSON_MAX_LENGTH) n--;
   return n === list.length ? list : list.slice(0, n);
@@ -91,6 +87,10 @@ export function deriveMapMeta(linesJson: string | null, page: number, bbox: read
   try {
     const [l, t, r, b] = bbox;
     const markers: MapMarker[] = [];
+    // #339: marker centres (line frame) and the non-marker lines, for the legend join after the loop.
+    const centres: LegendMarker[] = [];
+    const textLines: VisibleLine[] = [];
+    let titleLine: VisibleLine | null = null;
     const labels: string[] = [];
     const seen = new Set<string>();
     let title: string | null = null;
@@ -98,6 +98,7 @@ export function deriveMapMeta(linesJson: string | null, page: number, bbox: read
     for (const line of visibleLines(linesJson)) {
       if (BARE_NUM_RE.test(line.text) || LETTER_RE.test(line.text)) {
         if (markers.length < MAP_MAX_MARKERS) {
+          centres.push({ label: line.text, cx: (line.x0 + line.x1) / 2, cy: (line.y0 + line.y1) / 2 });
           markers.push({
             label: clip(line.text, MAP_MARKER_LABEL_MAX_CHARS),
             x: fraction((line.x0 + line.x1) / 2, l, r),
@@ -106,9 +107,11 @@ export function deriveMapMeta(linesJson: string | null, page: number, bbox: read
         }
         continue;
       }
+      textLines.push(line);
       const height = line.y1 - line.y0;
       if (height > titleHeight && (line.text.match(/\p{L}/gu) ?? []).length >= MIN_TITLE_LETTERS) {
         title = line.text;
+        titleLine = line;
         titleHeight = height;
       }
       const label = clip(line.text, MAP_LABEL_MAX_CHARS);
@@ -118,7 +121,15 @@ export function deriveMapMeta(linesJson: string | null, page: number, bbox: read
       }
     }
     const clipped = title === null ? '' : clip(title, MAP_TITLE_MAX_CHARS).trim();
-    return { title: clipped === '' ? fallback : clipped, labels: fitJson(labels), markers: fitJson(markers) };
+    // #339: a legend failure keeps the plain markers (never the empty fallback). Maps with no `#n` line are unchanged.
+    let withLegend = markers;
+    try {
+      const legend = legendForMarkers(textLines, centres, bbox, titleLine);
+      if (legend.size > 0) withLegend = markers.map((m, i) => { const f = legend.get(i); return f ? { ...m, ...f } : m; });
+    } catch {
+      withLegend = markers;
+    }
+    return { title: clipped === '' ? fallback : clipped, labels: fitJson(labels), markers: fitJson(withLegend) };
   } catch {
     return { title: fallback, labels: [], markers: [] };
   }

@@ -2510,12 +2510,14 @@ describe('#334 R2 attempt handling (plan Phase 2)', () => {
     expect(tmpCompanions('qt334')).toEqual([]);
     // qt334 stays R2-eligible; drop its row so the next runs see only the book under test (row order is by uploaded_at).
     db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(qt.id);
-    seedBook('bud334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+    const bud = seedBook('bud334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
     composeMock.runComposeChild.mockImplementationOnce(async () => ({ status: 'partial', reason: 'budget' }));
     await runVersionedRebuilds(phaseDeps());
     expect(sc('bud334').phase_r_attempts).toBeUndefined();
     expect(sc('bud334').phase_r_skipped_version).toBeUndefined();
     expect(tmpCompanions('bud334')).toEqual([]);
+    // bud334 stays R2-eligible too; drop it so the timeout runs below see only to334.
+    db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(bud.id);
     seedBook('to334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
     for (let boot = 1; boot <= 2; boot++) {
       composeMock.runComposeChild.mockImplementationOnce(async () => ({ status: 'partial', reason: 'timeout' }));

@@ -5,7 +5,8 @@ import { detectNamedEntityPhrase, type HyDEService } from './HyDEService.js';
 import type { QueryDecompositionService } from './QueryDecompositionService.js';
 import type { RerankService } from './RerankService.js';
 import type { DatabaseService } from '../database/sqlite.js';
-import { mapsForChunks } from '../maps/mapQueries.js';
+import { legendMarkersFor, mapsForChunks } from '../maps/mapQueries.js';
+import { formatMapLegend } from '../maps/legendContext.js';
 import type {
   SearchQuery,
   UnifiedSearchResult,
@@ -1010,7 +1011,12 @@ export class RAGSearchService {
     return expected;
   }
 
-  async getGMContext(query: SearchQuery, maxLength: number = 4000): Promise<string> {
+  /**
+   * `options.mapLegends` (#339, A12): only the player chat query sets it. A chunk linked to a map with legend entries
+   * may then carry a `<map_legend>`, placed only with budget left after every plain item; without it no markers query
+   * runs and the output is unchanged.
+   */
+  async getGMContext(query: SearchQuery, maxLength: number = 4000, options: { mapLegends?: boolean } = {}): Promise<string> {
     const results = await this.search(query);
     const escapedQuery = escapeXml(query.query);
 
@@ -1021,7 +1027,7 @@ export class RAGSearchService {
     }
 
     // Collect all items with relevance for prioritized truncation
-    type ScoredItem = { type: 'chunk' | 'entity'; content: string; relevance: number };
+    type ScoredItem = { type: 'chunk' | 'entity'; content: string; relevance: number; mapKey?: string; legendContent?: string };
     const items: ScoredItem[] = [];
 
     // #50 (Phase 4): the first map linked to each chunk (enabled, ready books only); a lookup failure adds no attribute.
@@ -1030,6 +1036,21 @@ export class RAGSearchService {
       chunkMaps = mapsForChunks(this.db, results.chunks, 3);
     } catch {
       console.warn('[RAGSearchService] getGMContext: map lookup failed');
+    }
+    // #339 (A11, A12): legend markers of each chunk's first map, opt-in; a failure keeps every map= attribute.
+    let legendMarkers: ReturnType<typeof legendMarkersFor> = new Map();
+    if (options.mapLegends === true && chunkMaps.size > 0) {
+      try {
+        const keys = new Map<string, { document_id: string; region_id: string }>();
+        for (const maps of chunkMaps.values()) {
+          const m = maps[0];
+          if (m) keys.set(`${m.document_id}/${m.region_id}`, { document_id: m.document_id, region_id: m.region_id });
+        }
+        legendMarkers = legendMarkersFor(this.db, [...keys.values()]);
+      } catch {
+        legendMarkers = new Map();
+        console.warn('[RAGSearchService] getGMContext: legend lookup failed');
+      }
     }
 
     for (const chunk of results.chunks) {
@@ -1062,11 +1083,19 @@ export class RAGSearchService {
       const mapAttr = firstMap
         ? ` map="${escapeXml(`${firstMap.title.slice(0, 200)} (${firstMap.book} p.${firstMap.page})`)}"`
         : '';
-      items.push({
-        type: 'chunk',
-        content: `    <chunk source="${escapedFilename}"${originAttr}${pagesAttr} relevance="${Number.isFinite(chunk.score) ? chunk.score.toFixed(2) : '0.00'}"${typeAttr}${tagsAttr}${mapAttr}>\n      ${escapedContent}\n    </chunk>`,
-        relevance: chunk.score,
-      });
+      const openTag = `    <chunk source="${escapedFilename}"${originAttr}${pagesAttr} relevance="${Number.isFinite(chunk.score) ? chunk.score.toFixed(2) : '0.00'}"${typeAttr}${tagsAttr}${mapAttr}>\n      ${escapedContent}`;
+      const item: ScoredItem = { type: 'chunk', content: `${openTag}\n    </chunk>`, relevance: chunk.score };
+      const mapKey = firstMap ? `${firstMap.document_id}/${firstMap.region_id}` : undefined;
+      const legendEntries = mapKey ? legendMarkers.get(mapKey) : undefined;
+      const legendBody = legendEntries ? formatMapLegend(legendEntries, query.query) : null;
+      if (mapKey && legendBody !== null) {
+        // Every legend field is book-derived: escapeXml covers the whole body; the tags are code literals.
+        const body = escapeXml(legendBody).split('\n').join('\n        ');
+        item.mapKey = mapKey;
+        // nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format -- LLM prompt XML, not an HTTP response; every book-derived field is escapeXml'd above, tags are code literals
+        item.legendContent = `${openTag}\n      <map_legend>\n        ${body}\n      </map_legend>\n    </chunk>`;
+      }
+      items.push(item);
     }
 
     for (const entityResult of results.entities) {
@@ -1110,16 +1139,30 @@ export class RAGSearchService {
     if (hasChunks) currentLength += rulesHeader.length + rulesFooter.length;
     if (hasEntities) currentLength += entitiesHeader.length + entitiesFooter.length;
 
+    const placedChunks: Array<{ index: number; item: ScoredItem }> = [];
     for (const item of items) {
       const itemWithNewline = '\n' + item.content;
       if (currentLength + itemWithNewline.length > maxLength) continue;
 
       currentLength += itemWithNewline.length;
       if (item.type === 'chunk') {
+        placedChunks.push({ index: chunks.length, item });
         chunks.push(itemWithNewline);
       } else {
         entities.push(itemWithNewline);
       }
+    }
+
+    // #339 (A11): legends only after every plain item is placed, in relevance order, one per map, with leftover budget,
+    // so a legend never displaces an item.
+    const shownMaps = new Set<string>();
+    for (const { index, item } of placedChunks) {
+      if (item.legendContent === undefined || item.mapKey === undefined || shownMaps.has(item.mapKey)) continue;
+      const delta = item.legendContent.length - item.content.length;
+      if (currentLength + delta > maxLength) continue;
+      chunks[index] = '\n' + item.legendContent;
+      currentLength += delta;
+      shownMaps.add(item.mapKey);
     }
 
     let output = header;
