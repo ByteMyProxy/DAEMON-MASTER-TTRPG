@@ -42,12 +42,12 @@ import { _resetQueuedIds } from '../sourcebooks/queuedIds.js';
 import { carryPhaseRFields } from '../sourcebooks/sidecar.js';
 import { composeFromFiles, convertAndCompose, unlinkTmpCompanions, type ConversionDeps } from '../sourcebooks/conversion.js';
 import { regionId } from './codec.js';
-import { parentBudget } from './caps.js';
+import { PHASE_R_MAX_ATTEMPTS, parentBudget } from './caps.js';
 import {
-  conversionReusable, conversionSignature, isConversionCurrent, isSidecarCurrent, phaseDAttempts, phaseDSkipped,
+  conversionReusable, conversionSignature, isConversionCurrent, isSidecarCurrent, phaseDAttempts, phaseDSkipped, phaseRAttempts,
   type PictureRegion, type Sidecar,
 } from './types.js';
-import { DOCLING_SERVE_VERSION } from './version.js';
+import { DOCLING_SERVE_VERSION, RECOVERY_VERSION } from './version.js';
 import { activeConverterKind, createPdfConverter } from '../pdf/index.js';
 import type { PdfConverter } from '../pdf/PdfConverter.js';
 import { childSemaphore, doclingSlot, indexingSlot } from '../../utils/isolatedChild.js';
@@ -185,7 +185,7 @@ async function settled(id: string, timeoutMs = 10_000): Promise<void> {
 /** A sidecar current in every recovery field, bound to `sha`, at the literal current recovery version (3). */
 function baseSidecar(sha: string, over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    format: 1, pdf_sha256: sha, nonce: NONCE, recovery_version: 3, docling_format: 1, textlayer_format: 1,
+    format: 1, pdf_sha256: sha, nonce: NONCE, recovery_version: RECOVERY_VERSION, docling_format: 1, textlayer_format: 1,
     md_sha: 'x', counts: { table_high: 1 }, hidden_counts: {}, page_box_mismatch_pages: 0, textlayer_status: 'ok',
     partial_reasons: [], compose: 'ok', ...over,
   };
@@ -218,6 +218,7 @@ function conversionDeps(converter: unknown, log: (l: string) => void = () => und
 /** Writes a synthetic upload into temp-uploads and returns its path and sha. */
 function upload(tag: string): { pdfPath: string; sha: string } {
   const bytes = pdfBytes(tag);
+  // nosemgrep: path-join-resolve-traversal -- test-local upload temp dir; tag is a fixed test literal
   const pdfPath = path.join(process.env.UPLOAD_TEMP_DIR!, `${tag}.pdf`);
   fs.writeFileSync(pdfPath, bytes);
   return { pdfPath, sha: sha256(bytes) };
@@ -393,7 +394,7 @@ describe('#333 P1 conversion stamps', () => {
     expect(sc.textlayer_format).toBe(1);
     expect('docling_version' in sc).toBe(false);
     expect('converter_kind' in sc).toBe(false);
-    expect(sc.recovery_version).toBe(3);
+    expect(sc.recovery_version).toBe(RECOVERY_VERSION);
   });
 
   it("compose pin: within the docling: service, /^\\s*image:\\s*ghcr\\.io\\/docling-project\\/docling-serve(?:-cu\\d+)?:([^@\\s#]+)/m matches exactly once and equals 'v1.13.0' and DOCLING_SERVE_VERSION", () => {
@@ -480,7 +481,7 @@ describe('#333 P1 conversion stamps', () => {
 
   it('phase_d_attempts and phase_d_skipped_signature are carried by carryPhaseRFields like the phase_r_* fields', () => {
     const from = {
-      phase_r_attempts: { version: 3, count: 1 },
+      phase_r_attempts: { version: RECOVERY_VERSION, count: 1 },
       phase_d_attempts: { signature: '1:1:v1.13.0:1:1', count: 2 },
       phase_d_skipped_signature: '1:1:v1.13.0:1:1',
     };
@@ -613,5 +614,19 @@ describe('#333 P1 conversion stamps', () => {
     setEnv({ DOCLING_URL: 'http://d:5001/' });
     expect(doclingBaseUrl()).toBe('http://d:5001');
     expect(`${doclingBaseUrl()}/health`).toBe('http://d:5001/health');
+  });
+});
+
+describe('#334 phaseRAttempts', () => {
+  it('phaseRAttempts fails closed: count "2", {}, -1, 1.5 -> 3 (PHASE_R_MAX_ATTEMPTS); other version -> 0; count 1 -> 1', () => {
+    const at = (a: unknown) => phaseRAttempts({ phase_r_attempts: a });
+    expect(PHASE_R_MAX_ATTEMPTS).toBe(3);
+    for (const count of ['2', {}, -1, 1.5, null, Number.NaN]) expect(at({ version: RECOVERY_VERSION, count })).toBe(PHASE_R_MAX_ATTEMPTS);
+    expect(at({ version: RECOVERY_VERSION - 1, count: 2 })).toBe(0);
+    expect(at({ version: String(RECOVERY_VERSION), count: 2 })).toBe(0);
+    expect(at({ version: RECOVERY_VERSION, count: 1 })).toBe(1);
+    expect(at(undefined)).toBe(0);
+    expect(at([1])).toBe(0);
+    expect(phaseRAttempts(null)).toBe(0);
   });
 });

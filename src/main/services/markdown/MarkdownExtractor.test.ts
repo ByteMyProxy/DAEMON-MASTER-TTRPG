@@ -5,6 +5,7 @@ import fsp from 'fs/promises';
 import path from 'path';
 import { MarkdownExtractor, markdownFileHash } from './MarkdownExtractor.js';
 import { DatabaseService } from '../database/sqlite.js';
+import { DocumentChunker, normalizeNonceSection } from '../../utils/chunking.js';
 
 const TEST_DB_DIR = './test-data-markdown';
 const TEST_DB = path.join(TEST_DB_DIR, 'test.sqlite');
@@ -412,5 +413,56 @@ describe('markdownFileHash (#289)', () => {
     const { document } = await extractor.processUpload('campaign', 'camp-1', null, tempFile, 'hash.md', Buffer.byteLength(md));
     const row = db.getDatabase().prepare('SELECT file_hash FROM documents WHERE id = ?').get(document.id) as { file_hash: string };
     expect(row.file_hash).toBe(LF_HASH);
+  });
+});
+
+describe('parseSections normalize flag (#334)', () => {
+  it('parseSections normalised parity: for an [EXAMPLE] md with CRLF lines, "## Page N" markers, H1/H2 headings, "| ---- | ---- |" rows and a native table, chunkSections(parseSections(md, true, true), { blockNonce }) deep-equals chunkSections(parseSections(md, true), { blockNonce }); the sections have the same count, index, title, path and pages, and every normalised section text === normalizeNonceSection(raw section text) (iteration 5, item 1b)', () => {
+    const md = [
+      '# [EXAMPLE] Book',
+      'Front   matter text.\r',
+      '## Page 1',
+      'Intro line\r',
+      '[EXAMPLE] Gear table\r',
+      '| Item  | Cost |\r',
+      '| ---- | ---- |\r',
+      '| A | 1 |\r',
+      '## Page 2',
+      '| ---- | ---- |',
+      'Loose   separator above.\r',
+      '## [EXAMPLE] Weapons',
+      '| Name | Dmg |',
+      '|------|-----|',
+      '| Blade | 2d6 |',
+      'Tail text.\r',
+    ].join('\n');
+    const raw = (extractor as any).parseSections(md, true) as Array<Record<string, unknown> & { text: string }>;
+    const norm = (extractor as any).parseSections(md, true, true) as Array<Record<string, unknown> & { text: string }>;
+    expect(norm).toHaveLength(raw.length);
+    expect(raw.length).toBe(4);
+    const meta = (s: Record<string, unknown>) => [s.index, s.title, s.path, s.pdfPageStart, s.pdfPageEnd];
+    expect(norm.map(meta)).toEqual(raw.map(meta));
+    for (let i = 0; i < raw.length; i++) expect(norm[i].text).toBe(normalizeNonceSection(raw[i].text));
+    expect(norm.some((s, i) => s.text !== raw[i].text)).toBe(true);
+    const nonce = '0123456789abcdef';
+    const a = new DocumentChunker().chunkSections(norm as never, { blockNonce: nonce });
+    const b = new DocumentChunker().chunkSections(raw as never, { blockNonce: nonce });
+    expect(a).toEqual(b);
+    expect(a.some((c) => c.content.includes('| Item | Cost |\n| --- | --- |\n| A | 1 |'))).toBe(true);
+    expect(a.some((c) => c.content.includes('\r'))).toBe(false);
+  });
+
+  it('buildChunks normalises nonce books only: processUpload with a nonce stores LF, compacted parent sections; without a nonce the separator row is kept as uploaded', async () => {
+    const md = '# [EXAMPLE] T\r\nLine\r\n|------|------|\r\n';
+    const withNonce = path.join(TEST_TEMP_DIR, 'n.md');
+    await fsp.writeFile(withNonce, md);
+    const a = await extractor.processUpload('global', null, 'example-n', withNonce, 'n.md', Buffer.byteLength(md), undefined,
+      { blockNonce: '0123456789abcdef', markdownText: md });
+    const plain = path.join(TEST_TEMP_DIR, 'p.md');
+    await fsp.writeFile(plain, md);
+    const b = await extractor.processUpload('global', null, 'example-p', plain, 'p.md', Buffer.byteLength(md));
+    const parent = (id: string) => (db.getDatabase().prepare('SELECT content FROM parent_sections WHERE document_id = ?').get(id) as { content: string }).content;
+    expect(parent(a.document.id)).toBe('# [EXAMPLE] T\nLine\n|---|---|\n');
+    expect(parent(b.document.id)).toContain('|------|------|');
   });
 });

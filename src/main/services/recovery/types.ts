@@ -285,6 +285,21 @@ export function phaseDAttempts(sc: unknown, sig: string): number {
   return n;
 }
 
+/**
+ * #334: Phase R (R2) attempts counted for the current `RECOVERY_VERSION`: 0 when absent or for another version;
+ * `PHASE_R_MAX_ATTEMPTS` (fail closed) when the version matches but `count` is not a safe integer >= 0.
+ */
+export function phaseRAttempts(sc: unknown): number {
+  if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return 0;
+  const a = (sc as Record<string, unknown>).phase_r_attempts;
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return 0;
+  const rec = a as Record<string, unknown>;
+  if (rec.version !== RECOVERY_VERSION) return 0;
+  const n = rec.count;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) return PHASE_R_MAX_ATTEMPTS;
+  return n;
+}
+
 /** True only when `phase_d_skipped_signature` is a string equal to `sig`. */
 export function phaseDSkipped(sc: unknown, sig: string): boolean {
   if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return false;

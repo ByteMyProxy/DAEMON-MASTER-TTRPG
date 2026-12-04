@@ -8,7 +8,7 @@ import fs from 'fs';
 import { StringDecoder } from 'string_decoder';
 import type Database from 'better-sqlite3';
 import type { TextChunk } from '../../../../shared/types/rag.js';
-import { findBlocks, type BlockSpan } from '../../../utils/chunking.js';
+import { findBlocks, normalizeNonceSection, type BlockSpan } from '../../../utils/chunking.js';
 import {
   beginIngest,
   deleteBlocker,
@@ -410,8 +410,19 @@ async function patchInSlot(deps: ReplaceDeps, doc: DocRow & { pdf_source_hash: s
         const parentId = x.oldChunks[0].parent_chunk_id;
         if (parentId === null) continue;
         const content = readParent.get(parentId) as string | undefined;
-        if (content === undefined || !content.includes(x.oldText)) continue;
-        writeParent.run(content.replace(x.oldText, () => x.newText).slice(0, PARENT_MAX_CONTENT), parentId);
+        if (content === undefined) continue;
+        // #334 (TIER 1 item 2): parents of rows rebuilt since #334 are stored normalised (`parseSections` normalize
+        // flag), older rows hold the raw md. Try the raw block first, then the normalised one with the normalised
+        // replacement. Block boundaries are line starts next to `\n` and the separator regex is line-anchored, so
+        // normalising the slice equals the slice of the normalised section. The cap applies to the normalised length.
+        let oldText = x.oldText;
+        let newText = x.newText;
+        if (!content.includes(oldText)) {
+          oldText = normalizeNonceSection(x.oldText);
+          newText = normalizeNonceSection(x.newText);
+          if (!content.includes(oldText)) continue;
+        }
+        writeParent.run(content.replace(oldText, () => newText).slice(0, PARENT_MAX_CONTENT), parentId);
       }
       database.prepare('UPDATE text_chunks SET chunk_index = -1 - chunk_index WHERE document_id = ?').run(doc.id);
       const insChunk = database.prepare(

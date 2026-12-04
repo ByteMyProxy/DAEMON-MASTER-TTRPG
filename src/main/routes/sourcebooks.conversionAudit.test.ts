@@ -20,6 +20,7 @@ import { swapPaths } from '../services/sourcebooks/editionSwap.js';
 import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { _resetRegionAssistForTests } from '../services/recovery/llmAssist/queue.js';
 import { recoveryRows } from '../../renderer/pages/auditHelpers.js';
+import { RECOVERY_VERSION } from '../services/recovery/version.js';
 
 const DATA_DIR = process.env.DATA_DIR!;
 const SHA = 'd'.repeat(64);
@@ -54,7 +55,7 @@ function seedBook(name: string, opts: { sidecar?: Record<string, unknown> | null
   if (opts.sidecar !== null) {
     const p = swapPaths(DIRS, name);
     const sc = {
-      format: 1, pdf_sha256: sha, nonce: 'a1b2c3d4e5f60718', recovery_version: 3, docling_format: 1, textlayer_format: 1,
+      format: 1, pdf_sha256: sha, nonce: 'a1b2c3d4e5f60718', recovery_version: RECOVERY_VERSION, docling_format: 1, textlayer_format: 1,
       md_sha: markdownFileHash(md), counts: {}, hidden_counts: {}, page_box_mismatch_pages: 0, textlayer_status: 'ok',
       partial_reasons: [], compose: 'ok', ...(opts.sidecar ?? {}),
     };

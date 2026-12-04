@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
-import { DocumentChunker, type Section } from '../../utils/chunking.js';
+import { DocumentChunker, normalizeNonceSection, type Section } from '../../utils/chunking.js';
 import { PAGE_MARKER_RE } from '../recovery/types.js';
 import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
@@ -74,8 +74,16 @@ export class MarkdownExtractor {
    *
    * Markdown without headers is treated as a single section (index 1).
    * H3+ headers are not section boundaries (treated as content within parent section).
+   *
+   * #334: `normalize` (nonce books, not coupled to `trackPages`) gives every section text as
+   * `normalizeNonceSection(raw section text)`. It is applied per line before the join (none of its patterns crosses a
+   * `\n`, so the result is identical) and copies only the lines it changes, so no whole-section intermediate copy is
+   * made. Headers and page markers are still detected on the raw lines, so the sections match the unflagged path, and
+   * `chunkSections`' own (guarded, idempotent) normalisation copies nothing.
    */
-  private parseSections(markdownText: string, trackPages = false): PagedSection[] {
+  private parseSections(markdownText: string, trackPages = false, normalize = false): PagedSection[] {
+    const sectionText = (text: string): string => (normalize ? normalizeNonceSection(text) : text);
+    const keep = (line: string): string => (normalize ? normalizeNonceSection(line) : line);
     const lines = markdownText.split('\n');
     const sections: PagedSection[] = [];
     let currentLines: string[] = [];
@@ -106,10 +114,10 @@ export class MarkdownExtractor {
           path: currentPath || undefined,
           ...pages(),
         });
-        currentLines = [line];
+        currentLines = [keep(line)];
         sectionFirstPage = undefined;
       } else {
-        currentLines.push(line);
+        currentLines.push(keep(line));
       }
       if (trackPages) {
         const pm = PAGE_MARKER_RE.exec(line);
@@ -142,7 +150,7 @@ export class MarkdownExtractor {
       });
     }
 
-    return sections.length > 0 ? sections : [{ index: 1, text: markdownText }];
+    return sections.length > 0 ? sections : [{ index: 1, text: sectionText(markdownText) }];
   }
 
   /**
@@ -419,7 +427,7 @@ export class MarkdownExtractor {
     markdownText: string,
     blockNonce: string | null
   ): { sections: PagedSection[]; chunks: TextChunk[] } {
-    const sections = this.parseSections(markdownText, blockNonce !== null);
+    const sections = this.parseSections(markdownText, blockNonce !== null, blockNonce !== null);
     const rawChunks = this.chunker.chunkSections(sections, { blockNonce });
     const chunks: TextChunk[] = rawChunks.map((chunk, index) => ({
       id: uuidv4(),

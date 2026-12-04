@@ -61,11 +61,13 @@ describe('chunking of recovered blocks (#273 P4)', () => {
     expect(blockChunk.content).not.toContain('|----------|-----|');
   });
 
-  it("leaves a Docling table outside any block byte-identical ('|----------|-----|' is kept as is)", () => {
+  it("#334: a Docling table outside any block is compacted and chunked on its own ('|----------|-----|' -> '|---|---|', no region_ids)", () => {
     const md = ['## Page 3', '| Name | Cost |', '|----------|-----|', '| Alpha | 10 |', block([LABEL, 'x'])].join('\n');
     const chunks = chunker.chunkSections(one(md), { blockNonce: NONCE });
-    const plain = chunks.filter(c => !c.region_ids);
-    expect(plain.some(c => c.content.includes('| Name | Cost |\n|----------|-----|\n| Alpha | 10 |'))).toBe(true);
+    const table = chunks.filter(c => c.content === '| Name | Cost |\n|---|---|\n| Alpha | 10 |');
+    expect(table).toHaveLength(1);
+    expect(table[0].region_ids).toBeUndefined();
+    expect(chunks.some(c => c.content.includes('|----------|-----|'))).toBe(false);
   });
 
   it('keeps a recovered block of 1200 chars or less in one chunk', () => {
@@ -116,7 +118,9 @@ describe('chunking of recovered blocks (#273 P4)', () => {
     const chunks = chunker.chunkSections(one(md), { blockNonce: NONCE });
     expect(chunks.every(c => c.region_ids === undefined)).toBe(true);
     expect(chunks[0].content).toContain(LABEL);
-    expect(chunks[0].content).toContain('|----------|-----|');
+    // #334: the label is the caption of a native (T1) table chunk, whose separator row is compacted.
+    expect(chunks.some(c => c.content.includes(LABEL) && c.content.includes('|---|---|'))).toBe(true);
+    expect(chunks.some(c => c.content.includes('|----------|-----|'))).toBe(false);
   });
 
   it('ignores sentinels whose nonce differs from blockNonce, and recognises none when blockNonce is null', () => {
@@ -146,9 +150,12 @@ describe('chunking of recovered blocks (#273 P4)', () => {
     const expected = legacyWindow(sections);
     expect(chunker.chunkSections(sections)).toEqual(expected);
     expect(chunker.chunkSections(sections, { blockNonce: null })).toEqual(expected);
-    const withNonce = chunker.chunkSections(sections, { blockNonce: NONCE });
+    // #334: a nonce book's tables and separators are re-chunked, so the nonce comparison uses input without `|` lines
+    // or `\r`.
+    const plainSections: Section[] = [sections[0], { index: 2, text: '## Page 3\n' + 'x'.repeat(2000) }, sections[2]];
+    const withNonce = chunker.chunkSections(plainSections, { blockNonce: NONCE });
     expect(withNonce.map(c => [c.content, c.section_start, c.section_end, c.token_count]))
-      .toEqual(expected.map(c => [c.content, c.section_start, c.section_end, c.token_count]));
+      .toEqual(legacyWindow(plainSections).map(c => [c.content, c.section_start, c.section_end, c.token_count]));
     const small = new DocumentChunker({ chunkSize: 100, chunkOverlap: 20 });
     expect(small.chunkSections(sections, { blockNonce: null })).toEqual(legacyWindow(sections, 100, 20));
   });

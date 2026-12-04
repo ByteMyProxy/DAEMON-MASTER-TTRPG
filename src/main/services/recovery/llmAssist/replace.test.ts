@@ -312,6 +312,39 @@ describe('#332 Phase 3: per-block replacement and patch journal', () => {
     expect(q(b).prepare('SELECT COUNT(*) FROM document_retrieval_checks WHERE document_id = ?').pluck().get(DOC)).toBe(checksBefore);
   });
 
+  it('#334 TIER 1 item 2: a block with an empty header row ("|  |  |", stored normalised as "| | |" in the parent) is replaced and the parent then holds the new text', async () => {
+    book = buildBook();
+    const b = book;
+    const lines = b.md.split('\n');
+    const open = lines.findIndex((l) => BLOCK_OPEN_RE.exec(l)?.[2] === b.r.id);
+    expect(open).toBeGreaterThanOrEqual(0);
+    lines.splice(open + 2, 0, '|  |  |'); // empty header row right after the label: no ink, so sameInk still holds
+    b.md = lines.join('\n');
+    const p = swapPaths(b.dirs, NAME);
+    fs.writeFileSync(p.md.final, b.md);
+    fs.writeFileSync(p.staging.final, b.md);
+    fs.writeFileSync(p.sidecar.final, JSON.stringify({ ...readSidecar(p.sidecar.final)!, md_sha: markdownFileHash(b.md) }));
+    q(b).prepare('UPDATE documents SET file_hash = ? WHERE id = ?').run(markdownFileHash(b.md), DOC);
+    await indexBook(b);
+    insertAnswer(b.db, hashFromTextLines(b.r.lines), R_TABLE.join('\n'));
+    const parentId = q(b).prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').pluck().get(regionChunkIds(b, b.r.id)[0]) as string;
+    const parentOf = () => q(b).prepare('SELECT content FROM parent_sections WHERE id = ?').pluck().get(parentId) as string;
+    expect(parentOf()).toContain('| | |');
+    expect(parentOf()).not.toContain('|  |  |');
+    const { deps } = makeDeps(b);
+    expect(await applyAcceptedAnswers(deps, DOC)).toBe('ok');
+    const parent = q(b).prepare('SELECT content FROM parent_sections WHERE id = ?').pluck()
+      .get(q(b).prepare('SELECT parent_chunk_id FROM text_chunks WHERE id = ?').pluck().get(regionChunkIds(b, b.r.id)[0])) as string;
+    expect(parent).toContain('LLM-assisted, verified');
+    expect(parent).not.toContain('| | |');
+    // The patched parent equals the parent a full reindex of the new md stores.
+    const REF = '33333333-3333-4333-8333-333333333333';
+    insertDoc(b.db, REF, 'ref-book-334', 'e'.repeat(64), 'f'.repeat(64));
+    await new MarkdownExtractor(b.db).reindexFromMarkdown(REF, mdOnDisk(b), { blockNonce: NONCE });
+    const parents = (docId: string) => q(b).prepare('SELECT content FROM parent_sections WHERE document_id = ? ORDER BY page_start').pluck().all(docId);
+    expect(parents(DOC)).toEqual(parents(REF));
+  });
+
   it('matches a full reindex and keeps self-test invariants', async () => {
     const b = await setup();
     const { deps } = makeDeps(b);
