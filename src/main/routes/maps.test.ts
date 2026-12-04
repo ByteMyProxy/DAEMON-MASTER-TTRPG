@@ -129,13 +129,13 @@ describe('/api/maps list and detail (#50 Phase 3)', () => {
   it('returns the detail (title, page, book, labels, markers, image_status, width, height)', async () => {
     const d = addDoc({ sourceName: 'nc2045' });
     addMap(d.id, hex('a'), {
-      title: 'NIGHT CITY', page: 29, labels: ['Lightning Cats Influence', 'NIGHT CITY'], markers: [{ label: '12', x: 0.5, y: 0.25 }],
+      title: 'NIGHT CITY', page: 29, labels: ['[EXAMPLE] Neon Ward Influence', 'NIGHT CITY'], markers: [{ label: '12', x: 0.5, y: 0.25 }],
     });
     const res = await request(app).get(`/api/maps/${d.id}/${hex('a')}`);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       document_id: d.id, region_id: hex('a'), title: 'NIGHT CITY', page: 29, book: 'nc2045',
-      labels: ['Lightning Cats Influence', 'NIGHT CITY'], markers: [{ label: '12', x: 0.5, y: 0.25 }],
+      labels: ['[EXAMPLE] Neon Ward Influence', 'NIGHT CITY'], markers: [{ label: '12', x: 0.5, y: 0.25 }],
       image_status: 'ready', width: 625, height: 417,
     });
   });
@@ -211,23 +211,23 @@ describe('/api/maps?q= search (#50 Phase 3, S8)', () => {
   it('finds a map by label with q when RAG search throws (LIKE fallback), escaping % and _', async () => {
     vi.spyOn(ragSearch, 'mapRetrieve').mockRejectedValue(new Error('retrieval down'));
     const d = addDoc();
-    addMap(d.id, hex('a'), { title: 'NIGHT CITY', labels: ['Lightning Cats Influence', 'NIGHT CITY'] });
+    addMap(d.id, hex('a'), { title: 'NIGHT CITY', labels: ['[EXAMPLE] Neon Ward Influence', 'NIGHT CITY'] });
     addMap(d.id, hex('b'), { title: 'DISCOUNT ROW', labels: ['Prices 50% off'] });
     addMap(d.id, hex('c'), { title: 'FIFTY ROW', labels: ['Prices 50 off'] });
     addMap(d.id, hex('d'), { title: 'SNAKE a_b', labels: [] });
     addMap(d.id, hex('e'), { title: 'SNAKE axb', labels: [] });
     const off = addDoc({ enabled: 0 });
-    addMap(off.id, hex('a'), { title: 'OFF', labels: ['Lightning Cats Influence'] });
+    addMap(off.id, hex('a'), { title: 'OFF', labels: ['[EXAMPLE] Neon Ward Influence'] });
 
     const titles = async (q: string): Promise<string[]> => {
       const res = await request(app).get('/api/maps').query({ q, document_id: d.id });
       expect(res.status).toBe(200);
       return res.body.maps.map((m: { title: string }) => m.title).sort();
     };
-    expect(await titles('Lightning Cats')).toEqual(['NIGHT CITY']);
+    expect(await titles('Neon Ward')).toEqual(['NIGHT CITY']);
     expect(await titles('50%')).toEqual(['DISCOUNT ROW']);
     expect(await titles('a_b')).toEqual(['SNAKE a_b']);
-    const unfiltered = await request(app).get('/api/maps').query({ q: 'Lightning Cats' });
+    const unfiltered = await request(app).get('/api/maps').query({ q: 'Neon Ward' });
     expect(unfiltered.body.maps.map((m: { title: string }) => m.title)).not.toContain('OFF');
   });
 

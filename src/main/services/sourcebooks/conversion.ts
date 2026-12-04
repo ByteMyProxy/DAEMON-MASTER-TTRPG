@@ -315,7 +315,9 @@ export function makeRegionRowsWriter(
         );
       }
       sweepOrphanAnswers(database);
-      // #335 (C4): OCR mappings of old region ids and orphan results go with them (claims keep in-flight shas)
+      // #335 (C4): OCR mappings of old region ids and orphan results go with them (claims keep in-flight shas).
+      // Keep this sweep after the inserts above: Phase D releases its PDF claim before calling this writer
+      // (startupRecovery.ts), so the new region rows are what keep this book's OCR mappings alive.
       sweepOrphanOcr(database, claims);
     })();
   };
