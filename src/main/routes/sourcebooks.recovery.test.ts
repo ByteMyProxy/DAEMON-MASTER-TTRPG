@@ -601,20 +601,23 @@ describe('sourcebook import decision (#273 P5)', () => {
 });
 
 describe('kept PDF store and companions (#273 P5, appendix §G)', () => {
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test temp dir; names are `${sha256 hex}.pdf[.tmp]` computed by the test
+  const keptPdf = (name: string): string => path.join(DIRS.pdfDir, name);
+
   it('keeps the uploaded PDF at <pdfs>/<sha256>.pdf, renamed from .tmp only after pdf_source_hash is written', async () => {
     const bytes = pdfBytes('keep');
     const sha = sha256(bytes);
     const vectorize = (svc.vectorService as { vectorizeDocument: ReturnType<typeof vi.fn> }).vectorizeDocument;
     const seen: Array<{ tmp: boolean; final: boolean; hash: unknown }> = [];
     vectorize.mockImplementationOnce(async (_t: unknown, id: string) => {
-      seen.push({ tmp: fs.existsSync(path.join(DIRS.pdfDir, `${sha}.pdf.tmp`)), final: fs.existsSync(path.join(DIRS.pdfDir, `${sha}.pdf`)), hash: row(id)!.pdf_source_hash });
+      seen.push({ tmp: fs.existsSync(keptPdf(`${sha}.pdf.tmp`)), final: fs.existsSync(keptPdf(`${sha}.pdf`)), hash: row(id)!.pdf_source_hash });
     });
     const { id } = await importFresh('keep', bytes);
-    expect(fs.existsSync(path.join(DIRS.pdfDir, `${sha}.pdf`))).toBe(true);
-    expect(fs.existsSync(path.join(DIRS.pdfDir, `${sha}.pdf.tmp`))).toBe(false);
+    expect(fs.existsSync(keptPdf(`${sha}.pdf`))).toBe(true);
+    expect(fs.existsSync(keptPdf(`${sha}.pdf.tmp`))).toBe(false);
     expect(row(id)!.pdf_source_hash).toBe(sha);
     expect(seen[0].hash).toBeNull();
-    expect(fs.readFileSync(path.join(DIRS.pdfDir, `${sha}.pdf`)).equals(bytes)).toBe(true);
+    expect(fs.readFileSync(keptPdf(`${sha}.pdf`)).equals(bytes)).toBe(true);
   });
 
   it('the same PDF imported under two names, then one deleted: the other row keeps its region rows and the PDF stays', async () => {
@@ -625,14 +628,14 @@ describe('kept PDF store and companions (#273 P5, appendix §G)', () => {
     const res = await request(app).delete(`/api/sourcebooks/${a.id}`);
     expect(res.status).toBe(204);
     expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM document_picture_regions WHERE document_id = ?').get(b.id)).toEqual({ n: 1 });
-    expect(fs.existsSync(path.join(DIRS.pdfDir, `${a.sha}.pdf`))).toBe(true);
+    expect(fs.existsSync(keptPdf(`${a.sha}.pdf`))).toBe(true);
   });
 
   it('DELETE of the last row referencing a hash removes <sha>.pdf', async () => {
     const { id, sha } = await importFresh('last');
-    expect(fs.existsSync(path.join(DIRS.pdfDir, `${sha}.pdf`))).toBe(true);
+    expect(fs.existsSync(keptPdf(`${sha}.pdf`))).toBe(true);
     expect((await request(app).delete(`/api/sourcebooks/${id}`)).status).toBe(204);
-    expect(fs.existsSync(path.join(DIRS.pdfDir, `${sha}.pdf`))).toBe(false);
+    expect(fs.existsSync(keptPdf(`${sha}.pdf`))).toBe(false);
   });
 
   it('the startup sweep removes an unreferenced <64hex>.pdf and every <64hex>.pdf.tmp, and leaves <uuid>.pdf alone', () => {
@@ -2447,7 +2450,7 @@ describe('#334 R2 attempt handling (plan Phase 2)', () => {
   };
 
   it('isSidecarCurrent: a sidecar stamped RECOVERY_VERSION - 1 is not current (R2 rebuilds it); RECOVERY_VERSION is current (other fields valid)', async () => {
-    expect(RECOVERY_VERSION).toBe(4);
+    expect(RECOVERY_VERSION).toBe(5); // #422 bump (was 4 since #334)
     seedBook('cur334');
     seedBook('old334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
     await runVersionedRebuilds(phaseDeps());
