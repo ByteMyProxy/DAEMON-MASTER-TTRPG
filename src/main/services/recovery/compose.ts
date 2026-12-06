@@ -3,8 +3,8 @@
 // (canonical sort, ordinal string comparison only). The main process never runs `compose` on a book (R1): the
 // compose child does; `composeFallback` is the parent's linear fallback over the encoded regions it holds.
 // The appendix §B.3 grep rule applies (no locale comparison, Intl, Date or random).
-import { contentWords, findTemplates, textWords } from './boilerplate.js';
-import { COMPOSE_REGION_OPS, MAX_INDEX_MD_BYTES, COMPOSE_DOCLING_MD_MAX_BYTES } from './caps.js';
+import { TEMPLATE_ALWAYS_KEEP_ABOVE_LINES, contentWords, findTemplates, textWords, uniqueLineCount } from './boilerplate.js';
+import { COMPOSE_REGION_OPS, COMPOSE_TEMPLATE_GRID_OPS, MAX_INDEX_MD_BYTES, COMPOSE_DOCLING_MD_MAX_BYTES } from './caps.js';
 import { classifyRegion } from './classify.js';
 import { buildFragments, cmpStr, compareLines, computeFeatures, median } from './features.js';
 import { LABEL_LINE_RE, conserves, labelLineLlm, ocrBody, rawLinesBody, renderRegion } from './format.js';
@@ -51,7 +51,7 @@ export interface ComposeResult {
   /** Hidden-glyph counts by `HIDDEN_REASONS` word (from the text-layer header). */
   hidden_counts: Record<string, number>;
   page_box_mismatch_pages: number;
-  /** Unique content words (3+ letters) of boilerplate-suppressed regions. */
+  /** Unique content words (letter words of 3+ characters and, since #422, number tokens; `textWords`) of boilerplate-suppressed regions absent from the md. */
   suppressed_content_words: number;
   /** Per-region inventory in canonical order (for the `document_picture_regions` rows). */
   regions: RegionReport[];
@@ -60,6 +60,8 @@ export interface ComposeResult {
 export interface ComposeOptions {
   /** `COMPOSE_REGION_OPS` (tests lower it). */
   maxRegionOps?: number;
+  /** `COMPOSE_TEMPLATE_GRID_OPS`: grid ops all template high-grid checks share (#422; tests lower it). */
+  templateGridOps?: number;
   /**
    * #332: accepted LLM answers by region id (table lines, no label). An entry replaces a region's block only when
    * the region renders an asked outcome, its class is an LLM class, it has no error, `contentHash` equals the hash
@@ -287,15 +289,21 @@ export function compose(doclingMd: string, textlayer: ComposeInput, version: num
     return { kept, overlay };
   });
 
-  // Step 2: book-level boilerplate.
+  // Step 2: book-level boilerplate. All high-grid checks share one book budget (#422 security review).
+  const templateGridOps: OpsCounter = { n: 0, max: opts.templateGridOps ?? COMPOSE_TEMPLATE_GRID_OPS };
   const templateGroups = findTemplates(
     regions.map((r, i) => ({ page: r.page, lines: r.error === null ? prepared[i].kept : [] })),
     (i) => {
+      const left = templateGridOps.max - templateGridOps.n;
+      if (left <= 0) return false;
+      const ops: OpsCounter = { n: 0, max: Math.min(maxOps, left) };
       try {
-        return reconstructGrid(buildFragments(prepared[i].kept), { n: 0, max: maxOps }).gate === 'high';
+        return reconstructGrid(buildFragments(prepared[i].kept), ops).gate === 'high';
       } catch (err) {
         if (err instanceof OpsExceeded) return false;
         throw err;
+      } finally {
+        templateGridOps.n += Math.min(ops.n, left);
       }
     },
   );
@@ -375,8 +383,8 @@ export function compose(doclingMd: string, textlayer: ComposeInput, version: num
     if (report.placement !== 'none' && report.outcome !== 'text_ocr') for (const w of bodyWords(body)) emitted.add(w);
   });
   for (const group of templateGroups) {
-    const words = contentWords(prepared[group[0]].kept);
-    if ([...words].every((w) => emitted.has(w))) continue;
+    const kept0 = prepared[group[0]].kept;
+    if (uniqueLineCount(kept0) <= TEMPLATE_ALWAYS_KEEP_ABOVE_LINES && [...contentWords(kept0)].every((w) => emitted.has(w))) continue;
     templates.delete(group[0]);
     results[group[0]] = processRegion(group[0]);
     if (results[group[0]].report.placement !== 'none') for (const w of bodyWords(results[group[0]].body)) emitted.add(w);

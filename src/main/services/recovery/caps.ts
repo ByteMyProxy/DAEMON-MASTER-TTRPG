@@ -57,6 +57,12 @@ export const COMPOSE_DOCLING_MD_MAX_BYTES = 32 * MiB;
 export const COMPOSE_INPUT_MAX_BYTES = 104 * MiB;
 export const COMPOSE_OUTPUT_MAX_BYTES = 96 * MiB;
 export const COMPOSE_REGION_OPS = 2_000_000;
+/**
+ * #422: grid ops all template high-grid checks of one compose may spend together (each check is also capped at
+ * COMPOSE_REGION_OPS). Once spent, a remaining candidate counts as not high-grid; the first-copy keep still guards its
+ * words.
+ */
+export const COMPOSE_TEMPLATE_GRID_OPS = 32 * COMPOSE_REGION_OPS;
 /** Compressed bytes the compose child reader accepts. */
 export const TEXTLAYER_GZ_MAX_READ = 52 * MiB;
 /** `gunzipSync(buf, { maxOutputLength })`. */

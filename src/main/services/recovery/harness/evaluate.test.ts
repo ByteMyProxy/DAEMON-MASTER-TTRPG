@@ -9,7 +9,7 @@
 // - M (p2, right): markers 1..6 on a diagonal 40 pt apart plus legend lines "1. Old Tower", "2. Market Hall", each
 //   on its own visual row. nMarkers 6, col/row max share 1/6, gridScore 0, bareNum 6/8 = 0.75 (not markers_only);
 //   shortShare 0.75 but digitShare 8/28 = 0.29 >= 0.2 (not a banner) -> rule legend_markers -> map.
-// - N1..N4 (p1..p4, left): the nav strip "Home", "Gear", "Rules" (3 unique lines, one column: grid gate low) on 4
+// - N1..N4 (p1..p4, left): the nav strip "Home", "Gear", "Rules", "Index" (4 unique lines, signature 21 chars >= the #422 floor of 20; one column: grid gate low) on 4
 //   pages -> one template group -> rule boilerplate -> furniture in classifier mode.
 // Gold: T table, M map, N1..N3 furniture, N4 label (a deliberate miss): fine 5/6 correct, label -> furniture 1.
 import { createHash } from 'crypto';
@@ -52,7 +52,7 @@ function book(): HarnessRegion[] {
     L('1', 320, 120), L('2', 360, 180), L('3', 400, 240), L('4', 440, 300), L('5', 480, 360), L('6', 520, 420),
     L('1. Old Tower', 320, 460), L('2. Market Hall', 420, 480),
   ]);
-  const nav = N.map((k, i) => region(k, i + 1, [20, 100, 80, 200], [L('Home', 30, 110), L('Gear', 30, 130), L('Rules', 30, 150)]));
+  const nav = N.map((k, i) => region(k, i + 1, [20, 100, 80, 200], [L('Home', 30, 110), L('Gear', 30, 130), L('Rules', 30, 150), L('Index', 30, 170)]));
   return [table, map, ...nav];
 }
 
@@ -97,10 +97,10 @@ describe('compose mode (production compose; rule re-derived)', () => {
     expect(['table_high', 'table_medium']).toContain(preds.get(T)!.outcome);
   });
 
-  it('a Docling md whose native text holds "Home Gear Rules": all 4 nav copies suppressed (skipped_class), suppressed_content_words 0', () => {
+  it('a Docling md whose native text holds "Home Gear Rules Index": all 4 nav copies suppressed (skipped_class), suppressed_content_words 0', () => {
     const regions = book();
     const md = [1, 2, 3, 4].flatMap((p) => [
-      pageMarker(p), '', ...(p === 1 ? ['[EXAMPLE] Home Gear Rules', ''] : []),
+      pageMarker(p), '', ...(p === 1 ? ['[EXAMPLE] Home Gear Rules Index', ''] : []),
       ...regions.filter((r) => r.page === p).flatMap((r) => [picToken(r.key), '']),
     ]).join('\n');
     const c = composeBook(regions, md);
@@ -172,7 +172,7 @@ describe('report', () => {
     const { md, json } = renderReport(e);
     expect(md).toContain('per-book (LOBO at fixed thresholds)');
     expect(md).toContain('5/6');
-    for (const word of ['Alpha', 'Beta', 'Home', 'Gear', 'Rules', 'Tower', 'Market']) {
+    for (const word of ['Alpha', 'Beta', 'Home', 'Gear', 'Rules', 'Index', 'Tower', 'Market']) {
       expect(md).not.toContain(word);
       expect(JSON.stringify(json)).not.toContain(word);
     }

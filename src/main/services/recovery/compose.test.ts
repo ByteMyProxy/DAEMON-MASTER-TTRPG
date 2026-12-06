@@ -249,8 +249,10 @@ describe('compose (#273 P3)', () => {
     expect(out.regions.find((r) => r.id === id('npc'))!.hidden_count).toBe(3);
   });
 
-  it('suppresses a template region repeated on 4 pages and keeps a 13-line table repeated on 4 pages', () => {
-    const nav = (): TextLine[] => [line('Home', 560, 100), line('Index', 560, 115), line('Gear', 560, 130)];
+  it('suppresses a template region repeated on 4 pages; a 13-line non-grid region repeated on 4 pages is a template too (#422) and keeps its first copy', () => {
+    // #422: the nav strip needs a signature of >= 20 characters ('gear|home|index|rules' = 21); the 13-line region is
+    // no longer protected by a 12-line cap, and as a group with > 12 unique lines it always keeps its first copy.
+    const nav = (): TextLine[] => [line('Home', 560, 100), line('Index', 560, 115), line('Gear', 560, 130), line('Rules', 560, 145)];
     const long = (): TextLine[] => Array.from({ length: 13 }, (_, i) => line(`Tier ${i + 1} costs ${(i + 1) * 10}`, 50, 100 + 15 * i));
     const regions: RegionRecord[] = [];
     for (const p of [1, 2, 3, 4]) {
@@ -259,11 +261,12 @@ describe('compose (#273 P3)', () => {
     }
     const md = ['## Page 1', '', 'a', '## Page 2', '', 'b', '## Page 3', '', 'c', '## Page 4', '', 'd'].join('\n');
     const out = compose(md, { regions, hidden_counts: {} }, RECOVERY_VERSION, NONCE);
-    // The template's words exist nowhere else, so its first copy is kept (no word is lost) and 3 copies are suppressed.
-    expect(out.counts.skipped_class).toBe(3);
+    // Each group's words exist nowhere else, so each keeps its first copy (no word is lost); 3 + 3 copies are suppressed.
+    expect(out.counts.skipped_class).toBe(6);
     expect(out.md.split('Index').length - 1).toBe(1);
     expect(out.md.indexOf('Index')).toBeLessThan(out.md.indexOf('## Page 2'));
-    expect(out.md.split('Tier 13 costs 130').length - 1).toBe(4);
+    expect(out.md.split('Tier 13 costs 130').length - 1).toBe(1);
+    expect(out.md.indexOf('Tier 13 costs 130')).toBeLessThan(out.md.indexOf('## Page 2'));
     expect(out.suppressed_content_words).toBe(0);
   });
 
@@ -274,12 +277,51 @@ describe('compose (#273 P3)', () => {
     const strip = (): TextLine[] => [line('Harbor (page 7)', 560, 100), line('Markets', 560, 115), line('Towers', 560, 130),
       line('Canals (page 19)', 560, 145)];
     const regions: RegionRecord[] = [1, 2, 3, 4, 5, 6].map((p) => region(`strip${p}`, p, strip(), { placement: 'page_end' }));
-    const md = [1, 2, 3, 4, 5, 6].map((p) => `## Page ${p}\n\nThe harbor, the markets, the towers and the canals, page ${p}.\n`).join('\n');
+    // #422: number tokens count as words, so the native text also names pages 7 and 19.
+    const md = [1, 2, 3, 4, 5, 6].map((p) => `## Page ${p}\n\nThe harbor (page 7), the markets, the towers and the canals (page 19), page ${p}.\n`).join('\n');
     const out = compose(md, { regions }, RECOVERY_VERSION, NONCE);
     expect(out.counts.skipped_class).toBe(6);
     expect(blocks(out.md).size).toBe(0);
     expect(out.suppressed_content_words).toBe(0);
     expect(out.regions.every((r) => r.cls === 'furniture' && r.outcome === 'skipped_class')).toBe(true);
+  });
+
+  it('#422: a group with more than 12 unique lines always keeps its first copy, even when all its words are in the md; 12 unique lines are all suppressed', () => {
+    const rows = (n: number) => (): TextLine[] => Array.from({ length: n }, (_, i) => line(`[EXAMPLE] Row ${i + 1}`, 560, 100 + 15 * i));
+    const md = [1, 2, 3, 4].map((p) => `## Page ${p}\n\n[EXAMPLE] Row ${Array.from({ length: 13 }, (_, i) => i + 1).join(' ')}.\n`).join('\n');
+    const run = (n: number) => compose(md, { regions: [1, 2, 3, 4].map((p) => region(`rows${n}-${p}`, p, rows(n)(), { placement: 'page_end' })) },
+      RECOVERY_VERSION, NONCE);
+    const twelve = run(12);
+    expect(twelve.counts.skipped_class).toBe(4);
+    expect(blocks(twelve.md).size).toBe(0);
+    expect(twelve.suppressed_content_words).toBe(0);
+    const thirteen = run(13);
+    expect(thirteen.counts.skipped_class).toBe(3);
+    expect(blocks(thirteen.md).size).toBe(1);
+    expect(blocks(thirteen.md).has(id('rows13-1'))).toBe(true);
+    expect(thirteen.suppressed_content_words).toBe(0);
+  });
+
+  it('#422: numbers count as words: a repeated single-column block whose labels are in the md but whose values are not keeps its first copy', () => {
+    const block = (): TextLine[] => [line('[EXAMPLE] Alpha cost 1250', 560, 100), line('[EXAMPLE] Beta cost 3340', 560, 115),
+      line('[EXAMPLE] Gamma cost 4450', 560, 130), line('[EXAMPLE] Delta cost 5560', 560, 145)];
+    const md = [1, 2, 3, 4].map((p) => `## Page ${p}\n\nThe [EXAMPLE] alpha, beta, gamma and delta cost lists, page ${p}.\n`).join('\n');
+    const out = compose(md, { regions: [1, 2, 3, 4].map((p) => region(`cost${p}`, p, block(), { placement: 'page_end' })) }, RECOVERY_VERSION, NONCE);
+    expect(out.counts.skipped_class).toBe(3);
+    expect(out.md.split('1250').length - 1).toBe(1);
+    expect(out.suppressed_content_words).toBe(0);
+  });
+
+  it('#422: a high-grid table repeated on 4 pages is emitted 4 times; with the shared template grid budget spent (templateGridOps 0) it is a template and keeps one copy', () => {
+    const md = [1, 2, 3, 4].map((p) => `## Page ${p}\n\nText ${p}.\n`).join('\n');
+    const regions = [1, 2, 3, 4].map((p) => region(`grid${p}`, p, table3x4(), { placement: 'page_end' }));
+    const byDefault = compose(md, { regions }, RECOVERY_VERSION, NONCE);
+    expect(byDefault.counts.skipped_class).toBe(0);
+    expect(blocks(byDefault.md).size).toBe(4);
+    const spent = compose(md, { regions }, RECOVERY_VERSION, NONCE, { templateGridOps: 0 });
+    expect(spent.counts.skipped_class).toBe(3);
+    expect(blocks(spent.md).size).toBe(1);
+    expect(spent.suppressed_content_words).toBe(0);
   });
 
   it("labels blocks '[Recovered table, PDF p.12, high confidence]' using the PDF page number", () => {
