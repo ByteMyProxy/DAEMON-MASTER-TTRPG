@@ -75,6 +75,15 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(cleanFile({}, { armor: [{ name: 'Kevlar', sp: 7, covers: ['body'] }] }), UPGRADE, CORE)).toEqual([]);
   });
 
+  it('(#419) lifepath is needed for a duplicate role table and a 12-row slug, not for a canonical file', () => {
+    const role = (table: string, tag: string) => Array.from({ length: 6 }, (_, i) =>
+      ({ table, table_label: `[EXAMPLE] ${table}`, role: 'Nomad', die: 6, roll_min: i + 1, roll_max: i + 1, result: `[EXAMPLE] ${tag} ${i + 1}` }));
+    const generic = { table: 'personality', table_label: '[EXAMPLE]', die: 10, roll_min: 1, roll_max: 10, result: '[EXAMPLE] g' };
+    expect(upgradeCategories(cleanFile({}, { lifepath: [generic, ...role('nomad_a', 'A'), ...role('nomad_b', 'A')] }), UPGRADE, CORE)).toEqual(['lifepath']);
+    expect(upgradeCategories(cleanFile({}, { lifepath: [...role('nomad_a', 'A'), ...role('nomad_a', 'B')] }), UPGRADE, 'some-book')).toEqual(['lifepath']);
+    expect(upgradeCategories(cleanFile({}, { lifepath: [generic, ...role('nomad_a', 'A'), ...role('nomad_a__2', 'B')] }), UPGRADE, CORE)).toEqual([]);
+  });
+
   it('(#362) a Core file with a fashion style outside the 10 Core styles needs fashion; a supplement does not', () => {
     const row = (style: string) => ({ name: `${style} Hats`, category: 'Hats', style, cost: 10, availability: 'cheap' });
     expect(upgradeCategories(cleanFile({}, { fashion: [row('Gang Colors'), row('Dangerous')] }), UPGRADE, CORE)).toEqual(['fashion']);

@@ -306,6 +306,70 @@ describe('lifepath auto-retry (T1-A5)', () => {
   });
 });
 
+describe('lifepath role tables are identified by their rows (#419)', () => {
+  const pad = (t: string) => t + '\n\n' + 'Synthetic filler prose. '.repeat(900) + '\n';
+  const TWO_CHUNKS = [
+    pad('## Page 1\n\n## ▶ Synthetic Lifepath ◀'),
+    pad('## Page 2\n\n## Roll 1d6 or choose one.\n\n| Roll | Type |\n|---|---|\n| 1 | Synthetic |'),
+  ].join('');
+  /** A complete d6 role table with explicit [EXAMPLE] results (same results under any slug). */
+  const roleTable = (table: string, tag: string, extra: Partial<Row> = {}): Row[] =>
+    Array.from({ length: 6 }, (_, i) => ({ table, table_label: `[EXAMPLE] ${table}`, role: 'Solo', die: 6, roll_min: i + 1, roll_max: i + 1, result: `[EXAMPLE] ${tag} ${i + 1}`, ...extra }));
+  const twoChunkResponder = (a: Row[], b: Row[]): Responder => (cat, text) =>
+    (cat !== 'lifepath' ? [] : text.includes('Synthetic Lifepath') ? a : text.includes('Roll 1d6') ? b : []);
+  const precedence = (rows: Row[]) => new Set(rows.map(r => `${r.table}|${r.roll_min}`)).size;
+
+  it('one role table under two slugs from two chunks ends as one table, count = its rows', async () => {
+    const { llm, written } = await run(TWO_CHUNKS, twoChunkResponder(roleTable('solo_type', 'A'), roleTable('solo_type_main', 'A')));
+    expect(callsFor(llm, 'lifepath')).toHaveLength(2);
+    expect(written.lifepath).toHaveLength(6);
+    expect(new Set(written.lifepath.map((r: Row) => r.table))).toEqual(new Set(['solo_type']));
+    expect(written.extraction_metadata.lifepath).toMatchObject({ status: 'success', count: 6 });
+  });
+
+  it('the same with string rolls and a lowercase role', async () => {
+    const raw = (rows: Row[]) => rows.map(r => ({ ...r, die: '6', roll_min: String(r.roll_min), roll_max: String(r.roll_max), role: 'solo' }));
+    const { written } = await run(TWO_CHUNKS, twoChunkResponder(raw(roleTable('solo_type', 'A')), raw(roleTable('solo_type_main', 'A'))));
+    expect(written.lifepath).toHaveLength(6);
+    expect(written.lifepath.every((r: Row) => r.table === 'solo_type' && r.role === 'Solo' && typeof r.roll_min === 'number')).toBe(true);
+  });
+
+  it('one slug holding two printed tables keeps both (slug__2) instead of losing the second to the dedup', async () => {
+    const { written } = await run(TWO_CHUNKS, twoChunkResponder(roleTable('solo_type', 'A'), roleTable('solo_type', 'B')));
+    expect(written.lifepath).toHaveLength(12);
+    expect(written.lifepath.filter((r: Row) => r.table === 'solo_type__2').map((r: Row) => r.result)).toEqual(roleTable('x', 'B').map(r => r.result));
+    expect(precedence(written.lifepath)).toBe(12);
+  });
+
+  describe('Core retry', () => {
+    function twoPass(first: Row[], retry: Row[]): Responder {
+      let n = 0;
+      return cat => (cat === 'lifepath' ? (n++ === 0 ? first : retry) : []);
+    }
+    const missingOne = ALL_GENERIC.filter(r => r.table !== 'life_goals');
+
+    it('a retry that renames a role table collapses into the first pass table', async () => {
+      const first = [...missingOne, ...roleTable('solo_type', 'A')];
+      const retry = [...ALL_GENERIC, ...roleTable('solo_kind', 'A')];
+      const { written } = await run(LP_DOC, twoPass(first, retry), CORE_STAGING_PATH);
+      expect(written.lifepath).toHaveLength(196);
+      expect(written.lifepath.some((r: Row) => r.table === 'solo_kind')).toBe(false);
+      expect(written.extraction_metadata.lifepath).toMatchObject({ status: 'success', auto_retried: true, count: 196 });
+    });
+
+    it('a retry group under the first pass slug with another label becomes slug__2; no row is left for the loader to drop', async () => {
+      const first = [...missingOne, ...roleTable('solo_type', 'A', { table_label: '[EXAMPLE] One' })];
+      const retry = [...ALL_GENERIC, ...roleTable('solo_type', 'B', { table_label: '[EXAMPLE] Two' })];
+      const { written } = await run(LP_DOC, twoPass(first, retry), CORE_STAGING_PATH);
+      expect(written.lifepath).toHaveLength(202);
+      expect(written.lifepath.filter((r: Row) => r.table === 'solo_type')).toHaveLength(6);
+      expect(written.lifepath.filter((r: Row) => r.table === 'solo_type__2')).toHaveLength(6);
+      expect(precedence(written.lifepath)).toBe(202);
+      expect(written.extraction_metadata.lifepath).toMatchObject({ status: 'success', count: 202 });
+    });
+  });
+});
+
 describe('lifepath item cap and final status', () => {
   it('lifepath keeps up to 1500 rows even below a lower admin cap (A12)', async () => {
     const roles = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'];
