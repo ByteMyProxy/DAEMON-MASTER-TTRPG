@@ -15,6 +15,7 @@ import type {
 } from '../../shared/types/rag.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
+import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
 import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
@@ -416,7 +417,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 4;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck
+export const UPGRADE_VERSION = 5;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -1353,7 +1354,8 @@ function coreLifepathIncompleteReason(rows: LifepathEntry[]): string | undefined
  * other metadata (low_confidence_count, failed_chunks, ...) is the first pass's.
  */
 function mergeCoreLifepathRetry(first: CategoryResult, retry: CategoryResult): CategoryResult {
-  const items = mergeLifepathPasses(first.items as LifepathEntry[], retry.items as LifepathEntry[]);
+  // #419: a retry group under the first pass's slug (other label) becomes `<slug>__2`; a renamed duplicate collapses.
+  const items = canonicaliseRoleTables(mergeLifepathPasses(first.items as LifepathEntry[], retry.items as LifepathEntry[]));
   const reason = coreLifepathIncompleteReason(items);
   const { suspicious_reason: _s, incomplete_reason: _i, error, failed_chunks, ...rest } = first.metadata;
   // An empty merge keeps the first pass's failure text; a complete merge drops failed_chunks (every printed table is
@@ -1846,7 +1848,9 @@ function withPreviousRows(category: ValidCategory, own: unknown[], previous: rea
   const extra = previous.filter(row => ownTables
     ? !(isPlainObject(row) && typeof row.table === 'string' && ownTables.has(row.table))
     : !keysOf(row).some(k => keys.has(k)));
-  return extra.length ? [...own, ...extra] : own;
+  const merged = extra.length ? [...own, ...extra] : own;
+  // #419: a previous role table under another slug is the same printed table when its rows say so; the collapse keeps the complete version, else the one with more rows, else the own one (own rows come first).
+  return category === 'lifepath' ? canonicaliseRoleTables(merged) : merged;
 }
 
 /** One entry of a gear `dropped_routing_items` list. */
@@ -3206,6 +3210,9 @@ export class GameDataExtractor {
       rawItems = rawItems.map(rename);
       tableItems = tableItems.map(rename);
     }
+
+    // #419: lifepath role-table identity comes from the rows (split/rejoin/collapse), before the table|roll_min dedup.
+    if (category === 'lifepath') rawItems = canonicaliseRoleTables(rawItems);
 
     // Deduplicate LLM results by dedupKey (precedence key for skills/injuries/lifepath/programs, else the #357 meaning key);
     // items without a usable key (object-valued key parts, missing name) are dropped.

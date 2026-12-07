@@ -1,5 +1,6 @@
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, meaningNameKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
+import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
 import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName, isBodyweightSuit } from '../services/extractorRules.js';
 
 /** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
@@ -30,7 +31,9 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   spellings count as one name (#311, UPGRADE_VERSION 4);
  * - `armor` when a Bodyweight Suit row is not `is_set: true` (#379, UPGRADE_VERSION 2);
  * - `fashion` (Core Rulebook only) when a row's `style` is not one of the 10 CORE_FASHION_STYLES (#362, UPGRADE_VERSION 3:
- *   an LLM run read the "Dangerous Violent Rebellious" description as an 11th style; the table pass costs no LLM call).
+ *   an LLM run read the "Dangerous Violent Rebellious" description as an 11th style; the table pass costs no LLM call);
+ * - `lifepath` when `canonicaliseRoleTables` would change its rows (#419, UPGRADE_VERSION 5: one printed role table
+ *   under two slugs, or two printed tables under one slug).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -64,6 +67,9 @@ export function upgradeCategories(
   const needs = new Set<CatalogCategory>();
 
   if (!Object.hasOwn(m, 'lifepath')) needs.add('lifepath');
+  const lifepath = rows('lifepath');
+  const canonical = canonicaliseRoleTables(lifepath);
+  if (canonical.length !== lifepath.length || canonical.some((r, i) => r !== lifepath[i])) needs.add('lifepath');
 
   if (sourceName === CORE_SLUG && rows('programs').some(r =>
     isRecord(r) && typeof own(r, 'type') === 'string' && COMBAT_PROGRAM_TYPES.includes(own(r, 'type') as string)

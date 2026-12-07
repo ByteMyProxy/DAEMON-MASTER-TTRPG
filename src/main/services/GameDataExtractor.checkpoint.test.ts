@@ -312,6 +312,21 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
     await run;
   });
 
+  it('#419: a previous role table under another slug with the same rows is one table in the checkpoint', async () => {
+    const role = (table: string) => Array.from({ length: 6 }, (_, i) =>
+      ({ table, table_label: `[EXAMPLE] ${table}`, role: 'Fixer', die: 6, roll_min: i + 1, roll_max: i + 1, result: `[EXAMPLE] client ${i + 1}` }));
+    const prev = previousFile() as Record<string, any>;
+    prev.lifepath = role('x_clients');
+    await fs.writeFile(outputPath, JSON.stringify(prev), 'utf-8');
+    const release = stubCategories({ gated: 'gear', answers: { lifepath: role('x_main_clients') } });
+    const run = new GameDataExtractor(createMockDb() as any, {} as any).extract(VALID_UUID, stagingPath);
+    await vi.waitFor(() => expect(onDisk().lifepath.map((r: { table: string }) => r.table)).toContain('x_main_clients'), { timeout: 5000 });
+    const tables = onDisk().lifepath.map((r: { table: string }) => r.table);
+    expect(tables).toEqual(Array(6).fill('x_main_clients'));
+    release();
+    await run;
+  });
+
   it('control: without a snapshot (full run) the option is a no-op and a failed category is written [] (residual)', async () => {
     await fs.writeFile(outputPath, JSON.stringify(noSuccessCheckpoint()), 'utf-8');
     stubCategories({ gated: '(none)', fail: 'programs' });
