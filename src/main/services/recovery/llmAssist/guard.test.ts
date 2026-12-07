@@ -248,9 +248,9 @@ describe('#332 Phase 1: budget, GM activity, schema v37', () => {
 
   it('parses the spend caps from env', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    expect(parseAssistCap('abc', 600)).toBe(600);
+    expect(parseAssistCap('abc', 600)).toBe(0); // #340: malformed -> 0 (off), fail closed
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith('[llm-assist] invalid cap, using default');
+    expect(warn).toHaveBeenCalledWith('[llm-assist] invalid cap, assist disabled');
     expect(parseAssistCap('', 600)).toBe(600);
     expect(parseAssistCap(undefined, 600)).toBe(600);
     expect(parseAssistCap('50', 600)).toBe(50);
@@ -305,7 +305,7 @@ describe('#332 Phase 1: budget, GM activity, schema v37', () => {
   });
 
   it('creates region_llm_answers at schema v37', () => {
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(38);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(39);
     const h = 'a'.repeat(64);
     expect(() => addAnswer(h, 'accepted', null)).toThrow(/CHECK/);
     expect(() => addAnswer(h, 'rejected', '| a |')).toThrow(/CHECK/);

@@ -312,7 +312,11 @@ function parseExtractionTimeout(): number {
 
 const GAME_DATA_CLI_TIMEOUT_MS = parseExtractionTimeout();
 const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS });
-const vectorService = new VectorizationService(chromadb, db, gameDataService, extractionLlmClient);
+// #340: whole-document chunk classification gets its own client. `maxRetries: 0`, so one reserved call is one CLI run
+// (the per-run ceiling and the daily budget bound every run); 30/min, half the extraction client's 60, because both
+// spawn the same local CLI during an import and classification must not crowd out game-data extraction.
+const classifyLlmClient = new LLMClient({ rateLimitMaxRequests: 30, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS, maxRetries: 0 });
+const vectorService = new VectorizationService(chromadb, db, gameDataService, extractionLlmClient, classifyLlmClient);
 
 // Non-blocking startup sync — runs after ChromaDB is ready (#253: waits for it first; the catalog is already loaded,
 // so no reload). syncGameData never rejects and waitForChromaDB resolves a boolean; the catch is defence in depth.
