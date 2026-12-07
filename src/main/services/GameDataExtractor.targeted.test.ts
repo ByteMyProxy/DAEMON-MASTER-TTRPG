@@ -7,6 +7,7 @@ import { GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { upgradeCategories, UPGRADE_MAX_ATTEMPTS } from '../utils/extractionUpgrade.js';
+import { OUTAGE_KEPT_MESSAGE } from '../utils/expansionMetadata.js';
 
 // The 9 costed categories in CATALOG_CATEGORIES order (upgradeCategories result order).
 const COSTED_IN_CATALOG_ORDER = ['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments'];
@@ -202,7 +203,7 @@ describe('targeted re-extract (real fs)', () => {
     expect((await readOutput()).programs).toEqual([program]);
   });
 
-  it('(#358) an upgrade run keeps a failed category\'s previous items; gear is untouched by a programs-only run', async () => {
+  it('(#358) an upgrade run keeps a failed category\'s previous items; gear is untouched by a run without gear', async () => {
     const program = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
     const gearRow = { name: 'Rope (60m/yd)', category: 'Survival', cost: 20, availability: 'cheap' };
     const file = existingExpansion({ programs: [program], gear: [gearRow] });
@@ -213,8 +214,9 @@ describe('targeted re-extract (real fs)', () => {
     await fs.writeFile(outputPath, JSON.stringify(file), 'utf-8');
     const failing = createRoutedLlm(category => { if (category === 'programs') throw new Error('CLI logged out'); return []; });
 
+    // #415: weapons answers, so this is a partial failure, not an outage (an all-reject run writes nothing, below)
     await new GameDataExtractor(createMockDb() as any, failing as any)
-      .extract(VALID_UUID, stagingPath, ['programs'], undefined, { keepSnapshotOnFailure: true });
+      .extract(VALID_UUID, stagingPath, ['programs', 'weapons'], undefined, { keepSnapshotOnFailure: true });
 
     const out = await readOutput();
     expect(out.programs).toEqual([program]);
@@ -222,6 +224,26 @@ describe('targeted re-extract (real fs)', () => {
     expect(out.gear).toEqual([gearRow]);
     expect(out.extraction_metadata.gear).toEqual({ status: 'success', count: 1, carried_from_snapshot: true });
     expect(out.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+  });
+
+  it('(#415) a programs-only upgrade run whose calls all reject is an outage: the file is byte-identical', async () => {
+    const program = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
+    const file = existingExpansion({ programs: [program] });
+    const meta = file.extraction_metadata as Record<string, any>;
+    meta.programs = { status: 'success', count: 1 };
+    // every category has an entry (a missing entry marks a partial file: extraction_failed, outageKeptStatus)
+    for (const c of ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath']) meta[c] = { status: 'success', count: 0 };
+    const before = JSON.stringify(file);
+    await fs.writeFile(outputPath, before, 'utf-8');
+    const failing = createRoutedLlm(() => { throw new Error('CLI logged out'); });
+    const db = createMockDb();
+    const outcome = await new GameDataExtractor(db as any, failing as any)
+      .extract(VALID_UUID, stagingPath, ['programs'], undefined, { keepSnapshotOnFailure: true });
+    expect(outcome).toEqual({ wrote: false, outage: true });
+    expect(await fs.readFile(outputPath, 'utf-8')).toBe(before);
+    const last = db._runMock.mock.calls[db._runMock.mock.calls.length - 1] as unknown[];
+    expect(last[0]).toBe('extraction_complete');
+    expect(last[1]).toBe(OUTAGE_KEPT_MESSAGE);
   });
 
   // Epic #361 audit follow-through (Fix B): a partial chunk failure is a failure. The Core Rulebook file below needs
@@ -567,9 +589,12 @@ describe('targeted re-extract (real fs)', () => {
     });
 
     it('#376: three outage runs (every LLM call rejects) count no attempt; the file stays unstamped and needed', async () => {
+      const before = await fs.readFile(outputPath, 'utf-8');
       for (let n = 1; n <= 3; n++) {
         const llm = createRoutedLlm(outage);
         const out = await upgradeRun(outage, llm);
+        // #415: an outage run writes nothing
+        expect(await fs.readFile(outputPath, 'utf-8')).toBe(before);
         expect(extractionCalls(llm).length).toBeGreaterThanOrEqual(1);
         expect(out.extraction_metadata).not.toHaveProperty('upgrade_version');
         expect(out.extraction_metadata).not.toHaveProperty('upgrade_attempts');
@@ -583,6 +608,7 @@ describe('targeted re-extract (real fs)', () => {
     it('#376: an outage run at count 2 leaves the count at 2', async () => {
       await fs.writeFile(outputPath, JSON.stringify(withAttempts(2)), 'utf-8');
       const out = await upgradeRun(outage);
+      expect(out).toEqual(withAttempts(2)); // #415: the file is unchanged
       expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 2 });
       expect(upgradeCategories(out, UPGRADE_VERSION, slug)).toEqual(COSTED_IN_CATALOG_ORDER);
     });
@@ -606,7 +632,7 @@ describe('targeted re-extract (real fs)', () => {
     const bigGearDoc = (head = '') => head + Array.from({ length: 6 }, (_, i) =>
       `## Gear ${i + 1}\nCost: 100eb (Premium)\n\n${'Survival gear line for the outage breaker test.\n'.repeat(330)}`).join('\n');
 
-    it('#376: the breaker stops an outage upgrade run after at most 4 extraction calls; a run without the keep option does not', async () => {
+    it('#376/#415: the breaker stops every outage run after at most 4 extraction calls, with or without the keep option', async () => {
       await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
 
       // 3 settled rejections trip it; with 2 workers one more call can be in flight at that moment (K + 1)
@@ -619,9 +645,12 @@ describe('targeted re-extract (real fs)', () => {
       expect(out.extraction_metadata).not.toHaveProperty('upgrade_attempts');
 
       await fs.writeFile(outputPath, JSON.stringify(seamFile()), 'utf-8');
-      const control = createRoutedLlm(outage);
-      await upgradeRun(outage, control, COSTED, {});
-      expect(extractionCalls(control).length).toBeGreaterThan(4);
+      const before = await fs.readFile(outputPath, 'utf-8');
+      const noKeep = createRoutedLlm(outage);
+      await upgradeRun(outage, noKeep, COSTED, {});
+      expect(extractionCalls(noKeep).length).toBeGreaterThanOrEqual(1);
+      expect(extractionCalls(noKeep).length).toBeLessThanOrEqual(4);
+      expect(await fs.readFile(outputPath, 'utf-8')).toBe(before);
     });
 
     it('#376: a call still in flight is not a failure: the breaker counts settled rejections only', async () => {
@@ -642,32 +671,31 @@ describe('targeted re-extract (real fs)', () => {
       vi.spyOn(console, 'log').mockImplementation(() => undefined);
       const run = new GameDataExtractor(createMockDb() as any, llm as any)
         .extract(VALID_UUID, stagingPath, ['cyberware', 'gear'] as any, undefined, { keepSnapshotOnFailure: true });
-      // gear finishes (its checkpoint lands) while the first cyberware call is still pending
-      await vi.waitFor(async () => expect((await readOutput()).extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z'), { timeout: 5000 });
+      const before = await fs.readFile(outputPath, 'utf-8');
+      // the pending cyberware call is not a rejection: gear sends 3 chunks (2 rejections + 1 in flight would stop at 2)
       const gearCalls = () => extractionCalls(llm as any).filter((c: string) => c === 'gear').length;
+      await vi.waitFor(() => expect(gearCalls()).toBe(3), { timeout: 5000 });
+      await new Promise(r => setTimeout(r, 20));
       expect(cyberwareCalls).toBe(1);
-      expect(gearCalls()).toBeGreaterThanOrEqual(3);
+      expect(gearCalls()).toBe(3); // then the breaker skipped the remaining gear chunks
       release({ text: '[]', provider: 'cli' });
       await run;
-      const out = await readOutput();
-      // cyberware responded, so this is a failed run (gear kept for failure), not an outage: one attempt
-      expect(out.extraction_metadata.upgrade_attempts).toEqual({ version: UPGRADE_VERSION, count: 1 });
-      expect(out.gear).toEqual(seamFile().gear);
+      // #415 (B1): the late cyberware answer came after the breaker skipped chunks, so the run is an outage: no write
+      expect(await fs.readFile(outputPath, 'utf-8')).toBe(before);
     });
 
-    it('#376: the suspicious auto-retry shares the run counter, so an outage retry sends nothing past the breaker', async () => {
+    it('#415: an outage run ends before the suspicious auto-retry, so a retry sends nothing past the breaker', async () => {
       await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
       const retrySpy = vi.spyOn(GameDataExtractor.prototype as any, 'buildRagAugmentedContext');
       const llm = createRoutedLlm(outage);
       const out = await upgradeRun(outage, llm, ['gear']);
-      // gear is suspicious (Cost: lines, 0 items), so the retry ran; one worker, so 3 settled rejections end the run
-      expect(retrySpy).toHaveBeenCalled();
-      expect(extractionCalls(llm).length).toBeGreaterThanOrEqual(1);
-      expect(extractionCalls(llm).length).toBeLessThanOrEqual(3);
-      expect(out.gear).toEqual(seamFile().gear);
+      // gear would be suspicious (Cost: lines, 0 items), but the outage outcome comes first; one worker: 3 calls
+      expect(retrySpy).not.toHaveBeenCalled();
+      expect(extractionCalls(llm)).toHaveLength(3);
+      expect(out).toEqual(seamFile());
     });
 
-    it('epic #382 final review N1: no breaker when no run category has previous rows to keep (a Phase B resume of a first import)', async () => {
+    it('#415 (supersedes epic #382 final review N1): the breaker is on with no previous rows to keep; the outage writes nothing', async () => {
       await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
       const f = seamFile();
       f.gear = [];
@@ -675,9 +703,12 @@ describe('targeted re-extract (real fs)', () => {
       await fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
       let calls = 0;
       const llm = createRoutedLlm(() => { if (++calls <= 3) throw new Error('transient CLI failure'); return []; });
+      const before = await fs.readFile(outputPath, 'utf-8');
       await upgradeRun(outage, llm, ['gear']);
-      // 3 early rejections, then the CLI answers: every chunk is still sent (6 sections), nothing is skipped
-      expect(extractionCalls(llm).length).toBeGreaterThanOrEqual(6);
+      // 3 early rejections trip the breaker (one worker): the remaining chunks are not sent, and nothing is lost
+      // because an outage run writes nothing (Assumption 2: the book is retried or re-extracted later)
+      expect(extractionCalls(llm)).toHaveLength(3);
+      expect(await fs.readFile(outputPath, 'utf-8')).toBe(before);
     });
 
     it('#376: after the cap a skills-only re-extract (no options) does not stamp and keeps the attempts', async () => {

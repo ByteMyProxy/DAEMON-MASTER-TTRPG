@@ -7,13 +7,16 @@ import { markdownFileHash } from '../services/markdown/MarkdownExtractor.js';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
 import { upgradeCategories } from './extractionUpgrade.js';
 import { isPlainObject, isSnapshotShaped, reconcileExpansionMetadata } from './expansionMetadata.js';
-import type { GameDataExtractor } from '../services/GameDataExtractor.js'; // type-only: no runtime import cycle
+import type { ExtractOutcome, GameDataExtractor } from '../services/GameDataExtractor.js'; // type-only: no runtime import cycle
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 export { upgradeCategories };
 
-/** `categories` set: a #358 targeted upgrade of only those categories; absent: a full re-normalization. */
-export type RenormJob = { id: string; source_name: string; stagingFilePath: string; version: number; categories?: CatalogCategory[] };
+/** `categories` set: a #358 targeted upgrade of only those categories; absent: a full re-normalization.
+ *  `reason: 'outage_retry'`: a #415 full re-extraction of a book an LLM outage left with no usable catalog file. */
+export type RenormJob = {
+  id: string; source_name: string; stagingFilePath: string; version: number; categories?: CatalogCategory[]; reason?: 'outage_retry';
+};
 
 /**
  * Startup Phase C (auto re-normalization): claim one book and decide whether it needs re-extraction.
@@ -26,6 +29,12 @@ export type RenormJob = { id: string; source_name: string; stagingFilePath: stri
  * - The expansion JSON path and the staging path must stay inside their directories.
  *
  * Returns the job to queue, or `null` when the book was skipped.
+ *
+ * `opts.outageRetry` (#415, Phase C pass 2): the version and upgrade logic is never reached. A full job
+ * (`reason: 'outage_retry'`) is returned only when the book is `extraction_failed`, its catalog file is unusable
+ * (missing, unreadable, over the size caps, unparseable or not snapshot-shaped: the phaseBResumeTargets read rule), it
+ * is enabled per a FRESH read after the CAS (the pass-1 value is never trusted), it has no `<name>.json.disabled` and
+ * its staging file is a regular file. No text marker is read, so a cleared `error_message` cannot lose the retry.
  */
 export async function claimForRenorm(
   database: Database.Database,
@@ -33,6 +42,7 @@ export async function claimForRenorm(
   dirs: { expansionDir: string; stagingDir: string },
   currentVersion: number,
   currentUpgrade: number,
+  opts?: { outageRetry?: boolean },
 ): Promise<RenormJob | null> {
   const claimed = database
     .prepare("UPDATE documents SET game_data_status='extracting' WHERE id=? AND game_data_status=?")
@@ -48,6 +58,7 @@ export async function claimForRenorm(
   const check = async (): Promise<RenormJob | null> => {
     let jsonPath: string;
     try { jsonPath = confinedPath(dirs.expansionDir, doc.source_name + '.json'); } catch { return null; }
+    if (opts?.outageRetry) return outageRetryJob(jsonPath);
 
     let version = 0;
     let parsed: unknown;
@@ -82,6 +93,43 @@ export async function claimForRenorm(
       return { id: doc.id, source_name: doc.source_name, stagingFilePath, version, categories };
     }
     return { id: doc.id, source_name: doc.source_name, stagingFilePath, version };
+  };
+
+  // #415: the no-file outage retry. Runs after the CAS: the row is 'extracting', so PATCH /:id/enabled answers 409
+  // (rejectIfExtracting) from here on and the enabled value read below cannot change under the job.
+  const outageRetryJob = async (jsonPath: string): Promise<RenormJob | null> => {
+    if (doc.game_data_status !== 'extraction_failed') return null;
+    const row = database.prepare('SELECT enabled FROM documents WHERE id = ?').get(doc.id) as { enabled?: unknown } | undefined;
+    if (row?.enabled !== 1) return null;
+    let unusable = false;
+    try {
+      if ((await fs.stat(jsonPath)).size > 4 * MAX_EXPANSION_FILE_BYTES) {
+        unusable = true;
+      } else {
+        const raw = await fs.readFile(jsonPath, 'utf-8');
+        unusable = Buffer.byteLength(raw, 'utf8') > MAX_EXPANSION_FILE_BYTES || !isSnapshotShaped(JSON.parse(raw));
+      }
+    } catch {
+      unusable = true; // missing, unreadable or unparseable
+    }
+    if (!unusable) return null;
+    // #359: a disabled book never gets an active <name>.json.
+    let disabledPath: string;
+    try { disabledPath = confinedPath(dirs.expansionDir, path.basename(doc.source_name) + '.json.disabled'); } catch { return null; }
+    try {
+      await fs.stat(disabledPath);
+      return null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') return null;
+    }
+    let stagingFilePath: string;
+    try { stagingFilePath = confinedPath(dirs.stagingDir, path.basename(doc.source_name) + '.md'); } catch { return null; }
+    try {
+      if (!(await fs.stat(stagingFilePath)).isFile()) return null;
+    } catch {
+      return null;
+    }
+    return { id: doc.id, source_name: doc.source_name, stagingFilePath, version: 0, reason: 'outage_retry' };
   };
 
   try {
@@ -211,6 +259,62 @@ export function resumeStrandedExtraction(
   id: string,
   stagingPath: string,
   targets: CatalogCategory[] | undefined,
-): Promise<void> {
+): Promise<ExtractOutcome> {
   return extractor.extract(id, stagingPath, targets, undefined, PHASE_B_RESUME_OPTIONS);
+}
+
+/** #415: per-boot Phase C state. `outageSeen`: some Phase C job (pool or retry) hit an LLM outage this boot. */
+export interface PhaseCState { outageSeen: boolean }
+
+/** #415: records one Phase C extraction outcome; the catalog is reloaded only when a file was written. */
+function noteOutcome(outcome: ExtractOutcome, state: PhaseCState, onWrote: () => void): void {
+  if (outcome.outage) state.outageSeen = true;
+  if (outcome.wrote) onWrote();
+}
+
+/** Phase C pool job (#358 upgrade or full re-normalization); #415: records its outcome in `state`. */
+export async function runRenormJob(
+  job: RenormJob,
+  deps: { extractor: Pick<GameDataExtractor, 'extract'>; state: PhaseCState; onWrote: () => void },
+): Promise<void> {
+  const outcome = await deps.extractor.extract(job.id, job.stagingFilePath, job.categories, undefined,
+    job.categories ? { keepSnapshotOnFailure: true } : undefined);
+  noteOutcome(outcome, deps.state, deps.onWrote);
+}
+
+/**
+ * #415 Phase C pass 2, after the pool: one full re-extraction per book an LLM outage left with no usable catalog file
+ * (claimForRenorm `outageRetry`), one at a time. Stops at the first outage of this boot (pool jobs included), so at
+ * most one failing retry runs per boot; candidates after it are never claimed (their status is untouched).
+ *
+ * Race safety (pass 2 runs minutes after pass 1, with HTTP listening): `busy` runs the delete guards synchronously and
+ * claimForRenorm's CAS follows with no await in between. A PATCH /:id/enabled in flight holds beginIngest(id, name)
+ * across its awaits, so deleteBlocker reports 'import' and the book is skipped; after the CAS the row is 'extracting'
+ * and PATCH answers 409 (rejectIfExtracting), and claimForRenorm re-reads `enabled` after the CAS.
+ */
+export async function runOutageRetries(
+  candidates: ReadonlyArray<{ id: string; source_name: string; game_data_status: string }>,
+  deps: {
+    database: Database.Database;
+    dirs: { expansionDir: string; stagingDir: string };
+    extractor: Pick<GameDataExtractor, 'extract'>;
+    state: PhaseCState;
+    busy: (doc: { id: string; source_name: string }) => boolean;
+    onWrote: () => void;
+  },
+): Promise<void> {
+  for (const doc of candidates) {
+    if (deps.state.outageSeen) return;
+    if (deps.busy(doc)) continue;
+    // The version arguments are not read in outageRetry mode.
+    const job = await claimForRenorm(deps.database, doc, deps.dirs, 0, 0, { outageRetry: true });
+    if (!job) continue;
+    console.log(`[Server] Retrying game data extraction for ${sanitizeLog(doc.source_name)} after an unavailable extractor`); // nosemgrep: unsafe-formatstring
+    try {
+      noteOutcome(await deps.extractor.extract(job.id, job.stagingFilePath), deps.state, deps.onWrote);
+    } catch (err: unknown) {
+      console.error(`[Server] Outage retry failed for ${sanitizeLog(doc.source_name)}:`, // nosemgrep: unsafe-formatstring
+        err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : 'unknown');
+    }
+  }
 }

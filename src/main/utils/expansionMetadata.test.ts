@@ -1,7 +1,10 @@
 // #281: extraction_metadata[cat].count must equal the written array length. Expected values are
 // hand-written from the approved plan/milestone, never copied from running the code.
 import { describe, it, expect } from 'vitest';
-import { reconcileExpansionMetadata, redactCategoryErrors, projectStatusMetadata, projectSummaryMetadata } from './expansionMetadata.js';
+import {
+  reconcileExpansionMetadata, redactCategoryErrors, projectStatusMetadata, projectSummaryMetadata, SUSPICIOUS_REASON_LLM_FAILED,
+  GD_OWNED_MESSAGES, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, GAME_DATA_ERROR_MESSAGE, STAGING_MISSING_MESSAGE, gameDataMessageUpdate,
+} from './expansionMetadata.js';
 
 const WEAPON = { name: 'Pistol' };
 const REASON = 'recorded count did not match items; re-extract';
@@ -276,5 +279,26 @@ describe('public metadata projections (#359)', () => {
     expect(out.weapons).toEqual({ status: 'success', count: 1 });
     expect(Object.hasOwn(out, '__proto__')).toBe(false);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+});
+
+describe('#415 outage texts and the new suspicious reason', () => {
+  it('projectStatusMetadata keeps SUSPICIOUS_REASON_LLM_FAILED (a fixed reason, never the fallback)', () => {
+    const out = projectStatusMetadata({
+      armor: { status: 'suspicious', count: 2, auto_retried: true, suspicious_reason: SUSPICIOUS_REASON_LLM_FAILED },
+    } as never) as Record<string, any>;
+    expect(out.armor).toEqual({ status: 'suspicious', count: 2, auto_retried: true, suspicious_reason: SUSPICIOUS_REASON_LLM_FAILED });
+  });
+
+  it('the game-data owned texts are exactly the four fixed texts, with no CLI or login wording', () => {
+    expect([...GD_OWNED_MESSAGES]).toEqual([OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, GAME_DATA_ERROR_MESSAGE, STAGING_MISSING_MESSAGE]);
+    for (const t of [OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE]) expect(t).not.toMatch(/CLI|log ?in|claude/i);
+  });
+
+  it('gameDataMessageUpdate generates placeholders only; every text is a bound parameter', () => {
+    const { sql, params } = gameDataMessageUpdate(OUTAGE_ERROR);
+    for (const t of GD_OWNED_MESSAGES) expect(sql).not.toContain(t);
+    expect(sql.split('?').length - 1).toBe(params.length);
+    expect(params).toEqual([OUTAGE_ERROR, ...GD_OWNED_MESSAGES, OUTAGE_ERROR, ...GD_OWNED_MESSAGES]);
   });
 });

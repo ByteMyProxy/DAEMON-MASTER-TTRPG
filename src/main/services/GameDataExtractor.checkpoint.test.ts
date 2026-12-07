@@ -7,7 +7,7 @@ import fs from 'fs/promises';
 import fsSync from 'fs';
 import os from 'os';
 import path from 'path';
-import { GameDataExtractor } from './GameDataExtractor.js';
+import { GameDataExtractor, type LlmRunCalls } from './GameDataExtractor.js';
 import { GameDataService } from './GameDataService.js';
 import { CorrectionStoreService } from './CorrectionStoreService.js';
 import { DatabaseService } from './database/sqlite.js';
@@ -52,7 +52,8 @@ function previousFile() {
   };
 }
 
-/** Stub extractCategory: `gated` waits for release(), `fail` throws, anything else answers its `answers` rows. */
+/** Stub extractCategory: `gated` waits for release(), `fail` throws, anything else answers its `answers` rows. Each call
+ *  counts one LLM call on the run's counters (#415: a run with no answer is an outage and writes no checkpoint). */
 function stubCategories(opts: { gated: string; fail?: string; answers?: Record<string, unknown[]> }) {
   let release!: () => void;
   const gate = new Promise<void>(r => { release = r; });
@@ -60,8 +61,14 @@ function stubCategories(opts: { gated: string; fail?: string; answers?: Record<s
   vi.spyOn(proto, 'validateExtractedItems').mockResolvedValue([]);
   vi.spyOn(proto, 'extractCategory').mockImplementation(async (...args: unknown[]) => {
     const cat = args[0] as string;
+    const llmRun = args[5] as LlmRunCalls;
     if (cat === opts.gated) await gate;
-    if (cat === opts.fail) throw new Error('CLI logged out');
+    llmRun.attempted++;
+    if (cat === opts.fail) {
+      llmRun.rejected++;
+      throw new Error('CLI logged out');
+    }
+    llmRun.responded++;
     const items = opts.answers?.[cat] ?? [];
     return { metadata: { status: 'success', count: items.length }, items: items.map(i => ({ ...(i as object) })) };
   });
@@ -114,9 +121,10 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
   });
 
   it('an upgrade run: a failed category keeps the previous rows in the checkpoint, not []', async () => {
-    const release = stubCategories({ gated: 'cyberware', fail: 'programs', answers: { cyberware: [CYBERWARE] } });
+    // #415: weapons answers first, so the run has a response and checkpoints are written.
+    const release = stubCategories({ gated: 'cyberware', fail: 'programs', answers: { weapons: [WEAPON], cyberware: [CYBERWARE] } });
     const run = new GameDataExtractor(createMockDb() as any, {} as any)
-      .extract(VALID_UUID, stagingPath, ['programs', 'cyberware'], undefined, { keepSnapshotOnFailure: true });
+      .extract(VALID_UUID, stagingPath, ['weapons', 'programs', 'cyberware'], undefined, { keepSnapshotOnFailure: true });
     await vi.waitFor(() => expect(onDisk().extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z'), { timeout: 5000 });
     const ckpt = onDisk();
     expect(ckpt.programs).toEqual([PROGRAM]);
@@ -130,12 +138,12 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
 
   it.each([
     ['full run', 'cyberware', 'Kept Chip', undefined, undefined],
-    ['upgrade run with a failing category', 'programs', 'Sword', ['programs', 'cyberware'], 'programs'],
+    ['upgrade run with a failing category', 'programs', 'Sword', ['weapons', 'programs', 'cyberware'], 'programs'],
   ] as const)('%s: a catalog reload over the checkpoint leaves the field_patch active, and it applies after the final write',
     async (_label, category, itemName, targets, fail) => {
       const { svc, store } = makeService();
       const c = store.insert({ sourcebook_slug: slug, category, item_name: itemName, field: 'cost', old_value: '100', new_value: '150', source: 'manual', approved_at: '2026-01-01T00:00:00.000Z' });
-      const release = stubCategories({ gated: 'cyberware', fail, answers: { cyberware: [CYBERWARE] } });
+      const release = stubCategories({ gated: 'cyberware', fail, answers: { weapons: [WEAPON], cyberware: [CYBERWARE] } });
       const run = new GameDataExtractor(createMockDb() as any, {} as any)
         .extract(VALID_UUID, stagingPath, targets ? [...targets] : undefined, undefined, targets ? { keepSnapshotOnFailure: true } : undefined);
       await vi.waitFor(() => expect(onDisk().extraction_metadata.extracted_at).not.toBe('2026-01-01T00:00:00.000Z'), { timeout: 5000 });

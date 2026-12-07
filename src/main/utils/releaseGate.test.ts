@@ -8,6 +8,7 @@ import {
 } from '../services/recovery/llmAssist/eligibility.js';
 import { cliEnv, cliSettings } from '../services/llm/LLMClient.js';
 import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { GAME_DATA_ERROR_MESSAGE, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE } from './expansionMetadata.js';
 import {
   backupPaths, classifyAskable, CLI_ENV_NAMES, CLI_PROBE_PROMPT, cliOutage, correctionsDiffer, distHash, droppedRows,
   dumpAllowed, evaluateRun, guardMessage, otherBookIds, parseAllowlist, parseManifest, parseTargets, probeSettings, staleRegressions,
@@ -570,5 +571,32 @@ describe('release gate: evaluateRun', () => {
     expect(r.verdict).toBe('fail');
     expect(r.notes.some((n) => n.includes('77'))).toBe(true);
     expect(evaluateRun({ ...input, allowlist: [{ page: 77, reason: 'art' }] }).verdict).toBe('pass');
+  });
+});
+
+// #415: an OUTAGE text in the status response is a CLI signal for every category; such a run never passes.
+describe('release gate: extractor outage texts (#415)', () => {
+  it('OUTAGE_ERROR, extraction_failed, no metadata -> inconclusive(cli)', () => {
+    const input = goodInput();
+    const r = evaluateRun({ ...input, gameDataStatus: 'extraction_failed', errorMessage: OUTAGE_ERROR, metadata: null, rows: {} });
+    expect(r.verdict).toBe('inconclusive');
+    expect(r.reason).toBe('cli');
+  });
+
+  it('extraction_complete + OUTAGE_KEPT_MESSAGE with passing old metadata -> inconclusive(cli), never pass', () => {
+    expect(evaluateRun(goodInput()).verdict).toBe('pass'); // the same input without the text passes
+    const r = evaluateRun({ ...goodInput(), errorMessage: OUTAGE_KEPT_MESSAGE });
+    expect(r.verdict).toBe('inconclusive');
+    expect(r.reason).toBe('cli');
+  });
+
+  it('an OUTAGE text with a failure that has no category (recovery) -> fail', () => {
+    const input = goodInput();
+    input.recovery = { ...input.recovery, recovery: 'not_run' };
+    expect(evaluateRun({ ...input, errorMessage: OUTAGE_ERROR }).verdict).toBe('fail');
+  });
+
+  it('any other error_message is no CLI signal', () => {
+    expect(evaluateRun({ ...goodInput(), errorMessage: GAME_DATA_ERROR_MESSAGE }).verdict).toBe('pass');
   });
 });

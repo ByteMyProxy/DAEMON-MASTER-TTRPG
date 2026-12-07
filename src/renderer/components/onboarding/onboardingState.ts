@@ -49,7 +49,10 @@ export function computeOnboarding({ signal, sourcebooks, pollingIds, catalogStat
   const importing = core.find(s => isImportActive(s) || pollingIds.has(s.id));
   if (importing) return stepOf(importing);
   if (core.some(s => s.enabled === false && s.status === 'ready')) return { kind: 'core_disabled' };
-  if (core.some(s => s.status === 'ready' && s.game_data_status === 'error')) return { kind: 'core_error' };
+  // #415: extraction_failed (e.g. the extractor was unavailable) is an error too, ahead of no_items.
+  if (core.some(s => s.status === 'ready' && (s.game_data_status === 'error' || s.game_data_status === 'extraction_failed'))) {
+    return { kind: 'core_error' };
+  }
   if (signal.core_rulebook === 'no_items') return { kind: 'core_no_items' };
   return { kind: 'needs_core' };
 }
@@ -95,7 +98,7 @@ export function onboardingText(state: OnboardingState): OnboardingText | null {
     case 'core_error':
       return {
         title: 'Core Rulebook extraction error',
-        body: 'The Core Rulebook catalog extraction stopped with an error. Open Sourcebooks and use Re-extract on the Core Rulebook. If that fails, import the PDF again.',
+        body: 'The Core Rulebook catalog extraction stopped with an error. Open Sourcebooks and use Re-extract on the Core Rulebook. If that fails, import the PDF again. If the server\'s Claude CLI is not logged in, log it in; extraction is retried at the next server start.',
         step: null,
       };
     case 'core_no_items':

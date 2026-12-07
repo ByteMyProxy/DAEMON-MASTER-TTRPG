@@ -136,3 +136,18 @@ describe('MAX_CATEGORIES (#260)', () => {
       .toEqual({ kind: 'importing_core', step: 'extracting', done: 12, total: 12 });
   });
 });
+
+// #415: an LLM outage ends a Core import extraction_failed (no catalog file); the panel shows core_error with the CLI advice.
+describe('computeOnboarding: extraction_failed Core (#415)', () => {
+  it('extraction_failed Core + not_imported -> core_error', () => {
+    expect(compute('not_imported', [sb({ game_data_status: 'extraction_failed' })]).kind).toBe('core_error');
+  });
+  it('extraction_failed Core + no_items -> core_error (core_error precedes core_no_items)', () => {
+    expect(compute('no_items', [sb({ game_data_status: 'extraction_failed' })]).kind).toBe('core_error');
+  });
+  it('the core_error text names the CLI login and the retry at the next server start', () => {
+    const body = onboardingText({ kind: 'core_error' })!.body;
+    expect(body).toContain('Claude CLI is not logged in');
+    expect(body).toContain('retried at the next server start');
+  });
+});

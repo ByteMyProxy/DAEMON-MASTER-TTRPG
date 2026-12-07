@@ -6,7 +6,11 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, PHASE_B_RESUME_OPTIONS, phaseBResumeTargets, resumeStrandedExtraction } from './startupExtraction.js';
+import {
+  claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, PHASE_B_RESUME_OPTIONS, phaseBResumeTargets,
+  resumeStrandedExtraction, runOutageRetries, runRenormJob, type PhaseCState,
+} from './startupExtraction.js';
+import { OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE } from './expansionMetadata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { getDataDir } from './dataDir.js';
 
@@ -366,5 +370,174 @@ describe('Phase B resume options (#364)', () => {
     expect(ex.extract).toHaveBeenLastCalledWith('id-1', '/s.md', undefined, undefined, PHASE_B_RESUME_OPTIONS);
     ex.extract.mockRejectedValueOnce(new Error('boom'));
     await expect(resumeStrandedExtraction(ex as any, 'id-1', '/s.md', undefined)).rejects.toThrow('boom');
+  });
+});
+
+// #415: the no-file outage retry (Phase C pass 2). Expected values are hand-written from the plan's Tests section.
+describe('claimForRenorm outageRetry mode and Phase C pass 2 (#415)', () => {
+  let raw: Database.Database;
+  let root: string;
+  let expansionDir: string;
+  let stagingDir: string;
+
+  const rowOf = (id: string) =>
+    raw.prepare('SELECT game_data_status AS s, error_message AS m FROM documents WHERE id = ?').get(id) as { s: string; m: string | null };
+  const addDoc = (id: string, source: string, status: string, opts: { enabled?: number; message?: string | null } = {}) =>
+    raw.prepare("INSERT INTO documents (id, scope, source_name, game_data_status, enabled, error_message) VALUES (?, 'global', ?, ?, ?, ?)")
+      .run(id, source, status, opts.enabled ?? 1, opts.message === undefined ? OUTAGE_ERROR : opts.message);
+  // Fixture names are literals in a temp dir; no external input reaches these paths.
+  const staging = (source: string) => fs.writeFileSync(path.join(stagingDir, `${source}.md`), '# Book'); // nosemgrep: path-join-resolve-traversal
+  const json = (source: string, text: string) => fs.writeFileSync(path.join(expansionDir, `${source}.json`), text); // nosemgrep: path-join-resolve-traversal
+  const doc = (id: string, source_name: string, game_data_status = 'extraction_failed') => ({ id, source_name, game_data_status });
+  const dirs = () => ({ expansionDir, stagingDir });
+  const retry = (d: ReturnType<typeof doc>) => claimForRenorm(raw, d, dirs(), CURRENT, CURRENT_UPGRADE, { outageRetry: true });
+  const expectJob = (job: unknown, id: string, source: string) => {
+    expect(job).toEqual({ id, source_name: source, stagingFilePath: path.join(stagingDir, `${source}.md`), version: 0, reason: 'outage_retry' });
+    expect(rowOf(id).s).toBe('extracting');
+  };
+  const currentFile = JSON.stringify({
+    weapons: [{ name: 'Kept' }],
+    extraction_metadata: { normalization_version: CURRENT, upgrade_version: CURRENT_UPGRADE, weapons: { status: 'success', count: 1 }, lifepath: { status: 'success', count: 0 } },
+  });
+
+  beforeEach(() => {
+    raw = new Database(':memory:');
+    raw.exec('CREATE TABLE documents (id TEXT PRIMARY KEY, scope TEXT, source_name TEXT, game_data_status TEXT, enabled INTEGER NOT NULL DEFAULT 1, error_message TEXT)');
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'outage-retry-'));
+    expansionDir = path.join(root, 'expansions');
+    stagingDir = path.join(root, 'expansions', 'staging');
+    fs.mkdirSync(stagingDir, { recursive: true });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    raw.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('extraction_failed + no JSON + staging + enabled -> a full outage_retry job (also with error_message NULL)', async () => {
+    addDoc('1', 'book-a', 'extraction_failed');
+    addDoc('2', 'book-b', 'extraction_failed', { message: null });
+    staging('book-a');
+    staging('book-b');
+    expectJob(await retry(doc('1', 'book-a')), '1', 'book-a');
+    expectJob(await retry(doc('2', 'book-b')), '2', 'book-b');
+  });
+
+  it('an unparseable or non-shaped JSON counts as no file -> the same job', async () => {
+    addDoc('1', 'book-a', 'extraction_failed');
+    addDoc('2', 'book-b', 'extraction_failed');
+    staging('book-a');
+    staging('book-b');
+    json('book-a', '{');
+    json('book-b', JSON.stringify({ weapons: {} }));
+    expectJob(await retry(doc('1', 'book-a')), '1', 'book-a');
+    expectJob(await retry(doc('2', 'book-b')), '2', 'book-b');
+  });
+
+  it('A4: a parked-invalid book re-enabled (unusable .json from the rename, no .json.disabled) -> a full job', async () => {
+    addDoc('1', 'book-a', 'extraction_failed', { message: null });
+    staging('book-a');
+    json('book-a', 'not json at all');
+    expectJob(await retry(doc('1', 'book-a')), '1', 'book-a');
+  });
+
+  it.each([
+    ['a disabled row', (id: string) => raw.prepare('UPDATE documents SET enabled = 0 WHERE id = ?').run(id)],
+    ['a .json.disabled present', () => fs.writeFileSync(path.join(expansionDir, 'book-a.json.disabled'), currentFile)],
+    ['the staging file missing', () => fs.rmSync(path.join(stagingDir, 'book-a.md'))],
+  ] as const)('%s -> null, status restored', async (_label, arrange) => {
+    addDoc('1', 'book-a', 'extraction_failed');
+    staging('book-a');
+    arrange('1');
+    expect(await retry(doc('1', 'book-a'))).toBeNull();
+    expect(rowOf('1')).toEqual({ s: 'extraction_failed', m: OUTAGE_ERROR });
+  });
+
+  it('a candidate disabled between pass 1 and pass 2 (the pass-1 row said enabled; the DB now says 0) -> null, restored', async () => {
+    addDoc('1', 'book-a', 'extraction_failed');
+    staging('book-a');
+    const pass1Row = { ...doc('1', 'book-a'), enabled: 1 };
+    raw.prepare('UPDATE documents SET enabled = 0 WHERE id = ?').run('1'); // PATCH /:id/enabled after pass 1
+    expect(await retry(pass1Row)).toBeNull();
+    expect(rowOf('1').s).toBe('extraction_failed');
+  });
+
+  it('status extraction_complete -> null, status restored', async () => {
+    addDoc('1', 'book-a', 'extraction_complete', { message: null });
+    staging('book-a');
+    expect(await retry(doc('1', 'book-a', 'extraction_complete'))).toBeNull();
+    expect(rowOf('1').s).toBe('extraction_complete');
+  });
+
+  it('default mode: extraction_failed + no JSON -> null (unchanged behaviour)', async () => {
+    addDoc('1', 'book-a', 'extraction_failed');
+    staging('book-a');
+    expect(await claimForRenorm(raw, doc('1', 'book-a'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
+    expect(rowOf('1').s).toBe('extraction_failed');
+  });
+
+  it('extraction_complete + OUTAGE_KEPT_MESSAGE + a current JSON -> null in both modes (the marker forces nothing)', async () => {
+    addDoc('1', 'book-a', 'extraction_complete', { message: OUTAGE_KEPT_MESSAGE });
+    staging('book-a');
+    json('book-a', currentFile);
+    expect(await claimForRenorm(raw, doc('1', 'book-a', 'extraction_complete'), dirs(), CURRENT, CURRENT_UPGRADE)).toBeNull();
+    expect(await retry(doc('1', 'book-a', 'extraction_complete'))).toBeNull();
+    expect(rowOf('1')).toEqual({ s: 'extraction_complete', m: OUTAGE_KEPT_MESSAGE });
+  });
+
+  describe('runOutageRetries / runRenormJob (pass 2 with a stub extractor)', () => {
+    const stub = (...outcomes: Array<{ wrote: boolean; outage: boolean }>) => {
+      const queue = [...outcomes];
+      return { extract: vi.fn().mockImplementation(async () => queue.shift()) };
+    };
+    const deps = (extractor: { extract: unknown }, state: PhaseCState, onWrote = vi.fn(), busy = () => false) =>
+      ({ database: raw, dirs: dirs(), extractor: extractor as any, state, busy, onWrote });
+
+    beforeEach(() => {
+      addDoc('1', 'book-a', 'extraction_failed');
+      addDoc('2', 'book-b', 'extraction_failed');
+      staging('book-a');
+      staging('book-b');
+    });
+
+    it('the first retry returns outage -> the second candidate is never claimed (its status untouched)', async () => {
+      const ex = stub({ wrote: false, outage: true }, { wrote: true, outage: false });
+      const state: PhaseCState = { outageSeen: false };
+      const onWrote = vi.fn();
+      await runOutageRetries([doc('1', 'book-a'), doc('2', 'book-b')], deps(ex, state, onWrote));
+      expect(ex.extract).toHaveBeenCalledTimes(1);
+      expect(ex.extract).toHaveBeenCalledWith('1', path.join(stagingDir, 'book-a.md')); // full run, no keep option
+      expect(state.outageSeen).toBe(true);
+      expect(rowOf('2')).toEqual({ s: 'extraction_failed', m: OUTAGE_ERROR });
+      expect(onWrote).not.toHaveBeenCalled(); // wrote: false skips reloadAndSync
+    });
+
+    it('a pool job\'s outage prevents every retry claim', async () => {
+      const state: PhaseCState = { outageSeen: false };
+      const onWrote = vi.fn();
+      await runRenormJob({ id: '9', source_name: 'other', stagingFilePath: '/s/other.md', version: 1, categories: ['programs'] },
+        { extractor: stub({ wrote: false, outage: true }) as any, state, onWrote });
+      expect(state.outageSeen).toBe(true);
+      expect(onWrote).not.toHaveBeenCalled();
+      const ex = stub();
+      await runOutageRetries([doc('1', 'book-a'), doc('2', 'book-b')], deps(ex, state));
+      expect(ex.extract).not.toHaveBeenCalled();
+      expect(rowOf('1').s).toBe('extraction_failed');
+      expect(rowOf('2').s).toBe('extraction_failed');
+    });
+
+    it('successful retries run one at a time and each reloads the catalog; a busy name is skipped', async () => {
+      const ex = stub({ wrote: true, outage: false });
+      const state: PhaseCState = { outageSeen: false };
+      const onWrote = vi.fn();
+      await runOutageRetries([doc('1', 'book-a'), doc('2', 'book-b')], deps(ex, state, onWrote, d => d.source_name === 'book-a'));
+      expect(ex.extract).toHaveBeenCalledTimes(1);
+      expect(ex.extract).toHaveBeenCalledWith('2', path.join(stagingDir, 'book-b.md'));
+      expect(onWrote).toHaveBeenCalledTimes(1);
+      expect(rowOf('1').s).toBe('extraction_failed'); // busy: never claimed
+    });
   });
 });

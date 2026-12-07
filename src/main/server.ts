@@ -76,7 +76,11 @@ import beatsRoutes from './routes/beats.js';
 import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
 import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
-import { claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, phaseBResumeTargets, resumeStrandedExtraction, type RenormJob } from './utils/startupExtraction.js';
+import {
+  claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, phaseBResumeTargets, resumeStrandedExtraction,
+  runOutageRetries, runRenormJob, type PhaseCState, type RenormJob,
+} from './utils/startupExtraction.js';
+import { STAGING_MISSING_MESSAGE, gameDataMessageUpdate } from './utils/expansionMetadata.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
 import { createRequestOriginGuard, parseAllowedHosts, parseAllowedOrigins } from './middleware/requestOrigin.js';
 
@@ -439,7 +443,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
           console.warn(`[Server] Staging file missing for stranded book ${doc.source_name} — marking error`);
           db.getDatabase()
             .prepare("UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?")
-            .run('Staging file missing — please re-import.', doc.id);
+            .run(STAGING_MISSING_MESSAGE, doc.id);
           continue;
         }
         throw existErr;  // re-throw unexpected errors (EACCES, etc.)
@@ -477,7 +481,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
           console.warn(`[Server] Staging file missing for stranded-extracting book ${doc.source_name} — marking error`);
           db.getDatabase()
             .prepare("UPDATE documents SET game_data_status = 'error', error_message = ? WHERE id = ?")
-            .run('Staging file missing — please re-import.', doc.id);
+            .run(STAGING_MISSING_MESSAGE, doc.id);
           continue;
         }
         throw existErr;
@@ -504,9 +508,11 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
           if (pendingCats.length === 0) {
             if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
             // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285), unless its reconciled metadata shows a loss (extraction_failed, #307).
+            // #415: a stale game-data owned error_message (outage texts included) is cleared, as at the end of a run.
+            const message = gameDataMessageUpdate(null);
             db.getDatabase()
-              .prepare("UPDATE documents SET game_data_status = ? WHERE id = ?")
-              .run(strandedDoneStatus(parsedFile), doc.id);
+              .prepare(`UPDATE documents SET game_data_status = ?, ${message.sql} WHERE id = ?`)
+              .run(strandedDoneStatus(parsedFile), ...message.params, doc.id);
             console.log(`[Server] Stranded-extracting ${sanitizeLog(doc.source_name)}: all categories already complete, status corrected`); // nosemgrep: unsafe-formatstring
             continue;
           }
@@ -526,8 +532,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 
       if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
       resumeStrandedExtraction(gameDataExtractor, doc.id, stagingFilePath, targetCategories)
-        .then(() => {
-          void reloadAndSync({ gameDataService, vectorService });
+        .then((outcome) => {
+          // #415: an outage run wrote nothing, so there is nothing to reload
+          if (outcome.wrote) void reloadAndSync({ gameDataService, vectorService });
         })
         .catch((err: unknown) =>
           console.error(`[Server] Resumed extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- server-side startup log; doc.source_name is DB-internal
@@ -542,8 +549,8 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     // they hold no items, so an LLM pass per normalization bump is not worth it (Re-extract re-checks one).
     // claimForRenorm (utils/startupExtraction.ts) claims with a compare-and-swap and restores the book's own status on every skip.
     const outdatedCandidates = db.getDatabase()
-      .prepare("SELECT id, source_name, game_data_status, file_hash, uploaded_at FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
-      .all() as Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null }>;
+      .prepare("SELECT id, source_name, game_data_status, file_hash, uploaded_at, enabled FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
+      .all() as Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null; enabled: number | null }>;
 
     // At most one row per source_name (pickRenormRows): same-name rows share staging/<name>.md and <name>.json, so two
     // extractors must never run for one name. Rows not picked are never claimed and keep their own status.
@@ -555,14 +562,20 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 
     // Build work queue: claim each document atomically and check version before queueing.
     const renormQueue: RenormJob[] = [];
+    // #415: picked extraction_failed rows pass 1 did not queue: pass 2 checks them for the no-file outage retry.
+    const retryCandidates: typeof renormCandidates = [];
+    const phaseC: PhaseCState = { outageSeen: false };
+    const busy = (doc: { id: string; source_name: string }): boolean =>
+      isDeleting(doc.id) || isDeletingName(doc.source_name) || deleteBlocker(db, doc.source_name, doc.id) !== null;
 
     for (const doc of renormCandidates) {
       // SEC (#259, #289): a DELETE is removing this book or its source_name; extracting would re-create its file.
       // deleteBlocker: a same-name row is extracting (e.g. resumed by Phase B) or an ingest run holds the name.
       // Synchronous, right before claimForRenorm's synchronous CAS.
-      if (isDeleting(doc.id) || isDeletingName(doc.source_name) || deleteBlocker(db, doc.source_name, doc.id) !== null) continue;
+      if (busy(doc)) continue;
       const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION, UPGRADE_VERSION);
       if (job) renormQueue.push(job);
+      else if (doc.game_data_status === 'extraction_failed' && doc.enabled === 1) retryCandidates.push(doc);
     }
 
     if (renormQueue.length > 0) {
@@ -582,9 +595,8 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
             console.log(`[Server] Re-normalizing ${job.source_name} (version ${job.version} < ${NORMALIZATION_VERSION})`);  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal, validated at import
           }
           try {
-            await gameDataExtractor.extract(job.id, job.stagingFilePath, job.categories, undefined,
-              job.categories ? { keepSnapshotOnFailure: true } : undefined);
-            void reloadAndSync({ gameDataService, vectorService });
+            // #415: an outage sets phaseC.outageSeen; the catalog is reloaded only when a file was written.
+            await runRenormJob(job, { extractor: gameDataExtractor, state: phaseC, onWrote: () => { void reloadAndSync({ gameDataService, vectorService }); } });
           } catch (err: unknown) {
             console.error(`[Server] Re-normalization failed for ${job.source_name}:`, err instanceof Error ? err.message : String(err));  // nosemgrep: unsafe-formatstring -- server-side startup log; source_name is DB-internal
           }
@@ -593,6 +605,18 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 
       await Promise.all(Array.from({ length: RENORM_CONCURRENCY }, renormWorker));
     }
+
+    // #415 pass 2: books an LLM outage left with no usable catalog file get one full re-extraction, one at a time,
+    // after the pool; none after any Phase C outage this boot (at most one failing retry per boot). Race safety relies
+    // on PATCH /:id/enabled holding its beginIngest claim (see runOutageRetries).
+    await runOutageRetries(retryCandidates, {
+      database: db.getDatabase(),
+      dirs: { expansionDir, stagingDir },
+      extractor: gameDataExtractor,
+      state: phaseC,
+      busy,
+      onWrote: () => { void reloadAndSync({ gameDataService, vectorService }); },
+    });
   } catch (err: unknown) {
     console.warn('[Server] Startup staged-book scan failed:', err instanceof Error ? err.message : String(err));
   }

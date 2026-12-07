@@ -9,6 +9,7 @@ import path from 'path';
 import type Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import { publicErrorMessage } from '../../utils/publicError.js';
+import { GAME_DATA_ERROR_MESSAGE } from '../../utils/expansionMetadata.js';
 import { beginIngest, endIngest, rejectIfDeleting, rejectIfDeletingName, rejectIfExtracting } from '../../utils/extractionGuard.js';
 import { indexingSlot } from '../../utils/isolatedChild.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
@@ -39,7 +40,8 @@ type Services = ServiceRequest['services'];
 export const IMPORT_BUSY_MESSAGE = 'Import could not be processed, re-upload the PDF later';
 /** Fixed text stored in `error_message` when background import processing fails: no paths, no raw error text. */
 export const IMPORT_ERROR_MESSAGE = 'Sourcebook processing failed. See server logs for details.';
-export const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs for details.';
+// #415: defined with the other game-data owned texts (GD_OWNED_MESSAGES); re-exported for existing importers.
+export { GAME_DATA_ERROR_MESSAGE };
 
 /** The §A over-cap / wait-timeout outcome of a fresh import (mapped to `IMPORT_BUSY_MESSAGE` by the catch). */
 export class ImportBusyError extends Error {
