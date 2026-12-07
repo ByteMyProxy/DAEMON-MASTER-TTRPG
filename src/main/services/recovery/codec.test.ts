@@ -252,6 +252,18 @@ describe('byte caps (#273 P0, appendix §A)', () => {
     expect(() => assertCapInvariants({ ...CAP_VALUES, MAX_REGIONS_PER_BOOK: 499 })).toThrow(/assertion 10/);
   });
 
+  it('#416 probe caps: LLM_ASSIST_PROBE_MS 15 min, LLM_ASSIST_PROBE_MAX_MS 6 h, LLM_ASSIST_BACKOFF_MAX_MS 240000; assertion 17 throws for PROBE_MS > PROBE_MAX_MS and for PROBE_MS <= BACKOFF_MAX_MS', () => {
+    expect(caps.LLM_ASSIST_PROBE_MS).toBe(900_000);
+    expect(caps.LLM_ASSIST_PROBE_MAX_MS).toBe(21_600_000);
+    expect(CAP_VALUES.LLM_ASSIST_PROBE_MS).toBe(900_000);
+    expect(CAP_VALUES.LLM_ASSIST_PROBE_MAX_MS).toBe(21_600_000);
+    expect(CAP_VALUES.LLM_ASSIST_BACKOFF_MAX_MS).toBe(240_000);
+    expect(() => assertCapInvariants({ ...CAP_VALUES, LLM_ASSIST_PROBE_MS: 21_600_000 })).not.toThrow();
+    expect(() => assertCapInvariants({ ...CAP_VALUES, LLM_ASSIST_PROBE_MS: 21_600_001 })).toThrow(/assertion 17/);
+    expect(() => assertCapInvariants({ ...CAP_VALUES, LLM_ASSIST_PROBE_MS: 240_000 })).toThrow(/assertion 17/);
+    expect(() => assertCapInvariants({ ...CAP_VALUES, LLM_ASSIST_PROBE_MS: 240_001 })).not.toThrow();
+  });
+
   /** The realistic chars-heavy fixture (decision d): integer tenths of 3-4 digits, 40 glyphs per line. */
   const SHAPE_WORKER = `
 import v8 from 'node:v8';

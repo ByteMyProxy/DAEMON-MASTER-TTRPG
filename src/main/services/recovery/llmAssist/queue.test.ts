@@ -37,6 +37,10 @@ vi.mock('../../maps/mapPass.js', async (importOriginal) => {
   const m = await importOriginal<typeof import('../../maps/mapPass.js')>();
   return { ...m, scheduleMapPass: vi.fn(async () => undefined) };
 });
+vi.mock('./budget.js', async (importOriginal) => {
+  const m = await importOriginal<typeof import('./budget.js')>();
+  return { ...m, takeDayAsk: vi.fn(m.takeDayAsk) };
+});
 vi.mock('./queue.js', async (importOriginal) => {
   const m = await importOriginal<typeof import('./queue.js')>();
   return { ...m, configureRegionAssist: vi.fn(m.configureRegionAssist), scheduleRegionAssist: vi.fn(m.scheduleRegionAssist) };
@@ -65,7 +69,9 @@ import { applicableAnswerWhere } from './eligibility.js';
 import { hashFromEncoded, hashFromTextLines } from './hash.js';
 import { patchRepairSet, replayPatchJournal } from './journal.js';
 import { overlayRows } from './overlay.js';
-import { PROMPT_VERSION } from './prompt.js';
+import { PROBE_PROMPT, PROMPT_VERSION } from './prompt.js';
+import { LLM_ASSIST_MAX_ATTEMPTS, LLM_ASSIST_PROBE_MAX_MS, LLM_ASSIST_PROBE_MS } from '../caps.js';
+import { takeDayAsk } from './budget.js';
 import { applyAcceptedAnswers, type ApplyResult, type ReplaceDeps } from './replace.js';
 import {
   _pendingClassificationsForTests,
@@ -73,6 +79,7 @@ import {
   _whenRegionAssistIdleForTests,
   configureRegionAssist,
   regionAssistStatus,
+  reopenOutageFailures,
   runPhaseL,
   scheduleRegionAssist,
 } from './queue.js';
@@ -264,11 +271,13 @@ async function realBook(e: Env, o: { r2?: boolean; answer?: boolean } = {}): Pro
 }
 
 type Reply = string | Error;
-function llmMock(replies: Reply[] | ((n: number) => Reply)) {
+/** A reply callback also receives the system and user prompts (#416: the probe is told apart by its system prompt). */
+function llmMock(replies: Reply[] | ((n: number, system: string, user: string) => Reply | Promise<Reply>)) {
   let n = 0;
-  const complete = vi.fn(async (_s: string, _u: string) => {
-    const r = typeof replies === 'function' ? replies(n) : replies[Math.min(n, replies.length - 1)];
+  const complete = vi.fn(async (s: string, u: string) => {
+    const got = typeof replies === 'function' ? replies(n, s, u) : replies[Math.min(n, replies.length - 1)];
     n++;
+    const r = got instanceof Promise ? await got : got;
     if (r instanceof Error) throw r;
     return { text: r, provider: 'claude-cli', model: CLI_MODEL } as unknown as Awaited<ReturnType<LLMClient['complete']>>;
   });
@@ -1173,5 +1182,387 @@ describe('#332 Phase 4: queue, spend control, lifecycle, Phase L', () => {
     await advance(600_000);
     expect(regionRow(e, DOC, b.r.id).outcome).toBe('table_llm');
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+// #416 (plan .omc/02_plans/resolved/issue-416.md Phase 1; milestone 2026-12-07_issue-416-ralplan-review.md): the
+// `cli_unavailable` probe and recovery. Expected values come from the plan's success criteria.
+describe('#416: the queue recovers after a CLI outage', () => {
+  const T0 = Date.parse('2026-11-27T10:00:00.000Z');
+  const PROBE = LLM_ASSIST_PROBE_MS;
+  const OK = '{"ok":true}';
+  const probeCalls = (llm: ReturnType<typeof llmMock>): number =>
+    llm.complete.mock.calls.filter((c) => c[0] === PROBE_PROMPT.system).length;
+  const statuses = (e: Env): string[] => answers(e).map((a) => `${a.status}/${a.reason}`);
+
+  /** Regions throw while `state.down`, else answer F_TABLE; the probe answers `probeReply(k)` (k-th probe). */
+  function outageLlm(probeReply: (k: number) => Reply | Promise<Reply> = () => OK) {
+    const state = { down: true, probes: 0, regions: 0 };
+    const llm = llmMock((_n, system) => {
+      if (system === PROBE_PROMPT.system) return probeReply(state.probes++);
+      state.regions++;
+      return state.down ? new Error('cli down') : answer(F_TABLE);
+    });
+    return { llm, state };
+  }
+
+  /** The cli_error outage of the S3 test: two regions cached `failed/cli_error`, paused at T0 + 600 s. */
+  async function enterOutage(): Promise<void> {
+    await runPhaseL();
+    await settle();
+    await advance(60_000);
+    await advance(240_000);
+    await advance(300_000);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+  }
+
+  function outageEnv(): Env {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    insertRegions(e, DOC, STANDARD);
+    return e;
+  }
+
+  function insertRow(e: Env, hash: string, status: 'accepted' | 'rejected' | 'failed', reason: string | null, model: string = CLI_MODEL): void {
+    q(e).prepare(
+      "INSERT INTO region_llm_answers (content_hash, prompt_version, model, status, markdown, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, '2026-11-25T00:00:00.000Z')",
+    ).run(hash, PROMPT_VERSION, model, status, status === 'accepted' ? F_TABLE : null, reason);
+  }
+
+  it('arms one probe on a cli_error pause, none before LLM_ASSIST_PROBE_MS; {"ok":true} re-opens both rows and re-asks both regions', async () => {
+    const e = outageEnv();
+    const { llm, state } = outageLlm();
+    setup(e, llm);
+    await enterOutage();
+    expect(vi.getTimerCount()).toBe(1); // 0 without the outage (the S3 test's queue ends with no timer) + the probe
+    expect(statuses(e)).toEqual(['failed/cli_error', 'failed/cli_error']);
+    const dayBefore = dayAsksTotal(e);
+    const docBefore = docAsks(e, DOC) as number;
+    state.down = false;
+    await advance(PROBE - 1);
+    expect(probeCalls(llm)).toBe(0);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    await advance(1);
+    expect(probeCalls(llm)).toBe(1);
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+    expect(statuses(e)).toEqual(['accepted/null', 'accepted/null']);
+    expect(state.regions).toBe(6 + 2);
+    // The probe: one day ask, no doc ask; the two re-asks: one of each.
+    expect(dayAsksTotal(e)).toBe(dayBefore + 1 + 2);
+    expect(docAsks(e, DOC)).toBe(docBefore + 2);
+  });
+
+  it('a throwing probe keeps the pause and doubles the delay up to LLM_ASSIST_PROBE_MAX_MS', async () => {
+    const e = outageEnv();
+    const { llm } = outageLlm(() => new Error('still down'));
+    setup(e, llm);
+    await enterOutage();
+    const minute = 60_000;
+    const delays = [15, 30, 60, 120, 240, 360, 360].map((m) => m * minute);
+    expect(delays[delays.length - 1]).toBe(LLM_ASSIST_PROBE_MAX_MS);
+    for (const [i, d] of delays.entries()) {
+      await advance(d - 1);
+      expect(probeCalls(llm)).toBe(i);
+      await advance(1);
+      expect(probeCalls(llm)).toBe(i + 1);
+      expect(regionAssistStatus()).toBe('cli_unavailable');
+    }
+  });
+
+  it('a probe answering prose or JSON without ok: true is a failure and doubles the delay', async () => {
+    const e = outageEnv();
+    const replies = ['the CLI says hello', '{"ok":false}', '[{"ok":true}]', OK];
+    const { llm, state } = outageLlm((k) => replies[k]);
+    setup(e, llm);
+    await enterOutage();
+    state.down = false;
+    for (const [i, d] of [PROBE, 2 * PROBE, 4 * PROBE].entries()) {
+      await advance(d - 1);
+      expect(probeCalls(llm)).toBe(i);
+      await advance(1);
+      expect(probeCalls(llm)).toBe(i + 1);
+      expect(regionAssistStatus()).toBe('cli_unavailable');
+    }
+    await advance(8 * PROBE - 1);
+    expect(probeCalls(llm)).toBe(3);
+    await advance(1);
+    expect(probeCalls(llm)).toBe(4);
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+  });
+
+  it('a used-up day cap makes no CLI call and defers the next probe to the next UTC midnight', async () => {
+    process.env.LLM_ASSIST_MAX_ASKS_PER_DAY = '6'; // the outage's six region asks use it up
+    const e = outageEnv();
+    const { llm, state } = outageLlm();
+    setup(e, llm);
+    await enterOutage();
+    expect(dayAsksTotal(e)).toBe(6);
+    state.down = false;
+    await advance(PROBE);
+    expect(probeCalls(llm)).toBe(0);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    const toMidnight = Date.parse('2026-11-28T00:00:00.000Z') - Date.now();
+    await advance(toMidnight - 1);
+    expect(probeCalls(llm)).toBe(0);
+    await advance(1);
+    expect(probeCalls(llm)).toBe(1);
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+  });
+
+  it('a day cap of 0 or an invalid cap (abc) never calls the CLI', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(noop);
+    try {
+      for (const cap of ['0', 'abc']) {
+        _resetRegionAssistForTests();
+        delete process.env.LLM_ASSIST_MAX_ASKS_PER_DAY;
+        const e = outageEnv();
+        const { llm, state } = outageLlm();
+        setup(e, llm);
+        await enterOutage();
+        process.env.LLM_ASSIST_MAX_ASKS_PER_DAY = cap;
+        state.down = false;
+        for (let i = 0; i < 12; i++) await advance(LLM_ASSIST_PROBE_MAX_MS);
+        expect(probeCalls(llm)).toBe(0);
+        expect(llm.complete).toHaveBeenCalledTimes(6);
+        expect(regionAssistStatus()).toBe('cli_unavailable');
+        vi.useRealTimers();
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('a GM request in flight or a claimed extraction at probe time: no CLI call, re-armed with the same delay', async () => {
+    for (const block of ['gm', 'extraction'] as const) {
+      _resetRegionAssistForTests();
+      _resetGmActivity();
+      const e = outageEnv();
+      const { llm, state } = outageLlm();
+      setup(e, llm);
+      await enterOutage();
+      state.down = false;
+      let end: () => void;
+      if (block === 'gm') end = gmActivityBegin();
+      else {
+        insertDoc(e, DOC_X, 'other', { gds: 'extracting' });
+        beginIngest(DOC_X, 'other');
+        end = () => endIngest(DOC_X);
+      }
+      await advance(PROBE);
+      expect(probeCalls(llm)).toBe(0);
+      expect(regionAssistStatus()).toBe('cli_unavailable');
+      end();
+      await advance(PROBE - 1);
+      expect(probeCalls(llm)).toBe(0);
+      await advance(1);
+      expect(probeCalls(llm)).toBe(1);
+      expect(regionAssistStatus()).not.toBe('cli_unavailable');
+      vi.useRealTimers();
+    }
+  });
+
+  it('a not_json pause writes no rows; a good probe caches the 3 held regions failed/not_json and asks none of them again', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    insertRegions(e, DOC, [{ key: 'a1', cls: 'table', outcome: 'lines_low' }, { key: 'a2', cls: 'table', outcome: 'lines_low' },
+      { key: 'a3', cls: 'table', outcome: 'table_medium' }]);
+    let regions = 0;
+    const llm = llmMock((_n, system) => {
+      if (system === PROBE_PROMPT.system) return OK;
+      regions++;
+      return 'not json';
+    });
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(regions).toBe(3);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    expect(answers(e)).toHaveLength(0);
+    await advance(PROBE);
+    expect(probeCalls(llm)).toBe(1);
+    expect(statuses(e)).toEqual(['failed/not_json', 'failed/not_json', 'failed/not_json']);
+    expect(regions).toBe(3);
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+  });
+
+  it('a good probe followed by prose answers pauses again with a 2x delay; a region JSON answer resets it to the base', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    insertRegions(e, DOC, Array.from({ length: 10 }, (_, i) => ({ key: `r${i}`, cls: 'table', outcome: 'lines_low' })));
+    let k = 0;
+    const llm = llmMock((_n, system) => {
+      if (system === PROBE_PROMPT.system) return OK;
+      return k++ === 6 ? answer(F_TABLE) : 'not json';
+    });
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(k).toBe(3);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    await advance(PROBE); // good probe; regions 4-6 answer prose -> paused again
+    expect(probeCalls(llm)).toBe(1);
+    expect(k).toBe(6);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    await advance(2 * PROBE - 1);
+    expect(probeCalls(llm)).toBe(1);
+    await advance(1); // good probe; region 7 answers JSON (reset), regions 8-10 prose -> paused again
+    expect(probeCalls(llm)).toBe(2);
+    expect(k).toBe(10);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    await advance(PROBE - 1);
+    expect(probeCalls(llm)).toBe(2);
+    await advance(1);
+    expect(probeCalls(llm)).toBe(3);
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+    expect(statuses(e).filter((x) => x === 'failed/not_json')).toHaveLength(9);
+  });
+
+  it('a poison pair is re-opened once per process: bounded region calls across 4 probe periods, rows end failed/cli_error', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    const toxic = (dy: number): TextLine[] => [line('Toxin', 60, 110 + dy), line('Vial', 110, 110 + dy), line('Spill', 60, 120 + dy)];
+    const ids = insertRegions(e, DOC, [
+      { key: 'p1', cls: 'table', outcome: 'lines_low', lines: toxic(0) },
+      { key: 'p2', cls: 'table', outcome: 'lines_low', lines: toxic(40) },
+      { key: 'g', cls: 'table', outcome: 'lines_low', lines: fLines(80) },
+    ]);
+    let poison = 0;
+    const llm = llmMock((_n, system, user) => {
+      if (system === PROBE_PROMPT.system) return OK;
+      if (user.includes('Toxin')) {
+        poison++;
+        return new Error('cli down');
+      }
+      return answer(F_TABLE);
+    });
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    const step = 5 * 60_000;
+    for (let t = 0; t < 4 * LLM_ASSIST_PROBE_MAX_MS; t += step) await advance(step);
+    expect(poison).toBeLessThanOrEqual(2 * 2 * LLM_ASSIST_MAX_ATTEMPTS);
+    const byHash = new Map(answers(e).map((a) => [a.content_hash, `${a.status}/${a.reason}`]));
+    expect(byHash.get(contentHashOf(e, DOC, ids.p1))).toBe('failed/cli_error');
+    expect(byHash.get(contentHashOf(e, DOC, ids.p2))).toBe('failed/cli_error');
+    expect(byHash.get(contentHashOf(e, DOC, ids.g))).toBe('accepted/null');
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+    expect(reopenOutageFailures(q(e))).toBe(0);
+  });
+
+  it('Phase L re-opens only the current-key failed/cli_error row, asks its region, and never re-opens that hash again', async () => {
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    const ids = insertRegions(e, DOC, [
+      { key: 'a', cls: 'table', outcome: 'lines_low' }, { key: 'b', cls: 'table', outcome: 'lines_low' },
+      { key: 'c', cls: 'table', outcome: 'lines_low' }, { key: 'd', cls: 'table', outcome: 'lines_low' },
+    ]);
+    const h = (k: string): string => contentHashOf(e, DOC, ids[k]);
+    insertRow(e, h('a'), 'failed', 'cli_error');
+    insertRow(e, h('b'), 'failed', 'not_json');
+    insertRow(e, h('c'), 'rejected', 'row_order');
+    insertRow(e, h('d'), 'accepted', null);
+    // An older key (prompt_version >= 1 is the schema floor and the current version is 1, so another model).
+    insertRow(e, h('d'), 'failed', 'cli_error', 'claude-older');
+    const llm = llmMock([answer(F_TABLE)]);
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    const rows = q(e).prepare('SELECT content_hash, model, status, reason FROM region_llm_answers').all() as Array<{
+      content_hash: string; model: string; status: string; reason: string | null; }>;
+    const of = (k: string, model: string = CLI_MODEL) => rows.filter((r) => r.content_hash === h(k) && r.model === model).map((r) => `${r.status}/${r.reason}`);
+    expect(of('a')).toEqual(['accepted/null']);
+    expect(of('b')).toEqual(['failed/not_json']);
+    expect(of('c')).toEqual(['rejected/row_order']);
+    expect(of('d')).toEqual(['accepted/null']);
+    expect(of('d', 'claude-older')).toEqual(['failed/cli_error']);
+    // The same hash failing again later in this process is not re-opened.
+    q(e).prepare('DELETE FROM region_llm_answers WHERE content_hash = ? AND model = ?').run(h('a'), CLI_MODEL);
+    insertRow(e, h('a'), 'failed', 'cli_error');
+    expect(reopenOutageFailures(q(e))).toBe(0);
+    expect(q(e).prepare('SELECT status || \'/\' || reason FROM region_llm_answers WHERE content_hash = ? AND model = ?').pluck().get(h('a'), CLI_MODEL))
+      .toBe('failed/cli_error');
+  });
+
+  it('a re-open deletes only the current-key failed/cli_error row: an older-key accepted row of the same hash survives', () => {
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    const ids = insertRegions(e, DOC, [{ key: 'x', cls: 'table', outcome: 'lines_low' }]);
+    const hash = contentHashOf(e, DOC, ids.x);
+    insertRow(e, hash, 'failed', 'cli_error');
+    insertRow(e, hash, 'accepted', null, 'claude-older');
+    expect(reopenOutageFailures(q(e))).toBe(1);
+    expect(q(e).prepare('SELECT model, status FROM region_llm_answers').all()).toEqual([{ model: 'claude-older', status: 'accepted' }]);
+  });
+
+  it('a reset during an in-flight probe: the late reply writes nothing, arms nothing and leaves the new generation alone', async () => {
+    const e1 = outageEnv();
+    let release1!: (r: Reply) => void;
+    const o1 = outageLlm(() => new Promise<Reply>((r) => { release1 = r; }));
+    setup(e1, o1.llm);
+    await enterOutage();
+    await advance(PROBE);
+    expect(probeCalls(o1.llm)).toBe(1); // in flight
+    _resetRegionAssistForTests();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const e2 = makeEnv();
+    insertDoc(e2, DOC, NAME);
+    insertRegions(e2, DOC, STANDARD);
+    let release2!: (r: Reply) => void;
+    const o2 = outageLlm(() => new Promise<Reply>((r) => { release2 = r; }));
+    setup(e2, o2.llm);
+    await enterOutage();
+    await advance(PROBE);
+    expect(probeCalls(o2.llm)).toBe(1); // the new generation's probe, in flight
+    const timers = vi.getTimerCount();
+
+    release1(OK);
+    await settle();
+    expect(statuses(e1)).toEqual(['failed/cli_error', 'failed/cli_error']);
+    expect(o1.state.regions).toBe(6);
+    expect(vi.getTimerCount()).toBe(timers);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+
+    o2.state.down = false;
+    release2(OK);
+    await settle();
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+    expect(statuses(e2)).toEqual(['accepted/null', 'accepted/null']);
+    expect(probeCalls(o2.llm)).toBe(1);
+  });
+
+  it('a throw inside the probe (takeDayAsk) never rejects: still paused, re-armed, and a later probe recovers', async () => {
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const e = outageEnv();
+      const { llm, state } = outageLlm();
+      setup(e, llm);
+      await enterOutage();
+      state.down = false;
+      vi.mocked(takeDayAsk).mockImplementationOnce(() => {
+        throw new Error('db locked');
+      });
+      await advance(PROBE);
+      expect(probeCalls(llm)).toBe(0);
+      expect(regionAssistStatus()).toBe('cli_unavailable');
+      expect(vi.getTimerCount()).toBe(1);
+      await advance(PROBE);
+      expect(probeCalls(llm)).toBe(1);
+      expect(regionAssistStatus()).not.toBe('cli_unavailable');
+      await new Promise((r) => setImmediate(r));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 });

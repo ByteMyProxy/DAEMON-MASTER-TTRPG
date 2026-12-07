@@ -3,6 +3,8 @@
 // accepted answers live (`applyAcceptedAnswers`). One FIFO with per-doc coalescing (like `scheduleMapPass`); nothing
 // runs until startup Phase L opens the gate. Every timer is `.unref()`'d and tracked; `_resetRegionAssistForTests`
 // clears them and aborts the controller passed to the detached classification. Logs are fixed lines only.
+// #416 (plan .omc/02_plans/resolved/issue-416.md): a `cli_unavailable` pause arms a probe (one fixed CLI call paid by
+// `takeDayAsk`); a `{"ok":true}` answer resumes the queue and re-opens `failed/cli_error` rows once per process.
 import type Database from 'better-sqlite3';
 import { CLI_MODEL, type LLMClient } from '../../llm/LLMClient.js';
 import { gmIdle, gmQuietRemaining } from '../../llm/gmActivity.js';
@@ -18,17 +20,19 @@ import {
   LLM_ASSIST_MIN_LINES,
   LLM_ASSIST_NOT_JSON_PAUSE,
   LLM_ASSIST_POLL_MS,
+  LLM_ASSIST_PROBE_MAX_MS,
+  LLM_ASSIST_PROBE_MS,
   LLM_ASSIST_PROMPT_MAX_BYTES,
   LLM_ASSIST_RETRY_MS,
 } from '../caps.js';
 import { tableLines } from '../format.js';
-import { assistCaps, takeAsk, utcDay } from './budget.js';
+import { assistCaps, takeAsk, takeDayAsk, utcDay } from './budget.js';
 import { backfillContentHashes, sweepOrphanAnswers } from './cache.js';
 import { sweepOrphanOcr } from '../ocr/ocrStore.js';
 import { applicableAnswerWhere, ASKABLE_WHERE, askableParams, parseRegion } from './eligibility.js';
 import { guardAnswer } from './guard.js';
 import { patchRepairSet, replayPatchJournal } from './journal.js';
-import { buildRegionPrompt, PROMPT_VERSION, promptLines } from './prompt.js';
+import { buildRegionPrompt, PROBE_PROMPT, PROMPT_VERSION, promptLines } from './prompt.js';
 import { applyAcceptedAnswers, docLive, type ApplyResult, type ReplaceDeps } from './replace.js';
 
 export type RegionAssistStatus = 'idle' | 'running' | 'paused' | 'budget' | 'cli_unavailable';
@@ -58,7 +62,7 @@ interface Held {
 
 /** Docs whose no-progress counter reaches this many consecutive poll cycles are dropped from the poll. */
 const POLL_NO_PROGRESS_MAX = 3;
-/** Consecutive regions ending `failed/cli_error` that make the queue `cli_unavailable`. */
+/** Consecutive regions ending `failed/cli_error` that make the queue `cli_unavailable` (a probe then checks the CLI, #416). */
 const CLI_ERROR_PAUSE = 2;
 
 let cfg: RegionAssistConfig | null = null;
@@ -89,6 +93,13 @@ let dayTimer: NodeJS.Timeout | null = null;
 let pollTimer: NodeJS.Timeout | null = null;
 let noProgress = new Map<string, number>();
 let dropped = new Set<string>();
+/** #416: the armed `cli_unavailable` probe; exists only while the queue is paused `cli_unavailable`. */
+let probeTimer: NodeJS.Timeout | null = null;
+/** #416: the next probe cooldown; doubled per probe that reaches the CLI, reset only by a region JSON answer. */
+let probeDelay = LLM_ASSIST_PROBE_MS;
+let probing = false;
+/** #416: content hashes whose `failed/cli_error` row was re-opened in this process (each at most once). */
+let reopened = new Set<string>();
 
 const now = (): number => (cfg?.now ?? Date.now)();
 const log = (line: string): void => (cfg?.log ?? ((l: string) => console.warn(l)))(line);
@@ -268,13 +279,16 @@ function pause(reason: 'extracting' | 'gm', docId: string): void {
   pauseTimer = arm(ms, releasePaused);
 }
 
+/** Milliseconds from `t` to the next UTC midnight (at least 1). */
+function msToNextUtcDay(t: number): number {
+  const d = new Date(t);
+  return Math.max(1, Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - t);
+}
+
 function deferToNextUtcDay(docId: string): void {
   dayDocs.add(docId);
   if (dayTimer) return;
-  const t = now();
-  const d = new Date(t);
-  const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-  dayTimer = arm(Math.max(1, midnight - t), () => {
+  dayTimer = arm(msToNextUtcDay(now()), () => {
     dayTimer = null;
     const docs = [...dayDocs];
     dayDocs.clear();
@@ -380,9 +394,7 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
       insertAnswer(database, r.contentHash, 'failed', null, 'cli_error');
       consecutiveCliErrors++;
       if (consecutiveCliErrors >= CLI_ERROR_PAUSE) {
-        cliUnavailable = true;
-        held = [];
-        log('[llm-assist] cli unavailable');
+        markCliUnavailable('cli_error');
         return 'apply';
       }
       continue;
@@ -396,17 +408,15 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     } catch {
       held.push({ docId: doc.id, name: doc.name, contentHash: r.contentHash });
       if (held.length >= LLM_ASSIST_NOT_JSON_PAUSE) {
-        cliUnavailable = true;
-        held = [];
-        log('[llm-assist] cli unavailable');
+        markCliUnavailable('not_json');
         return 'apply';
       }
       continue;
     }
-    // A JSON answer: the held non-JSON answers before it are cached `failed/not_json`.
-    const flush = held;
-    held = [];
-    for (const h of flush) if (docLive(database, h.docId, h.name)) insertAnswer(database, h.contentHash, 'failed', null, 'not_json');
+    // A JSON answer: the CLI works (#416: the probe cooldown starts again from the base), and the held non-JSON
+    // answers before it are cached `failed/not_json`.
+    probeDelay = LLM_ASSIST_PROBE_MS;
+    flushHeld(database);
     if (!docLive(database, doc.id, doc.name)) return 'drop';
     const g = guardAnswer(parsed, lines);
     const markdown = g.ok ? tableLines(g.header, g.rows).join('\n') : null;
@@ -455,6 +465,140 @@ async function processDoc(
   if (myGen !== gen) return none;
   const first = await apply(docId);
   return { final: first === 'busy' ? busyRetries(docId, myGen) : Promise.resolve(first) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CLI outage and recovery (#416)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Caches every held non-JSON answer `failed/not_json` (its doc still live) and empties `held`. */
+function flushHeld(database: Database.Database): void {
+  const flush = held;
+  held = [];
+  for (const h of flush) if (docLive(database, h.docId, h.name)) insertAnswer(database, h.contentHash, 'failed', null, 'not_json');
+}
+
+/**
+ * Pauses the queue `cli_unavailable` and arms the probe. A cli_error pause drops `held` (prose just before the CLI
+ * started throwing may be outage text: those regions stay askable); a not_json pause keeps it for the probe to flush.
+ */
+function markCliUnavailable(reason: 'cli_error' | 'not_json'): void {
+  cliUnavailable = true;
+  if (reason === 'cli_error') held = [];
+  log('[llm-assist] cli unavailable');
+  armProbe(probeDelay);
+}
+
+function armProbe(ms: number): void {
+  if (probeTimer || probing) return;
+  const myGen = gen;
+  probeTimer = arm(ms, () => {
+    probeTimer = null;
+    void probe(myGen);
+  });
+}
+
+function probeAnswerOk(text: string): boolean {
+  try {
+    const parsed = cfg!.llm.parseJSON(text);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) && (parsed as { ok?: unknown }).ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One `cli_unavailable` probe; never rejects. Gate (synchronous, no `await` before `takeDayAsk`): a claimed extraction
+ * or GM activity re-arms with the same delay; a refused day ask (cap reached or off switch) re-arms at the next UTC
+ * midnight. A probe that reaches the CLI doubles the delay (capped); `{"ok":true}` recovers, anything else re-arms.
+ */
+async function probe(myGen: number): Promise<void> {
+  let rearm: number | null = null;
+  try {
+    if (myGen !== gen || !cfg || !cliUnavailable) return;
+    const c = cfg;
+    if (liveExtraction() || !gmIdle(now(), LLM_ASSIST_GM_QUIET_MS)) {
+      rearm = probeDelay;
+      return;
+    }
+    if (!takeDayAsk(c.db.getDatabase(), now())) {
+      rearm = msToNextUtcDay(now());
+      return;
+    }
+    probing = true;
+    probeDelay = Math.min(2 * probeDelay, LLM_ASSIST_PROBE_MAX_MS);
+    let ok = false;
+    try {
+      ok = probeAnswerOk((await c.llm.complete(PROBE_PROMPT.system, PROBE_PROMPT.user)).text);
+    } catch {
+      ok = false;
+    }
+    if (myGen !== gen) return;
+    if (ok) recoverFromOutage();
+    else {
+      log('[llm-assist] cli probe failed');
+      rearm = probeDelay;
+    }
+  } catch {
+    log('[llm-assist] cli probe failed');
+    rearm = probeDelay;
+  } finally {
+    if (myGen === gen) {
+      probing = false;
+      if (cliUnavailable && !probeTimer) armProbe(rearm ?? probeDelay);
+    }
+  }
+}
+
+/** A good probe: resume, flush held prose, re-open `failed/cli_error` rows, schedule every askable doc. */
+function recoverFromOutage(): void {
+  cliUnavailable = false;
+  consecutiveCliErrors = 0;
+  const database = cfg!.db.getDatabase();
+  const steps: Array<() => unknown> = [() => flushHeld(database), () => reopenOutageFailures(database), () => scheduleAskable(database)];
+  for (const step of steps) {
+    try {
+      step();
+    } catch {
+      log('[llm-assist] cli recovery step failed');
+    }
+  }
+  attempts.clear();
+  ensurePoll();
+  kick();
+  log('[llm-assist] cli available again');
+}
+
+/**
+ * Deletes the `failed/cli_error` rows at the current `PROMPT_VERSION`/`CLI_MODEL` whose content hash was not re-opened
+ * in this process yet (one transaction, full row key), so their regions are askable again. Never touches `accepted`,
+ * `rejected` or `failed/not_json` rows. Returns the rows re-opened.
+ */
+export function reopenOutageFailures(database: Database.Database): number {
+  const hashes = database.prepare(
+    "SELECT content_hash FROM region_llm_answers WHERE prompt_version = ? AND model = ? AND status = 'failed' AND reason = 'cli_error'",
+  ).pluck().all(PROMPT_VERSION, CLI_MODEL) as string[];
+  const fresh = hashes.filter((h) => !reopened.has(h));
+  if (fresh.length === 0) return 0;
+  const del = database.prepare(
+    "DELETE FROM region_llm_answers WHERE content_hash = ? AND prompt_version = ? AND model = ? AND status = 'failed' AND reason = 'cli_error'",
+  );
+  database.transaction(() => {
+    for (const h of fresh) del.run(h, PROMPT_VERSION, CLI_MODEL);
+  })();
+  for (const h of fresh) reopened.add(h);
+  return fresh.length;
+}
+
+/** Schedules every doc with an askable region and per-doc budget left (Phase L step 7, recovery). */
+function scheduleAskable(database: Database.Database): void {
+  const { perDoc } = assistCaps();
+  const asked = database.prepare('SELECT asks FROM llm_assist_doc_asks WHERE document_id = ?').pluck();
+  const askable = perDoc === 0 ? [] : eligibleDocs(database, ASKABLE_WHERE, askableParams(PROMPT_VERSION, CLI_MODEL));
+  for (const id of askable) {
+    if (((asked.get(id) as number | undefined) ?? 0) >= perDoc) continue;
+    void enqueue(id, 'trigger');
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -516,8 +660,8 @@ async function pollCycle(myGen: number): Promise<void> {
  * Startup Phase L (after Phase M), in the F8 order: (1) content-hash backfill for every global doc; (2) the repair
  * set, computed before any replay; (3) the journal replay (Chroma healthy only, R7); (4) force rebuilds of the repair
  * set; (5) the orphan-answer sweep; (6) cached answers applied one doc at a time (classification detached, never
- * awaited: REQUIRED item 1); (7) the gate opens, every doc with an askable region and per-doc budget left is
- * scheduled, and the fallback poll is armed (REQUIRED item 3). No-op unless configured; never throws.
+ * awaited: REQUIRED item 1); (7) the gate opens, `failed/cli_error` rows are re-opened (#416, once per process),
+ * every doc with an askable region and per-doc budget left is scheduled, and the fallback poll is armed (REQUIRED item 3). No-op unless configured; never throws.
  */
 export async function runPhaseL(): Promise<void> {
   if (!cfg) return;
@@ -548,13 +692,8 @@ export async function runPhaseL(): Promise<void> {
   if (myGen !== gen) return;
   gateOpen = true;
   try {
-    const { perDoc } = assistCaps();
-    const asked = database.prepare('SELECT asks FROM llm_assist_doc_asks WHERE document_id = ?').pluck();
-    const askable = perDoc === 0 ? [] : eligibleDocs(database, ASKABLE_WHERE, askableParams(PROMPT_VERSION, CLI_MODEL));
-    for (const id of askable) {
-      if (((asked.get(id) as number | undefined) ?? 0) >= perDoc) continue;
-      void enqueue(id, 'trigger');
-    }
+    reopenOutageFailures(database);
+    scheduleAskable(database);
   } catch {
     log('[llm-assist] phase L schedule failed');
   }
@@ -592,6 +731,10 @@ export function _resetRegionAssistForTests(): void {
   pollTimer = null;
   noProgress = new Map();
   dropped = new Set();
+  probeTimer = null;
+  probeDelay = LLM_ASSIST_PROBE_MS;
+  probing = false;
+  reopened = new Set();
 }
 
 /** Tests only: the detached classification promises still running. */
