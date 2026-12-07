@@ -1,6 +1,5 @@
 import path from 'path';
 import fs from 'fs/promises';
-import { lstatSync } from 'fs';
 import { Agent } from 'undici';
 import { execFile } from 'child_process';
 import type { ConvertOptions, PdfConverter } from './PdfConverter.js';
@@ -17,9 +16,8 @@ import {
   type PageSize,
   type PictureRegion,
 } from '../recovery/types.js';
-import { pdfDirResolved } from '../sourcebooks/dirs.js';
-
-const ALLOWED_BASE_DIR = path.resolve(process.env.UPLOAD_TEMP_DIR || './temp-uploads');
+import { ALLOWED_BASE_DIR, validateConverterInputPath } from './inputPath.js';
+import { MdOverCapError } from './errors.js';
 /** #311: after a dropped sidecar connection, wait up to 3 min (polled every 5 s) for docling-serve to come back. */
 const SIDECAR_RECOVERY_WAIT_MS = 180_000;
 const SIDECAR_RECOVERY_POLL_MS = 5_000;
@@ -68,43 +66,16 @@ interface DoclingDocumentShape {
 }
 
 /** #273: the running total of converted markdown passed `MAX_INDEX_MD_BYTES`; no further Docling request was made. */
-export class DoclingMdOverCapError extends Error {
+export class DoclingMdOverCapError extends MdOverCapError {
   constructor() {
     super('DoclingHttpConverter: converted markdown exceeds MAX_INDEX_MD_BYTES');
     this.name = 'DoclingMdOverCapError';
   }
 }
 
-/** #333: the kept-PDF name `pdfStore` writes (`<sha256>.pdf`); nothing else under `PDF_DIR` is convertible. */
-const KEPT_PDF_NAME_RE = /^[0-9a-f]{64}\.pdf$/;
-
-/**
- * Validate that filePath resolves to within the expected temp upload directory, or is exactly a kept PDF
- * `<pdfDirResolved()>/<64 hex>.pdf` (#333: startup re-conversion and the Phase R O10 path convert the kept PDF).
- * Prevents path traversal and injection of unexpected paths.
- * (SEC: A03 — mirrors ClaudeDoclingConverter.validateFilePath at line 27)
- */
-/** A kept PDF must be a regular file in PDF_DIR itself: a symlink named `<64 hex>.pdf` that points elsewhere is refused. */
-function isRegularFileNoFollow(p: string): boolean {
-  try {
-    return lstatSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
+/** #423: the shared input-path rule (`pdf/inputPath.ts`); messages keep the `DoclingHttpConverter:` prefix. */
 function validateFilePath(filePath: string): void {
-  // nosemgrep: path-join-resolve-traversal -- this IS the traversal validator; resolve() is intentional
-  const resolved = path.resolve(filePath);
-  const inUploads = resolved.startsWith(ALLOWED_BASE_DIR + path.sep) || resolved === ALLOWED_BASE_DIR;
-  const keptPdf = path.dirname(resolved) === pdfDirResolved() && KEPT_PDF_NAME_RE.test(path.basename(resolved))
-    && isRegularFileNoFollow(resolved);
-  if (!inUploads && !keptPdf) {
-    throw new Error(`DoclingHttpConverter: file path outside allowed directory: ${resolved}`);
-  }
-  if (/[\x00-\x1f]/.test(filePath)) {
-    throw new Error('DoclingHttpConverter: file path contains control characters');
-  }
+  validateConverterInputPath(filePath, 'DoclingHttpConverter');
 }
 
 /**

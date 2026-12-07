@@ -1,7 +1,7 @@
 // #333 Phase 4 (plan .omc/02_plans/resolved/issue-333.md, Phase 4): Audit "Source PDF" and "Conversion" lines.
 // Route via supertest on the sourcebooks router (mounted as the server does, harness as sourcebooks.llmAssist.test.ts);
 // rows via recoveryRows (src/renderer/pages/auditHelpers.ts). Booleans only. Expected values are literals from the
-// plan (signature '1:1:v1.13.0:1:1', recovery version 3, formats 1), never recomputed from the constants.
+// plan (signature '1:1:v1.13.0:2:1', recovery version 3, formats 1), never recomputed from the constants.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
 
@@ -134,8 +134,8 @@ describe('#333 P4 recovery route and Audit rows', () => {
     expect(rows).toContainEqual({ label: 'Conversion', value: 'update pending (next restart)' });
   });
 
-  it("kept PDF, converter_version 0 and phase_d_skipped_signature '1:1:v1.13.0:1:1' -> conversion_retry_stopped true; rows include 'Conversion' = 'not updated (stopped after 3 attempts)'", async () => {
-    const id = seedBook('stopped', { sidecar: { converter_version: 0, phase_d_skipped_signature: '1:1:v1.13.0:1:1' }, kept: true });
+  it("kept PDF, converter_version 0 and phase_d_skipped_signature '1:1:v1.13.0:2:1' -> conversion_retry_stopped true; rows include 'Conversion' = 'not updated (stopped after 3 attempts)'", async () => {
+    const id = seedBook('stopped', { sidecar: { converter_version: 0, phase_d_skipped_signature: '1:1:v1.13.0:2:1' }, kept: true });
     const res = await request(app).get(`/api/sourcebooks/${id}/recovery`);
     expect(res.status).toBe(200);
     expect(res.body.conversion_current).toBe(false);
@@ -170,7 +170,7 @@ describe('#333 P4 recovery route and Audit rows', () => {
       'source_pdf_kept', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here', 'ocr',
     ];
     const newKeys = ['source_pdf_kept', 'conversion_current', 'conversion_retry_stopped', 'conversion_runs_here'];
-    const kept = seedBook('keys', { sidecar: { converter_version: 0, phase_d_skipped_signature: '1:1:v1.13.0:1:1' }, kept: true });
+    const kept = seedBook('keys', { sidecar: { converter_version: 0, phase_d_skipped_signature: '1:1:v1.13.0:2:1' }, kept: true });
     const legacy = seedBook('keyslegacy', { sidecar: null, sha: null });
     for (const id of [kept, legacy]) {
       const res = await request(app).get(`/api/sourcebooks/${id}/recovery`);
@@ -178,7 +178,7 @@ describe('#333 P4 recovery route and Audit rows', () => {
       for (const k of Object.keys(res.body)) expect(documented).toContain(k);
       for (const k of newKeys) if (k in res.body) expect(typeof res.body[k]).toBe('boolean');
       const text = JSON.stringify(res.body);
-      for (const bad of [SHA, DIRS.pdfDir, DATA_DIR, 'v1.13.0', '1:1:v1.13.0:1:1', '.pdf', 'docling-http']) expect(text).not.toContain(bad);
+      for (const bad of [SHA, DIRS.pdfDir, DATA_DIR, 'v1.13.0', '1:1:v1.13.0:2:1', '.pdf', 'docling-http']) expect(text).not.toContain(bad);
     }
     const res = await request(app).get(`/api/sourcebooks/${kept}/recovery`);
     for (const k of newKeys) expect(typeof res.body[k]).toBe('boolean');

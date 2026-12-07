@@ -3,7 +3,7 @@
 // MarkdownExtractor, mocked vectors, vi.mock of runTextLayer, the compose child and SelfTest); the converter is a mock
 // with kind 'docling-http' unless stated; convertAndCompose / composeFromFiles are spied (real implementation by
 // default). A sidecar seeded with converter_version 0 stands for a code bump. Expected values are literals (signature
-// '1:1:v1.13.0:1:1', recovery version 3, nonce 'a1b2c3d4e5f60718'), never recomputed from the constants. No live
+// '1:1:v1.13.0:2:1', recovery version 3, nonce 'a1b2c3d4e5f60718'), never recomputed from the constants. No live
 // Docling or LLM.
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import fs from 'fs';
@@ -65,7 +65,7 @@ import { RECOVERY_VERSION } from '../services/recovery/version.js';
 // ---------------------------------------------------------------------------------------------------------------
 
 const DATA_DIR = process.env.DATA_DIR!;
-const SIG = '1:1:v1.13.0:1:1';
+const SIG = '1:1:v1.13.0:2:1';
 const NONCE = 'a1b2c3d4e5f60718';
 let db: DatabaseService;
 let markdownExtractor: MarkdownExtractor;
@@ -199,6 +199,8 @@ function seedBook(name: string, opts: { sidecar?: Record<string, unknown>; statu
 }
 
 const STALE = { converter_version: 0 };
+/** #423: the stamps of a book converted at the current versions (an absent stamp is CONVERSION_BASELINE, stale since #423). */
+const CURRENT_STAMP = { converter_kind: 'docling-http', docling_version: 'v1.13.0', converter_version: 2, textlayer_version: 1 };
 
 function phaseDeps(over: Partial<StartupDeps> = {}, lines: string[] = []): StartupDeps {
   return {
@@ -270,7 +272,7 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('#333 P2 Phase D runReconversions', () => {
-  it('a stale stamp with the kept <sha>.pdf: convert 1 call, row ready, converter_version 1, no phase_d_attempts key, onRebuilt and runSelfTest once, claimed = selfTestedIds = {id}; a second run still 1 call', async () => {
+  it('a stale stamp with the kept <sha>.pdf: convert 1 call, row ready, converter_version 2, no phase_d_attempts key, onRebuilt and runSelfTest once, claimed = selfTestedIds = {id}; a second run still 1 call', async () => {
     const { id } = seedBook('stale', { sidecar: STALE });
     const onRebuilt = vi.fn();
     const lines: string[] = [];
@@ -278,7 +280,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(converter.convert).toHaveBeenCalledTimes(1);
     expect(row(id)!.status).toBe('ready');
     const sc = sidecarOf('stale');
-    expect(sc.converter_version).toBe(1);
+    expect(sc.converter_version).toBe(2);
     expect(sc.docling_version).toBe('v1.13.0');
     expect(sc.converter_kind).toBe('docling-http');
     expect('phase_d_attempts' in sc).toBe(false);
@@ -313,8 +315,8 @@ describe('#333 P2 Phase D runReconversions', () => {
     }
   });
 
-  it('deploy converts nothing: a sidecar with no stamps (formats 1/1) and a kept PDF -> 0 convert calls, sidecar byte-identical', async () => {
-    seedBook('nostamp');
+  it('deploy converts nothing: a sidecar with the current stamps (formats 1/1) and a kept PDF -> 0 convert calls, sidecar byte-identical', async () => {
+    seedBook('nostamp', { sidecar: CURRENT_STAMP });
     const before = sidecarBytes('nostamp');
     const d = await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(0);
@@ -322,7 +324,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(d.claimed.size).toBe(0);
   });
 
-  it('two stale books are converted one at a time (max in-flight converts 1) and both end converter_version 1', async () => {
+  it('two stale books are converted one at a time (max in-flight converts 1) and both end converter_version 2', async () => {
     seedBook('twoa', { sidecar: STALE });
     seedBook('twob', { sidecar: STALE });
     let inFlight = 0;
@@ -341,8 +343,8 @@ describe('#333 P2 Phase D runReconversions', () => {
     await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(2);
     expect(maxInFlight).toBe(1);
-    expect(sidecarOf('twoa').converter_version).toBe(1);
-    expect(sidecarOf('twob').converter_version).toBe(1);
+    expect(sidecarOf('twoa').converter_version).toBe(2);
+    expect(sidecarOf('twob').converter_version).toBe(2);
   });
 
   it("active converter kind 'pdf-parse' -> 0 convert calls, sidecar byte-identical, empty sets; converterFactory called exactly 1 time", async () => {
@@ -400,8 +402,8 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(doclingHealthy).toHaveBeenCalledTimes(2);
     expect(d.claimed.size).toBe(1);
     // Both sidecars hold the seeded attempt record: book 1 restored, book 2 never touched.
-    expect(sidecarOf('outa').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
-    expect(sidecarOf('outb').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
+    expect(sidecarOf('outa').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+    expect(sidecarOf('outb').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
     expect(sidecarOf('outa').phase_d_skipped_signature).toBeUndefined();
     expect(sidecarBytes('outa').equals(beforeA) || sidecarBytes('outb').equals(beforeB)).toBe(true);
     expect(tmpLeft('outa')).toEqual([]);
@@ -448,13 +450,13 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(d.claimed.size).toBe(0);
   });
 
-  it("converter throws on 3 runs: phase_d_attempts { signature: '1:1:v1.13.0:1:1', count: 3 } and phase_d_skipped_signature '1:1:v1.13.0:1:1'; a 4th run makes 0 calls", async () => {
+  it("converter throws on 3 runs: phase_d_attempts { signature: '1:1:v1.13.0:2:1', count: 3 } and phase_d_skipped_signature '1:1:v1.13.0:2:1'; a 4th run makes 0 calls", async () => {
     seedBook('thr', { sidecar: STALE });
     converter = mockConverter('docling-http', async () => { throw new Error('bad pdf'); });
     for (let i = 1; i <= 3; i++) {
       await runReconversions(phaseDeps());
-      expect(sidecarOf('thr').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: i });
-      expect(sidecarOf('thr').phase_d_skipped_signature).toBe(i === 3 ? '1:1:v1.13.0:1:1' : undefined);
+      expect(sidecarOf('thr').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: i });
+      expect(sidecarOf('thr').phase_d_skipped_signature).toBe(i === 3 ? '1:1:v1.13.0:2:1' : undefined);
       expect(tmpLeft('thr')).toEqual([]);
     }
     expect(converter.convert).toHaveBeenCalledTimes(3);
@@ -466,15 +468,15 @@ describe('#333 P2 Phase D runReconversions', () => {
     const { id } = seedBook('crash3', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: 3 } } });
     const d = await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(0);
-    expect(sidecarOf('crash3').phase_d_skipped_signature).toBe('1:1:v1.13.0:1:1');
+    expect(sidecarOf('crash3').phase_d_skipped_signature).toBe('1:1:v1.13.0:2:1');
     expect(d.claimed.has(id)).toBe(false);
   });
 
-  it("malformed counter { signature: '1:1:v1.13.0:1:1', count: {} } -> 0 convert calls, skipped field written", async () => {
+  it("malformed counter { signature: '1:1:v1.13.0:2:1', count: {} } -> 0 convert calls, skipped field written", async () => {
     seedBook('malformed', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: {} } } });
     await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(0);
-    expect(sidecarOf('malformed').phase_d_skipped_signature).toBe('1:1:v1.13.0:1:1');
+    expect(sidecarOf('malformed').phase_d_skipped_signature).toBe('1:1:v1.13.0:2:1');
   });
 
   it("convertAndCompose 'over_cap' on run 1 -> phase_d_skipped_signature written after 1 run; run 2 makes 0 calls", async () => {
@@ -482,7 +484,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     converter = mockConverter('docling-http', async () => { throw new DoclingMdOverCapError(); });
     await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(1);
-    expect(sidecarOf('overcap').phase_d_skipped_signature).toBe('1:1:v1.13.0:1:1');
+    expect(sidecarOf('overcap').phase_d_skipped_signature).toBe('1:1:v1.13.0:2:1');
     expect(tmpLeft('overcap')).toEqual([]);
     await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(1);
@@ -505,7 +507,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     seedBook('busyb', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: 2 } } });
     busyOnce('busyb');
     await runReconversions(phaseDeps());
-    expect(sidecarOf('busyb').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 2 });
+    expect(sidecarOf('busyb').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 2 });
     expect(sidecarOf('busyb').phase_d_skipped_signature).toBeUndefined();
     expect(tmpLeft('busyb')).toEqual([]);
   });
@@ -516,14 +518,14 @@ describe('#333 P2 Phase D runReconversions', () => {
     const lines: string[] = [];
     await runReconversions(phaseDeps({}, lines));
     expect(converter.convert).toHaveBeenCalledTimes(1);
-    expect(sidecarOf('chroma').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
+    expect(sidecarOf('chroma').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
     expect(sidecarOf('chroma').converter_version).toBe(0);
     expect(tmpLeft('chroma')).toEqual([]);
     expect(row(id)!.status).toBe('ready');
     expect(lines).toContain('[phase-d] rebuild skipped');
   });
 
-  it("rebuildDocument 'error' before the renames (reindexFromMarkdown throws on the Phase D rebuild only) -> file-mode fallback (composeFromFiles 1 call, second rebuild ok): row ready, converter_version 0, phase_d_attempts { signature: '1:1:v1.13.0:1:1', count: 1 }; .docling.md and .textlayer.json.gz byte-identical to the seeded old files; id in claimed and selfTestedIds; runSelfTest 1 call; next run -> 1 convert call", async () => {
+  it("rebuildDocument 'error' before the renames (reindexFromMarkdown throws on the Phase D rebuild only) -> file-mode fallback (composeFromFiles 1 call, second rebuild ok): row ready, converter_version 0, phase_d_attempts { signature: '1:1:v1.13.0:2:1', count: 1 }; .docling.md and .textlayer.json.gz byte-identical to the seeded old files; id in claimed and selfTestedIds; runSelfTest 1 call; next run -> 1 convert call", async () => {
     const { id } = seedBook('fb', { sidecar: STALE });
     const p = swapPaths(DIRS, 'fb');
     const oldDocling = fs.readFileSync(p.docling.final);
@@ -536,7 +538,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(row(id)!.status).toBe('ready');
     const sc = sidecarOf('fb');
     expect(sc.converter_version).toBe(0);
-    expect(sc.phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
+    expect(sc.phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
     expect(fs.readFileSync(p.docling.final).equals(oldDocling)).toBe(true);
     expect(fs.readFileSync(p.textlayer.final).equals(oldGz)).toBe(true);
     expect(d.claimed.has(id)).toBe(true);
@@ -566,14 +568,14 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(d.selfTestedIds.has(id)).toBe(true);
   });
 
-  it("rebuildDocument 'error' after the renames (writeRegionRows throws once on the Phase D rebuild) -> 0 composeFromFiles calls, commit retry ok, row ready, converter_version 1, no phase_d_attempts key, region rows = the new conversion's ids, id in selfTestedIds", async () => {
+  it("rebuildDocument 'error' after the renames (writeRegionRows throws once on the Phase D rebuild) -> 0 composeFromFiles calls, commit retry ok, row ready, converter_version 2, no phase_d_attempts key, region rows = the new conversion's ids, id in selfTestedIds", async () => {
     const { id, sha } = seedBook('renamed', { sidecar: STALE });
     regionRowsThrowOnce();
     const d = await runReconversions(phaseDeps());
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(0);
     expect(row(id)!.status).toBe('ready');
     const sc = sidecarOf('renamed');
-    expect(sc.converter_version).toBe(1);
+    expect(sc.converter_version).toBe(2);
     expect('phase_d_attempts' in sc).toBe(false);
     const ids = (db.getDatabase().prepare('SELECT id FROM document_picture_regions WHERE document_id = ? ORDER BY id').all(id) as Array<{ id: string }>).map((r) => r.id);
     expect(ids).toEqual([regionFor(sha).id]);
@@ -608,15 +610,15 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(lines).toContain('[phase-d] fallback failed');
   });
 
-  it("rebuild 'error' on 3 consecutive runs -> phase_d_skipped_signature '1:1:v1.13.0:1:1' after run 3, row ready each time (fallback); run 4 -> 0 convert calls", async () => {
+  it("rebuild 'error' on 3 consecutive runs -> phase_d_skipped_signature '1:1:v1.13.0:2:1' after run 3, row ready each time (fallback); run 4 -> 0 convert calls", async () => {
     const { id } = seedBook('err3', { sidecar: STALE });
     const reindex = vi.spyOn(markdownExtractor, 'reindexFromMarkdown');
     for (let i = 1; i <= 3; i++) {
       reindex.mockRejectedValueOnce(new Error('index failed'));
       await runReconversions(phaseDeps());
       expect(row(id)!.status).toBe('ready');
-      expect(sidecarOf('err3').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: i });
-      expect(sidecarOf('err3').phase_d_skipped_signature).toBe(i === 3 ? '1:1:v1.13.0:1:1' : undefined);
+      expect(sidecarOf('err3').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: i });
+      expect(sidecarOf('err3').phase_d_skipped_signature).toBe(i === 3 ? '1:1:v1.13.0:2:1' : undefined);
     }
     expect(converter.convert).toHaveBeenCalledTimes(3);
     await runReconversions(phaseDeps());
@@ -660,7 +662,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(row(id)!.status).toBe('ready');
     expect(row(id)!.pdf_source_hash).toBe('b'.repeat(64));
     expect(row(id)!.file_hash).toBe(fileHash);
-    expect(sidecarOf('shachg').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
+    expect(sidecarOf('shachg').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
     expect(sidecarOf('shachg').converter_version).toBe(0);
     expect(tmpLeft('shachg')).toEqual([]);
 
@@ -673,7 +675,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(1);
     expect(row(id2)).toBeUndefined();
-    expect(sidecarOf('rowdel').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
+    expect(sidecarOf('rowdel').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
     expect(tmpLeft('rowdel')).toEqual([]);
 
     // (3) the sidecar is rebound to another sha during convert: no sidecar write at all
@@ -707,7 +709,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(during).toBe(true);
     expect(isIngesting(id)).toBe(false);
     // The attempt is counted before Docling runs (a crash mid-convert still counts).
-    expect(attemptsAtConvert).toEqual({ signature: '1:1:v1.13.0:1:1', count: 1 });
+    expect(attemptsAtConvert).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
   });
 
   it('two concurrent runReconversions over one book claim it once: 1 convert call (the claim block is synchronous)', async () => {
@@ -758,7 +760,7 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(extractCalls).toHaveLength(0);
     expect(row(id)!.file_hash).toBe(markdownFileHash(fs.readFileSync(p.staging.final, 'utf8')));
     expect((db.getDatabase().prepare('SELECT COUNT(*) AS n FROM region_llm_answers').get() as { n: number }).n).toBe(1);
-    expect(sidecarOf(name).converter_version).toBe(1);
+    expect(sidecarOf(name).converter_version).toBe(2);
   });
 
   it('one content line changed -> extract 1 call, staging bytes equal the derived md, file_hash === markdownFileHash(staging); <name>.json.disabled -> extract 0 calls', async () => {
@@ -780,13 +782,13 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(extractCalls).toHaveLength(0);
   });
 
-  it('a book both recovery-stale (recovery_version 0) and conversion-stale ends recovery-current (literal version) and converter_version 1; R2 with skipIds claimed then makes 0 compose and 0 convert calls', async () => {
+  it('a book both recovery-stale (recovery_version 0) and conversion-stale ends recovery-current (literal version) and converter_version 2; R2 with skipIds claimed then makes 0 compose and 0 convert calls', async () => {
     const { id } = seedBook('both', { sidecar: { ...STALE, recovery_version: 0 } });
     const d = await runReconversions(phaseDeps());
     expect(d.claimed.has(id)).toBe(true);
     const sc = sidecarOf('both');
     expect(sc.recovery_version).toBe(RECOVERY_VERSION);
-    expect(sc.converter_version).toBe(1);
+    expect(sc.converter_version).toBe(2);
     convSpy.composeFromFiles.mockClear();
     await runVersionedRebuilds(phaseDeps(), { skipIds: d.claimed });
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(0);
@@ -884,7 +886,7 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     expect(convSpy.composeFromFiles).toHaveBeenCalledTimes(1);
   });
 
-  it("gave-up book (phase_d_skipped_signature '1:1:v1.13.0:1:1', kept PDF, recovery-stale): R2 makes 1 compose call, ends recovery-current, still converter_version 0", async () => {
+  it("gave-up book (phase_d_skipped_signature '1:1:v1.13.0:2:1', kept PDF, recovery-stale): R2 makes 1 compose call, ends recovery-current, still converter_version 0", async () => {
     seedBook('r2gaveup', { sidecar: { ...STALE, recovery_version: 0, phase_d_skipped_signature: SIG } });
     const d = await runReconversions(phaseDeps());
     expect(d.claimed.size).toBe(0);
@@ -894,7 +896,7 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     const sc = sidecarOf('r2gaveup');
     expect(sc.recovery_version).toBe(RECOVERY_VERSION);
     expect(sc.converter_version).toBe(0);
-    expect(sc.phase_d_skipped_signature).toBe('1:1:v1.13.0:1:1');
+    expect(sc.phase_d_skipped_signature).toBe('1:1:v1.13.0:2:1');
   });
 
   it('a book Phase D owns but did not claim this boot (busy during D, released before R2), recovery-stale: R2 makes 1 compose call with stamps carried (converter_version 0); the next runReconversions converts it (1 convert call)', async () => {
@@ -916,6 +918,6 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     const d2 = await runReconversions(phaseDeps());
     expect(converter.convert).toHaveBeenCalledTimes(1);
     expect(d2.claimed.has(id)).toBe(true);
-    expect(sidecarOf('r2busy').converter_version).toBe(1);
+    expect(sidecarOf('r2busy').converter_version).toBe(2);
   });
 });

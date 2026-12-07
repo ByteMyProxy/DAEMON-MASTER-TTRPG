@@ -11,7 +11,7 @@ import path from 'path';
 import type Database from 'better-sqlite3';
 import { markdownFileHash } from '../markdown/MarkdownExtractor.js';
 import type { PdfConverter } from '../pdf/PdfConverter.js';
-import { DoclingMdOverCapError } from '../pdf/DoclingHttpConverter.js';
+import { MdOverCapError } from '../pdf/errors.js';
 import { runTextLayer, TEXTLAYER_REQUEST_CAPS } from '../pdf/textlayer/runTextLayer.js';
 import { encodeRegion, fitRegion } from '../recovery/codec.js';
 import {
@@ -472,7 +472,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
           onChunk: makeOnChunk(acc, scheduler, log),
         });
       } catch (err) {
-        if (err instanceof DoclingMdOverCapError) return { over: true as const };
+        if (err instanceof MdOverCapError) return { over: true as const }; // Docling or the mupdf fallback (#423)
         throw err;
       }
       const md = result.markdown;

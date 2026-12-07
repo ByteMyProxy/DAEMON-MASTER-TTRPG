@@ -144,6 +144,24 @@ export const MAP_RENDER_RSS_CAP_BYTES = 768 * MiB;
 /** Failed render attempts at one `MAP_RENDER_VERSION` before a region is `failed`. */
 export const MAP_RENDER_MAX_ATTEMPTS = 2;
 
+// ---- PDF page-text child (#423, the fallback converter and PDFExtractor; plan .omc/02_plans/resolved/issue-423.md) ----
+/** Per page-text child (one whole book): SIGKILL, reason `timeout`. */
+export const PAGETEXT_TIMEOUT_MS = 300 * 1000;
+/** RSS per page-text child (same watchdog as the text-layer child; stays under `TEXTLAYER_RSS_CAP_BYTES`, assertion 16). */
+export const PAGETEXT_RSS_CAP_BYTES = 768 * MiB;
+/** V8 heap of the page-text child (`--max-old-space-size`). */
+export const PAGETEXT_HEAP_MB = 512;
+/** Pages per book the fallback converter reads; more is `over_cap` (reason `pages`) before any text is read. */
+export const PAGETEXT_MAX_PAGES = 5000;
+/** Pages whose text extraction throws, at most `min(this, ceil(10% of pages))`, else the book is `rejected`. */
+export const PAGETEXT_MAX_FAILED_PAGES = 50;
+/**
+ * UTF-8 bytes of page text per reply. Heap (9b, no new term): the reply arrives under `doclingSlot` in place of a
+ * Docling response; <= C bytes is <= 2C as V8 strings, IPC decode (buffer + strings) and the md build (parts + joined
+ * md, page texts dropped as they are used) each peak at about 4C, inside the Docling term `max(4C, 2C + P)`.
+ */
+export const PAGETEXT_MAX_TEXT_BYTES = MAX_INDEX_MD_BYTES;
+
 // ---- LLM region assist (#332, plan .omc/02_plans/resolved/issue-332.md Phase 1) ----
 /** UTF-8 bytes of one region prompt; over it the region is cached `rejected/too_large` without a call. */
 export const LLM_ASSIST_PROMPT_MAX_BYTES = 32 * 1024;
@@ -239,6 +257,7 @@ export interface CapValues {
   OCR_TEXT_MAX_CHARS: number;
   OCR_MAX_RENDERS_PER_BOOK: number;
   OCR_DEFAULT_MAX_REGIONS: number;
+  PAGETEXT_RSS_CAP_BYTES: number;
 }
 
 export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
@@ -269,6 +288,7 @@ export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
   OCR_TEXT_MAX_CHARS,
   OCR_MAX_RENDERS_PER_BOOK,
   OCR_DEFAULT_MAX_REGIONS,
+  PAGETEXT_RSS_CAP_BYTES,
 });
 
 /** `ceil(DOCLING_MAX_RESPONSE_BYTES x DOCLING_RESPONSE_HEAP_PER_BYTE / MiB)` for any value set (O25). */
@@ -280,7 +300,7 @@ function assert(cond: boolean, name: string): void {
   if (!cond) throw new Error(`recovery caps: assertion ${name} failed`);
 }
 
-/** The module-load assertions of appendix §A (1-9), #50 (10), #332 (11) and #335 (12-15); throws on the first failure. Called at import on `CAP_VALUES`. */
+/** The module-load assertions of appendix §A (1-9), #50 (10), #332 (11), #335 (12-15) and #423 (16); throws on the first failure. Called at import on `CAP_VALUES`. */
 export function assertCapInvariants(c: CapValues): void {
   // 1. writer <= reader <= compose
   assert(c.TEXTLAYER_BOOK_MAX_BYTES <= c.TEXTLAYER_GZ_MAX_OUTPUT && c.TEXTLAYER_GZ_MAX_OUTPUT <= c.COMPOSE_INPUT_MAX_BYTES, '1 (writer <= reader <= compose)');
@@ -321,6 +341,8 @@ export function assertCapInvariants(c: CapValues): void {
   assert(c.OCR_MAX_RENDERS_PER_BOOK <= c.MAX_REGIONS_PER_BOOK, '14 (OCR renders per book <= regions per book)');
   // 15. the default engine-run cap fits the render cap (#335)
   assert(c.OCR_DEFAULT_MAX_REGIONS <= c.OCR_MAX_RENDERS_PER_BOOK, '15 (OCR default runs <= OCR renders per book)');
+  // 16. a page-text child stays under the text-layer child RSS cap (#423)
+  assert(c.PAGETEXT_RSS_CAP_BYTES <= c.TEXTLAYER_RSS_CAP_BYTES, '16 (page-text RSS <= text-layer RSS)');
 }
 
 assertCapInvariants(CAP_VALUES);

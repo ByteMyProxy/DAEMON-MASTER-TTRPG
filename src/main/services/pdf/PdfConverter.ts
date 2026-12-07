@@ -24,7 +24,7 @@ export interface ConvertOptions {
 
 /**
  * Pluggable PDF-to-markdown converter interface.
- * Implementations: DoclingHttpConverter (production), ClaudeDoclingConverter, PdfParseConverter (fallback).
+ * Implementations: DoclingHttpConverter (production), ClaudeDoclingConverter, MupdfTextConverter (fallback, kind 'pdf-parse': the isolated mupdf page-text child, #423).
  */
 export interface PdfConverter {
   /** #333: the converter identity stamped on the sidecar (`converter_kind`); required, never defaulted. */

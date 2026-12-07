@@ -18,8 +18,11 @@ export const RECOVERY_VERSION = 5;
 
 /** docling-serve image tag; must equal docker-compose.yml (test). Bump with the pin. */
 export const DOCLING_SERVE_VERSION = 'v1.13.0';
-/** Docling request options, converter code under pdf/, neutraliseDoclingMd and the placeholder grammar. */
-export const CONVERTER_VERSION = 1;
+/**
+ * Docling request options, converter code under pdf/, neutraliseDoclingMd and the placeholder grammar.
+ * 2: #423 (the pdf-parse fallback converter replaced by the isolated mupdf page-text child).
+ */
+export const CONVERTER_VERSION = 2;
 /** mupdf text-layer extraction (pdf/textlayer/). Distinct from TEXTLAYER_FORMAT (the gz codec). */
 export const TEXTLAYER_VERSION = 1;
 /** What an absent stamp means: the stack that wrote every pre-#333 sidecar. History: never edit; bump CONVERTER_VERSION to force. */
