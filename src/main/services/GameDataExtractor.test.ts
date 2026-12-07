@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import path from 'path';
 import { GameDataExtractor, normalizeDoclingMarkdown } from './GameDataExtractor.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { OUTAGE_ERROR } from '../utils/expansionMetadata.js';
 
 // Mock fs/promises before importing anything that uses it
 vi.mock('fs/promises', () => ({
@@ -1489,6 +1490,9 @@ describe('extraction_failed and expectedCategories', () => {
     const runCalls = db._runMock.mock.calls as unknown[][];
     // The finally block sets the terminal status as the last run call
     expect(runCalls[runCalls.length - 1][0]).toBe('extraction_failed');
+    // #415: an all-reject run is an LLM outage: the fixed note is bound right after the status, and nothing is written
+    expect(runCalls[runCalls.length - 1][1]).toBe(OUTAGE_ERROR);
+    expect(vi.mocked(fs.writeFile)).not.toHaveBeenCalled();
   });
 
   it('sets extraction_complete when at least one category returns items (partial success)', async () => {
@@ -1526,7 +1530,7 @@ describe('extraction_failed and expectedCategories', () => {
         undefined,
         expectedCategories,
       )
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ wrote: true, outage: false });
 
     const written = JSON.parse(vi.mocked(fs.writeFile).mock.calls[vi.mocked(fs.writeFile).mock.calls.length - 1][1] as string);
     expect(written.extraction_metadata.expected_categories).toEqual(['weapons', 'armor']);
@@ -1737,7 +1741,7 @@ describe('buildRagAugmentedContext (RAG-augmented retry)', () => {
     // Should not throw — fallback to narrowed context
     await expect(
       new GameDataExtractor(db as any, llm as any, vectorService as any).extract(VALID_UUID, STAGING_PATH),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ wrote: true, outage: false });
   });
 
   it('strips embedded delimiter strings from RAG chunk content before fencing', async () => {
@@ -1828,8 +1832,9 @@ describe('no_game_data status (#285)', () => {
     }
   });
 
-  it('(B) every LLM call rejecting ends extraction_failed and marks the category failed', async () => {
-    const { status, written } = await run('# Sourcebook\nContent here.', () => reject());
+  it('(B) every LLM call of a category rejecting ends extraction_failed and marks the category failed', async () => {
+    // #415: cyberware answers (an all-reject run is an outage and writes nothing: GameDataExtractor.outage.test.ts)
+    const { status, written } = await run('# Sourcebook\nContent here.', cat => (cat === 'cyberware' ? '[]' : reject()));
 
     expect(status).toBe('extraction_failed');
     expect(written.extraction_metadata.weapons).toMatchObject(FAILED_WEAPONS);
@@ -1840,7 +1845,8 @@ describe('no_game_data status (#285)', () => {
 
   it('(C) empty and non-JSON LLM output end extraction_failed', async () => {
     for (const text of ['', 'not json']) {
-      const { status, written } = await run('# Sourcebook\nContent here.', () => text);
+      // #415: an empty answer counts as no response; cyberware answers so the run is not an outage
+      const { status, written } = await run('# Sourcebook\nContent here.', cat => (cat === 'cyberware' ? '[]' : text));
       expect(status, JSON.stringify(text)).toBe('extraction_failed');
       expect(written.extraction_metadata.weapons, JSON.stringify(text)).toMatchObject(FAILED_WEAPONS);
     }
@@ -1864,7 +1870,8 @@ describe('no_game_data status (#285)', () => {
   });
 
   it('(E2) a suspicious category whose chunks also fail stays suspicious (so the auto-retry runs) and keeps the error', async () => {
-    const { status, written, calls } = await run('# Gear\nWidget Cost: 10eb\nDescription.', () => reject());
+    // #415: cyberware answers, so this is a failed run, not an outage
+    const { status, written, calls } = await run('# Gear\nWidget Cost: 10eb\nDescription.', cat => (cat === 'cyberware' ? '[]' : reject()));
 
     expect(status).toBe('extraction_failed');
     expect(written.extraction_metadata.weapons).toMatchObject({

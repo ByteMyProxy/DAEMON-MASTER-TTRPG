@@ -31,6 +31,7 @@ import {
 import { PROMPT_VERSION, promptLines } from '../src/main/services/recovery/llmAssist/prompt.js';
 import { CLI_MODEL } from '../src/main/services/llm/LLMClient.js';
 import { confinedPath } from '../src/main/services/sourcebooks/dirs.js';
+import { OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE } from '../src/main/utils/expansionMetadata.js';
 
 // =================================================================================================================
 // Pure rules
@@ -326,6 +327,8 @@ export interface PendingState {
 export interface EvaluateInput {
   status: string;
   gameDataStatus: string | null;
+  /** #415: the status response's `error_message`; an OUTAGE text means this run's extraction never reached the LLM. */
+  errorMessage?: string | null;
   stageActive: boolean;
   metadata: Record<string, Rec> | null;
   rows: Partial<Record<CatalogCategory, unknown[]>>;
@@ -415,9 +418,12 @@ export function evaluateRun(input: EvaluateInput): Verdict {
   // A CLI signal (outage signature, failed post-run probe, queue reporting the CLI unavailable) makes the run
   // inconclusive only when every hard failure lies in a category whose LLM calls failed (or is the game data status
   // they caused); any other failure is not the CLI's doing and fails the run (epic #249 audit run-2).
-  const cliSignal = cliOutage(input.metadata) || !input.cliProbeAfter || input.pending.cliUnavailable;
+  // #415: an OUTAGE text (whatever the status) is a CLI signal for every category: no new metadata exists then, and an
+  // extraction_complete + OUTAGE_KEPT_MESSAGE book carries the previous run's metadata, which must never pass.
+  const outageText = input.errorMessage === OUTAGE_ERROR || input.errorMessage === OUTAGE_KEPT_MESSAGE;
+  const cliSignal = outageText || cliOutage(input.metadata) || !input.cliProbeAfter || input.pending.cliUnavailable;
   if (cliSignal && failures.length > 0) {
-    const outageCats = new Set<string>(CATALOG_CATEGORIES.filter((c) => {
+    const outageCats = outageText ? new Set<string>(CATALOG_CATEGORIES) : new Set<string>(CATALOG_CATEGORIES.filter((c) => {
       const e = input.metadata?.[c];
       return isRec(e) && (num(e.failed_chunks) > 0 || e.error === CATEGORY_FAILED_TEXT
         || (typeof e.error === 'string' && FULL_FAIL_RE.test(e.error)));
@@ -431,6 +437,8 @@ export function evaluateRun(input: EvaluateInput): Verdict {
     return { verdict: 'fail', failures, notes };
   }
   if (hard.length > 0) return { verdict: 'fail', failures, notes };
+  // #415: with no failure left (old passing metadata kept), an OUTAGE text still never passes.
+  if (outageText) return { verdict: 'inconclusive', reason: 'cli', failures, notes };
 
   const pending = input.pending.askable + input.pending.unapplied;
   if (pending > 0) {
@@ -1138,6 +1146,7 @@ async function gather(docId: string, opts: { regionBaseline: number | null; pend
   const input: EvaluateInput = {
     status: String(status.status),
     gameDataStatus: typeof status.game_data_status === 'string' ? status.game_data_status : null,
+    errorMessage: typeof status.error_message === 'string' ? status.error_message : null,
     stageActive: status.stage !== undefined,
     metadata,
     rows,

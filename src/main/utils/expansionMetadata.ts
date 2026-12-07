@@ -10,12 +10,43 @@ export const MISMATCH_REASON = 'recorded count did not match items; re-extract';
 export const SUSPICIOUS_REASON_EVIDENCE = '0 items extracted although the document contains this category\'s table or list';
 export const SUSPICIOUS_REASON_PRICED = '0 items extracted for category that may cover priced items in document';
 export const SUSPICIOUS_REASON_LIFEPATH = 'Core Rulebook lifepath tables missing or incomplete';
+/** #415: every LLM chunk of the category failed, but table rows were found (suspicious, never success). */
+export const SUSPICIOUS_REASON_LLM_FAILED = 'LLM extraction failed for every chunk; only table rows were kept';
 export const INCOMPLETE_INJURY_ROWS = 'critical injury rows';
 export const INCOMPLETE_CORE_SKILLS = 'Core Rulebook skills';
 export const INCOMPLETE_LIFEPATH_TABLES = 'Core Rulebook lifepath tables';
 /** `<found> of <total> <what> extracted` (numbers and a fixed noun only). */
 export function incompleteReason(found: number, total: number, what: string): string {
   return `${found} of ${total} ${what} extracted`;
+}
+
+// #415: fixed `documents.error_message` texts owned by game-data extraction. Neutral wording (no CLI or login detail):
+// `/api/sourcebooks/:id/status` is unauthenticated.
+/** An LLM outage left the book with no usable catalog file; startup Phase C retries it. */
+export const OUTAGE_ERROR = 'The game data extractor was unavailable; it is retried at the next server start.';
+/** An LLM outage over a readable catalog file: the file was kept unchanged (informational, no retry promise). */
+export const OUTAGE_KEPT_MESSAGE = 'The game data extractor was unavailable; the previous game data was kept.';
+/** Background import: game-data extraction threw (re-exported by importPipeline.ts). */
+export const GAME_DATA_ERROR_MESSAGE = 'Game data extraction failed. See server logs for details.';
+/** Startup Phase A/B: the staging markdown is gone. */
+export const STAGING_MISSING_MESSAGE = 'Staging file missing — please re-import.';
+/** The only `error_message` texts the extractor may replace or clear; every other text is left as it is. */
+export const GD_OWNED_MESSAGES: readonly string[] = Object.freeze([
+  OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, GAME_DATA_ERROR_MESSAGE, STAGING_MISSING_MESSAGE,
+]);
+
+/**
+ * #415: `error_message = CASE ...` SQL fragment and its bound parameters. `note` set: it replaces a NULL or game-data
+ * owned text; `note` null: a game-data owned text is cleared. Any other text is never touched. Only `?` placeholders
+ * are generated into the SQL; every text is a bound parameter.
+ */
+export function gameDataMessageUpdate(note: string | null): { sql: string; params: Array<string | null> } {
+  const inList = GD_OWNED_MESSAGES.map(() => '?').join(', ');
+  return {
+    sql: `error_message = CASE WHEN ? IS NOT NULL AND (error_message IS NULL OR error_message IN (${inList})) THEN ? `
+      + `WHEN error_message IN (${inList}) THEN NULL ELSE error_message END`,
+    params: [note, ...GD_OWNED_MESSAGES, note, ...GD_OWNED_MESSAGES],
+  };
 }
 
 interface MetadataCorrection {
@@ -140,7 +171,7 @@ export function redactCategoryErrors<T>(metadata: T): T {
 // book- or LLM-derived string ever leaves. The admin expansion-metadata route keeps the full metadata (Audit page).
 
 const SUSPICIOUS_REASONS: ReadonlySet<string> = new Set([
-  SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED, SUSPICIOUS_REASON_LIFEPATH, MISMATCH_REASON,
+  SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED, SUSPICIOUS_REASON_LIFEPATH, MISMATCH_REASON, SUSPICIOUS_REASON_LLM_FAILED,
 ]);
 const INCOMPLETE_REASON_RE = new RegExp(
   `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES].join('|')}) extracted$`,
