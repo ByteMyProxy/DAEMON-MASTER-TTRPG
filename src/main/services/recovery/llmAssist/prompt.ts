@@ -63,3 +63,12 @@ const SYSTEM_PROMPT = [
 export function buildRegionPrompt(lines: PromptLine[]): { system: string; user: string } {
   return { system: SYSTEM_PROMPT, user: ['<region>', ...lines.map(formatPromptLine), '</region>'].join('\n') };
 }
+
+/**
+ * #416: the fixed `cli_unavailable` probe. One cheap CLI run (paid by `takeDayAsk`) whose only valid answer is
+ * `{"ok":true}`. No book text; not part of `PROMPT_VERSION` (never cached).
+ */
+export const PROBE_PROMPT: Readonly<{ system: string; user: string }> = Object.freeze({
+  system: 'You are a health check. Answer with exactly this JSON object and nothing else: {"ok":true}',
+  user: 'Reply now.',
+});

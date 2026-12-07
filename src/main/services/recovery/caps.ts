@@ -179,6 +179,10 @@ export const LLM_ASSIST_GM_QUIET_MS = 120_000;
 export const LLM_ASSIST_MAX_ATTEMPTS = 3;
 /** Back-off before the 2nd and 3rd attempt (each <= 30 min). */
 export const LLM_ASSIST_BACKOFF_MS: readonly number[] = Object.freeze([60_000, 240_000]);
+/** First cooldown of the `cli_unavailable` probe (#416); doubled after every probe that reaches the CLI. */
+export const LLM_ASSIST_PROBE_MS = 15 * 60_000;
+/** Longest cooldown between two `cli_unavailable` probes (#416). */
+export const LLM_ASSIST_PROBE_MAX_MS = 6 * 3_600_000;
 /** Consecutive unparsable answers that pause the queue `cli_unavailable`. */
 export const LLM_ASSIST_NOT_JSON_PAUSE = 3;
 /** Wait before re-running a `'busy'` apply. */
@@ -252,6 +256,9 @@ export interface CapValues {
   MAX_MAPS_PER_BOOK: number;
   LLM_ASSIST_OVERLAY_MAX_BYTES: number;
   LLM_ASSIST_REPLACE_MD_FACTOR: number;
+  LLM_ASSIST_PROBE_MS: number;
+  LLM_ASSIST_PROBE_MAX_MS: number;
+  LLM_ASSIST_BACKOFF_MAX_MS: number;
   TEXTLAYER_RSS_CAP_BYTES: number;
   OCR_RSS_CAP_BYTES: number;
   OCR_TEXT_MAX_CHARS: number;
@@ -283,6 +290,9 @@ export const CAP_VALUES: Readonly<CapValues> = Object.freeze({
   MAX_MAPS_PER_BOOK,
   LLM_ASSIST_OVERLAY_MAX_BYTES,
   LLM_ASSIST_REPLACE_MD_FACTOR,
+  LLM_ASSIST_PROBE_MS,
+  LLM_ASSIST_PROBE_MAX_MS,
+  LLM_ASSIST_BACKOFF_MAX_MS: Math.max(...LLM_ASSIST_BACKOFF_MS),
   TEXTLAYER_RSS_CAP_BYTES,
   OCR_RSS_CAP_BYTES,
   OCR_TEXT_MAX_CHARS,
@@ -300,7 +310,7 @@ function assert(cond: boolean, name: string): void {
   if (!cond) throw new Error(`recovery caps: assertion ${name} failed`);
 }
 
-/** The module-load assertions of appendix §A (1-9), #50 (10), #332 (11), #335 (12-15) and #423 (16); throws on the first failure. Called at import on `CAP_VALUES`. */
+/** The module-load assertions of appendix §A (1-9), #50 (10), #332 (11), #335 (12-15), #423 (16) and #416 (17); throws on the first failure. Called at import on `CAP_VALUES`. */
 export function assertCapInvariants(c: CapValues): void {
   // 1. writer <= reader <= compose
   assert(c.TEXTLAYER_BOOK_MAX_BYTES <= c.TEXTLAYER_GZ_MAX_OUTPUT && c.TEXTLAYER_GZ_MAX_OUTPUT <= c.COMPOSE_INPUT_MAX_BYTES, '1 (writer <= reader <= compose)');
@@ -343,6 +353,8 @@ export function assertCapInvariants(c: CapValues): void {
   assert(c.OCR_DEFAULT_MAX_REGIONS <= c.OCR_MAX_RENDERS_PER_BOOK, '15 (OCR default runs <= OCR renders per book)');
   // 16. a page-text child stays under the text-layer child RSS cap (#423)
   assert(c.PAGETEXT_RSS_CAP_BYTES <= c.TEXTLAYER_RSS_CAP_BYTES, '16 (page-text RSS <= text-layer RSS)');
+  // 17. the probe cooldown fits its cap and outlasts every per-doc backoff (#416; the backoff margin is defensive)
+  assert(c.LLM_ASSIST_PROBE_MS <= c.LLM_ASSIST_PROBE_MAX_MS && c.LLM_ASSIST_PROBE_MS > c.LLM_ASSIST_BACKOFF_MAX_MS, '17 (backoff < probe <= probe max)');
 }
 
 assertCapInvariants(CAP_VALUES);
