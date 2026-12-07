@@ -8,6 +8,7 @@ import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
+import { CLASSIFY_BATCH_SIZE, classificationGate, reserveClassifyCalls } from '../recovery/llmAssist/budget.js';
 
 /**
  * #253 (T1-1), #350: per-waiter deadline. Each `syncGameData` caller is resolved with `timeout` this long after it was
@@ -62,15 +63,24 @@ export class VectorizationService {
   private db: DatabaseService;
   private gameDataService?: GameDataService;
   private llmClient?: LLMClient;
+  /** #340: whole-document classification client (production: `maxRetries: 0`); defaults to `llmClient`. */
+  private classifyLlm?: Pick<LLMClient, 'complete' | 'parseJSON'>;
   /** #253: the in-flight game-data sync run, and the requests merged into the one trailing run. */
   private gameDataSyncRunning: Promise<void> | null = null;
   private gameDataSyncPending: GameDataSyncBatch | null = null;
 
-  constructor(chromadb: ChromaDBService, db: DatabaseService, gameDataService?: GameDataService, llmClient?: LLMClient) {
+  constructor(
+    chromadb: ChromaDBService,
+    db: DatabaseService,
+    gameDataService?: GameDataService,
+    llmClient?: LLMClient,
+    classifyLlm?: Pick<LLMClient, 'complete' | 'parseJSON'>,
+  ) {
     this.chromadb = chromadb;
     this.db = db;
     this.gameDataService = gameDataService;
     this.llmClient = llmClient;
+    this.classifyLlm = classifyLlm ?? llmClient;
   }
 
   private getCollectionName(target: CollectionTarget): string {
@@ -128,9 +138,9 @@ export class VectorizationService {
 
       await this.embedAndAdd(collectionName, chunks, filename);
 
-      // Classify chunks for content_type / tags (graceful: failure never blocks vectorization)
-      if (this.llmClient) {
-        await this.classifyChunks(documentId, chunks);
+      // Classify chunks for content_type / tags (graceful: failure never blocks vectorization). #340: gated.
+      if (this.classifyLlm) {
+        await this.classifyWholeDocument(documentId, chunks);
       }
 
       // Update status to ready (unless the caller commits it itself, #273 leaveStatus)
@@ -279,6 +289,39 @@ export class VectorizationService {
     }
   }
 
+  /**
+   * #340 (owner decision on the issue): whole-document classification with its own spend controls. Only chunks whose
+   * `content_type` is still NULL count (a repeat run over a classified document costs nothing). Before any call: the
+   * off switch and the per-run call ceiling (`classificationGate`), then an all-or-nothing reservation from the
+   * per-day call budget (`reserveClassifyCalls`). A refusal logs one fixed line and classifies nothing (the import
+   * itself completes; NULL is handled by search). A batch that fails once started leaves its chunks NULL; they count
+   * again, inside the budget, on the next run. Two concurrent manual vectorizes of one campaign document (no ingest
+   * claim for campaign scope) can both see the same NULL chunks and both reserve; the daily budget still bounds that.
+   */
+  private async classifyWholeDocument(documentId: string, chunks: TextChunk[]): Promise<void> {
+    if (chunks.length === 0) return;
+    const nullIds = new Set(
+      (this.db.getDatabase()
+        .prepare('SELECT id FROM text_chunks WHERE document_id = ? AND content_type IS NULL')
+        .all(documentId) as Array<{ id: string }>).map((r) => r.id),
+    );
+    const pending = chunks.filter((c) => nullIds.has(c.id));
+    const calls = Math.ceil(pending.length / CLASSIFY_BATCH_SIZE);
+    if (calls === 0) return;
+    const gate = classificationGate(calls);
+    if (!gate.ok) {
+      console.warn(gate.reason === 'off'
+        ? '[VectorizationService] chunk classification off'
+        : '[VectorizationService] chunk classification skipped: over the per-run call ceiling');
+      return;
+    }
+    if (!reserveClassifyCalls(this.db.getDatabase(), calls, Date.now())) {
+      console.warn('[VectorizationService] chunk classification skipped: daily classification budget reached');
+      return;
+    }
+    await this.classifyChunks(documentId, pending, undefined, this.classifyLlm);
+  }
+
   private async classifyChunks(
     documentId: string,
     chunks: TextChunk[],
@@ -287,13 +330,12 @@ export class VectorizationService {
   ): Promise<void> {
     const llm = llmOverride ?? this.llmClient;
     if (!llm) return;
-    const BATCH_SIZE = 50;
     const stmt = this.db.getDatabase().prepare(
       'UPDATE text_chunks SET content_type = ?, tags = ? WHERE id = ?'
     );
-    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+    for (let i = 0; i < chunks.length; i += CLASSIFY_BATCH_SIZE) {
       if (beforeBatch && !(await beforeBatch())) return;
-      const batch = chunks.slice(i, i + BATCH_SIZE);
+      const batch = chunks.slice(i, i + CLASSIFY_BATCH_SIZE);
       const batchItems = batch.map((c, idx) => ({
         id: idx,
         content: c.content.slice(0, 2000),

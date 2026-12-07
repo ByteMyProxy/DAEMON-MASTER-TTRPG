@@ -25,6 +25,12 @@ services:
       - TEI_EMBED_TIMEOUT_MS=${TEI_EMBED_TIMEOUT_MS:-120000}
       - UV_CACHE_DIR=/app/.uv-cache
       - ADMIN_TOKEN=${ADMIN_TOKEN}
+      # #332/#335/#340: LLM and OCR spend caps from .env (empty = the code default; 0 = off; malformed: LLM_* off, OCR_* default)
+      - LLM_ASSIST_MAX_ASKS_PER_DOC=${LLM_ASSIST_MAX_ASKS_PER_DOC:-}
+      - LLM_ASSIST_MAX_ASKS_PER_DAY=${LLM_ASSIST_MAX_ASKS_PER_DAY:-}
+      - LLM_CLASSIFY_MAX_CALLS_PER_IMPORT=${LLM_CLASSIFY_MAX_CALLS_PER_IMPORT:-}
+      - LLM_CLASSIFY_MAX_CALLS_PER_DAY=${LLM_CLASSIFY_MAX_CALLS_PER_DAY:-}
+      - OCR_MAX_REGIONS_PER_BOOK=${OCR_MAX_REGIONS_PER_BOOK:-}
       - PDF_CONVERTER=docling-http
       - DOCLING_URL=http://docling:5001
     volumes:

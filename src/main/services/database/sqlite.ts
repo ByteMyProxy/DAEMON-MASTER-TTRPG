@@ -149,6 +149,9 @@ export class DatabaseService {
     if (currentVersion < 38) {
       this.migrateToV38();
     }
+    if (currentVersion < 39) {
+      this.migrateToV39();
+    }
   }
 
   private migrateToV14(): void {
@@ -1338,6 +1341,21 @@ export class DatabaseService {
         CREATE INDEX IF NOT EXISTS idx_ror_crop_hash ON region_ocr_regions(crop_hash, engine_key);
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(38);
+    })();
+  }
+
+  // #340 (plan .omc/02_plans/resolved/issue-340.md): the per-UTC-day budget of whole-document chunk classification
+  // calls (import, re-index, swap, rebuild, manual vectorize), reserved all or nothing before any call. Separate from
+  // the region-assist counters (llm_assist_day_asks). Additive.
+  private migrateToV39(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS llm_classify_day_calls (
+          day TEXT PRIMARY KEY CHECK (length(day) = 10),
+          calls INTEGER NOT NULL CHECK (calls >= 0)
+        );
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(39);
     })();
   }
 
