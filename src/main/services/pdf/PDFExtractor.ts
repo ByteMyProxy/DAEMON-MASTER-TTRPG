@@ -1,4 +1,3 @@
-import { PDFParse } from 'pdf-parse';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
@@ -14,6 +13,8 @@ import {
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
 import { DocumentChunker, type Section } from '../../utils/chunking.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
+import { runPageTextChild } from './pagetext.child.js';
+import { PAGETEXT_MAX_TEXT_BYTES } from '../recovery/caps.js';
 
 export interface PDFExtractorConfig {
   pdfDir: string;
@@ -94,36 +95,32 @@ export class PDFExtractor {
     return (stmt.get(campaignId, hash) as RAGDocument) || null;
   }
 
-  // Extract text from PDF with page boundaries
+  // Extract text from PDF with page boundaries. #423: through the isolated mupdf page-text child (no pdf-parse); the
+  // byte cap is the smaller of `maxExtractedTextMB` and `PAGETEXT_MAX_TEXT_BYTES` (UTF-8 bytes of cleaned text).
   async extractText(filePath: string): Promise<Array<{ page: number; text: string }>> {
-    const fileBuffer = await fs.readFile(filePath);
-    this.validateMagicBytes(fileBuffer);
-
-    const parser = new PDFParse({ data: fileBuffer });
+    const head = Buffer.alloc(5);
+    const fh = await fs.open(filePath, 'r');
     try {
-      const textResult = await parser.getText();
-
-      if (textResult.total > this.config.maxPageCount) {
-        throw new PayloadTooLargeError(
-          `PDF exceeds ${this.config.maxPageCount} page limit`
-        );
-      }
-
-      const pages = textResult.pages.map((p) => ({ page: p.num, text: p.text }));
-
-      // Enforce text size limit
-      const totalTextSize = pages.reduce((sum, p) => sum + p.text.length, 0);
-      const maxTextBytes = this.config.maxExtractedTextMB * 1024 * 1024;
-      if (totalTextSize > maxTextBytes) {
-        throw new PayloadTooLargeError(
-          `Extracted text exceeds ${this.config.maxExtractedTextMB}MB limit`
-        );
-      }
-
-      return pages;
+      await fh.read(head, 0, 5, 0);
     } finally {
-      await parser.destroy();
+      await fh.close();
     }
+    this.validateMagicBytes(head);
+
+    const reply = await runPageTextChild({
+      // nosemgrep: path-join-resolve-traversal -- callers pass the server-built `<pdfDir>/<uuid>.pdf`; the child re-validates
+      pdfPath: path.resolve(filePath),
+      maxPages: this.config.maxPageCount,
+      maxTextBytes: Math.min(this.config.maxExtractedTextMB * 1024 * 1024, PAGETEXT_MAX_TEXT_BYTES),
+    });
+    if (reply.status === 'over_cap') {
+      throw new PayloadTooLargeError(reply.reason === 'pages'
+        ? `PDF exceeds ${this.config.maxPageCount} page limit`
+        : `Extracted text exceeds ${this.config.maxExtractedTextMB}MB limit`);
+    }
+    if (reply.status === 'rejected') throw new ValidationError('File is not a valid PDF');
+    if (reply.status !== 'ok') throw new Error('PDF text extraction failed');
+    return reply.pages.map((p) => ({ page: p.page, text: p.text }));
   }
 
   // Split extracted text into overlapping chunks

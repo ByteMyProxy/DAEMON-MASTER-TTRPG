@@ -1,5 +1,5 @@
 // #333 Phase 1 (plan .omc/02_plans/resolved/issue-333.md, Phase 1): conversion stamps and the predicates.
-// Expected values come from the plan, not the code: literals only ('1:1:v1.13.0:1:1', 'v1.13.0', 1), never recomputed
+// Expected values come from the plan, not the code: literals only ('1:1:v1.13.0:2:1', 'v1.13.0', 1), never recomputed
 // from the constants under test.
 //
 // Harness (as sourcebooks.recovery.test.ts): a real SQLite database (per-file DATA_DIR), the real MarkdownExtractor
@@ -282,8 +282,9 @@ afterEach(() => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('#333 P1 conversion stamps', () => {
-  it('a sidecar with no stamps and docling_format 1 / textlayer_format 1 is conversion-current (absent = CONVERSION_BASELINE)', () => {
-    expect(isConversionCurrent({ docling_format: 1, textlayer_format: 1 })).toBe(true);
+  it('a sidecar with no stamps and docling_format 1 / textlayer_format 1 is conversion-stale since #423 (absent = CONVERSION_BASELINE, converter_version 1 < 2)', () => {
+    expect(isConversionCurrent({ docling_format: 1, textlayer_format: 1 })).toBe(false);
+    expect(isConversionCurrent({ docling_format: 1, textlayer_format: 1, converter_kind: 'docling-http', docling_version: 'v1.13.0', converter_version: 2, textlayer_version: 1 })).toBe(true);
   });
 
   it('converter_version 0, docling_version "v1.12.0", textlayer_version 2 or docling_format 0 each make the sidecar conversion-stale', () => {
@@ -316,12 +317,12 @@ describe('#333 P1 conversion stamps', () => {
     expect(isSidecarCurrent(baseSidecar(SHA, { recovery_version: 0 }), SHA, { gzExists: true })).toBe(false);
   });
 
-  it("conversionSignature() === '1:1:v1.13.0:1:1'", () => {
-    expect(conversionSignature()).toBe('1:1:v1.13.0:1:1');
+  it("conversionSignature() === '1:1:v1.13.0:2:1'", () => {
+    expect(conversionSignature()).toBe('1:1:v1.13.0:2:1');
   });
 
-  it("phaseDAttempts validates the counter: { signature: '1:1:v1.13.0:1:1', count: {} | '2' | -1 } -> 3; other signature -> 0; count 1 -> 1; phaseDSkipped with a non-string -> false", () => {
-    const sig = '1:1:v1.13.0:1:1';
+  it("phaseDAttempts validates the counter: { signature: '1:1:v1.13.0:2:1', count: {} | '2' | -1 } -> 3; other signature -> 0; count 1 -> 1; phaseDSkipped with a non-string -> false", () => {
+    const sig = '1:1:v1.13.0:2:1';
     expect(phaseDAttempts({ phase_d_attempts: { signature: sig, count: {} } }, sig)).toBe(3);
     expect(phaseDAttempts({ phase_d_attempts: { signature: sig, count: '2' } }, sig)).toBe(3);
     expect(phaseDAttempts({ phase_d_attempts: { signature: sig, count: -1 } }, sig)).toBe(3);
@@ -331,10 +332,10 @@ describe('#333 P1 conversion stamps', () => {
     expect(phaseDSkipped({ phase_d_skipped_signature: sig }, sig)).toBe(true);
   });
 
-  it("convertAndCompose stamps converter_kind 'docling-http', docling_version 'v1.13.0', converter_version 1, textlayer_version 1, formats 1/1; kind 'pdf-parse' -> converter_kind 'pdf-parse' and no docling_version key; a kind-less mock -> no converter_kind key, formats 1/1, and '[conversion] converter kind missing' logged exactly once across two conversions", async () => {
+  it("convertAndCompose stamps converter_kind 'docling-http', docling_version 'v1.13.0', converter_version 2, textlayer_version 1, formats 1/1; kind 'pdf-parse' -> converter_kind 'pdf-parse' and no docling_version key; a kind-less mock -> no converter_kind key, formats 1/1, and '[conversion] converter kind missing' logged exactly once across two conversions", async () => {
     const docling = await convertOnce('stamp-docling', mockConverter('docling-http'));
     expect(docling.sidecar).toMatchObject({
-      converter_kind: 'docling-http', docling_version: 'v1.13.0', converter_version: 1, textlayer_version: 1, docling_format: 1, textlayer_format: 1,
+      converter_kind: 'docling-http', docling_version: 'v1.13.0', converter_version: 2, textlayer_version: 1, docling_format: 1, textlayer_format: 1,
     });
 
     const parse = await convertOnce('stamp-parse', mockConverter('pdf-parse'));
@@ -482,8 +483,8 @@ describe('#333 P1 conversion stamps', () => {
   it('phase_d_attempts and phase_d_skipped_signature are carried by carryPhaseRFields like the phase_r_* fields', () => {
     const from = {
       phase_r_attempts: { version: RECOVERY_VERSION, count: 1 },
-      phase_d_attempts: { signature: '1:1:v1.13.0:1:1', count: 2 },
-      phase_d_skipped_signature: '1:1:v1.13.0:1:1',
+      phase_d_attempts: { signature: '1:1:v1.13.0:2:1', count: 2 },
+      phase_d_skipped_signature: '1:1:v1.13.0:2:1',
     };
     const into: Record<string, unknown> = {};
     carryPhaseRFields(into, from);

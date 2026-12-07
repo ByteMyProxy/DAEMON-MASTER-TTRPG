@@ -7,7 +7,7 @@ How DAEMON//MASTER turns a sourcebook PDF into searchable rules and game data ca
 Importing a sourcebook (`POST /api/sourcebooks/import`, or the Sourcebooks window) runs these stages:
 
 1. **Hash check**: if the same PDF was already imported under that `source_name`, the import returns immediately.
-2. **Conversion**: the PDF is converted to markdown by the Docling sidecar (`DoclingHttpConverter`). Converter selection lives in `src/main/services/pdf/index.ts`: `DOCLING_URL`/`PDF_CONVERTER=docling-http` picks the sidecar, with `ClaudeDoclingConverter` (Docling MCP via `.mcp.json`) and `PdfParseConverter` as fallbacks. Heading artifacts from stylized fonts are normalized after conversion.
+2. **Conversion**: the PDF is converted to markdown by the Docling sidecar (`DoclingHttpConverter`). Converter selection lives in `src/main/services/pdf/index.ts`: `DOCLING_URL`/`PDF_CONVERTER=docling-http` picks the sidecar, with `ClaudeDoclingConverter` (Docling MCP via `.mcp.json`) and `MupdfTextConverter` (per-page text from the isolated mupdf child `pdf/pagetext.child.ts`, kind `pdf-parse`) as fallbacks. Heading artifacts from stylized fonts are normalized after conversion.
 3. **Cache**: the markdown is cached under `data/sourcebook-md/` so re-chunking and re-extraction do not need the PDF converted again.
 4. **Vectorization**: markdown is chunked, embedded by TEI (`mxbai-embed-large-v1`), and stored in ChromaDB; a BM25 (FTS5) index is built alongside.
 5. **Extraction**: `GameDataExtractor` uses the LLM to pull items out of the markdown for the catalog categories. Results are validated, normalized, and deduplicated, and stored as expansions under `data/expansions/`.

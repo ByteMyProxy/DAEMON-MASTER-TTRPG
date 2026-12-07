@@ -30,9 +30,9 @@ export async function createPdfConverter(): Promise<PdfConverter> {
   const doclingUrl = process.env.DOCLING_URL;
 
   if (envOverride === 'pdf-parse') {
-    const { PdfParseConverter } = await import('./PdfParseConverter.js');
-    console.log('[PdfConverter] Using PdfParseConverter (env override)');
-    return new PdfParseConverter();
+    const { MupdfTextConverter } = await import('./MupdfTextConverter.js');
+    console.log('[PdfConverter] Using MupdfTextConverter (env override)');
+    return new MupdfTextConverter();
   }
 
   // Auto-select sidecar when DOCLING_URL is set, unless explicitly overridden to claude-docling
@@ -48,9 +48,9 @@ export async function createPdfConverter(): Promise<PdfConverter> {
     return new ClaudeDoclingConverter();
   }
 
-  const { PdfParseConverter } = await import('./PdfParseConverter.js');
-  console.log('[PdfConverter] No sidecar or claude available, falling back to PdfParseConverter');
-  return new PdfParseConverter();
+  const { MupdfTextConverter } = await import('./MupdfTextConverter.js');
+  console.log('[PdfConverter] No sidecar or claude available, falling back to MupdfTextConverter');
+  return new MupdfTextConverter();
 }
 
 export type { PdfConverter } from './PdfConverter.js';
