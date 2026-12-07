@@ -546,4 +546,63 @@ describe('ICE identity and pursuit (#369)', () => {
       }
     });
   });
+
+  // #387 (plan .omc/02_plans/resolved/issue-387.md): one status effect per (type, source), so same-source repeats no
+  // longer grow the list past the schema's 20-entry cap; a capped dive can always be left.
+  describe('hit-effect merge (#387)', () => {
+    type Effect = { type: string; value: number; source: string; expires_turn?: number };
+    const effectsOf = (ctx: { read: () => Ws }) => ctx.read().netrun_state.status_effects as unknown as Effect[];
+    const seed20 = () => Array.from({ length: 20 }, (_, i) => ({ type: 'slide_penalty', value: 2, source: `seed-${i}` }));
+
+    it('M1: one Liche, 12 failed defends: every call succeeds; 3 entries (INT/REF/DEX) at the max rolled (5)', async () => {
+      const ctx = await startLayout([[ice('Liche', 'liche', 'active')]]);
+      const rolls = [3, 2, 2, 2, 2, 2, 2, 5, 1, 1, 1, 1];
+      for (const r of rolls) {
+        const res = await service.resolveICEEncounter(ctx.id, 'defend', undefined, 0, () => r);
+        expect(res.success).toBe(false);
+      }
+      const stats = effectsOf(ctx).filter((e) => e.type === 'stat_penalty');
+      expect(stats.map((e) => e.source).sort()).toEqual(['ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF']);
+      expect(stats.map((e) => e.value)).toEqual([5, 5, 5]);
+    });
+
+    it('M2: two pursuing Liches over 5 end turns: 6 entries (2 sources x 3 stats), values 1..6, turn 6', async () => {
+      const ctx = await startLayout([[ice('Liche', 'liche', 'active'), ice('Liche', 'liche', 'active')], []]);
+      await service.moveFloor(ctx.id, 'up');
+      for (let i = 0; i < 5; i++) await service.endTurn(ctx.id);
+      const stats = effectsOf(ctx).filter((e) => e.type === 'stat_penalty');
+      expect(stats.map((e) => e.source).sort()).toEqual([
+        'ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF', 'ice-0-1:DEX', 'ice-0-1:INT', 'ice-0-1:REF',
+      ]);
+      for (const e of stats) { expect(e.value).toBeGreaterThanOrEqual(1); expect(e.value).toBeLessThanOrEqual(6); }
+      expect(ctx.read().netrun_state.turn_number).toBe(6);
+    });
+
+    /** A dive with 20 distinct seeded effects and (optionally) a pursuing Skunk whose hit would add a 21st key. */
+    async function cappedDive(pursuer: boolean) {
+      const ctx = await startLayout(pursuer ? [[ice('Skunk', 'skunk', 'active')], []] : [[], []]);
+      if (pursuer) await service.moveFloor(ctx.id, 'up');
+      seedEffects(ctx, seed20());
+      return ctx;
+    }
+
+    it('M3: at the cap with a pursuer, endTurn is rejected and the stored state is unchanged', async () => {
+      const ctx = await cappedDive(true);
+      const before = JSON.stringify(ctx.read().netrun_state);
+      await expect(service.endTurn(ctx.id)).rejects.toThrow();
+      expect(JSON.stringify(ctx.read().netrun_state)).toBe(before);
+      expect(effectsOf(ctx)).toHaveLength(20);
+    });
+
+    it('M4: a capped dive can always be left: unsafe jack-out and end dive succeed; safe jack-out keeps the pursuit rule', async () => {
+      const unsafe = await cappedDive(true);
+      expect((await service.jackOutUnsafe(unsafe.id)).active).toBe(false);
+      const ended = await cappedDive(true);
+      expect((await service.endDive(ended.id)).active).toBe(false);
+      const safeBlocked = await cappedDive(true);
+      await expect(service.jackOutSafe(safeBlocked.id)).rejects.toThrow('Cannot safely jack out with pursuing ICE');
+      const safe = await cappedDive(false);
+      expect((await service.jackOutSafe(safe.id)).active).toBe(false);
+    });
+  });
 });

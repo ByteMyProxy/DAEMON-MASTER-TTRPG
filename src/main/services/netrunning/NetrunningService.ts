@@ -20,6 +20,7 @@ import type { RngFn } from '../../../shared/dice/index.js';
 import type { GameDataService } from '../GameDataService.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { getDataDir } from '../../utils/dataDir.js';
+import { mergeHitEffects } from './hitEffects.js';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -1153,8 +1154,9 @@ Return ONLY the JSON array, no markdown fences.`;
 
         const finalPrograms = hitEffect ? hitEffect.updatedPrograms : programsAfterAtk;
         const newBrainDamage = netrun.brain_damage + (hitEffect?.brainDmg ?? 0);
+        // #387: one entry per (type, source); a re-hit keeps the larger value and the later expiry
         const newStatusEffects = hitEffect
-          ? [...netrun.status_effects, ...hitEffect.statusEffects]
+          ? mergeHitEffects(netrun.status_effects, hitEffect.statusEffects)
           : netrun.status_effects;
         const effectLogLines = hitEffect?.logLines ?? [];
 
@@ -1622,20 +1624,19 @@ Return ONLY the JSON array, no markdown fences.`;
           const hitStatusEffects = fireBurning
             ? hitEffect.statusEffects.filter((e) => e.type !== 'cyberdeck_fire')
             : hitEffect.statusEffects;
-          pursuingStatusEffects = [...pursuingStatusEffects, ...hitStatusEffects];
+          pursuingStatusEffects = mergeHitEffects(pursuingStatusEffects, hitStatusEffects);
           logEntries.push(`PURSUIT ATTACK — ${ice.name}: ${hitEffect.logLines.join(' | ')}`);
           if (hitEffect.forceJackOut) {
             logEntries.push(`GIANT forced an unsafe Jack Out — dive terminated`);
           }
         }
 
-        // Expire timed status effects whose expires_turn <= new turn_number
-        const activeEffects = [
-          ...netrun.status_effects.filter(
-            (e) => e.expires_turn === undefined || e.expires_turn > newTurn
-          ),
-          ...pursuingStatusEffects,
-        ];
+        // Expire timed status effects whose expires_turn <= new turn_number, then merge the pursuit hits (#387: after
+        // the expiry filter, so a same-key hit can never revive an expired entry)
+        const activeEffects = mergeHitEffects(
+          netrun.status_effects.filter((e) => e.expires_turn === undefined || e.expires_turn > newTurn),
+          pursuingStatusEffects,
+        );
 
         // Reset spent ATK programs to ready (CPR p.201: once per Meatspace Round)
         const refreshedPrograms = programs.map((p) =>
