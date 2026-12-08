@@ -1,6 +1,7 @@
 // #273 Phase 0 tests (plan .omc/02_plans/resolved/issue-273.md Phase 0, appendix §A-§C, §H.0).
 // Expected values come from the plan, not from the code. Fixtures are synthetic: no RTG text.
 import { spawnSync } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { gzipSync } from 'zlib';
@@ -18,6 +19,7 @@ import {
   type RegionRecord, type Sidecar, type TextLine, type TextlayerFile,
 } from './types.js';
 import { DOCLING_FORMAT, RECOVERY_VERSION, SIDECAR_FORMAT, TEXTLAYER_FORMAT } from './version.js';
+import { HEAP_NONCE, heapFixture, type HeapKind } from './__fixtures__/heapFixtures.js';
 import { FifoSlot, campaignIndexSlot, doclingSlot, indexingSlot, ragUploadGate } from '../../utils/isolatedChild.js';
 
 afterEach(() => {
@@ -591,7 +593,7 @@ function forkTsxWorker(source: string, nodeArgs: string[] = [], env: NodeJS.Proc
  * samples the heap through the per-call `opts.heapProbe` right after the join, and reports the chunker's
  * `lastTableReport` and its fallback warnings; `fixture` is the path of a pre-written md (else the default fixture).
  */
-function runHeapWorker(mdMiB: number, extraNodeArgs: string[] = [], opts: { nonce?: string; fixture?: string; gc?: boolean } = {}): { status: number | null; report: Record<string, number> | null; stderr: string } {
+function runHeapWorker(mdMiB: number, extraNodeArgs: string[] = [], opts: { nonce?: string; fixture?: string } = {}): { status: number | null; report: Record<string, number> | null; stderr: string } {
   const src = path.resolve('src/main');
   const worker = `
 import v8 from 'node:v8';
@@ -604,12 +606,10 @@ import { DocumentChunker, TABLE_FALLBACK_WARNING } from ${JSON.stringify(path.jo
 const dir = __WORKER_DIR__;
 const nonce = ${JSON.stringify(opts.nonce ?? null)};
 const fixture = ${JSON.stringify(opts.fixture ?? null)};
-// #334 live-heap mode (owner decision 2026-12-04): a forced gc() before the baseline and before every sample.
-const gcOn = ${JSON.stringify(opts.gc === true)};
 const used = () => v8.getHeapStatistics().used_heap_size;
 const samples = {};
 let maxSample = 0;
-const sample = (k) => { if (gcOn) globalThis.gc(); const u = used(); samples[k] = Math.max(samples[k] ?? 0, u); maxSample = Math.max(maxSample, u); };
+const sample = (k) => { const u = used(); samples[k] = Math.max(samples[k] ?? 0, u); maxSample = Math.max(maxSample, u); };
 // >= 95% ASCII with one fullwidth character per ~1 KiB block (two-byte string), headings every 32 blocks.
 const mdPath = fixture ?? path.join(dir, 'fixture.md');
 if (fixture === null) {
@@ -640,7 +640,6 @@ DocumentChunker.prototype.chunkSections = function (s, o) {
   table = this.lastTableReport;
   return r;
 };
-if (gcOn) globalThis.gc();
 const baseline = used();
 const { document, chunks } = await extractor.processUpload('global', null, 'heap-fixture', mdPath, 'heap.md', mdBytes, undefined,
   nonce === null ? undefined : { blockNonce: nonce });
@@ -653,79 +652,18 @@ process.stdout.write(JSON.stringify({ mdBytes, chunks: chunks.length, baseline, 
 db.close();
 process.exit(0);
 `;
-  return forkTsxWorker(worker, opts.gc ? ['--expose-gc', ...extraNodeArgs] : extraNodeArgs);
+  return forkTsxWorker(worker, extraNodeArgs);
 }
 
-// #334 nonce heap fixtures (synthetic [EXAMPLE] data). 16 hex chars, so sentinels with it parse as blocks.
-const HEAP_NONCE = '0123456789abcdef';
-const HEAP_PARA = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega 12 34 56 78 90\n';
-const HEAP_TABLE = (i: number): string => `[EXAMPLE] Table ${i}\n| Item | Cost |\n|---|---|\n| A | 1 |\n| B | 2 |\n| C | 3 |\n`;
-const heapBlock = (i: number): string => (i % 32 === 0 ? `## Section ${i}\n\n` : '') + HEAP_PARA.repeat(7) + '＃\n';
-const t1Table = (rows: number, i: number): string => ['| Item ＃ | Cost |', '|---|---|',
-  ...Array.from({ length: rows }, (_, j) => `| [EXAMPLE] r${j} | ${'v'.repeat(30)} ${i % 10} |`)].join('\n');
+// #334 / #426 nonce heap fixtures (synthetic [EXAMPLE] data): `__fixtures__/heapFixtures.ts`.
 
-/** Builds a 20 MiB (`target` bytes) fixture of one heap case; `param` is case (e)'s table count. */
-function heapFixture(kind: 'a' | 'b' | 'c' | 'c2' | 'd' | 'e' | 'f' | 'g', target = 20 * MiB, param = 0): string {
-  const parts: string[] = [];
-  let bytes = 0;
-  const add = (t: string): void => {
-    parts.push(t);
-    bytes += Buffer.byteLength(t);
-  };
-  let i = 0;
-  switch (kind) {
-    case 'a': // one real 3-row table every 16 blocks
-      for (; bytes < target; i++) {
-        add(heapBlock(i));
-        if (i % 16 === 15) add(HEAP_TABLE(i));
-      }
-      break;
-    case 'b': // half the fixture of minimal tables
-      for (; bytes < target / 2; i++) add(heapBlock(i));
-      while (bytes < target) add('| a | b |\n|---|---|\nx\n');
-      break;
-    case 'c': // only two-byte T1 tables of ~430 chars
-    case 'c2': // only two-byte T1 tables of ~2500 chars (split, built parts)
-      for (; bytes < target; i++) add((i % 32 === 0 ? `## Section ${i}\n\n` : '') + t1Table(kind === 'c' ? 8 : 48, i) + '\n\n');
-      break;
-    case 'd': { // 1746 pages of 2400 lines alternating "| | |" / "|||" (T2, empty prefix)
-      const run = Array.from({ length: 2400 }, (_, j) => (j % 2 === 0 ? '| | |' : '|||')).join('\n');
-      for (let p = 1; p <= 1746; p++) add(`## Page ${p}\n${run}\n`);
-      break;
-    }
-    case 'e': // `param` captioned 3-row tables, one after every second block, then plain blocks
-      for (let placed = 0; bytes < target; i++) {
-        add(heapBlock(i));
-        if (i % 2 === 1 && placed < param) {
-          add(HEAP_TABLE(i));
-          placed++;
-        }
-      }
-      break;
-    case 'f': // two-byte, CRLF throughout, a lone padded 4+-dash separator row per block (never a table)
-      for (; bytes < target; i++) {
-        add(((i % 32 === 0 ? `## Section ${i}\n\n` : '') + HEAP_PARA.repeat(7) + '＃\n| ---- | ---- |\n').replace(/\n/g, '\r\n'));
-      }
-      break;
-    case 'g': // per page: a recovered block (~900 chars, a fullwidth char per line) + 40-char caption + 3-row T1 table
-      for (let p = 1; bytes < target; p++) {
-        const inner = [`[Recovered lines, PDF p.${p}, low confidence]`,
-          ...Array.from({ length: 16 }, (_, j) => `line ${j} ＃ ${'w'.repeat(45)}`)];
-        const rid = p.toString(16).padStart(64, '0');
-        add(`## Page ${p}\n<!-- dm:block ${HEAP_NONCE} ${rid} -->\n${inner.join('\n')}\n<!-- /dm:block ${HEAP_NONCE} -->\n`
-          + `${'[EXAMPLE] Caption '.padEnd(40, 'k')}\n| Item | Cost |\n|---|---|\n| A | 1 |\n| B | 2 |\n| C | 3 |\n`);
-      }
-      break;
-  }
-  return parts.join('');
-}
-
-function runNonceHeapCase(kind: Parameters<typeof heapFixture>[0], param = 0, gc = false) {
+/** One 20 MiB heap case: `nonce` (default HEAP_NONCE; null = a `.md` upload) and fixture options (#426). */
+function runNonceHeapCase(kind: HeapKind, param = 0, nonce: string | null = HEAP_NONCE, fx: { twoByte?: boolean } = {}) {
   // nosemgrep: path-join-resolve-traversal -- per-file test DATA_DIR; kind is a fixed fixture name from this file
   const file = path.join(process.env.DATA_DIR!, `heap-334-${kind}.md`);
-  fs.writeFileSync(file, heapFixture(kind, 20 * MiB, param));
+  fs.writeFileSync(file, heapFixture(kind, 20 * MiB, { param, twoByte: fx.twoByte }));
   try {
-    return runHeapWorker(20, [], { nonce: HEAP_NONCE, fixture: file, gc });
+    return runHeapWorker(20, [], { ...(nonce === null ? {} : { nonce }), fixture: file });
   } finally {
     fs.rmSync(file, { force: true });
   }
@@ -1173,20 +1111,12 @@ describe('FifoSlot (#273 P0) and the recovery grep rule (appendix §B.3)', () =>
 });
 
 /**
- * #334 heap gate (owner decisions 2026-12-04: "Regression bound + follow-up", then "Live heap (forced GC)").
- * - (a) and (e), the realistic shapes: peak (no forced GC) <= HEAP_PER_MD_BYTE.
- * - (b), (c), (c2), (d), (f), (g): the LIVE heap (worker with --expose-gc, gc() before the baseline and before every
- *   sample) must be <= the pre-#334 live value + LIVE_HEAP_TOLERANCE. These fixtures already exceed 8 in the no-GC
- *   peak before #334 (short lines, one CRLF section, block-dense pages; tracked in #426), and their no-GC peak varies
- *   with GC timing, so only the live set is compared.
- * The baselines were measured with this worker's code (gc mode) run against master 51b99de in a HEAD worktree,
- * independent of #334: two runs each, the lower kept (the two runs agreed to 0.0001). Never derive them from the #334
- * implementation. LIVE_HEAP_TOLERANCE = 0.03 B/md byte is the run-to-run repeatability measured for this worker
- * (no-GC runs, 2026-12-04), set by the owner decision.
+ * #334 / #426 heap gate: every case's no-GC peak (`runHeapWorker`, no forced GC; the max over the samples after
+ * parseSections, after the join, after chunkSections and inside the stubbed add) is <= HEAP_PER_MD_BYTE (8), no
+ * allowance. #426 closed the overruns of (b), (c), (c2), (d), (f), (g) (they were gated on the live heap) and added
+ * the hostile shapes below (long and dense lines, whitespace-only lines, over-cap nonce lines, null-nonce runs,
+ * heading density at the cap, long section paths). A miss is a stop: the gate and the measurement never move.
  */
-const PRE334_LIVE_HEAP_RATIO = { b: 6.1144, c: 6.1003, c2: 6.1166, d: 3.1776, f: 6.0553, g: 7.8197 } as const;
-const LIVE_HEAP_TOLERANCE = 0.03;
-
 describe('#334 nonce heap cases (plan Phase 1, heap soundness)', () => {
   const ok = (r: ReturnType<typeof runHeapWorker>) => {
     expect(r.status, r.stderr).toBe(0);
@@ -1205,6 +1135,12 @@ describe('#334 nonce heap cases (plan Phase 1, heap soundness)', () => {
     expect(lhs).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE * caps.MAX_INDEX_MD_BYTES);
   });
 
+  it('#426: heapFixture(\'d\') at 20 MiB is byte-identical to the pre-move fixture (1746 pages, sha256 pinned at 95d6bc1), so the N 19206 / W 23998 asserts keep their meaning', () => {
+    const md = heapFixture('d', 20 * MiB);
+    expect(md.split('\n## Page ').length).toBe(1746);
+    expect(crypto.createHash('sha256').update(md).digest('hex')).toBe('1215bc4f16166941c73fe034f0c56a815777c431c76591a17c13e421cf3b884e');
+  });
+
   it('nonce heap worker (a), 20 MiB md with one real 3-row table every 16 blocks -> mode "captions", 0 warns, > 0 table chunks, heap ratio <= 8', () => {
     const rep = ok(runNonceHeapCase('a'));
     expect(rep.mode).toBe('captions');
@@ -1213,32 +1149,32 @@ describe('#334 nonce heap cases (plan Phase 1, heap soundness)', () => {
     expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 180_000);
 
-  it('nonce heap worker (b), 20 MiB md half filled with "| a | b |\\n|---|---|\\nx\\n" -> mode "off", one warn, live heap no worse than pre-#334 + 0.03 (#426)', () => {
-    const rep = ok(runNonceHeapCase('b', 0, true));
+  it('nonce heap worker (b), 20 MiB md half filled with "| a | b |\\n|---|---|\\nx\\n" -> mode "off", one warn, heap ratio <= 8 (#426)', () => {
+    const rep = ok(runNonceHeapCase('b', 0));
     expect(rep.mode).toBe('off');
     expect(rep.warns).toBe(1);
-    expect(maxRatio(rep)).toBeLessThanOrEqual(PRE334_LIVE_HEAP_RATIO.b + LIVE_HEAP_TOLERANCE);
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 180_000);
 
-  it('nonce heap worker (c), 20 MiB two-byte md of only T1 tables of ~430 chars -> mode "off" (H), one warn; (c2) same with 2500-char tables (split copies) -> mode "off"; live heap ratios no worse than pre-#334 + 0.03 (#426)', () => {
-    const rep = ok(runNonceHeapCase('c', 0, true));
+  it('nonce heap worker (c), 20 MiB two-byte md of only T1 tables of ~430 chars -> mode "off" (H), one warn; (c2) same with 2500-char tables (split copies) -> mode "off"; heap ratios <= 8 (#426)', () => {
+    const rep = ok(runNonceHeapCase('c', 0));
     expect(rep.mode).toBe('off');
     expect(rep.warns).toBe(1);
-    expect(maxRatio(rep)).toBeLessThanOrEqual(PRE334_LIVE_HEAP_RATIO.c + LIVE_HEAP_TOLERANCE);
-    const rep2 = ok(runNonceHeapCase('c2', 0, true));
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
+    const rep2 = ok(runNonceHeapCase('c2', 0));
     expect(rep2.mode).toBe('off');
     expect(rep2.warns).toBe(1);
-    expect(maxRatio(rep2)).toBeLessThanOrEqual(PRE334_LIVE_HEAP_RATIO.c2 + LIVE_HEAP_TOLERANCE);
+    expect(maxRatio(rep2)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 360_000);
 
-  it('nonce heap worker (d), 20 MiB md of 1746 pages "## Page i\\n" + 2400 lines alternating "| | |" / "|||" (T2, no label -> empty prefix: 10 slice parts of 1199 chars per page, 0 built chars) -> mode "captions", 0 warns, H = 0 (N 19206 < W 23998 when fullText = pages joined by "\\n"), heap ratio live heap no worse than pre-#334 + 0.03 (#426) (re-derived iteration 4, advisory 2)', () => {
-    const rep = ok(runNonceHeapCase('d', 0, true));
+  it('nonce heap worker (d), 20 MiB md of 1746 pages "## Page i\\n" + 2400 lines alternating "| | |" / "|||" (T2, no label -> empty prefix: 10 slice parts of 1199 chars per page, 0 built chars) -> mode "captions", 0 warns, H = 0 (N 19206 < W 23998 when fullText = pages joined by "\\n"), heap ratio heap ratio <= 8 (#426) (re-derived iteration 4, advisory 2)', () => {
+    const rep = ok(runNonceHeapCase('d', 0));
     expect(rep.mode).toBe('captions');
     expect(rep.warns).toBe(0);
     expect(rep.H).toBe(0);
     expect(rep.N).toBe(19206);
     expect(rep.W).toBe(23998);
-    expect(maxRatio(rep)).toBeLessThanOrEqual(PRE334_LIVE_HEAP_RATIO.d + LIVE_HEAP_TOLERANCE);
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 180_000);
 
   it('nonce heap worker (e), near budget: table density tuned so the captions pass ends with 0.85 x maxH <= H <= maxH -> mode "captions", heap ratio <= 8', () => {
@@ -1251,22 +1187,53 @@ describe('#334 nonce heap cases (plan Phase 1, heap soundness)', () => {
     expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 180_000);
 
-  it('nonce heap worker (f), worst input for both replaces: 20 MiB two-byte md, "\\r\\n" line ends throughout, every section with lone "| ---- | ---- |" rows (4+ dashes, padded; never a table); processUpload gets the nonce so parseSections normalises -> mode "captions", 0 table chunks, 0 warns, H = 0; heap sampled by opts.heapProbe right after the join and at the existing points: max live ratio (forced gc) no worse than pre-#334 + 0.03 (#426; owner decision 2026-12-04 replaced the <= 8 bound) (iteration 5, item 1c/1d)', () => {
-    // With "\r\n" everywhere no heading matches (`.` does not match `\r`), so the md is one section: a valid worst case
-    // for the join peak, but it does not exercise per-section transients (implementation note).
-    const rep = ok(runNonceHeapCase('f', 0, true));
+  it('nonce heap worker (f), worst input for both replaces: 20 MiB two-byte md, "\\r\\n" line ends throughout, every section with lone "| ---- | ---- |" rows (4+ dashes, padded; never a table); processUpload gets the nonce so parseSections normalises -> mode "captions", 0 table chunks, 0 warns, H = 0; heap sampled by opts.heapProbe right after the join and at the existing points: heap ratio <= 8 (#426) (iteration 5, item 1c/1d)', () => {
+    // On processUpload the CRLF is gone before parsing (#426: stripped on the read Buffer), so this md parses into 654
+    // sections at 20 MiB; only reindexFromMarkdown (no CRLF step) would see it as one section.
+    const rep = ok(runNonceHeapCase('f', 0));
     expect(rep.mode).toBe('captions');
     expect(rep.tables).toBe(0);
     expect(rep.warns).toBe(0);
     expect(rep.H).toBe(0);
     expect(rep.ratio_after_join).toBeGreaterThan(0);
-    expect(maxRatio(rep)).toBeLessThanOrEqual(PRE334_LIVE_HEAP_RATIO.f + LIVE_HEAP_TOLERANCE);
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 180_000);
 
-  it('nonce heap worker (g), block-dense: 20 MiB two-byte md, each page "## Page i\\n" + a recovered block (~900 chars, one fullwidth char per line) + 40-char caption line + 3-row T1 table -> H trips in captions and noCaptions -> mode "off", 1 warn, heap ratio live heap no worse than pre-#334 + 0.03 (#426) (iteration 4, advisory 3)', () => {
-    const rep = ok(runNonceHeapCase('g', 0, true));
+  it('nonce heap worker (g), block-dense: 20 MiB two-byte md, each page "## Page i\\n" + a recovered block (~900 chars, one fullwidth char per line) + 40-char caption line + 3-row T1 table -> H trips in captions and noCaptions -> mode "off", 1 warn, heap ratio heap ratio <= 8 (#426) (iteration 4, advisory 3)', () => {
+    const rep = ok(runNonceHeapCase('g', 0));
     expect(rep.mode).toBe('off');
     expect(rep.warns).toBe(1);
-    expect(maxRatio(rep)).toBeLessThanOrEqual(PRE334_LIVE_HEAP_RATIO.g + LIVE_HEAP_TOLERANCE);
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
   }, 180_000);
+  // #426 hostile shapes (synthetic [EXAMPLE] data, `__fixtures__/heapFixtures.ts`), each <= 8 with no allowance.
+  // Mode and warns are as observed on the first run of the #426 code.
+  const hostile = (kind: HeapKind, nonce: string | null, twoByte: boolean, mode: string | null, warns: number) => {
+    const rep = ok(runNonceHeapCase(kind, 0, nonce, { twoByte }));
+    expect(rep.mode).toBe(mode);
+    expect(rep.warns).toBe(warns);
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
+  };
+  const N426 = HEAP_NONCE;
+  it('#426 (h) nonce: one headerless section, a 70 000-char line, then two-byte short lines with a padded 4-dash row per 64 (compactSeparatorRows over-cap branch) -> mode "captions", 0 warns, heap ratio <= 8', () => hostile('h', N426, false, 'captions', 0), 180_000);
+  it('#426 (i) nonce: shape d where every line changes ("|  | |" / "|||\\r\\r") -> heap ratio <= 8', () => hostile('i', N426, false, 'captions', 0), 180_000);
+  it('#426 (i2) nonce: "  " / " \\t" lines only, no headings (no chunks) -> heap ratio <= 8', () => hostile('i2', N426, false, null, 0), 180_000);
+  it('#426 (i2u) nonce: i2 plus one U+FF03 line per 64 (two-byte) -> heap ratio <= 8', () => hostile('i2u', N426, false, 'captions', 0), 180_000);
+  it('#426 (il) nonce, one-byte: 65 535-char "a  " lines -> heap ratio <= 8', () => hostile('il', N426, false, 'captions', 0), 180_000);
+  it('#426 (il) nonce, two-byte -> heap ratio <= 8', () => hostile('il', N426, true, 'captions', 0), 180_000);
+  it('#426 (jwn) nonce: half "  " lines, then one ~10 MiB "a  " line (over-cap nonce line, streamed) -> heap ratio <= 8', () => hostile('jwn', N426, false, 'captions', 0), 180_000);
+  it('#426 (jb) null nonce: shape b with a double space in every table line -> heap ratio <= 8', () => hostile('jb', null, false, null, 0), 180_000);
+  it('#426 (jd) null nonce: shape d with a double space in every table line -> heap ratio <= 8', () => hostile('jd', null, false, null, 0), 180_000);
+  it('#426 (jw) null nonce: half "  " lines, then one ~10 MiB "a  " line -> heap ratio <= 8', () => hostile('jw', null, false, null, 0), 180_000);
+  it('#426 (jl) null nonce, one-byte: 20-64 KiB lines dense with "  " runs -> heap ratio <= 8', () => hostile('jl', null, false, null, 0), 180_000);
+  it('#426 (jl) null nonce, two-byte -> heap ratio <= 8', () => hostile('jl', null, true, null, 0), 180_000);
+  it('#426 (k) nonce: H1/H2 lines exactly at the heading cap max(4096, len/256) -> heap ratio <= 8', () => hostile('k', N426, false, 'captions', 0), 180_000);
+  it('#426 (k) null nonce, at the heading cap -> heap ratio <= 8', () => hostile('k', null, false, null, 0), 180_000);
+  it('#426 (k-longpath) nonce, one-byte 500-char H1, H2 count at the cap -> heap ratio <= 8', () => hostile('k-longpath', N426, false, 'captions', 0), 180_000);
+  it('#426 (k-longpath) nonce, two-byte H1 -> heap ratio <= 8', () => hostile('k-longpath', N426, true, 'captions', 0), 180_000);
+  it('#426 (k-longpath) null nonce, one-byte H1 -> heap ratio <= 8', () => hostile('k-longpath', null, false, null, 0), 180_000);
+  it('#426 (k-longpath) null nonce, two-byte H1 -> heap ratio <= 8', () => hostile('k-longpath', null, true, null, 0), 180_000);
+  it('#426 (k-longH2) nonce, one-byte: 640-char sections under distinct 500-char H2s (paths 1000 chars) -> mode "off", 1 warn, heap ratio <= 8', () => hostile('k-longH2', N426, false, 'off', 1), 180_000);
+  it('#426 (k-longH2) nonce, two-byte H1 -> mode "off", 1 warn, heap ratio <= 8', () => hostile('k-longH2', N426, true, 'off', 1), 180_000);
+  it('#426 (k-longH2) null nonce, one-byte H1 -> heap ratio <= 8', () => hostile('k-longH2', null, false, null, 0), 180_000);
+  it('#426 (k-longH2) null nonce, two-byte H1 -> heap ratio <= 8', () => hostile('k-longH2', null, true, null, 0), 180_000);
 });

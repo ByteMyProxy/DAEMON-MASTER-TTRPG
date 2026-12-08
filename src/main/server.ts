@@ -13,7 +13,7 @@ import { CharacterManager } from './services/character/CharacterManager.js';
 import { SessionManager } from './services/campaign/SessionManager.js';
 import { ChromaDBService } from './services/rag/chromadb.js';
 import { PDFExtractor } from './services/pdf/PDFExtractor.js';
-import { MarkdownExtractor } from './services/markdown/MarkdownExtractor.js';
+import { HEADING_CAP_ERROR, MarkdownExtractor } from './services/markdown/MarkdownExtractor.js';
 import { VectorizationService } from './services/rag/VectorizationService.js';
 import { LLMClient } from './services/llm/LLMClient.js';
 import { EntityExtractor } from './services/rag/EntityExtractor.js';
@@ -858,6 +858,7 @@ app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     'file required',
     'Invalid sourcebook ID format',
     CATEGORY_ERROR,
+    HEADING_CAP_ERROR,
     'Re-extraction already in progress',
     'categories must be an array of valid category names',
   ]);

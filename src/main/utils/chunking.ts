@@ -5,7 +5,7 @@
  * overlapping chunks suitable for vector embedding.
  */
 
-import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE, PAGE_MARKER_RE } from '../services/recovery/types.js';
+import { PAGE_MARKER_RE } from '../services/recovery/types.js';
 
 export interface ChunkingConfig {
   chunkSize: number;      // Target characters per chunk (default: 1024)
@@ -39,6 +39,11 @@ export interface ChunkOptions {
   blockNonce: string | null;
   /** #334 (test-only): called once per call, with no arguments, right after the full text is joined (heap probe). */
   heapProbe?: () => void;
+  /**
+   * #426: the text the sections were sliced from, expected to equal the section texts joined with `\n`. It is
+   * verified (`matchesJoin`, linear, no allocation) before use and then reused as the full text instead of a join.
+   */
+  sourceText?: string;
 }
 
 /** #273 (D7): a recovered block of at most this many characters is one chunk; a larger one is split on rows. */
@@ -58,8 +63,105 @@ function isSeparatorRow(line: string): boolean {
   return line.length <= SEPARATOR_LINE_MAX_CHARS && SEPARATOR_ROW_RE.test(line);
 }
 
+// #426: per-call regex literals hoisted to module constants (same source and flags). The `/g` ones are used only
+// through `String.prototype.replace` (which resets `lastIndex`), never `.test`/`.exec`.
+const DASH_RUN_G_RE = /-{3,}/g;
+const WS_RUN_RE = /[ \t]{2,}/;
+const WS_RUN_G_RE = /[ \t]{2,}/g;
+const CR_END_RE = /\r(?=\n|$)/;
+const CR_STRIP_G_RE = /(?<!\r)\r+(?=\n|$)/g;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const TWO_BYTE_RE = /[^\x00-\xff]/;
+
 function compactSeparatorRow(line: string): string {
-  return isSeparatorRow(line) ? line.replace(/-{3,}/g, '---') : line;
+  return isSeparatorRow(line) ? line.replace(DASH_RUN_G_RE, '---') : line;
+}
+
+/** #426: whole-text builds go through this writer: parts are joined every `WRITER_BATCH_PARTS` (batches of a few tens
+ * of KB, reclaimed by scavenges) and the batches once at `finish()`; never one large join of many small parts. */
+const WRITER_BATCH_PARTS = 8192;
+
+export interface TextWriter {
+  push(s: string): void;
+  finish(): string;
+}
+
+/** #426: a fresh batched writer (no module-level reuse). */
+export function textWriter(): TextWriter {
+  let parts: string[] = [];
+  const batches: string[] = [];
+  return {
+    push(s: string): void {
+      parts.push(s);
+      if (parts.length >= WRITER_BATCH_PARTS) {
+        batches.push(parts.join(''));
+        parts = [];
+      }
+    },
+    finish(): string {
+      if (parts.length > 0) {
+        batches.push(parts.join(''));
+        parts = [];
+      }
+      return batches.length === 0 ? '' : batches.length === 1 ? batches[0] : batches.join('');
+    },
+  };
+}
+
+const isBlankOrTab = (c: number): boolean => c === 0x20 || c === 0x09;
+
+/**
+ * #426: the only whitespace-collapse primitive of whole-text builds. One charCodeAt pass over `src[a, b)` pushes the
+ * unchanged segments as slices and one `' '` per maximal `[ \t]` run of length >= 2 (exactly what
+ * `replace(/[ \t]{2,}/g, ' ')` does; `[ \t]` excludes `\n`, so per-line results concatenate to the whole-text
+ * replace). Never a regex, never a whole-line copy: a kept global-regex replace result is a ~16 B/char rope.
+ */
+export function pushCollapsedRuns(w: TextWriter, src: string, a: number, b: number): void {
+  let seg = a;
+  let i = a;
+  while (i < b) {
+    if (isBlankOrTab(src.charCodeAt(i))) {
+      let j = i + 1;
+      while (j < b && isBlankOrTab(src.charCodeAt(j))) j++;
+      if (j - i >= 2) {
+        if (i > seg) w.push(src.slice(seg, i));
+        w.push(' ');
+        seg = j;
+      }
+      i = j;
+    } else {
+      i++;
+    }
+  }
+  if (b > seg) w.push(src.slice(seg, b));
+}
+
+/** #426: total length removed by collapsing the maximal `[ \t]` runs of `src[a, b)` (zero allocation). */
+function collapsedReduction(src: string, a: number, b: number): number {
+  let red = 0;
+  let i = a;
+  while (i < b) {
+    if (isBlankOrTab(src.charCodeAt(i))) {
+      let j = i + 1;
+      while (j < b && isBlankOrTab(src.charCodeAt(j))) j++;
+      if (j - i >= 2) red += j - i - 1;
+      i = j;
+    } else {
+      i++;
+    }
+  }
+  return red;
+}
+
+/** #426: `src[a, b)` holds a `[ \t]{2,}` run (bounded charCodeAt loop). */
+function hasWsRun(src: string, a: number, b: number): boolean {
+  let prev = false;
+  for (let i = a; i < b; i++) {
+    const ws = isBlankOrTab(src.charCodeAt(i));
+    if (ws && prev) return true;
+    prev = ws;
+  }
+  return false;
 }
 
 export interface BlockSpan {
@@ -72,34 +174,84 @@ export interface BlockSpan {
   inner: string[];
 }
 
+/** #426: a recovered block as offsets only (the inner text is `fullText.slice(innerStart, innerEnd)`). */
+export interface BlockOffsets {
+  start: number;
+  end: number;
+  /** Offset of the 64-char region id in the full text (sliced only when a chunk is materialised). */
+  regionAt: number;
+  /** Inner text range; empty when `innerStart >= innerEnd`. */
+  innerStart: number;
+  innerEnd: number;
+}
+
+/** The nonce shape both sentinel patterns capture (`[0-9a-f]{16}`). */
+const HEX16_RE = /^[0-9a-f]{16}$/;
+const SENTINEL_TAIL = ' -->';
+const REGION_ID_CHARS = 64;
+
+function isLowerHexRun(s: string, from: number, count: number): boolean {
+  for (let i = from; i < from + count; i++) {
+    const c = s.charCodeAt(i);
+    if (!((c >= 0x30 && c <= 0x39) || (c >= 0x61 && c <= 0x66))) return false;
+  }
+  return true;
+}
+
 /**
- * Find the recovered blocks whose sentinels carry `nonce` (appendix C.1). Detection is by sentinel only: a visible
- * `[Recovered ...]` label without sentinels, or sentinels with another nonce, is plain text. An open sentinel with no
- * matching close (or followed by another open first) is plain text too.
+ * Find the recovered blocks whose sentinels carry `nonce` (appendix C.1), as offsets (#426; exported for the identity
+ * test and the heap worker only). Detection is by sentinel only: a visible `[Recovered ...]` label without sentinels,
+ * or sentinels with another nonce, is plain text. An open sentinel with no matching close (or followed by another
+ * open first) is plain text too.
+ * #426: the line tests are exact, allocation-free forms of `BLOCK_OPEN_RE` / `BLOCK_CLOSE_RE` with capture 1 equal to
+ * `nonce` (`types.ts`): only a line starting with `<` is looked at, by length and `startsWith`; the 64-char region id
+ * is kept as an offset. A nonce that is not 16 lowercase hex chars can never equal capture 1, so it finds no block.
  */
-export function findBlocks(fullText: string, nonce: string): BlockSpan[] {
-  const blocks: BlockSpan[] = [];
-  let open: { start: number; regionId: string; innerFrom: number } | null = null;
+export function findBlockSpans(fullText: string, nonce: string): BlockOffsets[] {
+  const blocks: BlockOffsets[] = [];
+  if (!HEX16_RE.test(nonce)) return blocks;
+  const openPrefix = `<!-- dm:block ${nonce} `;
+  const openLen = openPrefix.length + REGION_ID_CHARS + SENTINEL_TAIL.length;
+  const closeLine = `<!-- /dm:block ${nonce}${SENTINEL_TAIL}`;
+  let openStart = -1;
+  let openRegion = 0;
+  let innerFrom = 0;
   let pos = 0;
   while (pos <= fullText.length) {
     const nl = fullText.indexOf('\n', pos);
     const lineEnd = nl === -1 ? fullText.length : nl;
-    const line = fullText.slice(pos, lineEnd);
-    const openMatch = BLOCK_OPEN_RE.exec(line);
-    if (openMatch && openMatch[1] === nonce) {
-      open = { start: pos, regionId: openMatch[2], innerFrom: lineEnd + 1 };
-    } else if (open) {
-      const closeMatch = BLOCK_CLOSE_RE.exec(line);
-      if (closeMatch && closeMatch[1] === nonce) {
-        const innerText = open.innerFrom <= pos - 1 ? fullText.slice(open.innerFrom, pos - 1) : '';
-        blocks.push({ start: open.start, end: lineEnd, regionId: open.regionId, inner: innerText === '' ? [] : innerText.split('\n') });
-        open = null;
+    if (fullText.charCodeAt(pos) === 0x3c) {
+      const len = lineEnd - pos;
+      const idAt = pos + openPrefix.length;
+      if (len === openLen && fullText.startsWith(openPrefix, pos) && isLowerHexRun(fullText, idAt, REGION_ID_CHARS)
+        && fullText.startsWith(SENTINEL_TAIL, idAt + REGION_ID_CHARS)) {
+        openStart = pos;
+        openRegion = idAt;
+        innerFrom = lineEnd + 1;
+      } else if (openStart >= 0 && len === closeLine.length && fullText.startsWith(closeLine, pos)) {
+        blocks.push({ start: openStart, end: lineEnd, regionAt: openRegion, innerStart: innerFrom, innerEnd: Math.max(innerFrom, pos - 1) });
+        openStart = -1;
       }
     }
     if (nl === -1) break;
     pos = nl + 1;
   }
   return blocks;
+}
+
+const blockInner = (fullText: string, b: BlockOffsets): string =>
+  b.innerStart < b.innerEnd ? fullText.slice(b.innerStart, b.innerEnd) : '';
+const blockRegionId = (fullText: string, b: BlockOffsets): string => fullText.slice(b.regionAt, b.regionAt + REGION_ID_CHARS);
+
+/**
+ * Find the recovered blocks whose sentinels carry `nonce`, with their inner lines (public API, used by
+ * `llmAssist/replace.ts`; same output as before #426).
+ */
+export function findBlocks(fullText: string, nonce: string): BlockSpan[] {
+  return findBlockSpans(fullText, nonce).map((b) => {
+    const innerText = blockInner(fullText, b);
+    return { start: b.start, end: b.end, regionId: blockRegionId(fullText, b), inner: innerText === '' ? [] : innerText.split('\n') };
+  });
 }
 
 /** Offsets and values of the `## Page N` marker lines (N >= 1) in the full text, in order. */
@@ -109,7 +261,8 @@ function findPageMarkers(fullText: string): Array<{ pos: number; page: number }>
   while (pos < fullText.length) {
     const nl = fullText.indexOf('\n', pos);
     const lineEnd = nl === -1 ? fullText.length : nl;
-    const m = PAGE_MARKER_RE.exec(fullText.slice(pos, lineEnd));
+    // #426: the marker pattern starts `^## `, so only a line starting with '#' is sliced.
+    const m = fullText.charCodeAt(pos) === 0x23 ? PAGE_MARKER_RE.exec(fullText.slice(pos, lineEnd)) : null;
     if (m) {
       const page = Number(m[1]);
       if (Number.isInteger(page) && page >= 1) markers.push({ pos, page });
@@ -125,9 +278,23 @@ function findPageMarkers(fullText: string): Array<{ pos: number; page: number }>
  * line is the label; when lines 2-3 are a table header and separator row they are the header. Every part repeats the
  * label and the header; a single row longer than the remaining room is cut by characters.
  */
-function splitBlock(inner: string[]): string[] {
-  const lines = inner.map(compactSeparatorRow);
-  const whole = lines.join('\n');
+function splitBlock(innerText: string): string[] {
+  // #426: only a line starting with '|' can change under compactSeparatorRow; when none does, the inner slice is the
+  // whole text (no split, no join).
+  let changes = false;
+  for (let pos = 0; pos < innerText.length && !changes;) {
+    const nl = innerText.indexOf('\n', pos);
+    const end = nl === -1 ? innerText.length : nl;
+    if (innerText.charCodeAt(pos) === 0x7c && end - pos <= SEPARATOR_LINE_MAX_CHARS) {
+      const line = innerText.slice(pos, end);
+      changes = compactSeparatorRow(line) !== line;
+    }
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  if (!changes && innerText.length <= RECOVERED_BLOCK_MAX_CHARS) return innerText.trim().length === 0 ? [] : [innerText];
+  const lines = (innerText === '' ? [] : innerText.split('\n')).map(compactSeparatorRow);
+  const whole = changes ? lines.join('\n') : innerText;
   if (whole.length <= RECOVERED_BLOCK_MAX_CHARS) return whole.trim().length === 0 ? [] : [whole];
 
   const hasHeader = lines.length >= 3 && lines[1].startsWith('|') && isSeparatorRow(lines[2]);
@@ -168,7 +335,7 @@ function splitBlock(inner: string[]): string[] {
  *  #334: guarded, so an unchanged text is returned as the same string (no copy); same output as before.
  */
 function normalizeTableWhitespace(text: string): string {
-  return /[ \t]{2,}/.test(text) ? text.replace(/[ \t]{2,}/g, ' ') : text;
+  return WS_RUN_RE.test(text) ? text.replace(WS_RUN_G_RE, ' ') : text;
 }
 
 /**
@@ -193,18 +360,34 @@ function hasOverlongLine(t: string): boolean {
   }
 }
 
+const compactRow = (r: string): string => r.replace(DASH_RUN_G_RE, '---');
+
 function compactSeparatorRows(t: string): string {
   if (!hasOverlongLine(t)) {
-    return SEP_CHANGE_RE.test(t) ? t.replace(SEP_ROW_G_RE, (r) => r.replace(/-{3,}/g, '---')) : t;
+    return SEP_CHANGE_RE.test(t) ? t.replace(SEP_ROW_G_RE, compactRow) : t;
   }
-  // Hostile input only: test each bounded line on its own; an over-long line is kept as it is.
-  let changed = false;
-  const lines = t.split('\n').map((line) => {
-    if (line.length > SEPARATOR_LINE_MAX_CHARS || !SEP_CHANGE_RE.test(line)) return line;
-    changed = true;
-    return line.replace(SEP_ROW_G_RE, (r) => r.replace(/-{3,}/g, '---'));
-  });
-  return changed ? lines.join('\n') : t;
+  // Hostile input only: test each bounded line on its own; an over-long line is kept as it is. #426: no split; the
+  // batched writer gets maximal unchanged runs as slices and each changed line's replacement.
+  let w: TextWriter | null = null;
+  let runStart = 0;
+  for (let pos = 0; ;) {
+    const nl = t.indexOf('\n', pos);
+    const end = nl === -1 ? t.length : nl;
+    if (end - pos <= SEPARATOR_LINE_MAX_CHARS) {
+      const line = t.slice(pos, end);
+      if (SEP_CHANGE_RE.test(line)) {
+        w ??= textWriter();
+        if (pos > runStart) w.push(t.slice(runStart, pos));
+        w.push(line.replace(SEP_ROW_G_RE, compactRow));
+        runStart = end;
+      }
+    }
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  if (w === null) return t;
+  if (t.length > runStart) w.push(t.slice(runStart));
+  return w.finish();
 }
 
 /**
@@ -214,17 +397,110 @@ function compactSeparatorRows(t: string): string {
  */
 export function normalizeNonceSection(text: string): string {
   let t = normalizeTableWhitespace(text);
-  if (/\r(?=\n|$)/.test(t)) t = t.replace(/(?<!\r)\r+(?=\n|$)/g, '');
+  if (CR_END_RE.test(t)) t = t.replace(CR_STRIP_G_RE, '');
   t = compactSeparatorRows(t);
   return t;
 }
 
+/**
+ * #426: whether `normalizeNonceSection` changes the line `s[start, end)` (no `\n` inside). One bounded charCodeAt
+ * loop records a `[ \t]{2,}` run, a final `\r`, a `|` and a 4-dash run; a run or a final `\r` changes the line.
+ * Otherwise only a line holding `|` and `----` within `SEPARATOR_LINE_MAX_CHARS` is sliced and tested with
+ * `SEP_CHANGE_RE` (a sticky test at the line start is not equivalent: under `m`, `^` also matches after an inner `\r`
+ * or U+2028, e.g. `'abc\r|----|'`).
+ */
+export function lineNeedsChange(s: string, start: number, end: number): boolean {
+  if (end > start && s.charCodeAt(end - 1) === 0x0d) return true;
+  let prevWs = false;
+  let pipe = false;
+  let dashes = 0;
+  let dash4 = false;
+  for (let i = start; i < end; i++) {
+    const c = s.charCodeAt(i);
+    const ws = c === 0x20 || c === 0x09;
+    if (ws && prevWs) return true;
+    prevWs = ws;
+    if (c === 0x7c) pipe = true;
+    if (c === 0x2d) {
+      if (++dashes >= 4) dash4 = true;
+    } else {
+      dashes = 0;
+    }
+  }
+  return pipe && dash4 && end - start <= SEPARATOR_LINE_MAX_CHARS && SEP_CHANGE_RE.test(s.slice(start, end));
+}
+
+/** #426: some line of `t` satisfies `lineNeedsChange` (i.e. `normalizeNonceSection(t) !== t`). */
+export function nonceSectionNeedsChange(t: string): boolean {
+  for (let pos = 0; ;) {
+    const nl = t.indexOf('\n', pos);
+    const end = nl === -1 ? t.length : nl;
+    if (lineNeedsChange(t, pos, end)) return true;
+    if (nl === -1) return false;
+    pos = nl + 1;
+  }
+}
+
+/**
+ * #426: pushes `normalizeNonceSection(s.slice(a, b))` for one line `s[a, b)` (no `\n` inside) into `w` and returns
+ * the pushed length. The single code site of the over-cap rule: a line of at most `SEPARATOR_LINE_MAX_CHARS` goes
+ * through `normalizeNonceSection`; a longer one runs its three steps by hand in the same order: (a) run collapse,
+ * (b) strip of the maximal trailing `\r` run, (c) separator compaction only when the length after (a) AND (b) is
+ * within the cap (what `hasOverlongLine` sees). The length is pre-counted without allocation; an over-cap result
+ * streams into `w` (compaction cannot apply), else a bounded local string (<= 64 KiB) is compacted and pushed.
+ */
+export function normalizeNonceLine(w: TextWriter, s: string, a: number, b: number): number {
+  if (b - a <= SEPARATOR_LINE_MAX_CHARS) {
+    const t = normalizeNonceSection(s.slice(a, b));
+    w.push(t);
+    return t.length;
+  }
+  let r = b;
+  while (r > a && s.charCodeAt(r - 1) === 0x0d) r--;
+  const len = r - a - collapsedReduction(s, a, r);
+  if (len > SEPARATOR_LINE_MAX_CHARS) {
+    pushCollapsedRuns(w, s, a, r);
+    return len;
+  }
+  const local = textWriter();
+  pushCollapsedRuns(local, s, a, r);
+  let t = local.finish();
+  if (SEP_CHANGE_RE.test(t)) t = t.replace(SEP_ROW_G_RE, compactRow);
+  w.push(t);
+  return t.length;
+}
+
+/** #426: `src` equals `texts.join('\n')` (length check, then `startsWith` per text; linear, no allocation). */
+export function matchesJoin(src: string, texts: readonly string[]): boolean {
+  let total = texts.length === 0 ? 0 : texts.length - 1;
+  for (const t of texts) total += t.length;
+  if (total !== src.length) return false;
+  let off = 0;
+  for (let i = 0; i < texts.length; i++) {
+    if (i > 0) {
+      if (src.charCodeAt(off) !== 10) return false;
+      off++;
+    }
+    if (!src.startsWith(texts[i], off)) return false;
+    off += texts[i].length;
+  }
+  return true;
+}
+
 interface SectionOffset { start: number; end: number; section: number }
 
-/** Joins the normalised sections; `normalizedTexts` dies with this frame (only the two results are returned). */
-function buildFullText(sections: Section[], nonce: string | null): { fullText: string; sectionOffsets: SectionOffset[] } {
+/**
+ * Joins the normalised sections; `normalizedTexts` dies with this frame (only the two results are returned).
+ * #426: with a verified `sourceText` no whole-text join is made: a nonce book reuses it (its sections are already
+ * normalised slices of it); a null-nonce book whose sections are raw slices of it is collapsed line by line into the
+ * batched writer (unchanged lines as one slice per run, changed lines through `pushCollapsedRuns`).
+ */
+function buildFullText(sections: Section[], nonce: string | null, src?: string): { fullText: string; sectionOffsets: SectionOffset[] } {
+  if (nonce === null && src !== undefined && sections.length > 0 && matchesJoin(src, sections.map((s) => s.text))) {
+    return collapseSourceText(sections, src);
+  }
   const normalizedTexts = sections.map(s => (nonce !== null ? normalizeNonceSection(s.text) : normalizeTableWhitespace(s.text)));
-  const fullText = normalizedTexts.join('\n');
+  const fullText = nonce !== null && src !== undefined && matchesJoin(src, normalizedTexts) ? src : normalizedTexts.join('\n');
   // Use normalizedTexts[i].length (not s.text.length) so offsets stay in sync with fullText, which is built from
   // normalized text. Mismatching lengths cause chunks from table-heavy sections to be assigned wrong section_start
   // values (issue #213).
@@ -236,6 +512,39 @@ function buildFullText(sections: Section[], nonce: string | null): { fullText: s
     offset += len + 1; // +1 for newline
   }
   return { fullText, sectionOffsets };
+}
+
+/** #426: the null-nonce full text of sections that are raw slices of `src` (verified by the caller). */
+function collapseSourceText(sections: Section[], src: string): { fullText: string; sectionOffsets: SectionOffset[] } {
+  const sectionOffsets: SectionOffset[] = [];
+  let w: TextWriter | null = null;
+  let runStart = 0;
+  let srcOff = 0;
+  let outOff = 0;
+  for (let i = 0; i < sections.length; i++) {
+    const a = srcOff;
+    const b = a + sections[i].text.length;
+    let len = b - a;
+    for (let pos = a; ;) {
+      const nl = src.indexOf('\n', pos);
+      const end = nl === -1 || nl > b ? b : nl;
+      if (hasWsRun(src, pos, end)) {
+        w ??= textWriter();
+        if (pos > runStart) w.push(src.slice(runStart, pos));
+        len -= collapsedReduction(src, pos, end);
+        pushCollapsedRuns(w, src, pos, end);
+        runStart = end;
+      }
+      if (end >= b) break;
+      pos = end + 1;
+    }
+    sectionOffsets.push({ start: outOff, end: outOff + len, section: sections[i].index });
+    outOff += len + 1;
+    srcOff = b + 1;
+  }
+  if (w === null) return { fullText: src, sectionOffsets };
+  if (src.length > runStart) w.push(src.slice(runStart));
+  return { fullText: w.finish(), sectionOffsets };
 }
 
 /** Index of the last element whose `key` is <= `value` (`strict`: < `value`) in an ascending array; -1 when none. */
@@ -415,7 +724,7 @@ export class DocumentChunker {
   public chunkSections(sections: Section[], opts?: ChunkOptions): RawChunk[] {
     this.lastTableReport = null;
     const nonce = opts?.blockNonce ?? null;
-    const { fullText, sectionOffsets } = buildFullText(sections, nonce);
+    const { fullText, sectionOffsets } = buildFullText(sections, nonce, opts?.sourceText);
     const probe = opts?.heapProbe;
     if (probe) probe();
     if (fullText.trim().length === 0) return [];
@@ -485,7 +794,7 @@ export class DocumentChunker {
 
     // Plain segments (windowed by #273 when non-blank) and recovered blocks, in order, as (start, end, block index or
     // -1) triples in a typed array (no per-segment objects).
-    const blocks = findBlocks(fullText, nonce);
+    const blocks = findBlockSpans(fullText, nonce);
     const segs = new Int32Array((2 * blocks.length + 1) * 3);
     let segCount = 0;
     const addSeg = (start: number, end: number, blockIndex: number): void => {
@@ -507,15 +816,16 @@ export class DocumentChunker {
     }
 
     // Block chunks are the same in every mode: split once, when the output is materialised.
-    const pushBlock = (chunks: RawChunk[], block: BlockSpan): void => {
+    const pushBlock = (chunks: RawChunk[], block: BlockOffsets): void => {
       const { sectionStart, sectionEnd } = sectionRange(block.start, block.end);
-      for (const content of splitBlock(block.inner)) {
+      const regionId = blockRegionId(fullText, block);
+      for (const content of splitBlock(blockInner(fullText, block))) {
         chunks.push(withPages({
           content,
           section_start: sectionStart,
           section_end: sectionEnd,
           token_count: Math.ceil(content.length / 4),
-          region_ids: [block.regionId],
+          region_ids: [regionId],
         }, block.start, block.end));
       }
     };
@@ -526,7 +836,7 @@ export class DocumentChunker {
     };
 
     // Budget pre-pass over the ranges the tables-off pass windows: byte lengths only, no RawChunk objects.
-    const ascii = !/[^\x00-\x7f]/.test(fullText);
+    const ascii = !NON_ASCII_RE.test(fullText);
     const bytesOf = (s: number, e: number): number => (ascii ? e - s : utf8Length(fullText, s, e));
     let W = 0;
     let P = 0;
@@ -544,7 +854,7 @@ export class DocumentChunker {
       }
     }
     const M = Buffer.byteLength(fullText);
-    const f = /[^\x00-\xff]/.test(fullText) ? 2 : 1;
+    const f = TWO_BYTE_RE.test(fullText) ? 2 : 1;
     const maxN = 2 * W + TABLE_COUNT_SLACK;
     const maxB = B0 + TABLE_BYTE_SLACK + Math.ceil(P / 8);
     const maxH = Math.ceil(TABLE_HEAP_COEFF * M) + TABLE_HEAP_SLACK_BYTES;

@@ -2,7 +2,9 @@ import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs/promises';
 import { DatabaseService } from '../database/sqlite.js';
-import { DocumentChunker, normalizeNonceSection, type Section } from '../../utils/chunking.js';
+import {
+  DocumentChunker, lineNeedsChange, normalizeNonceLine, normalizeNonceSection, textWriter, type Section, type TextWriter,
+} from '../../utils/chunking.js';
 import { PAGE_MARKER_RE } from '../recovery/types.js';
 import { ValidationError, PayloadTooLargeError, ConflictError } from '../../../shared/errors.js';
 import type { RAGDocument, TextChunk, DocumentScope } from '../../../shared/types/rag.js';
@@ -18,7 +20,42 @@ export interface MarkdownExtractorConfig {
 
 /** The stored documents.file_hash: sha256 hex of the LF-normalized markdown (#289 DELETE compares staging to it). */
 export function markdownFileHash(markdownText: string): string {
-  return crypto.createHash('sha256').update(markdownText.replace(/\r\n/g, '\n')).digest('hex');
+  // #426: same digest as `update(markdownText.replace(/\r\n/g, '\n'))`, without building the replaced copy (a
+  // many-match global replace result is a ~16 B/char rope): the segments between "\r\n" pairs are hashed in order
+  // with one "\n" per pair. A split never falls inside a surrogate pair ("\r" and "\n" are not surrogates).
+  const hash = crypto.createHash('sha256');
+  let from = 0;
+  for (let at = markdownText.indexOf('\r\n'); at !== -1; at = markdownText.indexOf('\r\n', from)) {
+    if (at > from) hash.update(markdownText.slice(from, at));
+    hash.update('\n');
+    from = at + 2;
+  }
+  hash.update(from === 0 ? markdownText : markdownText.slice(from));
+  return hash.digest('hex');
+}
+
+/**
+ * #426: drops each 0x0D byte that sits right before a 0x0A (CRLF -> LF) in place and returns the compacted view, or
+ * `buf` itself when it holds no CRLF. Applied only to the private read Buffer, before the fatal decode, so no second
+ * whole-md string (a many-match global replace result is a rope of ~16 B/char) is made. Exact: UTF-8 multi-byte
+ * sequences use bytes >= 0x80 only, so `0D 0A` maps 1:1 to the decoded "\r\n"; pairs cannot overlap ("\r\r\n" ->
+ * "\r\n", as the one-pass regex); a 0x0D that breaks a sequence is replaced by the 0x0A, still not a continuation
+ * byte, so the decode still throws; the write offset never passes the read offset; a BOM is untouched. Linear.
+ */
+export function stripCrBeforeLf(buf: Buffer): Buffer {
+  let next = buf.indexOf('\r\n');
+  if (next === -1) return buf;
+  let w = next;
+  let from = next + 1; // the 0x0A of the pair; the 0x0D is dropped
+  for (;;) {
+    next = buf.indexOf('\r\n', from);
+    const end = next === -1 ? buf.length : next;
+    buf.copyWithin(w, from, end);
+    w += end - from;
+    if (next === -1) break;
+    from = next + 1;
+  }
+  return buf.subarray(0, w);
 }
 
 /** #273 (frozen signature, plan P0 A9): options of `processUpload`. */
@@ -34,8 +71,118 @@ export interface ProcessUploadOptions {
   leaveStatus?: boolean;
 }
 
-/** A parsed section plus its absolute PDF pages (only when the document has a block nonce, N15). */
-type PagedSection = Section & { pdfPageStart?: number; pdfPageEnd?: number };
+/**
+ * A parsed section plus its absolute PDF pages (only when the document has a block nonce, N15).
+ * #426: no path string per section: `pathH1`/`pathH2` are refs to the heading strings in effect and `sectionPath(s)`
+ * builds the path only at bind time (a per-section path is a ConsString that the DB bind flattens and keeps).
+ */
+export type PagedSection = Omit<Section, 'path'> & { pathH1?: string; pathH2?: string; pdfPageStart?: number; pdfPageEnd?: number };
+
+/**
+ * #426: the section path, exactly the pre-#426 `currentPath || undefined`: an H1 sets the path to the H1 (<= 500,
+ * unsliced); an H2 joins with `' > '` only after a non-empty H1, then `.slice(0, 1000)`; `''` -> `undefined`.
+ */
+export function sectionPath(s: { pathH1?: string; pathH2?: string }): string | undefined {
+  return s.pathH2 === undefined
+    ? ((s.pathH1 ?? '') || undefined)
+    : ((s.pathH1 ? `${s.pathH1} > ${s.pathH2}` : s.pathH2).slice(0, 1000) || undefined);
+}
+
+/** #426: fixed text (no counts), also in the server SAFE_MESSAGES list. */
+export const HEADING_CAP_ERROR = 'Markdown has too many headings to index';
+
+/**
+ * #426: md with more H1/H2 lines than this is refused before any section is built (one section object per heading
+ * line; a heading-dense 32 MiB md was a fatal OOM). The divisor is 256 (4,096 per MiB), not the planned 128: the plan's
+ * first stop rule fired (fixture k-longpath, two-byte 500-char H1 at the `/128` cap, peaked at 8.04-8.08 B/md byte).
+ * Real books sit well below it (Core ~1,206 per MiB, ~3.4x headroom; FAQ ~1,357). `/512` is forbidden (Core within 2x).
+ */
+export function headingCap(len: number): number {
+  return Math.max(4096, Math.floor(len / 256));
+}
+
+// The pre-#426 heading patterns (same source), hoisted. They run only on a line starting with '#' that holds no
+// '\r', U+2028 or U+2029, where they are linear; other '#' lines use `headingCapture` (CWE-1333).
+const H1_RE = /^#\s+(.+)$/;
+const H2_RE = /^##\s+(.+)$/;
+
+/** #426: `/\s/` as a code-unit test (checked against the regex over all 65 536 code units). */
+export function isHeadingWs(c: number): boolean {
+  return (c >= 0x09 && c <= 0x0d) || c === 0x20 || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a)
+    || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+}
+
+/** #426: the code units `.` does not match (no `s` flag): `\n`, `\r`, U+2028, U+2029. */
+export function isDotTerminator(c: number): boolean {
+  return c === 0x0a || c === 0x0d || c === 0x2028 || c === 0x2029;
+}
+
+/**
+ * #426 (CWE-1333): the exact linear form of `/^#\s+(.+)$/` (k = 1) and `/^##\s+(.+)$/` (k = 2) on one line (no
+ * `\n`): `j` = first index >= k that is not `\s`; `lastTerm` = last `\r`/U+2028/U+2029; `s = min(j, len - 1)`; a
+ * match iff `s >= k + 1` and `s > lastTerm`, capture `line.slice(s)`. Without `m`/`s` flags `^` is index 0 and `$` the
+ * end; the engine tries the split `s` from `j` downward, so the first success is the largest feasible `s`.
+ */
+export function headingCapture(line: string, k: 1 | 2): string | null {
+  const len = line.length;
+  if (line.charCodeAt(0) !== 0x23 || (k === 2 && line.charCodeAt(1) !== 0x23)) return null;
+  let j = k;
+  while (j < len && isHeadingWs(line.charCodeAt(j))) j++;
+  let lastTerm = -1;
+  for (let i = len - 1; i >= 0; i--) {
+    if (isDotTerminator(line.charCodeAt(i))) {
+      lastTerm = i;
+      break;
+    }
+  }
+  const s = Math.min(j, len - 1);
+  return s >= k + 1 && s > lastTerm ? line.slice(s) : null;
+}
+
+/** The heading level (1, 2 or 0) and capture of the line `md[start, end)`; only a line starting with '#' is sliced. */
+function headingAt(md: string, start: number, end: number): { level: 0 | 1 | 2; capture: string } {
+  if (end <= start || md.charCodeAt(start) !== 0x23) return NO_HEADING;
+  let terminator = false;
+  for (let i = start; i < end; i++) {
+    const c = md.charCodeAt(i);
+    if (c === 0x0d || c === 0x2028 || c === 0x2029) {
+      terminator = true;
+      break;
+    }
+  }
+  const line = md.slice(start, end);
+  if (!terminator) {
+    const h1 = H1_RE.exec(line);
+    if (h1) return { level: 1, capture: h1[1] };
+    const h2 = H2_RE.exec(line);
+    return h2 ? { level: 2, capture: h2[1] } : NO_HEADING;
+  }
+  const c1 = headingCapture(line, 1);
+  if (c1 !== null) return { level: 1, capture: c1 };
+  const c2 = headingCapture(line, 2);
+  return c2 !== null ? { level: 2, capture: c2 } : NO_HEADING;
+}
+const NO_HEADING = { level: 0, capture: '' } as const;
+
+/** #426: the number of H1/H2 lines of `md` (an `indexOf('\n')` walk; the heading test of `parseSections`). */
+export function countSectionHeadings(md: string): number {
+  let n = 0;
+  for (let pos = 0; ;) {
+    const nl = md.indexOf('\n', pos);
+    const end = nl === -1 ? md.length : nl;
+    if (md.charCodeAt(pos) === 0x23 && headingAt(md, pos, end).level !== 0) n++;
+    if (nl === -1) return n;
+    pos = nl + 1;
+  }
+}
+
+function assertHeadingCap(md: string): void {
+  if (countSectionHeadings(md) > headingCap(md.length)) throw new ValidationError(HEADING_CAP_ERROR);
+}
+
+/** A section under construction: offsets into the source text (md, or the normalised copy). */
+interface SectionSpan { start: number; end: number; title: string | undefined; pathH1: string; pathH2: string | undefined;
+  pdfPageStart?: number; pdfPageEnd?: number }
 
 const DEFAULT_CONFIG: MarkdownExtractorConfig = {
   maxFileSizeMB: 200,
@@ -76,81 +223,106 @@ export class MarkdownExtractor {
    * H3+ headers are not section boundaries (treated as content within parent section).
    *
    * #334: `normalize` (nonce books, not coupled to `trackPages`) gives every section text as
-   * `normalizeNonceSection(raw section text)`. It is applied per line before the join (none of its patterns crosses a
-   * `\n`, so the result is identical) and copies only the lines it changes, so no whole-section intermediate copy is
-   * made. Headers and page markers are still detected on the raw lines, so the sections match the unflagged path, and
-   * `chunkSections`' own (guarded, idempotent) normalisation copies nothing.
+   * `normalizeNonceSection(raw section text)`, applied per line (none of its patterns crosses a `\n`). Headers and page
+   * markers are detected on the raw lines, so the sections match the unflagged path.
+   * #426: an `indexOf('\n')` walk with no line array; sections are zero-copy slices of one source string: `md`, or
+   * (normalise mode, when some line changes) one normalised copy built by the batched writer from maximal unchanged
+   * runs of `md` and `normalizeNonceLine` per changed line. `out.source` receives that string, which equals the
+   * section texts joined with `\n` (`chunkSections` reuses it after verifying). Paths are refs (`sectionPath`).
    */
-  private parseSections(markdownText: string, trackPages = false, normalize = false): PagedSection[] {
-    const sectionText = (text: string): string => (normalize ? normalizeNonceSection(text) : text);
-    const keep = (line: string): string => (normalize ? normalizeNonceSection(line) : line);
-    const lines = markdownText.split('\n');
-    const sections: PagedSection[] = [];
-    let currentLines: string[] = [];
+  private parseSections(markdownText: string, trackPages = false, normalize = false, out?: { source?: string }): PagedSection[] {
+    const md = markdownText;
+    let changes = false;
+    if (normalize) {
+      for (let pos = 0; ;) {
+        const nl = md.indexOf('\n', pos);
+        const end = nl === -1 ? md.length : nl;
+        if (lineNeedsChange(md, pos, end)) {
+          changes = true;
+          break;
+        }
+        if (nl === -1) break;
+        pos = nl + 1;
+      }
+    }
+    const w: TextWriter | null = changes ? textWriter() : null;
+    let runStart = 0;
+    const spans: SectionSpan[] = [];
     // #273: page in effect (last `## Page N` marker) at the current section's first line and at the latest line.
     let page: number | undefined;
     let sectionFirstPage: number | undefined;
-    const pages = (): { pdfPageStart?: number; pdfPageEnd?: number } => {
-      if (!trackPages) return {};
+    const withPages = (span: SectionSpan): SectionSpan => {
+      if (!trackPages) return span;
       const start = sectionFirstPage ?? page;
-      return start === undefined || page === undefined ? {} : { pdfPageStart: start, pdfPageEnd: Math.max(start, page) };
+      if (start !== undefined && page !== undefined) {
+        span.pdfPageStart = start;
+        span.pdfPageEnd = Math.max(start, page);
+      }
+      return span;
     };
-    let currentH1 = '';
-    let currentH2 = '';
-    let currentTitle = '';
-    let currentPath = '';
+    let curH1 = '';
+    let curH2: string | undefined;
+    let curTitle = '';
+    let secStart = 0; // offset of the current section in the source text
+    let secLines = 0;
+    let outPos = 0; // offset of the current line in the source text
 
-    for (const line of lines) {
-      const h1Match = line.match(/^#\s+(.+)$/);
-      const h2Match = line.match(/^##\s+(.+)$/);
-      const isHeader = h1Match || h2Match;
-
-      if (isHeader && currentLines.length > 0) {
+    for (let pos = 0; ;) {
+      const nl = md.indexOf('\n', pos);
+      const end = nl === -1 ? md.length : nl;
+      const h = headingAt(md, pos, end);
+      if (h.level !== 0 && secLines > 0) {
         // Save previous section with its title/path
-        sections.push({
-          index: sections.length + 1,
-          text: currentLines.join('\n'),
-          title: currentTitle || undefined,
-          path: currentPath || undefined,
-          ...pages(),
-        });
-        currentLines = [keep(line)];
+        spans.push(withPages({ start: secStart, end: outPos - 1, title: curTitle || undefined, pathH1: curH1, pathH2: curH2 }));
+        secStart = outPos;
+        secLines = 0;
         sectionFirstPage = undefined;
-      } else {
-        currentLines.push(keep(line));
+      }
+      secLines++;
+      let lineLen = end - pos;
+      if (w !== null && lineNeedsChange(md, pos, end)) {
+        if (pos > runStart) w.push(md.slice(runStart, pos));
+        lineLen = normalizeNonceLine(w, md, pos, end);
+        runStart = end;
       }
       if (trackPages) {
-        const pm = PAGE_MARKER_RE.exec(line);
+        const pm = md.charCodeAt(pos) === 0x23 ? PAGE_MARKER_RE.exec(md.slice(pos, end)) : null;
         if (pm && Number(pm[1]) >= 1) page = Number(pm[1]);
-        if (currentLines.length === 1) sectionFirstPage = page;
+        if (secLines === 1) sectionFirstPage = page;
       }
-
       // Update tracking state AFTER saving previous section
       // Caps: section_title <= 500 chars, section_path <= 1000 chars (bound user-controlled input)
-      if (h1Match) {
-        currentH1 = h1Match[1].trim().slice(0, 500);
-        currentH2 = '';
-        currentTitle = currentH1;
-        currentPath = currentH1;
-      } else if (h2Match) {
-        currentH2 = h2Match[1].trim().slice(0, 500);
-        currentTitle = currentH2;
-        currentPath = (currentH1 ? `${currentH1} > ${currentH2}` : currentH2).slice(0, 1000);
+      if (h.level === 1) {
+        curH1 = h.capture.trim().slice(0, 500);
+        curH2 = undefined;
+        curTitle = curH1;
+      } else if (h.level === 2) {
+        curH2 = h.capture.trim().slice(0, 500);
+        curTitle = curH2;
       }
+      outPos += lineLen;
+      if (nl === -1) break;
+      outPos += 1;
+      pos = nl + 1;
     }
-
     // Save final section
-    if (currentLines.length > 0) {
-      sections.push({
-        index: sections.length + 1,
-        text: currentLines.join('\n'),
-        title: currentTitle || undefined,
-        path: currentPath || undefined,
-        ...pages(),
-      });
-    }
+    spans.push(withPages({ start: secStart, end: outPos, title: curTitle || undefined, pathH1: curH1, pathH2: curH2 }));
 
-    return sections.length > 0 ? sections : [{ index: 1, text: sectionText(markdownText) }];
+    let source = md;
+    if (w !== null) {
+      if (md.length > runStart) w.push(md.slice(runStart));
+      source = w.finish();
+    }
+    if (out) out.source = source;
+    const sections: PagedSection[] = spans.map((sp, i) => {
+      const section: PagedSection = { index: i + 1, text: source.slice(sp.start, sp.end), title: sp.title, pathH1: sp.pathH1, pathH2: sp.pathH2 };
+      if (sp.pdfPageStart !== undefined) {
+        section.pdfPageStart = sp.pdfPageStart;
+        section.pdfPageEnd = sp.pdfPageEnd;
+      }
+      return section;
+    });
+    return sections.length > 0 ? sections : [{ index: 1, text: normalize ? normalizeNonceSection(md) : md }];
   }
 
   /**
@@ -232,15 +404,17 @@ export class MarkdownExtractor {
       // This throws if any byte sequence is invalid UTF-8 (no replacement characters)
       try {
         const decoder = new TextDecoder('utf-8', { fatal: true });
-        markdownText = decoder.decode(fileBuffer);
+        // #426: CRLF -> LF on the Buffer (step 5 for read files), so the decoded text is the only whole-md string.
+        markdownText = decoder.decode(stripCrBeforeLf(fileBuffer));
       } catch {
         await cleanup();
         throw new ValidationError('File must be valid UTF-8 encoded text');
       }
     }
 
-    // 5. Normalize line endings (LF only) for consistent hashing
-    markdownText = markdownText.replace(/\r\n/g, '\n');
+    // 5. Normalize line endings (LF only) for consistent hashing. A read file was normalised on its Buffer (one pass,
+    // as this replace: a "\r\r\n" keeps one "\r\n"), so only caller text is replaced here.
+    if (callerText !== undefined && markdownText.includes('\r\n')) markdownText = markdownText.replace(/\r\n/g, '\n');
 
     // 6. Validate extracted text size
     const textSizeBytes = Buffer.byteLength(markdownText, 'utf-8');
@@ -250,6 +424,12 @@ export class MarkdownExtractor {
       throw new PayloadTooLargeError(
         `Extracted text exceeds ${this.config.maxExtractedTextMB}MB limit`
       );
+    }
+
+    // 6b. #426: refuse heading-dense md before any section is built (after the size cap, so an over-size file is 413)
+    if (countSectionHeadings(markdownText) > headingCap(markdownText.length)) {
+      await cleanup();
+      throw new ValidationError(HEADING_CAP_ERROR);
     }
 
     // 7. Calculate file hash for deduplication
@@ -389,6 +569,8 @@ export class MarkdownExtractor {
     markdownText: string,
     opts?: { blockNonce: string | null }
   ): Promise<TextChunk[]> {
+    // #426: refused before any write (rows untouched); a rebuild then fails closed with the fixed text.
+    assertHeadingCap(markdownText);
     this.updateStatus(documentId, 'chunking');
     // Replace existing chunks and parent sections — new UUIDs ensure no stale vectors survive.
     // Delete text_chunks first (removes FK references and cascades chunk_regions), then parent_sections.
@@ -427,8 +609,20 @@ export class MarkdownExtractor {
     markdownText: string,
     blockNonce: string | null
   ): { sections: PagedSection[]; chunks: TextChunk[] } {
-    const sections = this.parseSections(markdownText, blockNonce !== null, blockNonce !== null);
-    const rawChunks = this.chunker.chunkSections(sections, { blockNonce });
+    const parsed: { source?: string } = {};
+    const sections = this.parseSections(markdownText, blockNonce !== null, blockNonce !== null, parsed);
+    const rawChunks = this.chunker.chunkSections(sections, { blockNonce, sourceText: parsed.source });
+    // #426: the path is built at bind time, once per run of chunks with the same starting section.
+    let pathFor = -1;
+    let path: string | undefined;
+    const chunkPath = (sectionStart: number): string | undefined => {
+      if (sectionStart !== pathFor) {
+        pathFor = sectionStart;
+        const s = sections[sectionStart - 1];
+        path = s && sectionPath(s);
+      }
+      return path;
+    };
     const chunks: TextChunk[] = rawChunks.map((chunk, index) => ({
       id: uuidv4(),
       document_id: documentId,
@@ -438,7 +632,7 @@ export class MarkdownExtractor {
       page_end: chunk.section_end,
       token_count: chunk.token_count,
       section_title: sections[chunk.section_start - 1]?.title,
-      section_path: sections[chunk.section_start - 1]?.path,
+      section_path: chunkPath(chunk.section_start),
       ...(chunk.pdf_page_start !== undefined ? { pdf_page_start: chunk.pdf_page_start } : {}),
       ...(chunk.pdf_page_end !== undefined ? { pdf_page_end: chunk.pdf_page_end } : {}),
       ...(chunk.region_ids ? { region_ids: chunk.region_ids } : {}),
@@ -478,7 +672,7 @@ export class MarkdownExtractor {
           console.warn(`[storeParentSections] Section ${s.index} of document ${documentId} truncated from ${s.text.length} to ${MAX_PARENT_CONTENT} bytes`);
         }
         const content = truncated ? s.text.slice(0, MAX_PARENT_CONTENT) : s.text;
-        stmt.run(id, documentId, content, s.title ?? null, s.path ?? null, s.index, s.index,
+        stmt.run(id, documentId, content, s.title ?? null, sectionPath(s) ?? null, s.index, s.index,
           s.pdfPageStart ?? null, s.pdfPageEnd ?? null);
         idMap.set(s.index, id);
       }
