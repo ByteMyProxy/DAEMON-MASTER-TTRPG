@@ -4,7 +4,7 @@ import { RESERVED_SOURCE_NAMES as SHARED_RESERVED_SOURCE_NAMES } from '../../../
 import { CATALOG_CATEGORIES } from '../../../shared/types/gamedata.js';
 import { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
-import { LLMClient } from '../llm/LLMClient.js';
+import { LLMClient, sanitizePrompt } from '../llm/LLMClient.js';
 import { ServiceUnavailableError } from '../../../shared/errors.js';
 import fs from 'fs';
 import path from 'path';
@@ -541,7 +541,7 @@ describe('VectorizationService - classifyChunks', () => {
     );
     const doc = db.getDatabase().prepare('SELECT status FROM documents WHERE id = ?').get(DOC_ID) as { status: string };
     expect(doc.status).toBe('ready');
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('classifyChunks'), expect.any(String), expect.any(String));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('classifyChunks'), expect.any(String), 'cli');
     warnSpy.mockRestore();
   });
 
@@ -562,6 +562,127 @@ describe('VectorizationService - classifyChunks', () => {
     expect(row.content_type).toBeNull();
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unexpected LLM response shape'));
     warnSpy.mockRestore();
+  });
+});
+
+// ── #436 (plan .omc/02_plans/resolved/issue-436.md Phases 1 and 2): byte-sized batches, fixed-text batch failure log,
+// integer in-batch ids. Expected values come from the plan; fixture text is invented.
+describe('VectorizationService - classification robustness (#436)', () => {
+  const DOC_436 = 'doc-436-1';
+  const CAMPAIGN_436 = '00000000-0000-4000-8000-000000000436';
+  type Llm = { complete: ReturnType<typeof vi.fn>; parseJSON: (t: string) => unknown };
+
+  function seed(contents: string[]): Array<{ id: string; document_id: string; chunk_index: number; content: string; page_start: number; page_end: number; token_count: number }> {
+    const raw = db.getDatabase();
+    const now = new Date().toISOString();
+    raw.prepare('INSERT OR IGNORE INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(CAMPAIGN_436, 'Robust', now, 'gritty', 0.1, 0);
+    raw.prepare('INSERT OR IGNORE INTO documents (id, campaign_id, filename, file_hash, uploaded_at, status, source_type) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(DOC_436, CAMPAIGN_436, 'robust.md', 'hash436', now, 'ready', 'markdown');
+    return contents.map((content, i) => {
+      const id = `c436-${i}`;
+      raw.prepare('INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, DOC_436, i, content, 1, 1, 10);
+      return { id, document_id: DOC_436, chunk_index: i, content, page_start: 1, page_end: 1, token_count: 10 };
+    });
+  }
+  const contentTypes = (): Array<string | null> =>
+    db.getDatabase().prepare('SELECT content_type FROM text_chunks WHERE document_id = ? ORDER BY chunk_index').pluck().all(DOC_436) as Array<string | null>;
+  /** A CLI stand-in that enforces the real prompt size cap, then classifies every item it is given as `table`. */
+  function cappedLlm(cap: number): Llm {
+    return {
+      complete: vi.fn(async (_system: string, user: string) => {
+        sanitizePrompt(user, cap);
+        const items = JSON.parse(user) as Array<{ id: number }>;
+        return { text: JSON.stringify({ results: items.map((i) => ({ id: i.id, content_type: 'table', tags: [] })) }) };
+      }),
+      parseJSON: (t: string) => JSON.parse(t),
+    };
+  }
+  function answering(results: unknown[]): Llm {
+    return { complete: vi.fn(async () => ({ text: JSON.stringify({ results }) })), parseJSON: (t: string) => JSON.parse(t) };
+  }
+  async function subset(llm: Llm, chunks: ReturnType<typeof seed>, asks = { n: 0 }): Promise<void> {
+    await vectorService.classifyChunkSubset(DOC_436, chunks, {
+      gmIdle: () => true,
+      takeDayAsk: () => { asks.n++; return true; },
+      llm: llm as unknown as Pick<LLMClient, 'complete' | 'parseJSON'>,
+    });
+  }
+  const batchFailWarns = (spy: ReturnType<typeof vi.spyOn>): unknown[][] =>
+    spy.mock.calls.filter((c: unknown[]) => String(c[0]).includes('classifyChunks: batch failed'));
+
+  it('live patch: 50 captioned 1500-char table chunks are split under the 64 KiB cap; calls == day asks >= 2, all classified', async () => {
+    const table = (i: number): string => (`Caption for invented table ${i}\n| Neon ${i} | Chrome | Rain |\n|---|---|---|\n`
+      + '| alpha street | bravo tower | charlie rain |\n'.repeat(40)).slice(0, 1500);
+    const chunks = seed(Array.from({ length: 50 }, (_, i) => table(i)));
+    const llm = cappedLlm(64 * 1024);
+    const asks = { n: 0 };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await subset(llm, chunks, asks);
+    const calls = llm.complete.mock.calls.length;
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(asks.n).toBe(calls);
+    for (const [, user] of llm.complete.mock.calls as Array<[string, string]>) expect(Buffer.byteLength(user)).toBeLessThanOrEqual(64 * 1024);
+    expect(contentTypes()).toEqual(Array(50).fill('table'));
+    expect(batchFailWarns(warnSpy)).toEqual([]);
+    expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('over prompt cap'))).toBe(false);
+    warnSpy.mockRestore();
+  });
+
+  it('S1: a batch failure logs a fixed reason word, never the CLI error text (cli, size, parse)', async () => {
+    const chunks = seed(['invented text one', 'invented text two']);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cases: Array<[Llm, string]> = [
+      [{ complete: vi.fn().mockRejectedValue(new Error('CLI error: line1\nINJECTED')), parseJSON: (t: string) => JSON.parse(t) }, 'cli'],
+      [{ complete: vi.fn().mockRejectedValue(new Error('Prompt exceeds maximum size of 65536 bytes')), parseJSON: (t: string) => JSON.parse(t) }, 'size'],
+      [{ complete: vi.fn().mockResolvedValue({ text: 'prose\nINJECTED' }), parseJSON: () => { throw new Error('bad JSON: prose\nINJECTED'); } }, 'parse'],
+    ];
+    for (const [llm, reason] of cases) {
+      warnSpy.mockClear();
+      await subset(llm, chunks);
+      const warns = batchFailWarns(warnSpy);
+      expect(warns).toHaveLength(1);
+      const args = warns[0].map(String);
+      expect(args.some((a) => a.includes('INJECTED'))).toBe(false);
+      expect(args.some((a) => a.includes('\n'))).toBe(false);
+      expect(args[args.length - 1]).toBe(reason);
+    }
+    expect(contentTypes()).toEqual([null, null]);
+    warnSpy.mockRestore();
+  });
+
+  it('ids: a string "0" is not applied; the valid sibling is', async () => {
+    const chunks = seed(['first invented chunk', 'second invented chunk']);
+    await subset(answering([{ id: '0', content_type: 'table' }, { id: 1, content_type: 'rule' }]), chunks);
+    expect(contentTypes()).toEqual([null, 'rule']);
+  });
+
+  it('ids: for a duplicate id the first entry wins', async () => {
+    const chunks = seed(['first invented chunk', 'second invented chunk']);
+    await subset(answering([{ id: 0, content_type: 'table' }, { id: 0, content_type: 'rule' }]), chunks);
+    expect(contentTypes()).toEqual(['table', null]);
+  });
+
+  it('ids: a null entry is skipped without rolling back the valid sibling', async () => {
+    const chunks = seed(['first invented chunk', 'second invented chunk']);
+    await subset(answering([null, { id: 1, content_type: 'rule' }]), chunks);
+    expect(contentTypes()).toEqual([null, 'rule']);
+  });
+
+  // Regression guards (green before #436: better-sqlite3 binds an undefined chunk id as NULL, a no-op update).
+  it('ids (regression guard): "length" and "__proto__" ids write nothing; the valid sibling is applied', async () => {
+    const chunks = seed(['first invented chunk', 'second invented chunk']);
+    await subset(answering([{ id: 'length', content_type: 'table' }, { id: '__proto__', content_type: 'table' }, { id: 1, content_type: 'rule' }]), chunks);
+    expect(contentTypes()).toEqual([null, 'rule']);
+  });
+
+  // Regression guard (already skipped before #436).
+  it('ids (regression guard): -1, 2 and 0.5 write nothing; siblings are applied', async () => {
+    const chunks = seed(['first invented chunk', 'second invented chunk']);
+    await subset(answering([{ id: -1, content_type: 'table' }, { id: 2, content_type: 'table' }, { id: 0.5, content_type: 'table' },
+      { id: 0, content_type: 'lore' }, { id: 1, content_type: 'rule' }]), chunks);
+    expect(contentTypes()).toEqual(['lore', 'rule']);
   });
 });
 

@@ -1,6 +1,9 @@
 // #332 (plan .omc/02_plans/resolved/issue-332.md Phase 1): in-process GM chat activity tracker. The background
 // region-assist queue asks the CLI only when no GM request is in flight and the last one ended `quietMs` ago, so the
 // owner's CLI quota and rate are never taken from under a session.
+// #436 item 5: only `POST /api/chat/:campaignId/message` marks activity (`gmActivityBegin`). Netrunning, missions, NPC,
+// entity extraction and admin audit CLI calls intentionally do not pause the queue: they are owner-initiated and short,
+// and the assist client has its own rate limit. The queue's other pause source is a claimed game-data extraction.
 
 let inFlight = 0;
 let lastEndAt = Number.NEGATIVE_INFINITY;

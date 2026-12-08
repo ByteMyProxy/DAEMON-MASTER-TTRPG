@@ -163,6 +163,8 @@ export const PAGETEXT_MAX_FAILED_PAGES = 50;
 export const PAGETEXT_MAX_TEXT_BYTES = MAX_INDEX_MD_BYTES;
 
 // ---- LLM region assist (#332, plan .omc/02_plans/resolved/issue-332.md Phase 1) ----
+/** #436: prompt cap of the region-assist CLI client (`server.ts`), which also classifies replaced chunks (step 7). */
+export const LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES = 64 * 1024;
 /** UTF-8 bytes of one region prompt; over it the region is cached `rejected/too_large` without a call. */
 export const LLM_ASSIST_PROMPT_MAX_BYTES = 32 * 1024;
 /** Characters of one stored accepted answer (`region_llm_answers.markdown` CHECK). */

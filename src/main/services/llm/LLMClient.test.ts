@@ -10,7 +10,7 @@ vi.mock('child_process', () => ({
 }));
 
 import { spawn, execSync } from 'child_process';
-import { LLMClient, RATE_LIMIT_MAX_WAITERS, RATE_LIMIT_WAIT_MS, sanitizePrompt } from './LLMClient.js';
+import { LLMClient, RATE_LIMIT_MAX_WAITERS, RATE_LIMIT_WAIT_MS, sanitizePrompt, systemPromptForCliArg } from './LLMClient.js';
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 
@@ -637,6 +637,19 @@ describe('LLMClient - CLI tool surface (#265 Phase B4)', () => {
       expect(v).toBe(`history: ${AT}/etc/hostname and ${AT}a/../../etc/hostname next line`);
       expect(v.includes('@')).toBe(false);
     }
+    // #436 item 4 (S2): every ASCII and Unicode line/record separator is flattened, in both spawns.
+    const separated = 'a\rb\u2028c\u2029d\ne\u0085f\vg\fh\x1ei\x1cj\x1dk@l';
+    for (const { args } of [await runComplete('hi', undefined, separated), await runStream('hi', separated)]) {
+      const v = args[args.indexOf('--system-prompt') + 1];
+      expect(v).toBe(`a b c d e f g h i j k${AT}l`);
+      expect(/[\n\v\f\r\x1c-\x1e\u0085\u2028\u2029@]/.test(v)).toBe(false);
+    }
+  });
+
+  it('#436 S2: systemPromptForCliArg maps each line separator to one space and @ to U+FF20', () => {
+    expect(systemPromptForCliArg('a\rb\u2028c\u2029d\ne\u0085f\vg\fh\x1ei\x1cj\x1dk@l')).toBe('a b c d e f g h i j k\uFF20l');
+    // Tabs and ordinary text are kept.
+    expect(systemPromptForCliArg('x\ty')).toBe('x\ty');
   });
 
   it('both spawns load no setting sources and run in an empty private cwd, not the server cwd', async () => {

@@ -3,11 +3,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'path';
 
 const execFileMock = vi.hoisted(() => vi.fn());
+/** #436: the CLI's stderr in the mocked spawn result. */
+const cliOut = vi.hoisted(() => ({ stderr: '' }));
 vi.mock('child_process', async (orig) => {
   const actual = await orig<typeof import('child_process')>();
   const fn = Object.assign(
-    (...a: unknown[]) => { const cb = a[a.length - 1] as (e: null, r: { stdout: string; stderr: string }) => void; execFileMock(...a.slice(0, -1)); cb(null, { stdout: '# md', stderr: '' }); },
-    { [Symbol.for('nodejs.util.promisify.custom')]: (...a: unknown[]) => { execFileMock(...a); return Promise.resolve({ stdout: '# md', stderr: '' }); } },
+    (...a: unknown[]) => { const cb = a[a.length - 1] as (e: null, r: { stdout: string; stderr: string }) => void; execFileMock(...a.slice(0, -1)); cb(null, { stdout: '# md', stderr: cliOut.stderr }); },
+    { [Symbol.for('nodejs.util.promisify.custom')]: (...a: unknown[]) => { execFileMock(...a); return Promise.resolve({ stdout: '# md', stderr: cliOut.stderr }); } },
   );
   return { ...actual, execFile: fn };
 });
@@ -22,7 +24,7 @@ describe('ClaudeDoclingConverter spawn hardening (#265 L3)', () => {
     vi.stubEnv('PATH', '/usr/bin');
     vi.stubEnv('HOME', '/home/appuser');
   });
-  afterEach(() => { vi.unstubAllEnvs(); });
+  afterEach(() => { vi.unstubAllEnvs(); cliOut.stderr = ''; });
 
   it('passes the hardening flags, an allowlisted env and an empty private cwd', async () => {
     const { ClaudeDoclingConverter } = await import('./ClaudeDoclingConverter.js');
@@ -50,5 +52,18 @@ describe('ClaudeDoclingConverter spawn hardening (#265 L3)', () => {
     expect(path.isAbsolute(args[args.indexOf('--mcp-config') + 1])).toBe(true);
     expect(opts.env.UV_CACHE_DIR).toBe('/app/.uv-cache');
     expect(opts.env.UV_NO_CONFIG).toBe('1');
+  });
+
+  it('#436: CLI stderr is logged as fixed text only (no stderr text, no newline)', async () => {
+    cliOut.stderr = 'warning from cli\nINJECTED [server] fake line';
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { ClaudeDoclingConverter } = await import('./ClaudeDoclingConverter.js');
+    await new ClaudeDoclingConverter().convert(path.join('/tmp/dm-up', 'a.pdf'));
+    const calls = warn.mock.calls.filter((c) => String(c[0]).includes('[ClaudeDoclingConverter]'));
+    warn.mockRestore();
+    expect(calls).toHaveLength(1);
+    const args = calls[0].map(String);
+    expect(args.some((a) => a.includes('INJECTED'))).toBe(false);
+    expect(args.some((a) => a.includes('\n'))).toBe(false);
   });
 });

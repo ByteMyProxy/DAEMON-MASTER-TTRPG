@@ -54,9 +54,12 @@ function sanitizeUserPromptForCli(userPrompt: string, maxBytes: number): string 
 
 // SEC (#265 M1): the system prompt carries untrusted text (chat history, RAG chunks, NPC notes). The CLI does not expand
 // '@<path>' mentions in --system-prompt on 2.1.311 (verified), but that is CLI behaviour and the CLI pin moves, so the same
-// '\uFF20' replacement is applied here. Newlines become spaces (some CLI versions treat them as multi-turn separators).
+// '\uFF20' replacement is applied here. Line breaks become spaces (some CLI versions treat them as multi-turn separators).
+// SEC (#436 S2): every ASCII and Unicode line/record separator a CLI parser may honour is flattened, not only '\n':
+// '\n' '\v' '\f' '\r', the C0 record separators 0x1C-0x1E, NEL U+0085, LINE SEPARATOR U+2028, PARAGRAPH SEPARATOR
+// U+2029. Written with escapes only (a literal U+2028 in a regex literal is a SyntaxError). stdin keeps its newlines.
 export function systemPromptForCliArg(systemPrompt: string): string {
-  return systemPrompt.replace(/\n/g, ' ').replace(/@/g, '\uFF20');
+  return systemPrompt.replace(/[\n\v\f\r\x1c-\x1e\u0085\u2028\u2029]/g, ' ').replace(/@/g, '\uFF20');
 }
 
 // SEC (#265 L2): the CLI runs in an empty private directory, not the server cwd (the repo in dev), so it finds no project
