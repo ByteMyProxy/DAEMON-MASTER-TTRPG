@@ -22,6 +22,23 @@ export const SOURCEBOOK_DELETING_ERROR = 'Sourcebook is being deleted.';
 /** Fixed 409 text for a re-extract of a disabled sourcebook (#359): a disabled book stays offline. */
 export const SOURCEBOOK_DISABLED_ERROR = 'This sourcebook is disabled. Enable it before re-extracting.';
 
+/** Fixed 409 text for a re-index of a disabled sourcebook (#438 item 7): a disabled book stays offline. */
+export const SOURCEBOOK_REINDEX_DISABLED_ERROR = 'Sourcebook is disabled. Enable it before re-indexing.';
+
+/** Fixed 409 text: a markdown upload never replaces or parses next to a PDF edition of the same name. */
+export const PDF_EDITION_EXISTS_ERROR = 'A PDF edition of this sourcebook exists; upload a PDF to replace it';
+
+/**
+ * Refuse a markdown ingest (`/api/sourcebooks/import` markdown, global `POST /api/rag/upload`) of a name that has a
+ * PDF edition (#438 item 6). Synchronous: call it with the other #289 guards, with no await before the claim.
+ */
+export function rejectIfPdfEdition(db: { getDatabase(): Database.Database }, sourceName: string): void {
+  const row = db.getDatabase()
+    .prepare("SELECT 1 FROM documents WHERE source_name = ? AND scope = 'global' AND pdf_source_hash IS NOT NULL LIMIT 1")
+    .get(sourceName);
+  if (row) throw new ConflictError(PDF_EDITION_EXISTS_ERROR);
+}
+
 /** Fixed 409 text for a DELETE refused while a same-name row (or the row itself) is importing or re-indexing (#289). */
 export const SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR = 'A sourcebook with this name is being imported or re-indexed. Try again when it finishes.';
 

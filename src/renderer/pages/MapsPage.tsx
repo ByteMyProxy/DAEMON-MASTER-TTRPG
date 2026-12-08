@@ -3,18 +3,12 @@
 import { useEffect, useState } from 'react';
 import { Map as MapIcon, RefreshCw } from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import { ApiError, getMap, listMaps, mapImageUrl } from '@/lib/api';
-import type { MapDetail, MapImageStatus, MapSummary } from '@shared/types/maps';
-import { groupByBook, legendRows, mapCaption, markerStyle } from './mapsHelpers';
+import { ApiError, getMap, isMapImageIds, listMaps, mapImageUrl } from '@/lib/api';
+import type { MapDetail, MapSummary } from '@shared/types/maps';
+import { groupByBook, imageStatusText, legendRows, mapCaption, markerStyle } from './mapsHelpers';
 
 /** Search is debounced so typing never approaches the server's 60/min map search limiter. */
 const SEARCH_DEBOUNCE_MS = 400;
-
-const IMAGE_STATUS_TEXT: Record<Exclude<MapImageStatus, 'ready'>, string> = {
-  pending: 'Image not rendered yet.',
-  failed: 'Image could not be rendered.',
-  too_large: 'Image is too large to render.',
-};
 
 function errorText(err: unknown): string {
   if (err instanceof ApiError && err.status === 429) return 'Too many searches. Wait a moment and try again.';
@@ -149,7 +143,7 @@ export function MapsPage() {
                 <h3 className="text-lg font-semibold text-text">{detail.title}</h3>
                 <p className="text-xs text-text-muted">{detail.book} · PDF p.{detail.page}</p>
               </div>
-              {detail.image_status === 'ready' ? (
+              {detail.image_status === 'ready' && isMapImageIds(detail.document_id, detail.region_id) ? (
                 // #339 (A13): the wrapper carries the border, so its content box equals the image and the rings
                 // (x/y fractions of the crop) sit on the printed numbers.
                 <div className="relative block w-fit max-w-full border border-border bg-void">
@@ -185,7 +179,7 @@ export function MapsPage() {
                   })}
                 </div>
               ) : (
-                <p className="text-xs text-text-muted italic">{IMAGE_STATUS_TEXT[detail.image_status] ?? 'Image unavailable.'}</p>
+                <p className="text-xs text-text-muted italic">{imageStatusText(detail.image_status)}</p>
               )}
               {rows.length > 0 && (
                 <div>

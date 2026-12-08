@@ -18,6 +18,7 @@ import { INDEXING_SLOT_WAIT_MS, MAX_INDEX_MD_BYTES, SIDECAR_MAX_READ } from '../
 import { SHA256_RE } from '../recovery/types.js';
 import { sweepOrphanAnswers } from '../recovery/llmAssist/cache.js';
 import { sweepOrphanOcr } from '../recovery/ocr/ocrStore.js';
+import { isValidUUID } from '../../../shared/utils/uuid.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Types and dependencies
@@ -41,7 +42,6 @@ export type SwapOutcome = 'swapped' | 'adopted_same_text' | SwapRejection;
 /** Fixed 409 text when the name has more than one non-disposable global row (D.8). */
 export const SWAP_NAME_CONFLICT_ERROR = 'Another sourcebook uses this name; delete it first';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface SwapDirs {
   /** `<data>/sourcebook-md`: `<name>.{docling.md,textlayer.json.gz,regions.json,md}` and their `.tmp`. */
@@ -156,6 +156,8 @@ function target(name: string): CollectionTarget {
 // ---------------------------------------------------------------------------------------------------------------
 
 function confinedJoin(dir: string, file: string): string {
+  // #438: a NUL in either part is refused like an escape (lexical otherwise; symlinks: #453).
+  if (dir.includes('\0') || file.includes('\0')) throw new Error('swap: path outside its directory');
   const root = path.resolve(dir); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
   const p = path.resolve(root, file); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
   if (!p.startsWith(root + path.sep)) throw new Error('swap: path outside its directory');
@@ -771,7 +773,7 @@ export interface JournalReplayResult {
 
 function validJournalRow(db: Database.Database, row: JournalRow): boolean {
   if (typeof row.name !== 'string' || !SOURCE_NAME_REGEX.test(row.name)) return false;
-  if (!UUID_RE.test(row.old_id) || !UUID_RE.test(row.new_id)) return false;
+  if (!isValidUUID(row.old_id) || !isValidUUID(row.new_id)) return false;
   if (typeof row.new_pdf_sha !== 'string' || !SHA256_RE.test(row.new_pdf_sha)) return false;
   if (!(SWAP_PHASES as readonly string[]).includes(row.phase)) return false;
   for (const id of [row.old_id, row.new_id]) {

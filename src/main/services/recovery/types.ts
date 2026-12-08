@@ -12,6 +12,7 @@
 // The appendix §B.3 grep rule applies to this directory (no locale comparison, Intl, Date or random).
 import { randomBytes } from 'crypto';
 import { PHASE_R_MAX_ATTEMPTS } from './caps.js';
+import { HEX64_RE } from '../../../shared/utils/uuid.js';
 import {
   SIDECAR_FORMAT,
   DOCLING_FORMAT,
@@ -331,7 +332,8 @@ export function phaseDSkipped(sc: unknown, sig: string): boolean {
 // Marker grammar (appendix §C.1, §C.2)
 // ---------------------------------------------------------------------------------------------------------------
 
-export const SHA256_RE = /^[0-9a-f]{64}$/;
+/** #438: the one 64-hex rule lives in src/shared/utils/uuid.ts. */
+export const SHA256_RE = HEX64_RE;
 export const NONCE_RE = /^[0-9a-f]{16}$/;
 /** A whole line `## Page N` (absolute PDF page). */
 export const PAGE_MARKER_RE = /^## Page (\d{1,5})$/;
@@ -394,6 +396,11 @@ export function neutralisePdfText(text: string): string {
     .replace(/^\[Recovered /, '［Recovered ');
 }
 
+// #438 item 8: column-0 anchored on purpose. Every page-setting reader (`PAGE_MARKER_RE` in utils/chunking.ts,
+// markdown/MarkdownExtractor.ts, recovery/compose.ts, recovery/llmAssist/overlayLines.ts, rag/SelfTest.ts) needs `#` at
+// column 0 and an exact whole-line match after a `\n` split, so a forged heading that does not start at column 0 is
+// never trusted. A reader that trims, drops the end anchor or splits on other breaks must change this regex and
+// pageMarkerContract.test.ts. GameDataExtractor's readers are looser but only choose LLM chunk boundaries (#452).
 const FORGED_PAGE_HEADING_RE = /^#{1,6}\s*Page\s+\d+\s*$/i;
 const IMAGE_PLACEHOLDER_LINE = '<!-- image -->';
 

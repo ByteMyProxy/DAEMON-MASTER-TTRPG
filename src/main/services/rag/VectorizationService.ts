@@ -11,6 +11,7 @@ import { publicErrorMessage } from '../../utils/publicError.js';
 import { CLASSIFY_PROMPT_MAX_BYTES, classificationGate, reserveClassifyCalls } from '../recovery/llmAssist/budget.js';
 import { LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES } from '../recovery/caps.js';
 import { classifyItem, planClassifyBatches, type ClassifyPlan } from './classifyBatches.js';
+import { isValidUUID } from '../../../shared/utils/uuid.js';
 
 /**
  * #253 (T1-1), #350: per-waiter deadline. Each `syncGameData` caller is resolved with `timeout` this long after it was
@@ -23,7 +24,6 @@ const GAMEDATA_SYNC_HEALTH_TIMEOUT_MS = 5000;
 type GameDataSyncWaiter = { cats: Set<CatalogCategory> | 'all'; resolve: (report: GameDataSyncReport) => void };
 type GameDataSyncBatch = { cats: Set<CatalogCategory> | 'all'; waiters: GameDataSyncWaiter[] };
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 // Exported so routes, extractors, and RAGSearchService can construct targets
 export type CollectionTarget =
@@ -87,7 +87,7 @@ export class VectorizationService {
 
   private getCollectionName(target: CollectionTarget): string {
     if (target.scope === 'campaign') {
-      if (!UUID_REGEX.test(target.campaignId)) {
+      if (!isValidUUID(target.campaignId)) {
         throw new ValidationError('Invalid campaign ID format');
       }
       // campaign_{uuid_no_dashes}_chunks = 52 chars (within 63 char limit)
@@ -416,7 +416,7 @@ export class VectorizationService {
     const clampedResults = Math.min(Math.max(1, maxResults), 20);
     const collectionName = this.getCollectionName(target);
 
-    if (documentFilter && !UUID_REGEX.test(documentFilter)) {
+    if (documentFilter && !isValidUUID(documentFilter)) {
       throw new ValidationError('Invalid document filter format');
     }
     const where = documentFilter ? { document_id: documentFilter } : undefined;

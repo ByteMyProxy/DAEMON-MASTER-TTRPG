@@ -7,9 +7,8 @@ import type Database from 'better-sqlite3';
 import type { ChunkResult } from '../../../shared/types/rag.js';
 import type { MapMarker, MapSummary } from '../../../shared/types/maps.js';
 import { parseMapMarkers } from '../../../shared/utils/mapMarkers.js';
+import { isValidUUID, isHex64 } from '../../../shared/utils/uuid.js';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const REGION_ID_RE = /^[0-9a-f]{64}$/;
 /** Bounds the rows one call reads (results are capped at 20 by search, so at most 40 ids). */
 const MAX_ROWS = 1000;
 
@@ -36,12 +35,12 @@ export function mapsForChunks(
   const chunkIds = new Set<string>();
   const parentIds = new Set<string>();
   for (const r of results) {
-    if (typeof r.chunk_id === 'string' && UUID_RE.test(r.chunk_id)) {
+    if (isValidUUID(r.chunk_id)) {
       chunkIds.add(r.chunk_id);
       parentIds.add(r.chunk_id);
     }
     const child = r.metadata?.child_chunk_id;
-    if (typeof child === 'string' && UUID_RE.test(child)) chunkIds.add(child);
+    if (typeof child === 'string' && isValidUUID(child)) chunkIds.add(child);
   }
   if (chunkIds.size === 0) return out;
 
@@ -62,7 +61,7 @@ export function mapsForChunks(
   if (rows.length === 0) return out;
 
   for (const r of results) {
-    if (typeof r.chunk_id !== 'string' || !UUID_RE.test(r.chunk_id)) continue;
+    if (typeof r.chunk_id !== 'string' || !isValidUUID(r.chunk_id)) continue;
     const child = r.metadata?.child_chunk_id;
     const direct: MapSummary[] = [];
     const sibling: MapSummary[] = [];
@@ -98,7 +97,7 @@ export function legendMarkersFor(
   keys: ReadonlyArray<{ document_id: string; region_id: string }>,
 ): Map<string, MapMarker[]> {
   const out = new Map<string, MapMarker[]>();
-  const valid = keys.filter((k) => UUID_RE.test(k.document_id) && REGION_ID_RE.test(k.region_id)).slice(0, MAX_LEGEND_KEYS);
+  const valid = keys.filter((k) => isValidUUID(k.document_id) && isHex64(k.region_id)).slice(0, MAX_LEGEND_KEYS);
   if (valid.length === 0) return out;
   const rows = db.getDatabase().prepare(`
     SELECT m.document_id, m.region_id, m.markers_json

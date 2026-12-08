@@ -64,7 +64,7 @@ import { OCR_ENGINE_KEY } from '../services/recovery/ocr/version.js';
 import { childSemaphore, doclingSlot, indexingSlot } from '../utils/isolatedChild.js';
 import { beginIngest, endIngest, isIngesting, isIngestingName, beginDelete, endDelete } from '../utils/extractionGuard.js';
 import { logHeapChecks } from '../server.js';
-import { SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR } from '../utils/extractionGuard.js';
+import { SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_REINDEX_DISABLED_ERROR } from '../utils/extractionGuard.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Harness
@@ -487,6 +487,28 @@ describe('sourcebook import decision (#273 P5)', () => {
     await settled(id);
     expect(fs.readFileSync(p.staging.final, 'utf8')).toBe('STAGING-UNCHANGED');
     expect(row(id)!.status).toBe('ready');
+  });
+
+  it('#438 item 7: POST /:id/re-index answers 409 SOURCEBOOK_REINDEX_DISABLED_ERROR for a disabled row and for an enabled row with <name>.json.disabled (status unchanged, no claim, no rebuild)', async () => {
+    const off = seedBook('reidx-off', { enabled: 0 });
+    const parked = seedBook('reidx-parked');
+    const disabledFile = path.join(DIRS.expansionsDir, 'reidx-parked.json.disabled');
+    fs.mkdirSync(DIRS.expansionsDir, { recursive: true });
+    fs.writeFileSync(disabledFile, '{}');
+    try {
+      for (const id of [off.id, parked.id]) {
+        const res = await request(app).post(`/api/sourcebooks/${id}/re-index`);
+        expect(res.status).toBe(409);
+        expect(res.body.error).toBe(SOURCEBOOK_REINDEX_DISABLED_ERROR);
+        expect(res.body.error).toBe('Sourcebook is disabled. Enable it before re-indexing.');
+        expect(row(id)!.status).toBe('ready');
+        expect(isIngesting(id)).toBe(false);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      expect(calls.vectorize).toHaveLength(0);
+    } finally {
+      fs.rmSync(disabledFile, { force: true });
+    }
   });
 
   it("the stale rebuild keeps the book 'ready' and searchable during conversion: status is 'ready' while the converter/compose mock is pending, and becomes 'chunking' only when rebuildDocument starts", async () => {

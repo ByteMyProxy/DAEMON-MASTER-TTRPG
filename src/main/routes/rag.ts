@@ -25,8 +25,8 @@ import { sweepOrphanAnswers } from '../services/recovery/llmAssist/cache.js';
 import { sweepOrphanOcr } from '../services/recovery/ocr/ocrStore.js';
 import { projectFilename } from '../utils/projectFilename.js';
 import {
-  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, isIngestingName,
-  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR,
+  rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, isIngestingName, rejectIfPdfEdition,
+  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_REINDEX_DISABLED_ERROR,
 } from '../utils/extractionGuard.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
@@ -218,6 +218,8 @@ router.post('/upload',
         if (sourceName) {
           if (isIngestingName(sourceName)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
           rejectIfDeletingName(sourceName);
+          // #438 item 6: never ingest markdown next to a PDF edition of the name (as /api/sourcebooks/import).
+          rejectIfPdfEdition(svc.db, sourceName);
           beginIngest(documentId, sourceName);
         }
         try {
@@ -309,6 +311,11 @@ router.post('/documents/:id/vectorize',
         const chunks = await svc.pdfExtractor.getChunks(documentId);
         // SEC (#289 N-1/N-2): no await from here to vectorizeDocument's synchronous status claim
         if (isGlobal) {
+          // #438 item 7: a disabled book stays offline here too (this path runs the same LLM chunk classification as
+          // re-index); `enabled` is read now, synchronously with the claim below.
+          const live = svc.db.getDatabase().prepare('SELECT enabled FROM documents WHERE id = ?').get(documentId) as { enabled: number } | undefined;
+          if (!live) throw new NotFoundError('Document');
+          if (live.enabled === 0) throw new ConflictError(SOURCEBOOK_REINDEX_DISABLED_ERROR);
           if (isIngestingName(current.source_name!)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
           rejectIfDeleting(current.id);
           rejectIfDeletingName(current.source_name!);

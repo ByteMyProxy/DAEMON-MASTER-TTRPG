@@ -44,7 +44,7 @@ import {
   MAX_RAG_UPLOADS_IN_FLIGHT, RAG_UPLOAD_BODY_TIMEOUT_MS,
 } from '../services/recovery/caps.js';
 import { beginIngest, endIngest, isIngestingName } from '../utils/extractionGuard.js';
-import { SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR } from '../utils/extractionGuard.js';
+import { SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_REINDEX_DISABLED_ERROR } from '../utils/extractionGuard.js';
 
 const UPLOAD_DIR = process.env.UPLOAD_TEMP_DIR!;
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
@@ -210,6 +210,16 @@ describe('same-name ingest guards in rag routes (#273 P5)', () => {
     }
   });
 
+  it('#438 item 7: POST /api/rag/documents/:id/vectorize of a disabled global book answers 409 with the re-index disabled text and never vectorizes', async () => {
+    const id = '33333333-3333-4333-8333-333333333333';
+    seedDoc('global', id);
+    db.getDatabase().prepare('UPDATE documents SET enabled = 0 WHERE id = ?').run(id);
+    const res = await vectorizeReq(id);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(SOURCEBOOK_REINDEX_DISABLED_ERROR);
+    expect(svc.vectorService.vectorizeDocument).not.toHaveBeenCalled();
+  });
+
   it('POST /api/rag/upload (global scope) answers 409 while the source_name is ingesting, and inserts no row', async () => {
     beginIngest('other-row', 'guard-book');
     try {
@@ -220,6 +230,30 @@ describe('same-name ingest guards in rag routes (#273 P5)', () => {
     } finally {
       endIngest('other-row');
     }
+  });
+});
+
+describe('global upload refuses a name with a PDF edition (#438 item 6)', () => {
+  const PDF_EDITION = 'A PDF edition of this sourcebook exists; upload a PDF to replace it';
+
+  it('POST /api/rag/upload (global) answers 409 for a name whose row has a pdf_source_hash; no processUpload, one row, temp file gone', async () => {
+    const id = '33333333-3333-4333-8333-333333333333';
+    seedDoc('global', id);
+    db.getDatabase().prepare('UPDATE documents SET pdf_source_hash = ? WHERE id = ?').run('b'.repeat(64), id);
+    const res = await uploadReq('global', Buffer.from('# md\n\ntext'));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe(PDF_EDITION);
+    expect(svc.markdownExtractor.processUpload).not.toHaveBeenCalled();
+    expect((db.getDatabase().prepare('SELECT COUNT(*) AS n FROM documents').get() as { n: number }).n).toBe(1);
+    expect(tempFiles()).toEqual([]);
+    expect(isIngestingName('guard-book')).toBe(false);
+  });
+
+  it('control: a same-name row with no pdf_source_hash is not refused by this rule', async () => {
+    seedDoc('global', '44444444-4444-4444-8444-444444444444');
+    const res = await uploadReq('global', Buffer.from('# md\n\ntext'));
+    expect(res.status).toBe(201);
+    expect(svc.markdownExtractor.processUpload).toHaveBeenCalledTimes(1);
   });
 });
 

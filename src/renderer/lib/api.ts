@@ -1,5 +1,6 @@
 import type { NpcRow, NpcCreatePayload, NpcRelationRow, NpcInteractionRow, IntelRow, IntelCreatePayload } from '@shared/types/npc';
 import type { MapDetail, MapListResponse } from '@shared/types/maps';
+import { isHex64, isValidUUID } from '@shared/utils/uuid';
 
 export class ApiError extends Error {
   public data: Record<string, unknown>;
@@ -160,12 +161,22 @@ export function listMaps(
   })}`, signal);
 }
 
+/** #438 item 4: fixed text for a map id that is not a v4 UUID plus a 64-hex region id. */
+export const MAP_ID_ERROR = 'Invalid map id';
+
+/** #438 item 4: true when the ids can be put in a map URL (v4 UUID document id, 64-hex region id). */
+export function isMapImageIds(documentId: unknown, regionId: unknown): boolean {
+  return isValidUUID(documentId) && isHex64(regionId);
+}
+
 export function getMap(documentId: string, regionId: string, signal?: AbortSignal): Promise<MapDetail> {
+  if (!isMapImageIds(documentId, regionId)) return Promise.reject(new Error(MAP_ID_ERROR));
   return apiClient.get<MapDetail>(`/api/maps/${enc(documentId)}/${enc(regionId)}`, signal);
 }
 
-/** Image URL for an `<img src>`; only meaningful when `image_status === 'ready'`. */
+/** Image URL for an `<img src>`; only meaningful when `image_status === 'ready'`. Throws `MAP_ID_ERROR` for bad ids. */
 export function mapImageUrl(documentId: string, regionId: string): string {
+  if (!isMapImageIds(documentId, regionId)) throw new Error(MAP_ID_ERROR);
   return `${resolvedBaseUrl}/api/maps/${enc(documentId)}/${enc(regionId)}/image`;
 }
 

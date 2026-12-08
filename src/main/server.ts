@@ -120,11 +120,8 @@ export interface ServiceRequest extends Request {
   };
 }
 
-// H-1: UUID format validation for route parameters
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-export function isValidUUID(value: string): boolean {
-  return UUID_REGEX.test(value);
-}
+// H-1: UUID format validation for route parameters (#438: one copy, in src/shared/utils/uuid.ts)
+export { isValidUUID } from '../shared/utils/uuid.js';
 
 const app = express();
 app.disable('x-powered-by'); // nosemgrep: helmet_header_x_powered_by -- this call IS the mitigation: Express no longer sends X-Powered-By
@@ -709,6 +706,8 @@ app.get('/api/sourcebooks/*', readRateLimit);
 app.get('/api/maps', readRateLimit);
 app.get('/api/maps/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
+// #438 item 7: a re-index re-runs LLM chunk classification, so it shares the LLM tier with re-extract
+app.post('/api/sourcebooks/:id/re-index', llmRateLimit);
 app.delete('/api/sourcebooks/:id', writeRateLimit, sourcebookDeleteRateLimit);
 app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
 app.patch('/api/sourcebooks/*', writeRateLimit);
