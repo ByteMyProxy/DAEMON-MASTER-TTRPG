@@ -49,6 +49,7 @@ import {
   type IsolatedResult,
   type RunIsolatedOptions,
 } from '../../utils/isolatedChild.js';
+import { composeLimitOpts } from '../../utils/prlimit.js';
 
 /** The caps the handler enforces; tests lower them. */
 export interface ComposeLimits {
@@ -293,6 +294,8 @@ export function runComposeChild(
   const entry = resolveChildEntry(import.meta.url, 'compose.child', [`--max-old-space-size=${COMPOSE_HEAP_MB}`]);
   return runIsolated<ComposeResponse>(entry, request, {
     timeoutMs: COMPOSE_TIMEOUT_MS,
+    // #437: `prlimit --as=COMPOSE_AS_CAP_BYTES` for the built entry when prlimit exists (never the tsx dev entry)
+    ...composeLimitOpts(entry),
     ...opts,
     stem: 'compose.child',
     allowedStatuses: COMPOSE_STATUSES,

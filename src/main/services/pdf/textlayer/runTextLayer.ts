@@ -7,6 +7,7 @@
 import {
   ImportScheduler,
   TEXTLAYER_STATUSES,
+  isRunnerFailure,
   resolveChildEntry,
   type ChildEntry,
   type RunIsolatedOptions,
@@ -20,7 +21,15 @@ import {
   TEXTLAYER_CHUNK_TIMEOUT_MS,
   TEXTLAYER_HEAP_MB,
 } from '../../recovery/caps.js';
-import { HIDDEN_REASONS, type PartialReason, type RegionErrorCode, type TextlayerRequest } from '../../recovery/types.js';
+import {
+  CHILD_PARTIAL_REASONS,
+  HIDDEN_REASONS,
+  isChildPartialReason,
+  isPartialReason,
+  type PartialReason,
+  type RegionErrorCode,
+  type TextlayerRequest,
+} from '../../recovery/types.js';
 import type { TextlayerRegionOut, TextlayerResult } from './extract.js';
 
 export type { TextlayerRegionOut, TextlayerResult } from './extract.js';
@@ -50,8 +59,9 @@ export interface RunTextLayerOptions {
 
 const FAILURE_ERRORS: ReadonlySet<string> = new Set<RegionErrorCode>(['timeout', 'rss', 'crash', 'protocol', 'queue_timeout', 'budget']);
 
-/** Every requested region `error: reason`, placement `page_end`; no pages, no lines. */
-export function failedResult(request: TextlayerRequest, reason: PartialReason): TextlayerResult {
+/** Every requested region `error: reason`, placement `page_end`; no pages, no lines. A non-member reason is `protocol`. */
+export function failedResult(request: TextlayerRequest, reasonIn: PartialReason): TextlayerResult {
+  const reason: PartialReason = isPartialReason(reasonIn) ? reasonIn : 'protocol';
   const error = (FAILURE_ERRORS.has(reason) ? reason : 'crash') as RegionErrorCode;
   const regions: TextlayerRegionOut[] = [];
   for (const p of request.pages) for (const r of p.regions) regions.push({ id: r.id, lines: [], hidden_counts: {}, error, placement: 'page_end' });
@@ -69,7 +79,8 @@ export function isValidReply(reply: unknown, request: TextlayerRequest): reply i
   if (!reply || typeof reply !== 'object') return false;
   const r = reply as Partial<TextlayerResult>;
   if (r.status !== 'ok' && r.status !== 'partial') return false;
-  if (!Array.isArray(r.reasons) || !r.reasons.every((x) => typeof x === 'string')) return false;
+  // #437: a child may report only its own cap reasons, each at most once in practice (bounded count)
+  if (!Array.isArray(r.reasons) || r.reasons.length > CHILD_PARTIAL_REASONS.length || !r.reasons.every(isChildPartialReason)) return false;
   if (!Array.isArray(r.pages) || !r.pages.every((p) => Array.isArray(p) && p.length === 3 && p.every(isInt))) return false;
   if (!Array.isArray(r.regions)) return false;
   const pageOf = new Map<string, number>();
@@ -108,16 +119,19 @@ export function isValidReply(reply: unknown, request: TextlayerRequest): reply i
  */
 export async function runTextLayer(request: TextlayerRequest, opts: RunTextLayerOptions = {}): Promise<TextlayerResult> {
   const scheduler = opts.scheduler ?? new ImportScheduler();
+  // WASM child (mupdf): never wrapped in `prlimit --as` (#437, see `COMPOSE_AS_CAP_BYTES` in caps.ts)
+  let valid: boolean | null = null;
   const scheduled = await scheduler.runChild<TextlayerResult>(opts.entry ?? textlayerChildEntry(), request, {
     timeoutMs: TEXTLAYER_CHUNK_TIMEOUT_MS,
     ...opts.isolated,
     stem: 'textlayer',
     allowedStatuses: TEXTLAYER_STATUSES,
-  });
+  }, (v) => (valid = isValidReply(v, request)));
   if (scheduled.status === 'skipped') return failedResult(request, scheduled.reason);
   const reply = scheduled.value;
-  if ('reason' in reply && reply.status === 'partial' && !('regions' in reply)) return failedResult(request, reply.reason);
-  if (!isValidReply(reply, request)) {
+  // #437: only a failure the runner settled itself is a runner failure; any `{ reason }` a child sends is validated
+  if (isRunnerFailure(reply)) return failedResult(request, reply.reason);
+  if (!(valid ?? isValidReply(reply, request))) {
     scheduler.reasons.add('protocol');
     return failedResult(request, 'protocol');
   }

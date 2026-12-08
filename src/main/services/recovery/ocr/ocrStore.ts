@@ -7,6 +7,7 @@
 import type Database from 'better-sqlite3';
 import { OCR_MAX_SKIP_HASHES } from '../caps.js';
 import type { PdfStore } from '../../sourcebooks/pdfStore.js';
+import { OCR_ENGINE_KEY } from './version.js';
 
 export type OcrVerdict = 'candidate' | 'art' | 'map_like' | 'failed' | 'capped';
 
@@ -96,7 +97,8 @@ const DELETE_UNREFERENCED_RESULTS =
      (SELECT 1 FROM region_ocr_regions m WHERE m.crop_hash = region_ocr_results.crop_hash AND m.engine_key = region_ocr_results.engine_key)`;
 
 /**
- * C4, D4, one transaction: (1) mappings of a sha that is not live (no `documents.pdf_source_hash` equals it and no
+ * C4, D4, one transaction: (0) #437: mappings and results of any engine key other than `OCR_ENGINE_KEY` go (no
+ * reader or writer of this process uses an old key; Phase O re-runs OCR under the new one); (1) mappings of a sha that is not live (no `documents.pdf_source_hash` equals it and no
  * claim) go; (2) for a sha with no claim and a document, mappings whose region id no region row of such a document
  * has go (a same-sha re-conversion in flight keeps its new ids while the claim is held); (3) results no mapping
  * references go. Stray PDFs themselves are removed by `pdfStore.sweepSync`.
@@ -104,6 +106,8 @@ const DELETE_UNREFERENCED_RESULTS =
 export function sweepOrphanOcr(db: Database.Database, claims: OcrClaims): void {
   const claimed = (sha: string): boolean => (typeof claims.refcount === 'function' ? claims.refcount(sha) > 0 : true);
   db.transaction(() => {
+    db.prepare('DELETE FROM region_ocr_regions WHERE engine_key <> ?').run(OCR_ENGINE_KEY);
+    db.prepare('DELETE FROM region_ocr_results WHERE engine_key <> ?').run(OCR_ENGINE_KEY);
     const shas = (db.prepare('SELECT DISTINCT pdf_sha AS sha FROM region_ocr_regions').all() as Array<{ sha: string }>).map((r) => r.sha);
     const hasDoc = db.prepare('SELECT 1 FROM documents WHERE pdf_source_hash = ? LIMIT 1');
     const delSha = db.prepare('DELETE FROM region_ocr_regions WHERE pdf_sha = ?');

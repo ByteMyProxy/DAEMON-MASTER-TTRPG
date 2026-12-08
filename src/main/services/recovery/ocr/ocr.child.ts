@@ -265,6 +265,7 @@ export function runOcrChild(
   request: OcrRequest,
   opts: Partial<Pick<RunIsolatedOptions, 'log' | 'spawnImpl' | 'timeoutMs'>> = {},
 ): Promise<IsolatedResult<OcrReply>> {
+  // WASM child (mupdf + tesseract): never wrapped in `prlimit --as` (#437, see `COMPOSE_AS_CAP_BYTES` in caps.ts)
   return runIsolated<OcrReply>(ocrChildEntry(), request, {
     timeoutMs: OCR_CHILD_TIMEOUT_MS,
     ...opts,

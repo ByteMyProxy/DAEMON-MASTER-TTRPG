@@ -53,6 +53,7 @@ import {
   type ComposeResponse,
   type EncodedRegion,
   type PageSize,
+  isPartialReason,
   type PartialReason,
   type PictureRegion,
   type RegionRecord,
@@ -61,6 +62,7 @@ import {
 } from '../recovery/types.js';
 import { DOCLING_FORMAT, RECOVERY_VERSION, SIDECAR_FORMAT, TEXTLAYER_FORMAT } from '../recovery/version.js';
 import { ImportScheduler, doclingSlot } from '../../utils/isolatedChild.js';
+import { isDeletingName } from '../../utils/extractionGuard.js';
 import type { SwapDirs, SwapPaths } from './editionSwap.js';
 import { swapPaths } from './editionSwap.js';
 import type { PdfStore } from './pdfStore.js';
@@ -645,7 +647,7 @@ function ocrPdfPath(store: PdfStore, sha: string): string | null {
  */
 async function ocrStage(
   deps: ConversionDeps,
-  s: { p: SwapPaths; nonce: string; pdfSha: string; log: (l: string) => void; name: string },
+  s: { p: SwapPaths; nonce: string; pdfSha: string; log: (l: string) => void; name: string; docId: string },
   encoded: EncodedRegion[],
   overlay: ComposeOverlayEntry[],
   first: ComposeResponse,
@@ -663,9 +665,17 @@ async function ocrStage(
     const r = await ocrScheduler.run(() => runOcrChild(request));
     return r.status === 'ok' ? r.value : { status: 'skipped' };
   };
+  // #437: the pass writes only while this import's row exists, its name is not being deleted, the PDF the child
+  // reads is still on disk and the row is not bound to another sha
+  const docSha = deps.db.getDatabase().prepare('SELECT pdf_source_hash FROM documents WHERE id = ?');
+  const live = (): boolean => {
+    const row = docSha.get(s.docId) as { pdf_source_hash: string | null } | undefined;
+    return row !== undefined && !isDeletingName(s.name) && fs.existsSync(pdfPath)
+      && (row.pdf_source_hash === null || row.pdf_source_hash === s.pdfSha);
+  };
   const summary = await scheduleOcrPass(
     { db: deps.db, log: s.log },
-    { pdfSha: s.pdfSha, pdfPath, regions, runChild, deadlineAt: Date.now() + OCR_PASS_DEADLINE_MS },
+    { pdfSha: s.pdfSha, pdfPath, regions, runChild, deadlineAt: Date.now() + OCR_PASS_DEADLINE_MS, live },
   );
   if (summary.accepted === 0) return null;
 
@@ -754,7 +764,7 @@ export async function composeFromFiles(deps: ConversionDeps, input: FileComposeI
   if (r.status === 'partial') return { status: r.reason };
   if (r.status !== 'ok' || typeof r.md !== 'string') return { status: r.status === 'over_cap' ? 'over_cap' : 'unreadable' };
   if (derivedBytes > MAX_INDEX_MD_BYTES) return { status: 'over_cap' };
-  const partialReasons = Array.isArray(previous.partial_reasons) ? previous.partial_reasons.filter((x): x is PartialReason => typeof x === 'string') : [];
+  const partialReasons = Array.isArray(previous.partial_reasons) ? previous.partial_reasons.filter(isPartialReason) : [];
   const sidecar = buildSidecar({
     pdfSha: input.expectSha, nonce, mdTmpPath: p.md.tmp, counts: r.sidecarCounts?.counts ?? {},
     hiddenCounts: r.sidecarCounts?.hidden_counts ?? previous.hidden_counts ?? {},

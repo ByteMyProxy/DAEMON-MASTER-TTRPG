@@ -63,6 +63,9 @@ services:
     networks:
       - internal
     restart: unless-stopped
+    # #437: like the other services; the image's packages (e.g. util-linux-misc for prlimit) cannot raise privileges
+    security_opt:
+      - no-new-privileges:true
     # #319: bounds the log volume (the origin guard's rejection lines are also throttled in-process)
     logging:
       driver: json-file

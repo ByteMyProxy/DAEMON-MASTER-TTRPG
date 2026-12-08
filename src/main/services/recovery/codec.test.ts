@@ -531,6 +531,11 @@ describe('sidecar staleness (#273 P0, appendix §H.0, NEW-2, NEW-3)', () => {
     expect(isSidecarCurrent(currentSidecar({ textlayer_status: 'partial', partial_reasons: ['pages', 'crash'] }), SHA, { gzExists: true })).toBe(false);
     expect(isSidecarCurrent(currentSidecar({ textlayer_status: 'partial', partial_reasons: ['pages'] }), SHA, { gzExists: true })).toBe(true);
   });
+
+  it("#437 (f): isSidecarCurrent returns false when partial_reasons holds a word that is not a PartialReason (['bogus'], ok or partial status)", () => {
+    expect(isSidecarCurrent(currentSidecar({ partial_reasons: ['bogus'] }), SHA, { gzExists: true })).toBe(false);
+    expect(isSidecarCurrent(currentSidecar({ textlayer_status: 'partial', partial_reasons: ['pages', 'bogus'] }), SHA, { gzExists: true })).toBe(false);
+  });
 });
 
 describe('RECOVERY_WORDS (#273 P0, SEC note)', () => {

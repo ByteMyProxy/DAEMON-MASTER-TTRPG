@@ -39,7 +39,7 @@ beforeEach(() => {
   fs.mkdirSync(pdfDir);
   db = new DatabaseService(path.join(tmp, 'test.sqlite'));
   // nosemgrep: path-join-resolve-traversal -- test-local temp dir; sha is a test-supplied hex digest
-  deps = { db, mapsDir: path.join(tmp, 'maps'), pdfStore: { pdfPath: (sha: string) => path.join(pdfDir, `${sha}.pdf`) } };
+  deps = { db, mapsDir: path.join(tmp, 'maps'), pdfStore: { pdfPath: (sha: string) => path.join(pdfDir, `${sha}.pdf`), refcount: () => 0 } };
   child.calls = 0;
   const raw = db.getDatabase();
   raw.prepare(`INSERT INTO documents (id, scope, campaign_id, source_name, filename, file_hash, uploaded_at, status, pdf_source_hash)

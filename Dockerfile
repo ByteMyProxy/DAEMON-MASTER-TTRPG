@@ -16,7 +16,7 @@ COPY package*.json ./
 RUN apk add --no-cache --virtual .build-deps python3 make g++ \
     && npm ci --omit=dev \
     && apk del .build-deps \
-    && apk add --no-cache libstdc++ qpdf
+    && apk add --no-cache libstdc++ qpdf util-linux-misc
 
 # Install uv (Python package manager — required for Docling MCP via uvx)
 # SEC: Copy verified binary from official ghcr.io image instead of curl|sh (A08 supply chain mitigation)

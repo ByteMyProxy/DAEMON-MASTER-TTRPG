@@ -29,18 +29,25 @@ import {
 } from '../recovery/caps.js';
 import { SHA256_RE, type Bbox } from '../recovery/types.js';
 import type { PdfStore } from '../sourcebooks/pdfStore.js';
+import { createLegendBudget } from './mapLegend.js';
 import { deriveMapMeta } from './mapMeta.js';
 import { mapDir, mapPngPath, removeMapsFor, sweepOrphans } from './mapStore.js';
 import { runRenderChild, type RenderRequest } from './render.child.js';
 import { MAP_MAX_SIDE_PX, MAP_RENDER_VERSION } from './version.js';
-import { sweepOrphanOcr, type OcrClaims } from '../recovery/ocr/ocrStore.js';
+import { sweepOrphanOcr } from '../recovery/ocr/ocrStore.js';
 
 export interface MapPassDeps {
   db: { getDatabase(): Database.Database };
   /** `<DATA_DIR>/maps` (absolute). */
   mapsDir: string;
-  pdfStore: Pick<PdfStore, 'pdfPath'>;
+  /** #437: `refcount` keeps `<sha>/` while a holder (import, rebuild, swap) retains the PDF; absent -> kept (fail-closed). */
+  pdfStore: Pick<PdfStore, 'pdfPath'> & Partial<Pick<PdfStore, 'refcount'>>;
+  /** #437: awaited before each region of step 2 so a long pass never holds the event loop (default `setImmediate`). */
+  yieldFn?: () => Promise<void>;
 }
+
+/** #437: returned instead of spawning when the pass is no longer live (module-private sentinel). */
+const NOT_LIVE = Symbol('not live');
 
 type ImageStatus = 'pending' | 'ready' | 'failed' | 'too_large';
 
@@ -137,17 +144,27 @@ export async function runMapPass(deps: MapPassDeps, documentId: string): Promise
   if (!fs.existsSync(pdfPath)) return;
   const dir = mapDir(deps.mapsDir, sha);
 
-  // Step 2: read with `.iterate()`, keeping only the derived metadata (no await and no write inside the loop).
+  // Step 2 (#437): the small columns of every map region first, then per region a yield and a `.get()` of its
+  // `lines_json` (no full row set held, no iterator open across an await); one legend clean budget for the pass.
+  const yieldFn = deps.yieldFn ?? (() => new Promise<void>((resolve) => setImmediate(resolve)));
+  const legendBudget = createLegendBudget();
   const regions: Array<RegionItem & { title: string; labelsJson: string; markersJson: string }> = [];
-  const iter = database.prepare(
-    `SELECT id, page, ordinal, bbox_json, lines_json FROM document_picture_regions
+  const heads = database.prepare(
+    `SELECT id, page, ordinal, bbox_json FROM document_picture_regions
       WHERE document_id = ? AND class = 'map' ORDER BY page, ordinal LIMIT ?`,
-  ).iterate(documentId, MAX_MAPS_PER_BOOK) as IterableIterator<{ id: string; page: number; ordinal: number; bbox_json: string; lines_json: string | null }>;
-  for (const r of iter) {
+  ).all(documentId, MAX_MAPS_PER_BOOK) as Array<{ id: string; page: number; ordinal: number; bbox_json: string }>;
+  const linesOf = database.prepare(
+    "SELECT lines_json FROM document_picture_regions WHERE document_id = ? AND id = ? AND class = 'map'",
+  );
+  for (const r of heads) {
     if (!SHA256_RE.test(r.id)) continue;
     const bbox = parseBbox(r.bbox_json);
     if (!bbox) continue;
-    const meta = deriveMapMeta(r.lines_json, r.page, bbox);
+    await yieldFn();
+    // a region a rebuild removed or reclassified during the yield is skipped
+    const row = linesOf.get(documentId, r.id) as { lines_json: string | null } | undefined;
+    if (!row) continue;
+    const meta = deriveMapMeta(row.lines_json, r.page, bbox, legendBudget);
     regions.push({
       regionId: r.id, page: r.page, ordinal: r.ordinal, bbox, attempts: 0,
       title: meta.title, labelsJson: JSON.stringify(meta.labels), markersJson: JSON.stringify(meta.markers),
@@ -188,7 +205,11 @@ export async function runMapPass(deps: MapPassDeps, documentId: string): Promise
        attempts = excluded.attempts, width = excluded.width, height = excluded.height, render_version = excluded.render_version`,
   );
   const pending: RegionItem[] = [];
-  database.transaction(() => {
+  // #437: step 2 yields, so the step-1 checks run again first inside the transaction; any failure ends the pass
+  // before step 4's mkdir (a delete or an edition swap during a yield writes nothing).
+  const stillLive = database.transaction((): boolean => {
+    const now = docRow(database, documentId);
+    if (!now || now.status !== 'ready' || now.pdf_source_hash !== sha || !fs.existsSync(pdfPath)) return false;
     const keep = new Set(regions.map((r) => r.regionId));
     const del = database.prepare('DELETE FROM document_maps WHERE document_id = ? AND region_id = ?');
     for (const id of existing.keys()) if (!keep.has(id)) del.run(documentId, id);
@@ -212,7 +233,9 @@ export async function runMapPass(deps: MapPassDeps, documentId: string): Promise
       );
       if (state.status === 'pending') pending.push({ regionId: r.regionId, page: r.page, ordinal: r.ordinal, bbox: r.bbox, attempts: state.attempts });
     }
+    return true;
   })();
+  if (!stillLive) return;
 
   // Step 4: render the pending rows, uncharged rows first.
   pending.sort((a, b) => a.attempts - b.attempts || a.page - b.page || a.ordinal - b.ordinal);
@@ -233,12 +256,22 @@ export async function runMapPass(deps: MapPassDeps, documentId: string): Promise
     const update = database.prepare(
       'UPDATE document_maps SET image_status = ?, attempts = ?, width = ?, height = ? WHERE document_id = ? AND region_id = ?',
     );
-    /** Step 5: re-read the document; gone or another sha -> false (files removed when unreferenced), else write. */
+    /** #437: the pdfStore still retains `sha` (an import, rebuild or swap holds it); no refcount -> retained. */
+    const retained = (): boolean => (typeof deps.pdfStore.refcount === 'function' ? deps.pdfStore.refcount(sha) > 0 : true);
+    /** #437: the document still exists with this sha and the kept PDF is on disk. */
+    const passLive = (): boolean => {
+      const now = docRow(database, documentId);
+      return now !== null && now.pdf_source_hash === sha && fs.existsSync(pdfPath);
+    };
+    /**
+     * Step 5: re-read the document; gone or another sha -> false (files removed when no row references the sha and
+     * the pdfStore does not retain it), else write.
+     */
     const commit = (): boolean => {
       const now = docRow(database, documentId);
       if (!now || now.pdf_source_hash !== sha) {
         const referenced = database.prepare('SELECT 1 FROM documents WHERE pdf_source_hash = ? LIMIT 1').get(sha);
-        if (referenced === undefined) removeMapsFor(deps.mapsDir, sha);
+        if (referenced === undefined && !retained()) removeMapsFor(deps.mapsDir, sha);
         return false;
       }
       if (updates.size > 0) {
@@ -279,8 +312,14 @@ export async function runMapPass(deps: MapPassDeps, documentId: string): Promise
         outDir: dir,
         regions: batch.map((i) => ({ id: i.regionId, page: i.page, bbox: i.bbox })),
       };
-      const run = await childSemaphore.run(() => runRenderChild(request), { waitMs: TEXTLAYER_QUEUE_WAIT_PER_JOB_MS });
+      // #437: liveness is checked inside the permit (no wait between the check and the spawn) and again after the
+      // child returns, before any reply is charged: a gone row or PDF ends the pass with the batch uncharged.
+      const run = await childSemaphore.run(async () => (passLive() ? runRenderChild(request) : NOT_LIVE), { waitMs: TEXTLAYER_QUEUE_WAIT_PER_JOB_MS });
       if (run.status === 'timeout') break; // queue timeout: the batch stays pending, uncharged
+      if (run.value === NOT_LIVE || !passLive()) {
+        commit();
+        return;
+      }
       const reply = run.value as unknown;
       const status = reply && typeof reply === 'object' ? (reply as { status?: unknown }).status : undefined;
       let endPass = false;
@@ -445,10 +484,10 @@ export async function runPhaseM(deps: MapPassDeps): Promise<void> {
     "SELECT id FROM documents WHERE scope = 'global' AND status = 'ready' AND pdf_source_hash IS NOT NULL ORDER BY uploaded_at, id",
   ).all() as Array<{ id: string }>).map((r) => r.id);
   for (const id of ids) await scheduleMapPass(deps, id, { priority: 'low' });
-  sweepOrphans(deps.mapsDir, deps.db);
+  sweepOrphans(deps.mapsDir, deps.db, deps.pdfStore);
   // #335 (C4): the startup OCR orphan sweep, next to the map sweep (absent refcount: every sha counts as claimed)
   try {
-    sweepOrphanOcr(deps.db.getDatabase(), deps.pdfStore as OcrClaims);
+    sweepOrphanOcr(deps.db.getDatabase(), deps.pdfStore);
   } catch {
     console.warn('[ocr] orphan sweep failed');
   }

@@ -217,6 +217,7 @@ export async function runPageTextChild(
   opts: RunPageTextOptions = {},
 ): Promise<PageTextResponse | PageTextFailure> {
   const entry = opts.entry ?? pagetextChildEntry();
+  // WASM child (mupdf): never wrapped in `prlimit --as` (#437, see `COMPOSE_AS_CAP_BYTES` in recovery/caps.ts)
   const slot = await childSemaphore.run(
     () => runIsolated<PageTextResponse>(entry, request, {
       ...opts.isolated,

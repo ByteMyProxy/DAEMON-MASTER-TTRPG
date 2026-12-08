@@ -26,6 +26,7 @@ vi.mock('../recovery/ocr/ocr.child.js', async (importOriginal) => {
 import { DatabaseService } from '../database/sqlite.js';
 import { DIRS, pdfStoreFor } from './importPipeline.js';
 import { swapPaths } from './editionSwap.js';
+import { beginDelete, endDelete } from '../../utils/extractionGuard.js';
 import { convertAndCompose, OCR_RENAME_ERROR, unlinkTmpCompanions, type ConversionDeps } from './conversion.js';
 import { regionId } from '../recovery/codec.js';
 import { MAX_INDEX_MD_BYTES } from '../recovery/caps.js';
@@ -108,16 +109,22 @@ function deps(): ConversionDeps {
   return { db, dirs: DIRS, pdfStore: pdfStoreFor(db), converter: converter as unknown as PdfConverter, log: () => undefined };
 }
 
-async function convert(name: string) {
+async function convert(name: string, id: string = crypto.randomUUID()) {
   const bytes = Buffer.from(`%PDF-1.4 [EXAMPLE] ${name} ${Math.random()}\n%%EOF`);
   const sha = createHash('sha256').update(bytes).digest('hex');
   fs.mkdirSync(process.env.UPLOAD_TEMP_DIR!, { recursive: true });
   const pdfPath = path.join(process.env.UPLOAD_TEMP_DIR!, `${name}.pdf`); // nosemgrep: path-join-resolve-traversal -- test-only; synthetic name under the test's own upload dir
   fs.writeFileSync(pdfPath, bytes);
+  // #437: the import's placeholder row (as `freshImportPlaceholder`): the OCR pass's live() requires it
+  db.getDatabase().prepare(
+    `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
+     VALUES (?, 'global', ?, ?, 1, '2026-12-08T00:00:00.000Z', 'uploaded')`,
+  ).run(id, name, `${name}.pdf`);
   try {
-    return { out: await convertAndCompose(deps(), { id: crypto.randomUUID(), name, pdfPath, pdfSha: sha, carry: null }), sha };
+    return { out: await convertAndCompose(deps(), { id, name, pdfPath, pdfSha: sha, carry: null }), sha };
   } finally {
     pdfStoreFor(db).release(sha);
+    db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(id);
   }
 }
 
@@ -128,6 +135,49 @@ const ocrFiles = (name: string): string[] => {
 };
 
 describe('composeStage OCR stage', () => {
+  const ocrRows = (sha: string): number[] => [
+    (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM region_ocr_regions WHERE pdf_sha = ?').get(sha) as { n: number }).n,
+    (db.getDatabase().prepare(
+      'SELECT COUNT(*) AS n FROM region_ocr_results WHERE crop_hash IN (SELECT crop_hash FROM region_ocr_regions WHERE pdf_sha = ?)',
+    ).get(sha) as { n: number }).n,
+  ];
+  /** First OCR child call runs `hook` (the import's row deleted, or its name being deleted), then answers as usual. */
+  const hookFirstOcr = (hook: () => void): void => {
+    const impl = ocrMock.runOcrChild.getMockImplementation()!;
+    ocrMock.runOcrChild.mockImplementationOnce(async (req: never) => {
+      hook();
+      return impl(req);
+    });
+  };
+
+  it('#437: the document row deleted during the first OCR batch -> no OCR rows for the sha and no second compose', async () => {
+    const id = crypto.randomUUID();
+    hookFirstOcr(() => db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(id));
+    const { out, sha } = await convert('ocr-gone', id);
+    if (out.status !== 'ok') throw new Error(out.status);
+    expect(ocrMock.runOcrChild).toHaveBeenCalledTimes(1);
+    expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
+    expect(ocrRows(sha)).toEqual([0, 0]);
+    expect((db.getDatabase().prepare('SELECT COUNT(*) AS n FROM region_ocr_results WHERE crop_hash = ?')
+      .get(createHash('sha256').update(regionFor(sha).id).digest('hex')) as { n: number }).n).toBe(0);
+    unlinkTmpCompanions(DIRS, 'ocr-gone');
+  });
+
+  it('#437: the name marked deleting during the first OCR batch -> no OCR rows for the sha and no second compose', async () => {
+    const id = crypto.randomUUID();
+    hookFirstOcr(() => beginDelete(id, 'ocr-deleting'));
+    try {
+      const { out, sha } = await convert('ocr-deleting', id);
+      if (out.status !== 'ok') throw new Error(out.status);
+      expect(ocrMock.runOcrChild).toHaveBeenCalledTimes(1);
+      expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
+      expect(ocrRows(sha)).toEqual([0, 0]);
+    } finally {
+      endDelete(id, 'ocr-deleting');
+      unlinkTmpCompanions(DIRS, 'ocr-deleting');
+    }
+  });
+
   it('an accepted OCR text triggers one second compose whose md, counts and region reports replace the first; both .ocr temp files are gone', async () => {
     const { out } = await convert('ocr-ok');
     if (out.status !== 'ok') throw new Error(out.status);

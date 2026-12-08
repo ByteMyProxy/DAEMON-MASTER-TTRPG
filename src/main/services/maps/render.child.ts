@@ -119,6 +119,7 @@ export function runRenderChild(
   request: RenderRequest,
   opts: Partial<Pick<RunIsolatedOptions, 'log'>> = {},
 ): Promise<IsolatedResult<RenderResponse>> {
+  // WASM child (mupdf): never wrapped in `prlimit --as` (#437, see `COMPOSE_AS_CAP_BYTES` in recovery/caps.ts)
   const entry = resolveChildEntry(import.meta.url, 'render.child', ['--max-old-space-size=512']);
   return runIsolated<RenderResponse>(entry, request, {
     ...opts,
