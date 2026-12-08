@@ -17,7 +17,8 @@ import {
   DIRS, claimSwapFor, dropUnadoptedPlaceholder, extractStaged, hashFile, mapDepsFor, pdfStoreFor, recordImportFailure, runFreshImport,
   runStalePath, runSwapPath, sidecarNonceFor,
 } from '../services/sourcebooks/importPipeline.js';
-import { disposablePlaceholderIds, swapInFlight, swapPaths } from '../services/sourcebooks/editionSwap.js';
+import { disposablePlaceholderIds, dropCommittedJournalFor, swapInFlight, swapPaths } from '../services/sourcebooks/editionSwap.js';
+import { unlinkTmpCompanions } from '../services/sourcebooks/conversion.js';
 import { supersededReply } from '../services/sourcebooks/importOutcomes.js';
 import { stageOf } from '../services/sourcebooks/queuedIds.js';
 import { rebuildDocument } from '../services/sourcebooks/rebuild.js';
@@ -1019,6 +1020,11 @@ router.delete('/:id',
     // No await between the guard and the claim, so a re-extract, import or sibling DELETE cannot interleave
     beginDelete(doc.id, doc.source_name);
     try {
+      // #430 (A3): an edition swap that committed this row as its new edition but whose renames are still pending
+      // (journal kept for startup). Read now; the row is dropped in the row-DELETE transaction below.
+      const committedSwap = (svc.db.getDatabase()
+        .prepare("SELECT old_id FROM swap_journal WHERE name = ? AND new_id = ? AND phase = 'committed'")
+        .all(doc.source_name, doc.id) as Array<{ old_id: string }>)[0]; // `name` is the PK: at most one row
 
       // SEC: belt-and-suspenders confinement checks, run before any destructive
       // step and inside this try so a throw releases the claim
@@ -1051,6 +1057,12 @@ router.delete('/:id',
       if (sibling != null) {
         try {
           await svc.vectorService.removeDocument({ scope: 'global', sourceName }, doc.id);
+          // #430 (A4): dropping the committed journal row drops its queued cleanup of the previous edition's vectors;
+          // remove them here (best effort; Phase S's orphan sweep catches a miss). Only an id that has no row.
+          const oldId = committedSwap?.old_id;
+          if (oldId && isValidUUID(oldId) && !svc.db.getDatabase().prepare('SELECT 1 FROM documents WHERE id = ?').get(oldId)) {
+            await svc.vectorService.removeVectorsByDocumentId({ scope: 'global', sourceName }, oldId);
+          }
         } catch (chromaErr) {
           console.warn(`[Sourcebooks] Chunk cleanup failed for ${sanitizeLog(sourceName)}:`, // nosemgrep: unsafe-formatstring
             chromaErr instanceof Error ? chromaErr.message : String(chromaErr));
@@ -1178,8 +1190,11 @@ router.delete('/:id',
       // fresh import deletes them and would otherwise inherit the deleted book's corrections (#359 security review).
       // Disable never reaches here; a sibling-remaining DELETE keeps them.
       const database = svc.db.getDatabase();
+      let droppedSwap = false;
       database.transaction(() => {
         database.prepare('DELETE FROM documents WHERE id = ?').run(doc.id);
+        // #430 (A3): its pending renames must never turn the .tmp set into finals of a deleted edition
+        if (committedSwap) droppedSwap = dropCommittedJournalFor(database, doc.source_name, doc.id) !== undefined;
         if (!filesRemoved) return;
         const disposable = new Set(disposablePlaceholderIds(database, doc.source_name));
         const rows = database.prepare("SELECT id FROM documents WHERE scope = 'global' AND source_name = ?").all(doc.source_name) as Array<{ id: string }>;
@@ -1187,6 +1202,11 @@ router.delete('/:id',
         // #335 (C4): OCR rows of a sha no row or import keeps go in the DELETE transaction
         sweepOrphanOcr(database, pdfStoreFor(svc.db));
       })();
+      // #430 (A4): the dropped row's .tmp set goes unless a same-name import is live (it may be writing its own set; an
+      // extraction writes no .tmp companions). Synchronous re-check right before the unlink (#289: no await between).
+      if (droppedSwap && SOURCE_NAME_REGEX.test(sourceName) && deleteBlocker(svc.db, doc.source_name, doc.id) !== 'import') {
+        unlinkTmpCompanions(DIRS, sourceName);
+      }
       // #332 (S5): answers whose content hash only this book's regions had go with it
       sweepOrphanAnswers(svc.db.getDatabase());
       try {

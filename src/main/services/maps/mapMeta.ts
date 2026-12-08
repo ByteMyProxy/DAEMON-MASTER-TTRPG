@@ -4,6 +4,7 @@
 import { BARE_NUM_RE, LETTER_RE } from '../recovery/features.js';
 import { legendForMarkers, type LegendMarker } from './mapLegend.js';
 import type { MapMarker } from '../../../shared/types/maps.js';
+import { cleanAndCap } from '../../../shared/utils/mapMarkers.js';
 
 export type { MapMarker };
 
@@ -120,7 +121,9 @@ export function deriveMapMeta(linesJson: string | null, page: number, bbox: read
         labels.push(label);
       }
     }
-    const clipped = title === null ? '' : clip(title, MAP_TITLE_MAX_CHARS).trim();
+    // #430/#431: write side through the shared cleaner (a NUL-led title failed the CHECK); NFKC can lengthen, so
+    // clean first, then cap.
+    const clipped = title === null ? '' : cleanAndCap(title, MAP_TITLE_MAX_CHARS);
     // #339: a legend failure keeps the plain markers (never the empty fallback). Maps with no `#n` line are unchanged.
     let withLegend = markers;
     try {

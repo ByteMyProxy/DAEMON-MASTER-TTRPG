@@ -174,6 +174,7 @@ function chromaMock() {
     generateEmbeddings: vi.fn(async (texts: string[]) => texts.map(() => [0.1, 0.2])),
     addDocuments: vi.fn(async (_c: string, _d: string[], _m: unknown[], _ids: string[]) => undefined),
     deleteDocuments: vi.fn(async (_c: string, _ids: string[]) => undefined),
+    deleteWhereIfExists: vi.fn(async (_c: string, _where: Record<string, unknown>) => undefined),
   };
   return { chroma, state };
 }
@@ -449,7 +450,7 @@ describe('#332 Phase 3: per-block replacement and patch journal', () => {
     expect(journalRows(b)).toHaveLength(0);
   });
 
-  it('removes a deleted book\'s uncommitted adds on replay, and drops its row even when the collection is gone', async () => {
+  it('removes a deleted book\'s vectors by document_id on replay (#430), and drops a pending row even when removal fails', async () => {
     const b = await setup();
     const { deps, chroma } = makeDeps(b);
     const GONE = '44444444-4444-4444-8444-444444444444'; // no documents row: deleted after a crash
@@ -458,21 +459,34 @@ describe('#332 Phase 3: per-block replacement and patch journal', () => {
     chroma.deleteDocuments.mockClear();
     chroma.deleteDocuments.mockImplementation(async () => undefined);
     expect(await replayPatchJournal({ db: b.db, vectorService: deps.vectorService })).toBe(1);
-    expect(chroma.deleteDocuments).toHaveBeenCalledWith(COLLECTION, ['a1', 'a2']); // the adds, never the old ids
-    expect(chroma.deleteDocuments).toHaveBeenCalledTimes(1);
+    // #430: by document_id (never recreates a dropped collection), not by the add ids.
+    expect(chroma.deleteWhereIfExists).toHaveBeenCalledWith(COLLECTION, { document_id: GONE });
+    expect(chroma.deleteWhereIfExists).toHaveBeenCalledTimes(1);
+    expect(chroma.deleteDocuments).not.toHaveBeenCalled();
     expect(journalRows(b)).toHaveLength(0);
 
-    // Collection already deleted with the book: the removal throws, the row still goes (never retried forever).
+    // A pending row: the removal throws, the row still goes (never retried forever).
     ins.run(GONE, NAME, 'pending', JSON.stringify(['a3']), JSON.stringify([]));
-    chroma.deleteDocuments.mockImplementation(async () => { throw new Error('collection not found'); });
+    chroma.deleteWhereIfExists.mockImplementationOnce(async () => { throw new Error('chroma refused'); });
     expect(await replayPatchJournal({ db: b.db, vectorService: deps.vectorService })).toBe(1);
     expect(journalRows(b)).toHaveLength(0);
 
-    // A committed row of a deleted book touches nothing (its old vectors went with the book's own delete).
+    // #430 item 4: a committed row of a deleted book removes the book's vectors by document_id, then drops the row.
     ins.run(GONE, NAME, 'committed', JSON.stringify(['a4']), JSON.stringify(['o4']));
+    chroma.deleteWhereIfExists.mockClear();
     chroma.deleteDocuments.mockClear();
     expect(await replayPatchJournal({ db: b.db, vectorService: deps.vectorService })).toBe(1);
+    expect(chroma.deleteWhereIfExists).toHaveBeenCalledWith(COLLECTION, { document_id: GONE });
+    expect(chroma.deleteWhereIfExists).toHaveBeenCalledTimes(1);
     expect(chroma.deleteDocuments).not.toHaveBeenCalled();
+    expect(journalRows(b)).toHaveLength(0);
+
+    // A committed row whose removal is refused is kept for the next replay, which drops it.
+    ins.run(GONE, NAME, 'committed', JSON.stringify(['a5']), JSON.stringify(['o5']));
+    chroma.deleteWhereIfExists.mockImplementationOnce(async () => { throw new Error('chroma refused'); });
+    expect(await replayPatchJournal({ db: b.db, vectorService: deps.vectorService })).toBe(0);
+    expect(journalRows(b)).toHaveLength(1);
+    expect(await replayPatchJournal({ db: b.db, vectorService: deps.vectorService })).toBe(1);
     expect(journalRows(b)).toHaveLength(0);
   });
 

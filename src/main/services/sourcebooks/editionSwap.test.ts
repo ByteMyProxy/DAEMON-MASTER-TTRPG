@@ -12,7 +12,7 @@ import { ConflictError } from '../../../shared/errors.js';
 import * as extractionGuard from '../../utils/extractionGuard.js';
 import { FifoSlot } from '../../utils/isolatedChild.js';
 import {
-  abortSwap, claimSwap, replayJournalSync, rollForward, runJournalCleanups, runSwap, selectOldId, swapInFlight,
+  abortSwap, claimSwap, cleanupVectors, replayJournalSync, rollForward, runJournalCleanups, runSwap, selectOldId, swapInFlight,
   SWAP_NAME_CONFLICT_ERROR, type JournalRow, type SwapDeps, type SwapFs, type SwapGuards, type SwapInput,
 } from './editionSwap.js';
 
@@ -900,7 +900,9 @@ describe('swap journal replay at startup (#273 Phase S, appendix §D.5)', () => 
 
   it("a throw while replaying one journal row (renameSync throws) logs '[phase-s] journal row skipped', the next row is still replayed, and runPhaseSSync returns normally", () => {
     // Row 1 (name 'a-book'): committed with a pending rename that keeps failing. Row 2 (NAME): building -> roll back.
+    // #430: the committed edition (OTHER) must exist; a committed row whose new edition is gone is dropped instead.
     seedSwapState('building');
+    insertRow(OTHER, { source_name: 'a-book' });
     const aTmp = cache('a-book.md.tmp');
     nodeFs.writeFileSync(aTmp, 'x');
     raw.prepare("INSERT INTO swap_journal (name, old_id, new_id, new_pdf_sha, phase, updated_at) VALUES ('a-book', ?, ?, ?, 'committed', 'x')")
@@ -1051,4 +1053,51 @@ describe('roll-forward keeps the new edition OCR mappings (#335 hardening 4)', (
     expect(count(NEW_SHA)).toEqual({ n: 1 });
     expect(count(OLD_SHA)).toEqual({ n: 0 });
   });
+});
+
+describe('#430 item 1: a committed journal row whose new edition was deleted (plan Phase 5, A1, A2)', () => {
+  const FINALS = () => [
+    cache(`${NAME}.md`), cache(`${NAME}.docling.md`), cache(`${NAME}.textlayer.json.gz`), cache(`${NAME}.regions.json`),
+    staging(`${NAME}.md`),
+  ];
+
+  it("phase 'committed' with new_id (and old_id) gone: replay creates no finals, unlinks the .tmp set, the journal and cleanups are empty", async () => {
+    seedSwapState('committed', { oldPresent: false, newPresent: false });
+    const d = { ...core(), waitForChromaDB: async () => true };
+    const out = replayJournalSync(d);
+    expect(out.cleanups).toEqual([]);
+    for (const p of runJournalCleanups(d, out.cleanups).values()) await p;
+    for (const f of FINALS()) expect(exists(f)).toBe(false);
+    for (const f of TMP_FILES()) expect(exists(f)).toBe(false);
+    expect(journal()).toEqual([]);
+  });
+
+  it('fresh-import variant: a final md already written by a later import of the name is kept', () => {
+    seedSwapState('committed', { oldPresent: false, newPresent: false });
+    nodeFs.writeFileSync(cache(`${NAME}.md`), 'fresh');
+    replayJournalSync(core());
+    expect(read(cache(`${NAME}.md`))).toBe('fresh');
+    for (const f of TMP_FILES()) expect(exists(f)).toBe(false);
+    expect(journal()).toEqual([]);
+  });
+
+  it("phase 'tested' with both old_id and new_id gone rolls back: 'aborted', no finals, no .tmp", () => {
+    seedSwapState('tested', { oldPresent: false, newPresent: false });
+    replayJournalSync(core());
+    expect(journalRowOf().phase).toBe('aborted');
+    for (const f of FINALS()) expect(exists(f)).toBe(false);
+    for (const f of TMP_FILES()) expect(exists(f)).toBe(false);
+  });
+
+  it('cleanupVectors on a committed row whose new_id is gone renames nothing and drops the row', async () => {
+    seedSwapState('committed', { oldPresent: false, newPresent: false });
+    const row = journalRowOf();
+    await cleanupVectors({ ...core(), vectors }, row);
+    for (const f of FINALS()) expect(exists(f)).toBe(false);
+    expect(journal()).toEqual([]);
+  });
+
+  function core(over: HarnessOpts = {}) {
+    return harness(over).deps;
+  }
 });

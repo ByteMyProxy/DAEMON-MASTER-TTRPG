@@ -127,4 +127,25 @@ describe('deriveMapMeta (#50)', () => {
     expect(meta.labels[90].endsWith(String.fromCharCode(0x4e00 + 90))).toBe(true);
     expect(JSON.stringify(meta.labels).length).toBeLessThan(65536);
   });
+
+  // #430 Phase 1 (plan A10): the title goes through the shared `cleanAndCap` (write side).
+  it('cleans the title: a NUL-led title becomes the visible text (#430)', () => {
+    const lines = [line('\u0000Night City', [1100, 3500, 2900, 3800])];
+    expect(deriveMapMeta(JSON.stringify(lines), 29, BBOX).title).toBe('Night City');
+  });
+
+  it('cleans zero-width and bidi characters out of the title (#430)', () => {
+    const lines = [line('Night\u200B City\u202E', [1100, 3500, 2900, 3800])];
+    expect(deriveMapMeta(JSON.stringify(lines), 29, BBOX).title).toBe('Night City');
+  });
+
+  it('caps a 250-letter title at 200 code points (#430)', () => {
+    const lines = [line('a'.repeat(250), [1100, 3500, 2900, 3800])];
+    expect(Array.from(deriveMapMeta(JSON.stringify(lines), 29, BBOX).title)).toHaveLength(200);
+  });
+
+  it('a line of only U+200B is never the title -> fallback (#430 regression guard)', () => {
+    const lines = [line('\u200B', [1100, 3500, 2900, 3800])];
+    expect(deriveMapMeta(JSON.stringify(lines), 29, BBOX).title).toBe('Map, PDF p.29');
+  });
 });

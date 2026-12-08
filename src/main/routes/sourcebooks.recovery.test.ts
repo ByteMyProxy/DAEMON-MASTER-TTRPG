@@ -59,6 +59,7 @@ import {
 } from '../services/recovery/caps.js';
 import { isSidecarCurrent, type PictureRegion, type Sidecar } from '../services/recovery/types.js';
 import { DOCLING_FORMAT, RECOVERY_VERSION, SIDECAR_FORMAT, TEXTLAYER_FORMAT } from '../services/recovery/version.js';
+import { recordDoclingTimeout, resetDoclingHangForTest } from '../services/pdf/doclingHang.js';
 import { OCR_ENGINE_KEY } from '../services/recovery/ocr/version.js';
 import { childSemaphore, doclingSlot, indexingSlot } from '../utils/isolatedChild.js';
 import { beginIngest, endIngest, isIngesting, isIngestingName, beginDelete, endDelete } from '../utils/extractionGuard.js';
@@ -94,8 +95,9 @@ function doclingMdFor(regionIdValue: string, extra = ''): string {
 }
 
 /** A converter whose convert() reports one region and calls onChunk once (appendix §E.5). */
-function makeConverter(opts: { md?: (sha: string) => string; onChunk?: boolean; fail?: Error } = {}) {
+function makeConverter(opts: { md?: (sha: string) => string; onChunk?: boolean; fail?: Error; kind?: string } = {}) {
   return {
+    ...(opts.kind !== undefined ? { kind: opts.kind } : {}),
     convert: vi.fn(async (_filePath: string, o: { pdfSha256?: string; nonce?: string; onChunk?: Function }) => {
       if (opts.fail) throw opts.fail;
       const sha = o.pdfSha256!;
@@ -276,6 +278,7 @@ function phaseDeps(over: Partial<StartupDeps> = {}): StartupDeps {
   return {
     db, dirs: DIRS, pdfStore: pdfStoreFor(db), vectorService: s.vectorService, markdownExtractor: s.markdownExtractor,
     waitForChromaDB: async () => true,
+    doclingHealthy: async () => true,
     converterFactory: async () => converter as never,
     runSelfTest: async (id) => selfTestMock.runSelfTest({}, id),
     extract: async (id, stagingPath) => { calls.extract.push([id, stagingPath]); },
@@ -320,6 +323,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  // #430 (Adv-8): no Docling hang record survives a test.
+  resetDoclingHangForTest();
+  fs.rmSync(path.join(DATA_DIR, 'docling-hang.json'), { force: true });
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2617,5 +2623,168 @@ describe('#334 R2 attempt handling (plan Phase 2)', () => {
       expect(sc(name).phase_r_skipped_version).toBe(RECOVERY_VERSION);
     }
     expect(composeMock.runComposeChild).not.toHaveBeenCalled();
+  });
+});
+
+describe('#430 R2 transient throw, Docling probes and the row re-read (plan Phase 4)', () => {
+  const sc = (name: string) => readSidecar(swapPaths(DIRS, name).sidecar.final)!;
+  const bytesOf = (name: string) => fs.readFileSync(swapPaths(DIRS, name).sidecar.final);
+  const vectors = () => svc.vectorService as { removeVectorsByDocumentId: ReturnType<typeof vi.fn>; vectorizeDocument: ReturnType<typeof vi.fn> };
+  const transientBook = (name: string, extra: Partial<Sidecar> = {}) => {
+    const bytes = pdfBytes(name);
+    const seeded = seedBook(name, { sha: sha256(bytes), sidecar: { textlayer_status: 'partial', partial_reasons: ['rss'], recovery_version: RECOVERY_VERSION - 1, ...extra } });
+    // nosemgrep: path-join-resolve-traversal -- test-local temp dir; sha is a computed sha256 hex digest
+    fs.writeFileSync(path.join(DIRS.pdfDir, `${seeded.sha}.pdf`), bytes);
+    return seeded;
+  };
+  const fileModeBook = (name: string) => seedBook(name, { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
+  /** Row order for R2 (ORDER BY uploaded_at DESC): the first name is visited first. */
+  const order = (...names: string[]) => {
+    names.forEach((n, i) => db.getDatabase().prepare('UPDATE documents SET uploaded_at = ? WHERE source_name = ?')
+      .run(`2026-01-${String(20 - i).padStart(2, '0')}T00:00:00.000Z`, n));
+  };
+  const SIG = '1:1:v1.13.0:2:1';
+
+  it('a transient convertAndCompose throw after tmp writes: md.tmp, staging.tmp, docling.tmp gone, marker back to its prior value, phase_r_attempts count 1', async () => {
+    transientBook('thr430');
+    const p = swapPaths(DIRS, 'thr430');
+    for (const f of [p.md.tmp, p.staging.tmp, p.docling.tmp]) fs.writeFileSync(f, 'partial');
+    converter = makeConverter({ fail: new Error('convert failed') });
+    const lines: string[] = [];
+    await runVersionedRebuilds(phaseDeps({ log: (l) => lines.push(l) }));
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    for (const f of [p.md.tmp, p.staging.tmp, p.docling.tmp]) expect(fs.existsSync(f)).toBe(false);
+    expect('phase_r_partial_retry_version' in sc('thr430')).toBe(false);
+    expect(sc('thr430').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(lines).not.toContain('[phase-r] row failed');
+
+    transientBook('thr430b', { phase_r_partial_retry_version: 3 });
+    db.getDatabase().prepare("DELETE FROM documents WHERE source_name = 'thr430'").run();
+    await runVersionedRebuilds(phaseDeps());
+    expect(sc('thr430b').phase_r_partial_retry_version).toBe(3);
+    expect(sc('thr430b').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+  });
+
+  it('a non-Docling converter counts every throw and never probes Docling (even with Docling down and the hang record set): parked after 3 boots, 0 convert calls on boot 4', async () => {
+    transientBook('pp430');
+    converter = makeConverter({ kind: 'pdf-parse', fail: new Error('convert failed') });
+    const doclingHealthy = vi.fn(async () => false);
+    recordDoclingTimeout();
+    for (let boot = 1; boot <= 3; boot++) {
+      await runVersionedRebuilds(phaseDeps({ doclingHealthy }));
+      expect(converter.convert).toHaveBeenCalledTimes(boot);
+      expect(sc('pp430').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: boot });
+    }
+    expect(sc('pp430').phase_r_skipped_version).toBe(RECOVERY_VERSION);
+    await runVersionedRebuilds(phaseDeps({ doclingHealthy }));
+    expect(converter.convert).toHaveBeenCalledTimes(3);
+    expect(doclingHealthy).not.toHaveBeenCalled();
+  });
+
+  it('docling-http, Docling down before converting: 0 convert calls, transient sidecars byte-identical, docling unavailable; the file-mode book is rebuilt', async () => {
+    transientBook('da430');
+    transientBook('db430');
+    fileModeBook('fm430');
+    order('da430', 'db430', 'fm430');
+    const a = bytesOf('da430');
+    const b = bytesOf('db430');
+    converter = makeConverter({ kind: 'docling-http' });
+    const lines: string[] = [];
+    await runVersionedRebuilds(phaseDeps({ doclingHealthy: async () => false, log: (l) => lines.push(l) }));
+    expect(converter.convert).toHaveBeenCalledTimes(0);
+    expect(bytesOf('da430').equals(a)).toBe(true);
+    expect(bytesOf('db430').equals(b)).toBe(true);
+    expect(lines).toContain('[phase-r] docling unavailable');
+    expect(sc('fm430').recovery_version).toBe(RECOVERY_VERSION);
+  });
+
+  it('docling-http, healthy before and down after an always-failing conversion: 1 convert call, book 1 count 1, docling failed during conversion, book 2 untouched', async () => {
+    transientBook('ha430');
+    transientBook('hb430');
+    order('ha430', 'hb430');
+    const b = bytesOf('hb430');
+    converter = makeConverter({ kind: 'docling-http', fail: new Error('convert failed') });
+    const doclingHealthy = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const lines: string[] = [];
+    await runVersionedRebuilds(phaseDeps({ doclingHealthy, log: (l) => lines.push(l) }));
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sc('ha430').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(lines).toContain('[phase-r] docling failed during conversion');
+    expect(bytesOf('hb430').equals(b)).toBe(true);
+  });
+
+  it('docling-http, healthy throughout: book 1 throws -> counted, book 2 0 convert calls (byte-identical), the file-mode book rebuilt; a rejecting after-probe still counts and restores the marker', async () => {
+    transientBook('ta430');
+    transientBook('tb430');
+    fileModeBook('tf430');
+    order('ta430', 'tb430', 'tf430');
+    const b = bytesOf('tb430');
+    converter = makeConverter({ kind: 'docling-http', fail: new Error('convert failed') });
+    const lines: string[] = [];
+    await runVersionedRebuilds(phaseDeps({ log: (l) => lines.push(l) }));
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sc('ta430').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect(bytesOf('tb430').equals(b)).toBe(true);
+    expect(sc('tf430').recovery_version).toBe(RECOVERY_VERSION);
+    expect(lines).toContain('[phase-r] conversion failed');
+
+    for (const n of ['ta430', 'tb430', 'tf430']) db.getDatabase().prepare('DELETE FROM documents WHERE source_name = ?').run(n);
+    transientBook('tr430');
+    const rejecting = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockRejectedValue(new Error('probe failed'));
+    lines.length = 0;
+    await runVersionedRebuilds(phaseDeps({ doclingHealthy: rejecting, log: (l) => lines.push(l) }));
+    expect(sc('tr430').phase_r_attempts).toEqual({ version: RECOVERY_VERSION, count: 1 });
+    expect('phase_r_partial_retry_version' in sc('tr430')).toBe(false);
+    expect(lines).not.toContain('[phase-r] row failed');
+  });
+
+  it('doclingFailed passed (or the hang record set): two docling-http transient books -> 0 convert calls, byte-identical; the file-mode book is rebuilt', async () => {
+    for (const mode of ['failed', 'hang'] as const) {
+      for (const n of ['xa430', 'xb430', 'xf430']) db.getDatabase().prepare('DELETE FROM documents WHERE source_name = ?').run(n);
+      transientBook('xa430');
+      transientBook('xb430');
+      fileModeBook('xf430');
+      order('xa430', 'xb430', 'xf430');
+      const a = bytesOf('xa430');
+      const b = bytesOf('xb430');
+      converter = makeConverter({ kind: 'docling-http' });
+      if (mode === 'hang') recordDoclingTimeout();
+      await runVersionedRebuilds(phaseDeps(), { doclingFailed: mode === 'failed' });
+      expect(converter.convert).toHaveBeenCalledTimes(0);
+      expect(bytesOf('xa430').equals(a)).toBe(true);
+      expect(bytesOf('xb430').equals(b)).toBe(true);
+      expect(sc('xf430').recovery_version).toBe(RECOVERY_VERSION);
+      resetDoclingHangForTest();
+    }
+  });
+
+  it('Adv-2: a docling-http transient book Phase D gave up on at the current signature -> 0 convert calls, sidecar byte-identical', async () => {
+    transientBook('gd430', { phase_d_skipped_signature: SIG } as Partial<Sidecar>);
+    const before = bytesOf('gd430');
+    converter = makeConverter({ kind: 'docling-http' });
+    await runVersionedRebuilds(phaseDeps());
+    expect(converter.convert).toHaveBeenCalledTimes(0);
+    expect(bytesOf('gd430').equals(before)).toBe(true);
+  });
+
+  it('re-read: a row set to error after the SELECT (by the first converterFactory call) is not rebuilt, its sidecar byte-identical', async () => {
+    fileModeBook('ra430');
+    const r2 = fileModeBook('rb430');
+    order('ra430', 'rb430');
+    const before = bytesOf('rb430');
+    let first = true;
+    const deps = phaseDeps({
+      converterFactory: async () => {
+        if (first) {
+          first = false;
+          db.getDatabase().prepare("UPDATE documents SET status = 'error' WHERE id = ?").run(r2.id);
+        }
+        return converter as never;
+      },
+    });
+    await runVersionedRebuilds(deps);
+    expect(sc('ra430').recovery_version).toBe(RECOVERY_VERSION);
+    expect(bytesOf('rb430').equals(before)).toBe(true);
+    expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
   });
 });

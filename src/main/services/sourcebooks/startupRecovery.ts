@@ -29,6 +29,7 @@ import { isTransientPartial, markSidecarCrashed, readSidecar, writeSidecarSync }
 import { confinedPath } from './dirs.js';
 import { strandedDoneStatus } from '../../utils/startupExtraction.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../../shared/data/expansionLimits.js';
+import { doclingHangSeen } from '../pdf/doclingHang.js';
 
 export const IMPORT_INTERRUPTED_MESSAGE = 'Import interrupted, re-upload the PDF';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -390,8 +391,15 @@ function restoreMarker(deps: StartupDeps, name: string, sidecarPath: string, pre
 /**
  * Part 2: versioned rebuilds of `ready` rows whose sidecar is stale for the same PDF. `skipIds` (#333): the ids
  * Phase D claimed this boot; every other recovery-stale row is rebuilt (file mode carries its conversion stamps).
+ * Each row is re-read right before its claim (#430 A8: skipped unless still `ready` with the same sha) and rebuilt with
+ * `expect: { pdfSha }`. Transient (O10) books: a `convertAndCompose` throw unlinks the tmp companions, puts the marker
+ * back and counts. #430 (A7, A12): for a docling-http converter only, Docling down, the hang record, a Phase D throw
+ * this boot (`doclingFailed`) or a Phase D give-up at the current signature (Adv-2) skip transient books uncounted, and
+ * the first throw stops them for this boot; other converters count every throw and continue.
  */
-export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: ReadonlySet<string> } = {}): Promise<void> {
+export async function runVersionedRebuilds(
+  deps: StartupDeps, opts: { skipIds?: ReadonlySet<string>; doclingFailed?: boolean } = {},
+): Promise<void> {
   const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
   // #334: a RECOVERY_VERSION bump makes every book stale at once; a boot with ChromaDB down must not burn attempts.
   if (!(await deps.waitForChromaDB())) {
@@ -403,6 +411,8 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
     "SELECT id, source_name, status, enabled, game_data_status, md_cache_path, pdf_source_hash, file_hash FROM documents WHERE scope = 'global' AND status = 'ready' AND pdf_source_hash IS NOT NULL ORDER BY uploaded_at DESC",
   ).all() as DocRow[];
   const seen = new Set<string>();
+  // #430 (A7): one counted docling-http throw per boot (Phase D's counts); later docling-http transient books wait.
+  let doclingDown = opts.doclingFailed === true;
   for (const row of rows) {
     if (!row.source_name || seen.has(row.source_name)) continue;
     seen.add(row.source_name);
@@ -413,7 +423,9 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
       if (isSidecarCurrent(sc as unknown, row.pdf_source_hash as string, { gzExists: fs.existsSync(p.textlayer.final) })) continue;
       if (opts.skipIds?.has(row.id)) continue;
       if (sc.phase_r_skipped_version === RECOVERY_VERSION) continue;
-      if (busyName(deps, row)) continue;
+      // #430 (A8): the snapshot above is from before earlier rows' awaits; re-read synchronously before the claim.
+      const fresh = docRow(database, row.id);
+      if (!fresh || fresh.status !== 'ready' || fresh.pdf_source_hash !== row.pdf_source_hash || busyName(deps, fresh)) continue;
       const transient = isTransientPartial(sc);
       if (transient && sc.phase_r_partial_retry_version === RECOVERY_VERSION) continue;
       const sha = row.pdf_source_hash as string;
@@ -437,19 +449,42 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
       try {
         const stagingHash = fileHashOrNull(p.staging.final);
         if (transient) {
-          const previousMarker = sc.phase_r_partial_retry_version;
-          writeSidecarSync(p.sidecar.final, { ...sc, phase_r_partial_retry_version: RECOVERY_VERSION });
           const converter = await deps.converterFactory();
+          const docling = converter.kind === 'docling-http';
+          // #430: uncounted, nothing written. Adv-2: a book Phase D gave up on at this signature is charged by Phase D's
+          // counter only.
+          if (docling && (doclingDown || doclingHangSeen() || phaseDSkipped(sc, conversionSignature()))) continue;
+          if (docling && !(await deps.doclingHealthy().catch(() => false))) {
+            doclingDown = true;
+            log('[phase-r] docling unavailable');
+            continue;
+          }
+          const cur = readSidecar(p.sidecar.final);
+          if (!cur || cur.pdf_sha256 !== sha) continue;
+          const previousMarker = cur.phase_r_partial_retry_version;
+          writeSidecarSync(p.sidecar.final, { ...cur, phase_r_partial_retry_version: RECOVERY_VERSION });
           let conv: Awaited<ReturnType<typeof convertAndCompose>>;
           try {
-            // #333: same-sha re-conversion (sha checked above), so the previous nonce is reused; the 30 s slot wait
-            // keeps this boot claim from being held behind a 6 h import wait (S3).
-            conv = await convertAndCompose({ db: deps.db, dirs: deps.dirs, pdfStore: deps.pdfStore, converter, log }, {
-              id: row.id, name: row.source_name, pdfPath: keptPdf, pdfSha: sha, carry: sc,
-              nonce: typeof sc.nonce === 'string' ? sc.nonce : undefined, slotWaitMs: PHASE_D_SLOT_WAIT_MS,
-            });
-          } finally {
-            deps.pdfStore.release(sha);
+            try {
+              // #333: same-sha re-conversion (sha checked above), so the previous nonce is reused; the 30 s slot wait
+              // keeps this boot claim from being held behind a 6 h import wait (S3).
+              conv = await convertAndCompose({ db: deps.db, dirs: deps.dirs, pdfStore: deps.pdfStore, converter, log }, {
+                id: row.id, name: row.source_name, pdfPath: keptPdf, pdfSha: sha, carry: cur,
+                nonce: typeof cur.nonce === 'string' ? cur.nonce : undefined, slotWaitMs: PHASE_D_SLOT_WAIT_MS,
+                stopOnDoclingHang: docling,
+              });
+            } finally {
+              deps.pdfStore.release(sha);
+            }
+          } catch {
+            // #430 (A6): a converter or compose throw is an attempt (capped). Counted before the probe, so a rejecting
+            // probe cannot skip it; the probe only picks the log line.
+            unlinkTmpCompanions(deps.dirs, row.source_name);
+            if (docling) doclingDown = true;
+            bumpAttempts(p.sidecar.final, previousMarker);
+            const down = docling && !(await deps.doclingHealthy().catch(() => false));
+            log(down ? '[phase-r] docling failed during conversion' : '[phase-r] conversion failed');
+            continue;
           }
           if (conv.status === 'busy') {
             // Docling slot held (e.g. an import at boot): not an attempt; put the marker back as if never tried.
@@ -468,9 +503,9 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
             bumpAttempts(p.sidecar.final, previousMarker);
             continue;
           }
-          const writeStaging = row.game_data_status === 'pending' || stagingHash !== fileHashOrNull(conv.paths.md.tmp);
+          const writeStaging = fresh.game_data_status === 'pending' || stagingHash !== fileHashOrNull(conv.paths.md.tmp);
           const result = await rebuildDocument(rebuildDeps(deps), row.id, conv.paths.md.tmp, {
-            writeStaging, nonce: conv.nonce, writeRegionRows: conv.writeRegionRows, pdfSha: sha,
+            writeStaging, nonce: conv.nonce, writeRegionRows: conv.writeRegionRows, pdfSha: sha, expect: { pdfSha: sha },
           });
           if (result === 'busy') {
             restoreMarker(deps, row.source_name, p.sidecar.final, previousMarker); // not an attempt
@@ -503,9 +538,9 @@ export async function runVersionedRebuilds(deps: StartupDeps, opts: { skipIds?: 
             continue;
           }
           if (composed.status !== 'ok') continue; // counted before the rebuild
-          const writeStaging = row.game_data_status === 'pending' || stagingHash !== fileHashOrNull(composed.paths.md.tmp);
+          const writeStaging = fresh.game_data_status === 'pending' || stagingHash !== fileHashOrNull(composed.paths.md.tmp);
           const result = await rebuildDocument(rebuildDeps(deps), row.id, composed.paths.md.tmp, {
-            writeStaging, nonce: composed.nonce, writeRegionRows: composed.writeRegionRows, pdfSha: sha,
+            writeStaging, nonce: composed.nonce, writeRegionRows: composed.writeRegionRows, pdfSha: sha, expect: { pdfSha: sha },
           });
           if (result === 'busy') {
             restorePhaseR(deps, row.source_name, p.sidecar.final, sha, prevAttempts, prevSkipped);
@@ -543,6 +578,8 @@ export interface ReconversionResult {
   claimed: Set<string>;
   /** Ids that reached `afterRebuild` (its self-test ran; Phase R part 3 skips them). */
   selfTestedIds: Set<string>;
+  /** #430 (A7): a conversion threw this boot; R2 then skips its docling-http transient books uncounted. */
+  doclingFailed: boolean;
 }
 
 /**
@@ -572,20 +609,30 @@ export function phaseDOwns(
 /**
  * Phase D: re-runs Docling + the text layer on the kept PDF of every `ready` docling-http book whose conversion is
  * stale, one book at a time, with the book's previous nonce. Attempts are counted before Docling runs and keyed by
- * the conversion signature; `busy` / `chroma_unavailable` put the count back; 3 attempts or `over_cap` give up.
- * The caller wraps the whole call in a try.
+ * the conversion signature; 3 attempts or `over_cap` give up. Not counted (the count is put back): a rebuild `busy`,
+ * a rebuild `chroma_unavailable` with ChromaDB down at the re-probe (the loop stops), and Docling down or the Docling
+ * hang record (`pdf/doclingHang.ts`) before a conversion (the loop stops). A rebuild `chroma_unavailable` with ChromaDB
+ * healthy is counted. #430 (A7): a converter throw is counted and stops the loop for this boot whatever the
+ * after-probe says (one counted Docling throw per boot), and `doclingFailed` makes R2 skip its docling-http transient
+ * books. The caller wraps the whole call in a try.
  */
 export async function runReconversions(deps: StartupDeps, opts: { skipIds?: ReadonlySet<string> } = {}): Promise<ReconversionResult> {
   const log = deps.log ?? ((l: string) => console.log(l)); // nosemgrep: console-log-express
   const database = deps.db.getDatabase();
   const claimed = new Set<string>();
   const selfTestedIds = new Set<string>();
+  const state = { doclingFailed: false };
+  const result = (): ReconversionResult => ({ claimed, selfTestedIds, doclingFailed: state.doclingFailed });
   const converter = await deps.converterFactory();
-  if (converter.kind !== 'docling-http') return { claimed, selfTestedIds }; // A3: no write
-  if (!(await deps.waitForChromaDB())) return { claimed, selfTestedIds }; // outages do not burn attempts
-  if (!(await deps.doclingHealthy())) {
+  if (converter.kind !== 'docling-http') return result(); // A3: no write
+  if (!(await deps.waitForChromaDB())) return result(); // outages do not burn attempts
+  if (!(await deps.doclingHealthy().catch(() => false))) {
     log('[phase-d] docling unavailable');
-    return { claimed, selfTestedIds };
+    return result();
+  }
+  if (doclingHangSeen()) {
+    log('[phase-d] docling hang seen');
+    return result();
   }
   const sig = conversionSignature();
   const rows = database.prepare(
@@ -615,6 +662,8 @@ export async function runReconversions(deps: StartupDeps, opts: { skipIds?: Read
         continue;
       }
       const count = prevCount + 1;
+      // #430 (Adv-4): a timeout recorded since the previous book (e.g. by an import) stops the loop before any write.
+      if (doclingHangSeen()) break;
       // Counted before Docling (A5), and before the claim: a failed write (ENOSPC, EACCES) throws with no ingest claim
       // held, so the book is never left answering 409 until restart.
       writeSidecarSync(p.sidecar.final, { ...sc, phase_d_attempts: { signature: sig, count } });
@@ -622,7 +671,7 @@ export async function runReconversions(deps: StartupDeps, opts: { skipIds?: Read
       claimed.add(row.id);
       // ---- end of the synchronous claim block ----
       try {
-        stop = await reconvertClaimed(deps, { row: fresh, sha, keptPdf, nonce: sc.nonce, prevAttempts, count, sig, converter, log }, selfTestedIds);
+        stop = await reconvertClaimed(deps, { row: fresh, sha, keptPdf, nonce: sc.nonce, prevAttempts, count, sig, converter, log }, selfTestedIds, state);
       } finally {
         endIngest(row.id);
       }
@@ -631,7 +680,7 @@ export async function runReconversions(deps: StartupDeps, opts: { skipIds?: Read
     }
     if (stop) break;
   }
-  return { claimed, selfTestedIds };
+  return result();
 }
 
 /** The claimed part of one Phase D row (the caller holds `beginIngest`). Returns true to stop the loop. */
@@ -642,6 +691,7 @@ async function reconvertClaimed(
     converter: PdfConverter; log: (l: string) => void;
   },
   selfTestedIds: Set<string>,
+  state: { doclingFailed: boolean },
 ): Promise<boolean> {
   const { row, sha, log } = c;
   const database = deps.db.getDatabase();
@@ -670,32 +720,41 @@ async function reconvertClaimed(
 
   try {
     const stagingHash = fileHashOrNull(p.staging.final);
+    // #430 (A7, A12): Docling down or the hang record set before the conversion is an outage, not the book's fault:
+    // put the attempt back and stop the loop, even when the restore itself fails (ENOSPC).
+    const hang = doclingHangSeen();
+    if (hang || !(await deps.doclingHealthy().catch(() => false))) {
+      try {
+        restoreAttempts();
+      } catch {
+        log('[phase-d] attempt not restored');
+      }
+      log(hang ? '[phase-d] docling hang seen' : '[phase-d] docling unavailable');
+      return true;
+    }
     let conv: ConversionOutcome;
     try {
       try {
         conv = await convertAndCompose({ db: deps.db, dirs: deps.dirs, pdfStore: deps.pdfStore, converter: c.converter, log }, {
           id: row.id, name: row.source_name, pdfPath: c.keptPdf, pdfSha: sha, carry: readSidecar(p.sidecar.final),
-          nonce: typeof c.nonce === 'string' ? c.nonce : undefined, slotWaitMs: PHASE_D_SLOT_WAIT_MS,
+          nonce: typeof c.nonce === 'string' ? c.nonce : undefined, slotWaitMs: PHASE_D_SLOT_WAIT_MS, stopOnDoclingHang: true,
         });
       } finally {
         deps.pdfStore.release(sha);
       }
     } catch {
       unlinkTmpCompanions(deps.dirs, row.source_name);
-      if (!(await deps.doclingHealthy())) {
-        // Docling went away: not the book's fault. Put the attempt back and stop the loop, even when the restore
-        // itself fails (ENOSPC): the next book must not be sent to a Docling that is down.
-        try {
-          restoreAttempts();
-        } catch {
-          log('[phase-d] attempt not restored');
-        }
-        log('[phase-d] docling unavailable');
-        return true;
+      state.doclingFailed = true; // R2 skips its docling-http transient books this boot
+      // #430 (S1): one counted Docling throw per boot, then stop. Probed before fail(), so an ENOSPC in fail() cannot
+      // skip the stop; the probe only picks the log line.
+      const up = await deps.doclingHealthy().catch(() => false);
+      try {
+        fail();
+      } catch {
+        log('[phase-d] attempt not recorded');
       }
-      fail();
-      log('[phase-d] row failed');
-      return false;
+      log(up ? '[phase-d] row failed' : '[phase-d] docling failed during conversion');
+      return true;
     }
     if (conv.status === 'busy') {
       unlinkTmpCompanions(deps.dirs, row.source_name);
@@ -715,10 +774,27 @@ async function reconvertClaimed(
     const result = await rebuildDocument(rebuildDeps(deps), row.id, conv.paths.md.tmp, {
       writeStaging, nonce: conv.nonce, writeRegionRows: conv.writeRegionRows, pdfSha: sha, expect: { pdfSha: sha },
     });
-    if (result === 'busy' || result === 'chroma_unavailable') {
+    if (result === 'busy') {
       unlinkTmpCompanions(deps.dirs, row.source_name);
       restoreAttempts();
       log('[phase-d] rebuild skipped');
+      return false;
+    }
+    if (result === 'chroma_unavailable') {
+      // #430 (A5): re-probe. ChromaDB down -> not an attempt, stop (the next books would be converted for nothing);
+      // healthy -> a persistent per-document failure, counted.
+      unlinkTmpCompanions(deps.dirs, row.source_name);
+      if (!(await deps.waitForChromaDB())) {
+        try {
+          restoreAttempts();
+        } catch {
+          log('[phase-d] attempt not restored');
+        }
+        log('[phase-d] chroma unavailable');
+        return true;
+      }
+      fail();
+      log('[phase-d] rebuild failed');
       return false;
     }
     if (result === 'error') {
