@@ -18,5 +18,7 @@ test-data*/
 src/shared/data/__fixtures__/
 # #335: synthetic OCR test PDFs (tests only, never shipped)
 src/main/services/recovery/ocr/__fixtures__/
+# #426: synthetic heap fixtures and the heap stage worker (tests only, never shipped)
+src/main/services/recovery/__fixtures__/
 vitest.config.*
 tsconfig.json

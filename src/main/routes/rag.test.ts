@@ -392,3 +392,30 @@ describe('global-scope /api/rag entity auth (#265 Phase B1, S-LOW-1)', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('POST /api/rag/upload heading cap (#426)', () => {
+  it('campaign-scope upload of heading-dense md (one H1/H2 line over max(4096, len/256)) answers 400 with the fixed HEADING_CAP_ERROR text, writes no documents row and leaves no temp file', async () => {
+    const path = await import('path');
+    const { DatabaseService } = await import('../services/database/sqlite.js');
+    const { MarkdownExtractor, HEADING_CAP_ERROR } = await import('../services/markdown/MarkdownExtractor.js');
+    const { heapFixture } = await import('../services/recovery/__fixtures__/heapFixtures.js');
+    const dir = fs.mkdtempSync(path.join(process.env.DATA_DIR!, 'rag-426-'));
+    const db = new DatabaseService(path.join(dir, 'rag.sqlite'));
+    try {
+      const s = { ...makeServices(), markdownExtractor: new MarkdownExtractor(db), db };
+      fs.mkdirSync(UPLOAD_TEMP_DIR, { recursive: true });
+      const before = fs.readdirSync(UPLOAD_TEMP_DIR).sort();
+      const md = heapFixture('k', 256 * 1024, { overCap: true });
+      const res = await request(buildApp(s as never)).post('/api/rag/upload')
+        .field('scope', 'campaign').field('campaign_id', CAMPAIGN_ID)
+        .attach('document', Buffer.from(md), 'dense.md');
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe(HEADING_CAP_ERROR);
+      expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM documents').get()).toEqual({ n: 0 });
+      expect(fs.readdirSync(UPLOAD_TEMP_DIR).sort()).toEqual(before);
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

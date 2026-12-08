@@ -36,7 +36,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/main/services/rag/**']
+      exclude: ['src/**/*.test.ts', 'src/main/services/rag/**', '**/__fixtures__/**']
     }
   }
 });

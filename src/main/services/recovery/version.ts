@@ -12,7 +12,8 @@ export const DOCLING_FORMAT = 1;
 export const TEXTLAYER_FORMAT = 1;
 /**
  * The compose/classify/format algorithm, and (#334) the chunking of a nonce book: any change to compose output or to
- * how a nonce book is chunked bumps it. One Phase R pass per value.
+ * the chunk output of a nonce book bumps it (an output-identical rewrite, e.g. #426, does not). One Phase R pass per
+ * value.
  */
 export const RECOVERY_VERSION = 5;
 

@@ -3,7 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
-import { MarkdownExtractor, markdownFileHash } from './MarkdownExtractor.js';
+import { MarkdownExtractor, markdownFileHash, sectionPath } from './MarkdownExtractor.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { DocumentChunker, normalizeNonceSection } from '../../utils/chunking.js';
 
@@ -440,8 +440,10 @@ describe('parseSections normalize flag (#334)', () => {
     const norm = (extractor as any).parseSections(md, true, true) as Array<Record<string, unknown> & { text: string }>;
     expect(norm).toHaveLength(raw.length);
     expect(raw.length).toBe(4);
-    const meta = (s: Record<string, unknown>) => [s.index, s.title, s.path, s.pdfPageStart, s.pdfPageEnd];
+    // #426: section paths are built at bind time by sectionPath(s); at least one is defined, so this cannot pass vacuously.
+    const meta = (s: Record<string, unknown>) => [s.index, s.title, sectionPath(s as never), s.pdfPageStart, s.pdfPageEnd];
     expect(norm.map(meta)).toEqual(raw.map(meta));
+    expect(raw.map((s) => sectionPath(s as never))).toContain('[EXAMPLE] Book > [EXAMPLE] Weapons');
     for (let i = 0; i < raw.length; i++) expect(norm[i].text).toBe(normalizeNonceSection(raw[i].text));
     expect(norm.some((s, i) => s.text !== raw[i].text)).toBe(true);
     const nonce = '0123456789abcdef';
