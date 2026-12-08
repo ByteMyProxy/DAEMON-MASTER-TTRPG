@@ -24,10 +24,16 @@ export function mapsDir(): string {
   return path.resolve(`${getDataDir()}/maps`);
 }
 
-/** `path.resolve(dir, file)` confined to `dir`; throws on escape. */
+const OUTSIDE = 'sourcebooks: path outside its directory';
+
+/**
+ * `path.resolve(dir, file)` confined to `dir` (lexical); throws on a NUL in either part or on escape (#438). Symlinks
+ * inside `dir` are followed: #453.
+ */
 export function confinedPath(dir: string, file: string): string {
+  if (dir.includes('\0') || file.includes('\0')) throw new Error(OUTSIDE);
   const root = path.resolve(dir); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
   const p = path.resolve(root, file); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
-  if (!p.startsWith(root + path.sep)) throw new Error('sourcebooks: path outside its directory');
+  if (!p.startsWith(root + path.sep)) throw new Error(OUTSIDE);
   return p;
 }

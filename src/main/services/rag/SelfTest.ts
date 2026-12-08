@@ -17,6 +17,7 @@ import type Database from 'better-sqlite3';
 import { RECOVERY_VERSION } from '../recovery/version.js';
 import { BLOCK_OPEN_RE, NONCE_RE, PAGE_MARKER_RE } from '../recovery/types.js';
 import { MAX_INDEX_MD_BYTES, SIDECAR_MAX_READ } from '../recovery/caps.js';
+import { confinedPath } from '../sourcebooks/dirs.js';
 import { indexingSlot, type FifoSlot } from '../../utils/isolatedChild.js';
 import type { CollectionTarget, VectorizationService } from './VectorizationService.js';
 import type { RAGSearchService } from './RAGSearchService.js';
@@ -114,10 +115,9 @@ function shingles(ws: string[]): Set<string> {
   return out;
 }
 
-function confined(dir: string, p: string): string | null {
-  const root = path.resolve(dir); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
-  const abs = path.resolve(root, p); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
-  return abs.startsWith(root + path.sep) ? abs : null;
+/** @internal exported for tests (#438). `confinedPath` (NUL and escape refused), `null` instead of a throw. */
+export function confined(dir: string, p: string): string | null {
+  try { return confinedPath(dir, p); } catch { return null; }
 }
 
 function readCapped(p: string, maxBytes: number): string | null {

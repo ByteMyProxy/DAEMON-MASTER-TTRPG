@@ -12,6 +12,7 @@ import { COSTED_CATEGORIES } from '../services/extractorRules.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { CATALOG_VALIDATORS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { applyFieldPatch } from '../services/GameDataService.js';
+import { isValidUUID } from '../../shared/utils/uuid.js';
 
 const router = Router();
 
@@ -398,10 +399,6 @@ router.get('/expansion-metadata/:slug', async (req: Request, res: Response, next
     next(error);
   }
 });
-
-// SEC: UUID v4 format validation — defined locally to avoid circular ESM dependency with server.ts.
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
 
 // POST /api/admin/apply-gamedata-correction
 // Record a field correction into the DB overlay store (persists across re-imports).

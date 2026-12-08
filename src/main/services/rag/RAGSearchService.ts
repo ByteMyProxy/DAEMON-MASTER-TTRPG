@@ -7,6 +7,7 @@ import type { RerankService } from './RerankService.js';
 import type { DatabaseService } from '../database/sqlite.js';
 import { legendMarkersFor, mapsForChunks } from '../maps/mapQueries.js';
 import { formatMapLegend } from '../maps/legendContext.js';
+import { isValidUUID, isUuidShaped } from '../../../shared/utils/uuid.js';
 import type {
   SearchQuery,
   UnifiedSearchResult,
@@ -100,8 +101,6 @@ function pdfPages(start: unknown, end: unknown): { pdf_page_start?: number; pdf_
 
 /** #273: cap of global sources queried per search (one Chroma query each), in `source_name` order. */
 export const MAX_GLOBAL_SOURCES = 32;
-
-const DOCUMENT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Per-source score multipliers applied after the cross-encoder reranker (#253; before it, the reranker replaced the
@@ -292,7 +291,7 @@ export class RAGSearchService {
       if (typeof query.campaign_id !== 'string') {
         throw new ValidationError('campaign_id must be a string');
       }
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(query.campaign_id)) {
+      if (!isValidUUID(query.campaign_id)) {
         throw new ValidationError('Invalid campaign_id format');
       }
     }
@@ -313,7 +312,7 @@ export class RAGSearchService {
     }
 
     // Validate document_filter format if provided
-    if (query.document_filter && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(query.document_filter)) {
+    if (query.document_filter && !isValidUUID(query.document_filter)) {
       throw new ValidationError('Invalid document_filter format');
     }
 
@@ -504,22 +503,27 @@ export class RAGSearchService {
    */
   private dropNonReadyHits(arrays: ChunkResult[][]): ChunkResult[][] {
     const ids = new Set<string>();
+    let anyUuidShaped = false;
     for (const arr of arrays) {
       for (const c of arr) {
         const id = c.metadata?.document_id;
-        if (typeof id === 'string' && DOCUMENT_UUID_RE.test(id)) ids.add(id);
+        if (isUuidShaped(id)) anyUuidShaped = true;
+        if (isValidUUID(id)) ids.add(id as string);
       }
     }
-    if (ids.size === 0) return arrays;
+    // #438: return early only when no hit names a document; a batch holding only non-v4 UUID-shaped ids is filtered
+    // against an empty ready set (fail-closed), never returned unchecked.
+    if (!anyUuidShaped) return arrays;
     const list = [...ids];
     const ready = new Set(
-      (this.db.getDatabase().prepare(
+      list.length === 0 ? [] : (this.db.getDatabase().prepare(
         `SELECT id FROM documents WHERE status = 'ready' AND id IN (${list.map(() => '?').join(', ')})`
       ).all(...list) as Array<{ id: string }>).map((r) => r.id)
     );
     return arrays.map((arr) => arr.filter((c) => {
       const id = c.metadata?.document_id;
-      return !(typeof id === 'string' && DOCUMENT_UUID_RE.test(id)) || ready.has(id);
+      // #438: a non-v4 UUID-shaped id is never in `ready`, so it is dropped (fail-closed).
+      return !isUuidShaped(id) || ready.has(id as string);
     }));
   }
 
@@ -529,7 +533,7 @@ export class RAGSearchService {
    * parent swap, so no LLM call. Returns at most `k` child chunks, best first; an unknown id gives `[]`.
    */
   async selfTestRetrieve(docId: string, query: string, k: number): Promise<ChunkResult[]> {
-    if (!DOCUMENT_UUID_RE.test(docId)) throw new ValidationError('Invalid document id');
+    if (!isValidUUID(docId)) throw new ValidationError('Invalid document id');
     const text = typeof query === 'string' ? query.trim().slice(0, 1000) : '';
     if (!text) return [];
     const limit = Math.min(Math.max(1, Math.floor(k) || 1), 20);
@@ -554,7 +558,7 @@ export class RAGSearchService {
    * (1..20) child chunk ids, best first; an unknown id gives `[]`; a non-UUID id throws `ValidationError`.
    */
   selfTestBm25(docId: string, query: string, k: number): string[] {
-    if (!DOCUMENT_UUID_RE.test(docId)) throw new ValidationError('Invalid document id');
+    if (!isValidUUID(docId)) throw new ValidationError('Invalid document id');
     const text = typeof query === 'string' ? query.trim().slice(0, 1000) : '';
     if (!text) return [];
     const limit = Math.min(Math.max(1, Math.floor(k) || 1), 20);
@@ -733,9 +737,8 @@ export class RAGSearchService {
     if (chunks.length === 0) return chunks;
 
     // TIER 1 security: validate UUID format on ChromaDB-sourced chunk IDs
-    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const validChunks = chunks.filter(c => UUID_RE.test(c.chunk_id));
-    const invalidChunks = chunks.filter(c => !UUID_RE.test(c.chunk_id));
+    const validChunks = chunks.filter(c => isValidUUID(c.chunk_id));
+    const invalidChunks = chunks.filter(c => !isValidUUID(c.chunk_id));
 
     if (validChunks.length === 0) return chunks;
 

@@ -32,9 +32,7 @@ import { RECOVERY_VERSION } from '../services/recovery/version.js';
 import { existsSync } from 'fs';
 import { confinedPath } from '../services/sourcebooks/dirs.js';
 
-// Inline UUID regex to avoid circular import with server.ts
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
+import { isValidUUID } from '../../shared/utils/uuid.js';
 import { SOURCE_NAME_REGEX, RESERVED_IMPORT_NAMES } from '../services/rag/VectorizationService.js';
 import { projectFilename } from '../utils/projectFilename.js';
 import { reloadAndSync, reloadAndSyncWithRetry } from '../services/rag/gameDataSync.js';
@@ -50,7 +48,7 @@ import { regionAssistStatus, scheduleRegionAssist } from '../services/recovery/l
 import {
   rejectIfExtracting, rejectIfDeleting, beginDelete, endDelete, rejectIfDeletingName, rejectIfNameBusyForDelete,
   deleteBlocker, beginIngest, endIngest, isIngesting, isIngestingName, SOURCEBOOK_DELETING_ERROR,
-  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_DISABLED_ERROR,
+  SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_DISABLED_ERROR, SOURCEBOOK_REINDEX_DISABLED_ERROR, rejectIfPdfEdition,
 } from '../utils/extractionGuard.js';
 import type Database from 'better-sqlite3';
 
@@ -226,10 +224,7 @@ router.post('/import',
         }
       } else {
         // L4: a markdown upload never replaces or parses next to a PDF edition.
-        const pdfRow = svc.db.getDatabase().prepare(
-          "SELECT 1 FROM documents WHERE source_name = ? AND scope = 'global' AND pdf_source_hash IS NOT NULL LIMIT 1"
-        ).get(source_name);
-        if (pdfRow) throw new ConflictError('A PDF edition of this sourcebook exists; upload a PDF to replace it');
+        rejectIfPdfEdition(svc.db, source_name);
       }
       if (isIngestingName(source_name)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
 
@@ -958,6 +953,13 @@ router.post('/:id/re-index',
 
       // #273 (plan §5.1, H.3): the guards run synchronously; `rebuildDocument` does the only CAS after its slot acquire.
       // A concurrent re-index of the name is refused by `isIngestingName`, never by a route CAS.
+      // #438 item 7: a disabled book stays offline. `enabled` is re-read here, after the `fs.access` await, so a PATCH
+      // disable during that await cannot slip past.
+      const live = svc.db.getDatabase().prepare('SELECT enabled FROM documents WHERE id = ?').get(id) as { enabled: number } | undefined;
+      if (!live) throw new NotFoundError('Sourcebook');
+      if (live.enabled === 0 || existsSync(confinedPath(EXPANSIONS_DIR_RESOLVED, path.basename(doc.source_name) + '.json.disabled'))) { // nosemgrep: express-fs-filename -- source_name is DB-internal (validated at import) and confinedPath-checked
+        throw new ConflictError(SOURCEBOOK_REINDEX_DISABLED_ERROR);
+      }
       rejectIfDeleting(doc.id);
       rejectIfDeletingName(doc.source_name);
       rejectIfExtracting(svc.db, doc.source_name);

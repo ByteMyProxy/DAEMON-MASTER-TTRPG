@@ -112,6 +112,24 @@ describe('RAGSearchService global sources (#273 P4)', () => {
     expect(readyChecks).toHaveLength(1);
   });
 
+  it('#438: drops a vector hit whose document_id is a ready row with a non-v4 (v1-shaped) id', async () => {
+    const v1 = '0a1b2c3d-4e5f-1a6b-8c7d-0123456789ab';
+    addDoc(v1, 'book-v1');
+    addDoc(uuid(1), 'book-ready');
+    search.mockResolvedValue([hit(chunkUuid(1), v1, 0.9), hit(chunkUuid(2), uuid(1), 0.8)]);
+    const ids = (await service.search({ query: 'zzznomatch' })).chunks.map(c => c.chunk_id);
+    expect(ids).not.toContain(chunkUuid(1));
+    expect(ids).toContain(chunkUuid(2));
+  });
+
+  it('#438: a lone hit whose document_id is UUID-shaped but not v4 is dropped even when the batch has no v4 id (fail-closed)', async () => {
+    const v1 = '00000000-0000-1000-8000-000000000000';
+    addDoc(v1, 'book-v1-only');
+    search.mockResolvedValue([hit(chunkUuid(3), v1, 0.9)]);
+    const ids = (await service.search({ query: 'zzznomatch' })).chunks.map(c => c.chunk_id);
+    expect(ids).not.toContain(chunkUuid(3));
+  });
+
   it("interpolates pdf_page into the GM context pages attribute only when Number.isInteger and >= 1 (metadata '3\" x=\"' -> falls back to the section value)", async () => {
     addDoc(uuid(1), 'book-a');
     search.mockResolvedValue([

@@ -30,9 +30,9 @@ import { confinedPath } from './dirs.js';
 import { strandedDoneStatus } from '../../utils/startupExtraction.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../../shared/data/expansionLimits.js';
 import { doclingHangSeen } from '../pdf/doclingHang.js';
+import { isValidUUID } from '../../../shared/utils/uuid.js';
 
 export const IMPORT_INTERRUPTED_MESSAGE = 'Import interrupted, re-upload the PDF';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CACHE_TMP_RE = /^([a-z0-9-]{1,45})\.(docling\.md|textlayer\.json\.gz|regions\.json|md)\.tmp$/;
 const STAGING_TMP_RE = /^([a-z0-9-]{1,45})\.md\.tmp$/;
 /** #332 (A12): the `.llm.tmp` files of a live LLM patch, in the cache and the staging dir. */
@@ -69,10 +69,9 @@ function coreDeps(deps: StartupDeps): SwapCoreDeps {
   return { db: deps.db, dirs: deps.dirs, pdfStore: deps.pdfStore, recordOutcome, log: deps.log };
 }
 
-function confined(dir: string, file: string): string | null {
-  const root = path.resolve(dir); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
-  const p = path.resolve(root, file); // nosemgrep: path-join-resolve-traversal -- this IS the confinement check: resolved, then startsWith(root + sep)
-  return p.startsWith(root + path.sep) ? p : null;
+/** @internal exported for tests (#438). `confinedPath` (NUL and escape refused), `null` instead of a throw. */
+export function confined(dir: string, file: string): string | null {
+  try { return confinedPath(dir, file); } catch { return null; }
 }
 
 function isReadableFile(p: string | null): boolean {
@@ -202,7 +201,7 @@ export async function runOrphanSweep(deps: Pick<StartupDeps, 'db' | 'vectorServi
       offset += 1000;
     }
     for (const id of ids) {
-      if (!UUID_RE.test(id)) continue;
+      if (!isValidUUID(id)) continue;
       const row = database.prepare('SELECT 1 FROM documents WHERE id = ?').get(id);
       if (row) continue;
       await deps.vectorService.removeVectorsByDocumentId(target, id);

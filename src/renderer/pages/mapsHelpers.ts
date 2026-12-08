@@ -19,6 +19,17 @@ export function groupByBook(maps: readonly MapSummary[]): MapBookGroup[] {
     .map(([book, list]) => ({ book, maps: [...list].sort((a, b) => a.page - b.page) }));
 }
 
+const IMAGE_STATUS_TEXT: ReadonlyMap<string, string> = new Map([
+  ['pending', 'Image not rendered yet.'],
+  ['failed', 'Image could not be rendered.'],
+  ['too_large', 'Image is too large to render.'],
+]);
+
+/** #438 item 3: fixed text for a non-ready image status; any other value (prototype names too) gets the fallback. */
+export function imageStatusText(status: unknown): string {
+  return (typeof status === 'string' && IMAGE_STATUS_TEXT.get(status)) || 'Image unavailable.';
+}
+
 /** "<title> · PDF p.<page>" */
 export function mapCaption(map: Pick<MapSummary, 'title' | 'page'>): string {
   return `${map.title} · PDF p.${map.page}`;

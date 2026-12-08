@@ -17,10 +17,7 @@ import { escapeLikePattern } from '../services/rag/RAGSearchService.js';
 import { SHA256_RE } from '../services/recovery/types.js';
 import { existsSync } from 'fs';
 
-// Inline UUID regex to avoid circular import with server.ts (as routes/sourcebooks.ts)
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function isValidUUID(value: string): boolean { return UUID_REGEX.test(value); }
-const REGION_ID_RE = /^[0-9a-f]{64}$/;
+import { isValidUUID, isHex64 } from '../../shared/utils/uuid.js';
 const LIMIT_RE = /^\d+$/;
 const MAX_QUERY_CHARS = 200;
 const DEFAULT_LIMIT = 50;
@@ -135,7 +132,7 @@ router.get('/', searchLimitIfQuery, async (req: Request, res: Response, next: Ne
 router.get('/:documentId/:regionId', (req: Request, res: Response, next: NextFunction) => {
   try {
     const { documentId, regionId } = req.params;
-    if (!isValidUUID(documentId) || !REGION_ID_RE.test(regionId)) return badRequest(res);
+    if (!isValidUUID(documentId) || !isHex64(regionId)) return badRequest(res);
     const { db } = (req as ServiceRequest).services;
     const row = db.getDatabase().prepare(`
       SELECT ${MAP_SUMMARY_COLUMNS}, m.labels_json, m.markers_json
@@ -158,7 +155,7 @@ router.get('/:documentId/:regionId/image', (req: Request, res: Response, next: N
   const notFound = (): void => { res.status(404).json({ error: 'Map image not found' }); };
   try {
     const { documentId, regionId } = req.params;
-    if (!isValidUUID(documentId) || !REGION_ID_RE.test(regionId)) return badRequest(res);
+    if (!isValidUUID(documentId) || !isHex64(regionId)) return badRequest(res);
     const { db } = (req as ServiceRequest).services;
     const row = db.getDatabase().prepare(`
       SELECT m.region_id, d.pdf_source_hash AS sha
@@ -166,7 +163,7 @@ router.get('/:documentId/:regionId/image', (req: Request, res: Response, next: N
       WHERE m.document_id = ? AND m.region_id = ? AND m.image_status = 'ready' AND d.status = 'ready' AND d.enabled = 1
     `).get(documentId, regionId) as { region_id: string; sha: string | null } | undefined;
     // The path is built only from DB values, both validated as 64 lowercase hex and confined under MAPS_DIR.
-    if (!row || typeof row.sha !== 'string' || !SHA256_RE.test(row.sha) || !REGION_ID_RE.test(row.region_id)) {
+    if (!row || typeof row.sha !== 'string' || !SHA256_RE.test(row.sha) || !isHex64(row.region_id)) {
       return notFound();
     }
     // mapPngPath is the one place that builds map file paths: it re-validates both ids as 64 lowercase hex and
@@ -186,7 +183,8 @@ router.get('/:documentId/:regionId/image', (req: Request, res: Response, next: N
       headers: {
         'Content-Type': 'image/png',
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, max-age=3600',
+        // #438 item 5: revalidate every time (send's weak ETag + Last-Modified), so a re-rendered crop shows at once.
+        'Cache-Control': 'private, no-cache',
       },
     }, (err) => {
       if (err && !res.headersSent) notFound();

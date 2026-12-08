@@ -51,7 +51,9 @@ function makeServices(doc?: Record<string, unknown>) {
   const get = vi.fn();
   const run = vi.fn();
   const all = vi.fn().mockReturnValue([]);
-  const prepare = vi.fn((_sql: string) => ({ get, run, all }));
+  // #438: the vectorize route reads `enabled` before its claim; the fixture row is live and enabled
+  const enabledGet = vi.fn(() => (doc ? { enabled: 1 } : undefined));
+  const prepare = vi.fn((sql: string) => ({ get: sql.startsWith('SELECT enabled FROM documents') ? enabledGet : get, run, all }));
   return {
     markdownExtractor: { processUpload: vi.fn().mockResolvedValue({ document: { id: 'doc-1' }, chunks: [{ id: 'c1' }] }) },
     pdfExtractor: {

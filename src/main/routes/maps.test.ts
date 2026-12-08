@@ -153,7 +153,7 @@ describe('/api/maps list and detail (#50 Phase 3)', () => {
 });
 
 describe('/api/maps/:documentId/:regionId/image (#50 Phase 3)', () => {
-  it('serves the stored PNG bytes with image/png, nosniff and a private cache header', async () => {
+  it('serves the stored PNG bytes with image/png, nosniff and a private no-cache header (#438 item 5)', async () => {
     const d = addDoc();
     addMap(d.id, hex('a'));
     writePng(d.sha, hex('a'));
@@ -162,8 +162,37 @@ describe('/api/maps/:documentId/:regionId/image (#50 Phase 3)', () => {
     expect(res.status).toBe(200);
     expect(res.headers['content-type']).toBe('image/png');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
-    expect(res.headers['cache-control']).toBe('private, max-age=3600');
+    expect(res.headers['cache-control']).toBe('private, no-cache');
     expect(Buffer.compare(res.body as Buffer, PNG_BYTES)).toBe(0);
+  });
+
+  it('regression guard (#438 item 5): a matching If-None-Match revalidates to 304 with no body', async () => {
+    const d = addDoc();
+    addMap(d.id, hex('a'));
+    writePng(d.sha, hex('a'));
+    const url = `/api/maps/${d.id}/${hex('a')}/image`;
+    const first = await request(app).get(url);
+    expect(first.status).toBe(200);
+    const etag = first.headers['etag'];
+    expect(typeof etag).toBe('string');
+    const second = await request(app).get(url).set('If-None-Match', etag);
+    expect(second.status).toBe(304);
+    expect(second.text ?? '').toBe('');
+  });
+
+  it('regression guard (#438 item 5): a re-rendered PNG gets a new ETag and the old one answers 200', async () => {
+    const d = addDoc();
+    addMap(d.id, hex('a'));
+    writePng(d.sha, hex('a'));
+    const url = `/api/maps/${d.id}/${hex('a')}/image`;
+    const oldEtag = (await request(app).get(url)).headers['etag'];
+    writePng(d.sha, hex('a'), Buffer.concat([PNG_BYTES, Buffer.from(' re-rendered with more bytes')]));
+    const p = mapPngPath(MAPS_DIR, d.sha, hex('a'));
+    const later = new Date(fs.statSync(p).mtimeMs + 1000);
+    fs.utimesSync(p, later, later);
+    const res = await request(app).get(url).set('If-None-Match', oldEtag);
+    expect(res.status).toBe(200);
+    expect(res.headers['etag']).not.toBe(oldEtag);
   });
 
   it('answers 404 when the row is missing, not ready, the book is disabled or the file is missing', async () => {
