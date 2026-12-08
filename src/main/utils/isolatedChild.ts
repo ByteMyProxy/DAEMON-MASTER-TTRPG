@@ -23,7 +23,7 @@ import {
   TEXTLAYER_QUEUE_WAIT_PER_JOB_MS,
   TEXTLAYER_RSS_CAP_BYTES,
 } from '../services/recovery/caps.js';
-import type { PartialReason } from '../services/recovery/types.js';
+import { ALL_PARTIAL_REASONS, isChildPartialReason, isPartialReason, type PartialReason } from '../services/recovery/types.js';
 
 /** The repo root: `process.cwd()` at boot. Every child runs there (appendix §E.1). */
 export const BOOT_CWD = process.cwd();
@@ -358,6 +358,22 @@ export interface IsolatedFailure {
 
 export type IsolatedResult<T extends { status: string }> = T | IsolatedFailure;
 
+// #437: every failure `runIsolated` settles itself is added here. A child reply is a fresh deserialised object and
+// can never be a member, so membership (not shape) tells a runner failure from a child that sends `{ reason }`.
+// No property is added to the object (equality checks on results stay unchanged).
+const branded = new WeakSet<object>();
+
+function runnerFailure(reason: IsolatedFailureReason): IsolatedFailure {
+  const failure: IsolatedFailure = { status: 'partial', reason };
+  branded.add(failure);
+  return failure;
+}
+
+/** True only for a failure object `runIsolated` settled itself (pass it on by reference, never copied). */
+export function isRunnerFailure(v: unknown): v is IsolatedFailure {
+  return typeof v === 'object' && v !== null && branded.has(v);
+}
+
 /** Settle time between the accepted message and `disconnect()` (a second message in that window is `protocol`). */
 const ACCEPT_SETTLE_MS = 20;
 
@@ -466,7 +482,7 @@ export function runIsolated<T extends { status: string }>(
         env: opts.env ?? childEnv(process.env),
       });
     } catch {
-      settle({ status: 'partial', reason: 'crash' });
+      settle(runnerFailure('crash'));
       return;
     }
 
@@ -474,7 +490,7 @@ export function runIsolated<T extends { status: string }>(
 
     child.on('error', () => {
       kill('crash');
-      settle({ status: 'partial', reason: failure ?? 'crash' });
+      settle(runnerFailure(failure ?? 'crash'));
     });
 
     child.on('message', (msg: unknown) => {
@@ -502,7 +518,7 @@ export function runIsolated<T extends { status: string }>(
 
     child.on('exit', (code, signal) => {
       if (failure !== null) {
-        settle({ status: 'partial', reason: failure });
+        settle(runnerFailure(failure));
         return;
       }
       if (accepted !== null) {
@@ -510,10 +526,10 @@ export function runIsolated<T extends { status: string }>(
         return;
       }
       if (signal !== null || code !== 0) {
-        settle({ status: 'partial', reason: 'crash' });
+        settle(runnerFailure('crash'));
         return;
       }
-      settle({ status: 'partial', reason: 'protocol' });
+      settle(runnerFailure('protocol'));
     });
 
     timeoutTimer = setTimeout(() => kill('timeout'), opts.timeoutMs);
@@ -575,7 +591,8 @@ export type ScheduledResult<T> =
  * One per import. `run(job)` takes a `childSemaphore` permit (wait capped per job, not cumulative), runs `job`
  * and counts only the held time against `TEXTLAYER_IMPORT_BUDGET_MS`. A queue timeout or an exhausted budget skips
  * that job and every later one (`partial`, reason `queue_timeout` / `budget`). `runChild` wraps `runIsolated` and
- * records its failure reasons; a child's own `{ status: 'partial', reasons }` reply is recorded too.
+ * records its failure reasons; a child's own `{ status: 'partial', reasons }` reply is recorded too, only when it
+ * passes the caller's `accept` check and only with `CHILD_PARTIAL_REASONS` (#437).
  */
 export class ImportScheduler {
   readonly reasons = new Set<PartialReason>();
@@ -627,22 +644,35 @@ export class ImportScheduler {
     return { status: 'ok', value: result.value, waitedMs: result.waitedMs };
   }
 
+  /**
+   * `accept` (optional) is the caller's reply check (`isValidReply`); a child reply it rejects records nothing. A
+   * runner failure is always recorded. The reply value is returned by reference (`isRunnerFailure` needs it).
+   */
   async runChild<T extends { status: string }>(
     entry: ChildEntry,
     request: unknown,
     opts: RunIsolatedOptions,
+    accept?: (reply: unknown) => boolean,
   ): Promise<ScheduledResult<IsolatedResult<T>>> {
     const scheduled = await this.run(() => runIsolated<T>(entry, request, opts));
-    if (scheduled.status === 'ok') this.record(scheduled.value);
+    if (scheduled.status === 'ok' && (isRunnerFailure(scheduled.value) || !accept || accept(scheduled.value))) this.record(scheduled.value);
     return scheduled;
   }
 
-  /** Records the partial reasons of a child result (runner failure or a child `partial` reply). */
+  /**
+   * Records the partial reasons of a child result: any `PartialReason` of a runner failure, only
+   * `CHILD_PARTIAL_REASONS` of anything else (a child reply). At most `ALL_PARTIAL_REASONS.length` entries are read.
+   */
   record(result: IsolatedResult<{ status: string; reasons?: unknown }>): void {
     if (result.status !== 'partial') return;
-    if ('reason' in result && typeof result.reason === 'string') this.reasons.add(result.reason as PartialReason);
+    const allowed = isRunnerFailure(result) ? isPartialReason : isChildPartialReason;
+    if ('reason' in result && allowed(result.reason)) this.reasons.add(result.reason);
     if ('reasons' in result && Array.isArray(result.reasons)) {
-      for (const r of result.reasons) if (typeof r === 'string') this.reasons.add(r as PartialReason);
+      const n = Math.min(result.reasons.length, ALL_PARTIAL_REASONS.length);
+      for (let i = 0; i < n; i++) {
+        const r: unknown = result.reasons[i];
+        if (allowed(r)) this.reasons.add(r);
+      }
     }
   }
 }

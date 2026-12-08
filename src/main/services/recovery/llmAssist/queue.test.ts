@@ -302,7 +302,7 @@ function setup(e: Env, llm: ReturnType<typeof llmMock>, o: { maxMdBytes?: number
   const vs = new VectorizationService(chroma as unknown as ChromaDBService, e.db, undefined, classifyLlm as unknown as LLMClient);
   const replaceDeps: ReplaceDeps = { db: e.db, dirs: e.dirs, vectorService: vs, markdownExtractor: new MarkdownExtractor(e.db), log: noop, maxMdBytes: o.maxMdBytes };
   const startupDeps: StartupDeps = {
-    db: e.db, dirs: e.dirs, pdfStore: { renameTmp: vi.fn() } as unknown as StartupDeps['pdfStore'],
+    db: e.db, dirs: e.dirs, pdfStore: { renameTmp: vi.fn(), refcount: () => 0 } as unknown as StartupDeps['pdfStore'],
     vectorService: {
       removeVectorsByDocumentId: vi.fn(async () => undefined), listDocumentIds: vi.fn(async () => []), vectorizeDocument: vi.fn(async () => undefined),
     } as unknown as StartupDeps['vectorService'],

@@ -62,9 +62,15 @@ describe('OCR end to end (Phase 6)', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const before = stubCalls;
     const name = 'raster-example';
+    // #437: the import's placeholder row (as `freshImportPlaceholder`): the OCR pass's live() requires it
+    const id = crypto.randomUUID();
+    db.getDatabase().prepare(
+      `INSERT INTO documents (id, scope, source_name, filename, file_size_bytes, uploaded_at, status)
+       VALUES (?, 'global', ?, 'raster-example.pdf', 1, '2026-12-08T00:00:00.000Z', 'uploaded')`,
+    ).run(id, name);
     try {
       const out = await convertAndCompose({ db, dirs: DIRS, pdfStore: pdfStoreFor(db), converter, log: () => undefined }, {
-        id: crypto.randomUUID(), name, pdfPath, pdfSha: sha, carry: null,
+        id, name, pdfPath, pdfSha: sha, carry: null,
       });
       if (out.status !== 'ok') throw new Error(`conversion ${out.status}`);
       const md = fs.readFileSync(out.paths.md.tmp, 'utf8');

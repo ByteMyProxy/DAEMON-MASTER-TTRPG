@@ -84,6 +84,7 @@ import {
 } from './utils/startupExtraction.js';
 import { STAGING_MISSING_MESSAGE, gameDataMessageUpdate } from './utils/expansionMetadata.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
+import { detectPrlimit } from './utils/prlimit.js';
 import { createRequestOriginGuard, parseAllowedHosts, parseAllowedOrigins } from './middleware/requestOrigin.js';
 
 // I-4: Typed service request interface (replaces `any` on req)
@@ -262,6 +263,9 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 // reaches outside the process (ChromaDB) or resumes jobs from the database, so test files that
 // import this singleton neither touch a real index nor run startup scans unexpectedly (#262).
 const isTestRun = process.env.NODE_ENV === 'test';
+
+// #437: detect /usr/bin/prlimit once at boot (compose child address-space cap); one fixed log line when absent
+if (!isTestRun) detectPrlimit();
 
 // Initialize services
 const db = new DatabaseService();

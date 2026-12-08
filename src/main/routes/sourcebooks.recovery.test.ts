@@ -1399,7 +1399,8 @@ describe('iteration-4 import lifecycle (#273 P5, Critic iteration 3 items 2-17)'
     const cmd = dockerfile.split('\n').find((l) => l.startsWith('CMD '))!;
     expect(cmd.indexOf('--max-old-space-size=1024')).toBeGreaterThan(0);
     expect(cmd.indexOf('--max-old-space-size=1024')).toBeLessThan(cmd.indexOf('dist/main/server.js'));
-    expect(dockerfile).not.toContain('util-linux-misc');
+    // #437 owner decision 2026-12-08 (supersedes the #273 P2 spike outcome): prlimit for the compose child
+    expect(dockerfile).toContain('util-linux-misc');
   });
 });
 
@@ -2463,6 +2464,15 @@ describe('#334 R2 attempt handling (plan Phase 2)', () => {
     expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
     expect(sc('old334').recovery_version).toBe(RECOVERY_VERSION);
     expect(sc('cur334').phase_r_attempts).toBeUndefined();
+  });
+
+  it("#437 (f): a current-version sidecar whose partial_reasons holds 'bogus' is stale; one R2 file-mode rebuild leaves partial_reasons [] and the sidecar current", async () => {
+    const { sha } = seedBook('bog437', { sidecar: { textlayer_status: 'partial', partial_reasons: ['bogus'] } });
+    expect(isSidecarCurrent(sc('bog437'), sha, { gzExists: true })).toBe(false);
+    await runVersionedRebuilds(phaseDeps());
+    expect(composeMock.runComposeChild).toHaveBeenCalledTimes(1);
+    expect(sc('bog437').partial_reasons).toEqual([]);
+    expect(isSidecarCurrent(sc('bog437'), sha, { gzExists: true })).toBe(true);
   });
 
   it('R2 file-mode counts the attempt before rebuilding: the sidecar read inside the stubbed rebuild holds phase_r_attempts { RECOVERY_VERSION, 1 }; after an "error" rebuild the count is still 1', async () => {

@@ -28,7 +28,7 @@ import { prefilterFeatures, prefilterVerdict } from './prefilter.js';
 import { decideOcrResult, nextUnprocessedRow, validateOcrReply } from './reply.js';
 import { ocrSelfCheck } from './selfCheck.js';
 import { applyEngineCap, applyRenderCap, selectOcrTargets, type OcrMappingState } from './targets.js';
-import { OCR_DATA_VERSION, OCR_ENGINE_KEY, OCR_ENGINE_VERSION, ocrEngineKey } from './version.js';
+import { OCR_CORE_VERSION, OCR_DATA_VERSION, OCR_ENGINE_KEY, OCR_ENGINE_VERSION, ocrEngineKey } from './version.js';
 
 /** A `w` x `h` white image. */
 function white(w: number, h: number): Uint8Array {
@@ -200,18 +200,25 @@ describe('ocr cache key', () => {
     expect(cropHash(new Uint8Array([0, 255, 0, 255]), 4, 1)).toBe('85d61d7d540a3b0ddad34218a99cdf1e60abd699d29a69cd4b11bde95f1c27bc');
   });
 
-  it("ocrEngineKey({ engine: '7.0.0', data: '1.0.0', model: '4.0.0_best_int', oem: 1, psm: 6, ocrVersion: 1 }) is 'tesseract.js@7.0.0;eng@1.0.0/4.0.0_best_int;oem1;psm6;ocr1'", () => {
-    expect(ocrEngineKey({ engine: '7.0.0', data: '1.0.0', model: '4.0.0_best_int', oem: 1, psm: 6, ocrVersion: 1 }))
-      .toBe('tesseract.js@7.0.0;eng@1.0.0/4.0.0_best_int;oem1;psm6;ocr1');
-    expect(OCR_ENGINE_KEY).toBe('tesseract.js@7.0.0;eng@1.0.0/4.0.0_best_int;oem1;psm6;ocr1');
+  it("ocrEngineKey({ engine: '7.0.0', core: '7.0.0', data: '1.0.0', model: '4.0.0_best_int', oem: 1, psm: 6, ocrVersion: 1 }) is 'tesseract.js@7.0.0;core@7.0.0;eng@1.0.0/4.0.0_best_int;oem1;psm6;ocr1' (#437: the core is part of the key)", () => {
+    expect(ocrEngineKey({ engine: '7.0.0', core: '7.0.0', data: '1.0.0', model: '4.0.0_best_int', oem: 1, psm: 6, ocrVersion: 1 }))
+      .toBe('tesseract.js@7.0.0;core@7.0.0;eng@1.0.0/4.0.0_best_int;oem1;psm6;ocr1');
+    expect(OCR_ENGINE_KEY).toBe('tesseract.js@7.0.0;core@7.0.0;eng@1.0.0/4.0.0_best_int;oem1;psm6;ocr1');
+    expect(OCR_ENGINE_KEY.length).toBe(69);
+    expect(OCR_ENGINE_KEY.length).toBeGreaterThanOrEqual(1);
+    expect(OCR_ENGINE_KEY.length).toBeLessThanOrEqual(128);
   });
 
-  it('the engine key versions equal the exact package.json pins (A10)', () => {
+  it('the engine key versions equal the exact package.json pins and the installed core (A10, #437)', () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { dependencies: Record<string, string> };
     expect(pkg.dependencies['tesseract.js']).toBe('7.0.0');
+    expect(pkg.dependencies['tesseract.js-core']).toBe('7.0.0');
     expect(pkg.dependencies['@tesseract.js-data/eng']).toBe('1.0.0');
     expect(OCR_ENGINE_VERSION).toBe('7.0.0');
+    expect(OCR_CORE_VERSION).toBe('7.0.0');
     expect(OCR_DATA_VERSION).toBe('1.0.0');
+    const core = JSON.parse(fs.readFileSync(path.resolve('node_modules/tesseract.js-core/package.json'), 'utf8')) as { version: string };
+    expect(core.version).toBe('7.0.0');
   });
 });
 

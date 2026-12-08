@@ -54,6 +54,21 @@ const MAX_NEAR_CANDIDATES = 200;
  * A real legend region cleans a few hundred short lines.
  */
 export const MAX_CLEAN_UNITS_PER_REGION = 64 * 1024;
+/**
+ * #437: one budget of raw units for a whole map pass (up to `MAX_MAPS_PER_BOOK` regions), shared through
+ * `createLegendBudget()`; both this and the per-region budget are charged, and each line is charged once.
+ */
+export const MAX_CLEAN_UNITS_PER_PASS = 16 * MAX_CLEAN_UNITS_PER_REGION;
+
+/** #437: the clean budget of one map pass; `pass` counts down. */
+export interface LegendBudget {
+  pass: number;
+}
+
+/** A fresh pass budget (one per `runMapPass`; the default of a single `legendForMarkers` call). */
+export function createLegendBudget(): LegendBudget {
+  return { pass: MAX_CLEAN_UNITS_PER_PASS };
+}
 const MAX_NEAR_WORDS = 5;
 const MIN_NEAR_LETTERS = 3;
 /** A4: a wrapped ref sits at most this many entry line heights below the entry. */
@@ -91,7 +106,11 @@ function splitPageSuffix(rest: string): { lead: string; ref_page?: number } {
 export function parseLegendLine(text: string): LegendEntry | null {
   if (!LEGEND_GATE_RE.test(text)) return null;
   if (text.length > RAW_LINE_FACTOR * LEGEND_LINE_MAX) return null;
-  const cleaned = cleanMapText(text);
+  return legendFromCleaned(cleanMapText(text));
+}
+
+/** `parseLegendLine` after the gate and raw checks, on the already cleaned text. */
+function legendFromCleaned(cleaned: string): LegendEntry | null {
   if (cleaned.length > 2 * LEGEND_LINE_MAX || codePointLength(cleaned) > LEGEND_LINE_MAX) return null;
   const m = LEGEND_RE.exec(cleaned);
   if (!m) return null;
@@ -105,7 +124,11 @@ export function parseLegendLine(text: string): LegendEntry | null {
 export function parsePageRef(text: string): { lead: string; ref_page: number } | null {
   if (text.lastIndexOf('(') < 0) return null;
   if (text.length > RAW_LINE_FACTOR * LEGEND_LINE_MAX) return null;
-  const cleaned = cleanMapText(text);
+  return pageRefFromCleaned(cleanMapText(text));
+}
+
+/** `parsePageRef` after the `(` and raw checks, on the already cleaned text. */
+function pageRefFromCleaned(cleaned: string): { lead: string; ref_page: number } | null {
   if (cleaned.startsWith('#')) return null;
   if (cleaned.length > 2 * LEGEND_LINE_MAX || codePointLength(cleaned) > LEGEND_LINE_MAX) return null;
   const { lead, ref_page: refPage } = splitPageSuffix(cleaned);
@@ -222,9 +245,8 @@ export function nearestLabel(cx: number, cy: number, candidates: readonly NearCa
   return best;
 }
 
-function nearCandidate(text: string): string | null {
-  if (text.length > RAW_LINE_FACTOR * MAP_NEAR_MAX) return null;
-  const cleaned = cleanMapText(text);
+/** A7 near-candidate rules on the cleaned text; the caller has already rejected a raw line over `RAW_LINE_FACTOR * MAP_NEAR_MAX`. */
+function nearFromCleaned(cleaned: string): string | null {
   if (cleaned === '' || codePointLength(cleaned) > MAP_NEAR_MAX) return null;
   if (cleaned.split(' ').length > MAX_NEAR_WORDS) return null;
   if ((cleaned.match(LETTER_RE) ?? []).length < MIN_NEAR_LETTERS) return null;
@@ -233,41 +255,53 @@ function nearCandidate(text: string): string | null {
 
 /**
  * Legend fields per marker index. `lines` are the region's visible non-marker lines in line order, `markers` every
- * marker `deriveMapMeta` kept (centres in the line frame), `titleLine` the title line by identity.
+ * marker `deriveMapMeta` kept (centres in the line frame), `titleLine` the title line by identity. `budget` is the
+ * map pass's shared clean budget (#437; a fresh one by default).
  */
 export function legendForMarkers(
   lines: readonly LegendLine[],
   markers: readonly LegendMarker[],
   bbox: readonly [number, number, number, number],
   titleLine: LegendLine | null,
+  budget: LegendBudget = createLegendBudget(),
 ): Map<number, LegendFields> {
   const out = new Map<number, LegendFields>();
   const entries: CollectedEntry[] = [];
   const refs: RefLine[] = [];
   const entryLines = new Set<LegendLine>();
   let cleanBudget = MAX_CLEAN_UNITS_PER_REGION;
-  /** Charges what the parsers will clean (raw lines past the raw limit are rejected uncleaned); false when spent. */
-  const charge = (text: string, rawMax: number, times: number): boolean => {
-    const cost = text.length <= rawMax ? text.length * times : 0;
-    if (cost > cleanBudget) return false;
+  // #437: each line is cleaned (and charged to the region and pass budgets) at most once; later uses read the cache.
+  const cleaned = new Map<LegendLine, string>();
+  /** The cleaned text of `line`, charging its raw length on the first clean only; null when a budget is spent. */
+  const clean = (line: LegendLine): string | null => {
+    const hit = cleaned.get(line);
+    if (hit !== undefined) return hit;
+    const cost = line.text.length;
+    if (cost > cleanBudget || cost > budget.pass) return null;
     cleanBudget -= cost;
-    return true;
+    budget.pass -= cost;
+    const c = cleanMapText(line.text);
+    cleaned.set(line, c);
+    return c;
   };
   for (const line of lines) {
     const t = line.text;
-    const cleans = (entries.length < MAX_ENTRIES && LEGEND_GATE_RE.test(t) ? 1 : 0)
-      + (refs.length < MAX_REF_LINES && t.lastIndexOf('(') >= 0 ? 1 : 0);
-    if (cleans > 0 && !charge(t, RAW_LINE_FACTOR * LEGEND_LINE_MAX, cleans)) break;
-    if (entries.length < MAX_ENTRIES) {
-      const e = parseLegendLine(line.text);
+    const wantEntry = entries.length < MAX_ENTRIES && LEGEND_GATE_RE.test(t);
+    const wantRef = refs.length < MAX_REF_LINES && t.lastIndexOf('(') >= 0;
+    // a raw line past the raw limit is rejected uncleaned by both parsers
+    if ((!wantEntry && !wantRef) || t.length > RAW_LINE_FACTOR * LEGEND_LINE_MAX) continue;
+    const c = clean(line);
+    if (c === null) break;
+    if (wantEntry) {
+      const e = legendFromCleaned(c);
       if (e) {
         entries.push({ ...e, line });
         entryLines.add(line);
         continue;
       }
     }
-    if (refs.length < MAX_REF_LINES) {
-      const r = parsePageRef(line.text);
+    if (wantRef) {
+      const r = pageRefFromCleaned(c);
       if (r) refs.push({ line, ...r });
     }
   }
@@ -311,8 +345,11 @@ export function legendForMarkers(
     const cx = (line.x0 + line.x1) / 2;
     const cy = (line.y0 + line.y1) / 2;
     if (cx >= ux0 && cx <= ux1 && cy >= uy0 && cy <= uy1) continue;
-    if (!charge(line.text, RAW_LINE_FACTOR * MAP_NEAR_MAX, 1)) break;
-    const text = nearCandidate(line.text);
+    // the raw-length rejection comes before the cache: a long line the legend pass cleaned is still never near
+    if (line.text.length > RAW_LINE_FACTOR * MAP_NEAR_MAX) continue;
+    const c = clean(line);
+    if (c === null) break;
+    const text = nearFromCleaned(c);
     if (text !== null) candidates.push({ line, text });
   }
 

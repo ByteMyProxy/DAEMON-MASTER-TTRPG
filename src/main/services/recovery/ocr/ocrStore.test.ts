@@ -87,6 +87,21 @@ describe('sweepOrphanOcr (C4, D4)', () => {
     expect([resultExists(hex('5')), resultExists(hex('6'))]).toEqual([true, false]);
   });
 
+  it('#437: rows of any other engine key go (old-key mapping and result), rows of OCR_ENGINE_KEY stay, even with every sha claimed', () => {
+    const A = hex('a');
+    addDoc('doc-a', A);
+    addRegion('doc-a', hex('1'));
+    upsertOcrRegion(db(), { pdfSha: A, regionId: hex('1'), engineKey: 'old-key', verdict: 'candidate', rule: 'ruled', cropHash: hex('5'), attempts: 0 });
+    upsertOcrResult(db(), { cropHash: hex('5'), engineKey: 'old-key', status: 'accepted', text: 'Alpha 10 2', confidence: 82, reason: null });
+    map(A, hex('1'), hex('5'));
+    accept(hex('5'), 'Alpha 10 2');
+    sweepOrphanOcr(db(), { refcount: () => 1 });
+    expect(count('SELECT COUNT(*) AS n FROM region_ocr_regions WHERE engine_key = ?', 'old-key')).toBe(0);
+    expect(count('SELECT COUNT(*) AS n FROM region_ocr_results WHERE engine_key = ?', 'old-key')).toBe(0);
+    expect(count('SELECT COUNT(*) AS n FROM region_ocr_regions WHERE engine_key = ?', K)).toBe(1);
+    expect(count('SELECT COUNT(*) AS n FROM region_ocr_results WHERE engine_key = ?', K)).toBe(1);
+  });
+
   it('removeOcrFor deletes the sha rows and the results no other row references', () => {
     map(hex('a'), hex('1'), hex('5'));
     map(hex('b'), hex('2'), hex('5'));

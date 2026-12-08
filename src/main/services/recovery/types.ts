@@ -151,6 +151,26 @@ export function isTransientPartialReason(reason: unknown): reason is TransientPa
   return typeof reason === 'string' && TRANSIENT_SET.has(reason);
 }
 
+/** Every partial reason (#437): a sidecar or scheduler holds only these. */
+export const ALL_PARTIAL_REASONS: readonly PartialReason[] = Object.freeze([...TRANSIENT_PARTIAL_REASONS, ...DETERMINISTIC_PARTIAL_REASONS]);
+
+/**
+ * The reasons a text-layer child may report itself (#437): its own cap breaches (`extract.ts`), `response` included
+ * (`enforceResponseCap`). Runner reasons (`timeout`, `crash`, ...) come only from the runner, never from a child.
+ */
+export const CHILD_PARTIAL_REASONS = Object.freeze(['pages', 'regions', 'lines', 'chars', 'response'] as const);
+
+const ALL_SET: ReadonlySet<string> = new Set(ALL_PARTIAL_REASONS);
+const CHILD_SET: ReadonlySet<string> = new Set(CHILD_PARTIAL_REASONS);
+
+export function isPartialReason(reason: unknown): reason is PartialReason {
+  return typeof reason === 'string' && ALL_SET.has(reason);
+}
+
+export function isChildPartialReason(reason: unknown): reason is (typeof CHILD_PARTIAL_REASONS)[number] {
+  return typeof reason === 'string' && CHILD_SET.has(reason);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Sidecar `<name>.regions.json` (plan Phase 0; appendix §H.0)
 // ---------------------------------------------------------------------------------------------------------------
@@ -208,7 +228,7 @@ export function isSidecarCurrent(
 ): sc is Sidecar {
   if (!sc || typeof sc !== 'object' || Array.isArray(sc)) return false;
   const s = sc as Record<string, unknown>;
-  if (!isStringArray(s.partial_reasons)) return false;
+  if (!isStringArray(s.partial_reasons) || !s.partial_reasons.every(isPartialReason)) return false;
   if (typeof s.pdf_sha256 !== 'string' || s.pdf_sha256 !== expectSha) return false;
   if (s.format !== SIDECAR_FORMAT) return false;
   if (s.recovery_version !== RECOVERY_VERSION) return false;

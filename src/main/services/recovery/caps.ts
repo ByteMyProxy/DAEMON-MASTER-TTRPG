@@ -18,8 +18,6 @@ export const TEXTLAYER_QUEUE_WAIT_PER_JOB_MS = 10 * 60 * 1000;
 export const TEXTLAYER_CHUNK_TIMEOUT_MS = 90 * 1000;
 /** RSS per child (text-layer and compose), watchdog on `/proc/<pid>/status` VmRSS every 250 ms. */
 export const TEXTLAYER_RSS_CAP_BYTES = 1536 * MiB;
-/** `prlimit --as`, only when `prlimit` exists and the P2 spike passed (appendix §E.3). */
-export const TEXTLAYER_AS_CAP_BYTES = 3072 * MiB;
 /** `--max-old-space-size` of the text-layer child. */
 export const TEXTLAYER_HEAP_MB = 512;
 export const MAX_LINES_PER_PAGE = 5000;
@@ -51,6 +49,18 @@ export const RECOVERY_PARENT_HEAP_MAX = 288 * MiB;
 // ---- Compose child (appendix §A, §B.5) ----
 export const COMPOSE_TIMEOUT_MS = 120 * 1000;
 export const COMPOSE_HEAP_MB = 1024;
+/**
+ * #437: `prlimit --as` of the compose child (pure JS, no WASM), applied only to the built `.js` entry when
+ * `/usr/bin/prlimit` exists (`utils/prlimit.ts`). Measured on the dist entry with the largest request the caps allow
+ * (`__fixtures__/composeAsWorker.mts`: 32 MiB md cap, 5000 regions, 48 MiB encoded text layer; VmPeak read from
+ * `/proc/<pid>/status` at the reply): worst VmPeak 2.093 GiB (import mode); `--as` 1.5 GiB and 2 GiB
+ * abort, 2.5 / 3 / 3.25 GiB answer ok. Cap = worst x 1.5 rounded up to 256 MiB = 3328 MiB, under the 4 GiB cgroup
+ * (`.omc/state/issue-437-measurements.md`).
+ * The WASM children (textlayer, pagetext, maps render, OCR) are never wrapped: V8 reserves ~10 GiB of address space
+ * per Wasm memory, so `--as=3G` fails at module load, and with the trap handler off the largest real chunk needs
+ * >= 4 GiB, no tighter than the cgroup (#273 P2 spike). They stay on `--max-old-space-size` + the RSS poll + cgroup.
+ */
+export const COMPOSE_AS_CAP_BYTES = 3328 * MiB;
 /** Docling markdown read by the compose child. */
 export const COMPOSE_DOCLING_MD_MAX_BYTES = 32 * MiB;
 /** Request, or decompressed file plus the Docling md plus the LLM overlay (#332). */

@@ -11,6 +11,7 @@ import { markdownFileHash } from '../markdown/MarkdownExtractor.js';
 import { ConflictError } from '../../../shared/errors.js';
 import * as extractionGuard from '../../utils/extractionGuard.js';
 import { FifoSlot } from '../../utils/isolatedChild.js';
+import { OCR_ENGINE_KEY } from '../recovery/ocr/version.js';
 import {
   abortSwap, claimSwap, cleanupVectors, replayJournalSync, rollForward, runJournalCleanups, runSwap, selectOldId, swapInFlight,
   SWAP_NAME_CONFLICT_ERROR, type JournalRow, type SwapDeps, type SwapFs, type SwapGuards, type SwapInput,
@@ -1011,8 +1012,8 @@ describe('roll-forward keeps the new edition OCR mappings (#335 hardening 4)', (
        VALUES (?, ?, 1, 0, '[0,0,10,10]', 'table', 'kept', 'token', '{}', 1)`,
     ).run(NEW, regionId);
     raw.prepare(
-      "INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, 'e1', 'art', 'tones', NULL, 0)",
-    ).run(NEW_SHA, regionId);
+      "INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, ?, 'art', 'tones', NULL, 0)",
+    ).run(NEW_SHA, regionId, OCR_ENGINE_KEY); // #437: the sweep deletes rows of any other key
     const h = harness();
     // Phase S crash recovery holds no claim: refcount is 0 for every sha.
     const store = Object.assign(Object.create(pdfStore), { refcount: () => 0 });
@@ -1022,8 +1023,8 @@ describe('roll-forward keeps the new edition OCR mappings (#335 hardening 4)', (
 
   const mapping = (sha: string, regionId: string): void => {
     raw.prepare(
-      "INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, 'e1', 'art', 'tones', NULL, 0)",
-    ).run(sha, regionId);
+      "INSERT INTO region_ocr_regions (pdf_sha, region_id, engine_key, verdict, rule, crop_hash, attempts) VALUES (?, ?, ?, 'art', 'tones', NULL, 0)",
+    ).run(sha, regionId, OCR_ENGINE_KEY);
   };
   const count = (sha: string): unknown => raw.prepare('SELECT COUNT(*) AS n FROM region_ocr_regions WHERE pdf_sha = ?').get(sha);
 

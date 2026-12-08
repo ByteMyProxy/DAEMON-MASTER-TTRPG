@@ -6,6 +6,7 @@ import fs from 'fs';
 import type Database from 'better-sqlite3';
 import { SHA256_RE } from '../recovery/types.js';
 import { confinedPath } from '../sourcebooks/dirs.js';
+import type { OcrClaims } from '../recovery/ocr/ocrStore.js';
 
 function assertHex64(value: string): void {
   if (typeof value !== 'string' || !SHA256_RE.test(value)) throw new Error('maps: invalid id');
@@ -35,9 +36,12 @@ export function removeMapsFor(mapsDir: string, sha: string): void {
 /**
  * Removes every `<mapsDir>/<sha>/` no `documents` row references (Phase M). Entirely synchronous, so no import can
  * commit between the check and the removal: per entry `lstatSync` (only a real directory named 64 lowercase hex;
- * symlinks and other names are ignored), then the reference query is re-run right before `rmSync`. Never throws.
+ * symlinks and other names are ignored), then the reference query is re-run right before `rmSync`. #437: a sha the
+ * pdfStore still retains (`claims.refcount(sha) > 0`) is kept, and so is every sha when no refcount is given
+ * (fail-closed, like `sweepOrphanOcr`). Never throws.
  */
-export function sweepOrphans(mapsDir: string, db: { getDatabase(): Database.Database }): void {
+export function sweepOrphans(mapsDir: string, db: { getDatabase(): Database.Database }, claims: OcrClaims = {}): void {
+  const retained = (sha: string): boolean => (typeof claims?.refcount === 'function' ? claims.refcount(sha) > 0 : true);
   let names: string[];
   try {
     names = fs.readdirSync(mapsDir);
@@ -55,7 +59,7 @@ export function sweepOrphans(mapsDir: string, db: { getDatabase(): Database.Data
       } catch {
         continue;
       }
-      if (referenced.get(name) !== undefined) continue;
+      if (referenced.get(name) !== undefined || retained(name)) continue;
       try {
         fs.rmSync(dir, { recursive: true, force: true });
       } catch {

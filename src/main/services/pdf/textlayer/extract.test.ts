@@ -6,7 +6,7 @@ import { spawn, type ChildProcess, type SpawnOptions } from 'child_process';
 import fs from 'fs';
 import v8 from 'v8';
 import * as mupdf from 'mupdf';
-import { childSemaphore } from '../../../utils/isolatedChild.js';
+import { ImportScheduler, childSemaphore } from '../../../utils/isolatedChild.js';
 import { MAX_REGIONS_PER_PAGE, MAX_RESPONSE_BYTES_PER_CHUNK } from '../../recovery/caps.js';
 import { hiddenCode, type Bbox, type TextlayerRequest } from '../../recovery/types.js';
 import { extractChunk, type TextlayerRegionOut, type TextlayerResult } from './extract.js';
@@ -429,4 +429,72 @@ describe('child limits and hardening (#273 P2, appendix §A, §E.7, §F)', () =>
     expect(region(result, id(3)).error).toBeNull();
     expect(region(result, id(3)).lines.map((l) => l.text)).toEqual(['Close']);
   });
+});
+
+// #437 item 1 (plan .omc/02_plans/resolved/issue-437.md Phase 1, tests (a)-(d), (g)): a child reply is validated
+// before any of its reasons is recorded; a child cannot pose as a runner failure; only child cap reasons survive.
+describe('text-layer reply provenance (#437 item 1)', () => {
+  let fxDir: string;
+  let n = 0;
+  beforeAll(() => {
+    fxDir = fs.mkdtempSync(`${process.env.DATA_DIR!}/tl437-`);
+  });
+  afterAll(() => {
+    fs.rmSync(fxDir, { recursive: true, force: true });
+  });
+  /** A fake text-layer child that answers every request with `reply` (synthetic, no mupdf). */
+  const fakeChild = (reply: unknown) => {
+    const p = `${fxDir}/fake${n++}.child.mjs`;
+    fs.writeFileSync(p, `process.on('disconnect', () => process.exit(0));\nprocess.once('message', () => process.send(${JSON.stringify(reply)}));\n`);
+    return { entryPath: p, nodeArgs: [] };
+  };
+  const req = (): TextlayerRequest => request(makePdf([{ content: tablePage() }]), [{ page: 1, regions: [{ id: id(1), bbox: TABLE_REGION }] }]);
+  const runWith = async (reply: unknown) => {
+    const scheduler = new ImportScheduler();
+    const result = await runTextLayer(req(), { scheduler, entry: fakeChild(reply), isolated: quiet });
+    return { result, recorded: [...scheduler.reasons] };
+  };
+
+  it("(a) a forged runner-failure shape { status: 'partial', reason: <10000 chars> } becomes 'protocol'; the long string is never recorded", async () => {
+    const long = 'x'.repeat(10_000);
+    const { result, recorded } = await runWith({ status: 'partial', reason: long });
+    expect(result.reasons).toEqual(['protocol']);
+    expect(recorded).not.toContain(long);
+    expect(recorded).toEqual(['protocol']);
+  });
+
+  it("(b) a child reply { status: 'partial', reason: 'crash', regions: [] } records only 'protocol', never 'crash'", async () => {
+    const { result, recorded } = await runWith({ status: 'partial', reason: 'crash', regions: [] });
+    expect(result.reasons).toEqual(['protocol']);
+    expect(recorded).toEqual(['protocol']);
+  });
+
+  it("(c) a malformed reply with reasons ['bogus', <10000 chars>] -> result and scheduler reasons both exactly ['protocol']", async () => {
+    const { result, recorded } = await runWith({ status: 'partial', reasons: ['bogus', 'x'.repeat(10_000)], pages: 'x', regions: [] });
+    expect(result.reasons).toEqual(['protocol']);
+    expect(recorded).toEqual(['protocol']);
+  });
+
+  it("(d) a well-formed reply with a runner reason (['lines', 'crash']) or 6 reasons (all members, one repeated) -> 'protocol'", async () => {
+    const ok = { status: 'partial', pages: [[1, 6120, 7920]], regions: [{ id: id(1), lines: [], hidden_counts: {}, error: null }] };
+    const a = await runWith({ ...ok, reasons: ['lines', 'crash'] });
+    expect(a.result.reasons).toEqual(['protocol']);
+    expect(a.recorded).toEqual(['protocol']);
+    const b = await runWith({ ...ok, reasons: ['pages', 'regions', 'lines', 'chars', 'response', 'lines'] });
+    expect(b.result.reasons).toEqual(['protocol']);
+    expect(b.recorded).toEqual(['protocol']);
+  });
+
+  it("(g) a real child over a tiny maxResponseBytes keeps its 'response' reason (not 'protocol')", async () => {
+    let content = '';
+    for (let i = 0; i < 30; i++) content += text(72, 100 + 15 * i, `Row ${i} with some invented words`);
+    const regions = [{ id: id(1), bbox: [0, 0, T(612), T(300)] as Bbox }, { id: id(2), bbox: [0, T(300), T(612), T(792)] as Bbox }];
+    const scheduler = new ImportScheduler();
+    const result = await runTextLayer(request(makePdf([{ content }]), [{ page: 1, regions }], { maxResponseBytes: 2048 }), { scheduler, isolated: quiet });
+    expect(result.status).toBe('partial');
+    expect(result.reasons).toContain('response');
+    expect(result.reasons).not.toContain('protocol');
+    expect([...scheduler.reasons]).toContain('response');
+    expect([...scheduler.reasons]).not.toContain('protocol');
+  }, 30_000);
 });

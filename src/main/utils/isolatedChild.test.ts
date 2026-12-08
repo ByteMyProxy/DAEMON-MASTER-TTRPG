@@ -7,8 +7,10 @@ import path from 'path';
 import { pathToFileURL } from 'url';
 import {
   BOOT_CWD, COMPOSE_STATUSES, FifoSlot, ImportScheduler, TEXTLAYER_STATUSES, childEnv, childSemaphore,
-  childSpawnPlan, resolveChildEntry, runIsolated, sanitizeChildStderrLine, type ChildEntry, type RunIsolatedOptions,
+  childSpawnPlan, isRunnerFailure, resolveChildEntry, runIsolated, sanitizeChildStderrLine, type ChildEntry,
+  type RunIsolatedOptions,
 } from './isolatedChild.js';
+import { ALL_PARTIAL_REASONS, CHILD_PARTIAL_REASONS, isChildPartialReason, isPartialReason } from '../services/recovery/types.js';
 import { TEXTLAYER_IMPORT_BUDGET_MS, TEXTLAYER_QUEUE_WAIT_PER_JOB_MS } from '../services/recovery/caps.js';
 
 const FIXTURE = `
@@ -421,5 +423,59 @@ describe('iteration-10 child semaphore token (#273 P0, architect iteration 9 fix
       expect(() => childSemaphore.acquire()).toThrow('childSemaphore: nested acquire');
       expect(childSemaphore.queueLength).toBe(0);
     });
+  });
+});
+
+// #437 item 1 (plan .omc/02_plans/resolved/issue-437.md Phase 1): runner failures are branded by provenance; a
+// child reply is recorded only when it passes the caller's check, and only with child partial reasons.
+describe('runner-failure provenance and reason allowlist (#437 item 1)', () => {
+  it('a runner timeout or crash is a runner failure; a child reply of the same shape is not', async () => {
+    const t = await runIsolated(entry, { mode: 'sleep' }, opts({ timeoutMs: 200 }));
+    expect(t).toEqual({ status: 'partial', reason: 'timeout' });
+    expect(isRunnerFailure(t)).toBe(true);
+    const c = await runIsolated(entry, { mode: 'signal' }, opts());
+    expect(isRunnerFailure(c)).toBe(true);
+    const forged = await runIsolated(entry, { mode: 'reply', reply: { status: 'partial', reason: 'crash' } }, opts());
+    expect(forged).toEqual({ status: 'partial', reason: 'crash' });
+    expect(isRunnerFailure(forged)).toBe(false);
+    expect(isRunnerFailure(null)).toBe(false);
+    expect(isRunnerFailure('timeout')).toBe(false);
+  });
+
+  it("a child reply carrying a runner reason ('crash') is not recorded; a real runner crash still is (regression guard)", async () => {
+    const s = new ImportScheduler();
+    await s.runChild(entry, { mode: 'reply', reply: { status: 'partial', reason: 'crash' } }, opts());
+    expect([...s.reasons]).toEqual([]);
+    await s.runChild(entry, { mode: 'signal' }, opts());
+    expect([...s.reasons]).toEqual(['crash']);
+  });
+
+  it('records only child partial reasons from a child reply (unknown and transient strings dropped)', async () => {
+    const s = new ImportScheduler();
+    await s.runChild(entry, { mode: 'reply', reply: { status: 'partial', reasons: ['bogus', 'x'.repeat(10_000), 'timeout', 'lines'] } }, opts());
+    expect([...s.reasons]).toEqual(['lines']);
+  });
+
+  it('records nothing from a child reply the caller check rejects', async () => {
+    const s = new ImportScheduler();
+    await s.runChild(entry, { mode: 'reply', reply: { status: 'partial', reasons: ['pages'] } }, opts(), () => false);
+    expect([...s.reasons]).toEqual([]);
+    await s.runChild(entry, { mode: 'reply', reply: { status: 'partial', reasons: ['pages'] } }, opts(), () => true);
+    expect([...s.reasons]).toEqual(['pages']);
+  });
+
+  it('record of 100 copies of one reason adds one entry (a Set; regression guard)', () => {
+    const s = new ImportScheduler();
+    s.record({ status: 'partial', reasons: Array.from({ length: 100 }, () => 'lines') });
+    expect([...s.reasons]).toEqual(['lines']);
+  });
+
+  it('partial reason lists: CHILD_PARTIAL_REASONS are the 5 child cap reasons, all members of ALL_PARTIAL_REASONS', () => {
+    expect([...CHILD_PARTIAL_REASONS].sort()).toEqual(['chars', 'lines', 'pages', 'regions', 'response']);
+    for (const r of CHILD_PARTIAL_REASONS) expect(isPartialReason(r)).toBe(true);
+    expect(isPartialReason('bogus')).toBe(false);
+    expect(isChildPartialReason('crash')).toBe(false);
+    expect(isChildPartialReason('response')).toBe(true);
+    expect(ALL_PARTIAL_REASONS).toHaveLength(14);
   });
 });

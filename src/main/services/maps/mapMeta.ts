@@ -2,7 +2,7 @@
 // in the parent from a region's stored `lines_json` (`EncodedLine[]`, recovery/types.ts). Pure and bounded: never
 // throws, every list and string is capped so the `document_maps` CHECKs never fire.
 import { BARE_NUM_RE, LETTER_RE } from '../recovery/features.js';
-import { legendForMarkers, type LegendMarker } from './mapLegend.js';
+import { legendForMarkers, type LegendBudget, type LegendMarker } from './mapLegend.js';
 import type { MapMarker } from '../../../shared/types/maps.js';
 import { cleanAndCap } from '../../../shared/utils/mapMarkers.js';
 
@@ -82,8 +82,11 @@ const PRIVATE_USE_RE = /[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFF
 /**
  * Title, labels and markers of one map region. `bbox` is the region's `[l, t, r, b]` (tenths of a point, top-left
  * origin, the same frame as the line boxes). Malformed input yields `{ title: 'Map, PDF p.N', labels: [], markers: [] }`.
+ * `budget` is the map pass's shared legend clean budget (#437; a fresh one when omitted).
  */
-export function deriveMapMeta(linesJson: string | null, page: number, bbox: readonly [number, number, number, number]): MapMeta {
+export function deriveMapMeta(
+  linesJson: string | null, page: number, bbox: readonly [number, number, number, number], budget?: LegendBudget,
+): MapMeta {
   const fallback = `Map, PDF p.${page}`;
   try {
     const [l, t, r, b] = bbox;
@@ -127,7 +130,7 @@ export function deriveMapMeta(linesJson: string | null, page: number, bbox: read
     // #339: a legend failure keeps the plain markers (never the empty fallback). Maps with no `#n` line are unchanged.
     let withLegend = markers;
     try {
-      const legend = legendForMarkers(textLines, centres, bbox, titleLine);
+      const legend = legendForMarkers(textLines, centres, bbox, titleLine, budget);
       if (legend.size > 0) withLegend = markers.map((m, i) => { const f = legend.get(i); return f ? { ...m, ...f } : m; });
     } catch {
       withLegend = markers;

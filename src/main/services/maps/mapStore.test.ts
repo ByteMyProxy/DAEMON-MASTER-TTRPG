@@ -74,7 +74,7 @@ describe('mapStore (#50)', () => {
       fs.mkdirSync(path.join(maps, 'not-a-sha'));
       fs.writeFileSync(path.join(maps, 'e'.repeat(64)), 'a file, not a dir');
 
-      sweepOrphans(maps, db);
+      sweepOrphans(maps, db, { refcount: () => 0 });
 
       expect(fs.existsSync(mapDir(maps, orphan))).toBe(false);
       expect(fs.existsSync(mapPngPath(maps, live, RID))).toBe(true);
@@ -82,7 +82,30 @@ describe('mapStore (#50)', () => {
       expect(fs.existsSync(path.join(target, 'keep.txt'))).toBe(true);
       expect(fs.existsSync(path.join(maps, 'not-a-sha'))).toBe(true);
       expect(fs.existsSync(path.join(maps, 'e'.repeat(64)))).toBe(true);
-      expect(() => sweepOrphans(path.join(tmp, 'missing'), db)).not.toThrow();
+      expect(() => sweepOrphans(path.join(tmp, 'missing'), db, { refcount: () => 0 })).not.toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('#437: sweepOrphans keeps an unreferenced <sha>/ while the pdfStore refcount is > 0, removes it at 0, keeps it with no refcount (fail-closed)', () => {
+    const db = new DatabaseService(path.join(tmp, 'test.sqlite'));
+    try {
+      const maps = path.join(tmp, 'maps');
+      const seed = (): void => {
+        fs.mkdirSync(mapDir(maps, SHA), { recursive: true });
+        fs.writeFileSync(mapPngPath(maps, SHA, RID), 'png');
+      };
+      seed();
+      sweepOrphans(maps, db, { refcount: () => 1 });
+      expect(fs.existsSync(mapDir(maps, SHA))).toBe(true);
+      sweepOrphans(maps, db, {});
+      expect(fs.existsSync(mapDir(maps, SHA))).toBe(true);
+      // a two-argument call (claims missing) fails closed instead of throwing into the sweep's catch
+      (sweepOrphans as (m: string, d: DatabaseService) => void)(maps, db);
+      expect(fs.existsSync(mapDir(maps, SHA))).toBe(true);
+      sweepOrphans(maps, db, { refcount: () => 0 });
+      expect(fs.existsSync(mapDir(maps, SHA))).toBe(false);
     } finally {
       db.close();
     }

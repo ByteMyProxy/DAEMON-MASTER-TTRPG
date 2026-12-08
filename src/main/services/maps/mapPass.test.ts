@@ -54,6 +54,8 @@ let db: DatabaseService;
 let deps: MapPassDeps;
 let pdfDir: string;
 let mapsRoot: string;
+/** #437: the fixture pdfStore refcount (sha -> holders); empty means every sha is unreferenced. */
+const refs = new Map<string, number>();
 
 function raw() {
   return db.getDatabase();
@@ -126,7 +128,8 @@ beforeEach(() => {
   mapsRoot = path.join(tmp, 'maps');
   fs.mkdirSync(pdfDir);
   db = new DatabaseService(path.join(tmp, 'test.sqlite'));
-  deps = { db, mapsDir: mapsRoot, pdfStore: { pdfPath: (sha: string) => path.join(pdfDir, `${sha}.pdf`) } };
+  refs.clear();
+  deps = { db, mapsDir: mapsRoot, pdfStore: { pdfPath: (sha: string) => path.join(pdfDir, `${sha}.pdf`), refcount: (s: string) => refs.get(s) ?? 0 } };
   child.calls = [];
   child.impl = okImpl;
 });
@@ -513,6 +516,83 @@ describe('runMapPass shared sha and cleanup (#50, S4/S5)', () => {
     await runMapPass(deps, 'd1');
     expect(child.calls).toHaveLength(1);
     expect(fs.existsSync(mapDir(mapsRoot, SHA_A))).toBe(false);
+  });
+
+  it('#437: doc deleted mid-pass while the sha is retained (pdfStore refcount 1) -> maps/<sha>/ kept', async () => {
+    seedDoc('d1', SHA_A);
+    for (let i = 1; i <= 20; i++) seedRegion('d1', rid(i), i);
+    refs.set(SHA_A, 1);
+    child.impl = (req) => {
+      const reply = okImpl(req);
+      raw().prepare('DELETE FROM documents WHERE id = ?').run('d1');
+      return reply;
+    };
+    await runMapPass(deps, 'd1');
+    expect(child.calls).toHaveLength(1);
+    expect(fs.existsSync(mapDir(mapsRoot, SHA_A))).toBe(true);
+  });
+
+  it('#437: without a refcount function (unknown claims) a deleted doc keeps maps/<sha>/ (fail-closed)', async () => {
+    seedDoc('d1', SHA_A);
+    seedRegion('d1', rid(1), 1);
+    child.impl = (req) => {
+      const reply = okImpl(req);
+      raw().prepare('DELETE FROM documents WHERE id = ?').run('d1');
+      return reply;
+    };
+    await runMapPass({ ...deps, pdfStore: { pdfPath: deps.pdfStore.pdfPath } }, 'd1');
+    expect(fs.existsSync(mapDir(mapsRoot, SHA_A))).toBe(true);
+  });
+
+  it('#437: PDF removed mid-pass -> no second spawn and the batch is not charged (20 regions, two batches)', async () => {
+    seedDoc('d1', SHA_A);
+    for (let i = 1; i <= 20; i++) seedRegion('d1', rid(i), i);
+    child.impl = (req) => {
+      fs.unlinkSync(path.join(pdfDir, `${SHA_A}.pdf`));
+      return { status: 'ok', results: req.regions.map((r) => ({ id: r.id, status: 'failed' })) };
+    };
+    await runMapPass(deps, 'd1');
+    expect(child.calls).toHaveLength(1);
+    const all = [...rows('d1').values()];
+    expect(all).toHaveLength(20);
+    for (const r of all) expect([r.image_status, r.attempts]).toEqual(['pending', 0]);
+  });
+
+  it('#437 (d): step 2 yields once per map region through the injected yieldFn (3 map regions -> 3 calls)', async () => {
+    seedDoc('d1', SHA_A);
+    for (let i = 1; i <= 3; i++) seedRegion('d1', rid(i), i);
+    seedRegion('d1', rid(4), 4, { cls: 'table' });
+    let yields = 0;
+    await runMapPass({ ...deps, yieldFn: async () => { yields++; } }, 'd1');
+    expect(yields).toBe(3);
+    expect(rows('d1').size).toBe(3);
+  });
+
+  it('#437 (e): a DELETE during a step-2 yield -> no throw, no document_maps rows, no maps/<sha>/', async () => {
+    seedDoc('d1', SHA_A);
+    for (let i = 1; i <= 3; i++) seedRegion('d1', rid(i), i);
+    let n = 0;
+    const yieldFn = async (): Promise<void> => {
+      if (++n === 2) raw().prepare('DELETE FROM documents WHERE id = ?').run('d1');
+    };
+    await expect(runMapPass({ ...deps, yieldFn }, 'd1')).resolves.toBeUndefined();
+    expect(raw().prepare('SELECT COUNT(*) AS n FROM document_maps').get()).toEqual({ n: 0 });
+    expect(fs.existsSync(mapDir(mapsRoot, SHA_A))).toBe(false);
+    expect(child.calls).toHaveLength(0);
+  });
+
+  it('#437 (e): an edition swap (pdf_source_hash changed) during a step-2 yield -> no document_maps rows, no maps/<old sha>/', async () => {
+    seedDoc('d1', SHA_A);
+    for (let i = 1; i <= 3; i++) seedRegion('d1', rid(i), i);
+    fs.writeFileSync(path.join(pdfDir, `${SHA_B}.pdf`), '%PDF-1.7 fixture');
+    let n = 0;
+    const yieldFn = async (): Promise<void> => {
+      if (++n === 2) raw().prepare('UPDATE documents SET pdf_source_hash = ? WHERE id = ?').run(SHA_B, 'd1');
+    };
+    await expect(runMapPass({ ...deps, yieldFn }, 'd1')).resolves.toBeUndefined();
+    expect(rows('d1').size).toBe(0);
+    expect(fs.existsSync(mapDir(mapsRoot, SHA_A))).toBe(false);
+    expect(child.calls).toHaveLength(0);
   });
 
   it('releaseIfUnreferenced removes maps/<sha>/ when mapsDir is set, and is a no-op for maps without it', () => {
