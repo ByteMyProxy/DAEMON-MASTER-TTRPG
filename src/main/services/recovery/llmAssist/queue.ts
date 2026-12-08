@@ -74,6 +74,13 @@ let draining: Promise<void> | null = null;
 let lastStatus: RegionAssistStatus = 'idle';
 let cliUnavailable = false;
 let consecutiveCliErrors = 0;
+/**
+ * Non-JSON answers waiting for proof the CLI works (a later JSON answer or a good probe), then cached `failed/not_json`.
+ * In memory on purpose (#416, #436 A4): prose during an outage may be CLI text, so it is never persisted at hold time.
+ * A held (docId, hash) is not re-asked in this process and never pushed twice. Consequence: 1-2 persistently-prose
+ * regions never reach the `LLM_ASSIST_NOT_JSON_PAUSE` pause; they stay held until another region's JSON answer, and
+ * are re-asked once per boot (paid by `takeAsk`) until the per-doc cap.
+ */
 let held: Held[] = [];
 let controller = new AbortController();
 let timers = new Set<NodeJS.Timeout>();
@@ -269,6 +276,11 @@ function releasePaused(): void {
   for (const id of docs) void enqueue(id, 'internal');
 }
 
+/**
+ * #436 item 5: the queue pauses only for GM chat (`gmActivityBegin` in the chat message route, then
+ * `LLM_ASSIST_GM_QUIET_MS` quiet) and a claimed game-data extraction. Netrunning, missions, NPC, entity extraction and
+ * admin audit CLI calls intentionally do not pause it (owner-initiated, short; the assist client has its own rate limit).
+ */
 function pause(reason: 'extracting' | 'gm', docId: string): void {
   pausedDocs.add(docId);
   const remaining = reason === 'gm' ? gmQuietRemaining(now(), LLM_ASSIST_GM_QUIET_MS) : null;
@@ -345,6 +357,8 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     if (myGen !== gen) return 'drop';
     if (cliUnavailable) return 'apply';
     if (answered.get(r.contentHash, PROMPT_VERSION, CLI_MODEL)) continue;
+    // #436 item 3: a held answer of this doc's region is not re-asked (another doc with the same text still is).
+    if (isHeld(doc.id, r.contentHash)) continue;
     // Pauses first, so a paused queue reads no region lines.
     if (liveExtraction()) {
       pause('extracting', doc.id);
@@ -406,7 +420,7 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     try {
       parsed = cfg!.llm.parseJSON(text);
     } catch {
-      held.push({ docId: doc.id, name: doc.name, contentHash: r.contentHash });
+      if (!isHeld(doc.id, r.contentHash)) held.push({ docId: doc.id, name: doc.name, contentHash: r.contentHash });
       if (held.length >= LLM_ASSIST_NOT_JSON_PAUSE) {
         markCliUnavailable('not_json');
         return 'apply';
@@ -416,6 +430,9 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     // A JSON answer: the CLI works (#416: the probe cooldown starts again from the base), and the held non-JSON
     // answers before it are cached `failed/not_json`.
     probeDelay = LLM_ASSIST_PROBE_MS;
+    // #436 (advisory 2): the cache is keyed by content hash and written INSERT OR IGNORE, so a held prose entry of the
+    // same hash (another doc) is dropped first; otherwise its `failed/not_json` row would shadow this JSON answer.
+    held = held.filter((h) => h.contentHash !== r.contentHash);
     flushHeld(database);
     if (!docLive(database, doc.id, doc.name)) return 'drop';
     const g = guardAnswer(parsed, lines);
@@ -432,7 +449,7 @@ function trackClassify(p: Promise<void>): void {
 }
 
 function apply(docId: string): Promise<ApplyResult> {
-  return applyAcceptedAnswers(cfg!.replaceDeps, docId, { signal: controller.signal, onClassify: trackClassify });
+  return applyAcceptedAnswers(cfg!.replaceDeps, docId, { signal: controller.signal, onClassify: trackClassify, cliUnavailable: () => cliUnavailable });
 }
 
 /** B1: a `'busy'` apply is re-run after `LLM_ASSIST_RETRY_MS`, at most `LLM_ASSIST_BUSY_RETRIES` times. */
@@ -470,6 +487,11 @@ async function processDoc(
 // ---------------------------------------------------------------------------------------------------------------
 // CLI outage and recovery (#416)
 // ---------------------------------------------------------------------------------------------------------------
+
+/** Whether a non-JSON answer of `docId`'s region with `contentHash` is held (`held` is < 3 entries). */
+function isHeld(docId: string, contentHash: string): boolean {
+  return held.some((h) => h.docId === docId && h.contentHash === contentHash);
+}
 
 /** Caches every held non-JSON answer `failed/not_json` (its doc still live) and empties `held`. */
 function flushHeld(database: Database.Database): void {
@@ -563,7 +585,8 @@ function recoverFromOutage(): void {
       log('[llm-assist] cli recovery step failed');
     }
   }
-  attempts.clear();
+  // #436 note (b): per-region attempts are kept (not cleared): a recovery must not renew a region's three attempts.
+  // `reopenOutageFailures` re-opens a `failed/cli_error` row at most once per process.
   ensurePoll();
   kick();
   log('[llm-assist] cli available again');

@@ -8,7 +8,9 @@ import type { GameDataService } from '../GameDataService.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { RESERVED_SOURCE_NAMES, RESERVED_IMPORT_NAMES } from '../../../shared/data/reservedSourceNames.js';
 import { publicErrorMessage } from '../../utils/publicError.js';
-import { CLASSIFY_BATCH_SIZE, classificationGate, reserveClassifyCalls } from '../recovery/llmAssist/budget.js';
+import { CLASSIFY_PROMPT_MAX_BYTES, classificationGate, reserveClassifyCalls } from '../recovery/llmAssist/budget.js';
+import { LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES } from '../recovery/caps.js';
+import { classifyItem, planClassifyBatches, type ClassifyPlan } from './classifyBatches.js';
 
 /**
  * #253 (T1-1), #350: per-waiter deadline. Each `syncGameData` caller is resolved with `timeout` this long after it was
@@ -255,6 +257,7 @@ export class VectorizationService {
    * #332 (A16, plan Phase 3 step 7): classifies a subset of a document's chunks (new chunks of a live patch). Before
    * each CLI batch it waits, abortably, until `gmIdle()` holds (polling every `pollMs`), then takes one day ask with
    * `takeDayAsk()`; an abort or a refused ask skips the rest (those chunks keep `content_type` NULL). Never throws.
+   * #436: batches are packed by bytes for `maxPromptBytes` (the client's prompt cap), so no batch fails on the cap.
    */
   async classifyChunkSubset(
     documentId: string,
@@ -266,6 +269,8 @@ export class VectorizationService {
       pollMs?: number;
       /** #332: the region-assist client (no internal retries), so one `takeDayAsk` pays for exactly one CLI run. */
       llm?: Pick<LLMClient, 'complete' | 'parseJSON'>;
+      /** #436: the prompt cap of `llm`; default the region-assist client's. */
+      maxPromptBytes?: number;
     },
   ): Promise<void> {
     const pollMs = opts.pollMs ?? 1000;
@@ -277,7 +282,8 @@ export class VectorizationService {
       opts.signal?.addEventListener('abort', onAbort, { once: true });
     });
     try {
-      await this.classifyChunks(documentId, chunks, async () => {
+      const plan = planClassifyBatches(chunks, opts.maxPromptBytes ?? LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES);
+      await this.classifyChunks(documentId, chunks, plan, async () => {
         while (!opts.gmIdle()) {
           if (!(await sleep(pollMs))) return false;
         }
@@ -297,6 +303,8 @@ export class VectorizationService {
    * itself completes; NULL is handled by search). A batch that fails once started leaves its chunks NULL; they count
    * again, inside the budget, on the next run. Two concurrent manual vectorizes of one campaign document (no ingest
    * claim for campaign scope) can both see the same NULL chunks and both reserve; the daily budget still bounds that.
+   * #436: the off switch is checked before planning (no pass over the book when off); the call count is the number of
+   * byte-packed batches (`planClassifyBatches`), which stays ceil(pending / 50) because items are bounded (A1).
    */
   private async classifyWholeDocument(documentId: string, chunks: TextChunk[]): Promise<void> {
     if (chunks.length === 0) return;
@@ -306,8 +314,14 @@ export class VectorizationService {
         .all(documentId) as Array<{ id: string }>).map((r) => r.id),
     );
     const pending = chunks.filter((c) => nullIds.has(c.id));
-    const calls = Math.ceil(pending.length / CLASSIFY_BATCH_SIZE);
-    if (calls === 0) return;
+    if (pending.length === 0) return;
+    const offGate = classificationGate(0);
+    if (!offGate.ok && offGate.reason === 'off') {
+      console.warn('[VectorizationService] chunk classification off');
+      return;
+    }
+    const plan = planClassifyBatches(pending, CLASSIFY_PROMPT_MAX_BYTES);
+    const calls = plan.ranges.length;
     const gate = classificationGate(calls);
     if (!gate.ok) {
       console.warn(gate.reason === 'off'
@@ -319,12 +333,21 @@ export class VectorizationService {
       console.warn('[VectorizationService] chunk classification skipped: daily classification budget reached');
       return;
     }
-    await this.classifyChunks(documentId, pending, undefined, this.classifyLlm);
+    await this.classifyChunks(documentId, pending, plan, undefined, this.classifyLlm);
   }
 
+  /**
+   * Classifies `chunks` batch by batch along `plan`. #436: each batch is rebuilt with the planner's item function, then
+   * size-checked BEFORE `beforeBatch` (the per-batch charge on the live path), so an over-cap batch (never expected:
+   * planned bytes equal sent bytes) is skipped with no charge and no call. On the whole-document path the call was
+   * reserved up front (all or nothing, never refunded), so a skipped batch forfeits its reserved call. A failed batch
+   * logs a fixed reason word (`size` | `cli` | `parse`), never the error text (it can carry CLI or model output).
+   * Answers apply only integer in-batch ids in `[0, batch.length)`; for a duplicate id the first entry wins.
+   */
   private async classifyChunks(
     documentId: string,
     chunks: TextChunk[],
+    plan: ClassifyPlan,
     beforeBatch?: () => Promise<boolean>,
     llmOverride?: Pick<LLMClient, 'complete' | 'parseJSON'>,
   ): Promise<void> {
@@ -333,45 +356,47 @@ export class VectorizationService {
     const stmt = this.db.getDatabase().prepare(
       'UPDATE text_chunks SET content_type = ?, tags = ? WHERE id = ?'
     );
-    for (let i = 0; i < chunks.length; i += CLASSIFY_BATCH_SIZE) {
+    for (const [start, end] of plan.ranges) {
+      const batch = chunks.slice(start, end);
+      const user = JSON.stringify(batch.map((c, localId) => classifyItem(c.content, localId, plan.itemMaxBytes)));
+      if (Buffer.byteLength(user, 'utf8') > plan.maxPromptBytes) {
+        console.warn('[VectorizationService] classifyChunks: batch over prompt cap, skipped');
+        continue;
+      }
       if (beforeBatch && !(await beforeBatch())) return;
-      const batch = chunks.slice(i, i + CLASSIFY_BATCH_SIZE);
-      const batchItems = batch.map((c, idx) => ({
-        id: idx,
-        content: c.content.slice(0, 2000),
-      }));
+      let stage: 'cli' | 'parse' = 'cli';
       try {
-        const response = await llm.complete(
-          CLASSIFICATION_SYSTEM_PROMPT,
-          JSON.stringify(batchItems)
-        );
-        const parsed = llm.parseJSON(response.text) as {
-          results?: Array<{ id: number; content_type?: string; tags?: string[] }>;
-        };
+        const response = await llm.complete(CLASSIFICATION_SYSTEM_PROMPT, user);
+        stage = 'parse';
+        const parsed = llm.parseJSON(response.text) as { results?: unknown[] };
         if (!parsed?.results || !Array.isArray(parsed.results)) {
           console.warn('[VectorizationService] classifyChunks: unexpected LLM response shape, skipping batch');
           continue;
         }
         const updateBatch = this.db.getDatabase().transaction(() => {
-          for (const result of parsed.results!) {
-            const chunk = batch[result.id];
-            if (!chunk) continue;
+          // #436 item 2: only integer in-batch ids apply (no "0" coercion, no inherited names); first duplicate wins.
+          const seen = new Set<number>();
+          for (const entry of parsed.results!) {
+            if (typeof entry !== 'object' || entry === null) continue;
+            const result = entry as { id?: unknown; content_type?: string; tags?: unknown };
+            const id = result.id;
+            if (typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= batch.length || seen.has(id)) continue;
+            seen.add(id);
+            const chunk = batch[id];
             const contentType = ALLOWED_CONTENT_TYPES.has(result.content_type ?? '')
               ? result.content_type!
               : 'other';
             const tags = Array.isArray(result.tags)
-              ? result.tags.filter(t => ALLOWED_TAGS.has(t)).slice(0, 5)
+              ? result.tags.filter((t): t is string => typeof t === 'string' && ALLOWED_TAGS.has(t)).slice(0, 5)
               : [];
             stmt.run(contentType, JSON.stringify(tags), chunk.id);
           }
         });
         updateBatch();
       } catch (err) {
-        console.warn(
-          '[VectorizationService] classifyChunks: batch failed for doc:',
-          documentId,
-          err instanceof Error ? err.message : String(err)
-        );
+        // SEC (#436 S1): fixed reason word only; err.message can hold CLI stderr or model output (log forging).
+        const reason = stage === 'cli' && err instanceof Error && /exceeds maximum size/.test(err.message) ? 'size' : stage;
+        console.warn('[VectorizationService] classifyChunks: batch failed for doc:', documentId, reason);
         // Graceful degradation: continue to next batch
       }
     }

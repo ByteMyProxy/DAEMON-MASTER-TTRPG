@@ -631,6 +631,34 @@ describe('#332 Phase 3: per-block replacement and patch journal', () => {
     expect(q(b).prepare('SELECT asks FROM llm_assist_day_asks').pluck().get()).toBe(1);
   });
 
+  it('#436 note (a): while cliUnavailable() holds, step 7 takes no day ask and makes no CLI call; flipped, it takes one', async () => {
+    const b = await setup();
+    const results = (n: number) => JSON.stringify({ results: Array.from({ length: n }, (_, id) => ({ id, content_type: 'table', tags: [] })) });
+    const llm = { complete: vi.fn(async (_s: string, user: string) => ({ text: results((JSON.parse(user) as unknown[]).length) })), parseJSON: (t: string) => JSON.parse(t) };
+    const { deps, vs } = makeDeps(b);
+    deps.classifyLlm = llm as unknown as Pick<LLMClient, 'complete' | 'parseJSON'>;
+    let take: (() => boolean) | null = null;
+    const real = vs.classifyChunkSubset.bind(vs);
+    vi.spyOn(vs, 'classifyChunkSubset').mockImplementation((id, newChunks, opts) => {
+      take = opts.takeDayAsk;
+      return real(id, newChunks, opts);
+    });
+    const dayRows = (): number => q(b).prepare('SELECT COALESCE(SUM(asks), 0) FROM llm_assist_day_asks').pluck().get() as number;
+    let down = true;
+    let classified: Promise<void> | null = null;
+    expect(await applyAcceptedAnswers(deps, DOC, { cliUnavailable: () => down, onClassify: (p) => { classified = p; } })).toBe('ok');
+    await classified;
+    expect(llm.complete).not.toHaveBeenCalled();
+    expect(regionChunkIds(b, b.r.id).map((id) => q(b).prepare('SELECT content_type FROM text_chunks WHERE id = ?').pluck().get(id))).toEqual([null, null]);
+    expect(dayRows()).toBe(0);
+    expect(take).not.toBeNull();
+    expect(take!()).toBe(false);
+    expect(dayRows()).toBe(0);
+    down = false;
+    expect(take!()).toBe(true);
+    expect(dayRows()).toBe(1);
+  });
+
   it('runs the CLI once per counted ask: the region-assist client has no internal retries', () => {
     expect(LLM_ASSIST_CLI_RETRIES).toBe(0);
   });

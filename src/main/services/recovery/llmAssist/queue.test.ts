@@ -1566,3 +1566,131 @@ describe('#416: the queue recovers after a CLI outage', () => {
     }
   });
 });
+
+// #436 (plan .omc/02_plans/resolved/issue-436.md Phases 3 and 4; milestone 2026-12-08_issue-436-ralplan-review.md
+// advisories 2 and 7): held prose regions, attempts across a recovery, no classification spend while cli_unavailable.
+// Expected values come from the plan; fixture text is invented.
+describe('#436: held regions, attempts across recovery, classification during an outage', () => {
+  const T0 = Date.parse('2026-11-27T10:00:00.000Z');
+  const OK = '{"ok":true}';
+  const lines3 = (word: string, dy = 0): TextLine[] => [line(word, 60, 110 + dy), line('Cell', 110, 110 + dy), line('Row', 60, 120 + dy)];
+  const statusOf = (e: Env, hash: string): string[] =>
+    answers(e).filter((a) => a.content_hash === hash).map((a) => `${a.status}/${a.reason}`);
+
+  it('a held prose region is not re-asked when its doc is re-enqueued (backoff) before a JSON answer', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    const ids = insertRegions(e, DOC, [
+      { key: 'A', cls: 'table', outcome: 'lines_low', lines: lines3('Prosaic') },
+      { key: 'B', cls: 'table', outcome: 'lines_low', lines: fLines(80) },
+    ]);
+    let aAsks = 0;
+    let bAsks = 0;
+    const llm = llmMock((_n, _system, user) => {
+      if (user.includes('Prosaic')) {
+        aAsks++;
+        return 'not json';
+      }
+      bAsks++;
+      return bAsks === 1 ? new Error('cli down') : answer(F_TABLE);
+    });
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect([aAsks, bAsks]).toEqual([1, 1]); // A held (1, no pause), B threw once (backoff 60 s)
+    await advance(60_000);
+    expect(bAsks).toBe(2);
+    expect(aAsks).toBe(1);
+    // B's JSON answer flushed the held A.
+    expect(statusOf(e, contentHashOf(e, DOC, ids.A))).toEqual(['failed/not_json']);
+    expect(statusOf(e, contentHashOf(e, DOC, ids.B))).toEqual(['accepted/null']);
+  });
+
+  it('cross-doc: the same text held in DOC_X is still asked in DOC_B, and DOC_B\'s JSON answer is cached accepted', async () => {
+    const e = makeEnv();
+    insertDoc(e, DOC_X, 'bookx', { uploadedAt: '2026-11-24T00:00:00.000Z' });
+    insertDoc(e, DOC_B, 'booky');
+    const idsX = insertRegions(e, DOC_X, [{ key: 's', cls: 'table', outcome: 'lines_low', lines: fLines(0) }]);
+    const idsB = insertRegions(e, DOC_B, [{ key: 's', cls: 'table', outcome: 'lines_low', lines: fLines(0) }]);
+    const hash = contentHashOf(e, DOC_B, idsB.s);
+    expect(contentHashOf(e, DOC_X, idsX.s)).toBe(hash); // fixture precondition: one content hash in both docs
+    let calls = 0;
+    const llm = llmMock(() => (calls++ === 0 ? 'not json' : answer(F_TABLE)));
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(calls).toBe(2);
+    expect(statusOf(e, hash)).toEqual(['accepted/null']);
+  });
+
+  it('a recovery keeps per-region attempts: a region with 2 throws before the pause is cached failed/cli_error after 1 more call', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    insertRegions(e, DOC, STANDARD);
+    const state = { down: true };
+    let rCalls = 0;
+    const llm = llmMock((_n, system, user) => {
+      if (system === PROBE_PROMPT.system) return OK;
+      if (user.includes('Static')) {
+        rCalls++;
+        return new Error('cli down');
+      }
+      return state.down ? new Error('cli down') : answer(F_TABLE);
+    });
+    setup(e, llm);
+    // The S3 outage timeline: a1 throws at 0, 60 s, 300 s (cached); a2 at 300 s, 360 s, 600 s (cached, pause).
+    await runPhaseL();
+    await settle();
+    await advance(60_000);
+    await advance(240_000);
+    await advance(100_000);
+    const s = Date.now() - T0;
+    expect(s > 300_000 && s < 540_000).toBe(true); // R's run straddles the pause (open interval, advisory 7)
+    insertDoc(e, DOC_X, 'bookx');
+    const idsR = insertRegions(e, DOC_X, [{ key: 'r', cls: 'table', outcome: 'lines_low', lines: lines3('Static') }]);
+    void scheduleRegionAssist(DOC_X);
+    await settle();
+    expect(rCalls).toBe(1);
+    await advance(60_000);
+    expect(rCalls).toBe(2);
+    await advance(600_000 - (Date.now() - T0));
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    expect(rCalls).toBe(2);
+    state.down = false;
+    await advance(LLM_ASSIST_PROBE_MS); // good probe: recovery
+    expect(regionAssistStatus()).not.toBe('cli_unavailable');
+    expect(rCalls).toBe(3);
+    expect(statusOf(e, contentHashOf(e, DOC_X, idsR.r))).toEqual(['failed/cli_error']);
+    await advance(300_000);
+    expect(rCalls).toBe(3);
+  });
+
+  it('note (a): an apply while the queue is cli_unavailable makes no classification call and takes no day ask', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const e = makeEnv();
+    insertDoc(e, DOC_X, 'bookx');
+    insertRegions(e, DOC_X, STANDARD);
+    const llm = llmMock((_n, system) => (system === PROBE_PROMPT.system ? OK : new Error('cli down')));
+    const { classifyLlm } = setup(e, llm);
+    await runPhaseL();
+    await settle();
+    await advance(60_000);
+    await advance(240_000);
+    await advance(300_000);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    // Seeded after the pause: a real book with an accepted answer for R.
+    const b = await realBook(e);
+    const dayBefore = dayAsksTotal(e);
+    void scheduleRegionAssist(DOC);
+    await settle();
+    expect(regionRow(e, DOC, b.r.id).outcome).toBe('table_llm'); // the apply ran (step 7 reached)
+    expect(_pendingClassificationsForTests()).toHaveLength(0);
+    expect(classifyLlm.complete).not.toHaveBeenCalled();
+    expect(dayAsksTotal(e)).toBe(dayBefore); // day asks are the probes' only (none yet)
+  });
+});

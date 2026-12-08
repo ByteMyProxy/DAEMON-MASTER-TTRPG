@@ -82,7 +82,8 @@ export class ClaudeDoclingConverter implements PdfConverter {
     );
 
     if (stderr) {
-      console.warn('[ClaudeDoclingConverter] stderr:', stderr.slice(0, 500));
+      // SEC (#436): fixed text and a byte count only; stderr can carry model or book-steered text (log forging).
+      console.warn('[ClaudeDoclingConverter] CLI wrote to stderr, bytes:', Buffer.byteLength(stderr, 'utf8'));
     }
 
     const result = stdout.trim();

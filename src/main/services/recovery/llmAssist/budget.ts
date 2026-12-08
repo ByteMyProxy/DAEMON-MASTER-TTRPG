@@ -95,6 +95,14 @@ export function takeDayAsk(db: Database.Database, now: number): boolean {
 
 /** Chunks per classification CLI call. */
 export const CLASSIFY_BATCH_SIZE = 50;
+/** #436: prompt cap of the whole-document classification client (`server.ts`). */
+export const CLASSIFY_PROMPT_MAX_BYTES = 200 * 1024;
+/**
+ * #436 (A1): UTF-8 bytes of one serialized classification item (`{"id":N,"content":"..."}`), so a full batch of
+ * `CLASSIFY_BATCH_SIZE` worst-case items fits `CLASSIFY_PROMPT_MAX_BYTES` (2 brackets + 50 items + 49 commas): 4094.
+ * Whole-document call counts therefore stay ceil(pending / 50).
+ */
+export const CLASSIFY_ITEM_MAX_BYTES = Math.floor((CLASSIFY_PROMPT_MAX_BYTES - 2) / CLASSIFY_BATCH_SIZE) - 1;
 /** Calls per run (one vectorizeDocument); about 10,000 chunks. The Core Rulebook needs 46. */
 export const DEFAULT_CLASSIFY_MAX_CALLS = 200;
 export const MAX_CLASSIFY_CALLS_CAP = 5_000;

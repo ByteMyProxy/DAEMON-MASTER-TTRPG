@@ -25,7 +25,7 @@ import { markdownFileHash, type MarkdownExtractor } from '../../markdown/Markdow
 import type { CollectionTarget, VectorizationService } from '../../rag/VectorizationService.js';
 import { swapInFlight, swapPaths, type SwapDirs } from '../../sourcebooks/editionSwap.js';
 import { carryPhaseRFields, readSidecar } from '../../sourcebooks/sidecar.js';
-import { INDEXING_SLOT_ROUTE_WAIT_MS, LLM_ASSIST_GM_QUIET_MS, MAX_INDEX_MD_BYTES } from '../caps.js';
+import { INDEXING_SLOT_ROUTE_WAIT_MS, LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES, LLM_ASSIST_GM_QUIET_MS, MAX_INDEX_MD_BYTES } from '../caps.js';
 import { labelLineLlm, sameInk } from '../format.js';
 import { NONCE_RE } from '../types.js';
 import { takeDayAsk } from './budget.js';
@@ -59,6 +59,12 @@ export interface ApplyOptions {
   signal?: AbortSignal;
   /** Receives the detached classification promise (never rejects); it is not awaited by `applyAcceptedAnswers`. */
   onClassify?: (done: Promise<void>) => void;
+  /**
+   * #436 note (a): the queue's `cli_unavailable` state, read per classification batch before the day ask: while true,
+   * step 7 takes no day ask and makes no CLI call (those chunks keep `content_type` NULL until a re-index or import).
+   * An option, not an import (`queue.ts` imports this module). Absent means false.
+   */
+  cliUnavailable?: () => boolean;
 }
 
 /** First chunk index of the new chunks during the renumber (old ones sit at `-1 - index`). */
@@ -518,9 +524,10 @@ export async function applyAcceptedAnswers(deps: ReplaceDeps, docId: string, opt
       const classified = deps.vectorService
         .classifyChunkSubset(docId, result.newChunks, {
           gmIdle: () => gmIdle(now(), LLM_ASSIST_GM_QUIET_MS),
-          takeDayAsk: () => docLive(database, docId, name) && takeDayAsk(database, now()),
+          takeDayAsk: () => !(opts.cliUnavailable?.() ?? false) && docLive(database, docId, name) && takeDayAsk(database, now()),
           signal: opts.signal,
           llm: deps.classifyLlm,
+          maxPromptBytes: LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES,
         })
         .catch(() => log('[llm-assist] classification failed'));
       opts.onClassify?.(classified);

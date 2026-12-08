@@ -35,7 +35,8 @@ import { InventoryService } from './services/inventory/InventoryService.js';
 import { waitForChromaDB } from './services/rag/chromaReady.js';
 import { reloadAndSync } from './services/rag/gameDataSync.js';
 import v8 from 'v8';
-import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
+import { BACKEND_BASELINE_HEAP_MB, LLM_ASSIST_CLI_RETRIES, LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES, MiB, RECOVERY_PARENT_HEAP_MAX } from './services/recovery/caps.js';
+import { CLASSIFY_PROMPT_MAX_BYTES } from './services/recovery/llmAssist/budget.js';
 import {
   bootSequence, runForceRebuilds, runPhaseSSync, runReconversions, runSelfTestsOnly, runVersionedRebuilds, startPhaseSAsync, strandedRowIdle, parkDisabledStaged,
   parkDisabledExtracting, readDisabledExpansion,
@@ -320,7 +321,7 @@ const extractionLlmClient = new LLMClient({ rateLimitMaxRequests: 60, maxPromptB
 // #340: whole-document chunk classification gets its own client. `maxRetries: 0`, so one reserved call is one CLI run
 // (the per-run ceiling and the daily budget bound every run); 30/min, half the extraction client's 60, because both
 // spawn the same local CLI during an import and classification must not crowd out game-data extraction.
-const classifyLlmClient = new LLMClient({ rateLimitMaxRequests: 30, maxPromptBytes: 200 * 1024, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS, maxRetries: 0 });
+const classifyLlmClient = new LLMClient({ rateLimitMaxRequests: 30, maxPromptBytes: CLASSIFY_PROMPT_MAX_BYTES, cliTimeout: GAME_DATA_CLI_TIMEOUT_MS, maxRetries: 0 });
 const vectorService = new VectorizationService(chromadb, db, gameDataService, extractionLlmClient, classifyLlmClient);
 
 // Non-blocking startup sync — runs after ChromaDB is ready (#253: waits for it first; the catalog is already loaded,
@@ -392,7 +393,7 @@ function sourceNameOf(id: string): string {
 // `maxRetries: 0`: the queue's own counted backoff is the only retry, so every CLI run (asks and the classification of
 // replaced chunks, which uses the same client) is paid for by one `takeAsk`/`takeDayAsk` and the spend caps hold exactly.
 if (!isTestRun) {
-  const assistLlm = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: 64 * 1024, maxRetries: LLM_ASSIST_CLI_RETRIES });
+  const assistLlm = new LLMClient({ rateLimitMaxRequests: 10, maxPromptBytes: LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES, maxRetries: LLM_ASSIST_CLI_RETRIES });
   configureRegionAssist({
     db,
     llm: assistLlm,

@@ -1,13 +1,20 @@
 // #340 (plan .omc/02_plans/resolved/issue-340.md): whole-document chunk classification spend controls: the off
 // switch, the per-run call ceiling, the all-or-nothing per-day budget, NULL-only counting and the dedicated client.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+// #436: the planner wrapped so a test can see it is not called when classification is off.
+vi.mock('./classifyBatches.js', async (importOriginal) => {
+  const m = await importOriginal<typeof import('./classifyBatches.js')>();
+  return { ...m, planClassifyBatches: vi.fn(m.planClassifyBatches) };
+});
 import fs from 'fs';
 import path from 'path';
 import { VectorizationService } from './VectorizationService.js';
 import { ChromaDBService } from './chromadb.js';
 import { DatabaseService } from '../database/sqlite.js';
-import { LLMClient } from '../llm/LLMClient.js';
+import { LLMClient, sanitizePrompt } from '../llm/LLMClient.js';
 import type { TextChunk } from '../../../shared/types/rag.js';
+import { planClassifyBatches } from './classifyBatches.js';
 import {
   CLASSIFY_INVALID_LOG,
   classificationGate,
@@ -239,5 +246,58 @@ describe('classification spend controls (#340)', () => {
     expect(classifyWarns()).toEqual(['[VectorizationService] chunk classification skipped: daily classification budget reached']);
     expect(budgetRow()).toBe(2);
     expect(status('d-b2')).toBe('ready');
+  });
+});
+
+// #436 item 1 (plan .omc/02_plans/resolved/issue-436.md Phase 1, A1): items are bounded in serialized bytes, so 50
+// worst-case items fit the 200 KiB client and whole-document call counts stay ceil(pending / 50).
+describe('classification batch bytes (#436)', () => {
+  it('50 chunks of 2000 C0 characters: exactly 1 batch under 200 KiB, budget row 1 == classify calls, all classified', async () => {
+    const C0 = String.fromCharCode(1);
+    insertDoc('d-c0');
+    const chunks: TextChunk[] = [];
+    for (let i = 0; i < 50; i++) {
+      const id = `d-c0-c${i}`;
+      const content = C0.repeat(2000);
+      db.getDatabase().prepare(
+        'INSERT INTO text_chunks (id, document_id, chunk_index, content, page_start, page_end, token_count) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      ).run(id, 'd-c0', i, content, 1, 1, 3);
+      chunks.push({ id, document_id: 'd-c0', chunk_index: i, content, page_start: 1, page_end: 1, token_count: 3 } as TextChunk);
+    }
+    const inner = classify.complete.getMockImplementation()!;
+    classify.complete.mockImplementation(async (system: string, user: string) => {
+      sanitizePrompt(user, 200 * 1024); // the whole-document client's cap
+      return inner(system, user);
+    });
+    await service.vectorizeDocument(target, 'd-c0', chunks, 'd-c0.md');
+    expect(classify.complete).toHaveBeenCalledTimes(1);
+    expect(Buffer.byteLength(classify.complete.mock.calls[0][1] as string)).toBeLessThanOrEqual(200 * 1024);
+    expect(budgetRow()).toBe(1);
+    expect(nullCount('d-c0')).toBe(0);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes('over prompt cap'))).toBe(false);
+  });
+
+  // Regression guard: the off switch logs the off line and never plans.
+  it('off switch (LLM_CLASSIFY_MAX_CALLS_PER_DAY=0): the off line, no call, the planner not called', async () => {
+    process.env.LLM_CLASSIFY_MAX_CALLS_PER_DAY = '0';
+    vi.mocked(planClassifyBatches).mockClear();
+    insertDoc('d-off2');
+    const chunks = insertChunks('d-off2', 5);
+    await service.vectorizeDocument(target, 'd-off2', chunks, 'd-off2.md');
+    expect(classify.complete).not.toHaveBeenCalled();
+    expect(classifyWarns()).toEqual(['[VectorizationService] chunk classification off']);
+    expect(planClassifyBatches).not.toHaveBeenCalled();
+    expect(nullCount('d-off2')).toBe(5);
+  });
+
+  // Regression guard (green before #436): 51 short chunks are 2 batches by item count.
+  it('51 short chunks with per-run 1: 0 calls, one ceiling warning, budget untouched', async () => {
+    process.env.LLM_CLASSIFY_MAX_CALLS_PER_IMPORT = '1';
+    insertDoc('d-51');
+    const chunks = insertChunks('d-51', 51);
+    await service.vectorizeDocument(target, 'd-51', chunks, 'd-51.md');
+    expect(classify.complete).not.toHaveBeenCalled();
+    expect(classifyWarns()).toEqual(['[VectorizationService] chunk classification skipped: over the per-run call ceiling']);
+    expect(budgetRow()).toBeUndefined();
   });
 });
