@@ -415,6 +415,9 @@ describe('Chat API - beat_chart RAG injection', () => {
       })
       .expect(200);
 
+    // 'Where is ...' is a HyDE lore keyword: search() would spawn the real Claude CLI (~4 s) before
+    // the vector lookup. The assertions only concern getGMContext's arguments, so stub the search.
+    vi.spyOn(ragSearch, 'search').mockResolvedValue({ chunks: [], entities: [], query: '', total_results: 0 });
     const gmContextSpy = vi.spyOn(ragSearch, 'getGMContext');
     mockCompleteStream();
 
