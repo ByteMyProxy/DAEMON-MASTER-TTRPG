@@ -38,7 +38,7 @@ export type ApplyResult = 'ok' | 'nothing' | 'busy' | 'skipped' | 'error';
 export interface ReplaceDeps {
   db: { getDatabase(): Database.Database };
   dirs: SwapDirs;
-  vectorService: Pick<VectorizationService, 'healthCheck' | 'addChunkVectors' | 'removeChunkVectors' | 'classifyChunkSubset'>;
+  vectorService: Pick<VectorizationService, 'healthCheck' | 'addChunkVectors' | 'removeChunkVectors' | 'removeVectorsByDocumentId' | 'classifyChunkSubset'>;
   markdownExtractor: Pick<MarkdownExtractor, 'chunkRecoveredBlock'>;
   /**
    * Client for the detached classification of new chunks (step 7). `server.ts` passes the queue's own client, which has

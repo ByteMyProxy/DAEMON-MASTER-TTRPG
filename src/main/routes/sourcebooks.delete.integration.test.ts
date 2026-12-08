@@ -1293,3 +1293,106 @@ describe('corrections lifecycle on DELETE and PATCH enabled (#359)', () => {
     });
   });
 });
+
+describe('#430 item 1: DELETE vs a committed swap_journal row (plan Phase 5, A3, A4)', () => {
+  const GONE = '77777777-7777-4777-8777-777777777777'; // the previous edition's id: no documents row
+  const SHA = 'b'.repeat(64);
+  const TMPS = () => [
+    path.join(CACHE_DIR, 'dup-book.md.tmp'), path.join(CACHE_DIR, 'dup-book.docling.md.tmp'),
+    path.join(CACHE_DIR, 'dup-book.textlayer.json.gz.tmp'), path.join(CACHE_DIR, 'dup-book.regions.json.tmp'),
+    path.join(STAGING_DIR, 'dup-book.md.tmp'),
+  ];
+  const plantTmps = () => { for (const f of TMPS()) fs.writeFileSync(f, '[EXAMPLE] tmp'); };
+  const journalRows = () => db.getDatabase().prepare('SELECT * FROM swap_journal').all() as Array<Record<string, unknown>>;
+  const committed = (oldId: string, newId: string) => db.getDatabase().prepare(
+    "INSERT INTO swap_journal (name, old_id, new_id, new_pdf_sha, phase, updated_at) VALUES ('dup-book', ?, ?, ?, 'committed', '2026-02-01T00:00:00.000Z')",
+  ).run(oldId, newId, SHA);
+
+  it('no sibling: DELETE of the committed new edition -> 204, journal row dropped, the .tmp set unlinked', async () => {
+    insertRow(realRow());
+    committed(GONE, REAL);
+    plantTmps();
+    const { app } = await setup();
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(journalRows()).toEqual([]);
+    for (const f of TMPS()) expect(fs.existsSync(f)).toBe(false);
+  });
+
+  it('sibling: the previous edition vectors are removed by document_id, journal dropped, .tmp unlinked', async () => {
+    insertRow(realRow());
+    insertRow(survivorRow());
+    fs.writeFileSync(STAGING, SURVIVOR_MD);
+    committed(GONE, REAL);
+    plantTmps();
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockResolvedValue(undefined);
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.vectorService.removeVectorsByDocumentId).toHaveBeenCalledWith({ scope: 'global', sourceName: 'dup-book' }, GONE);
+    expect(journalRows()).toEqual([]);
+    for (const f of TMPS()) expect(fs.existsSync(f)).toBe(false);
+  });
+
+  it('sibling: an old_id that still has a documents row is never removed', async () => {
+    insertRow(realRow());
+    insertRow(survivorRow());
+    fs.writeFileSync(STAGING, SURVIVOR_MD);
+    committed(SURVIVOR, REAL);
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockResolvedValue(undefined);
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(services.vectorService.removeVectorsByDocumentId).not.toHaveBeenCalled();
+    expect(journalRows()).toEqual([]);
+  });
+
+  it("extract variant: a same-name row turned 'extracting' during the Chroma await -> journal dropped, .tmp unlinked (an extraction writes no .tmp companions)", async () => {
+    insertRow(realRow());
+    insertRow(survivorRow());
+    fs.writeFileSync(STAGING, SURVIVOR_MD);
+    committed(GONE, REAL);
+    plantTmps();
+    const { app, services } = await setup();
+    (services.vectorService.removeDocument as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      db.getDatabase().prepare("UPDATE documents SET game_data_status = 'extracting' WHERE id = ?").run(SURVIVOR);
+    });
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(journalRows()).toEqual([]);
+    for (const f of TMPS()) expect(fs.existsSync(f)).toBe(false);
+  });
+
+  it('import variant: a same-name import claimed during the Chroma await -> journal dropped, .tmp kept', async () => {
+    insertRow(realRow());
+    insertRow(placeholderRow());
+    committed(GONE, REAL);
+    plantTmps();
+    const { app, services, guard } = await setup();
+    services.chromadb.deleteCollection.mockImplementationOnce(async () => {
+      guard.beginIngest(IMPORTING, 'dup-book');
+    });
+    try {
+      const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+      expect(res.status).toBe(204);
+      expect(journalRows()).toEqual([]);
+      for (const f of TMPS()) expect(fs.existsSync(f)).toBe(true);
+    } finally {
+      guard.endIngest(IMPORTING);
+    }
+  });
+
+  it('old-id variant: a committed row whose old_id is the deleted row (new_id another row) is untouched, .tmp kept', async () => {
+    insertRow(realRow());
+    insertRow(survivorRow());
+    fs.writeFileSync(STAGING, SURVIVOR_MD);
+    committed(REAL, SURVIVOR);
+    plantTmps();
+    const { app, services } = await setup();
+    services.gameDataExtractor.extract.mockResolvedValue(undefined);
+    const res = await request(app).delete(`/api/sourcebooks/${REAL}`);
+    expect(res.status).toBe(204);
+    expect(journalRows()).toMatchObject([{ name: 'dup-book', old_id: REAL, new_id: SURVIVOR, phase: 'committed' }]);
+    for (const f of TMPS()) expect(fs.existsSync(f)).toBe(true);
+  });
+});

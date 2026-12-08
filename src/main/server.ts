@@ -45,6 +45,7 @@ import { DIRS, extractStaged, mapDepsFor, pdfStoreFor, pipelineHooks, runSelfTes
 import { confinedPath } from './services/sourcebooks/dirs.js';
 import { runPhaseM, scheduleMapPass } from './services/maps/mapPass.js';
 import { doclingBaseUrl } from './services/pdf/DoclingHttpConverter.js';
+import { endCarriedHang, loadDoclingHang } from './services/pdf/doclingHang.js';
 import { configureRegionAssist, runPhaseL } from './services/recovery/llmAssist/queue.js';
 import { runPhaseO } from './services/recovery/ocr/ocrPass.js';
 import { ValidationError, NotFoundError, AppError, ConflictError, PayloadTooLargeError, ServiceUnavailableError } from '../shared/errors.js';
@@ -410,6 +411,8 @@ export function logHeapChecks(stats: { heapLimit: number; heapUsed: number }, lo
 // server restart or hot-reload that killed processSourcebook mid-execution. The staging file
 // is intentionally retained (see sourcebooks.ts), so we can safely resume from disk.
 const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promise<void> => {
+  // #430 (Adv-6): the Docling hang record of the previous boot, loaded before every startup phase (and so before listen).
+  loadDoclingHang();
   // Security run-3: the Phase A/B scans are taken here, before the first await (so before listen), so they see only
   // rows stranded by the previous process; each row is re-checked with strandedRowIdle right before it is resumed.
   const staged = db.getDatabase()
@@ -622,7 +625,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
   }
   // #333 Phase D: re-conversion from the kept PDF for conversion-stale docling-http books, after the Phase C pool
   // and before Phase R part 2. Order: S -> R1 -> A -> B -> C -> D -> R2 -> R3 -> M -> L -> O.
-  let phaseD = { claimed: new Set<string>(), selfTestedIds: new Set<string>() };
+  let phaseD = { claimed: new Set<string>(), selfTestedIds: new Set<string>(), doclingFailed: false };
   try {
     phaseD = await runReconversions(startupDeps, { skipIds: r1Ids });
   } catch {
@@ -630,11 +633,13 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
   }
   // Phase R parts 2-3 once the Phase C pool and Phase D have drained; they skip the rows Phase D claimed/self-tested.
   try {
-    await runVersionedRebuilds(startupDeps, { skipIds: phaseD.claimed });
+    await runVersionedRebuilds(startupDeps, { skipIds: phaseD.claimed, doclingFailed: phaseD.doclingFailed });
     await runSelfTestsOnly(startupDeps, { skipIds: phaseD.selfTestedIds });
   } catch (err: unknown) {
     console.warn('[Server] Startup Phase R failed:', err instanceof Error ? err.message : String(err));
   }
+  // #430 (A12): a record carried from the previous boot costs exactly one skip boot, whatever R2 did.
+  endCarriedHang();
   // #50 Phase M: map passes (low priority, behind any import or rebuild trigger), then the orphan sweep.
   try {
     await runPhaseM(mapDepsFor(db));

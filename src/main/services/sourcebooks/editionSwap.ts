@@ -451,14 +451,28 @@ export function finishAdopt(deps: SwapCoreDeps, row: JournalRow, oldPdfSha?: str
 /**
  * 6(a), ABORT's last step, and the step-0 cleanup: removes the vectors of the edition that is gone (`old_id` for
  * `committed`, `new_id` for `aborted`) by `document_id`, then deletes the journal row. A `committed` row first redoes
- * its renames and keeps the journal while one is still pending. Throws when the vector delete throws (row kept).
+ * its renames and keeps the journal while one is still pending; #430 (A2): a `committed` row whose `new_id` row is gone
+ * (the new edition was deleted) renames nothing, so its `.tmp` set never becomes finals of a name with no row. Throws
+ * when the vector delete throws (row kept).
  */
 export async function cleanupVectors(deps: SwapCoreDeps & { vectors: Pick<SwapVectors, 'removeVectorsByDocumentId'> }, row: JournalRow): Promise<void> {
   if (row.phase !== 'committed' && row.phase !== 'aborted') return;
-  const complete = row.phase === 'committed' ? renameAll(deps, row) : true;
+  const db = deps.db.getDatabase();
+  const complete = row.phase === 'committed' ? (docRow(db, row.new_id) ? renameAll(deps, row) : true) : true;
   const id = row.phase === 'committed' ? row.old_id : row.new_id;
   await deps.vectors.removeVectorsByDocumentId(target(row.name), id);
-  if (complete) deleteJournal(deps.db.getDatabase(), row, row.phase);
+  if (complete) deleteJournal(db, row, row.phase);
+}
+
+/**
+ * #430 (A3): DELETE of `docId`, inside its row-DELETE transaction. Drops the name's `committed` journal row whose
+ * `new_id` is `docId` (matched by `new_id` only: an `old_id` match would discard a live edition's pending renames) and
+ * returns it, so the caller can unlink the name's `.tmp` set. Synchronous.
+ */
+export function dropCommittedJournalFor(db: Database.Database, name: string, docId: string): JournalRow | undefined {
+  const row = db.prepare("SELECT * FROM swap_journal WHERE name = ? AND new_id = ? AND phase = 'committed'").get(name, docId) as JournalRow | undefined;
+  if (row) deleteJournal(db, row, 'committed');
+  return row;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -778,7 +792,10 @@ function allTmpPresent(deps: SwapCoreDeps, row: JournalRow): boolean {
 
 /**
  * One journal row's D.5 rule. Returns the phase the row is left in (undefined when deleted). A rename that is still
- * pending after its retry throws, so the caller logs the row as skipped.
+ * pending after its retry throws, so the caller logs the row as skipped. #430 (A1): a `tested` row with both rows gone
+ * rolls back; a `committed` row whose `new_id` row is gone (the new edition was deleted) unlinks the name's `.tmp` set
+ * and drops the journal row with no cleanup, so the set never becomes finals of a name with no row (left-over `old_id`
+ * vectors go with the same boot's orphan sweep).
  */
 function replayRow(deps: SwapCoreDeps, row: JournalRow, forceRebuild: string[]): SwapPhase | undefined {
   const db = deps.db.getDatabase();
@@ -798,13 +815,19 @@ function replayRow(deps: SwapCoreDeps, row: JournalRow, forceRebuild: string[]):
       rollBack(deps, row);
       return 'aborted';
     case 'tested':
-      if (oldPresent && !(newPresent && allTmpPresent(deps, row))) {
+      if ((oldPresent && !(newPresent && allTmpPresent(deps, row))) || (!oldPresent && !newPresent)) {
         rollBack(deps, row);
         return 'aborted';
       }
       if (!rollForward(deps, row).renamesComplete) throw new Error('phase-s: rename pending');
       return 'committed';
     case 'committed':
+      if (!newPresent) {
+        unlinkTmps(deps, row.name);
+        deleteJournal(db, row, 'committed');
+        logOf(deps)('[phase-s] journal row dropped: edition deleted');
+        return undefined;
+      }
       if (!renameAll(deps, row)) throw new Error('phase-s: rename pending');
       return 'committed';
     case 'aborted':

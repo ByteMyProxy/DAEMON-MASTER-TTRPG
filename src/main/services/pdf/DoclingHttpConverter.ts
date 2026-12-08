@@ -18,6 +18,7 @@ import {
 } from '../recovery/types.js';
 import { ALLOWED_BASE_DIR, validateConverterInputPath } from './inputPath.js';
 import { MdOverCapError } from './errors.js';
+import { noteDoclingAnswered, recordDoclingTimeout } from './doclingHang.js';
 /** #311: after a dropped sidecar connection, wait up to 3 min (polled every 5 s) for docling-serve to come back. */
 const SIDECAR_RECOVERY_WAIT_MS = 180_000;
 const SIDECAR_RECOVERY_POLL_MS = 5_000;
@@ -27,6 +28,26 @@ const TIMEOUT_MS = 1_800_000;  // 30 min — match DOCLING_SERVE_MAX_SYNC_WAIT=1
 // connections: 2 — 1 active + 1 queued; matches DOCLING_SERVE_ENG_LOC_NUM_WORKERS=1
 // to prevent connection pool amplification past the sidecar's actual concurrency. (A05)
 const httpAgent = new Agent({ headersTimeout: TIMEOUT_MS, bodyTimeout: TIMEOUT_MS, connections: 2 });
+/** #430 (Adv-7): a non-2xx answer this late is docling-serve's sync-wait expiry (or a proxy timeout), not a quick error. */
+const LATE_ANSWER_MS = TIMEOUT_MS - 60_000;
+const UNDICI_TIMEOUT_CODES = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']);
+
+/** #430 (Adv-5): an undici headers/body timeout, found by `code` on `err` or its `cause` chain (depth 3); never instanceof. */
+function isUndiciTimeout(err: unknown): boolean {
+  let e: unknown = err;
+  for (let depth = 0; depth <= 3 && e !== null && typeof e === 'object'; depth++) {
+    const c = (e as { code?: unknown }).code;
+    if (typeof c === 'string' && UNDICI_TIMEOUT_CODES.has(c)) return true;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** #430 (A12): Docling may still be busy with this request; Phase D/R2 skip docling-http conversions while set. */
+function noteTimeout(): void {
+  console.warn('[docling] conversion timed out');
+  recordDoclingTimeout();
+}
 
 const IMAGE_DOMINANT_THRESHOLD = 0.5;
 // #273: Docling's markdown for each body picture in image_export_mode=placeholder (one whole line per picture).
@@ -618,9 +639,12 @@ export class DoclingHttpConverter implements PdfConverter {
     pdfSha256: string | undefined,
   ): Promise<ChunkConversion> {
     // 3 attempts: a 502/503 answer, or a dropped connection (the sidecar process died, e.g. a native abort, and Docker
-    // restarted it; #311 gate run 5), is retried. A dropped connection first waits for /health. A timeout abort is not.
+    // restarted it; #311 gate run 5), is retried. A dropped connection first waits for /health. A timeout is not:
+    // #430 (A12) a client abort, an undici headers/body timeout or a non-2xx answer after the full wait records the
+    // Docling hang (`doclingHang.ts`) and throws; only a validated 2xx answer clears it (Adv-1).
     const MAX_ATTEMPTS = 3;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      const startedAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
@@ -659,7 +683,11 @@ export class DoclingHttpConverter implements PdfConverter {
           dispatcher: httpAgent,
         } as RequestInit);
       } catch (err) {
-        if (controller.signal.aborted || attempt >= MAX_ATTEMPTS) throw err;
+        if (controller.signal.aborted || isUndiciTimeout(err)) {
+          noteTimeout();
+          throw err;
+        }
+        if (attempt >= MAX_ATTEMPTS) throw err;
         // Fixed text: the error detail can carry sidecar output (A09).
         console.warn(`[DoclingHttpConverter] sidecar connection failed on attempt ${attempt}/${MAX_ATTEMPTS}; waiting for it to recover`);
         await this.waitForSidecar();
@@ -669,6 +697,12 @@ export class DoclingHttpConverter implements PdfConverter {
       }
 
       if (!response.ok) {
+        // #430 (Adv-7): checked before the 502/503 retry, whatever the status.
+        if (Date.now() - startedAt >= LATE_ANSWER_MS) {
+          await response.text().catch(() => '');
+          noteTimeout();
+          throw new Error(`DoclingHttpConverter: sidecar returned HTTP ${response.status}`);
+        }
         const isTransient = response.status === 502 || response.status === 503;
         if (isTransient && attempt < MAX_ATTEMPTS) {
           console.warn(`[DoclingHttpConverter] HTTP ${response.status} on attempt ${attempt}/${MAX_ATTEMPTS}, retrying in 5s`);
@@ -681,7 +715,13 @@ export class DoclingHttpConverter implements PdfConverter {
       }
 
       // Measured cap (caps.ts, O25): 1.3x the largest placeholder-mode chunk response, counted in assertion 9b. (A05)
-      const rawBuffer = await response.arrayBuffer();
+      let rawBuffer: ArrayBuffer;
+      try {
+        rawBuffer = await response.arrayBuffer();
+      } catch (err) {
+        if (isUndiciTimeout(err)) noteTimeout();
+        throw err;
+      }
       if (rawBuffer.byteLength > DOCLING_MAX_RESPONSE_BYTES) {
         throw new Error('DoclingHttpConverter: sidecar response too large');
       }
@@ -731,6 +771,7 @@ export class DoclingHttpConverter implements PdfConverter {
         pageNo: p.pageNo + pageOffset,
       }));
 
+      noteDoclingAnswered(); // #430 (Adv-1): only a validated answer clears the hang record
       return { ...processed, imagePageAnalysis };
     }
 

@@ -160,6 +160,22 @@ describe('runMapPass (#50)', () => {
     expect(child.calls).toHaveLength(1); // the ready row with its PNG is kept, not re-rendered
   });
 
+  it('#430: a NUL-led title no longer aborts the transaction: both map rows exist, title cleaned, no pass failure', async () => {
+    seedDoc('d1', SHA_A);
+    seedRegion('d1', rid(1), 3, { lines: JSON.stringify([[0, 0, 0, 1100, 1100, 3000, 1500, '\u0000Night City', null]]) });
+    seedRegion('d1', rid(2), 4, { lines: JSON.stringify([[0, 0, 0, 1100, 1100, 3000, 1500, '[EXAMPLE] Harbor Ward', null]]) });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await scheduleMapPass(deps, 'd1');
+      expect(warn).not.toHaveBeenCalledWith('[maps] map pass failed');
+    } finally {
+      warn.mockRestore();
+    }
+    const r = rows('d1');
+    expect([...r.keys()].sort()).toEqual([rid(1), rid(2)]);
+    expect(r.get(rid(1))!.title).toBe('Night City');
+  });
+
   it('skips a document that is not ready, has no kept PDF hash, or whose kept PDF is missing', async () => {
     seedDoc('d1', SHA_A, 'chunking');
     seedRegion('d1', rid(1), 1);

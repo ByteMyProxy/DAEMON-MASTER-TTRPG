@@ -11,6 +11,7 @@ import path from 'path';
 import type Database from 'better-sqlite3';
 import { markdownFileHash } from '../markdown/MarkdownExtractor.js';
 import type { PdfConverter } from '../pdf/PdfConverter.js';
+import { doclingHangSeen } from '../pdf/doclingHang.js';
 import { MdOverCapError } from '../pdf/errors.js';
 import { runTextLayer, TEXTLAYER_REQUEST_CAPS } from '../pdf/textlayer/runTextLayer.js';
 import { encodeRegion, fitRegion } from '../recovery/codec.js';
@@ -447,6 +448,12 @@ export interface ConvertInput {
   slotWaitMs?: number;
   /** Tests: a scheduler with lowered caps. */
   scheduler?: ImportScheduler;
+  /**
+   * #430 (A12): startup Phase D and R2 only (docling-http). When the Docling hang record is set once the `doclingSlot`
+   * is held (e.g. an import timed out during the slot wait), return `busy` without converting. Import and swap never
+   * pass it.
+   */
+  stopOnDoclingHang?: boolean;
 }
 
 /**
@@ -464,6 +471,7 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
   try {
     // Docling + text layer under doclingSlot (O19); the md is written and dropped before the release.
     const converted = await runQueued(input.id, doclingSlot, async () => {
+      if (input.stopOnDoclingHang && doclingHangSeen()) return { over: false as const, hang: true as const };
       let result;
       try {
         result = await deps.converter.convert(input.pdfPath, {
@@ -472,18 +480,19 @@ export async function convertAndCompose(deps: ConversionDeps, input: ConvertInpu
           onChunk: makeOnChunk(acc, scheduler, log),
         });
       } catch (err) {
-        if (err instanceof MdOverCapError) return { over: true as const }; // Docling or the mupdf fallback (#423)
+        if (err instanceof MdOverCapError) return { over: true as const, hang: false as const }; // Docling or the mupdf fallback (#423)
         throw err;
       }
       const md = result.markdown;
-      if (Buffer.byteLength(md) > MAX_INDEX_MD_BYTES) return { over: true as const };
+      if (Buffer.byteLength(md) > MAX_INDEX_MD_BYTES) return { over: true as const, hang: false as const };
       for (const ps of result.pageSizes ?? []) if (!acc.pages.has(ps.page)) acc.pages.set(ps.page, ps);
       for (const r of result.regions ?? []) if (!acc.regions.has(r.id)) acc.admit(toRecord(r, [], r.error, r.placement));
       fs.mkdirSync(path.dirname(p.docling.tmp), { recursive: true });
       fs.writeFileSync(p.docling.tmp, md);
-      return { over: false as const };
+      return { over: false as const, hang: false as const };
     }, { waitMs: input.slotWaitMs ?? DOCLING_SLOT_WAIT_MS });
     if (converted.status === 'timeout') return { status: 'busy' };
+    if (converted.value.hang) return { status: 'busy' };
     if (converted.value.over) return { status: 'over_cap' };
     for (const r of scheduler.reasons) acc.reasons.add(r);
 

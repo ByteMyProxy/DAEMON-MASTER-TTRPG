@@ -19,7 +19,7 @@ export interface PatchJournalRow {
 
 export interface JournalDeps {
   db: { getDatabase(): Database.Database };
-  vectorService: Pick<VectorizationService, 'removeChunkVectors' | 'healthCheck'>;
+  vectorService: Pick<VectorizationService, 'removeChunkVectors' | 'removeVectorsByDocumentId' | 'healthCheck'>;
   /** Fixed log lines only; default `console.warn`. */
   log?: (line: string) => void;
 }
@@ -35,7 +35,10 @@ function idList(json: string): string[] {
 
 /**
  * Replays one row: `pending` -> remove its added vectors, `committed` -> remove its deleted (old) vectors, then drops
- * the row. A row whose document is gone only drops the row. False (row kept) when Chroma refuses; never throws.
+ * the row. A row whose document is gone (#430) removes that document's vectors by `document_id` (every add and delete
+ * id carries it, and `deleteWhereIfExists` never recreates a collection a no-sibling DELETE dropped): `committed` keeps
+ * the row when Chroma refuses, `pending` is best effort and drops the row either way. False (row kept) when Chroma
+ * refuses; never throws.
  */
 export async function replayPatchRow(deps: JournalDeps, row: PatchJournalRow): Promise<boolean> {
   const log = deps.log ?? ((l: string) => console.warn(l));
@@ -49,10 +52,14 @@ export async function replayPatchRow(deps: JournalDeps, row: PatchJournalRow): P
       // The doc was deleted after a crash: its uncommitted adds may still sit in a collection a same-name sibling keeps.
       // Best effort (the collection may already be gone with the book); the row is dropped either way.
       try {
-        await deps.vectorService.removeChunkVectors(target, idList(row.add_ids_json));
+        await deps.vectorService.removeVectorsByDocumentId(target, row.document_id);
       } catch {
         log('[llm-assist] journal orphan vectors not removed');
       }
+    } else {
+      // #430: committed, doc gone: the replaced block's old vectors survive a sibling DELETE (`removeDocument` removes
+      // only current chunk ids). A throw keeps the row for the next replay.
+      await deps.vectorService.removeVectorsByDocumentId(target, row.document_id);
     }
     database.prepare('DELETE FROM llm_patch_journal WHERE document_id = ? AND created_at = ?').run(row.document_id, row.created_at);
     return true;

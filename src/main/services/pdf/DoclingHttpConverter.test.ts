@@ -2,6 +2,16 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import path from 'path';
 import { execFile } from 'child_process';
 import { DoclingHttpConverter, computeImageDominantPages, stripBase64Images, splitPdf, normalizeDoclingHeadings, PDF_CHUNK_SLACK_BYTES } from './DoclingHttpConverter.js';
+import fsSync from 'fs';
+import { getDataDir } from '../../utils/dataDir.js';
+import { doclingHangSeen, recordDoclingTimeout, resetDoclingHangForTest } from './doclingHang.js';
+
+// #430 (Adv-8): a timeout now writes the Docling hang record; every test starts and ends without one.
+const HANG_FILE = path.resolve(getDataDir(), 'docling-hang.json');
+afterEach(() => {
+  resetDoclingHangForTest();
+  fsSync.rmSync(HANG_FILE, { force: true });
+});
 
 // ALLOWED_BASE_DIR is resolved at module load time from UPLOAD_TEMP_DIR || './temp-uploads'.
 // Tests must use a path inside that directory. We derive it the same way the module does.
@@ -380,6 +390,113 @@ describe('DoclingHttpConverter.convert()', () => {
     await expect(new DoclingHttpConverter().convert(TEST_FILE)).rejects.toThrow('aborted');
     vi.restoreAllMocks();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  // #430 Phase 6 (plan A12; Adv-1, Adv-5, Adv-7): what sets and clears the Docling hang record.
+  const TIMEOUT_MS = 1_800_000;
+  const convertFetches = (m: ReturnType<typeof vi.fn>) => m.mock.calls.filter(([u]) => String(u).endsWith('/v1/convert/file')).length;
+
+  it('#430 – a client timeout abort records the hang', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn((_u: string, init: RequestInit) => new Promise((_res, rej) => {
+        init.signal!.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      }));
+      vi.stubGlobal('fetch', fetchMock);
+      const settled = new DoclingHttpConverter().convert(TEST_FILE).then(() => 'resolved', (e: Error) => e.message);
+      await vi.advanceTimersByTimeAsync(TIMEOUT_MS + 1);
+      expect(await settled).toBe('aborted');
+      expect(convertFetches(fetchMock)).toBe(1);
+      expect(doclingHangSeen()).toBe(true);
+      expect(fsSync.existsSync(HANG_FILE)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('#430 – an undici headers timeout in err.cause records the hang and is not retried', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith('/health')) return { ok: true, status: 200 };
+        throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' }) });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const settled = new DoclingHttpConverter().convert(TEST_FILE).then(() => 'resolved', (e: Error) => e.message);
+      await vi.runAllTimersAsync();
+      expect(await settled).toBe('fetch failed');
+      expect(convertFetches(fetchMock)).toBe(1);
+      expect(doclingHangSeen()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('#430 – an undici body timeout while reading the answer records the hang', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true, status: 200, headers: { get: () => null }, text: async () => '',
+      arrayBuffer: async () => { throw Object.assign(new TypeError('terminated'), { cause: Object.assign(new Error('Body Timeout Error'), { code: 'UND_ERR_BODY_TIMEOUT' }) }); },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(new DoclingHttpConverter().convert(TEST_FILE)).rejects.toThrow('terminated');
+    expect(doclingHangSeen()).toBe(true);
+  });
+
+  it('#430 (Adv-7) – a non-2xx answer after the full wait records the hang, whatever the status, without a retry', async () => {
+    for (const status of [504, 502]) {
+      resetDoclingHangForTest();
+      fsSync.rmSync(HANG_FILE, { force: true });
+      vi.useFakeTimers();
+      try {
+        const fetchMock = vi.fn(async () => {
+          vi.setSystemTime(Date.now() + TIMEOUT_MS - 30_000);
+          return { ok: false, status, text: async () => 'timeout', headers: { get: () => null } };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+        const settled = new DoclingHttpConverter().convert(TEST_FILE).then(() => 'resolved', (e: Error) => e.message);
+        await vi.runAllTimersAsync();
+        expect(await settled).toBe(`DoclingHttpConverter: sidecar returned HTTP ${status}`);
+        expect(convertFetches(fetchMock)).toBe(1);
+        expect(doclingHangSeen()).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('#430 – a quick 504 or 500 does not record the hang', async () => {
+    for (const status of [504, 500]) {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status, text: async () => 'err', headers: { get: () => null } })));
+      await expect(new DoclingHttpConverter().convert(TEST_FILE)).rejects.toThrow(`HTTP ${status}`);
+      expect(doclingHangSeen()).toBe(false);
+      expect(fsSync.existsSync(HANG_FILE)).toBe(false);
+    }
+  });
+
+  it('#430 (Adv-1) – 502 then a valid 200 -> not recorded, and a previous record is cleared', async () => {
+    recordDoclingTimeout();
+    expect(fsSync.existsSync(HANG_FILE)).toBe(true);
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce({ ok: false, status: 502, text: async () => 'bad gateway', headers: { get: () => null } })
+        .mockResolvedValueOnce(makeFetchResponse(MOCK_DOCLING_RESPONSE));
+      vi.stubGlobal('fetch', fetchMock);
+      const p = new DoclingHttpConverter().convert(TEST_FILE);
+      await vi.runAllTimersAsync();
+      await p;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(doclingHangSeen()).toBe(false);
+    expect(fsSync.existsSync(HANG_FILE)).toBe(false);
+  });
+
+  it('#430 (Adv-1) – a 2xx answer with an empty md_content does not clear the record', async () => {
+    recordDoclingTimeout();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(makeFetchResponse({ document: { md_content: '' }, status: 'success' })));
+    await expect(new DoclingHttpConverter().convert(TEST_FILE)).rejects.toThrow('empty md_content');
+    expect(doclingHangSeen()).toBe(true);
   });
 
   it('T15 – dispatcher option: fetch is called with dispatcher set to the undici Agent', async () => {

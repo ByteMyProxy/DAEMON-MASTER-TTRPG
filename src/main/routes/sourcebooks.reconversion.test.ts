@@ -5,7 +5,7 @@
 // default). A sidecar seeded with converter_version 0 stands for a code bump. Expected values are literals (signature
 // '1:1:v1.13.0:2:1', recovery version 3, nonce 'a1b2c3d4e5f60718'), never recomputed from the constants. No live
 // Docling or LLM.
-import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { gzipSync } from 'zlib';
@@ -59,6 +59,9 @@ import { DoclingMdOverCapError } from '../services/pdf/DoclingHttpConverter.js';
 import { childSemaphore, doclingSlot, indexingSlot } from '../utils/isolatedChild.js';
 import { beginDelete, beginIngest, endDelete, endIngest, isIngesting } from '../utils/extractionGuard.js';
 import { RECOVERY_VERSION } from '../services/recovery/version.js';
+import {
+  doclingHangSeen, endCarriedHang, loadDoclingHang, recordDoclingTimeout, resetDoclingHangForTest,
+} from '../services/pdf/doclingHang.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // Harness
@@ -269,6 +272,13 @@ beforeEach(() => {
   childSemaphore._reset();
 });
 
+// #430 (Adv-8): no Docling hang record survives a test.
+const HANG_FILE = path.join(DATA_DIR, 'docling-hang.json');
+afterEach(() => {
+  resetDoclingHangForTest();
+  fs.rmSync(HANG_FILE, { force: true });
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('#333 P2 Phase D runReconversions', () => {
@@ -388,27 +398,87 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(lines).toContain('[phase-d] docling unavailable');
   });
 
-  it('convert throws and doclingHealthy then returns false (two stale books) -> book 1 attempts restored to the seeded value, tmp removed, book 2 never converted', async () => {
+  it('#430: convert throws and doclingHealthy then returns false (two stale books) -> book 1 counted (count 2), tmp removed, book 2 never converted, 3 probes, doclingFailed', async () => {
     const seeded = { signature: SIG, count: 1 };
     seedBook('outa', { sidecar: { ...STALE, phase_d_attempts: seeded } });
     seedBook('outb', { sidecar: { ...STALE, phase_d_attempts: seeded } });
-    const beforeA = sidecarBytes('outa');
+    // outa is newer (ORDER BY uploaded_at DESC): it is converted first.
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-02T00:00:00.000Z' WHERE source_name = 'outa'").run();
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-01T00:00:00.000Z' WHERE source_name = 'outb'").run();
     const beforeB = sidecarBytes('outb');
     converter = mockConverter('docling-http', async () => { throw new Error('docling went away'); });
-    const doclingHealthy = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const doclingHealthy = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValue(false);
     const lines: string[] = [];
     const d = await runReconversions(phaseDeps({ doclingHealthy }, lines));
     expect(converter.convert).toHaveBeenCalledTimes(1);
-    expect(doclingHealthy).toHaveBeenCalledTimes(2);
+    expect(doclingHealthy).toHaveBeenCalledTimes(3); // loop, per-book before, after the throw
     expect(d.claimed.size).toBe(1);
-    // Both sidecars hold the seeded attempt record: book 1 restored, book 2 never touched.
-    expect(sidecarOf('outa').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
-    expect(sidecarOf('outb').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+    expect(d.doclingFailed).toBe(true);
+    expect(sidecarOf('outa').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 2 });
     expect(sidecarOf('outa').phase_d_skipped_signature).toBeUndefined();
-    expect(sidecarBytes('outa').equals(beforeA) || sidecarBytes('outb').equals(beforeB)).toBe(true);
+    expect(sidecarBytes('outb').equals(beforeB)).toBe(true);
     expect(tmpLeft('outa')).toEqual([]);
     expect(tmpLeft('outb')).toEqual([]);
-    expect(lines).toContain('[phase-d] docling unavailable');
+    expect(lines).toContain('[phase-d] docling failed during conversion');
+  });
+
+  it('#430: Docling down at the per-book probe (or the probe rejects) -> 0 convert calls, attempts equal the seeded value, docling unavailable', async () => {
+    for (const before of [async () => false, async () => { throw new Error('probe failed'); }]) {
+      for (const n of ['downa', 'downb']) {
+        db.getDatabase().prepare('DELETE FROM documents WHERE source_name = ?').run(n);
+      }
+      const seeded = { signature: SIG, count: 1 };
+      seedBook('downa', { sidecar: { ...STALE, phase_d_attempts: seeded } });
+      seedBook('downb', { sidecar: { ...STALE, phase_d_attempts: seeded } });
+      const beforeB = sidecarBytes('downb');
+      const doclingHealthy = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockImplementation(before as () => Promise<boolean>);
+      const lines: string[] = [];
+      const d = await runReconversions(phaseDeps({ doclingHealthy }, lines));
+      expect(converter.convert).toHaveBeenCalledTimes(0);
+      expect(sidecarOf('downa').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+      expect(sidecarOf('downb').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+      expect(sidecarBytes('downb').equals(beforeB)).toBe(true);
+      expect(d.doclingFailed).toBe(false);
+      expect(lines).toContain('[phase-d] docling unavailable');
+    }
+  });
+
+  it('#430: Docling healthy throughout, book 1 throws -> counted, row failed, loop stops (book 2 0 convert calls, attempts unchanged)', async () => {
+    seedBook('h1', { sidecar: STALE });
+    seedBook('h2', { sidecar: STALE });
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-02T00:00:00.000Z' WHERE source_name = 'h1'").run();
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-01T00:00:00.000Z' WHERE source_name = 'h2'").run();
+    const before2 = sidecarBytes('h2');
+    converter = mockConverter('docling-http', async () => { throw new Error('bad pdf'); });
+    const lines: string[] = [];
+    const d = await runReconversions(phaseDeps({}, lines));
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sidecarOf('h1').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+    expect(sidecarBytes('h2').equals(before2)).toBe(true);
+    expect(d.doclingFailed).toBe(true);
+    expect(lines).toContain('[phase-d] row failed');
+  });
+
+  it('#430: fail() throws at the cap (sidecar.tmp is a directory) -> attempt not recorded, book 2 never converted', async () => {
+    seedBook('f1', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: 2 } } });
+    seedBook('f2', { sidecar: STALE });
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-02T00:00:00.000Z' WHERE source_name = 'f1'").run();
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-01T00:00:00.000Z' WHERE source_name = 'f2'").run();
+    const before2 = sidecarBytes('f2');
+    converter = mockConverter('docling-http', async () => {
+      fs.mkdirSync(swapPaths(DIRS, 'f1').sidecar.tmp);
+      throw new Error('bad pdf');
+    });
+    const lines: string[] = [];
+    try {
+      await runReconversions(phaseDeps({}, lines));
+    } finally {
+      fs.rmSync(swapPaths(DIRS, 'f1').sidecar.tmp, { recursive: true, force: true });
+    }
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(lines).toContain('[phase-d] attempt not recorded');
+    expect(sidecarOf('f1').phase_d_skipped_signature).toBeUndefined();
+    expect(sidecarBytes('f2').equals(before2)).toBe(true);
   });
 
   it('a busy name (ingest claim held by another row, beginDelete, or a swap in flight) is skipped: 0 convert calls, sidecar byte-identical', async () => {
@@ -512,17 +582,40 @@ describe('#333 P2 Phase D runReconversions', () => {
     expect(tmpLeft('busyb')).toEqual([]);
   });
 
-  it("rebuildDocument 'chroma_unavailable' restores the attempts and removes the tmp companions", async () => {
+  it("#430: rebuildDocument 'chroma_unavailable' with ChromaDB healthy at the re-probe is counted (rebuild failed); at the cap it writes phase_d_skipped_signature", async () => {
     const { id } = seedBook('chroma', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: 1 } } });
     vectorService.removeVectorsByDocumentId.mockRejectedValueOnce(new Error('chroma down'));
     const lines: string[] = [];
     await runReconversions(phaseDeps({}, lines));
     expect(converter.convert).toHaveBeenCalledTimes(1);
-    expect(sidecarOf('chroma').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+    expect(sidecarOf('chroma').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 2 });
+    expect(sidecarOf('chroma').phase_d_skipped_signature).toBeUndefined();
     expect(sidecarOf('chroma').converter_version).toBe(0);
     expect(tmpLeft('chroma')).toEqual([]);
     expect(row(id)!.status).toBe('ready');
-    expect(lines).toContain('[phase-d] rebuild skipped');
+    expect(lines).toContain('[phase-d] rebuild failed');
+
+    vectorService.removeVectorsByDocumentId.mockRejectedValueOnce(new Error('chroma down'));
+    await runReconversions(phaseDeps({}, lines));
+    expect(sidecarOf('chroma').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 3 });
+    expect(sidecarOf('chroma').phase_d_skipped_signature).toBe('1:1:v1.13.0:2:1');
+  });
+
+  it("#430: rebuildDocument 'chroma_unavailable' with ChromaDB down at the re-probe (two stale books) -> book 1 attempts restored, tmp gone, chroma unavailable, book 2 never converted", async () => {
+    seedBook('cd1', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: 1 } } });
+    seedBook('cd2', { sidecar: STALE });
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-02T00:00:00.000Z' WHERE source_name = 'cd1'").run();
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-01T00:00:00.000Z' WHERE source_name = 'cd2'").run();
+    const before2 = sidecarBytes('cd2');
+    vectorService.removeVectorsByDocumentId.mockRejectedValue(new Error('chroma down'));
+    const waitForChromaDB = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const lines: string[] = [];
+    await runReconversions(phaseDeps({ waitForChromaDB }, lines));
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sidecarOf('cd1').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 1 });
+    expect(tmpLeft('cd1')).toEqual([]);
+    expect(sidecarBytes('cd2').equals(before2)).toBe(true);
+    expect(lines).toContain('[phase-d] chroma unavailable');
   });
 
   it("rebuildDocument 'error' before the renames (reindexFromMarkdown throws on the Phase D rebuild only) -> file-mode fallback (composeFromFiles 1 call, second rebuild ok): row ready, converter_version 0, phase_d_attempts { signature: '1:1:v1.13.0:2:1', count: 1 }; .docling.md and .textlayer.json.gz byte-identical to the seeded old files; id in claimed and selfTestedIds; runSelfTest 1 call; next run -> 1 convert call", async () => {
@@ -919,5 +1012,108 @@ describe('#333 P2 R2 ownership (no frozen books, no rebuild loop)', () => {
     expect(converter.convert).toHaveBeenCalledTimes(1);
     expect(d2.claimed.has(id)).toBe(true);
     expect(sidecarOf('r2busy').converter_version).toBe(2);
+  });
+});
+
+describe('#430 Phase 6: the Docling hang record in Phase D and R2', () => {
+  const order = (newer: string, older: string): void => {
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-02T00:00:00.000Z' WHERE source_name = ?").run(newer);
+    db.getDatabase().prepare("UPDATE documents SET uploaded_at = '2026-01-01T00:00:00.000Z' WHERE source_name = ?").run(older);
+  };
+  const TRANSIENT = { textlayer_status: 'partial', partial_reasons: ['rss'] };
+
+  it('(a) a Phase D convert throw -> runVersionedRebuilds({ doclingFailed }) makes 0 converts for a docling-http transient book; sidecar byte-identical', async () => {
+    seedBook('pd', { sidecar: STALE });
+    seedBook('tr', { sidecar: { ...TRANSIENT, ...CURRENT_STAMP } });
+    const before = sidecarBytes('tr');
+    converter = mockConverter('docling-http', async () => { throw new Error('bad pdf'); });
+    const d = await runReconversions(phaseDeps());
+    expect(d.doclingFailed).toBe(true);
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    await runVersionedRebuilds(phaseDeps(), { skipIds: d.claimed, doclingFailed: d.doclingFailed });
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sidecarBytes('tr').equals(before)).toBe(true);
+  });
+
+  it('(b) a timeout recorded before Phase D (as an import would) -> 0 converts, attempts unchanged, sidecar byte-identical, docling hang seen', async () => {
+    seedBook('hb', { sidecar: { ...STALE, phase_d_attempts: { signature: SIG, count: 1 } } });
+    const before = sidecarBytes('hb');
+    recordDoclingTimeout();
+    const lines: string[] = [];
+    const d = await runReconversions(phaseDeps({}, lines));
+    expect(converter.convert).toHaveBeenCalledTimes(0);
+    expect(d.claimed.size).toBe(0);
+    expect(sidecarBytes('hb').equals(before)).toBe(true);
+    expect(lines).toContain('[phase-d] docling hang seen');
+  });
+
+  it('(c) a record set during book 1 slot wait (stopOnDoclingHang) -> busy, attempts restored, book 2 0 converts', async () => {
+    seedBook('c1', { sidecar: STALE });
+    seedBook('c2', { sidecar: STALE });
+    order('c1', 'c2');
+    const before2 = sidecarBytes('c2');
+    convSpy.convertAndCompose.mockImplementationOnce(async (...a: unknown[]) => {
+      recordDoclingTimeout(); // an import timed out while book 1 waited on doclingSlot
+      return real.convertAndCompose(...a);
+    });
+    const lines: string[] = [];
+    await runReconversions(phaseDeps({}, lines));
+    expect(convSpy.convertAndCompose).toHaveBeenCalledTimes(1);
+    expect(convSpy.convertAndCompose.mock.calls[0][1]).toMatchObject({ stopOnDoclingHang: true });
+    expect(converter.convert).toHaveBeenCalledTimes(0);
+    expect('phase_d_attempts' in sidecarOf('c1')).toBe(false);
+    expect(tmpLeft('c1')).toEqual([]);
+    expect(sidecarBytes('c2').equals(before2)).toBe(true);
+  });
+
+  it('(d) a record carried from the previous boot -> an uncounted skip; after endCarriedHang the next boot converts', async () => {
+    seedBook('hd', { sidecar: STALE });
+    const before = sidecarBytes('hd');
+    fs.writeFileSync(HANG_FILE, `{"v":1,"at":${Date.now() - 1000}}`);
+    loadDoclingHang();
+    expect(doclingHangSeen()).toBe(true);
+    await runReconversions(phaseDeps());
+    expect(converter.convert).toHaveBeenCalledTimes(0);
+    expect(sidecarBytes('hd').equals(before)).toBe(true);
+    endCarriedHang();
+    expect(fs.existsSync(HANG_FILE)).toBe(false);
+    resetDoclingHangForTest();
+    loadDoclingHang();
+    await runReconversions(phaseDeps());
+    expect(converter.convert).toHaveBeenCalledTimes(1);
+    expect(sidecarOf('hd').converter_version).toBe(2);
+  });
+
+  it('(e) boot loop: hostile H (times out) newer than innocent J (recovery-current, so only Phase D owns it): H converts at boots 1, 3, 5 only, skipped after boot 5; J attempts unchanged through boot 6 and J converted at boot 7', async () => {
+    const h = seedBook('hostile', { sidecar: STALE });
+    seedBook('innocent', { sidecar: STALE });
+    order('hostile', 'innocent');
+    const jBefore = sidecarBytes('innocent');
+    const ok = convertWith();
+    const hBoots: number[] = [];
+    let boot = 0;
+    converter = mockConverter('docling-http', async (f, o) => {
+      if (o.pdfSha256 === h.sha) {
+        hBoots.push(boot);
+        recordDoclingTimeout(); // the converter records the timeout, then throws
+        throw new Error('timed out');
+      }
+      return ok(f, o);
+    });
+    for (boot = 1; boot <= 7; boot++) {
+      resetDoclingHangForTest();
+      loadDoclingHang();
+      const d = await runReconversions(phaseDeps());
+      try {
+        await runVersionedRebuilds(phaseDeps(), { skipIds: d.claimed, doclingFailed: d.doclingFailed });
+      } finally {
+        endCarriedHang();
+      }
+      if (boot === 5) expect(sidecarOf('hostile').phase_d_skipped_signature).toBe('1:1:v1.13.0:2:1');
+      if (boot <= 6) expect(sidecarBytes('innocent').equals(jBefore)).toBe(true);
+    }
+    expect(hBoots).toEqual([1, 3, 5]);
+    expect(sidecarOf('hostile').phase_d_attempts).toEqual({ signature: '1:1:v1.13.0:2:1', count: 3 });
+    expect(sidecarOf('innocent').converter_version).toBe(2);
   });
 });
