@@ -101,6 +101,7 @@ export interface ExtractionMetadata {
   normalization_version?: number;
   upgrade_version?: number;   // #358: startup upgrade stamp (see UPGRADE_VERSION)
   upgrade_attempts?: { version: number; count: number };   // epic #361: failed upgrade runs at `version` (cap 3)
+  source_md_hash?: string;   // #464: markdownFileHash of the staging md this catalog was extracted from (never public)
   normalization_warnings?: NormalizationWarning[];
 }
 

@@ -95,6 +95,8 @@ const validateExtractionMetadata = ajv.compile({
       additionalProperties: false,
     },
     normalization_warnings:  { type: 'array' },
+    // #464 (A13): the md the catalog was extracted from; never projected to the public routes
+    source_md_hash:          { type: 'string', maxLength: 64 },
   },
   required: ['weapons', 'cyberware', 'gear', 'armor', 'fashion', 'extracted_at'],
   additionalProperties: false,
@@ -797,8 +799,8 @@ async function startExtraction(
     }
 
     // extract() manages game_data_status internally via try/finally; no await between its final write and the reload (#250)
-    await svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories, { maxItemsPerCategory });
-    void reloadAndSync(svc);
+    const outcome = await svc.gameDataExtractor.extract(id, stagingPath, targetCategories, expectedCategories, { maxItemsPerCategory });
+    if (outcome?.wrote !== false) void reloadAndSync(svc); // #464: an outage wrote nothing, so there is nothing to reload
   } catch (err) {
     console.error(`[Sourcebooks] Re-extraction error for ${sanitizeLog(sourceName)}:`, err); // nosemgrep: console-log-express, unsafe-formatstring
     try {

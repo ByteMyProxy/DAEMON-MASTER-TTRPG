@@ -10,14 +10,33 @@ import { upgradeCategories } from './extractionUpgrade.js';
 import { isPlainObject, isSnapshotShaped, reconcileExpansionMetadata } from './expansionMetadata.js';
 import type { ExtractOutcome, GameDataExtractor } from '../services/GameDataExtractor.js'; // type-only: no runtime import cycle
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { isHex64 } from '../../shared/utils/uuid.js';
 
 export { upgradeCategories };
 
 /** `categories` set: a #358 targeted upgrade of only those categories; absent: a full re-normalization.
- *  `reason: 'outage_retry'`: a #415 full re-extraction of a book an LLM outage left with no usable catalog file. */
+ *  `reason: 'outage_retry'`: a #415 full re-extraction of a book an LLM outage left with no usable catalog file.
+ *  `reason: 'md_change_retry'`: a #464 retry (all categories, keepSnapshotOnFailure) owed after an md change. */
 export type RenormJob = {
-  id: string; source_name: string; stagingFilePath: string; version: number; categories?: CatalogCategory[]; reason?: 'outage_retry';
+  id: string; source_name: string; stagingFilePath: string; version: number; categories?: CatalogCategory[];
+  reason?: 'outage_retry' | 'md_change_retry';
 };
+
+/** #464: automatic md-change retries per owed md version (`documents.gd_retry_count`). */
+export const OUTAGE_RETRY_MAX_ATTEMPTS = 3;
+
+/** #464: a well-formed owed record under the cap (A6). Read side: the DB CHECKs are not trusted alone. */
+export function retryOwed(hash: unknown, count: unknown): boolean {
+  return isHex64(hash) && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+    && count < OUTAGE_RETRY_MAX_ATTEMPTS;
+}
+
+/** #464: pass-2 candidate: the #415 no-file case, or a retry owed after an md change. claimForRenorm decides after its CAS. */
+export function outageRetryCandidate(d: {
+  game_data_status: string; enabled: number | null; gd_retry_md_hash: unknown; gd_retry_count: unknown;
+}): boolean {
+  return d.enabled === 1 && (d.game_data_status === 'extraction_failed' || retryOwed(d.gd_retry_md_hash, d.gd_retry_count));
+}
 
 /**
  * Startup Phase C (auto re-normalization): claim one book and decide whether it needs re-extraction.
@@ -36,6 +55,9 @@ export type RenormJob = {
  * (missing, unreadable, over the size caps, unparseable or not snapshot-shaped: the phaseBResumeTargets read rule), it
  * is enabled per a FRESH read after the CAS (the pass-1 value is never trusted), it has no `<name>.json.disabled` and
  * its staging file is a regular file. No text marker is read, so a cleared `error_message` cannot lose the retry.
+ * #464: with a usable file, a book (`extraction_complete` or `extraction_failed`) whose fresh record passes `retryOwed`
+ * gets an all-categories job (`reason: 'md_change_retry'`); the attempt is counted synchronously after the last await
+ * (`gd_retry_count + 1`, only while the row is still this claim's `extracting`), before the job runs.
  */
 export async function claimForRenorm(
   database: Database.Database,
@@ -99,8 +121,9 @@ export async function claimForRenorm(
   // #415: the no-file outage retry. Runs after the CAS: the row is 'extracting', so PATCH /:id/enabled answers 409
   // (rejectIfExtracting) from here on and the enabled value read below cannot change under the job.
   const outageRetryJob = async (jsonPath: string): Promise<RenormJob | null> => {
-    if (doc.game_data_status !== 'extraction_failed') return null;
-    const row = database.prepare('SELECT enabled FROM documents WHERE id = ?').get(doc.id) as { enabled?: unknown } | undefined;
+    if (doc.game_data_status !== 'extraction_failed' && doc.game_data_status !== 'extraction_complete') return null;
+    const row = database.prepare('SELECT enabled, gd_retry_md_hash, gd_retry_count FROM documents WHERE id = ?').get(doc.id) as
+      { enabled?: unknown; gd_retry_md_hash?: unknown; gd_retry_count?: unknown } | undefined;
     if (row?.enabled !== 1) return null;
     let unusable = false;
     try {
@@ -113,7 +136,15 @@ export async function claimForRenorm(
     } catch {
       unusable = true; // missing, unreadable or unparseable
     }
-    if (!unusable) return null;
+    // #415: no usable file -> a full re-extraction (extraction_failed only). #464: a usable file -> an owed retry only.
+    let owed: { hash: string; count: number } | null = null;
+    if (unusable) {
+      if (doc.game_data_status !== 'extraction_failed') return null;
+    } else if (retryOwed(row.gd_retry_md_hash, row.gd_retry_count)) {
+      owed = { hash: row.gd_retry_md_hash as string, count: row.gd_retry_count as number };
+    } else {
+      return null;
+    }
     // #359: a disabled book never gets an active <name>.json.
     let disabledPath: string;
     try { disabledPath = confinedPath(dirs.expansionDir, path.basename(doc.source_name) + '.json.disabled'); } catch { return null; }
@@ -130,7 +161,15 @@ export async function claimForRenorm(
     } catch {
       return null;
     }
-    return { id: doc.id, source_name: doc.source_name, stagingFilePath, version: 0, reason: 'outage_retry' };
+    if (!owed) return { id: doc.id, source_name: doc.source_name, stagingFilePath, version: 0, reason: 'outage_retry' };
+    // #464 (A7): count the attempt before it runs (a crash mid-retry counts), after the last await of the claim.
+    const counted = database
+      .prepare("UPDATE documents SET gd_retry_count = gd_retry_count + 1 WHERE id = ? AND gd_retry_md_hash = ? AND gd_retry_count = ? AND game_data_status = 'extracting'")
+      .run(doc.id, owed.hash, owed.count);
+    if (counted.changes !== 1) return null;
+    return {
+      id: doc.id, source_name: doc.source_name, stagingFilePath, version: 0, categories: [...CATALOG_CATEGORIES], reason: 'md_change_retry',
+    };
   };
 
   try {
@@ -324,6 +363,18 @@ export function resumeStrandedExtraction(
   return extractor.extract(id, stagingPath, targets, undefined, PHASE_B_RESUME_OPTIONS);
 }
 
+/** #464: Phase A resume of a book stranded at 'staged' (a full run); `onWrote` (the catalog reload) runs unless the
+ *  run wrote nothing (`wrote === false`, an outage). */
+export async function resumeStagedExtraction(
+  extractor: Pick<GameDataExtractor, 'extract'>,
+  id: string,
+  stagingPath: string,
+  onWrote: () => void,
+): Promise<void> {
+  const outcome = await extractor.extract(id, stagingPath);
+  if (outcome?.wrote !== false) onWrote();
+}
+
 /** #415: per-boot Phase C state. `outageSeen`: some Phase C job (pool or retry) hit an LLM outage this boot. */
 export interface PhaseCState { outageSeen: boolean }
 
@@ -345,7 +396,7 @@ export async function runRenormJob(
 
 /**
  * #415 Phase C pass 2, after the pool: one full re-extraction per book an LLM outage left with no usable catalog file
- * (claimForRenorm `outageRetry`), one at a time. Stops at the first outage of this boot (pool jobs included), so at
+ * (claimForRenorm `outageRetry`), and (#464) one all-categories retry per book owed after an md change, one at a time. Stops at the first outage of this boot (pool jobs included), so at
  * most one failing retry runs per boot; candidates after it are never claimed (their status is untouched).
  *
  * Race safety (pass 2 runs minutes after pass 1, with HTTP listening): `busy` runs the delete guards synchronously and
@@ -372,7 +423,11 @@ export async function runOutageRetries(
     if (!job) continue;
     console.log(`[Server] Retrying game data extraction for ${sanitizeLog(doc.source_name)} after an unavailable extractor`); // nosemgrep: unsafe-formatstring
     try {
-      noteOutcome(await deps.extractor.extract(job.id, job.stagingFilePath), deps.state, deps.onWrote);
+      // #464: an owed md-change retry covers every category and keeps a category's rows on a failed or empty answer.
+      const outcome = job.categories
+        ? await deps.extractor.extract(job.id, job.stagingFilePath, job.categories, undefined, { keepSnapshotOnFailure: true })
+        : await deps.extractor.extract(job.id, job.stagingFilePath);
+      noteOutcome(outcome, deps.state, deps.onWrote);
     } catch (err: unknown) {
       console.error(`[Server] Outage retry failed for ${sanitizeLog(doc.source_name)}:`, // nosemgrep: unsafe-formatstring
         err instanceof Error ? sanitizeLog(err.message.slice(0, 200)) : 'unknown');

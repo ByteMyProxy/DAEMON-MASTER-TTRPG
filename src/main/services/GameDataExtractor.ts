@@ -33,6 +33,8 @@ import {
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE } from './recovery/types.js';
 import { readUpgradeAttempts, upgradeCategories } from '../utils/extractionUpgrade.js';
+import { markdownFileHash } from './markdown/MarkdownExtractor.js';
+import { isHex64 } from '../../shared/utils/uuid.js';
 import {
   COSTED_CATEGORIES,
   CORE_SKILL_COUNT,
@@ -1218,6 +1220,8 @@ interface ExpansionSnapshot {
   needs: readonly ValidCategory[];
   /** #415: the file has an `extraction_metadata` object (a legacy file without one counts as clean). */
   hasMetadata: boolean;
+  /** #464: the md this catalog was extracted from (`source_md_hash`, 64 lowercase hex only; else absent = legacy). */
+  sourceMdHash?: string;
 }
 
 /**
@@ -1274,6 +1278,10 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
     // cap (#376): the cap only stops automatic runs; it never makes a file count as upgraded.
     needs: Object.freeze(upgradeCategories(parsed, UPGRADE_VERSION, sourceName, { ignoreAttemptCap: true })),
     hasMetadata: rawMeta !== undefined,
+    sourceMdHash: (() => {
+      const v = rawMeta && Object.hasOwn(rawMeta, 'source_md_hash') ? rawMeta.source_md_hash : undefined;
+      return isHex64(v) ? (v as string) : undefined;
+    })(),
   });
 }
 
@@ -1999,7 +2007,18 @@ export class GameDataExtractor {
     let finalStatus: 'extraction_complete' | 'extraction_failed' | 'no_game_data' | 'error' = 'error';
     // #415: the fixed error_message an outage records (null: a game-data owned text is cleared).
     let outageNote: string | null = null;
+    // #464: the staging md hash, whether an outage over a kept file owes an md-change retry, whether such an outage
+    // found the kept file already extracted from this md (no retry owed), and whether a covering run wrote the hash.
+    let mdHash: string | undefined;
+    let mdChanged = false;
+    let mdCurrent = false;
+    let wroteCurrentHash = false;
 
+    // #464: an md-change site (rebuild commit, import, swap, enable, stale path) leaves the row 'staged'. Read through
+    // a conditional UPDATE (no await before the unconditional write below, #289).
+    const enteredStaged = (database
+      .prepare("UPDATE documents SET game_data_status = 'extracting' WHERE id = ? AND game_data_status = 'staged'")
+      .run(sourcebookId)?.changes ?? 0) === 1;
     // Mark as extracting at entry. The re-extract route also sets this atomically
     // before calling extract(), but the main pipeline relies on this write.
     database
@@ -2014,6 +2033,7 @@ export class GameDataExtractor {
         throw new Error(`[GameDataExtractor] stagingPath escapes staging directory`);
       }
       const markdown = await fs.readFile(resolvedStagingPath, 'utf-8');
+      mdHash = markdownFileHash(markdown);
       const sourceName = path.basename(resolvedStagingPath, '.md');
       // SEC: path.basename() strips path segments; confinement check below adds defense-in-depth (A01).
       const outputPath = path.resolve(EXPANSIONS_DIR_RESOLVED, `${sourceName}.json`); // nosemgrep: path-join-resolve-traversal
@@ -2128,6 +2148,8 @@ export class GameDataExtractor {
             if (snapshot?.normalizationVersion !== undefined) meta.normalization_version = snapshot.normalizationVersion;
             if (snapshot?.upgradeVersion !== undefined) meta.upgrade_version = snapshot.upgradeVersion;
             if (snapshot?.upgradeAttempts) meta.upgrade_attempts = { ...snapshot.upgradeAttempts };
+            // #464: a checkpoint is never a covering run: it carries the previous file's md hash (absent stays absent).
+            if (checkpointBase?.sourceMdHash) meta.source_md_hash = checkpointBase.sourceMdHash;
             ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
             reconcileExpansionMetadata(ckpt, { carried });
             const json = JSON.stringify(ckpt);
@@ -2188,6 +2210,11 @@ export class GameDataExtractor {
         if (checkpointBase) {
           finalStatus = outageKeptStatus(checkpointBase);
           outageNote = OUTAGE_KEPT_MESSAGE;
+          // #464 (A4): the kept catalog is from another md (its recorded hash differs), or from an unknown md (legacy
+          // file) and this entry is an md-change site. A staged entry over a file already from this md owes nothing.
+          const keptHash = checkpointBase.sourceMdHash;
+          mdChanged = keptHash !== undefined ? keptHash !== mdHash : enteredStaged;
+          mdCurrent = enteredStaged && keptHash === mdHash;
         } else {
           finalStatus = 'extraction_failed';
           outageNote = OUTAGE_ERROR;
@@ -2497,6 +2524,7 @@ export class GameDataExtractor {
       // #358: stamp only when this run covers what the file still needed (snapshot.needs, without the attempt cap, #376)
       // and none of it was kept because it failed (the next boot retries that); otherwise keep the file's own value.
       const stamped = !targetCategories || (!upgradeCarriedForFailure && (snapshot?.needs ?? []).every(c => runCategories.has(c)));
+      const coversAll = !targetCategories || VALID_CATEGORIES.every(c => runCategories.has(c));
       // Epic #361 (C3): a run whose stamp is withheld for a failure counts one attempt at this UPGRADE_VERSION (an
       // older version's count restarts at 1); upgradeCategories stops automatic runs at UPGRADE_MAX_ATTEMPTS.
       // #376: a run in which no LLM extraction call returned a response (CLI outage: every complete() rejected) still
@@ -2522,6 +2550,9 @@ export class GameDataExtractor {
           ? { upgrade_version: UPGRADE_VERSION }
           : snapshot?.upgradeVersion !== undefined ? { upgrade_version: snapshot.upgradeVersion } : {}),
         ...(upgradeAttempts ? { upgrade_attempts: upgradeAttempts } : {}),
+        // #464 (A2): a run covering every category (kept-for-failure ones included) records this md; a subset run
+        // carries the previous file's value.
+        ...(coversAll ? { source_md_hash: mdHash } : snapshot?.sourceMdHash ? { source_md_hash: snapshot.sourceMdHash } : {}),
         normalization_warnings: normWarnings,
         // Set before the final write so it is persisted (it used to be assigned after the write and lost).
         ...(expectedCategories?.size ? { expected_categories: [...expectedCategories] } : {}),
@@ -2544,6 +2575,7 @@ export class GameDataExtractor {
       }
       await fs.mkdir(path.dirname(outputPath), { recursive: true });
       await writeFileAtomic(outputPath, outputJson);
+      wroteCurrentHash = coversAll; // #464 (A5): set only once the file holds this md's hash
 
       // allEmpty is judged on the merged expansion: a targeted run that found nothing new still
       // completes when untouched categories hold items.
@@ -2579,9 +2611,23 @@ export class GameDataExtractor {
       // #415: one write for status and note; finalStatus stays bound parameter 0. Only game-data owned texts are
       // replaced (outage) or cleared (any other end); every text is a bound parameter.
       const message = gameDataMessageUpdate(outageNote);
+      // #464 (A4/A5): the md-change retry debt goes into the same statement (fixed SQL, positional bound values). A
+      // staged entry starts or replaces the debt (a new md resets the count); any other entry only creates one when
+      // none exists. A covering run, or a staged outage over a catalog already from this md, clears it.
+      let retry: { sql: string; params: Array<string | number> } = { sql: '', params: [] };
+      if (wroteCurrentHash || mdCurrent) {
+        retry = { sql: ', gd_retry_md_hash = NULL, gd_retry_count = 0', params: [] };
+      } else if (mdChanged && mdHash) {
+        const staged = enteredStaged ? 1 : 0;
+        retry = {
+          sql: ', gd_retry_count = CASE WHEN gd_retry_md_hash IS NULL OR (? = 1 AND gd_retry_md_hash IS NOT ?) THEN 0 ELSE gd_retry_count END'
+            + ', gd_retry_md_hash = CASE WHEN gd_retry_md_hash IS NULL OR ? = 1 THEN ? ELSE gd_retry_md_hash END',
+          params: [staged, mdHash, staged, mdHash],
+        };
+      }
       database
-        .prepare(`UPDATE documents SET game_data_status = ?, ${message.sql} WHERE id = ?`)
-        .run(finalStatus, ...message.params, sourcebookId);
+        .prepare(`UPDATE documents SET game_data_status = ?, ${message.sql}${retry.sql} WHERE id = ?`)
+        .run(finalStatus, ...message.params, ...retry.params, sourcebookId);
     }
   }
 

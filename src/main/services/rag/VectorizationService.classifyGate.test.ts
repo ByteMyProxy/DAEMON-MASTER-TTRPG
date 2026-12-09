@@ -157,22 +157,22 @@ describe('classification spend controls (#340)', () => {
     expect(row(tomorrow)).toBe(10);
   });
 
-  it('migration: a v38 DB (no llm_classify_day_calls, no version 39) migrates to v39 on open', () => {
+  it('migration: a v38 DB (no llm_classify_day_calls, no version 39) migrates to v40 on open', () => {
     const file = path.join(TEST_DB_DIR, 'v38.sqlite');
     const first = new DatabaseService(file);
-    first.getDatabase().exec('DROP TABLE llm_classify_day_calls; DELETE FROM schema_version WHERE version = 39;');
+    first.getDatabase().exec('DROP TABLE llm_classify_day_calls; DELETE FROM schema_version WHERE version >= 39;');
     expect((first.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(38);
     first.close();
     const second = new DatabaseService(file);
     const raw = second.getDatabase();
-    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(39);
+    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(40);
     expect(raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_classify_day_calls'").get()).toBeTruthy();
     second.close();
   });
 
-  it('migration: a fresh DB is at v39 with llm_classify_day_calls', () => {
+  it('migration: a fresh DB is at v40 with llm_classify_day_calls', () => {
     const raw = db.getDatabase();
-    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(39);
+    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(40);
     expect(raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_classify_day_calls'").get()).toBeTruthy();
   });
 
