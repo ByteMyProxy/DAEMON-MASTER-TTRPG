@@ -2479,7 +2479,7 @@ describe('#334 R2 attempt handling (plan Phase 2)', () => {
   };
 
   it('isSidecarCurrent: a sidecar stamped RECOVERY_VERSION - 1 is not current (R2 rebuilds it); RECOVERY_VERSION is current (other fields valid)', async () => {
-    expect(RECOVERY_VERSION).toBe(5); // #422 bump (was 4 since #334)
+    expect(RECOVERY_VERSION).toBe(6); // #457 bump (was 5 since #422)
     seedBook('cur334');
     seedBook('old334', { sidecar: { recovery_version: RECOVERY_VERSION - 1 } });
     await runVersionedRebuilds(phaseDeps());

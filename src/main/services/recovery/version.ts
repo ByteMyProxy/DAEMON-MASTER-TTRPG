@@ -15,7 +15,7 @@ export const TEXTLAYER_FORMAT = 1;
  * the chunk output of a nonce book bumps it (an output-identical rewrite, e.g. #426, does not). One Phase R pass per
  * value.
  */
-export const RECOVERY_VERSION = 5;
+export const RECOVERY_VERSION = 6;
 
 /** docling-serve image tag; must equal docker-compose.yml (test). Bump with the pin. */
 export const DOCLING_SERVE_VERSION = 'v1.13.0';

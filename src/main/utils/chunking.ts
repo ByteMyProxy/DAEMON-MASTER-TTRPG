@@ -49,6 +49,13 @@ export interface ChunkOptions {
 /** #273 (D7): a recovered block of at most this many characters is one chunk; a larger one is split on rows. */
 export const RECOVERED_BLOCK_MAX_CHARS = 1200;
 
+/**
+ * #457: a recovered block's repeated prefix (label, or label + header + separator) is at most this long, so a part keeps
+ * room >= 949 and block output is at most (1199 + 250) / (1199 - 250) = 1.53x its input. Block parts are outside the native
+ * N/B/H budgets, so this is tighter than TABLE_PREFIX_MAX_CHARS.
+ */
+const BLOCK_PREFIX_MAX_CHARS = 250;
+
 /** A table separator row (`|---|:--:|`). Compaction applies inside recovered blocks (N14) and, since #334, to every
  * nonce-book section (`normalizeNonceSection`). */
 const SEPARATOR_ROW_RE = /^\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*$/;
@@ -276,7 +283,8 @@ function findPageMarkers(fullText: string): Array<{ pos: number; page: number }>
 /**
  * Split a recovered block's inner lines into chunks of at most `RECOVERED_BLOCK_MAX_CHARS` where possible. The first
  * line is the label; when lines 2-3 are a table header and separator row they are the header. Every part repeats the
- * label and the header; a single row longer than the remaining room is cut by characters.
+ * label and the header while they fit in `BLOCK_PREFIX_MAX_CHARS` (#457), else the label alone, else nothing; a single
+ * row longer than the remaining room is cut by characters. A part is never blank and never starts with a blank line.
  */
 function splitBlock(innerText: string): string[] {
   // #426: only a line starting with '|' can change under compactSeparatorRow; when none does, the inner slice is the
@@ -298,16 +306,26 @@ function splitBlock(innerText: string): string[] {
   if (whole.length <= RECOVERED_BLOCK_MAX_CHARS) return whole.trim().length === 0 ? [] : [whole];
 
   const hasHeader = lines.length >= 3 && lines[1].startsWith('|') && isSeparatorRow(lines[2]);
-  const prefixLines = hasHeader ? lines.slice(0, 3) : lines.slice(0, 1);
-  const rows = lines.slice(prefixLines.length);
-  const prefix = prefixLines.join('\n');
-  const room = Math.max(1, RECOVERED_BLOCK_MAX_CHARS - prefix.length - 1);
+  // #457: an unbounded prefix left room 1 (output grew as body x prefix / room). Over the cap repeat the label only; a label
+  // over the cap, or a blank one, is not repeated (a blank label line is dropped).
+  let prefixCount = hasHeader ? 3 : 1;
+  if (prefixCount === 3 && lines[0].length + lines[1].length + lines[2].length + 2 > BLOCK_PREFIX_MAX_CHARS) prefixCount = 1;
+  if (prefixCount === 1 && lines[0].length > BLOCK_PREFIX_MAX_CHARS) prefixCount = 0;
+  const blankLabel = lines[0].trim().length === 0;
+  if (blankLabel) prefixCount = 0;
+  const rows = lines.slice(blankLabel ? 1 : prefixCount);
+  const prefix = lines.slice(0, prefixCount).join('\n');
+  const room = prefixCount === 0 ? RECOVERED_BLOCK_MAX_CHARS : RECOVERED_BLOCK_MAX_CHARS - prefix.length - 1;
 
   const parts: string[] = [];
   let current: string[] = [];
   let currentLen = 0;
   const flush = (): void => {
-    if (current.length > 0) parts.push(`${prefix}\n${current.join('\n')}`);
+    if (current.length > 0) {
+      const body = current.join('\n');
+      if (prefixCount > 0) parts.push(`${prefix}\n${body}`);
+      else if (body.trim().length > 0) parts.push(body); // #457: never a blank part
+    }
     current = [];
     currentLen = 0;
   };
@@ -318,12 +336,15 @@ function splitBlock(innerText: string): string[] {
     for (const piece of pieces) {
       const added = (current.length > 0 ? 1 : 0) + piece.length;
       if (current.length > 0 && currentLen + added > room) flush();
+      // #457: with no prefix a blank piece never opens a part, so no part starts with a blank line.
+      if (prefixCount === 0 && current.length === 0 && piece.trim().length === 0) continue;
       currentLen += (current.length > 0 ? 1 : 0) + piece.length;
       current.push(piece);
     }
   }
   flush();
-  return parts.length > 0 ? parts : [prefix];
+  if (parts.length > 0) return parts;
+  return prefix === '' ? [] : [prefix]; // #457: a blank-label, whitespace-only block yields no chunk, never an empty one
 }
 
 
