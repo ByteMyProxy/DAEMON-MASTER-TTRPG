@@ -99,8 +99,9 @@ describe('GameDataExtractor', () => {
         new GameDataExtractor(db as any, llm as any).extract(VALID_UUID, STAGING_PATH),
       ).rejects.toThrow('ENOENT: file not found');
 
-      // finally block must still run and set error
-      expect(db._runMock.mock.calls[1][0]).toBe('error');
+      // finally block must still run and set error (the last run call: #464 added the conditional 'staged' entry UPDATE)
+      const runCalls = db._runMock.mock.calls as unknown[][];
+      expect(runCalls[runCalls.length - 1][0]).toBe('error');
     });
   });
 

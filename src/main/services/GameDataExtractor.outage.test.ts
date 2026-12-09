@@ -52,7 +52,8 @@ const categoryOf = (sys: string): string | null => /Extract only (\S+) items/.ex
 function makeDb(errorMessage: string | null = null) {
   raw = new Database(':memory:');
   raw.exec(`CREATE TABLE documents (id TEXT PRIMARY KEY, game_data_status TEXT, error_message TEXT,
-    extraction_categories_done INTEGER, extraction_categories_total INTEGER)`);
+    extraction_categories_done INTEGER, extraction_categories_total INTEGER,
+    gd_retry_md_hash TEXT, gd_retry_count INTEGER NOT NULL DEFAULT 0)`);
   raw.prepare("INSERT INTO documents (id, game_data_status, error_message) VALUES (?, 'staged', ?)").run(ID, errorMessage);
   return { getDatabase: () => raw };
 }

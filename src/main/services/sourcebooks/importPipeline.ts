@@ -140,8 +140,8 @@ export async function extractStaged(svc: Services, id: string, sourceName: strin
   rejectIfDeleting(id);
   rejectIfDeletingName(sourceName);
   rejectIfExtracting(svc.db, sourceName);
-  await svc.gameDataExtractor.extract(id, stagingPath, undefined, expectedCategories);
-  void reloadAndSync(svc);
+  const outcome = await svc.gameDataExtractor.extract(id, stagingPath, undefined, expectedCategories);
+  if (outcome?.wrote !== false) void reloadAndSync(svc); // #464: an outage wrote nothing, so there is nothing to reload
 }
 
 /** `extractStaged` with the game-data error bookkeeping (RAG succeeded; the row stays searchable). */

@@ -80,7 +80,7 @@ import { getDataDir } from './utils/dataDir.js';
 import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
 import {
   claimForRenorm, phaseBPlan, readStrandedExpansion, pickRenormRows, readStagingHash, resumeStrandedExtraction,
-  runOutageRetries, runRenormJob, type PhaseCState, type RenormJob,
+  runOutageRetries, runRenormJob, outageRetryCandidate, resumeStagedExtraction, type PhaseCState, type RenormJob,
 } from './utils/startupExtraction.js';
 import { STAGING_MISSING_MESSAGE, gameDataMessageUpdate } from './utils/expansionMetadata.js';
 import { sanitizeLog } from './utils/sanitizeLog.js';
@@ -458,10 +458,8 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       if (!strandedRowIdle(db, doc.id, doc.source_name, 'staged')) continue;
       if (parkDisabledStaged(db, doc.id, path.join(expansionDir, path.basename(doc.source_name) + '.json.disabled'))) continue; // nosemgrep: path-join-resolve-traversal -- basename of a DB source_name under the fixed expansions dir
       console.log(`[Server] Resuming extraction for stranded book: ${doc.source_name}`);
-      gameDataExtractor.extract(doc.id, stagingPath)
-        .then(() => {
-          void reloadAndSync({ gameDataService, vectorService });
-        })
+      // #464: no reload after an outage that wrote nothing (resumeStagedExtraction)
+      resumeStagedExtraction(gameDataExtractor, doc.id, stagingPath, () => { void reloadAndSync({ gameDataService, vectorService }); })
         .catch((err: unknown) =>
           console.error(`[Server] Startup re-extraction failed for ${doc.source_name}:`, err instanceof Error ? err.message : String(err))  // nosemgrep: unsafe-formatstring -- template literal is server-side startup log; doc.source_name is DB-internal, no external exploit path
         );
@@ -554,8 +552,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     // they hold no items, so an LLM pass per normalization bump is not worth it (Re-extract re-checks one).
     // claimForRenorm (utils/startupExtraction.ts) claims with a compare-and-swap and restores the book's own status on every skip.
     const outdatedCandidates = db.getDatabase()
-      .prepare("SELECT id, source_name, game_data_status, file_hash, uploaded_at, enabled FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
-      .all() as Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null; enabled: number | null }>;
+      .prepare("SELECT id, source_name, game_data_status, file_hash, uploaded_at, enabled, gd_retry_md_hash, gd_retry_count FROM documents WHERE scope='global' AND game_data_status IN ('extraction_complete','extraction_failed')")
+      .all() as Array<{ id: string; source_name: string; game_data_status: string; file_hash: string | null; uploaded_at: string | null; enabled: number | null;
+        gd_retry_md_hash: unknown; gd_retry_count: unknown }>;
 
     // At most one row per source_name (pickRenormRows): same-name rows share staging/<name>.md and <name>.json, so two
     // extractors must never run for one name. Rows not picked are never claimed and keep their own status.
@@ -568,6 +567,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     // Build work queue: claim each document atomically and check version before queueing.
     const renormQueue: RenormJob[] = [];
     // #415: picked extraction_failed rows pass 1 did not queue: pass 2 checks them for the no-file outage retry.
+    // #464: also picked rows owing an md-change retry (outageRetryCandidate; claimForRenorm re-reads the record).
     const retryCandidates: typeof renormCandidates = [];
     const phaseC: PhaseCState = { outageSeen: false };
     const busy = (doc: { id: string; source_name: string }): boolean =>
@@ -580,7 +580,7 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       if (busy(doc)) continue;
       const job = await claimForRenorm(db.getDatabase(), doc, { expansionDir, stagingDir }, NORMALIZATION_VERSION, UPGRADE_VERSION);
       if (job) renormQueue.push(job);
-      else if (doc.game_data_status === 'extraction_failed' && doc.enabled === 1) retryCandidates.push(doc);
+      else if (outageRetryCandidate(doc)) retryCandidates.push(doc);
     }
 
     if (renormQueue.length > 0) {

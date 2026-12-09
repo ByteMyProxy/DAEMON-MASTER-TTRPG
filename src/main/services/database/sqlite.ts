@@ -152,6 +152,9 @@ export class DatabaseService {
     if (currentVersion < 39) {
       this.migrateToV39();
     }
+    if (currentVersion < 40) {
+      this.migrateToV40();
+    }
   }
 
   private migrateToV14(): void {
@@ -1356,6 +1359,24 @@ export class DatabaseService {
         );
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(39);
+    })();
+  }
+
+  // #464 (plan .omc/02_plans/issue-464.md Phase 1, A3): the md-change retry debt of a game-data extraction outage.
+  // `gd_retry_md_hash` is the staging md hash a retry is owed for, `gd_retry_count` the automatic retries claimed for
+  // it. Idempotent (ALTER guarded by `PRAGMA table_info`, INSERT OR IGNORE) so it re-runs.
+  private migrateToV40(): void {
+    this.db.transaction(() => {
+      const hasColumn = (column: string): boolean =>
+        (this.db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>).some((c) => c.name === column);
+      const columns: Array<[string, string]> = [
+        ['gd_retry_md_hash', "TEXT CHECK (gd_retry_md_hash IS NULL OR (typeof(gd_retry_md_hash) = 'text' AND length(gd_retry_md_hash) = 64 AND gd_retry_md_hash NOT GLOB '*[^0-9a-f]*'))"],
+        ['gd_retry_count', "INTEGER NOT NULL DEFAULT 0 CHECK (typeof(gd_retry_count) = 'integer' AND gd_retry_count >= 0)"],
+      ];
+      for (const [column, decl] of columns) {
+        if (!hasColumn(column)) this.db.exec(`ALTER TABLE documents ADD COLUMN ${column} ${decl}`);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(40);
     })();
   }
 

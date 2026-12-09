@@ -769,6 +769,17 @@ describe('POST /api/sourcebooks/:id/re-extract index re-sync (#253)', () => {
     expect(services.gameDataService.reloadGameData).toHaveBeenCalledOnce();
   });
 
+  it('#464: an outage that wrote nothing (wrote: false) does not reload or sync', async () => {
+    const extract = vi.fn().mockResolvedValue({ wrote: false, outage: true });
+    const { services } = reextractServices(extract);
+    const res = await request(buildApp(services)).post(`/api/sourcebooks/${REEXTRACT_UUID}/re-extract`).send({});
+    expect(res.status).toBe(202);
+    await vi.waitFor(() => expect(extract).toHaveBeenCalledOnce());
+    await new Promise(r => setTimeout(r, 20));
+    expect(services.gameDataService.reloadGameData).not.toHaveBeenCalled();
+    expect(services.vectorService.syncGameData).not.toHaveBeenCalled();
+  });
+
   it('error path still marks the row error, then reloads and syncs once', async () => {
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { services, prepare } = reextractServices(vi.fn().mockRejectedValue(new Error('llm down')));
@@ -1072,5 +1083,49 @@ describe('public metadata projection on /:id/status and /extraction-summary (#35
     for (const c of ['weapons', 'cyberware', 'gear', 'armor', 'fashion']) expect(Object.keys(meta[c]).sort()).toEqual(['count', 'status']);
     expect(meta.weapons).toEqual({ count: 2, status: 'failed' });
     expect(meta.extracted_at).toBe('2026-11-28T00:00:00.000Z');
+  });
+});
+
+// #464 Phase 1 (A13): extraction_metadata.source_md_hash is accepted by the Ajv gate and never projected.
+describe('extraction_metadata.source_md_hash (#464)', () => {
+  const HASH = 'ab'.repeat(32);
+  const expansionWith = (sourceMdHash: unknown) => {
+    const cat = { status: 'success', count: 0 };
+    return JSON.stringify({
+      extraction_metadata: {
+        weapons: { status: 'success', count: 1 }, cyberware: cat, gear: cat, armor: cat, fashion: cat,
+        extracted_at: '2026-12-09T00:00:00.000Z',
+        source_md_hash: sourceMdHash,
+      },
+      weapons: [{ name: 'Synthetic Pistol', type: 'ranged', damage: '1d6', rof: 2, cost: 50, skill: 'Handguns', concealable: true, availability: 'everyday' }],
+      cyberware: [], gear: [], armor: [], fashion: [],
+    });
+  };
+  beforeEach(() => { vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any); });
+  const app = () => buildApp(buildServicesForItems('extraction_complete'));
+
+  it('a 64-hex hash: /:id/status and /extraction-summary return metadata without the key; items are served', async () => {
+    vi.mocked(fs.readFile).mockResolvedValue(expansionWith(HASH) as any);
+    const status = await request(app()).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/status`);
+    expect(status.status).toBe(200);
+    expect(status.body.extraction_metadata).not.toBeNull();
+    expect(Object.keys(status.body.extraction_metadata)).not.toContain('source_md_hash');
+    expect(JSON.stringify(status.body)).not.toContain(HASH);
+    const summary = await request(app()).get('/api/sourcebooks/extraction-summary');
+    const meta = summary.body.summaries.find((s: any) => s.id === VALID_UUID_FOR_ITEMS).extraction_metadata;
+    expect(meta).not.toBeNull();
+    expect(JSON.stringify(meta)).not.toContain(HASH);
+    const items = await request(app()).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/items`);
+    expect(items.status).toBe(200);
+    expect(items.body.weapons).toHaveLength(1);
+  });
+
+  // Fail-closed pin (A13): a non-string or over-64-char value fails the gate like any malformed metadata.
+  it.each([['65 chars', 'a'.repeat(65)], ['a number', 42]])('fail-closed: %s -> status metadata null, items empty', async (_l, value) => {
+    vi.mocked(fs.readFile).mockResolvedValue(expansionWith(value) as any);
+    const status = await request(app()).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/status`);
+    expect(status.body.extraction_metadata).toBeNull();
+    const items = await request(app()).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/items`);
+    expect(items.body.weapons).toEqual([]);
   });
 });
