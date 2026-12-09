@@ -1015,6 +1015,54 @@ describe('public metadata projection on /:id/status and /extraction-summary (#35
     expect(meta.cyberware.incomplete_reason).toBe('3 of 22 critical injury rows extracted');
   });
 
+  // #395 item 8 (guard): drop entries keep no text, no original_item and no unknown key. The Ajv gate refuses a metadata
+  // object with an unknown top-level key or an extra upgrade_attempts key outright (extraction_metadata null).
+  const leakyMeta = (extraTop: Record<string, unknown>, attempts: Record<string, unknown>) => {
+    const cat = { status: 'success', count: 0 };
+    return JSON.stringify({
+      extraction_metadata: {
+        weapons: cat, cyberware: cat, armor: cat, fashion: cat,
+        gear: {
+          status: 'success', count: 0, name: 'LEAK-CAT-NAME',
+          dropped_routing_items: [{
+            name: 'LEAK-DROP-NAME', target: 'armor', ajv_errors: 'LEAK-AJV must have required property covers',
+            original_item: { name: 'LEAK-ORIG', notes: 'LEAK-NOTES' }, extra_key: 'LEAK-EXTRA',
+          }],
+          dropped_dedup_items: [{ name: 'LEAK-DEDUP', winning_category: 'cyberware' }],
+        },
+        extracted_at: '2026-11-28T00:00:00.000Z',
+        upgrade_attempts: attempts,
+        ...extraTop,
+      },
+      weapons: [], cyberware: [], gear: [], armor: [], fashion: [],
+    });
+  };
+  const statusBody = async () => {
+    const res = await request(buildApp(buildServicesForItems('extraction_complete'))).get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/status`);
+    expect(res.status).toBe(200);
+    return res.body;
+  };
+
+  it('#395 (guard) /:id/status: drop entries are {} only; upgrade_attempts is version and count only', async () => {
+    vi.mocked(fs.readFile).mockResolvedValueOnce(leakyMeta({}, { version: 5, count: 1 }) as any);
+    const body = await statusBody();
+    expect(JSON.stringify(body)).not.toContain('LEAK');
+    expect(body.extraction_metadata.gear.dropped_routing_items).toEqual([{}]);
+    expect(body.extraction_metadata.gear.dropped_dedup_items).toEqual([{}]);
+    expect(body.extraction_metadata.upgrade_attempts).toEqual({ version: 5, count: 1 });
+  });
+
+  it('#395 (guard) /:id/status: an unknown top-level key or upgrade_attempts extra key withholds the metadata', async () => {
+    vi.mocked(fs.readFile).mockResolvedValueOnce(leakyMeta({ LEAK_TOP: 'LEAK-TOP' }, { version: 5, count: 1 }) as any);
+    const top = await statusBody();
+    expect(JSON.stringify(top)).not.toContain('LEAK');
+    expect(top.extraction_metadata).toBeNull();
+    vi.mocked(fs.readFile).mockResolvedValueOnce(leakyMeta({}, { version: 5, count: 1, note: 'LEAK-ATT' }) as any);
+    const att = await statusBody();
+    expect(JSON.stringify(att)).not.toContain('LEAK');
+    expect(att.extraction_metadata).toBeNull();
+  });
+
   it('/extraction-summary returns count and status per category only', async () => {
     const res = await request(buildApp(buildServicesForItems('extraction_complete'))).get('/api/sourcebooks/extraction-summary');
     expect(res.status).toBe(200);

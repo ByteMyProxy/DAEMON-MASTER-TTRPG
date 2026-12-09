@@ -7,7 +7,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { claimForRenorm, upgradeCategories } from './startupExtraction.js';
-import { UPGRADE_SCAN_MAX_ROWS, UPGRADE_MAX_ATTEMPTS } from './extractionUpgrade.js';
+import { UPGRADE_SCAN_MAX_ROWS, UPGRADE_MAX_ATTEMPTS, readUpgradeAttempts } from './extractionUpgrade.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 
 const CORE = 'cyberpunk-red';
@@ -109,6 +109,22 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(withAttempts({ version: UPGRADE, count: 3 }), UPGRADE, CORE)).toEqual([]);
     expect(upgradeCategories(withAttempts({ version: UPGRADE - 1, count: 3 }), UPGRADE, CORE)).toEqual(['lifepath']);
     expect(upgradeCategories(withAttempts('3'), UPGRADE, CORE)).toEqual(['lifepath']);
+  });
+
+  it('#395: readUpgradeAttempts accepts non-negative safe integers only', () => {
+    const read = (a: unknown) => readUpgradeAttempts({ upgrade_attempts: a });
+    for (const bad of [
+      { version: 5, count: -1 }, { version: 5, count: 1.5 }, { version: 5, count: 1e300 }, { version: 5, count: '2' },
+      { version: 5.5, count: 1 }, { version: -1, count: 1 },
+    ]) expect(read(bad), JSON.stringify(bad)).toBeUndefined();
+    expect(read({ version: 5, count: 0 })).toEqual({ version: 5, count: 0 });
+    expect(read({ version: 5, count: 3 })).toEqual({ version: 5, count: 3 });
+  });
+
+  it('#395: a huge attempt count is not a permanent cap (treated as absent)', () => {
+    const f = withoutLifepath();
+    (f.extraction_metadata as Record<string, unknown>).upgrade_attempts = { version: UPGRADE, count: 1e300 };
+    expect(upgradeCategories(f, UPGRADE, CORE)).toEqual(['lifepath']);
   });
 
   it('#376: ignoreAttemptCap skips only the attempt cap (the stamp decision), never the stamp check', () => {

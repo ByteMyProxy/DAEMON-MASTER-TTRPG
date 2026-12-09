@@ -41,4 +41,28 @@ describe('pursuit route ice_id (#369)', () => {
     expect(spy).toHaveBeenCalledWith(CAMPAIGN, 'Skunk', false, 'ice-0-1');
     spy.mockRestore();
   });
+
+  it('#395: an ice_name over 100 code points answers 400 with fixed text and never reaches updatePursuit', async () => {
+    const spy = vi.spyOn(mod.netrunningService, 'updatePursuit');
+    const res = await request(mod.app)
+      .post(`/api/netrunning/pursuit/${CAMPAIGN}`)
+      .send({ ice_name: 'x'.repeat(101), pursuing: true });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'ice_name must be at most 100 characters' });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('#395 (guard): 100 ASCII characters and 100 astral code points (200 UTF-16 units) pass, trimmed once', async () => {
+    const spy = vi.spyOn(mod.netrunningService, 'updatePursuit')
+      .mockResolvedValue({ active: true } as NetrunState);
+    for (const name of ['x'.repeat(100), '\u{1F600}'.repeat(100)]) {
+      const res = await request(mod.app)
+        .post(`/api/netrunning/pursuit/${CAMPAIGN}`)
+        .send({ ice_name: `  ${name}  `, pursuing: true });
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenLastCalledWith(CAMPAIGN, name, true, undefined);
+    }
+    spy.mockRestore();
+  });
 });

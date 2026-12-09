@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
-import { app, db, llmClient, chatService, campaignManager, inventoryService, ragSearch } from '../server.js';
+import { app, db, llmClient, chatService, campaignManager, inventoryService, ragSearch, netrunningService } from '../server.js';
+import type { NetrunState } from '../../shared/types/netrun.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -294,6 +295,57 @@ describe('Chat API - worldState character injection', () => {
     const parsed = JSON.parse(capturedSystem) as { inventory: Array<{ item_name: string }> };
     expect(parsed.inventory).toHaveLength(1);
     expect(parsed.inventory[0].item_name).toBe('Breacher');
+  });
+});
+
+// ── #395: pursuit summary in the GM context ────────────────────────────────
+
+describe('Chat API - pursuing ICE summary (#395)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** An active run whose floors hold `n` active pursuing nodes (9 per floor); invented names. */
+  function runWith(n: number): NetrunState {
+    const floors = [];
+    for (let start = 0; start < n; start += 9) {
+      const ice = Array.from({ length: Math.min(9, n - start) }, (_, i) => ({
+        id: `ice-${floors.length}-${i}`, name: `Example ICE ${start + i + 1}`, type: 'asp', status: 'active', pursuing: true,
+        per: 1, spd: 1, atk: 1, def: 1, rez: { current: 5, max: 5 },
+      }));
+      floors.push({ level: String(floors.length), floor_type: 'black_ice', ice, files: [], controls: [] });
+    }
+    return {
+      active: true, current_floor: 0, floor_count: floors.length, terminal_floor_levels: [], turn_number: 1, interface_rank: 4,
+      net_actions_remaining: 3, net_actions_per_turn: 3, brain_damage: 0,
+      pursuing_ice: Array.from({ length: Math.min(20, n) }, (_, i) => `Example ICE ${i + 1}`),
+      status_effects: [], programs: [], floors, encounter_log: [],
+    } as unknown as NetrunState;
+  }
+
+  async function worldStateFor(n: number): Promise<{ netrun_state: Record<string, unknown> }> {
+    vi.spyOn(netrunningService, 'getNetrunStatus').mockResolvedValue(runWith(n));
+    let captured = '';
+    vi.spyOn(chatService, 'buildSystemPrompt').mockImplementation(
+      async (_hist, _ctx, _rag, worldState) => { captured = worldState; return 'prompt'; }
+    );
+    mockCompleteStream(['ok']);
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+    await request(app).post(`/api/chat/${campaignId}/message`).send({ session_id: sessionId, content: 'hello' });
+    return JSON.parse(captured);
+  }
+
+  it('25 pursuers: pursuing_ice holds 20 names and pursuing_ice_more is 5', async () => {
+    const ws = await worldStateFor(25);
+    expect(ws.netrun_state.pursuing_ice).toHaveLength(20);
+    expect(ws.netrun_state.pursuing_ice_more).toBe(5);
+  });
+
+  it('3 pursuers: no pursuing_ice_more key', async () => {
+    const ws = await worldStateFor(3);
+    expect(ws.netrun_state.pursuing_ice).toEqual(['Example ICE 1', 'Example ICE 2', 'Example ICE 3']);
+    expect(ws.netrun_state).not.toHaveProperty('pursuing_ice_more');
   });
 });
 

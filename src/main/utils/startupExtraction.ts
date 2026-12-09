@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import { constants as fsConstants } from 'fs';
 import path from 'path';
 import type Database from 'better-sqlite3';
 import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gamedata.js';
@@ -251,6 +252,66 @@ export function phaseBResumeTargets(
 ): CatalogCategory[] | undefined {
   if (pending.length === 0 || !(fileBytes <= MAX_EXPANSION_FILE_BYTES) || !isSnapshotShaped(parsed)) return undefined;
   return [...pending];
+}
+
+/** #395: Phase B read of a stranded book's `<name>.json`. */
+export type StrandedExpansionRead =
+  | { kind: 'absent' } | { kind: 'unreadable' } | { kind: 'oversize' } | { kind: 'parsed'; value: unknown; bytes: number };
+
+/**
+ * #395: reads `<name>.json` for startup Phase B through one fd (as pdf/doclingHang.ts): O_NOFOLLOW (a symlink is
+ * unreadable), O_NONBLOCK (a FIFO never blocks the boot), regular files only, at most MAX_EXPANSION_FILE_BYTES + 1 bytes
+ * read (until EOF or past the cap), and the decoded size checked against the cap (invalid UTF-8 grows on decode; the
+ * same measure as claimForRenorm and phaseBResumeTargets). Never throws.
+ */
+export async function readStrandedExpansion(jsonPath: string): Promise<StrandedExpansionRead> {
+  let fh: fs.FileHandle | undefined;
+  try {
+    fh = await fs.open(jsonPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    const st = await fh.stat();
+    if (!st.isFile()) return { kind: 'unreadable' };
+    if (st.size > MAX_EXPANSION_FILE_BYTES) return { kind: 'oversize' };
+    const buf = Buffer.alloc(MAX_EXPANSION_FILE_BYTES + 1);
+    let total = 0;
+    while (total < buf.length) {
+      const { bytesRead } = await fh.read(buf, total, buf.length - total, total);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+    }
+    if (total > MAX_EXPANSION_FILE_BYTES) return { kind: 'oversize' };
+    const raw = buf.toString('utf8', 0, total);
+    const bytes = Buffer.byteLength(raw, 'utf8');
+    if (bytes > MAX_EXPANSION_FILE_BYTES) return { kind: 'oversize' };
+    try {
+      return { kind: 'parsed', value: JSON.parse(raw) as unknown, bytes };
+    } catch {
+      return { kind: 'unreadable' };
+    }
+  } catch (err) {
+    return (err as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? { kind: 'absent' } : { kind: 'unreadable' };
+  } finally {
+    await fh?.close().catch(() => undefined);
+  }
+}
+
+/** #395: what startup Phase B does with one stranded book (server.ts logs and applies it). */
+export type PhaseBPlan =
+  | { action: 'status'; status: ReturnType<typeof strandedDoneStatus> }
+  | { action: 'targeted'; categories: CatalogCategory[]; done: CatalogCategory[]; pending: CatalogCategory[] }
+  | { action: 'full'; why: 'absent' | 'unreadable' | 'unusable' };
+
+/**
+ * #395: Phase B for one stranded book. An oversize file gets a full run without being parsed (phaseBResumeTargets
+ * refuses a > cap file as a snapshot too), also when every category would be done: it pays one full extraction.
+ */
+export function phaseBPlan(read: StrandedExpansionRead): PhaseBPlan {
+  if (read.kind === 'absent' || read.kind === 'unreadable') return { action: 'full', why: read.kind };
+  if (read.kind === 'oversize') return { action: 'full', why: 'unusable' };
+  const meta = isPlainObject(read.value) && Object.hasOwn(read.value, 'extraction_metadata') ? read.value.extraction_metadata : undefined;
+  const { done, pending } = phaseBSplit(meta);
+  if (pending.length === 0) return { action: 'status', status: strandedDoneStatus(read.value) };
+  const categories = phaseBResumeTargets(read.value, pending, read.bytes);
+  return categories ? { action: 'targeted', categories, done, pending } : { action: 'full', why: 'unusable' };
 }
 
 /** #364: the one Phase B resume call (server.ts); always passes PHASE_B_RESUME_OPTIONS. */

@@ -178,8 +178,6 @@ export const doclingSlot = new FifoSlot('doclingSlot', DOCLING_SLOT_WAIT_MS);
 // Campaign slot: a semaphore of 1 with no queue (O17)
 // ---------------------------------------------------------------------------------------------------------------
 
-export type TryRunResult<T> = { status: 'ok'; value: T } | { status: 'busy' };
-
 class NoQueueSlot {
   private holderCount = 0;
 
@@ -192,8 +190,9 @@ class NoQueueSlot {
     this.holderCount = 0;
   }
 
-  /** Runs `fn` when free (released in `finally`); otherwise returns `{ status: 'busy' }` synchronously. */
-  tryRun<T>(fn: () => Promise<T> | T): Promise<TryRunResult<T>> | { status: 'busy' } {
+  /** Runs `fn` when free (released in `finally`); otherwise returns `{ status: 'busy' }` synchronously. The Promise
+   *  resolves `ok` or rejects with `fn`'s error; it never resolves `busy` (#395). */
+  tryRun<T>(fn: () => Promise<T> | T): Promise<{ status: 'ok'; value: T }> | { status: 'busy' } {
     if (this.holderCount > 0) return { status: 'busy' };
     this.holderCount++;
     return (async () => {

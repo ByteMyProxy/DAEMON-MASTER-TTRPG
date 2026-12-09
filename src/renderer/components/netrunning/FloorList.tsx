@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion'
 import type { NetFloor } from '@shared/types/netrun'
 import { FloorRow } from './FloorRow'
+import { summarizeFloor } from './floorSummary'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
   return (
@@ -38,33 +39,6 @@ function getFloorStatus(
   if (visitedFloors.includes(floorIndex)) return hasActiveIce ? 'revealed' : (hasBypassedIce ? 'bypassed' : 'cleared')
   if (scoutedFloors.includes(String(floor.level))) return 'scouted'
   return 'hidden'
-}
-
-const ICE_STATUS_TAG: Record<string, string> = {
-  active: 'ACTIVE',
-  bypassed: 'BYPSD',
-  derezzed: 'DRZD',
-  not_encountered: '',
-}
-
-function summarizeFloor(floor: NetFloor): string | null {
-  const parts: string[] = []
-  if (floor.ice.length > 0) {
-    const iceDesc = floor.ice.map((ic) => {
-      const tag = ic.status === 'active' && ic.pursuing === true
-        ? 'PRSNG'
-        : (ICE_STATUS_TAG[ic.status] ?? '')
-      return tag ? `${ic.name}[${tag}]` : ic.name
-    })
-    parts.push(iceDesc.join(', '))
-  }
-  if (floor.files && floor.files.length > 0) {
-    parts.push(`Files: ${floor.files.length}`)
-  }
-  if (floor.controls && floor.controls.length > 0) {
-    parts.push(`Controls: ${floor.controls.length}`)
-  }
-  return parts.length > 0 ? parts.join(' | ') : null
 }
 
 export function FloorList({ floors, currentFloor, visitedFloors, scoutedFloors, onNavigate }: FloorListProps) {

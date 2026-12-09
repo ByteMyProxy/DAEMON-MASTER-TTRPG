@@ -11,14 +11,15 @@ export const UPGRADE_MAX_ATTEMPTS = 3;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const own = (o: Record<string, unknown>, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
 
-/** `extraction_metadata.upgrade_attempts` when it is `{ version, count }` with finite numbers, else undefined. */
+const isCountInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+/** `extraction_metadata.upgrade_attempts` when it is `{ version, count }` with non-negative safe integers, else undefined (#395). */
 export function readUpgradeAttempts(meta: unknown): { version: number; count: number } | undefined {
   const a = isRecord(meta) ? own(meta, 'upgrade_attempts') : undefined;
   if (!isRecord(a)) return undefined;
   const version = own(a, 'version');
   const count = own(a, 'count');
-  return typeof version === 'number' && Number.isFinite(version) && typeof count === 'number' && Number.isFinite(count)
-    ? { version, count } : undefined;
+  return isCountInt(version) && isCountInt(count) ? { version, count } : undefined;
 }
 
 /**

@@ -1,11 +1,15 @@
 import { motion } from 'framer-motion'
+import type { NetFloor } from '@shared/types/netrun'
+import { pursuitSummary, pursuitText } from '@shared/data/pursuit'
 
 interface ICEPursuitBannerProps {
-  pursuingIce: string[]
+  floors: NetFloor[]
 }
 
-export function ICEPursuitBanner({ pursuingIce }: ICEPursuitBannerProps) {
-  if (pursuingIce.length === 0) return null
+/** #395: the first 20 pursuing names plus the count of the rest (every pursuer still acts). */
+export function ICEPursuitBanner({ floors }: ICEPursuitBannerProps) {
+  const { names, more } = pursuitSummary(floors)
+  if (names.length === 0) return null
 
   return (
     <motion.div
@@ -22,7 +26,7 @@ export function ICEPursuitBanner({ pursuingIce }: ICEPursuitBannerProps) {
         &#9650; Pursuit
       </motion.span>
       <span className="text-[#8BBFD4]">
-        {pursuingIce.join(', ')}
+        {pursuitText(names, more)}
       </span>
     </motion.div>
   )

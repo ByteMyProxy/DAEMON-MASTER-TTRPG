@@ -27,6 +27,7 @@ import { projectFilename } from '../utils/projectFilename.js';
 import {
   rejectIfDeleting, rejectIfDeletingName, beginIngest, endIngest, isIngestingName, rejectIfPdfEdition,
   SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_REINDEX_DISABLED_ERROR,
+  beginDelete, endDelete, isDeleting, isIngesting, campaignIngestName, DOCUMENT_DELETING_ERROR, DOCUMENT_INGEST_IN_PROGRESS_ERROR,
 } from '../utils/extractionGuard.js';
 
 const uploadDir = process.env.UPLOAD_TEMP_DIR || './temp-uploads';
@@ -215,17 +216,22 @@ router.post('/upload',
       const documentId = uuidv4();
       const doProcess = async (): Promise<Awaited<ReturnType<typeof svc.markdownExtractor.processUpload>>> => {
         // SEC (#289, #273 §5.1): the guards and the claim run inside the slot, with no await before processUpload.
+        let claimed = false;
         if (sourceName) {
           if (isIngestingName(sourceName)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
           rejectIfDeletingName(sourceName);
           // #438 item 6: never ingest markdown next to a PDF edition of the name (as /api/sourcebooks/import).
           rejectIfPdfEdition(svc.db, sourceName);
           beginIngest(documentId, sourceName);
+        } else {
+          // #395: a campaign upload claims its row id, so a campaign DELETE of the row refuses until it settles
+          beginIngest(documentId, campaignIngestName(documentId));
         }
+        claimed = true;
         try {
           return await svc.markdownExtractor.processUpload(scope, campaignId, sourceName, filePath, originalname, fileSize, documentId, { blockNonce: null });
         } finally {
-          if (sourceName) endIngest(documentId);
+          if (claimed) endIngest(documentId);
         }
       };
       let result: Awaited<ReturnType<typeof svc.markdownExtractor.processUpload>>;
@@ -244,9 +250,7 @@ router.post('/upload',
           busy(res);
           return;
         }
-        const r = await run;
-        if (r.status !== 'ok') { busy(res); return; }
-        result = r.value;
+        result = (await run).value;
       }
 
       res.status(201).json({
@@ -310,17 +314,25 @@ router.post('/documents/:id/vectorize',
         if (bytes > chunkCap) throw new PayloadTooLargeError(MD_TOO_LARGE_MESSAGE);
         const chunks = await svc.pdfExtractor.getChunks(documentId);
         // SEC (#289 N-1/N-2): no await from here to vectorizeDocument's synchronous status claim
+        // #395: the row is re-read for both scopes, so a DELETE that finished during getDocument/getChunks answers 404
+        // here instead of having its vectors re-added
+        const live = svc.db.getDatabase().prepare('SELECT enabled FROM documents WHERE id = ?').get(documentId) as { enabled: number } | undefined;
+        if (!live) throw new NotFoundError('Document');
+        let claimed = false;
         if (isGlobal) {
           // #438 item 7: a disabled book stays offline here too (this path runs the same LLM chunk classification as
           // re-index); `enabled` is read now, synchronously with the claim below.
-          const live = svc.db.getDatabase().prepare('SELECT enabled FROM documents WHERE id = ?').get(documentId) as { enabled: number } | undefined;
-          if (!live) throw new NotFoundError('Document');
           if (live.enabled === 0) throw new ConflictError(SOURCEBOOK_REINDEX_DISABLED_ERROR);
           if (isIngestingName(current.source_name!)) throw new ConflictError(SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR);
           rejectIfDeleting(current.id);
           rejectIfDeletingName(current.source_name!);
           beginIngest(current.id, current.source_name!);
+        } else {
+          // #395: a campaign DELETE in flight holds the row id; otherwise claim it so that DELETE refuses until this settles
+          if (isDeleting(current.id)) throw new ConflictError(DOCUMENT_DELETING_ERROR);
+          beginIngest(current.id, campaignIngestName(current.id));
         }
+        claimed = true;
         try {
           await svc.vectorService.vectorizeDocument(
             collectionTarget,
@@ -331,7 +343,7 @@ router.post('/documents/:id/vectorize',
             { restoreStatusIfUnavailable: true }
           );
         } finally {
-          if (isGlobal) endIngest(current.id);
+          if (claimed) endIngest(current.id);
         }
         return chunks.length;
       };
@@ -343,9 +355,7 @@ router.post('/documents/:id/vectorize',
       } else {
         const run = campaignIndexSlot.tryRun(doVectorize);
         if (!(run instanceof Promise)) { busy(res); return; }
-        const r = await run;
-        if (r.status !== 'ok') { busy(res); return; }
-        vectorized = r.value;
+        vectorized = (await run).value;
       }
 
       res.json({
@@ -451,24 +461,33 @@ router.delete('/documents/:id', async (req: Request, res: Response, next: NextFu
     }
     const deleteTarget: CollectionTarget = { scope: 'campaign', campaignId: document.campaign_id };
 
-    await svc.vectorService.removeDocument(deleteTarget, documentId);
-
-    // Type-aware deletion: PDFs have disk files, markdown documents don't
-    if (document.source_type === 'pdf') {
-      await svc.pdfExtractor.deleteDocument(documentId);
-    } else {
-      // Markdown documents: delete DB record only (no disk file to clean up)
-      svc.db.getDatabase().prepare(
-        'DELETE FROM documents WHERE id = ?'
-      ).run(documentId);
-    }
-    // #332 (S5): both branches removed the row (and its regions, ON DELETE CASCADE); orphaned answers go with it
-    sweepOrphanAnswers(svc.db.getDatabase());
-    // #335 (C4): campaign rows carry no kept PDF; no claim source here, so every sha counts as claimed (orphan results only)
+    // #395: synchronous after the last await: refuse while the row's own upload/vectorize runs, else claim the delete
+    // (a campaign vectorize refuses while it is held)
+    if (isIngesting(documentId)) throw new ConflictError(DOCUMENT_INGEST_IN_PROGRESS_ERROR);
+    if (isDeleting(documentId)) throw new ConflictError(DOCUMENT_DELETING_ERROR);
+    beginDelete(documentId, campaignIngestName(documentId));
     try {
-      sweepOrphanOcr(svc.db.getDatabase(), {});
-    } catch {
-      console.warn('[ocr] orphan sweep failed');
+      await svc.vectorService.removeDocument(deleteTarget, documentId);
+
+      // Type-aware deletion: PDFs have disk files, markdown documents don't
+      if (document.source_type === 'pdf') {
+        await svc.pdfExtractor.deleteDocument(documentId);
+      } else {
+        // Markdown documents: delete DB record only (no disk file to clean up)
+        svc.db.getDatabase().prepare(
+          'DELETE FROM documents WHERE id = ?'
+        ).run(documentId);
+      }
+      // #332 (S5): both branches removed the row (and its regions, ON DELETE CASCADE); orphaned answers go with it
+      sweepOrphanAnswers(svc.db.getDatabase());
+      // #335 (C4): campaign rows carry no kept PDF; no claim source here, so every sha counts as claimed (orphan results only)
+      try {
+        sweepOrphanOcr(svc.db.getDatabase(), {});
+      } catch {
+        console.warn('[ocr] orphan sweep failed');
+      }
+    } finally {
+      endDelete(documentId, campaignIngestName(documentId));
     }
 
     res.status(204).send();

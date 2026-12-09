@@ -2,7 +2,8 @@
 // Expected values are hand-written from the plan.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Ajv from 'ajv';
-import { NetrunningService } from './NetrunningService.js';
+import { NetrunningService, ICE_NODE_ID_MISSING_ERROR } from './NetrunningService.js';
+import { ConflictError } from '../../../shared/errors.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -576,6 +577,27 @@ describe('ICE identity and pursuit (#369)', () => {
       ]);
       for (const e of stats) { expect(e.value).toBeGreaterThanOrEqual(1); expect(e.value).toBeLessThanOrEqual(6); }
       expect(ctx.read().netrun_state.turn_number).toBe(6);
+    });
+
+    it('#395 (guard): 25 pursuing nodes all attack at end of turn (RAW); pursuing_ice holds the first 20', async () => {
+      const asps = (n: number) => Array.from({ length: n }, () => ice('Asp', 'asp', 'active'));
+      const ctx = await startLayout([asps(9), asps(9), asps(7), []]);
+      const ws = ctx.read();
+      for (const f of ws.netrun_state.floors) for (const n of f.ice) n.pursuing = true;
+      ctx.write(ws);
+      const state = await service.endTurn(ctx.id);
+      expect(state.encounter_log.filter((l) => l.startsWith('PURSUIT ATTACK — Asp'))).toHaveLength(25);
+      expect(state.pursuing_ice).toEqual(Array.from({ length: 20 }, () => 'Asp'));
+      expect(pursuingIds(state)).toHaveLength(25);
+    });
+
+    it('#395: a node without an id is a 409 (bad stored state), never a plain Error', () => {
+      const call = () => (service as unknown as { nodeId(n: unknown): string }).nodeId({ name: 'X' });
+      let caught: unknown;
+      try { call(); } catch (e) { caught = e; }
+      expect(caught).toBeInstanceOf(ConflictError);
+      expect((caught as ConflictError).statusCode).toBe(409);
+      expect((caught as ConflictError).message).toBe(ICE_NODE_ID_MISSING_ERROR);
     });
 
     /** A dive with 20 distinct seeded effects and (optionally) a pursuing Skunk whose hit would add a 21st key. */

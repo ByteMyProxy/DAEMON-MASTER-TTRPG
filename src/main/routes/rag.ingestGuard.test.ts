@@ -43,7 +43,7 @@ import {
   INDEXING_SLOT_ROUTE_WAIT_MS, INDEXING_SLOT_WAIT_MS, MAX_CAMPAIGN_CHUNK_BYTES, MAX_INDEX_CHUNK_BYTES, MAX_INDEX_MD_BYTES,
   MAX_RAG_UPLOADS_IN_FLIGHT, RAG_UPLOAD_BODY_TIMEOUT_MS,
 } from '../services/recovery/caps.js';
-import { beginIngest, endIngest, isIngestingName } from '../utils/extractionGuard.js';
+import { beginIngest, endIngest, isIngesting, isIngestingName, DOCUMENT_DELETING_ERROR, DOCUMENT_INGEST_IN_PROGRESS_ERROR } from '../utils/extractionGuard.js';
 import { SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR, SOURCEBOOK_REINDEX_DISABLED_ERROR } from '../utils/extractionGuard.js';
 
 const UPLOAD_DIR = process.env.UPLOAD_TEMP_DIR!;
@@ -174,8 +174,10 @@ beforeEach(async () => {
       getDocument: vi.fn(async (id: string) => db.getDatabase().prepare('SELECT * FROM documents WHERE id = ?').get(id) ?? null),
       getChunks: vi.fn(async (id: string) => db.getDatabase().prepare('SELECT * FROM text_chunks WHERE document_id = ?').all(id)),
     },
-    vectorService: { vectorizeDocument: vi.fn(async () => undefined) },
+    vectorService: { vectorizeDocument: vi.fn(async () => undefined), removeDocument: vi.fn(async () => undefined) },
   };
+  // #395: campaign DELETE removes the row (source_type defaults to 'pdf', so the pdfExtractor branch runs)
+  svc.pdfExtractor.deleteDocument = vi.fn(async (id: string) => { db.getDatabase().prepare('DELETE FROM documents WHERE id = ?').run(id); });
   app = makeApp();
   ragUploadGate._reset();
   indexingSlot._reset();
@@ -817,3 +819,104 @@ describe('#373 deterministic upload cleanup and gate reset', () => {
     ragUploadGate._reset();
   });
 });
+
+// #395 item 9b: campaign-scope upload and manual vectorize claim their row id; a campaign DELETE refuses while the id is
+// ingesting and holds a delete claim that a campaign vectorize refuses. Master baseline (measured before the change):
+// DELETE mid-upload answered 204, and a vectorize during or after a campaign DELETE re-added vectors.
+describe('campaign document claims (#395)', () => {
+  const deleteReq = (id: string) => request(app).delete(`/api/rag/documents/${id}`).then((res) => res);
+  const rowExists = (id: string) => db.getDatabase().prepare('SELECT 1 FROM documents WHERE id = ?').get(id) !== undefined;
+
+  /** A campaign upload whose processUpload inserts its row, then waits until released. */
+  function gatedUpload() {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let docId = '';
+    svc.markdownExtractor.processUpload.mockImplementationOnce(async (...args: unknown[]) => {
+      docId = args[6] as string;
+      seedDoc('campaign', docId);
+      await fs.promises.unlink(args[3] as string).catch(() => undefined);
+      await gate;
+      return { document: { id: docId }, chunks: [{ id: 'c' }] };
+    });
+    const pending = uploadReq('campaign', Buffer.from('# md\n\ntext'));
+    return { pending, release, id: () => docId };
+  }
+
+  it('DELETE of a campaign document whose upload is still running answers 409; after the upload it answers 204', async () => {
+    const up = gatedUpload();
+    await waitFor(() => up.id() !== '');
+    const mid = await deleteReq(up.id());
+    expect(mid.status).toBe(409);
+    expect(mid.body).toEqual({ error: DOCUMENT_INGEST_IN_PROGRESS_ERROR });
+    expect(svc.vectorService.removeDocument).not.toHaveBeenCalled();
+    expect(rowExists(up.id())).toBe(true);
+    up.release();
+    expect((await up.pending).status).toBe(201);
+    expect((await deleteReq(up.id())).status).toBe(204);
+    expect(rowExists(up.id())).toBe(false);
+  });
+
+  it('a campaign vectorize during a campaign DELETE answers 409 and never vectorizes', async () => {
+    const id = '66666666-6666-4666-8666-666666666666';
+    seedDoc('campaign', id);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    svc.vectorService.removeDocument.mockImplementationOnce(async () => { await gate; });
+    const del = deleteReq(id);
+    await waitFor(() => svc.vectorService.removeDocument.mock.calls.length > 0);
+    const vec = await vectorizeReq(id);
+    expect(vec.status).toBe(409);
+    expect(vec.body).toEqual({ error: DOCUMENT_DELETING_ERROR });
+    expect(svc.vectorService.vectorizeDocument).not.toHaveBeenCalled();
+    release();
+    expect((await del).status).toBe(204);
+  });
+
+  it('a campaign DELETE that finishes while a vectorize reads its chunks: the vectorize answers 404 and adds no vectors', async () => {
+    const id = '77777777-7777-4777-8777-777777777777';
+    seedDoc('campaign', id);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    svc.pdfExtractor.getChunks.mockImplementationOnce(async (docId: string) => {
+      const rows = db.getDatabase().prepare('SELECT * FROM text_chunks WHERE document_id = ?').all(docId);
+      await gate;
+      return rows;
+    });
+    const vec = vectorizeReq(id);
+    await waitFor(() => svc.pdfExtractor.getChunks.mock.calls.length > 0);
+    expect((await deleteReq(id)).status).toBe(204);
+    release();
+    const res = await vec;
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Document not found' });
+    expect(svc.vectorService.vectorizeDocument).not.toHaveBeenCalled();
+  });
+
+  it('(guard) a refused vectorize never releases the upload\'s claim', async () => {
+    const up = gatedUpload();
+    await waitFor(() => up.id() !== '');
+    const id = up.id();
+    const vec = await vectorizeReq(id);
+    expect([409, 503]).toContain(vec.status);
+    expect(isIngesting(id)).toBe(true);
+    expect((await deleteReq(id)).status).toBe(409);
+    up.release();
+    expect((await up.pending).status).toBe(201);
+    expect(isIngesting(id)).toBe(false);
+  });
+
+  it('(guard) an upload that throws releases its claim', async () => {
+    let docId = '';
+    svc.markdownExtractor.processUpload.mockImplementationOnce(async (...args: unknown[]) => {
+      docId = args[6] as string;
+      await fs.promises.unlink(args[3] as string).catch(() => undefined);
+      throw new Error('boom');
+    });
+    const res = await uploadReq('campaign', Buffer.from('# md\n\ntext'));
+    expect(res.status).toBe(500);
+    expect(docId).not.toBe('');
+    expect(isIngesting(docId)).toBe(false);
+  });
+});
+

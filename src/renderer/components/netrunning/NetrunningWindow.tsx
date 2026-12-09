@@ -121,7 +121,7 @@ export function NetrunningWindow() {
       />
 
       {/* ICE Pursuit Banner */}
-      <ICEPursuitBanner pursuingIce={state.pursuing_ice} />
+      <ICEPursuitBanner floors={state.floors} />
 
       {/* Main body - two columns */}
       <div className="flex flex-1 overflow-hidden z-10">

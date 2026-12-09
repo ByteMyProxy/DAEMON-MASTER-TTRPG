@@ -79,7 +79,7 @@ import beatChartRoutes from './routes/beat-chart.js';
 import { getDataDir } from './utils/dataDir.js';
 import { isDeleting, isDeletingName, deleteBlocker } from './utils/extractionGuard.js';
 import {
-  claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, phaseBResumeTargets, resumeStrandedExtraction,
+  claimForRenorm, phaseBPlan, readStrandedExpansion, pickRenormRows, readStagingHash, resumeStrandedExtraction,
   runOutageRetries, runRenormJob, type PhaseCState, type RenormJob,
 } from './utils/startupExtraction.js';
 import { STAGING_MISSING_MESSAGE, gameDataMessageUpdate } from './utils/expansionMetadata.js';
@@ -474,6 +474,8 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
     // Every catalog category (phaseBSplit); a file from before lifepath (#260) resumes lifepath only.
     // A resume keeps a failed or empty category's previous rows (#364): any readable file gives a targeted run over its
     // non-`success` categories (phaseBResumeTargets), run through resumeStrandedExtraction.
+    // #395: <name>.json is read through one fd (readStrandedExpansion) and the decision is phaseBPlan's; an oversize file
+    // gets a full run without being parsed.
     for (const doc of strandedExtracting) {
       let stagingFilePath: string;
       try { stagingFilePath = confinedPath(stagingDir, path.basename(doc.source_name) + '.md'); } catch { continue; }
@@ -506,31 +508,29 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
       let jsonPath: string | null = null;
       try { jsonPath = confinedPath(expansionDir, doc.source_name + '.json'); } catch { /* escapes: full extraction */ }
       if (jsonPath) {
-        try {
-          const raw = await fs.readFile(jsonPath, 'utf-8');
-          const parsedFile = JSON.parse(raw) as { extraction_metadata?: Record<string, { status?: string }> };
-          const { done: doneCats, pending: pendingCats } = phaseBSplit(parsedFile?.extraction_metadata);
-          if (pendingCats.length === 0) {
-            if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
-            // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285), unless its reconciled metadata shows a loss (extraction_failed, #307).
-            // #415: a stale game-data owned error_message (outage texts included) is cleared, as at the end of a run.
-            const message = gameDataMessageUpdate(null);
-            db.getDatabase()
-              .prepare(`UPDATE documents SET game_data_status = ?, ${message.sql} WHERE id = ?`)
-              .run(strandedDoneStatus(parsedFile), ...message.params, doc.id);
-            console.log(`[Server] Stranded-extracting ${sanitizeLog(doc.source_name)}: all categories already complete, status corrected`); // nosemgrep: unsafe-formatstring
-            continue;
-          }
-          targetCategories = phaseBResumeTargets(parsedFile, pendingCats, Buffer.byteLength(raw, 'utf8'));
-          if (!targetCategories) {
-            console.log(`[Server] Resuming full extraction for ${sanitizeLog(doc.source_name)}: expansion data unusable as a snapshot`); // nosemgrep: unsafe-formatstring
-          } else if (doneCats.length > 0) {
-            console.log(`[Server] Resuming partial extraction for ${sanitizeLog(doc.source_name)}: keeping [${doneCats.join(', ')}], re-extracting [${pendingCats.join(', ')}]`); // nosemgrep: unsafe-formatstring
+        // #395: one fd read (no symlink/FIFO, bounded, decoded-size cap); the decision is phaseBPlan's
+        const plan = phaseBPlan(await readStrandedExpansion(jsonPath));
+        if (plan.action === 'status') {
+          if (!strandedRowIdle(db, doc.id, doc.source_name, 'extracting')) continue;
+          // All categories already done — just fix the stuck status. A file with no items at all is no_game_data (#285), unless its reconciled metadata shows a loss (extraction_failed, #307).
+          // #415: a stale game-data owned error_message (outage texts included) is cleared, as at the end of a run.
+          const message = gameDataMessageUpdate(null);
+          db.getDatabase()
+            .prepare(`UPDATE documents SET game_data_status = ?, ${message.sql} WHERE id = ?`)
+            .run(plan.status, ...message.params, doc.id);
+          console.log(`[Server] Stranded-extracting ${sanitizeLog(doc.source_name)}: all categories already complete, status corrected`); // nosemgrep: unsafe-formatstring
+          continue;
+        }
+        if (plan.action === 'targeted') {
+          targetCategories = plan.categories;
+          if (plan.done.length > 0) {
+            console.log(`[Server] Resuming partial extraction for ${sanitizeLog(doc.source_name)}: keeping [${plan.done.join(', ')}], re-extracting [${plan.pending.join(', ')}]`); // nosemgrep: unsafe-formatstring
           } else {
             console.log(`[Server] Resuming extraction of every category for ${sanitizeLog(doc.source_name)}: none completed; previous rows kept on failure`); // nosemgrep: unsafe-formatstring
           }
-        } catch (err) {
-          const why = (err as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'no prior expansion data' : 'expansion data unreadable';
+        } else {
+          const why = plan.why === 'unusable' ? 'expansion data unusable as a snapshot'
+            : plan.why === 'absent' ? 'no prior expansion data' : 'expansion data unreadable';
           console.log(`[Server] Resuming full extraction for ${sanitizeLog(doc.source_name)}: ${why}`); // nosemgrep: unsafe-formatstring
         }
       }

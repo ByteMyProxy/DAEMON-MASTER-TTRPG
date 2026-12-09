@@ -301,8 +301,8 @@ export class VectorizationService {
    * off switch and the per-run call ceiling (`classificationGate`), then an all-or-nothing reservation from the
    * per-day call budget (`reserveClassifyCalls`). A refusal logs one fixed line and classifies nothing (the import
    * itself completes; NULL is handled by search). A batch that fails once started leaves its chunks NULL; they count
-   * again, inside the budget, on the next run. Two concurrent manual vectorizes of one campaign document (no ingest
-   * claim for campaign scope) can both see the same NULL chunks and both reserve; the daily budget still bounds that.
+   * again, inside the budget, on the next run. Campaign-scope vectorizes run one at a time (`campaignIndexSlot`) and,
+   * since #395, under the document's ingest claim; the daily budget bounds any repeat reservation over the same chunks.
    * #436: the off switch is checked before planning (no pass over the book when off); the call count is the number of
    * byte-packed batches (`planClassifyBatches`), which stays ceil(pending / 50) because items are bounded (A1).
    */
