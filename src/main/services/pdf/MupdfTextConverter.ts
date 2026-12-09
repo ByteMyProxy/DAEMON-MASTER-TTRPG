@@ -1,4 +1,4 @@
-// #423: the fallback converter (no Docling sidecar, no Claude CLI, or `PDF_CONVERTER=pdf-parse`). Replaces the
+// #423: the fallback converter (no Docling sidecar configured, or `PDF_CONVERTER=pdf-parse`; #458). Replaces the
 // pdf-parse converter: page text comes from the isolated mupdf page-text child (`pagetext.child.ts`), so neither
 // pdfjs-dist nor @napi-rs/canvas is loaded and no PDF is parsed in the backend process.
 import path from 'path';

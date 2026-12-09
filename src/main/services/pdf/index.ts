@@ -1,22 +1,10 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import type { PdfConverter } from './PdfConverter.js';
-
-const execFileAsync = promisify(execFile);
-
-async function isClaudeAvailable(): Promise<boolean> {
-  try {
-    await execFileAsync('claude', ['--version'], { timeout: 5000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * #333: the converter kind `createPdfConverter()` selects, from env only (no spawn, no log, no await): the single home
  * of the env precedence rule. `PDF_CONVERTER=pdf-parse` wins over `DOCLING_URL`; `PDF_CONVERTER=docling-http`, or
  * `DOCLING_URL` set and `PDF_CONVERTER` not `claude-docling` (an unrecognised value included), is docling-http.
+ * #458: `claude-docling` is opt-in only (`PDF_CONVERTER=claude-docling`); a `claude` on PATH never selects it.
  */
 export function activeConverterKind(): 'docling-http' | 'other' {
   const envOverride = process.env.PDF_CONVERTER;
@@ -42,14 +30,14 @@ export async function createPdfConverter(): Promise<PdfConverter> {
     return new DoclingHttpConverter();
   }
 
-  if (envOverride === 'claude-docling' || await isClaudeAvailable()) {
+  if (envOverride === 'claude-docling') {
     const { ClaudeDoclingConverter } = await import('./ClaudeDoclingConverter.js');
     console.log('[PdfConverter] Using ClaudeDoclingConverter');
     return new ClaudeDoclingConverter();
   }
 
   const { MupdfTextConverter } = await import('./MupdfTextConverter.js');
-  console.log('[PdfConverter] No sidecar or claude available, falling back to MupdfTextConverter');
+  console.log('[PdfConverter] No Docling sidecar configured, using MupdfTextConverter');
   return new MupdfTextConverter();
 }
 

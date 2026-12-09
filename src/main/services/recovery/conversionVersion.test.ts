@@ -13,6 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { gzipSync } from 'zlib';
 import { createHash } from 'crypto';
+import { spawnSync } from 'child_process';
 
 vi.hoisted(() => {
   process.env.UPLOAD_TEMP_DIR = `${process.env.DATA_DIR}/temp-uploads`;
@@ -426,6 +427,33 @@ describe('#333 P1 conversion stamps', () => {
       expect(activeConverterKind()).toBe(expected);
       const c = await createPdfConverter();
       expect(c.kind === 'docling-http' ? 'docling-http' : 'other').toBe(expected);
+    }
+  });
+
+  it('#458: with no PDF_CONVERTER and no DOCLING_URL, a `claude` on PATH is never auto-selected or spawned: kind pdf-parse; PDF_CONVERTER=claude-docling still gives kind claude-docling', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const binDir = fs.mkdtempSync(path.join(DATA_DIR, 'fake-claude-'));
+    const marker = path.join(binDir, 'spawned');
+    fs.writeFileSync(path.join(binDir, 'claude'), `#!/bin/sh\ntouch '${marker}'\nexit 0\n`, { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    try {
+      process.env.PATH = `${binDir}${path.delimiter}${savedPath ?? ''}`;
+      // The fake must be runnable here, or the assertions below could pass on a host where no `claude` can run.
+      expect(spawnSync('claude', ['--version']).status).toBe(0);
+      expect(fs.existsSync(marker)).toBe(true);
+      fs.unlinkSync(marker);
+
+      setEnv({});
+      expect(activeConverterKind()).toBe('other');
+      const c = await createPdfConverter();
+      expect(c.kind).toBe('pdf-parse');
+      expect(fs.existsSync(marker)).toBe(false);
+
+      setEnv({ PDF_CONVERTER: 'claude-docling' });
+      expect((await createPdfConverter()).kind).toBe('claude-docling');
+    } finally {
+      process.env.PATH = savedPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
     }
   });
 
