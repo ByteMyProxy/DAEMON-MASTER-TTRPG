@@ -298,7 +298,7 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
     await run;
   });
 
-  it('final review N2: lifepath tables are kept whole: a previous table the answer also has is not mixed in; another is kept', async () => {
+  it('epic #382: lifepath tables are kept whole: a previous table the answer also has is not mixed in; another is kept', async () => {
     const lp = (table: string, roll_min: number) => ({ table, table_label: table, die: 10, roll_min, roll_max: roll_min + 1, result: `${table} ${roll_min}` });
     const prev = previousFile() as Record<string, any>;
     prev.lifepath = [lp('T', 1), lp('T', 3), lp('T', 5), lp('U', 1)];

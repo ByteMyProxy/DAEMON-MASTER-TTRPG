@@ -7,7 +7,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import { reloadAndSync } from '../services/rag/gameDataSync.js';
 import { rejectIfExtracting, rejectIfDeletingName } from '../utils/extractionGuard.js';
 import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expansionMetadata.js';
-import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, type CatalogCategory } from '../../shared/types/gamedata.js';
+import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, type CatalogCategory } from '../../shared/types/gamedata.js';
 import { COSTED_CATEGORIES } from '../services/extractorRules.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { CATALOG_VALIDATORS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
@@ -493,6 +493,13 @@ router.post('/apply-gamedata-correction', async (req: Request, res: Response, ne
     const candidate = applyFieldPatch(stripProtoKeys(items[idx] as Record<string, unknown>), field, value);
     if (!CATALOG_VALIDATORS[cat](candidate)) {
       res.status(400).json({ error: 'Corrected item failed catalog validation' });
+      return;
+    }
+
+    // #395: a name patch that moves the row to another precedence key must not land behind an earlier source (#374 rule)
+    if (precedenceKey(cat, candidate) !== precedenceKey(cat, stored(idx))
+      && svc.gameDataService.precedenceShadowed(cat, slug, { ...candidate, source: slug })) {
+      res.status(409).json({ error: CORRECTION_SHADOWED_ERROR });
       return;
     }
 

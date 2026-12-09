@@ -1251,7 +1251,12 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
     const arr = parsed[c];
     if (Array.isArray(arr)) items[c] = Object.freeze([...arr]);
     const m = rawMeta?.[c];
-    if (isPlainObject(m)) metadata[c] = Object.freeze({ ...m }) as unknown as ExtractionCategoryMetadata;
+    if (isPlainObject(m)) {
+      const drops = Object.hasOwn(m, 'dropped_routing_items') ? m.dropped_routing_items : undefined;
+      // #395: prior routing drops are projected once here, so every carried/kept/merged path writes the projection
+      const copy = Array.isArray(drops) ? { ...m, dropped_routing_items: projectRoutingDrops(drops) } : { ...m };
+      metadata[c] = Object.freeze(copy) as unknown as ExtractionCategoryMetadata;
+    }
   }
   const stampOf = (k: string): number | undefined => {
     const v = rawMeta && Object.hasOwn(rawMeta, k) ? rawMeta[k] : undefined;
@@ -1859,6 +1864,52 @@ type RoutingDrop = { name: string; target: string; ajv_errors: string; original_
 /** Entries kept in a merged dropped list (#377); the public projection lists at most this many too. */
 const MAX_MERGED_DROPS = 1000;
 
+/** #395: per-entry bounds of a prior `original_item` (the admin re-extract hint reads string/number fields only). */
+const ORIGINAL_ITEM_MAX_KEYS = 20;
+const ORIGINAL_ITEM_MAX_BYTES = 1024;
+const ORIGINAL_ITEM_KEY_RE = /^[A-Za-z0-9_]{1,50}$/;
+
+/** #395: a prior routing drop read from the file, reduced to the RoutingDrop shape (undefined when a key field is not a string). */
+export function projectRoutingDrop(e: unknown): RoutingDrop | undefined {
+  if (!isPlainObject(e)) return undefined;
+  const field = (k: string): unknown => (Object.hasOwn(e, k) ? e[k] : undefined);
+  const name = field('name');
+  const target = field('target');
+  const ajvErrors = field('ajv_errors');
+  if (typeof name !== 'string' || typeof target !== 'string' || typeof ajvErrors !== 'string') return undefined;
+  const out: RoutingDrop = { name: name.slice(0, 200), target: target.slice(0, 50), ajv_errors: ajvErrors.slice(0, 500) };
+  const orig = field('original_item');
+  if (isPlainObject(orig)) {
+    const item: Record<string, unknown> = Object.create(null);
+    let kept = 0;
+    let bytes = 0;
+    for (const k of Object.keys(orig)) {
+      if (kept >= ORIGINAL_ITEM_MAX_KEYS) break;
+      if (KEY_DENY.has(k) || !ORIGINAL_ITEM_KEY_RE.test(k)) continue;
+      const raw = orig[k];
+      const v = typeof raw === 'string' ? raw.slice(0, 200) : typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined;
+      if (v === undefined) continue;
+      bytes += JSON.stringify(k).length + JSON.stringify(v).length + 2;
+      if (bytes > ORIGINAL_ITEM_MAX_BYTES) break;
+      item[k] = v;
+      kept++;
+    }
+    if (kept > 0) out.original_item = item;
+  }
+  return out;
+}
+
+/** #395: `projectRoutingDrop` over a prior list, invalid entries dropped, at most MAX_MERGED_DROPS kept. */
+export function projectRoutingDrops(drops: readonly unknown[]): RoutingDrop[] {
+  const out: RoutingDrop[] = [];
+  for (const e of drops) {
+    const p = projectRoutingDrop(e);
+    if (p) out.push(p);
+    if (out.length >= MAX_MERGED_DROPS) break;
+  }
+  return out;
+}
+
 /**
  * #377: `{ [key]: previous entries then `added`, de-duplicated (first wins), capped }`, or `{}` when nothing is added.
  * The previous list comes from the file (snapshot entries are frozen top-level only): a non-array is treated as empty,
@@ -2024,7 +2075,7 @@ export class GameDataExtractor {
       // immediately on completion (success or fail) so the progress bar reflects real work.
       const CATEGORY_CONCURRENCY = 2;
       const catResults: Partial<Record<ValidCategory, CategoryResult>> = {};
-      // #415: the breaker is on for every run (supersedes #376 final review N1: an outage run writes nothing).
+      // #415: the breaker is on for every run; an outage run writes nothing (supersedes the #376 rule).
       const llmRun: LlmRunCalls = { attempted: 0, responded: 0, rejected: 0, skipped: 0, tripped: false };
       const catIter = categories[Symbol.iterator]();
 
@@ -2044,7 +2095,7 @@ export class GameDataExtractor {
       // The snapshot freeze is top-level only, so the previous drop lists are validated before they are merged.
       let checkpointChain: Promise<void> = Promise.resolve();
 
-      const writeCheckpoint = (_cat: ValidCategory): void => {
+      const writeCheckpoint = (cat: ValidCategory): void => {
         // Build a fresh checkpoint object from the frozen snapshot + this run's catResults (no disk
         // read: writes are serialised via checkpointChain). Categories outside this run keep their
         // snapshot items and metadata; this run's categories carry metadata only once completed, so
@@ -2080,7 +2131,12 @@ export class GameDataExtractor {
             ckpt.extraction_metadata = meta as unknown as ExtractionMetadata;
             reconcileExpansionMetadata(ckpt, { carried });
             const json = JSON.stringify(ckpt);
-            if (Buffer.byteLength(json, 'utf8') > MAX_EXPANSION_FILE_BYTES) return; // never write an oversized file
+            const bytes = Buffer.byteLength(json, 'utf8');
+            if (bytes > MAX_EXPANSION_FILE_BYTES) { // never write an oversized file; #395: never trimmed either (#359 rule)
+              console.warn('[GameDataExtractor] Checkpoint for %s not written: %d bytes, over the %d-byte cap; previous file kept', // nosemgrep: unsafe-formatstring
+                cat, bytes, MAX_EXPANSION_FILE_BYTES);
+              return;
+            }
             await fs.mkdir(path.dirname(outputPath), { recursive: true });
             await writeFileAtomic(outputPath, json);
           } catch { /* non-fatal — final write at end of extract() is authoritative */ }
@@ -2344,7 +2400,7 @@ export class GameDataExtractor {
         catResults.gear.metadata = {
           ...catResults.gear.metadata,
           count: remainingGear.length,
-          ...(routingDrops.length > 0 ? { dropped_routing_items: routingDrops } : {}),
+          ...(routingDrops.length > 0 ? { dropped_routing_items: routingDrops.slice(0, MAX_MERGED_DROPS) } : {}),
         };
         if (routedUnverified.length > 0 && catResults.programs) {
           const listed = catResults.programs.metadata.unverified_stats_names ?? [];

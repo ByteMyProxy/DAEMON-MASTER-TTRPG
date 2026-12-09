@@ -10,6 +10,7 @@ import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
+import { pursuitSummary } from '../../shared/data/pursuit.js';
 
 const router = Router();
 
@@ -210,6 +211,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             .catch(() => null)
         : null;
 
+      const pursuitMore = pursuitSummary(netrunState.floors).more;
       return {
       available_programs,
       active: netrunState.active,
@@ -222,6 +224,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       net_actions_per_turn: netrunState.net_actions_per_turn,
       brain_damage: netrunState.brain_damage,
       pursuing_ice: netrunState.pursuing_ice,
+      // #395: every pursuer acts; the GM sees the first 20 names (pursuing_ice) and the count of the rest
+      ...(pursuitMore > 0 ? { pursuing_ice_more: pursuitMore } : {}),
       status_effects: netrunState.status_effects,
       programs: netrunState.programs.map(({ name, type, status, rez }) => ({ name, type, status, rez })),
       floors: netrunState.floors.map(({ level, floor_type, ice, files, controls }) => ({

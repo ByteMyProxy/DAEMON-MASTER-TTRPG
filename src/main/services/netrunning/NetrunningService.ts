@@ -8,6 +8,7 @@ import { LLMClient } from '../llm/LLMClient.js';
 import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
+import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -21,6 +22,9 @@ import type { GameDataService } from '../GameDataService.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
+
+/** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
+export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -203,19 +207,19 @@ export class NetrunningService {
     });
   }
 
-  /** Derived pursuit list (#369): one name per flagged active node, in floor order, capped at the schema's 20. */
+  /** Derived pursuit list (#369): one name per flagged active node, in floor order, the first 20 (#395: pursuitSummary). */
   private pursuingNames(floors: NetFloor[]): string[] {
-    return this.pursuers(floors).map(i => i.name).slice(0, 20);
+    return pursuitSummary(floors).names;
   }
 
-  /** Active nodes flagged as pursuing, in floor order (#369). */
+  /** Active nodes flagged as pursuing, in floor order (#369); every one acts at end of turn (RAW, no cap). */
   private pursuers(floors: NetFloor[]): ICENode[] {
-    return floors.flatMap(f => f.ice).filter(i => i.status === 'active' && i.pursuing === true);
+    return floors.flatMap(f => f.ice).filter(isPursuer);
   }
 
-  /** A normalized node's id; every run-state node has one (normalizeFloors), so a missing id is a bug. */
+  /** A normalized node's id; every run-state node has one (normalizeFloors), so a missing id is bad stored state (#395: 409). */
   private nodeId(ice: ICENode): string {
-    if (typeof ice.id !== 'string') throw new Error('ICE node without id');
+    if (typeof ice.id !== 'string') throw new ConflictError(ICE_NODE_ID_MISSING_ERROR);
     return ice.id;
   }
 

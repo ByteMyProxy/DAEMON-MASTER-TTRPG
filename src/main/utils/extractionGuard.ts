@@ -42,6 +42,18 @@ export function rejectIfPdfEdition(db: { getDatabase(): Database.Database }, sou
 /** Fixed 409 text for a DELETE refused while a same-name row (or the row itself) is importing or re-indexing (#289). */
 export const SOURCEBOOK_IMPORT_IN_PROGRESS_ERROR = 'A sourcebook with this name is being imported or re-indexed. Try again when it finishes.';
 
+/** #395: fixed 409 texts of a campaign document's own upload/vectorize vs DELETE claims. */
+export const DOCUMENT_INGEST_IN_PROGRESS_ERROR = 'This document is being indexed. Try again when it finishes.';
+export const DOCUMENT_DELETING_ERROR = 'This document is being deleted.';
+
+/**
+ * #395: the claim name of a campaign document (keyed by its row id). The `:` keeps it outside the sourcebook-name
+ * grammar (`^[a-z0-9-]{1,45}$`), so no sourcebook name check can ever match it.
+ */
+export function campaignIngestName(id: string): string {
+  return `campaign:${id}`;
+}
+
 // SEC (#259, #289): DELETEs in flight, claimed by row id and by source_name. DELETE awaits ChromaDB between its guard and
 // the file unlinks, and the cleanup is keyed by source_name, so anything that would claim, rename or re-create the name's
 // expansion file, staging file or collection in that window must refuse. The name map is refcounted so an unmatched

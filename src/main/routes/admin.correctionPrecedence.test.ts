@@ -191,6 +191,46 @@ describe('apply-gamedata-correction: non-shadowed rows and target selection (#37
   });
 });
 
+// #395 item 3: a name patch that moves the row to a precedence key an earlier source holds is refused like a shadowed row.
+describe('apply-gamedata-correction: a name patch onto an earlier source\'s precedence key (#395)', () => {
+  it('P1 supplement-only skill renamed to the core skill\'s name: 409, nothing stored, no reload', async () => {
+    const t = setup({ [CORE]: { skills: [skill('Athletics', 'core')] }, supp: { skills: [skill('Zero-G Combat', 'z')] } });
+    const reload = vi.spyOn(t.gds, 'reloadGameData');
+    const res = await t.apply({ slug: 'supp', category: 'skills', item_name: 'Zero-G Combat', field: 'name', value: 'Athletics' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SHADOWED });
+    expect(t.suppCorrections()).toHaveLength(0);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('P2 supplement program renamed to a raw core program name (S1b): 409, nothing stored', async () => {
+    const t = setup({ [CORE]: { programs: [program('Sword'), STATLESS_HELLHOUND] }, supp: { programs: [program('Netcutter')] } });
+    const res = await t.apply({ slug: 'supp', category: 'programs', item_name: 'Netcutter', field: 'name', value: 'Hellhound' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: SHADOWED });
+    expect(t.suppCorrections()).toHaveLength(0);
+  });
+
+  it('P3 (guard) supplement skill renamed to an unused name: 200, applied after reload', async () => {
+    const t = setup({ [CORE]: { skills: [skill('Athletics', 'core')] }, supp: { skills: [skill('Zero-G Combat', 'z')] } });
+    const res = await t.apply({ slug: 'supp', category: 'skills', item_name: 'Zero-G Combat', field: 'name', value: 'Void Grappling' });
+    expect(res.status).toBe(200);
+    expect(t.served('skills').some(r => r.source === 'supp' && r.name === 'Void Grappling')).toBe(true);
+  });
+
+  it('P4 (guard) the supplement\'s own winning injury renamed: 200 (location|roll unchanged, no false 409)', async () => {
+    const t = setup({ supp: { 'critical-injuries': [injury('Cracked Ribs', 'body', 5)] } });
+    const res = await t.apply({ slug: 'supp', category: 'critical-injuries', item_name: 'body:Cracked Ribs', field: 'name', value: 'Bruised Ribs' });
+    expect(res.status).toBe(200);
+  });
+
+  it('P5 (guard) the supplement\'s own program "DNA Lock" renamed "DNALock" (same programNameKey): 200', async () => {
+    const t = setup({ supp: { programs: [program('DNA Lock')] } });
+    const res = await t.apply({ slug: 'supp', category: 'programs', item_name: 'DNA Lock', field: 'name', value: 'DNALock' });
+    expect(res.status).toBe(200);
+  });
+});
+
 describe('approve-reextracted-item: shadowed rows answer 409 (#374)', () => {
   it('A1 supplement skill behind a core skill: 409, file unchanged, nothing stored', async () => {
     const t = setup({ [CORE]: { skills: [skill('Athletics', 'core')] }, supp: { skills: [skill('Zero-G Combat', 'z')] } });

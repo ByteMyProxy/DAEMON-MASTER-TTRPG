@@ -232,6 +232,12 @@ describe('public metadata projections (#359)', () => {
     expect(Object.keys(out).sort()).toEqual([...CATS, 'expected_categories', 'extracted_at', 'normalization_version', 'upgrade_version', 'upgrade_attempts'].sort());
   });
 
+  it('#395: projectStatusMetadata omits an upgrade_attempts value that is not non-negative safe integers', () => {
+    const meta = hostile();
+    meta.upgrade_attempts = { version: 5, count: -1 };
+    expect(projectStatusMetadata(meta as never) as Record<string, unknown>).not.toHaveProperty('upgrade_attempts');
+  });
+
   it('every fixed reason template passes unchanged', () => {
     const reasons = [
       "0 items extracted although the document contains this category's table or list",

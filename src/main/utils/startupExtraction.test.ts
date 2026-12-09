@@ -8,8 +8,10 @@ import os from 'os';
 import path from 'path';
 import {
   claimForRenorm, phaseBSplit, strandedDoneStatus, pickRenormRows, readStagingHash, PHASE_B_RESUME_OPTIONS, phaseBResumeTargets,
-  resumeStrandedExtraction, runOutageRetries, runRenormJob, type PhaseCState,
+  resumeStrandedExtraction, runOutageRetries, runRenormJob, type PhaseCState, readStrandedExpansion, phaseBPlan,
 } from './startupExtraction.js';
+import { execFileSync } from 'child_process';
+import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
 import { OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE } from './expansionMetadata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { getDataDir } from './dataDir.js';
@@ -338,11 +340,14 @@ describe('Phase B resume options (#364)', () => {
     expect(Object.isFrozen(PHASE_B_RESUME_OPTIONS)).toBe(true);
   });
 
-  it('server.ts resumes through resumeStrandedExtraction and phaseBResumeTargets, never a bare extract call', () => {
+  it('server.ts resumes through resumeStrandedExtraction and phaseBPlan (phaseBResumeTargets), never a bare extract call', () => {
     const src = fs.readFileSync(path.resolve('src/main/server.ts'), 'utf-8');
     const count = (needle: string) => src.split(needle).length - 1;
     expect(count('resumeStrandedExtraction(gameDataExtractor, doc.id, stagingFilePath, targetCategories)')).toBe(1);
-    expect(count("phaseBResumeTargets(parsedFile, pendingCats, Buffer.byteLength(raw, 'utf8'))")).toBe(1);
+    // #395: the Phase B decision moved into phaseBPlan, which calls phaseBResumeTargets with the decoded size
+    expect(count('phaseBPlan(await readStrandedExpansion(jsonPath))')).toBe(1);
+    const helpers = fs.readFileSync(path.resolve('src/main/utils/startupExtraction.ts'), 'utf-8');
+    expect(helpers.split('phaseBResumeTargets(read.value, pending, read.bytes)').length - 1).toBe(1);
     expect(src).not.toContain('gameDataExtractor.extract(doc.id, stagingFilePath');
   });
 
@@ -539,5 +544,95 @@ describe('claimForRenorm outageRetry mode and Phase C pass 2 (#415)', () => {
       expect(onWrote).toHaveBeenCalledTimes(1);
       expect(rowOf('1').s).toBe('extraction_failed'); // busy: never claimed
     });
+  });
+});
+
+// #395 item 5: Phase B reads <name>.json through one fd (no symlink, no FIFO, bounded, decoded-size cap) and decides in a
+// pure function. Temp files live under the per-file DATA_DIR.
+describe('readStrandedExpansion (#395)', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(getDataDir(), 'stranded-read-')); });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it('a valid JSON file of cap + 1 bytes is oversize (never parsed)', async () => {
+    const p = path.join(dir, 'big.json');
+    const head = '{"a":"';
+    fs.writeFileSync(p, head + 'x'.repeat(MAX_EXPANSION_FILE_BYTES + 1 - head.length - 2) + '"}');
+    expect(fs.statSync(p).size).toBe(MAX_EXPANSION_FILE_BYTES + 1);
+    expect(await readStrandedExpansion(p)).toEqual({ kind: 'oversize' });
+  });
+
+  it('invalid UTF-8 under the cap on disk that decodes over the cap is oversize', async () => {
+    const p = path.join(dir, 'grow.json');
+    const total = MAX_EXPANSION_FILE_BYTES - 10;
+    const body = Buffer.alloc(total - 8, 0xff);
+    fs.writeFileSync(p, Buffer.concat([Buffer.from('{"a":"'), body, Buffer.from('"}')]));
+    expect(fs.statSync(p).size).toBe(total);
+    expect(await readStrandedExpansion(p)).toEqual({ kind: 'oversize' });
+  });
+
+  it('a FIFO is unreadable and returns promptly (never blocks, never parsed)', async () => {
+    const p = path.join(dir, 'fifo.json');
+    execFileSync('mkfifo', [p]); // throws (test fails, never skips) when it cannot be created
+    expect(fs.statSync(p).isFIFO()).toBe(true);
+    expect(await readStrandedExpansion(p)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('a symlink to a valid file is unreadable (O_NOFOLLOW)', async () => {
+    const target = path.join(dir, 'real.json');
+    fs.writeFileSync(target, '{"weapons":[]}');
+    const link = path.join(dir, 'link.json');
+    fs.symlinkSync(target, link);
+    expect(await readStrandedExpansion(link)).toEqual({ kind: 'unreadable' });
+  });
+
+  it('a small valid file is parsed with its decoded byte count; missing is absent; bad JSON is unreadable', async () => {
+    const p = path.join(dir, 'ok.json');
+    const text = '{"name":"\u00e9","x":"é"}';
+    fs.writeFileSync(p, text);
+    expect(await readStrandedExpansion(p)).toEqual({ kind: 'parsed', value: { name: 'é', x: 'é' }, bytes: Buffer.byteLength(text, 'utf8') });
+    expect(await readStrandedExpansion(path.join(dir, 'missing.json'))).toEqual({ kind: 'absent' });
+    const bad = path.join(dir, 'bad.json');
+    fs.writeFileSync(bad, '{bad');
+    expect(await readStrandedExpansion(bad)).toEqual({ kind: 'unreadable' });
+  });
+});
+
+describe('phaseBPlan (#395)', () => {
+  const file = (statusOf: (c: string) => string) => {
+    const meta: Record<string, unknown> = { extracted_at: '2026-01-01T00:00:00.000Z' };
+    const f: Record<string, unknown> = {};
+    for (const c of CATALOG_CATEGORIES) { meta[c] = { status: statusOf(c), count: 0 }; f[c] = []; }
+    f.weapons = [{ name: 'Example Pistol [EXAMPLE]', cost: 10 }];
+    (meta.weapons as Record<string, unknown>).count = 1;
+    f.extraction_metadata = meta;
+    return f;
+  };
+
+  it('oversize -> full run (unusable), even when every category would be done', () => {
+    expect(phaseBPlan({ kind: 'oversize' })).toEqual({ action: 'full', why: 'unusable' });
+  });
+
+  it('absent and unreadable -> full run with that reason', () => {
+    expect(phaseBPlan({ kind: 'absent' })).toEqual({ action: 'full', why: 'absent' });
+    expect(phaseBPlan({ kind: 'unreadable' })).toEqual({ action: 'full', why: 'unreadable' });
+  });
+
+  it('parsed with every category done -> status correction', () => {
+    expect(phaseBPlan({ kind: 'parsed', value: file(() => 'success'), bytes: 100 })).toEqual({ action: 'status', status: 'extraction_complete' });
+  });
+
+  it('parsed with pending categories -> targeted run over them', () => {
+    const f = file(c => (c === 'gear' || c === 'lifepath' ? 'failed' : 'success'));
+    expect(phaseBPlan({ kind: 'parsed', value: f, bytes: 100 })).toEqual({
+      action: 'targeted', categories: ['gear', 'lifepath'],
+      done: CATALOG_CATEGORIES.filter(c => c !== 'gear' && c !== 'lifepath'), pending: ['gear', 'lifepath'],
+    });
+  });
+
+  it('parsed with pending categories but not snapshot-shaped -> full run (unusable)', () => {
+    const f = file(c => (c === 'gear' ? 'failed' : 'success'));
+    f.weapons = 'not-an-array';
+    expect(phaseBPlan({ kind: 'parsed', value: f, bytes: 100 })).toEqual({ action: 'full', why: 'unusable' });
   });
 });

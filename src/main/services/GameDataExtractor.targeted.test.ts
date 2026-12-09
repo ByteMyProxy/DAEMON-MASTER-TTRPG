@@ -505,6 +505,31 @@ describe('targeted re-extract (real fs)', () => {
       expect(routingNames(await runRoutedPartial())).toEqual(['Prev', 'Routed Implant', 'Routed Bike']);
     });
 
+    // #395 item 6: prior routing drops are projected once at snapshot read (known keys, scalar original_item, <= 1000).
+    const LEAKY_PRIOR = { name: 'Prev', target: 'armor', ajv_errors: 'e', extra: 'LEAK', original_item: { name: 'P', nested: { a: 1 }, notes: 'n' } };
+    const PROJECTED_PRIOR = { name: 'Prev', target: 'armor', ajv_errors: 'e', original_item: { name: 'P', notes: 'n' } };
+
+    it('#395: a previous routing entry is written projected, before this run\'s fresh drops', async () => {
+      partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
+      await writeFile(ROPES(), { status: 'success', count: 2, dropped_routing_items: [LEAKY_PRIOR] });
+      const drops = (await runRoutedPartial()).extraction_metadata.gear.dropped_routing_items;
+      expect(drops[0]).toEqual(PROJECTED_PRIOR);
+      expect(drops.slice(1).map((d: { name: string }) => d.name)).toEqual(['Routed Implant', 'Routed Bike']);
+    });
+
+    it('#395: with gear kept and no fresh drops, the previous routing list is written projected and capped at 1000', async () => {
+      const prior = [LEAKY_PRIOR, ...Array.from({ length: 1005 }, (_, i) => ({ name: `Prev ${i}`, target: 'armor', ajv_errors: 'e' }))];
+      await writeFile(ROPES(), { status: 'success', count: 2, dropped_routing_items: prior });
+      const out = await upgradeRun(c => {
+        if (c === 'gear') throw new Error('down');
+        return c === 'cyberware' ? [AUDIO, CHIP] : [];
+      });
+      const drops = out.extraction_metadata.gear.dropped_routing_items;
+      expect(drops).toHaveLength(1000);
+      expect(drops[0]).toEqual(PROJECTED_PRIOR);
+      expect(JSON.stringify(drops)).not.toContain('LEAK');
+    });
+
     it('#377 (T2): a repeated kept run does not grow the list', async () => {
       partialGear([ROUTED_IMPLANT, ROUTED_BIKE]);
       await runRoutedPartial();
@@ -695,7 +720,7 @@ describe('targeted re-extract (real fs)', () => {
       expect(out).toEqual(seamFile());
     });
 
-    it('#415 (supersedes epic #382 final review N1): the breaker is on with no previous rows to keep; the outage writes nothing', async () => {
+    it('#415 (supersedes epic #382 final review): the breaker is on with no previous rows to keep; the outage writes nothing', async () => {
       await fs.writeFile(stagingPath, bigGearDoc(), 'utf-8');
       const f = seamFile();
       f.gear = [];
@@ -1021,7 +1046,31 @@ describe('targeted re-extract (real fs)', () => {
     expect(runs[runs.length - 1][0]).toBe('extraction_complete');
   });
 
-  it('merged output over 5 MB is not written (no checkpoint either); file unchanged', async () => {
+  it('#395: a carried category writes its previous routing drops projected', async () => {
+    const prior = { name: 'Prev', target: 'armor', ajv_errors: 'e', extra: 'LEAK', original_item: { name: 'P', nested: { a: 1 }, notes: 'n' } };
+    const f = existingExpansion();
+    (f.extraction_metadata as Record<string, unknown>).gear = { status: 'success', count: 0, dropped_routing_items: [prior] };
+    await fs.writeFile(outputPath, JSON.stringify(f), 'utf-8');
+    await extract(['weapons'], createRoutedLlm(c => (c === 'weapons' ? [WEAPON] : [])));
+    const out = await readOutput();
+    expect(out.extraction_metadata.gear.dropped_routing_items).toEqual([
+      { name: 'Prev', target: 'armor', ajv_errors: 'e', original_item: { name: 'P', notes: 'n' } },
+    ]);
+  });
+
+  it('#395: a fresh routing drop list is capped at 1000 entries', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    await fs.writeFile(stagingPath, '## Gear\nGear list. Cost: 20eb.', 'utf-8');
+    const gear = Array.from({ length: 1005 }, (_, i) => ({ name: `Routed Item ${i}`, category: 'Armor', sp: 7, penalty: 0, cost: 100, availability: 'premium' }));
+    await new GameDataExtractor(createMockDb() as any, createRoutedLlm(c => (c === 'gear' ? gear : [])) as any)
+      .extract(VALID_UUID, stagingPath, ['gear'], undefined, { maxItemsPerCategory: 2000 });
+    const drops = (await readOutput()).extraction_metadata.gear.dropped_routing_items;
+    expect(drops).toHaveLength(1000);
+    expect(drops[0].ajv_errors).toBe('target category not in this run');
+  });
+
+  it('merged output over 5 MB is not written (no checkpoint either; one fixed log line); file unchanged', async () => {
     const weapons: unknown[] = [];
     const notes = 'w'.repeat(990);
     let doc = existingExpansion({ weapons });
@@ -1034,9 +1083,18 @@ describe('targeted re-extract (real fs)', () => {
     await fs.writeFile(outputPath, original, 'utf-8');
     const gear = Array.from({ length: 400 }, (_, i) => ({ name: `G${i}`, category: 'Gear', cost: 10, availability: 'cheap', description: 'd'.repeat(1900) }));
     const db = createMockDb();
+    const warn = vi.spyOn(console, 'warn');
 
     await expect(extract(['gear'], createRoutedLlm(cat => (cat === 'gear' ? gear : [])), db)).rejects.toThrow();
 
+    // #395 item 1: the skipped checkpoint is logged once, with the category and byte counts only
+    const skips = warn.mock.calls.filter(args => typeof args[0] === 'string' && args[0].includes('Checkpoint for %s not written'));
+    expect(skips).toHaveLength(1);
+    expect(skips[0][0]).toBe('[GameDataExtractor] Checkpoint for %s not written: %d bytes, over the %d-byte cap; previous file kept');
+    expect(skips[0].slice(1, 2)).toEqual(['gear']);
+    expect(skips[0][2]).toBeGreaterThan(MAX_EXPANSION_FILE_BYTES);
+    expect(skips[0][3]).toBe(MAX_EXPANSION_FILE_BYTES);
+    for (const a of skips[0]) for (const needle of ['G0', 'ddd', slug]) expect(String(a)).not.toContain(needle);
     expect(await fs.readFile(outputPath, 'utf-8')).toBe(original);
     const runs = db._runMock.mock.calls as unknown[][];
     expect(runs[runs.length - 1][0]).toBe('error');

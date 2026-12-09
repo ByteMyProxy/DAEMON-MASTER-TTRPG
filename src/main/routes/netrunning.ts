@@ -416,8 +416,13 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
       const { ice_name, pursuing, ice_id } = req.body as { ice_name?: unknown; pursuing?: unknown; ice_id?: unknown };
-      if (typeof ice_name !== 'string' || !ice_name.trim()) {
+      const name = typeof ice_name === 'string' ? ice_name.trim() : '';
+      if (!name) {
         return res.status(400).json({ error: 'ice_name must be a non-empty string' });
+      }
+      // #395: the node-name schema bound (Ajv maxLength counts code points); fixed text, the value is never echoed
+      if ([...name].length > 100) {
+        return res.status(400).json({ error: 'ice_name must be at most 100 characters' });
       }
       if (typeof pursuing !== 'boolean') {
         return res.status(400).json({ error: 'pursuing must be a boolean' });
@@ -426,7 +431,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       if (ice_id !== undefined && (typeof ice_id !== 'string' || !ICE_ID_RE.test(ice_id))) {
         return res.status(400).json({ error: 'ice_id must be a valid ICE id' });
       }
-      const state = await service.updatePursuit(campaignId, ice_name.trim(), pursuing, ice_id);
+      const state = await service.updatePursuit(campaignId, name, pursuing, ice_id);
       res.json({ netrun_state: state });
     } catch (error) {
       next(error);
