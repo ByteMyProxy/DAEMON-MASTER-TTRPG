@@ -708,6 +708,8 @@ app.get('/api/maps/*', readRateLimit);
 app.post('/api/sourcebooks/:id/re-extract', llmRateLimit);
 // #438 item 7: a re-index re-runs LLM chunk classification, so it shares the LLM tier with re-extract
 app.post('/api/sourcebooks/:id/re-index', llmRateLimit);
+// Epic #435 final review: document vectorize runs the same whole-document LLM classification as re-index.
+app.post('/api/rag/documents/:id/vectorize', llmRateLimit);
 app.delete('/api/sourcebooks/:id', writeRateLimit, sourcebookDeleteRateLimit);
 app.delete('/api/sourcebooks/:id/cache', writeRateLimit);
 app.patch('/api/sourcebooks/*', writeRateLimit);

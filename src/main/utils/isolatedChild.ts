@@ -391,7 +391,7 @@ export interface RunIsolatedOptions {
   rssCapBytes?: number;
   /** Watchdog period (default 250 ms). */
   rssPollMs?: number;
-  /** `prlimit --as` (only when the P2 spike passed, appendix §E.3). */
+  /** `prlimit --as`: #437, the compose child only (`utils/prlimit.ts` `composeLimitOpts`); WASM children never. */
   prlimitPath?: string | null;
   asCapBytes?: number;
   /** Defaults to `BOOT_CWD`. */

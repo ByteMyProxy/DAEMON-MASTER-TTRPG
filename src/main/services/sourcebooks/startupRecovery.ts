@@ -487,14 +487,7 @@ export async function runVersionedRebuilds(
           }
           if (conv.status === 'busy') {
             // Docling slot held (e.g. an import at boot): not an attempt; put the marker back as if never tried.
-            unlinkTmpCompanions(deps.dirs, row.source_name);
-            const cur = readSidecar(p.sidecar.final);
-            if (cur) {
-              const next: Record<string, unknown> = { ...cur };
-              if (previousMarker === undefined) delete next.phase_r_partial_retry_version;
-              else next.phase_r_partial_retry_version = previousMarker;
-              writeSidecarSync(p.sidecar.final, next);
-            }
+            restoreMarker(deps, row.source_name, p.sidecar.final, previousMarker);
             continue;
           }
           if (conv.status !== 'ok') {
