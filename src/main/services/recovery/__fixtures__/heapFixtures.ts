@@ -15,15 +15,15 @@ export const t1Table = (rows: number, i: number): string => ['| Item ＃ | Cost 
   ...Array.from({ length: rows }, (_, j) => `| [EXAMPLE] r${j} | ${'v'.repeat(30)} ${i % 10} |`)].join('\n');
 
 export type HeapKind = 'a' | 'b' | 'c' | 'c2' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'i2' | 'i2u' | 'il' | 'jb' | 'jd'
-  | 'jw' | 'jwn' | 'jl' | 'k' | 'k-longpath' | 'k-longH2';
+  | 'jw' | 'jwn' | 'jl' | 'k' | 'k-longpath' | 'k-longH2' | 'bw' | 'bx';
 
 export const HEAP_KINDS: readonly HeapKind[] = ['a', 'b', 'c', 'c2', 'd', 'e', 'f', 'g', 'h', 'i', 'i2', 'i2u', 'il', 'jb',
   'jd', 'jw', 'jwn', 'jl', 'k', 'k-longpath', 'k-longH2'];
 
 export interface HeapFixtureOptions {
-  /** Case (e)'s table count. */
+  /** Case (e)'s table count; case (bx)'s repeated block prefix length (default 250). */
   param?: number;
-  /** il, jl: append one U+FF03 so the string is two-byte; k-longpath, k-longH2: the H1 is made of U+FF34. */
+  /** il, jl: append one U+FF03 so the string is two-byte; bx: one U+FF03 per row; k-longpath, k-longH2: the H1 is made of U+FF34. */
   twoByte?: boolean;
   /** k, k-longpath: heading-cap divisor the H1/H2 count is generated for (default 256, the production divisor). */
   divisor?: number;
@@ -193,6 +193,35 @@ export function heapFixture(kind: HeapKind, target = 20 * MiB, opts: HeapFixture
         const h2 = `[EXAMPLE] H2 ${i} `.padEnd(500, 'U');
         const head = `## ${h2}\n`;
         add(head + '|a|b|c|\n|-|-|-|\n|1|2|3|\n\n' + fillerLine(640 - head.length - 25, i));
+      }
+      break;
+    }
+    // #457: bw and bx are not in HEAP_KINDS, so the frozen indexingIdentity corpus and its 20 MiB A2 heading guard never see
+    // them (one `## Page` per block, far below the cap); the codec gates cover their heap.
+    case 'bw': // per page one recovered table block, 61-column header (prefix > 1200 chars), 40 rows
+      for (let p = 1; bytes < target; p++) {
+        const cols = Array.from({ length: 61 }, (_, c) => c);
+        const inner = [`[Recovered table, PDF p.${p}, high confidence]`,
+          `| ${cols.map((c) => `[EX]c${String(c).padStart(3, '0')}xx`).join(' | ')} |`,
+          `|${cols.map(() => ' --- ').join('|')}|`,
+          ...Array.from({ length: 40 }, (_, r) => `| ${cols.map((c) => String((p + r * 7 + c) % 10)).join(' | ')} |`)];
+        const rid = p.toString(16).padStart(64, '0');
+        add(`## Page ${p}\n<!-- dm:block ${HEAP_NONCE} ${rid} -->\n${inner.join('\n')}\n<!-- /dm:block ${HEAP_NONCE} -->\n`);
+      }
+      break;
+    case 'bx': { // prefix exactly `param` chars (default 250), 40 rows of floor((1199 - P) / 2) + 1 chars: one row per part at
+      // the cap; twoByte: one U+FF03 per row (two-byte md, as neutralisation can emit)
+      const P = param || 250;
+      const W = Math.floor((1199 - P) / 2) + 1;
+      for (let p = 1; bytes < target; p++) {
+        const label = `[Recovered table, PDF p.${p}, high confidence]`;
+        const header = `| ${'[EXAMPLE] h'.padEnd(P - label.length - 11, 'h')} |`;
+        const rows = Array.from({ length: 40 }, (_, r) => {
+          const head = `| [EXAMPLE] ${p}.${r} ${opts.twoByte ? '＃' : 'x'} `;
+          return head + 'v'.repeat(W - head.length - 2) + ' |';
+        });
+        const rid = p.toString(16).padStart(64, '0');
+        add(`## Page ${p}\n<!-- dm:block ${HEAP_NONCE} ${rid} -->\n${[label, header, '|---|', ...rows].join('\n')}\n<!-- /dm:block ${HEAP_NONCE} -->\n`);
       }
       break;
     }

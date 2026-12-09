@@ -12,6 +12,7 @@
  * - `stages`: each stage alone (read+decode, `parseSections`, block scan, `chunkSections`), reporting `live`
  *   (retained after gc), `peak` (max used before any GC in the stage, from `v8.GCProfiler`) and `alloc` (B/md byte).
  * One forced GC runs before the baseline (after the fixture is written), so the fixture string is not counted.
+ * `param=<n>` sets case (e)'s table count and case (bx)'s block prefix length (#457, default 250); `two` makes bx two-byte.
  */
 import v8 from 'node:v8';
 import fs from 'node:fs';

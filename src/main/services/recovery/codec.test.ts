@@ -1241,4 +1241,35 @@ describe('#334 nonce heap cases (plan Phase 1, heap soundness)', () => {
   it('#426 (k-longH2) nonce, two-byte H1 -> mode "off", 1 warn, heap ratio <= 8', () => hostile('k-longH2', N426, true, 'off', 1), 180_000);
   it('#426 (k-longH2) null nonce, one-byte H1 -> heap ratio <= 8', () => hostile('k-longH2', null, false, null, 0), 180_000);
   it('#426 (k-longH2) null nonce, two-byte H1 -> heap ratio <= 8', () => hostile('k-longH2', null, true, null, 0), 180_000);
+
+  // #457 recovered blocks with a wide prefix (synthetic [EXAMPLE] data; bw/bx are outside HEAP_KINDS). The exact chunk count
+  // is asserted with the ratio: the peak is sampled with no forced GC and varies run to run (plan A11). Titles give the
+  // ratios this worker measured (isolated runs); master: bw killed, bx P=600 66 830 chunks (two-byte 11.50, ASCII 7.54).
+  // The cap is 250 (owner decision 2026-12-09): at 300 the P=300 two-byte case read 7.73-7.84 alone and 8.04 once under
+  // the parallel full suite. Recorded only (not gated): bx P=250 two-byte at 32 MiB (MAX_INDEX_MD_BYTES) -> 70 520 chunks,
+  // ratio 7.68, exit 0. The 8 gate never moves; if the P=600 two-byte ratio flakes, rely on its chunk count and keep <= 8
+  // on P=250.
+  const blockCase = (kind: HeapKind, param: number, twoByte: boolean, chunks: number) => {
+    const rep = ok(runNonceHeapCase(kind, param, N426, { twoByte }));
+    expect(rep.mode).toBe('captions');
+    expect(rep.warns).toBe(0);
+    expect(rep.chunks).toBe(chunks);
+    expect(maxRatio(rep)).toBeLessThanOrEqual(caps.HEAP_PER_MD_BYTE);
+  };
+  it('#457: heapFixture bx makes label + header + separator exactly P chars (250, 600) and rows of floor((1199 - P) / 2) + 1 chars (475, 300)', () => {
+    for (const [P, W] of [[250, 475], [600, 300]]) {
+      for (const twoByte of [false, true]) {
+        const lines = heapFixture('bx', 1, { param: P, twoByte }).split('\n');
+        expect(lines.slice(2, 5).join('\n').length).toBe(P);
+        expect(lines[4]).toBe('|---|');
+        expect(lines.slice(5, 45).every((l) => l.length === W)).toBe(true);
+        expect(lines[5].includes('\uFF03')).toBe(twoByte);
+      }
+    }
+  });
+  it('#457 (bw) nonce: 61-column recovered table blocks (prefix > 1200 chars) -> exits 0, 24 349 chunks, heap ratio <= 8 (measured 4.28-4.39)', () => blockCase('bw', 0, false, 24_349), 180_000);
+  it('#457 (bx) nonce, P=600 two-byte: one row per part at the old prefix -> 24 450 chunks, heap ratio <= 8 (measured 7.53-7.72)', () => blockCase('bx', 600, true, 24_450), 180_000);
+  it('#457 (bx) nonce, P=600 ASCII -> 24 600 chunks, heap ratio <= 8 (measured 4.64-4.77)', () => blockCase('bx', 600, false, 24_600), 180_000);
+  it('#457 (bx) nonce, P=250 two-byte (regression guard, cap worst case) -> 44 075 chunks, heap ratio <= 8 (measured 7.40-7.60)', () => blockCase('bx', 250, true, 44_075), 180_000);
+  it('#457 (bx) nonce, P=250 ASCII (regression guard) -> 44 239 chunks, heap ratio <= 8 (measured 4.78-4.85)', () => blockCase('bx', 250, false, 44_239), 180_000);
 });
