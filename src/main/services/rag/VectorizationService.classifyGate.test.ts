@@ -165,14 +165,14 @@ describe('classification spend controls (#340)', () => {
     first.close();
     const second = new DatabaseService(file);
     const raw = second.getDatabase();
-    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(41);
+    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(42);
     expect(raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_classify_day_calls'").get()).toBeTruthy();
     second.close();
   });
 
   it('migration: a fresh DB is at v40 with llm_classify_day_calls', () => {
     const raw = db.getDatabase();
-    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(41);
+    expect((raw.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(42);
     expect(raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_classify_day_calls'").get()).toBeTruthy();
   });
 

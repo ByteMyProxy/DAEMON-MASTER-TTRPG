@@ -3,10 +3,10 @@ import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { updateJson, readJson } from '../../utils/json.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
-import type { ActiveCriticalInjury, CyberpunkCharacter } from '../../../shared/types/character.js';
+import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type {
   CombatResult,
   DeathSaveResult,
@@ -19,11 +19,21 @@ import type {
   TreatInjuryResult,
   RestResult,
   StabilizeResult,
+  CombatantView,
+  DefenseResolution,
+  EncounterView,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
+import {
+  COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, attackSkillLevel, attackStatName, cleanCombatantStats, defenseMode,
+  evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
+} from '../../../shared/combat/combatants.js';
+import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
+import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
+import { EncounterService } from './EncounterService.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import {
   parseTreatmentOptions,
@@ -52,6 +62,58 @@ const MAX_INJURY_PENALTY = 10;
 const MAX_STORED_INJURIES = 22;
 const MAX_INJURY_SAMPLES = 1000;
 const CRITICAL_BONUS_DAMAGE = 5;
+/** Upper bound of a fixed `{ amount }` hit (invented cap, not a rule; guards #472 callers). */
+const MAX_HIT_AMOUNT = 1000;
+
+/** One encounter attack (#272). Attacker STAT/skill and defender values are read on the server, never sent. */
+export interface AttackRequest {
+  encounterId: string;
+  attackerId: string;
+  targetId: string;
+  weaponDamage: string;
+  /** Ranged only: one of RANGED_WEAPON_SKILLS. */
+  weaponSkill?: string;
+  /** Ranged DV; unused when the defender dodges or the attack is a melee kind. */
+  dv?: number;
+  location: 'head' | 'body';
+  attackKind: AttackKind;
+  dodge: boolean;
+  weaponQuality?: 'poor' | 'standard' | 'excellent';
+}
+
+/** What a hit reads from its target (#272 `applyHit`). */
+export interface HitTarget {
+  hp: { current: number; max: number };
+  sources: ArmorSource[];
+  injuries: ActiveCriticalInjury[];
+  /** Running Death Save Penalty (0-50). */
+  deathSavePenalty: number;
+}
+
+export interface HitInput {
+  /** Rolled dice (the caller rolls them; a crit reads them) or a fixed amount (integer 0-1000, never crits). */
+  damage: { rolls: number[]; sides: number } | { amount: number };
+  bypassArmor?: boolean;
+  location: 'head' | 'body';
+  attackKind: AttackKind;
+}
+
+export interface HitOutcome {
+  /** `armor_source` is the covering source's name; `ablated` is left to the caller. */
+  damage: DamageBreakdown;
+  hpAfter: number;
+  injury?: ActiveCriticalInjury;
+  deathSavePenaltyAfter: number;
+  /** The target was Mortally Wounded and damaged (the running penalty rose). */
+  mortal: boolean;
+  /** Damage got through SP: every covering source loses 1. */
+  ablate: boolean;
+}
+
+export interface CombatServiceOptions {
+  /** Tests only (`server.ts` never passes it): runs as the first statement of an attack's atomic unit. */
+  beforeUnit?: (targetKind: 'player' | 'npc') => void;
+}
 
 type InjuryRow = {
   name: string;
@@ -73,8 +135,9 @@ function isIntIn(value: unknown, lo: number, hi: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= lo && value <= hi;
 }
 
-function bumpRunningPenalty(character: CyberpunkCharacter): void {
-  character.death_save_penalty = clampInt(clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY) + 1, 0, MAX_RUNNING_PENALTY);
+/** The running Death Save Penalty after one more step (bounded 0-50). */
+function nextPenalty(n: unknown): number {
+  return clampInt(clampInt(n, 0, MAX_RUNNING_PENALTY) + 1, 0, MAX_RUNNING_PENALTY);
 }
 
 /** 2d6 probability weight of a roll 2-12 (2 and 12 => 1, 7 => 6). */
@@ -97,6 +160,9 @@ export class CombatService {
   private gameDataService: GameDataService;
   private dataDir: string;
   private inventoryService: InventoryService;
+  /** The encounter store (#272); `server.ts` passes the instance the routes use. */
+  readonly encounters: EncounterService;
+  private beforeUnit?: (targetKind: 'player' | 'npc') => void;
 
   constructor(
     db: DatabaseService,
@@ -104,12 +170,16 @@ export class CombatService {
     gameDataService: GameDataService,
     dataDir: string = getDataDir(),
     inventoryService: InventoryService = new InventoryService(db, gameDataService),
+    encounterService: EncounterService = new EncounterService(db),
+    options: CombatServiceOptions = {},
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
     this.gameDataService = gameDataService;
     this.dataDir = dataDir;
     this.inventoryService = inventoryService;
+    this.encounters = encounterService;
+    this.beforeUnit = options.beforeUnit;
   }
 
   private getWorldStatePath(campaignId: string): string {
@@ -207,8 +277,8 @@ export class CombatService {
     return this.injuryRows().find(r => r.location === location && r.name === name);
   }
 
-  private hasActiveInjury(state: WorldState, bodyPart: 'head' | 'body', lowerName: string): boolean {
-    return this.getInjuries(state).some(i =>
+  private hasActiveInjury(injuries: ActiveCriticalInjury[], bodyPart: 'head' | 'body', lowerName: string): boolean {
+    return injuries.some(i =>
       i.body_part === bodyPart && typeof i.name === 'string' && i.name.toLowerCase() === lowerName && injuryEffectActive(i));
   }
 
@@ -217,8 +287,7 @@ export class CombatService {
    * (treated and quick-fixed injuries count as held). After MAX_INJURY_SAMPLES rejections, pick among the
    * unheld rows weighted by their 2d6 probability. Returns undefined when nothing is left to suffer.
    */
-  private rollUnheldInjury(location: 'head' | 'body', state: WorldState, rng?: RngFn): ActiveCriticalInjury | undefined {
-    const injuries = this.getInjuries(state);
+  private rollUnheldInjury(location: 'head' | 'body', injuries: ActiveCriticalInjury[], rng?: RngFn): ActiveCriticalInjury | undefined {
     if (injuries.length >= MAX_STORED_INJURIES) return undefined;
     const held = new Set(
       injuries
@@ -257,155 +326,342 @@ export class CombatService {
     return record;
   }
 
-  async resolveAttack(
-    campaignId: string,
-    attackerStat: number,
-    attackerSkill: number,
-    weaponDamage: string,
-    dv: number,
-    location: 'head' | 'body' = 'body',
-    rng?: RngFn,
-    weaponQuality?: 'poor' | 'standard' | 'excellent',
-    attackKind: AttackKind = 'ranged',
-  ): Promise<CombatResult> {
+  /**
+   * Pool modifier of a combatant's roll (#272): -8 for an Aimed Shot (the only way to reach the head), 0 for a defense
+   * roll. Two-sided on purpose: #470 adds the derived modifiers (wound state, cyberware) for both rolls here.
+   */
+  private poolModifier(_combatant: CombatantView, role: 'attack' | 'defense', ctx: { aimed: boolean }): number {
+    return role === 'attack' && ctx.aimed ? -8 : 0;
+  }
+
+  /** Player skills (mirrors getCharacterData): `characters.data.skills` when that row defines skills, else world-state. */
+  private playerSkillList(campaignId: string, state: WorldState): unknown {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as
+      { data: string | null } | undefined;
+    if (row) {
+      const skills = ownValue(parseJsonObject(row.data), 'skills');
+      if (skills !== undefined) return skills;
+    }
+    return state.character?.skills;
+  }
+
+  /** A world-state STAT as an integer 1-20, else null (never a default, #252). */
+  private playerStat(state: WorldState, stat: CprStat): number | null {
+    const stats = state.character?.stats;
+    const v = stats && typeof stats === 'object' ? ownValue(stats, stat) : undefined;
+    return isIntIn(v, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? v : null;
+  }
+
+  private static statOrThrow(v: number | null | undefined): number {
+    if (v === null || v === undefined) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    return v;
+  }
+
+  private static liveOrThrow(c: CombatantView): void {
+    if (c.defeated) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_DEFEATED);
+  }
+
+  /**
+   * Apply one hit to a target (#272; #472 routes `/damage` and GM chat here). Synchronous, no I/O, never mutates
+   * `target`. Highest current SP among the sources covering the location (Core p.343/p.821); melee weapons and Martial
+   * Arts halve that SP rounding up (Core PDF p.759, p.775), Brawling and ranged use it whole (p.766); the armor ablates
+   * by 1 only when damage got through. `bypassArmor` skips SP and ablation. An Aimed head shot multiplies the damage
+   * through SP by 2 (x3 with an active Cracked Skull, evaluated before this hit's injury). Two or more 6s on d6 damage
+   * dice are a Critical Injury: 5 Bonus Damage straight to HP. A Mortally Wounded target that is damaged suffers an
+   * injury and its running Death Save Penalty rises by 1. At most one injury per hit. `{ amount }` never crits.
+   */
+  applyHit(target: HitTarget, hit: HitInput, rng?: RngFn): HitOutcome {
+    let raw: number;
+    let rolls: number[] = [];
+    let sides = 0;
+    if ('amount' in hit.damage) {
+      const amount = hit.damage.amount;
+      if (!isIntIn(amount, 0, MAX_HIT_AMOUNT)) throw new ValidationError('Invalid damage amount');
+      raw = amount;
+    } else {
+      ({ rolls, sides } = hit.damage);
+      if (!isIntIn(sides, 2, 12) || !Array.isArray(rolls) || rolls.length < 1 || rolls.length > 20
+        || !rolls.every((r) => isIntIn(r, 1, sides))) {
+        throw new ValidationError('Invalid damage dice');
+      }
+      raw = rolls.reduce((sum, r) => sum + r, 0);
+    }
+
+    const { location, attackKind } = hit;
+    const bypass = hit.bypassArmor === true;
+    const hpBefore = target.hp.current;
+    const locationArmor = effectiveArmorSp(target.sources, location);
+    const currentSp = locationArmor.current;
+    const halves = attackKind === 'melee' || attackKind === 'martial_arts';
+    const effectiveSp = bypass ? 0 : halves ? Math.ceil(currentSp / 2) : currentSp;
+    const throughSp = safeNumber(Math.max(0, raw - effectiveSp));
+    // Armor ablates only "if you ended up taking any damage"
+    const ablate = !bypass && throughSp > 0;
+    const newSp = ablate ? safeNumber(Math.max(0, currentSp - 1)) : currentSp;
+    const aimed = location === 'head';
+    const multiplier = aimed ? (this.hasActiveInjury(target.injuries, 'head', 'cracked skull') ? 3 : 2) : 1;
+    const penetrating = safeNumber(throughSp * multiplier);
+    let hpAfter = safeNumber(Math.max(0, hpBefore - penetrating));
+
+    const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
+    const critical = sixes >= 2;
+    if (critical) hpAfter = safeNumber(Math.max(0, hpAfter - CRITICAL_BONUS_DAMAGE));
+    const damaged = penetrating > 0 || critical;
+    const mortal = hpBefore <= 0 && damaged;
+    const injury = critical || mortal ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
+
+    return {
+      damage: {
+        raw_damage: raw,
+        armor_sp: currentSp,
+        effective_sp: effectiveSp,
+        sp_after_ablation: newSp,
+        multiplier,
+        penetrating_damage: penetrating,
+        bonus_damage: critical ? CRITICAL_BONUS_DAMAGE : 0,
+        attack_kind: attackKind,
+        location,
+        armor_source: locationArmor.source?.name ?? null,
+        ablated: [],
+      },
+      hpAfter,
+      injury,
+      deathSavePenaltyAfter: mortal ? nextPenalty(target.deathSavePenalty) : target.deathSavePenalty,
+      mortal,
+      ablate,
+    };
+  }
+
+  /**
+   * One attack between two combatants of the campaign's active encounter (#272). The server reads the attacker's
+   * STAT/skill and rolls the defense (Core PDF p.741, p.759, p.763, FAQ p.13): melee kinds are opposed by the
+   * defender's DEX + Evasion + 1d10; ranged beats the DV, or with `dodge` and defender REF >= 8 the defender's
+   * DEX + Evasion + 1d10. The defender wins ties. RNG order: attacker d10 (+ extra die), defender d10 (+ extra die),
+   * damage dice, injury 2d6.
+   *
+   * Pre-checks run outside the atomic unit; inside it (player target: the `updateJson` updater; NPC target: the
+   * `withNpcTarget` transaction; no `await` in either) the encounter and both rows are re-read and re-checked: an
+   * ended or gone encounter is 404 `Encounter`, a defeated combatant 409 `COMBATANT_DEFEATED`. An NPC attacker's
+   * STAT/skill come from that re-read row; a player attacker hitting an NPC is read before the transaction
+   * (world-state is async), so a concurrent character edit applies from the next attack.
+   */
+  async resolveAttack(campaignId: string, req: AttackRequest, rng?: RngFn): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
+    const dmgMatch = req.weaponDamage.match(/^(\d+)d(\d+)$/);
+    if (!dmgMatch) throw new ValidationError('Invalid weapon damage format');
+    const diceCount = parseInt(dmgMatch[1], 10);
+    const diceSides = parseInt(dmgMatch[2], 10);
+    if (diceCount < 1 || diceCount > 20 || diceSides < 2 || diceSides > 12) {
+      throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
+    }
+    if (req.attackerId === req.targetId) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+
+    const { encounterId, attackerId, targetId, attackKind, location } = req;
+    this.encounters.requireActive(campaignId, encounterId);
+    const attacker0 = this.encounters.getCombatant(campaignId, encounterId, attackerId);
+    const target0 = this.encounters.getCombatant(campaignId, encounterId, targetId);
+    CombatService.liveOrThrow(attacker0);
+    CombatService.liveOrThrow(target0);
+
+    const statName = attackStatName(attackKind);
     const wsPath = this.getWorldStatePath(campaignId);
+    // Player attacker (target is then an NPC): STAT and skill read here, outside the SQLite transaction
+    let playerAttack: { stat: number; skill: number } | null = null;
+    if (attacker0.kind === 'player' || target0.kind === 'player') {
+      const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
+      if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+      if (attacker0.kind === 'player') {
+        playerAttack = {
+          stat: CombatService.statOrThrow(this.playerStat(state, statName)),
+          skill: attackSkillLevel(attackKind, req.weaponSkill, skillLookupFromList(this.playerSkillList(campaignId, state))),
+        };
+      }
+    } else {
+      CombatService.statOrThrow(attacker0.stats[statName]);
+    }
+
+    const aimed = location === 'head';
+    type Side = { view: CombatantView; ref: number | null; dex: number | null; skills: SkillLookup };
+    // Shared by both units: rolls, threshold, damage dice. Returns null on a miss.
+    const roll = (attacker: { view: CombatantView; stat: number; skill: number }, defender: Side) => {
+      const mode = defenseMode(attackKind, req.dodge, defender.ref);
+      if (mode === 'cannot_dodge') throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
+      if (mode === 'stat_missing') throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+      let defenderDex = 0;
+      if (mode !== 'dv') defenderDex = CombatService.statOrThrow(defender.dex);
+      else if (req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
+
+      const modifier = this.poolModifier(attacker.view, 'attack', { aimed });
+      const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
+      let threshold: number;
+      let defense: DefenseResolution;
+      if (mode === 'dv') {
+        threshold = req.dv as number;
+        defense = { mode, dv: threshold };
+      } else {
+        const evasion = evasionLevel(defender.skills);
+        const d = rollPool(defenderDex, evasion, this.poolModifier(defender.view, 'defense', { aimed }), rng);
+        threshold = d.total;
+        defense = { mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10, stat: defenderDex, skill: evasion };
+      }
+      const hit = checkAgainstDV(pool.total, threshold);
+      const jammed = req.weaponQuality === 'poor' && pool.fumble ? true : undefined;
+      const attack: AttackResolution = {
+        hit,
+        rollResult: pool.total,
+        dv: threshold,
+        critical: pool.critical,
+        fumble: pool.fumble,
+        d10Roll: pool.d10Roll,
+        stat: attacker.stat,
+        skill: attacker.skill,
+        modifier,
+        explodingD10: pool.explodingD10,
+        penaltyD10: pool.penaltyD10,
+        weapon_jammed: jammed,
+      };
+      const base = { attack, defense, jammed, attacker_id: attackerId, target_id: targetId, target_kind: defender.view.kind };
+      return { ...base, dice: hit ? rollDamage(diceCount, diceSides, rng) : null };
+    };
+    const npcSide = (view: CombatantView): Side => ({
+      view, ref: view.stats.REF ?? null, dex: view.stats.DEX ?? null, skills: skillLookupFromMap(view.skills),
+    });
+    const attackerFrom = (view: CombatantView) => playerAttack !== null
+      ? { view, ...playerAttack }
+      : {
+        view,
+        stat: CombatService.statOrThrow(view.stats[statName]),
+        skill: attackSkillLevel(attackKind, req.weaponSkill, skillLookupFromMap(view.skills)),
+      };
+
+    if (target0.kind === 'npc') {
+      return this.encounters.withNpcTarget<CombatResult>(campaignId, encounterId, targetId, (target) => {
+        CombatService.liveOrThrow(target);
+        const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
+        CombatService.liveOrThrow(attacker);
+        if (target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+        const r = roll(attackerFrom(attacker), npcSide(target));
+        const hpBefore = target.hp.current;
+        const common = {
+          attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
+          target_kind: r.target_kind, hp_before: hpBefore, weapon_jammed: r.jammed,
+        };
+        if (!r.dice) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
+
+        const sources = npcArmorSources(target.armor);
+        const out = this.applyHit(
+          { hp: target.hp, sources, injuries: target.critical_injuries, deathSavePenalty: target.death_save_penalty },
+          { damage: { rolls: r.dice.rolls, sides: diceSides }, location, attackKind },
+          rng,
+        );
+        const armor = { head: { ...target.armor.head }, body: { ...target.armor.body } };
+        if (out.ablate) armor[location].current = out.damage.sp_after_ablation;
+        const damage: DamageBreakdown = {
+          ...out.damage,
+          armor_source: null,
+          ablated: out.ablate
+            ? [{ inventory_id: null, name: 'Armor', sp_before: out.damage.armor_sp, sp_after: out.damage.sp_after_ablation }]
+            : [],
+        };
+        const result: CombatResult = {
+          ...common,
+          damage,
+          hp_after: out.hpAfter,
+          critical_injury: out.injury ? { ...out.injury } : undefined,
+          death_save_required: out.hpAfter <= 0,
+        };
+        return {
+          result,
+          update: {
+            hp_current: out.hpAfter,
+            armor,
+            critical_injuries: out.injury ? [...target.critical_injuries, out.injury] : target.critical_injuries,
+            death_save_penalty: out.deathSavePenaltyAfter,
+          },
+        };
+      }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
+    }
 
     let result: CombatResult | undefined;
-
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        if (!state.character) throw new ValidationError('No character in campaign');
+        this.beforeUnit?.('player');
+        this.encounters.requireActive(campaignId, encounterId);
+        const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
+        const target = this.encounters.getCombatant(campaignId, encounterId, targetId);
+        CombatService.liveOrThrow(attacker);
+        CombatService.liveOrThrow(target);
+        if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+        const character = state.character;
 
-        // The head is only reachable by an Aimed Shot: -8 to the Check
-        const aimed = location === 'head';
-        const modifier = aimed ? -8 : 0;
-        const poolResult = rollPool(attackerStat, attackerSkill, modifier, rng);
-        const hit = checkAgainstDV(poolResult.total, dv);
-
-        const jammed = weaponQuality === 'poor' && poolResult.fumble ? true : undefined;
-        const attack: AttackResolution = {
-          hit,
-          rollResult: poolResult.total,
-          dv,
-          critical: poolResult.critical,
-          fumble: poolResult.fumble,
-          d10Roll: poolResult.d10Roll,
-          stat: attackerStat,
-          skill: attackerSkill,
-          modifier,
-          explodingD10: poolResult.explodingD10,
-          penaltyD10: poolResult.penaltyD10,
-          weapon_jammed: jammed,
+        const defender: Side = {
+          view: target,
+          ref: this.playerStat(state, 'REF'),
+          dex: this.playerStat(state, 'DEX'),
+          skills: skillLookupFromList(this.playerSkillList(campaignId, state)),
         };
-
+        const r = roll(attackerFrom(attacker), defender);
         const hp = this.getCharacterHp(state);
-        const hpBefore = hp.current;
-
-        if (!hit) {
-          result = {
-            attack,
-            hp_before: hpBefore,
-            hp_after: hpBefore,
-            death_save_required: false,
-            weapon_jammed: jammed,
-          };
-          return this.validateAndWrite(state);
+        const common = {
+          attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
+          target_kind: r.target_kind, hp_before: hp.current, weapon_jammed: r.jammed,
+        };
+        if (!r.dice) {
+          // A miss changes nothing (updateJson rewrites the same content)
+          result = { ...common, hp_after: hp.current, death_save_required: false };
+          return state;
         }
 
-        // Parse weapon damage string (e.g., "3d6")
-        const dmgMatch = weaponDamage.match(/^(\d+)d(\d+)$/);
-        if (!dmgMatch) throw new ValidationError('Invalid weapon damage format');
-        const diceCount = parseInt(dmgMatch[1], 10);
-        const diceSides = parseInt(dmgMatch[2], 10);
-        if (diceCount < 1 || diceCount > 20 || diceSides < 2 || diceSides > 12) {
-          throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
-        }
-
-        const damageRoll = rollDamage(diceCount, diceSides, rng);
-        // Highest current SP among the sources covering the location (Core p.343/p.821)
         const armor = this.armorSources(campaignId, state);
-        const locationArmor = effectiveArmorSp(armor.sources, location);
         const inventoryCharacterId = armor.characterId;
+        const running = clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY);
+        const out = this.applyHit(
+          { hp, sources: armor.sources, injuries: this.getInjuries(state), deathSavePenalty: running },
+          { damage: { rolls: r.dice.rolls, sides: diceSides }, location, attackKind },
+          rng,
+        );
+        const newSp = out.damage.sp_after_ablation;
 
-        // Melee weapons and Martial Arts ignore half the SP (round up); Brawling and ranged use the full SP
-        const currentSp = locationArmor.current;
-        const halves = attackKind === 'melee' || attackKind === 'martial_arts';
-        const effectiveSp = halves ? Math.ceil(currentSp / 2) : currentSp;
-        const throughSp = safeNumber(Math.max(0, damageRoll.total - effectiveSp));
-        // Armor ablates only "if you ended up taking any damage"
-        const newSp = throughSp > 0 ? safeNumber(Math.max(0, currentSp - 1)) : currentSp;
-        // Aimed head shot: damage through SP x2, x3 with an active Cracked Skull (evaluated before this hit's injury)
-        const multiplier = aimed ? (this.hasActiveInjury(state, 'head', 'cracked skull') ? 3 : 2) : 1;
-        const penetrating = safeNumber(throughSp * multiplier);
-        let newHp = safeNumber(Math.max(0, hpBefore - penetrating));
-
-        if (inventoryCharacterId === null && newSp !== currentSp) {
-          if (!state.character.armor || typeof state.character.armor !== 'object') {
-            state.character.armor = {
+        if (inventoryCharacterId === null && newSp !== out.damage.armor_sp) {
+          if (!character.armor || typeof character.armor !== 'object') {
+            character.armor = {
               head_sp: { current: 0, max: 0 },
               body_sp: { current: 0, max: 0 },
             };
           }
-          const structured = state.character.armor as {
+          const structured = character.armor as {
             head_sp: { current: number; max: number };
             body_sp: { current: number; max: number };
           };
           if (location === 'head') structured.head_sp.current = newSp;
           else structured.body_sp.current = newSp;
         }
-
-        // Critical Injury: two or more damage dice showing 6 (d6 damage); 5 Bonus Damage straight to HP
-        // (no SP, no ablation, never multiplied). Mortally Wounded targets suffer one whenever damaged
-        // and their running Death Save Penalty rises by 1. At most one injury per hit.
-        const sixes = diceSides === 6 ? damageRoll.rolls.filter(r => r === 6).length : 0;
-        const critical = sixes >= 2;
-        if (critical) newHp = safeNumber(Math.max(0, newHp - CRITICAL_BONUS_DAMAGE));
-        const damaged = penetrating > 0 || critical;
-        const mortal = hpBefore <= 0 && damaged;
-        if (mortal) bumpRunningPenalty(state.character);
-
-        let critInjury: ActiveCriticalInjury | undefined;
-        if (critical || mortal) {
-          critInjury = this.rollUnheldInjury(location, state, rng);
-          if (critInjury) {
-            if (!Array.isArray(state.character.critical_injuries)) state.character.critical_injuries = [];
-            state.character.critical_injuries.push(critInjury);
-          }
+        if (out.mortal) character.death_save_penalty = out.deathSavePenaltyAfter;
+        if (out.injury) {
+          if (!Array.isArray(character.critical_injuries)) character.critical_injuries = [];
+          character.critical_injuries.push(out.injury);
         }
-
-        if (!state.character.hp) state.character.hp = { current: 40, max: 40 };
-        state.character.hp.current = newHp;
+        if (!character.hp) character.hp = { current: 40, max: 40 };
+        character.hp.current = out.hpAfter;
 
         const damage: DamageBreakdown = {
-          raw_damage: damageRoll.total,
-          armor_sp: currentSp,
-          effective_sp: effectiveSp,
-          sp_after_ablation: newSp,
-          multiplier,
-          penetrating_damage: penetrating,
-          bonus_damage: critical ? CRITICAL_BONUS_DAMAGE : 0,
-          attack_kind: attackKind,
-          location,
-          armor_source: inventoryCharacterId !== null ? locationArmor.source?.name ?? null : null,
+          ...out.damage,
+          armor_source: inventoryCharacterId !== null ? out.damage.armor_source ?? null : null,
           ablated: [],
         };
-
         result = {
-          attack,
+          ...common,
           damage,
-          hp_before: hpBefore,
-          hp_after: newHp,
-          critical_injury: critInjury ? { ...critInjury } : undefined,
-          death_save_required: newHp <= 0,
-          weapon_jammed: jammed,
+          hp_after: out.hpAfter,
+          critical_injury: out.injury ? { ...out.injury } : undefined,
+          death_save_required: out.hpAfter <= 0,
         };
 
         const next = this.validateAndWrite(state);
         // Inventory mode: ablate after validation (a validation throw ablates nothing); synchronous, no await since
         // the sources were read. Every covering source with SP left loses 1.
-        if (inventoryCharacterId !== null && throughSp > 0) {
+        if (inventoryCharacterId !== null && out.ablate) {
           damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location);
           damage.sp_after_ablation = effectiveArmorSp(this.inventoryService.getArmorSources(inventoryCharacterId), location).current;
         }
@@ -819,7 +1075,7 @@ export class CombatService {
         const penalty = this.getDeathSavePenalty(state);
         const roll = rollD10(rng);
         const survived = roll !== 10 && roll + penalty < threshold;
-        bumpRunningPenalty(state.character);
+        state.character.death_save_penalty = nextPenalty(state.character.death_save_penalty);
         const target = threshold - penalty;
 
         result = { roll, target, survived };
@@ -875,6 +1131,53 @@ export class CombatService {
       role: state.character.role,
       handle: state.character.handle,
     };
+  }
+
+  /**
+   * The campaign's active encounter (#272) with the player row resolved live: HP, armor, injuries and penalty from
+   * getStatus, STATs from world-state, skills by the same rule as an attack. 400 without a world-state character.
+   */
+  async getEncounterView(campaignId: string): Promise<EncounterView | null> {
+    const status = await this.getStatus(campaignId);
+    const view = this.encounters.getActive(campaignId);
+    if (!view) return null;
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const stats = cleanCombatantStats(state.character.stats);
+    const skills = Object.create(null) as Record<string, number>;
+    const list = this.playerSkillList(campaignId, state);
+    const lookup = skillLookupFromList(list);
+    if (Array.isArray(list)) {
+      for (const entry of list) {
+        const name = entry !== null && typeof entry === 'object' ? ownValue(entry, 'name') : undefined;
+        if (typeof name !== 'string') continue;
+        const level = lookup(name);
+        const key = name.trim();
+        if (level !== undefined && key && !(key in skills)) skills[key] = level;
+      }
+    }
+    return {
+      ...view,
+      combatants: view.combatants.map((c) => c.kind !== 'player' ? c : {
+        ...c,
+        hp: { ...status.hp },
+        armor: { head: { ...status.armor.head_sp }, body: { ...status.armor.body_sp } },
+        stats,
+        skills,
+        critical_injuries: status.critical_injuries,
+        death_save_penalty: status.death_save_penalty,
+        can_dodge: stats.REF !== undefined && stats.REF >= DODGE_MIN_REF,
+      }),
+    };
+  }
+
+  /** Start (or return) the campaign's active encounter; the player row is named after the world-state character. */
+  async startEncounter(campaignId: string): Promise<{ created: boolean; encounter: EncounterView | null }> {
+    await this.validateCampaign(campaignId);
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const { created } = this.encounters.start(campaignId, state.character.name);
+    return { created, encounter: await this.getEncounterView(campaignId) };
   }
 
   async getStatus(campaignId: string): Promise<CombatStatus> {

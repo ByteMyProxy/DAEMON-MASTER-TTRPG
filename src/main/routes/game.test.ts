@@ -143,17 +143,29 @@ describe('Game API - combat', () => {
     await setupCharacter(campaignId);
   });
 
+  // #272: attacks name the encounter, attacker and target; the server reads the attacker's STAT/skill
+  async function encounterIds(cId: string): Promise<{ encounter_id: string; player: string; npc: string }> {
+    const started = await request(app).post('/api/game/encounter').send({ campaign_id: cId });
+    expect([200, 201]).toContain(started.status);
+    const enc = started.body.encounter;
+    const player = enc.combatants.find((c: { kind: string }) => c.kind === 'player').id as string;
+    const existing = enc.combatants.find((c: { kind: string }) => c.kind === 'npc');
+    if (existing) return { encounter_id: enc.id, player, npc: existing.id };
+    const added = await request(app).post(`/api/game/encounter/${cId}/combatants`)
+      .send({ name: '[EXAMPLE] Ganger', stats: { REF: 6, DEX: 6 }, hp_max: 200 });
+    expect(added.status).toBe(201);
+    return { encounter_id: enc.id, player, npc: added.body.combatant.id };
+  }
+
+  async function attackBody(extra: Record<string, unknown>) {
+    const ids = await encounterIds(campaignId);
+    return { campaign_id: campaignId, encounter_id: ids.encounter_id, attacker_id: ids.player, target_id: ids.npc, ...extra };
+  }
+
   it('POST /api/game/attack - resolves attack', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send({
-        campaign_id: campaignId,
-        attacker_stat: 8,
-        attacker_skill: 5,
-        weapon_damage: '3d6',
-        dv: 13,
-        location: 'body'
-      });
+      .send(await attackBody({ weapon_damage: '3d6', weapon_skill: 'Handgun', dv: 13, location: 'body' }));
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('attack');
     expect(res.body).toHaveProperty('hp_before');
@@ -164,51 +176,48 @@ describe('Game API - combat', () => {
     expect(res.body.attack).toHaveProperty('dv');
   });
 
-  it('POST /api/game/attack - accepts attack_kind melee', async () => {
+  it('POST /api/game/attack - accepts attack_kind melee (no dv)', async () => {
     await setupCharacter(campaignId);
     const res = await request(app)
       .post('/api/game/attack')
-      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 5, weapon_damage: '2d6', dv: 13, attack_kind: 'melee' });
+      .send(await attackBody({ weapon_damage: '2d6', attack_kind: 'melee' }));
     expect(res.status).toBe(200);
+    expect(res.body.defense.mode).toBe('opposed');
     if (res.body.attack.hit) expect(res.body.damage.attack_kind).toBe('melee');
   });
 
-  // #252 T1-1: RAW "When You Don't Have A Skill" is level 0
-  it('POST /api/game/attack - accepts attacker_skill 0', async () => {
+  // #272: attacker_stat / attacker_skill are ignored; the stored REF 8 is used
+  it('POST /api/game/attack - ignores attacker_stat and attacker_skill', async () => {
     await setupCharacter(campaignId);
     const res = await request(app)
       .post('/api/game/attack')
-      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 0, weapon_damage: '2d6', dv: 13, location: 'body' });
+      .send(await attackBody({ attacker_stat: 10, attacker_skill: 10, weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13, location: 'body' }));
     expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty('attack');
+    expect(res.body.attack.stat).toBe(8);
+    expect(res.body.attack.skill).toBe(0);
   });
 
-  it.each([-1, 11, 2.5])('POST /api/game/attack - rejects attacker_skill %s', async (attacker_skill) => {
+  it('POST /api/game/attack - the legacy body without ids answers 400 IDS_REQUIRED', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill, weapon_damage: '2d6', dv: 13, location: 'body' });
+      .send({ campaign_id: campaignId, attacker_stat: 8, attacker_skill: 5, weapon_damage: '2d6', dv: 13, location: 'body' });
     expect(res.status).toBe(400);
-    expect(res.body.error).toBe('attacker_skill must be an integer between 0 and 10');
+    expect(res.body.error).toBe('encounter_id, attacker_id and target_id are required');
   });
 
   it('POST /api/game/attack - rejects attack_kind kick', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send({ campaign_id: campaignId, attacker_stat: 7, attacker_skill: 5, weapon_damage: '2d6', dv: 13, attack_kind: 'kick' });
+      .send(await attackBody({ weapon_damage: '2d6', dv: 13, attack_kind: 'kick' }));
     expect(res.status).toBe(400);
   });
 
   it('POST /api/game/attack - rejects invalid weapon_damage format', async () => {
     const res = await request(app)
       .post('/api/game/attack')
-      .send({
-        campaign_id: campaignId,
-        attacker_stat: 8,
-        attacker_skill: 5,
-        weapon_damage: 'bad',
-        dv: 13
-      });
+      .send(await attackBody({ weapon_damage: 'bad', weapon_skill: 'Handgun', dv: 13 }));
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe('weapon_damage must be in format XdY (e.g., "3d6")');
   });
 
   it('POST /api/game/damage - applies direct damage', async () => {
@@ -817,12 +826,15 @@ describe('Game API - input validation', () => {
       .post('/api/game/attack')
       .send({
         campaign_id: '00000000-0000-4000-8000-000000000000',
-        attacker_stat: 5,
-        attacker_skill: 5,
+        encounter_id: '00000000-0000-4000-8000-000000000001',
+        attacker_id: '00000000-0000-4000-8000-000000000002',
+        target_id: '00000000-0000-4000-8000-000000000003',
+        weapon_skill: 'Handgun',
         weapon_damage: 'fifteen',
         dv: 10
       });
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe('weapon_damage must be in format XdY (e.g., "3d6")');
   });
 
   it('rejects invalid location', async () => {
@@ -830,13 +842,16 @@ describe('Game API - input validation', () => {
       .post('/api/game/attack')
       .send({
         campaign_id: '00000000-0000-4000-8000-000000000000',
-        attacker_stat: 5,
-        attacker_skill: 5,
+        encounter_id: '00000000-0000-4000-8000-000000000001',
+        attacker_id: '00000000-0000-4000-8000-000000000002',
+        target_id: '00000000-0000-4000-8000-000000000003',
+        weapon_skill: 'Handgun',
         weapon_damage: '3d6',
         dv: 10,
         location: 'arm'
       });
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe('location must be "head" or "body"');
   });
 
   it('rejects non-finite amount for reputation', async () => {

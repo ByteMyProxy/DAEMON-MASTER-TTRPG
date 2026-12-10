@@ -7,6 +7,14 @@ import { getDataDir } from '../utils/dataDir.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { RngFn } from '../../shared/dice/index.js';
 import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { npcAttacksPlayer } from '../services/combat/__fixtures__/encounter.js';
+import { isValidUUID } from '../../shared/utils/uuid.js';
+
+/** world-state.json path of a campaign; only a v4 UUID may reach a campaign path (the route-layer rule). */
+function campaignWsPath(campaignId: string): string {
+  if (!isValidUUID(campaignId)) throw new Error('campaign id must be a UUID');
+  return path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json'); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- campaignId checked by isValidUUID on the line above
+}
 
 // Set test environment to prevent server from listening
 process.env.NODE_ENV = 'test';
@@ -158,7 +166,7 @@ describe('Campaign API - export-character', () => {
     const createRes = await request(app).post('/api/campaigns').send({ name: `Export ${name}`, tone: 'gritty' });
     expect(createRes.status).toBe(201);
     const campaignId = createRes.body.id as string;
-    const wsPath = path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json');
+    const wsPath = campaignWsPath(campaignId);
     const state = await readJson<WorldState>(wsPath, {} as WorldState);
     state.character = {
       name,
@@ -174,7 +182,7 @@ describe('Campaign API - export-character', () => {
   }
 
   async function worldCharacter(campaignId: string) {
-    const wsPath = path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json');
+    const wsPath = campaignWsPath(campaignId);
     return (await readJson<WorldState>(wsPath, {} as WorldState)).character;
   }
 
@@ -184,7 +192,7 @@ describe('Campaign API - export-character', () => {
     const name = `Crit Saver ${runTag}`;
     const campaignId = await campaignWithCharacter(name);
     // Every die rolls 6: 8d6 = 48 vs SP 11 takes HP 35 to 0 and rolls a critical injury.
-    const attack = await combatService.resolveAttack(campaignId, 6, 6, '8d6', 10, 'body', always(6));
+    const attack = await npcAttacksPlayer(combatService, campaignId, { stat: 6, skill: 6 }, { weaponDamage: '8d6', dv: 10, location: 'body' }, always(6));
     expect(attack.hp_after).toBe(0);
     expect(attack.critical_injury).toBeDefined();
     await combatService.deathSave(campaignId, always(10));

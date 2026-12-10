@@ -5,11 +5,13 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import { CombatService } from './CombatService.js';
+import { npcAttacksPlayer } from './__fixtures__/encounter.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { writeJsonAtomic, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -49,7 +51,11 @@ function injury(key: keyof typeof TABLE & string, extra: Partial<ActiveCriticalI
   return { name, effect: 'e', body_part: location, treated: false, roll, quick_fix, treatment, death_save_penalty, ...extra };
 }
 
-const wsPath = (id: string) => path.join(dir, 'campaigns', id, 'world-state.json');
+const wsPath = (id: string) => {
+  // Same rule as the route layer: only a v4 UUID may reach a campaign path.
+  if (!isValidUUID(id)) throw new Error('campaign id must be a UUID');
+  return path.join(dir, 'campaigns', id, 'world-state.json'); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- id checked by isValidUUID on the line above
+};
 
 async function setup(overrides: Partial<CyberpunkCharacter> = {}) {
   const campaign = await campaignManager.create({ name: 'Rules', tone: 'gritty' });
@@ -236,11 +242,13 @@ describe('rest', () => {
 });
 
 // ── 2b-3 ablation, 2b-4 melee armor, 2b-5 Aimed Shot ─────────────────────────
-// Body attacks: stat 6 + skill 5 + d10 8 = 19 vs DV 15 => hit.
+// Body attacks: stat 6 + skill 5 + d10 8 = 19 vs DV 15 => hit. An [EXAMPLE] NPC attacks the player (#272); melee kinds
+// are opposed by the player's DEX 7 + Evasion 1 + the inserted defender d10 (5 => 13), so the original hits hold.
+const EVASION = { skills: [{ name: 'Evasion', level: 1, stat: 'DEX' }] };
 describe('resolveAttack armor and hit location', () => {
   it('ranged 3 vs SP11 => SP 11, HP unchanged', async () => {
     const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 1, 1, 1]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 1, 1, 1]));
     expect(r.damage).toMatchObject({ armor_sp: 11, effective_sp: 11, sp_after_ablation: 11, penetrating_damage: 0, multiplier: 1, attack_kind: 'ranged' });
     expect(r.hp_after).toBe(40);
     expect((await character(id)).armor!.body_sp.current).toBe(11);
@@ -248,42 +256,42 @@ describe('resolveAttack armor and hit location', () => {
 
   it('ranged 12 vs SP11 => 1 through, SP 10', async () => {
     const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 3, 4, 5]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 3, 4, 5]));
     expect(r.damage).toMatchObject({ penetrating_damage: 1, sp_after_ablation: 10 });
     expect(r.hp_after).toBe(39);
     expect((await character(id)).armor!.body_sp.current).toBe(10);
   });
 
   it('melee 7 vs SP11 => effective SP 6, 1 through, armor ablates to 10 (Core Rulebook example)', async () => {
-    const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '2d6', 15, 'body', seq([8, 3, 4]), undefined, 'melee');
+    const id = await setup(EVASION);
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'melee' }, { weaponDamage: '2d6', location: 'body' }, seq([8, 5, 3, 4]));
     expect(r.damage).toMatchObject({ armor_sp: 11, effective_sp: 6, penetrating_damage: 1, sp_after_ablation: 10, multiplier: 1, attack_kind: 'melee' });
     expect(r.hp_after).toBe(39);
   });
 
   it('martial_arts 7 vs SP11 => effective 6, 1 through, SP 10', async () => {
-    const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '2d6', 15, 'body', seq([8, 3, 4]), undefined, 'martial_arts');
+    const id = await setup(EVASION);
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'martial_arts' }, { weaponDamage: '2d6', location: 'body' }, seq([8, 5, 3, 4]));
     expect(r.damage).toMatchObject({ effective_sp: 6, penetrating_damage: 1, sp_after_ablation: 10, attack_kind: 'martial_arts' });
   });
 
   it('brawling 7 vs SP11 => 0 through, SP 11 (Brawling does not halve armor)', async () => {
-    const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '2d6', 15, 'body', seq([8, 3, 4]), undefined, 'brawling');
+    const id = await setup(EVASION);
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'brawling' }, { weaponDamage: '2d6', location: 'body' }, seq([8, 5, 3, 4]));
     expect(r.damage).toMatchObject({ effective_sp: 11, penetrating_damage: 0, sp_after_ablation: 11, attack_kind: 'brawling' });
     expect(r.hp_after).toBe(40);
   });
 
   it('brawling attack with BODY-table 3d6 vs SP11 uses the full SP', async () => {
-    const id = await setup();
-    const r = await service.resolveAttack(id, 7, 5, '3d6', 15, 'body', seq([8, 4, 4, 4]), undefined, 'brawling');
+    const id = await setup(EVASION);
+    const r = await npcAttacksPlayer(service, id, { stat: 7, skill: 5, kind: 'brawling' }, { weaponDamage: '3d6', location: 'body' }, seq([8, 5, 4, 4, 4]));
     expect(r.damage).toMatchObject({ raw_damage: 12, effective_sp: 11, penetrating_damage: 1, sp_after_ablation: 10 });
   });
 
   // Aimed Shot: 6 + 5 + d10 8 - 8 = 11 vs DV 10 => hit.
   it('aimed head: attack total = stat + skill + d10 - 8 and attack.modifier -8', async () => {
     const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 1, 1, 1]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 1, 1, 1]));
     expect(r.attack.rollResult).toBe(11);
     expect(r.attack.modifier).toBe(-8);
     expect(r.attack.hit).toBe(true);
@@ -291,27 +299,27 @@ describe('resolveAttack armor and hit location', () => {
 
   it('aimed head: 12 vs head SP4 => 8 through x2 = 16', async () => {
     const id = await setup(armor(4, 11));
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 3, 4, 5]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 3, 4, 5]));
     expect(r.damage).toMatchObject({ penetrating_damage: 16, multiplier: 2, effective_sp: 4, location: 'head', sp_after_ablation: 3 });
     expect(r.hp_after).toBe(24);
   });
 
   it('aimed head with an active Cracked Skull => x3 = 24', async () => {
     const id = await setup({ ...armor(4, 11), critical_injuries: [injury('skull')] });
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 3, 4, 5]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 3, 4, 5]));
     expect(r.damage).toMatchObject({ penetrating_damage: 24, multiplier: 3 });
   });
 
   it('a quick-fixed Cracked Skull gives x2 = 16', async () => {
     const id = await setup({ ...armor(4, 11), critical_injuries: [injury('skull', { quick_fixed: true })] });
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 3, 4, 5]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 3, 4, 5]));
     expect(r.damage).toMatchObject({ penetrating_damage: 16, multiplier: 2 });
   });
 
   it('head dice [6,6,1] vs SP11 => 2 through x2 = 4, +5 bonus (not multiplied) => HP -9', async () => {
     const id = await setup();
     // injury 2d6 [2,3] = 5 => head roll 5
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 6, 6, 1, 2, 3]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 6, 6, 1, 2, 3]));
     expect(r.damage).toMatchObject({ penetrating_damage: 4, bonus_damage: 5, multiplier: 2 });
     expect(r.critical_injury!.name).toBe(synInjury('head', 5).name);
     expect(r.hp_after).toBe(31);
@@ -319,23 +327,24 @@ describe('resolveAttack armor and hit location', () => {
 
   it('a Cracked Skull rolled by this hit does not apply x3 to it', async () => {
     const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 6, 6, 1, 4, 5]));
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 10, location: 'head' }, seq([8, 6, 6, 1, 4, 5]));
     expect(r.critical_injury!.name).toBe('Cracked Skull');
     expect(r.damage).toMatchObject({ penetrating_damage: 4, multiplier: 2 });
     expect(r.hp_after).toBe(31);
   });
 
   it('aimed melee 13 vs head SP11 => effective 6, 7 through x2 = 14, SP 10', async () => {
-    const id = await setup();
-    const r = await service.resolveAttack(id, 6, 5, '3d6', 10, 'head', seq([8, 5, 4, 4]), undefined, 'melee');
+    const id = await setup(EVASION);
+    // Opposed: the player's DEX 7 + Evasion 1 + d10 2 = 10 < 11
+    const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5, kind: 'melee' }, { weaponDamage: '3d6', location: 'head' }, seq([8, 2, 5, 4, 4]));
     expect(r.damage).toMatchObject({ armor_sp: 11, effective_sp: 6, penetrating_damage: 14, sp_after_ablation: 10, multiplier: 2, attack_kind: 'melee' });
     expect((await character(id)).armor!.head_sp.current).toBe(10);
   });
 
   it('ties go to the Defender: total 15 vs DV 15 misses, 16 hits', async () => {
     const id = await setup();
-    expect((await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([4]))).attack.hit).toBe(false);
-    expect((await service.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([5, 1, 1, 1]))).attack.hit).toBe(true);
+    expect((await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([4]))).attack.hit).toBe(false);
+    expect((await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([5, 1, 1, 1]))).attack.hit).toBe(true);
   });
 });
 

@@ -14,6 +14,7 @@ import { GameDataService } from '../services/GameDataService.js';
 import { DatabaseService } from '../services/database/sqlite.js';
 import { CampaignManager } from '../services/campaign/CampaignManager.js';
 import { CombatService } from '../services/combat/CombatService.js';
+import { npcAttacksPlayer } from '../services/combat/__fixtures__/encounter.js';
 import { NetrunningService } from '../services/netrunning/NetrunningService.js';
 import { VectorizationService } from '../services/rag/VectorizationService.js';
 import { GameDataExtractor } from '../services/GameDataExtractor.js';
@@ -219,7 +220,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const { service, campaignId } = await combatHarness(svc);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     // d10=8 (hit), damage 3d6=[6,6,6]=18 -> HP 0; two+ 6s => critical, but the empty catalog yields no record
-    const result = await service.resolveAttack(campaignId, 6, 5, '3d6', 15, 'body', seededRng([8, 6, 6, 6, 1, 2]));
+    const result = await npcAttacksPlayer(service, campaignId, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seededRng([8, 6, 6, 6, 1, 2]));
     expect(result.hp_after).toBe(0);
     expect(result.critical_injury).toBeUndefined();
     expect(warn).toHaveBeenCalled();
@@ -229,7 +230,7 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     const { svc } = makeService({ base: { 'critical-injuries': [INJURY_BODY, INJURY_HEAD] } });
     const { service, campaignId } = await combatHarness(svc);
     // d10=8 (hit), damage 3d6=[6,6,6] => critical; injury 2d6=[1,2]=3 => body roll 3
-    const result = await service.resolveAttack(campaignId, 6, 5, '3d6', 15, 'body', seededRng([8, 6, 6, 6, 1, 2]));
+    const result = await npcAttacksPlayer(service, campaignId, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seededRng([8, 6, 6, 6, 1, 2]));
     expect(result.critical_injury).toEqual({
       name: 'Test Fracture', effect: 'test effect', body_part: 'body', treated: false,
       roll: 3, quick_fix: 'N/A', treatment: 'Surgery DV17', death_save_penalty: 1,
@@ -313,7 +314,10 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
   it('server.ts passes gameDataService as the 4th GameDataExtractor argument', () => {
     const src = fs.readFileSync(path.resolve('./src/main/server.ts'), 'utf-8');
     expect(src).toMatch(/new GameDataExtractor\(\s*db\s*,\s*extractionLlmClient\s*,\s*vectorService\s*,\s*gameDataService\s*\)/);
-    expect(src).toMatch(/new CombatService\(\s*db\s*,\s*campaignManager\s*,\s*gameDataService\s*\)/);
+    // #272: the 4th/5th args are passed so the 6th (the routes' EncounterService) can be; never a 7th (test-only options)
+    expect(src).toMatch(/const encounterService = new EncounterService\(\s*db\s*\)/);
+    expect(src).toMatch(/new CombatService\(\s*db\s*,\s*campaignManager\s*,\s*gameDataService\s*,\s*getDataDir\(\)\s*,\s*inventoryService\s*,\s*encounterService\s*\)/);
+    expect(src).not.toMatch(/beforeUnit/);
     expect(src).toMatch(/new NetrunningService\(\s*db\s*,\s*campaignManager\s*,\s*llmClient\s*,\s*gameDataService\s*\)/);
     expect(src).toMatch(/app\.get\('\/api\/catalog\/version',\s*readRateLimit\)/);
   });

@@ -1,5 +1,6 @@
 import type { ActiveCriticalInjury } from './character.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
+import type { CprStat, DefenseMode } from '../combat/combatants.js';
 
 export interface AttackResolution {
   hit: boolean;
@@ -34,7 +35,8 @@ export interface DamageBreakdown {
 
 /** One armor row whose current SP changed (ablation, rest recovery, repair; #270). */
 export interface ArmorSpChange {
-  inventory_id: string;
+  /** Null for an NPC combatant's armor (#272: no inventory row). */
+  inventory_id: string | null;
   name: string;
   sp_before: number;
   sp_after: number;
@@ -60,6 +62,59 @@ export interface CombatResult {
   weapon_jammed?: boolean;
   /** Present only when the hit was interposed with a shield (issue #286). */
   shield?: ShieldInterposeResult;
+  /** Encounter attacks (#272): how the defender resisted; `attack.dv` is the threshold beaten (DV or defense total). */
+  defense?: DefenseResolution;
+  attacker_id?: string;
+  target_id?: string;
+  target_kind?: CombatantKind;
+}
+
+// ── Encounters (#272) ───────────────────────────────────────────────────────
+
+export type CombatantKind = 'player' | 'npc';
+
+/** Armor of an NPC combatant: one SP pair per location (integers 0-50, current <= max). */
+export interface CombatantArmor {
+  head: { current: number; max: number };
+  body: { current: number; max: number };
+}
+
+/** One encounter combatant as the client sees it. The player row resolves live from the world-state character. */
+export interface CombatantView {
+  id: string;
+  kind: CombatantKind;
+  name: string;
+  npc_id: string | null;
+  /** Insertion order (player 0); listing only, no turn semantics. */
+  sort: number;
+  /** Null when the row has no usable `hp_max` (an attack on it answers 409 COMBATANT_STAT_MISSING). */
+  hp: { current: number; max: number } | null;
+  armor: CombatantArmor;
+  stats: Partial<Record<CprStat, number>>;
+  skills: Record<string, number>;
+  critical_injuries: ActiveCriticalInjury[];
+  death_save_penalty: number;
+  defeated: boolean;
+  /** REF >= 8 (FAQ p.13): the combatant may dodge ranged attacks. */
+  can_dodge: boolean;
+}
+
+export interface EncounterView {
+  id: string;
+  campaign_id: string;
+  combatants: CombatantView[];
+}
+
+/** The defender's side of an attack (#272). */
+export interface DefenseResolution {
+  mode: DefenseMode;
+  dv?: number;
+  total?: number;
+  d10Roll?: number;
+  explodingD10?: number;
+  penaltyD10?: number;
+  stat?: number;
+  skill?: number;
 }
 
 /** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */

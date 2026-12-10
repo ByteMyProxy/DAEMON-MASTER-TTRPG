@@ -5,6 +5,7 @@ import { isValidUUID } from '../server.js';
 import { rollPool, checkAgainstDV } from '../../shared/dice/index.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
+import { ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
 
 const router = Router();
 
@@ -19,6 +20,12 @@ const PROTOTYPE_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype
 function validateCampaignId(id: unknown): string {
   if (!id || typeof id !== 'string') throw new ValidationError('campaign_id required');
   if (!isValidUUID(id)) throw new ValidationError('Invalid campaign_id format');
+  return id;
+}
+
+/** A required v4 UUID (body field or path parameter; fixed text). */
+function validateUuidField(id: unknown, name: string): string {
+  if (typeof id !== 'string' || !isValidUUID(id)) throw new ValidationError(`Invalid ${name} format`);
   return id;
 }
 
@@ -139,20 +146,33 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
   }
 });
 
-// 2. POST /attack - Resolve attack
+// 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
+// The attacker's STAT/skill and the defender's values are read on the server; attacker_stat/attacker_skill are ignored.
 router.post('/attack', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, attacker_stat, attacker_skill, weapon_damage, dv, location, attack_kind } = req.body as Record<string, unknown>;
+    const { campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge } =
+      req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
-    const validStat = validateStat(attacker_stat, 'attacker_stat');
-    const validSkill = validateSkillLevel(attacker_skill, 'attacker_skill');
-    const validDv = validatePositiveNumber(dv, 'dv');
+    if (encounter_id === undefined || attacker_id === undefined || target_id === undefined) {
+      throw new ValidationError(ENCOUNTER_ERRORS.IDS_REQUIRED);
+    }
+    const encounterId = validateUuidField(encounter_id, 'encounter_id');
+    const attackerId = validateUuidField(attacker_id, 'attacker_id');
+    const targetId = validateUuidField(target_id, 'target_id');
     const validLocation = validateLocation(location);
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
       : validateOneOf(attack_kind, ATTACK_KINDS, 'attack_kind must be one of: ranged, melee, martial_arts, brawling');
+    let validDv: number | undefined;
+    let weaponSkill: string | undefined;
+    if (validKind === 'ranged') {
+      validDv = validatePositiveNumber(dv, 'dv');
+      weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS,
+        'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms');
+    }
+    const validDodge = validateOptionalBoolean(dodge, 'dodge') ?? false;
 
     if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
       throw new ValidationError('weapon_damage must be in format XdY (e.g., "3d6")');
@@ -162,14 +182,70 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
     }
 
-    const result = await svc.combatService.resolveAttack(
-      validCampaignId, validStat, validSkill, weapon_damage, validDv, validLocation, undefined, undefined, validKind
-    );
+    const result = await svc.combatService.resolveAttack(validCampaignId, {
+      encounterId, attackerId, targetId, weaponDamage: weapon_damage, weaponSkill, dv: validDv,
+      location: validLocation, attackKind: validKind, dodge: validDodge,
+    });
 
     res.json(result);
   } catch (error) {
     next(error);
   }
+});
+
+// 2b. Encounters (#272): the campaign's active encounter and its combatants.
+router.get('/encounter/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    res.set('Cache-Control', 'no-store');
+    res.json({ encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
+router.post('/encounter', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateCampaignId((req.body as Record<string, unknown>).campaign_id);
+    const { created, encounter } = await svc.combatService.startEncounter(campaignId);
+    res.status(created ? 201 : 200).json({ encounter });
+  } catch (error) { next(error); }
+});
+
+router.post('/encounter/:campaignId/combatants', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    res.status(201).json({ combatant: svc.encounterService.addNpc(campaignId, req.body) });
+  } catch (error) { next(error); }
+});
+
+router.patch('/encounter/:campaignId/combatants/:combatantId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    res.json({ combatant: svc.encounterService.patch(campaignId, combatantId, req.body) });
+  } catch (error) { next(error); }
+});
+
+router.delete('/encounter/:campaignId/combatants/:combatantId', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    svc.encounterService.remove(campaignId, combatantId);
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+router.post('/encounter/:campaignId/end', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    svc.encounterService.end(campaignId);
+    res.json({ encounter: null });
+  } catch (error) { next(error); }
 });
 
 // 3. POST /damage - Apply direct damage

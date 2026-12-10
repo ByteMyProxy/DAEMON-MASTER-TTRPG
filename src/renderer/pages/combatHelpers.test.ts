@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
-  armorSourceLabel, formatArmorRecovered, parseRepairAmount,
+  armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, defaultTarget, defenseLogText, parseNpcDialog,
 } from './combatHelpers';
+import type { NpcDialogFields } from './combatHelpers';
+import type { CombatResult, CombatantView, EncounterView } from '@shared/types/combat';
 import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
 
@@ -182,5 +184,119 @@ describe('armor SP display (#270)', () => {
     expect(parseRepairAmount('2.5')).toBeNull();
     expect(parseRepairAmount('-3')).toBeNull();
     expect(parseRepairAmount('abc')).toBeNull();
+  });
+});
+
+// ── Encounters (#272) ───────────────────────────────────────────────────────
+
+function combatant(id: string, kind: 'player' | 'npc', extra: Partial<CombatantView> = {}): CombatantView {
+  return {
+    id, kind, name: id, npc_id: null, sort: 0, hp: { current: 10, max: 10 },
+    armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } },
+    stats: {}, skills: {}, critical_injuries: [], death_save_penalty: 0, defeated: false, can_dodge: false, ...extra,
+  };
+}
+
+function encounterOf(...combatants: CombatantView[]): EncounterView {
+  return { id: 'e', campaign_id: 'c', combatants };
+}
+
+describe('defaultTarget', () => {
+  const view = encounterOf(
+    combatant('me', 'player'), combatant('down', 'npc', { defeated: true }), combatant('goon', 'npc'), combatant('boss', 'npc'),
+  );
+
+  it('a player attacker targets the first non-defeated NPC', () => {
+    expect(defaultTarget(view, 'me')?.id).toBe('goon');
+  });
+
+  it('an NPC attacker targets the player', () => {
+    expect(defaultTarget(view, 'boss')?.id).toBe('me');
+  });
+
+  it('null without an encounter, an unknown attacker, or no live target', () => {
+    expect(defaultTarget(null, 'me')).toBeNull();
+    expect(defaultTarget(view, 'nobody')).toBeNull();
+    expect(defaultTarget(encounterOf(combatant('me', 'player'), combatant('down', 'npc', { defeated: true })), 'me')).toBeNull();
+    expect(defaultTarget(encounterOf(combatant('me', 'player', { defeated: true }), combatant('goon', 'npc')), 'goon')).toBeNull();
+  });
+});
+
+describe('attackBody', () => {
+  const base = {
+    campaignId: 'c', encounterId: 'e', attackerId: 'a', targetId: 't', damage: '3d6', location: 'body' as const,
+  };
+
+  it('ranged sends the weapon skill, DV and dodge; never an attacker STAT or skill', () => {
+    const body = attackBody({ ...base, kind: 'ranged', weaponSkill: 'Handgun', dv: 13, dodge: true });
+    expect(body).toEqual({
+      campaign_id: 'c', encounter_id: 'e', attacker_id: 'a', target_id: 't', weapon_damage: '3d6',
+      location: 'body', attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 13, dodge: true,
+    });
+    expect(body).not.toHaveProperty('attacker_stat');
+    expect(body).not.toHaveProperty('attacker_skill');
+  });
+
+  it('melee kinds send no DV, weapon skill or dodge', () => {
+    const body = attackBody({ ...base, kind: 'melee', weaponSkill: 'Handgun', dv: 13, dodge: true });
+    expect(body).not.toHaveProperty('dv');
+    expect(body).not.toHaveProperty('weapon_skill');
+    expect(body).not.toHaveProperty('dodge');
+  });
+});
+
+describe('defenseLogText', () => {
+  const attack = { hit: false, rollResult: 14, dv: 15, critical: false };
+
+  it('DV defense', () => {
+    expect(defenseLogText({ attack, defense: { mode: 'dv', dv: 15 } })).toBe('Defense: DV 15');
+  });
+
+  it('dodge and opposed rolls show the pool', () => {
+    expect(defenseLogText({ attack, defense: { mode: 'dodge', d10Roll: 4, stat: 8, skill: 3, total: 15 } }))
+      .toBe('Dodge: 1d10(4) + 8 + 3 = 15 (DEX + Evasion)');
+    expect(defenseLogText({ attack, defense: { mode: 'opposed', d10Roll: 10, explodingD10: 2, stat: 6, skill: 0, total: 18 } }))
+      .toBe('Defense: 1d10(10)+crit(2) + 6 + 0 = 18 (DEX + Evasion)');
+  });
+
+  it('null without a defense', () => {
+    expect(defenseLogText({ attack } as Pick<CombatResult, 'attack' | 'defense'>)).toBeNull();
+  });
+});
+
+describe('parseNpcDialog', () => {
+  const fields: NpcDialogFields = {
+    name: ' [EXAMPLE] Goon ', hp: '30', initiative: '12', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
+    evasion: '4', weaponSkill: 'Handgun', weaponSkillLevel: '5',
+  };
+
+  it('valid fields give the request body and the initiative; a blank DEX is absent', () => {
+    const r = parseNpcDialog(fields);
+    expect(r).toEqual({
+      ok: true,
+      initiative: 12,
+      input: {
+        name: '[EXAMPLE] Goon', hp_max: 30, stats: { REF: 8, BODY: 6 }, skills: { Evasion: 4, Handgun: 5 },
+        armor: { head: { current: 7, max: 7 }, body: { current: 11, max: 11 } },
+      },
+    });
+    if (r.ok) expect(r.input.stats).not.toHaveProperty('DEX');
+  });
+
+  it('rejects out-of-bounds values with fixed text', () => {
+    expect(parseNpcDialog({ ...fields, ref: '21' })).toEqual({ ok: false, error: 'REF must be a whole number between 1 and 20' });
+    expect(parseNpcDialog({ ...fields, bodySp: '51' })).toEqual({ ok: false, error: 'Body SP must be a whole number between 0 and 50' });
+    expect(parseNpcDialog({ ...fields, evasion: '11' })).toEqual({ ok: false, error: 'Evasion must be a whole number between 0 and 10' });
+    expect(parseNpcDialog({ ...fields, hp: '201' })).toEqual({ ok: false, error: 'Max HP must be a whole number between 1 and 200' });
+    expect(parseNpcDialog({ ...fields, name: '  ' })).toEqual({ ok: false, error: 'Name is required' });
+    expect(parseNpcDialog({ ...fields, dex: '7.5' })).toEqual({ ok: false, error: 'DEX must be a whole number between 1 and 20' });
+    expect(parseNpcDialog({ ...fields, weaponSkillLevel: '' }))
+      .toEqual({ ok: false, error: 'Weapon skill level must be a whole number between 0 and 10' });
+    expect(parseNpcDialog({ ...fields, weaponSkill: 'Bow' })).toEqual({ ok: false, error: 'Choose a weapon skill from the list' });
+  });
+
+  it('no weapon skill and no Evasion give no skills', () => {
+    const r = parseNpcDialog({ ...fields, evasion: '', weaponSkill: '', weaponSkillLevel: '99' });
+    expect(r.ok && r.input.skills).toEqual({});
   });
 });

@@ -5,6 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { CombatService } from './CombatService.js';
+import { npcAttacksPlayer } from './__fixtures__/encounter.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -117,7 +118,7 @@ describe('CombatService.treatInjury with an empty catalog', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const svc = new CombatService(db, campaignManager, stubCatalog([tpl]), dir);
     const id = await setup();
-    const r = await svc.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2]));
+    const r = await npcAttacksPlayer(svc, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 6, 6, 2]));
     expect(r.critical_injury).toBeUndefined();
     expect(await storedInjuries(id)).toEqual([]);
     expect(warn).toHaveBeenCalledWith('[CombatService] No unheld critical injury in catalog for body; skipping injury');
@@ -132,7 +133,7 @@ describe('CombatService with a real GameDataService over empty dirs (#353)', () 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const svc = new CombatService(db, campaignManager, gd, dir);
     const id = await setup();
-    const r = await svc.resolveAttack(id, 6, 5, '3d6', 15, 'body', seq([8, 6, 6, 2]));
+    const r = await npcAttacksPlayer(svc, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 6, 6, 2]));
     expect(r.critical_injury).toBeUndefined();
     expect(r.hp_after).toBe(21);
     expect(await storedInjuries(id)).toEqual([]);
