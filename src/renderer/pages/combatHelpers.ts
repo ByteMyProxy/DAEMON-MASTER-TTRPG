@@ -9,6 +9,7 @@ import {
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
+import type { ArmorSpChange, CombatStatus } from '@shared/types/combat';
 
 export const ATTACK_KIND_LABELS: Readonly<Record<AttackKind, string>> = {
   ranged: 'Ranged',
@@ -197,4 +198,34 @@ export function treatmentChoice(
 
 export function formatTreatmentOptions(options: readonly TreatmentOption[]): string {
   return options.map((o) => `${o.skill} DV${o.dv}`).join(' / ');
+}
+
+/**
+ * Text after a location's SP (#270): the source name, "no armor" when the inventory has no armor source and the SP is
+ * 0, else null (world-state mode with no source: SP only).
+ */
+export function armorSourceLabel(
+  sp: { current: number; max: number },
+  source: CombatStatus['armor']['head_source'],
+  sources: CombatStatus['armor']['sources'],
+): string | null {
+  if (source) return source.name;
+  if (Array.isArray(sources) && sources.length === 0 && sp.current === 0 && sp.max === 0) return 'no armor';
+  return null;
+}
+
+/** "Name before → after" per row that recovered SP on a rest (#270). */
+export function formatArmorRecovered(changes: readonly ArmorSpChange[]): string {
+  return changes.map((c) => `${c.name} ${c.sp_before} → ${c.sp_after}`).join(', ');
+}
+
+/** Largest repair-armor amount the server accepts (#270: integer 1-50). */
+export const MAX_REPAIR_AMOUNT = 50;
+
+/** Repair amount input: blank -> undefined (full repair), an integer 1-50 -> it, anything else -> null (refused). */
+export function parseRepairAmount(text: string): number | undefined | null {
+  const trimmed = text.trim();
+  if (trimmed === '') return undefined;
+  const n = Number(trimmed);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_REPAIR_AMOUNT ? n : null;
 }

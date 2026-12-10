@@ -3,6 +3,7 @@
  * catalog has it, else from the row's stored `item_data`. Named fields with type guards only; a row is emitted
  * only for a defined, correctly-typed field.
  */
+import { allowedArmorSlots } from '@shared/combat/armorSources';
 
 export const PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -66,4 +67,14 @@ export function detailStatRows(cat: string, entry: unknown, parsed: Rec): Detail
 export function detailDescription(entry: unknown, parsed: Rec): string | null {
   if (isRec(entry) && str(entry.description)) return entry.description;
   return str(parsed.description) ? parsed.description : null;
+}
+
+/**
+ * Equip control for a worn armor row (#270): 'either' (H/B picker, forced slot) only when the row may be worn on head
+ * or body; else 'fixed' (generic Equip, the server resolves the slot). Same rule as the server's `allowedArmorSlots`:
+ * the live catalog entry alone decides when present (`is_set` -> set; valid `covers`), `item_data` only without one.
+ */
+export function armorSlotChoice(itemData: unknown, catalogEntry: unknown): 'either' | 'fixed' {
+  const allowed = allowedArmorSlots({ itemData, slot: null, catalogItem: isRec(catalogEntry) ? catalogEntry : null });
+  return allowed.length === 2 && allowed.includes('head') && allowed.includes('body') ? 'either' : 'fixed';
 }

@@ -1,6 +1,6 @@
 // Issue #252 Phase 2. Category literal is the normalised 'weapon' (A8).
 import { describe, it, expect } from 'vitest';
-import { detailStatRows, safeParseItemData, detailDescription } from './gearDetail';
+import { detailStatRows, safeParseItemData, detailDescription, armorSlotChoice } from './gearDetail';
 
 const pairs = (rows: { label: string; value: string }[]) => rows.map(r => [r.label, r.value]);
 
@@ -67,5 +67,27 @@ describe('safeParseItemData / detailDescription', () => {
   it("programs entry {description:'D'}; no entry, parsed {description:'P'}", () => {
     expect(detailDescription({ description: 'D' }, {})).toBe('D');
     expect(detailDescription(undefined, { description: 'P' })).toBe('P');
+  });
+});
+
+describe('armorSlotChoice (#270)', () => {
+  it('catalog is_set wins over stored covers-both without is_set -> fixed', () => {
+    expect(armorSlotChoice({ covers: ['head', 'body'] }, { is_set: true, covers: ['head', 'body'] })).toBe('fixed');
+  });
+  it('no catalog entry: stored covers head and body -> either', () => {
+    expect(armorSlotChoice({ covers: ['head', 'body'] }, undefined)).toBe('either');
+  });
+  it('catalog covers head and body wins over stored body-only -> either', () => {
+    expect(armorSlotChoice({ covers: ['body'] }, { covers: ['head', 'body'] })).toBe('either');
+  });
+  it('catalog covers head only wins over stored covers-both -> fixed', () => {
+    expect(armorSlotChoice({ covers: ['head', 'body'] }, { covers: ['head'] })).toBe('fixed');
+  });
+  it('no catalog entry: stored is_set -> fixed', () => {
+    expect(armorSlotChoice({ is_set: true }, undefined)).toBe('fixed');
+  });
+  it('catalog entry with neither valid covers nor is_set -> fixed, stored covers ignored', () => {
+    expect(armorSlotChoice({ covers: ['head', 'body'] }, { name: '[EXAMPLE] Plate', covers: ['arms'] })).toBe('fixed');
+    expect(armorSlotChoice({ covers: ['head', 'body'] }, { name: '[EXAMPLE] Plate' })).toBe('fixed');
   });
 });

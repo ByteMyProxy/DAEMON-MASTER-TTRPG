@@ -14,6 +14,10 @@ import {
   type CyberwareRowInput, type InstallError, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
+import {
+  ablationTargets, allowedArmorSlots, clampCurrentSp, cyberwareArmorSp, resolveArmorSlot, wornArmorCovers, wornArmorSp,
+  type ArmorLocation, type ArmorSlot, type ArmorSource, type WornRowInput,
+} from '../../../shared/combat/armorSources.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
@@ -29,19 +33,6 @@ import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../.
 
 // Matches the wizard constant in compliance.ts
 const EQUIPMENT_BUDGET = 2550;
-
-function safeParseCovers(itemData: string): ('head' | 'body')[] {
-  try {
-    const parsed = JSON.parse(itemData);
-    if (!Array.isArray(parsed?.covers)) {
-      return [];
-    }
-    return parsed.covers.filter((v: unknown) => v === 'head' || v === 'body');
-  } catch {
-    console.warn('[InventoryService] safeParseCovers: malformed item_data');
-    return [];
-  }
-}
 
 // #288: fixed text per install error code (no item names, forwarded by ValidationError class).
 const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
@@ -74,11 +65,13 @@ function assertItemDataCap(json: string): void {
 
 /**
  * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4),
- * `destroyed` and `medical_grade` (#293). Strips from a copy: the catalog object is never mutated.
+ * `destroyed` and `medical_grade` (#293), `current_sp` and the legacy snapshot keys `head_sp`/`body_sp` (#270).
+ * Strips from a copy: the catalog object is never mutated.
  */
 function catalogItemJson(item: Record<string, unknown>): string {
   const {
-    current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical, ...clean
+    current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
+    current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp, ...clean
   } = item;
   return JSON.stringify(clean);
 }
@@ -137,6 +130,14 @@ export interface InventoryItem {
   acquired_at: string;
   equipped: 0 | 1;
   slot?: string | null;
+}
+
+/** One armor SP change written by ablateArmor / recoverCyberwareArmor / repairWornArmor (#270). */
+export interface ArmorSpChange {
+  inventory_id: string;
+  name: string;
+  sp_before: number;
+  sp_after: number;
 }
 
 export interface Transaction {
@@ -403,53 +404,36 @@ export class InventoryService {
       })();
     }
 
-    // Determine the slot to assign when equipping
-    const ARMOR_SLOT_VALUES = new Set<string>(['head', 'body', 'set']);
+    // Determine the slot to assign when equipping. #270: armor resolves through one rule (resolveArmorSlot); a forced
+    // armor slot the row's allowed slots do not include is refused (fixed text). 'left'/'right' are never armor slots.
     let newSlot: string | null = item.slot ?? null;
-    if (equipped && item.item_category === 'armor') {
-      try {
-        const parsed = JSON.parse(item.item_data) as Record<string, unknown>;
-        const isSet = parsed.is_set === true;
-        const covers = safeParseCovers(item.item_data);
-        if (forcedSlot && ARMOR_SLOT_VALUES.has(forcedSlot)) newSlot = forcedSlot;
-        else if (isSet) newSlot = 'set';
-        else if (covers.length === 1) newSlot = covers[0];
-        // covers has both and !is_set and no forcedSlot → leave null
-      } catch { /* keep existing slot */ }
+    let incomingCovers: ArmorLocation[] = [];
+    const wearingArmor = equipped && item.item_category === 'armor';
+    if (wearingArmor) {
+      const input = this.wornInput(item);
+      const armorForced = forcedSlot === 'head' || forcedSlot === 'body' || forcedSlot === 'set' ? forcedSlot : undefined;
+      if (armorForced !== undefined && !allowedArmorSlots(input).includes(armorForced)) {
+        throw new ValidationError('Armor cannot be worn in that slot');
+      }
+      const resolved = resolveArmorSlot(input, armorForced);
+      newSlot = resolved;
+      incomingCovers = resolved === null ? [] : resolved === 'set' ? ['head', 'body'] : [resolved];
     }
 
     const result = this.db.getDatabase().transaction(() => {
-      if (equipped && item.item_category === 'armor') {
-        const incomingCovers = safeParseCovers(item.item_data);
-        // Determine which slots the incoming armor will occupy (for conflict eviction).
-        // Guard: only treat forcedSlot as an armor slot if it is actually an armor value;
-        // 'left'/'right' are cyberware-only and must not enter eviction logic.
-        const armorSlot = (forcedSlot && ARMOR_SLOT_VALUES.has(forcedSlot))
-          ? forcedSlot as 'head' | 'body' | 'set'
-          : undefined;
-        const slotsToEvict: ('head' | 'body')[] = armorSlot === 'set'
-          ? ['head', 'body']
-          : armorSlot
-            ? [armorSlot]
-            : incomingCovers;
+      if (wearingArmor && incomingCovers.length > 0) {
         const equippedArmor = this.db.getDatabase()
           .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category = 'armor' AND equipped = 1 AND id != ?`)
           .all(characterId, inventoryId) as InventoryItem[];
         for (const existing of equippedArmor) {
           // Shields are carried in addition to worn armor (p.723): never evicted by head/body armor.
           if (shieldRowHp(existing)) continue;
-          const existingCovers = safeParseCovers(existing.item_data);
-          const existingSlot = existing.slot as string | null;
-          // A "set" in the existing slot covers both head and body — always conflicts
-          const shouldEvict = existingSlot === 'set'
-            ? slotsToEvict.length > 0
-            : existingSlot
-              ? slotsToEvict.includes(existingSlot as 'head' | 'body')
-              : existingCovers.some(c => slotsToEvict.includes(c));
-          if (shouldEvict) {
+          // Coverage from the existing row's resolved slot; SP is not consulted.
+          const existingCovers = wornArmorCovers(this.wornInput(existing));
+          if (existingCovers.some(c => incomingCovers.includes(c))) {
             this.db.getDatabase()
-              .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ?')
-              .run(existing.id);
+              .prepare('UPDATE character_inventory SET equipped = 0, slot = NULL WHERE id = ? AND character_id = ?')
+              .run(existing.id, characterId);
             unequipped.push({ ...existing, equipped: 0, slot: null });
           }
         }
@@ -929,6 +913,123 @@ export class InventoryService {
     })();
   }
 
+  // ── Armor SP sources (#270) ────────────────────────────────────────────────
+
+  /** A worn armor row as rules input: item_data parsed fail-closed, the live catalog row by stored item_key. */
+  private wornInput(row: { item_data: string; slot?: string | null; item_key: string }): WornRowInput {
+    return {
+      itemData: parseJsonObject(row.item_data) ?? {},
+      slot: row.slot ?? null,
+      catalogItem: this.gameDataService.getItemByKey(row.item_key)?.item ?? null,
+    };
+  }
+
+  /** Sources with the row each came from, ordered by acquired_at, id. Inside or outside a transaction. */
+  private armorSourceRows(characterId: string): Array<{ source: ArmorSource; row: InventoryItem }> {
+    const rows = this.db.getDatabase()
+      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND equipped = 1
+                AND item_category IN ('armor', 'cyberware') ORDER BY acquired_at, id`)
+      .all(characterId) as InventoryItem[];
+    const out: Array<{ source: ArmorSource; row: InventoryItem }> = [];
+    for (const row of rows) {
+      if (row.item_category === 'armor') {
+        if (shieldRowHp(row)) continue;
+        const input = this.wornInput(row);
+        const sp = wornArmorSp(input);
+        if (!sp) continue;
+        out.push({
+          source: { kind: 'worn', inventoryId: row.id, name: row.item_name, covers: wornArmorCovers(input), current: sp.current, max: sp.max },
+          row,
+        });
+      } else {
+        const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, this.gameDataService.getItemByKey(row.item_key)?.item ?? null);
+        if (!sp) continue;
+        out.push({
+          source: { kind: 'cyberware', inventoryId: row.id, name: row.item_name, covers: ['head', 'body'], current: sp.current, max: sp.max },
+          row,
+        });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The character's armor SP sources: equipped worn armor (not shields) with SP, and installed, non-destroyed cyberware
+   * armor (covers head and body, Core p.409). Order acquired_at, id.
+   */
+  getArmorSources(characterId: string): ArmorSource[] {
+    return this.armorSourceRows(characterId).map(r => r.source);
+  }
+
+  /**
+   * Write `item_data.current_sp` (clamped to [0, max]) for one source row. Skips (no write, null) a row whose result
+   * would exceed the 4 KB item_data cap. Must run inside the caller's transaction.
+   */
+  private writeCurrentSp(characterId: string, entry: { source: ArmorSource; row: InventoryItem }, value: number): ArmorSpChange | null {
+    const after = clampCurrentSp(value, entry.source.max);
+    const itemJson = JSON.stringify({ ...(parseJsonObject(entry.row.item_data) ?? {}), current_sp: after });
+    // SEC: T4 — re-check the 4KB cap on the stored string
+    if (exceedsItemDataCap(itemJson)) {
+      console.warn('[InventoryService] armor SP not written: item_data over the size cap');
+      return null;
+    }
+    this.db.getDatabase()
+      .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+      .run(itemJson, entry.row.id, characterId);
+    return { inventory_id: entry.row.id, name: entry.row.item_name, sp_before: entry.source.current, sp_after: after };
+  }
+
+  /** Damage got through at `loc`: every covering source with SP left loses 1 (Core p.821, p.409). One transaction. */
+  ablateArmor(characterId: string, loc: ArmorLocation): ArmorSpChange[] {
+    return this.db.getDatabase().transaction(() => {
+      const entries = this.armorSourceRows(characterId);
+      const targets = new Set(ablationTargets(entries.map(e => e.source), loc).map(t => t.inventoryId));
+      const changes: ArmorSpChange[] = [];
+      for (const e of entries) {
+        if (!targets.has(e.source.inventoryId)) continue;
+        const change = this.writeCurrentSp(characterId, e, e.source.current - 1);
+        if (change) changes.push(change);
+      }
+      return changes;
+    })();
+  }
+
+  /**
+   * Rest: installed cyberware armor recovers `amount` SP (floored, default 1), never above max (Core p.409). Worn armor
+   * is untouched. Returns the rows that changed. One transaction.
+   */
+  recoverCyberwareArmor(characterId: string, amount = 1): ArmorSpChange[] {
+    const step = Math.max(0, Math.floor(safeNumber(amount)));
+    return this.db.getDatabase().transaction(() => {
+      const changes: ArmorSpChange[] = [];
+      if (step === 0) return changes;
+      for (const e of this.armorSourceRows(characterId)) {
+        if (e.source.kind !== 'cyberware' || e.source.current >= e.source.max) continue;
+        const change = this.writeCurrentSp(characterId, e, e.source.current + step);
+        if (change) changes.push(change);
+      }
+      return changes;
+    })();
+  }
+
+  /**
+   * Repair the worn armor rows covering `loc` by `amount` SP (floored), never above max; cyberware is never repaired
+   * here. Returns the rows that changed. One transaction.
+   */
+  repairWornArmor(characterId: string, loc: ArmorLocation, amount: number): ArmorSpChange[] {
+    const step = Math.max(0, Math.floor(safeNumber(amount)));
+    return this.db.getDatabase().transaction(() => {
+      const changes: ArmorSpChange[] = [];
+      if (step === 0) return changes;
+      for (const e of this.armorSourceRows(characterId)) {
+        if (e.source.kind !== 'worn' || !e.source.covers.includes(loc) || e.source.current >= e.source.max) continue;
+        const change = this.writeCurrentSp(characterId, e, e.source.current + step);
+        if (change) changes.push(change);
+      }
+      return changes;
+    })();
+  }
+
   getTransactions(characterId: string): Transaction[] {
     return this.db.getDatabase()
       .prepare('SELECT * FROM character_transactions WHERE character_id = ? ORDER BY created_at DESC LIMIT 100')
@@ -1042,12 +1143,11 @@ export class InventoryService {
 
       // Seed armor — one row per slot (head and body may be different items)
       if (data.armor && typeof data.armor === 'object') {
-        // shield_name is destructured out so the head/body rows below never carry it (#286).
-        const { shield_name: _shieldName, ...armorData } = data.armor as CharacterArmor;
-        const headName = armorData.head_name;
-        const bodyName = armorData.body_name;
+        // #270: only the names are read. The wizard's `*_sp` values are client-supplied and never stored; shield_name
+        // never reaches the head/body rows (#286).
+        const { head_name: headName, body_name: bodyName } = data.armor as CharacterArmor;
 
-        type SeedEntry = { slot: string; name: string };
+        type SeedEntry = { slot: ArmorSlot; name: string };
         let armorEntries: SeedEntry[];
 
         // Determine set status via catalog lookup (is_set: true means covers both slots simultaneously).
@@ -1070,16 +1170,39 @@ export class InventoryService {
           ].filter((e): e is SeedEntry => e !== null);
         }
 
+        // Slots already held by a row seeded above (wizard armor is worn at creation, Assumption 8).
+        const heldSlots: ArmorSlot[] = [];
         for (const entry of armorEntries) {
           const armorItemKey = `armor:${entry.name}`;
           const catalogEntry = this.gameDataService.getItemByKey(armorItemKey);
           const purchasePrice = catalogEntry ? (catalogEntry.item.cost as number | undefined) ?? null : null;
-          const entryJson = JSON.stringify({ ...armorData, slot: entry.slot });
+          let slot: ArmorSlot = entry.slot;
+          let entryJson: string;
+          if (catalogEntry) {
+            const item = catalogEntry.item;
+            // The shield comes only from shield_name: a head/body entry naming a catalog shield is not seeded.
+            if (isShield(item)) continue;
+            const allowed = allowedArmorSlots({ itemData: {}, slot: null, catalogItem: item });
+            if (allowed.length === 0) continue;
+            slot = allowed.includes(entry.slot) ? entry.slot : allowed[0];
+            entryJson = JSON.stringify({ ...(JSON.parse(catalogItemJson(item)) as Record<string, unknown>), slot });
+            if (exceedsItemDataCap(entryJson)) {
+              const subset: Record<string, unknown> = {};
+              for (const k of ['name', 'sp', 'covers', 'is_set', 'penalty', 'cost'] as const) {
+                if (Object.prototype.hasOwnProperty.call(item, k)) subset[k] = item[k];
+              }
+              entryJson = JSON.stringify({ ...subset, slot });
+            }
+          } else {
+            entryJson = JSON.stringify({ name: entry.name, slot });
+          }
           if (exceedsItemDataCap(entryJson)) continue;
+          const held = heldSlots.some(h => h === slot || h === 'set' || slot === 'set');
+          if (!held) heldSlots.push(slot);
           this.db.getDatabase().prepare(`
-            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, slot)
-            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?, ?)
-          `).run(uuidv4(), characterId, armorItemKey, entry.name, entryJson, purchasePrice, now, entry.slot);
+            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?, ?, ?)
+          `).run(uuidv4(), characterId, armorItemKey, entry.name, entryJson, purchasePrice, now, held ? 0 : 1, slot);
         }
 
         // Wizard shield (resolved above, before the money row)

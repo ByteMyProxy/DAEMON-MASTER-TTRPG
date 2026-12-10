@@ -8,7 +8,7 @@ import { useInventoryStore, type InventoryItem } from '@/state/inventoryStore';
 import { getWeaponByName, getCyberwareByName, getArmor, getProgramByName } from '@shared/data/GameDataLoader';
 import type { Weapon, Armor, Cyberware, NetrunnerProgram } from '@shared/types/gamedata';
 import { useCatalogStore } from '@/state/catalogStore';
-import { safeParseItemData, detailStatRows, detailDescription } from './gearDetail';
+import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice } from './gearDetail';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
@@ -290,14 +290,12 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
   const showQty = item.quantity > 1 || isAmmo;
-  // "Either-slot" armor: covers both head and body but is not a set (player picks the slot)
+  // "Either-slot" armor: may be worn on head or body (player picks the slot); the live catalog entry decides first (#270)
+  const armorEntry = useCatalogEntry('armor', item.item_name);
   const isShieldItem = shieldRowHp({ item_category: item.item_category, item_data: parsed }) !== null;
   const isEitherSlotArmor = item.item_category === 'armor'
     && !isShieldItem
-    && parsed.is_set !== true
-    && Array.isArray(parsed.covers)
-    && (parsed.covers as string[]).includes('head')
-    && (parsed.covers as string[]).includes('body');
+    && armorSlotChoice(parsed, armorEntry) === 'either';
   // Cyberware install state is owned by the Cyberware tab (#288): no equip or sell here.
   const isCyberware = item.item_category === 'cyberware';
   return (

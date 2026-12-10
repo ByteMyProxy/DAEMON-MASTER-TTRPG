@@ -20,6 +20,8 @@ import type {
   RestResult,
   StabilizeResult,
 } from '../../../shared/types/combat.js';
+import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
+import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -156,6 +158,23 @@ export class CombatService {
     return {
       head: { current: headSp, max: headSp },
       body: { current: bodySp, max: bodySp },
+    };
+  }
+
+  /**
+   * Armor SP sources for the campaign (#270): the linked inventory character's equipped worn armor and installed
+   * cyberware armor; without a linked character, the world-state armor as two `legacy` sources (characterId null).
+   */
+  private armorSources(campaignId: string, state: WorldState): { characterId: string | null; sources: ArmorSource[] } {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (characterId) return { characterId, sources: this.inventoryService.getArmorSources(characterId) };
+    const sp = this.getArmorSp(state);
+    return {
+      characterId: null,
+      sources: [
+        { kind: 'legacy', inventoryId: null, name: 'Armor', covers: ['head'], current: sp.head.current, max: sp.head.max },
+        { kind: 'legacy', inventoryId: null, name: 'Armor', covers: ['body'], current: sp.body.current, max: sp.body.max },
+      ],
     };
   }
 
@@ -305,8 +324,10 @@ export class CombatService {
         }
 
         const damageRoll = rollDamage(diceCount, diceSides, rng);
-        const armorSp = this.getArmorSp(state);
-        const locationArmor = location === 'head' ? armorSp.head : armorSp.body;
+        // Highest current SP among the sources covering the location (Core p.343/p.821)
+        const armor = this.armorSources(campaignId, state);
+        const locationArmor = effectiveArmorSp(armor.sources, location);
+        const inventoryCharacterId = armor.characterId;
 
         // Melee weapons and Martial Arts ignore half the SP (round up); Brawling and ranged use the full SP
         const currentSp = locationArmor.current;
@@ -320,7 +341,7 @@ export class CombatService {
         const penetrating = safeNumber(throughSp * multiplier);
         let newHp = safeNumber(Math.max(0, hpBefore - penetrating));
 
-        if (newSp !== currentSp) {
+        if (inventoryCharacterId === null && newSp !== currentSp) {
           if (!state.character.armor || typeof state.character.armor !== 'object') {
             state.character.armor = {
               head_sp: { current: 0, max: 0 },
@@ -367,6 +388,8 @@ export class CombatService {
           bonus_damage: critical ? CRITICAL_BONUS_DAMAGE : 0,
           attack_kind: attackKind,
           location,
+          armor_source: inventoryCharacterId !== null ? locationArmor.source?.name ?? null : null,
+          ablated: [],
         };
 
         result = {
@@ -379,7 +402,14 @@ export class CombatService {
           weapon_jammed: jammed,
         };
 
-        return this.validateAndWrite(state);
+        const next = this.validateAndWrite(state);
+        // Inventory mode: ablate after validation (a validation throw ablates nothing); synchronous, no await since
+        // the sources were read. Every covering source with SP left loses 1.
+        if (inventoryCharacterId !== null && throughSp > 0) {
+          damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location);
+          damage.sp_after_ablation = effectiveArmorSp(this.inventoryService.getArmorSources(inventoryCharacterId), location).current;
+        }
+        return next;
       },
       DEFAULT_WORLD_STATE,
       this.dataDir,
@@ -624,8 +654,14 @@ export class CombatService {
           if (hpAfter >= hp.max) delete character.stabilized;
         }
 
-        result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened };
-        return this.validateAndWrite(state);
+        result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [] };
+        const next = this.validateAndWrite(state);
+        // Installed cyberware armor recovers 1 SP per day of rest (Core p.409); a pushed rest recovers none
+        if (!pushed) {
+          const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+          if (characterId) result.armor_recovered = this.inventoryService.recoverCyberwareArmor(characterId);
+        }
+        return next;
       },
       DEFAULT_WORLD_STATE,
       this.dataDir,
@@ -709,6 +745,18 @@ export class CombatService {
       wsPath,
       (state) => {
         if (!state.character) throw new ValidationError('No character in campaign');
+
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (characterId) {
+          // Inventory mode: raise the worn rows covering the location (never cyberware); the result reports the
+          // location's effective SP before and after
+          const spBefore = effectiveArmorSp(this.inventoryService.getArmorSources(characterId), location).current;
+          const next = this.validateAndWrite(state);
+          this.inventoryService.repairWornArmor(characterId, location, amount);
+          const spAfter = effectiveArmorSp(this.inventoryService.getArmorSources(characterId), location).current;
+          result = { location, sp_before: spBefore, sp_after: spAfter };
+          return next;
+        }
 
         const armorSp = this.getArmorSp(state);
         const locationArmor = location === 'head' ? armorSp.head : armorSp.body;
@@ -837,8 +885,14 @@ export class CombatService {
     if (!state.character) throw new ValidationError('No character in campaign');
 
     const hp = this.getCharacterHp(state);
-    const armorSp = this.getArmorSp(state);
-    const inventoryCharacterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const armor = this.armorSources(campaignId, state);
+    const inventoryCharacterId = armor.characterId;
+    const at = (loc: ArmorLocation) => {
+      const e = effectiveArmorSp(armor.sources, loc);
+      return { sp: { current: e.current, max: e.max }, source: e.source && inventoryCharacterId ? { name: e.source.name, kind: e.source.kind } : null };
+    };
+    const head = at('head');
+    const body = at('body');
     const shieldStatus = inventoryCharacterId
       ? this.inventoryService.getShieldStatus(inventoryCharacterId)
       : { shields: [], shield_repair: [] };
@@ -846,8 +900,15 @@ export class CombatService {
     return {
       hp: { current: hp.current, max: hp.max },
       armor: {
-        head_sp: armorSp.head,
-        body_sp: armorSp.body,
+        head_sp: head.sp,
+        body_sp: body.sp,
+        head_source: head.source,
+        body_source: body.source,
+        sources: inventoryCharacterId
+          ? armor.sources.map(s => ({
+            inventory_id: s.inventoryId, name: s.name, kind: s.kind, covers: [...s.covers], current: s.current, max: s.max,
+          }))
+          : [],
       },
       critical_injuries: this.getInjuries(state),
       death_save_penalty: this.getDeathSavePenalty(state),

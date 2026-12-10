@@ -32,9 +32,10 @@ import { formatRepairHint } from '@shared/data/shieldRepair';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
-  ATTACK_KIND_LABELS, attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge,
-  hasActiveCrackedSkull, injuryKey, injuryStatus, martialArtsLevel, rangedSkillChoices, skillLevel, stabilizeDvFor,
-  treatmentChoice, weaponAttackSkill, weaponSkillNotice, woundLabel,
+  ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, armorSourceLabel, attackKindOptions, attackStatName, bodyDamageDice,
+  formatArmorRecovered, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus,
+  martialArtsLevel, parseRepairAmount, rangedSkillChoices, skillLevel, stabilizeDvFor, treatmentChoice,
+  weaponAttackSkill, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[] — type guard required
@@ -486,9 +487,9 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   };
 
   const handleRepair = async () => {
-    const parsed = repairAmt ? parseInt(repairAmt, 10) : undefined;
-    if (parsed !== undefined && (isNaN(parsed) || parsed < 1)) {
-      setRepairError('Enter a positive repair amount or leave blank for full repair');
+    const parsed = parseRepairAmount(repairAmt);
+    if (parsed === null) {
+      setRepairError(`Enter a whole repair amount from 1 to ${MAX_REPAIR_AMOUNT}, or leave blank for full repair`);
       return;
     }
     setRepairError(null);
@@ -580,6 +581,9 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
       const parts = [`${result.reverted.length} injury effect${result.reverted.length === 1 ? '' : 's'} return`];
       if (result.reopened) parts.push('pushed it: wounds reopened, no healing');
       else parts.push(`healed ${result.healed} HP (${result.hp_before} → ${result.hp_after})`);
+      if (result.armor_recovered && result.armor_recovered.length > 0) {
+        parts.push(`armor SP recovered: ${formatArmorRecovered(result.armor_recovered)}`);
+      }
       setLastResult(result, `Rest (end of day): ${parts.join('; ')}`);
       await fetchStatus(campaignId);
     } catch (err) {
@@ -761,6 +765,10 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                   </SelectContent>
                 </Select>
                 <Input
+                  type="number"
+                  min={1}
+                  max={MAX_REPAIR_AMOUNT}
+                  step={1}
                   value={repairAmt}
                   onChange={(e) => setRepairAmt(e.target.value)}
                   placeholder="Amount (blank = full)"
@@ -960,6 +968,9 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                     <p className="text-warning">Pushed it: wounds reopened, no healing. Stabilize again to heal.</p>
                   ) : (
                     <p>Healed {restResult.healed} HP ({restResult.hp_before} → {restResult.hp_after})</p>
+                  )}
+                  {restResult.armor_recovered && restResult.armor_recovered.length > 0 && (
+                    <p>Armor SP recovered: {formatArmorRecovered(restResult.armor_recovered)}</p>
                   )}
                 </div>
               )}
@@ -1320,19 +1331,29 @@ export function CombatPage() {
             </div>
           </div>
 
-          {/* Armor SP */}
+          {/* Armor SP: effective SP per location and the source that sets it (#270) */}
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div>
               <span className="text-muted-foreground">Head SP</span>
               <span className="ml-2 font-mono">
                 {status?.armor.head_sp.current ?? '—'} / {status?.armor.head_sp.max ?? '—'}
               </span>
+              {status && armorSourceLabel(status.armor.head_sp, status.armor.head_source, status.armor.sources) && (
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {armorSourceLabel(status.armor.head_sp, status.armor.head_source, status.armor.sources)}
+                </span>
+              )}
             </div>
             <div>
               <span className="text-muted-foreground">Body SP</span>
               <span className="ml-2 font-mono">
                 {status?.armor.body_sp.current ?? '—'} / {status?.armor.body_sp.max ?? '—'}
               </span>
+              {status && armorSourceLabel(status.armor.body_sp, status.armor.body_source, status.armor.sources) && (
+                <span className="ml-2 text-xs text-muted-foreground">
+                  {armorSourceLabel(status.armor.body_sp, status.armor.body_source, status.armor.sources)}
+                </span>
+              )}
             </div>
           </div>
 

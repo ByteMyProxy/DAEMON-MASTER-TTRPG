@@ -11,30 +11,57 @@ import { ActiveCampaignHero } from '@/components/dashboard/ActiveCampaignHero';
 import { SnapshotManager } from '@/components/dashboard/SnapshotManager';
 import { apiClient } from '@/lib/api';
 import type { CyberpunkCharacter, CharacterArmor } from '@shared/types/character';
+import type { CombatStatus } from '@shared/types/combat';
 
-function getArmorSP(armor: CharacterArmor | undefined) {
+type SpPair = { current: number; max: number };
+
+function getArmorSP(armor: CharacterArmor | undefined): { head: SpPair | null; body: SpPair | null } {
   if (!armor) return { head: null, body: null };
   return { head: armor.head_sp, body: armor.body_sp };
 }
 
-function CharacterSnapshot({ character, characterId }: { character: CyberpunkCharacter; characterId?: string }) {
+/**
+ * With an active campaign the SP comes only from combat status (inventory sources, #270); a failed fetch shows "—",
+ * never the stale world-state copy. Without a campaign, the character's own armor.
+ */
+function CharacterSnapshot({ character, characterId, campaignId }: { character: CyberpunkCharacter; characterId?: string; campaignId?: string }) {
   const { balance, refreshBalance } = useInventoryStore();
-  const armor = getArmorSP(character.armor);
+  const [combatArmor, setCombatArmor] = useState<{ head: SpPair; body: SpPair } | null>(null);
+  const armor = campaignId ? combatArmor : getArmorSP(character.armor);
   const activeInjuries = character.critical_injuries?.filter(ci => !ci.treated) ?? [];
 
   useEffect(() => {
     if (characterId) refreshBalance(characterId);
   }, [characterId, refreshBalance]);
 
+  useEffect(() => {
+    setCombatArmor(null);
+    if (!campaignId) return;
+    let cancelled = false;
+    apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`)
+      .then(status => {
+        if (!cancelled) setCombatArmor({ head: status.armor.head_sp, body: status.armor.body_sp });
+      })
+      .catch(() => {
+        if (!cancelled) setCombatArmor(null);
+      });
+    return () => { cancelled = true; };
+  }, [campaignId]);
+
   const stats: { label: string; value: string }[] = [];
   if (character.hp) {
     stats.push({ label: 'HP', value: `${character.hp.current ?? '?'} / ${character.hp.max ?? '?'}` });
   }
-  if (armor.head) {
-    stats.push({ label: 'Head SP', value: `${armor.head.current} / ${armor.head.max}` });
-  }
-  if (armor.body) {
-    stats.push({ label: 'Body SP', value: `${armor.body.current} / ${armor.body.max}` });
+  if (campaignId) {
+    stats.push({ label: 'Head SP', value: armor?.head ? `${armor.head.current} / ${armor.head.max}` : '—' });
+    stats.push({ label: 'Body SP', value: armor?.body ? `${armor.body.current} / ${armor.body.max}` : '—' });
+  } else {
+    if (armor?.head) {
+      stats.push({ label: 'Head SP', value: `${armor.head.current} / ${armor.head.max}` });
+    }
+    if (armor?.body) {
+      stats.push({ label: 'Body SP', value: `${armor.body.current} / ${armor.body.max}` });
+    }
   }
   if (character.stats?.LUCK !== undefined) {
     stats.push({ label: 'LUCK', value: String(character.stats.LUCK) });
@@ -144,7 +171,11 @@ export function DashboardPage() {
         <div className="space-y-4">
           <ActiveCampaignHero />
           {snapshotCharacter && (
-            <CharacterSnapshot character={snapshotCharacter} characterId={(campaignCharacterId ?? sourceCharacterId) ?? undefined} />
+            <CharacterSnapshot
+              character={snapshotCharacter}
+              characterId={(campaignCharacterId ?? sourceCharacterId) ?? undefined}
+              campaignId={activeCampaign.id}
+            />
           )}
           {(campaignCharacterId ?? sourceCharacterId) && (
             <div className="flex gap-2">
