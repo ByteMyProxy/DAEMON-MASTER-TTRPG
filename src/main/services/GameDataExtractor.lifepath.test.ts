@@ -101,11 +101,11 @@ beforeEach(() => {
 });
 
 describe('lifepath category lists (#260)', () => {
-  it('VALID_CATEGORIES is a permutation of CATALOG_CATEGORIES, lifepath last', () => {
+  it('VALID_CATEGORIES is a permutation of CATALOG_CATEGORIES, lifepath last before situational-modifiers (#468)', () => {
     expect([...VALID_CATEGORIES].sort()).toEqual([...CATALOG_CATEGORIES].sort());
     expect(VALID_CATEGORIES).toHaveLength(CATALOG_CATEGORIES.length);
-    expect(VALID_CATEGORIES[VALID_CATEGORIES.length - 1]).toBe('lifepath');
-    expect(CATALOG_CATEGORIES[CATALOG_CATEGORIES.length - 1]).toBe('lifepath');
+    expect(VALID_CATEGORIES.slice(-2)).toEqual(['lifepath', 'situational-modifiers']);
+    expect(CATALOG_CATEGORIES.slice(-2)).toEqual(['lifepath', 'situational-modifiers']);
   });
 });
 

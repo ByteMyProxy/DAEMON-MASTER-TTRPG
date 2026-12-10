@@ -281,6 +281,24 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 
 ---
 
+## Situational modifiers (`situational-modifiers`, extracted, #468)
+
+**No rows ship.** The rulebook's situational roll-modifier table (Core Rulebook PDF p.131) is extracted at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `GameDataService.getSituationalModifiers()` (server) and `getSituationalModifiers()` in `GameDataLoader` (renderer); both skip `source === 'template'` rows.
+
+| Field | Type | Required | Notes |
+|-------|------|----------|-------|
+| `name` | string | Yes | The condition as printed, 1-200 characters, never a prototype-named key, non-blank after invisible characters are removed |
+| `value` | integer | Yes | -10..10, added to the roll's pool (positive values allowed for supplements) |
+| `description` | string | No | At most 2000 characters |
+| `source` | string | No | Set by `GameDataService` at load |
+
+Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guard `CATALOG_VALIDATORS['situational-modifiers']`, same bounds). Admin corrections may patch `name`, `value` and `description`.
+
+- **Evidence gate**: a heading line matching `/^#{1,6}[^\n]{0,80}\bmodifier examples?\b/i` (the Core heading is Docling mixed case with a glyph). Without it the category is `success`/0 and no LLM call is made.
+- **Table first**: `parseSituationalModifierTable` reads, under every evidence heading, the first pipe table before the next heading: a 2-cell header whose second cell names a modifier, a separator, then rows of a name and a signed integer (`-`, U+2212 minus and U+2013 en dash count as minus). A complete parse needs no LLM call; otherwise the LLM reads the evidence chunks only and its rows join the table rows by name. When rows are still missing the category is `suspicious` (`Situational modifier table only partly read`).
+- **Precedence**: the first source per `dedupNameKey(name)` wins (a supplement never shadows a Core row).
+- **Existing installs**: `UPGRADE_VERSION` 6 re-extracts this category for the Core Rulebook only, when its file has no `situational-modifiers` metadata entry. Supplements with the heading get their entry on their next full run (harmless until then: a missing entry is neither partial nor failed).
+
 ## Usage in Production
 
 ### Developer reference
@@ -298,7 +316,7 @@ When the `GameDataLoader.ts` accessors return catalog data hydrated from `GET /a
 
 `src/shared/data/templates/` holds one JSON file per catalog category, each with a few **invented** example items (no sourcebook text). They are fixtures and schema examples only and are **never loaded at runtime** (#353): the catalog is empty until the player imports a sourcebook, and catalog features stay gated until the Core Rulebook is imported.
 
-- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath`, which has no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
+- **Location**: `src/shared/data/templates/<category>.json` (one file per `CATALOG_CATEGORIES` entry except `lifepath` and `situational-modifiers`, which have no data or template). Each file is a top-level array of items in the same shape as the category's normal catalog items.
 - **Marking**: every `name` starts with `[EXAMPLE] `; the files must not contain a `source` key (tests tag `source: "template"` on hand-made rows to exercise the defensive filters). Costs are above 0.
 - **Validation**: every template item must pass the category's validator (`CATALOG_VALIDATORS`), checked by `GameDataService.templates.test.ts`. Other tests use the synthetic catalog in `src/shared/data/__fixtures__/syntheticCatalog.ts`.
 - **Reserved name**: `template` is a reserved source name. A `source: "template"` row never drives mechanics and is never indexed in RAG, audited, or listed as a sourcebook. An expansion file named `template.json` is ignored with a warning, `template` is refused as an import name, and a correction upsert cannot set `source: "template"`.

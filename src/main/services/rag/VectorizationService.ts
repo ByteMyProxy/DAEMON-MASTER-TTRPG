@@ -1007,6 +1007,33 @@ export class VectorizationService {
         })});
       }
 
+      // situational-modifiers (#468): one chunk for the whole category (`<name>: <value>` per row), split into parts
+      // only when it would exceed LIFEPATH_CHUNK_MAX_CHARS (the smallest getGMContext budget, as for lifepath).
+      if (want('situational-modifiers')) {
+        const header = 'Situational modifiers — roll modifier table';
+        const parts: string[][] = [];
+        let cur: string[] = [];
+        let len = header.length;
+        for (const item of real('situational-modifiers')) {
+          const value = defNum(item, 'value');
+          const description = defStr(item, 'description');
+          const line = `${defStr(item, 'name')}: ${value > 0 ? `+${value}` : value}${description ? ` — ${description}` : ''}`;
+          if (cur.length > 0 && len + 1 + line.length > LIFEPATH_CHUNK_MAX_CHARS) {
+            parts.push(cur);
+            cur = [];
+            len = header.length;
+          }
+          cur.push(line);
+          len += 1 + line.length;
+        }
+        if (cur.length > 0) parts.push(cur);
+        cats.push({ name: 'situational-modifiers', items: parts.map((lines, i) => ({
+          id: parts.length === 1 ? 'gamedata:situational-modifiers' : `gamedata:situational-modifiers:${i}`,
+          text: [header, ...lines].join('\n'),
+          name: 'Situational modifiers',
+        })) });
+      }
+
       return cats;
     };
 

@@ -1,4 +1,8 @@
 import type { MechanicsBlock, StateMutation, PlayerRollBlock, RollRequestBlock, IpMomentFencePayload } from '@shared/types/chat';
+import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES, sanitizeGmModifiers, sumModifiers } from '@shared/dice/modifiers';
+import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
+import type { RollModifier } from '@shared/dice/modifiers';
+import { CPR_STATS } from '@shared/combat/combatants';
 
 type MutationHandler = (mutations: StateMutation[]) => void;
 const handlers = new Map<string, MutationHandler>();
@@ -94,13 +98,36 @@ export const mechanicsDispatcher = {
 const PLAYER_ROLL_RE = /<!--PLAYER_ROLL[\s\n]+([\s\S]*?)[\s\n]+PLAYER_ROLL-->/;
 const ROLL_REQUEST_RE = /<!--ROLL_REQUEST[\s\n]+([\s\S]*?)[\s\n]+ROLL_REQUEST-->/;
 
+/**
+ * #468: a PLAYER_ROLL fence's `modifiers` go through sanitizeGmModifiers (bounds, labels, <= 12), then each kept term
+ * gets back its own source when that is one of ROLL_MODIFIER_SOURCES (display only), else `gm`.
+ */
+function playerRollTerms(raw: unknown): RollModifier[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RollModifier[] = [];
+  for (const entry of raw.slice(0, MODIFIER_LIMITS.count)) {
+    const [term] = sanitizeGmModifiers([entry]);
+    if (term === undefined) continue;
+    const src = Object.hasOwn(entry as object, 'source') ? (entry as Record<string, unknown>).source : undefined;
+    out.push({ source: ROLL_MODIFIER_SOURCES.find(s => s === src) ?? 'gm', label: term.label, value: term.value });
+  }
+  const sum = sumModifiers(out);
+  return sum >= MODIFIER_LIMITS.sum[0] && sum <= MODIFIER_LIMITS.sum[1] ? out : [];
+}
+
 export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
   const m = text.match(PLAYER_ROLL_RE);
   if (!m) return null;
   try {
     const parsed = JSON.parse(m[1]);
     if (hasDangerousKeys(parsed)) return null;
-    return parsed as PlayerRollBlock;
+    const block = parsed as PlayerRollBlock;
+    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'modifiers')) {
+      const terms = playerRollTerms((parsed as Record<string, unknown>).modifiers);
+      if (terms.length > 0) block.modifiers = terms;
+      else delete block.modifiers;
+    }
+    return block;
   } catch { return null; }
 }
 
@@ -108,13 +135,46 @@ export function stripPlayerRollFence(text: string): string {
   return text.replace(PLAYER_ROLL_RE, '').trim();
 }
 
+const ROLL_REQUEST_LABEL_MAX = 100;
+const ROLL_REQUEST_SKILL_MAX = 50;
+const ROLL_REQUEST_DICE_RE = /^\d{1,2}d\d{1,3}$/i;
+
+/**
+ * GM ROLL_REQUEST (LLM output, untrusted; #468). Every field is validated and rebuilt: `label` cleaned and capped at
+ * 100 (the only field whose failure returns null); `dice` `NdM` lowercased, absent or malformed -> '1d10'; `stat`
+ * kept only when its uppercase form is a CPR_STATS key (S2); `skill` a string <= 50; `dv` an integer 1-99; `modifiers`
+ * through sanitizeGmModifiers (source 'gm'; bad entries dropped, all dropped when the sum leaves -20..20).
+ */
 export function parseRollRequestFence(text: string): RollRequestBlock | null {
   const m = text.match(ROLL_REQUEST_RE);
   if (!m) return null;
   try {
-    const parsed = JSON.parse(m[1]);
+    const parsed: unknown = JSON.parse(m[1]);
     if (hasDangerousKeys(parsed)) return null;
-    return parsed as RollRequestBlock;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const p = parsed as Record<string, unknown>;
+    const own = (k: string): unknown => (Object.hasOwn(p, k) ? p[k] : undefined);
+    const rawLabel = own('label');
+    if (typeof rawLabel !== 'string') return null;
+    const cleaned = capCodePoints(stripInvisible(rawLabel.slice(0, 2000)).trim(), ROLL_REQUEST_LABEL_MAX).trim();
+    if (cleaned === '') return null;
+    const rawDice = own('dice');
+    const dice = typeof rawDice === 'string' && ROLL_REQUEST_DICE_RE.test(rawDice) ? rawDice.toLowerCase() : '1d10';
+    const block: RollRequestBlock = { label: cleaned, dice };
+    const rawStat = own('stat');
+    if (typeof rawStat === 'string') {
+      const upper = rawStat.toUpperCase();
+      const stat = CPR_STATS.find(s => s === upper);
+      if (stat !== undefined) block.stat = stat;
+    }
+    const rawSkill = own('skill');
+    if (typeof rawSkill === 'string' && rawSkill.trim() !== '' && rawSkill.length <= ROLL_REQUEST_SKILL_MAX) {
+      block.skill = rawSkill.trim();
+    }
+    const rawDv = own('dv');
+    if (typeof rawDv === 'number' && Number.isInteger(rawDv) && rawDv >= 1 && rawDv <= 99) block.dv = rawDv;
+    block.modifiers = sanitizeGmModifiers(own('modifiers'));
+    return block;
   } catch { return null; }
 }
 

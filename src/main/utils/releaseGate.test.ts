@@ -19,8 +19,9 @@ const repoFile = (rel: string): string => fileURLToPath(new URL(`../../../${rel}
 const readJson = (rel: string): unknown => JSON.parse(fs.readFileSync(repoFile(rel), 'utf-8'));
 const sha = (b: Buffer | string): string => createHash('sha256').update(b).digest('hex');
 
-// One valid row per category: the template fixtures (schema examples) plus a hand-made lifepath row.
+// One valid row per category: the template fixtures (schema examples) plus hand-made lifepath and situational rows.
 function goodRow(cat: CatalogCategory): Record<string, unknown> {
+  if (cat === 'situational-modifiers') return { name: '[EXAMPLE] Thick Fog', value: -2 }; // #468: no template file
   if (cat === 'lifepath') {
     return { table: 'cultural_origins', table_label: 'Cultural Origins', die: 10, roll_min: 1, roll_max: 1, result: 'North American' };
   }
@@ -68,8 +69,14 @@ describe('release gate: tracked inputs', () => {
   it('targets.json parses to the owner baseline counts', () => {
     expect(parseTargets(readJson('scripts/release-gate/targets.json'))).toEqual({
       weapons: 29, armor: 9, cyberware: 96, gear: 56, fashion: 90, programs: 39, vehicles: 14, skills: 66,
-      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522,
+      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10,
     });
+  });
+
+  it('targets without situational-modifiers throw (#468)', () => {
+    const t = readJson('scripts/release-gate/targets.json') as { targets: Record<string, number> };
+    delete t.targets['situational-modifiers'];
+    expect(() => parseTargets(t)).toThrow('every catalog category');
   });
 
   it('targets with a missing category throw', () => {

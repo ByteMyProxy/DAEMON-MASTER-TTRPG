@@ -289,6 +289,17 @@ export function mergeLifepathPasses(first: readonly LifepathEntry[], retry: read
   return out;
 }
 
+/**
+ * #468: one row of a situational roll-modifier table (Core Rulebook PDF p.131), extracted at import from the player's
+ * PDF. Mirrors SITUATIONAL_MODIFIER_SCHEMA in src/main/services/GameDataExtractor.ts. Not purchasable.
+ */
+export interface SituationalModifier {
+  name: string;           // the condition as printed (1-200 characters)
+  value: number;          // integer -10..10, added to the roll's pool
+  description?: string;
+  source?: string;        // Expansion slug; set by GameDataService at load
+}
+
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {
   name: string;
@@ -316,6 +327,8 @@ export const CATALOG_CATEGORIES = [
   'weapon-attachments',
   // #260: appended last (extraction order and order-based test mocks keep the first 11 positions); not purchasable
   'lifepath',
+  // #468: appended after lifepath; the rulebook's situational roll-modifier table (Core PDF p.131); not purchasable
+  'situational-modifiers',
 ] as const;
 
 export type CatalogCategory = typeof CATALOG_CATEGORIES[number];
@@ -333,6 +346,7 @@ export interface CatalogItemMap {
   ammunition: Ammunition;
   'weapon-attachments': WeaponAttachment;
   lifepath: LifepathEntry;
+  'situational-modifiers': SituationalModifier;
 }
 
 /** Fixed 400 text for an unknown catalog category (lists every CATALOG_CATEGORIES key). */
@@ -345,7 +359,7 @@ export const CORE_SLUG = 'cyberpunk-red';
  * Categories where a later source must never shadow an earlier (core/base) record with the same precedenceKey.
  * programs (#261 S1a): a supplement can never shadow a core program or Black ICE by name.
  */
-export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs'] as const satisfies readonly CatalogCategory[];
+export const PRECEDENCE_CATEGORIES = ['critical-injuries', 'skills', 'lifepath', 'programs', 'situational-modifiers'] as const satisfies readonly CatalogCategory[];
 
 /**
  * Name key that folds trademark signs, Unicode compatibility forms, whitespace and case (#282, #261):
@@ -427,7 +441,7 @@ export function catalogItemKey(category: CatalogCategory, item: unknown): string
 
 /**
  * Precedence key: `location|roll` for critical injuries, lowercase name for skills, `table|roll_min` for lifepath,
- * programNameKey(name) for programs, undefined for other categories.
+ * programNameKey(name) for programs, dedupNameKey(name) for situational modifiers (#468), undefined for other categories.
  * undefined unless every key part is a string or finite number (objects are never stringified).
  */
 export function precedenceKey(category: CatalogCategory, item: unknown): string | undefined {
@@ -437,6 +451,7 @@ export function precedenceKey(category: CatalogCategory, item: unknown): string 
   }
   if (category === 'skills') return typeof item.name === 'string' ? item.name.toLowerCase() : undefined;
   if (category === 'programs') return typeof item.name === 'string' ? programNameKey(item.name) : undefined;
+  if (category === 'situational-modifiers') return typeof item.name === 'string' ? dedupNameKey(item.name) : undefined;
   if (category === 'lifepath') {
     return typeof item.table === 'string' && isKeyPart(item.roll_min) ? `${item.table}|${item.roll_min}` : undefined;
   }

@@ -22,11 +22,12 @@ import { writeJsonAtomic } from '../utils/json.js';
 import type { LLMClient } from '../services/llm/LLMClient.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { RngFn } from '../../shared/dice/index.js';
-import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_SITUATIONAL, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { CATEGORY_ERROR } from '../../shared/types/gamedata.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers',
 ];
 const VALID_UUID = '00000000-0000-4000-8000-0000000000aa';
 
@@ -101,6 +102,17 @@ describe('GET /api/catalog (#250 phase 2)', () => {
     expect(res.status).toBe(200);
     expect(Object.keys(res.body.categories)).toEqual(['weapons']);
     expect(res.body.catalogVersion).toBe(svc.getCatalogVersion());
+  });
+
+  it('#468: ?category=situational-modifiers returns the synthetic rows; CATEGORY_ERROR lists all 13 keys', async () => {
+    const { svc } = makeService();
+    const res = await request(buildApp(svc)).get('/api/catalog?category=situational-modifiers');
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body.categories)).toEqual(['situational-modifiers']);
+    expect(res.body.categories['situational-modifiers']).toEqual(
+      SYN_SITUATIONAL.map(r => ({ ...r, source: 'cyberpunk-red' })),
+    );
+    expect(CATEGORY_ERROR.split(': ')[1].split(', ')).toEqual(ALL_KEYS);
   });
 
   it('?category=weapons,skills returns exactly those two categories', async () => {

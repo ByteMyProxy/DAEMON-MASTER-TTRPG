@@ -3,7 +3,7 @@ import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, SituationalModifier } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
 import { RESERVED_SOURCE_NAMES } from '../../shared/data/reservedSourceNames.js';
@@ -66,7 +66,8 @@ const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 // and injection of unexpected keys from expansion files (A08 mitigation)
 const VALID_CATEGORIES = new Set<CatalogCategory>(CATALOG_CATEGORIES);
 
-// The original 7 categories: the only ones purchasable via getItemByKey (#260: lifepath is never purchasable).
+// The original 7 categories: the only ones purchasable via getItemByKey (#260 lifepath and #468 situational-modifiers
+// are never purchasable).
 const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles']);
 
 // SEC: Per-category validators for expansion items and correction upserts/patches.
@@ -681,6 +682,14 @@ export class GameDataService {
     const clamped = Math.max(2, Math.min(12, roll));
     return (this.getAll()['critical-injuries'] as CriticalInjuryRecord[])
       .find(i => i.location === location && i.roll === clamped);
+  }
+
+  /**
+   * #468: situational roll-modifier rows (validated, after precedence and the overlay). Hand-made template rows
+   * (`source === 'template'`, #258) never drive mechanics, as for critical injuries.
+   */
+  getSituationalModifiers(): SituationalModifier[] {
+    return (this.getAll()['situational-modifiers'] as SituationalModifier[]).filter(r => r.source !== 'template');
   }
 
   getProgramByName(name: string): NetrunnerProgram | undefined {

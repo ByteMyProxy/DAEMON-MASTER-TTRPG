@@ -10,6 +10,8 @@ export const MISMATCH_REASON = 'recorded count did not match items; re-extract';
 export const SUSPICIOUS_REASON_EVIDENCE = '0 items extracted although the document contains this category\'s table or list';
 export const SUSPICIOUS_REASON_PRICED = '0 items extracted for category that may cover priced items in document';
 export const SUSPICIOUS_REASON_LIFEPATH = 'Core Rulebook lifepath tables missing or incomplete';
+/** #468: the situational-modifier table parse missed rows and the LLM fallback did not recover them all. */
+export const SUSPICIOUS_REASON_SITUATIONAL = 'Situational modifier table only partly read';
 /** #415: every LLM chunk of the category failed, but table rows were found (suspicious, never success). */
 export const SUSPICIOUS_REASON_LLM_FAILED = 'LLM extraction failed for every chunk; only table rows were kept';
 export const INCOMPLETE_INJURY_ROWS = 'critical injury rows';
@@ -172,6 +174,7 @@ export function redactCategoryErrors<T>(metadata: T): T {
 
 const SUSPICIOUS_REASONS: ReadonlySet<string> = new Set([
   SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED, SUSPICIOUS_REASON_LIFEPATH, MISMATCH_REASON, SUSPICIOUS_REASON_LLM_FAILED,
+  SUSPICIOUS_REASON_SITUATIONAL,
 ]);
 const INCOMPLETE_REASON_RE = new RegExp(
   `^\\d+ of \\d+ (?:${[INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES].join('|')}) extracted$`,

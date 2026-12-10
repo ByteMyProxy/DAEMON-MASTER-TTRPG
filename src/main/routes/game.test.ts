@@ -62,12 +62,13 @@ describe('Game API - dice roll', () => {
     expect(typeof res.body.success).toBe('boolean');
   });
 
-  it('POST /api/game/roll - accepts optional modifier', async () => {
+  it('POST /api/game/roll - accepts optional modifiers (#468)', async () => {
     const res = await request(app)
       .post('/api/game/roll')
-      .send({ stat: 5, skill: 5, modifier: 2, dv: 10 });
+      .send({ stat: 5, skill: 5, modifiers: [{ source: 'manual', label: '[EXAMPLE] Cover', value: 2 }], dv: 10 });
     expect(res.status).toBe(200);
     expect(res.body).toHaveProperty('total');
+    expect(res.body.modifier).toBe(2);
   });
 
   it('POST /api/game/roll - rejects stat < 1', async () => {
@@ -108,25 +109,31 @@ describe('Game API - dice roll', () => {
     expect(res.status).toBe(400);
   });
 
-  it('POST /api/game/roll - rejects non-number modifier', async () => {
-    const res = await request(app)
-      .post('/api/game/roll')
-      .send({ stat: 5, skill: 5, modifier: 'abc', dv: 10 });
-    expect(res.status).toBe(400);
+  it('POST /api/game/roll - the removed numeric modifier answers 400 (#468)', async () => {
+    for (const modifier of ['abc', 999, -999, 2]) {
+      const res = await request(app)
+        .post('/api/game/roll')
+        .send({ stat: 5, skill: 5, modifier, dv: 10 });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('modifier is replaced by modifiers');
+    }
   });
 
-  it('POST /api/game/roll - rejects modifier above 20', async () => {
+  it('POST /api/game/roll - a modifiers term outside -10..10 answers 400 (#468)', async () => {
     const res = await request(app)
       .post('/api/game/roll')
-      .send({ stat: 5, skill: 5, modifier: 999, dv: 10 });
+      .send({ stat: 5, skill: 5, dv: 10, modifiers: [{ source: 'manual', label: '[EXAMPLE] Cover', value: 11 }] });
     expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Invalid modifiers');
   });
 
-  it('POST /api/game/roll - rejects modifier below -20', async () => {
+  it('POST /api/game/roll - no modifiers echoes an empty applied_modifiers (#468)', async () => {
     const res = await request(app)
       .post('/api/game/roll')
-      .send({ stat: 5, skill: 5, modifier: -999, dv: 10 });
-    expect(res.status).toBe(400);
+      .send({ stat: 5, skill: 5, dv: 10 });
+    expect(res.status).toBe(200);
+    expect(res.body.applied_modifiers).toEqual([]);
+    expect(res.body.modifier).toBe(0);
   });
 });
 

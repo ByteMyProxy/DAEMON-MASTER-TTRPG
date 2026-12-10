@@ -4,7 +4,7 @@ import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import { activeSpeedBonus } from './speedBonus'
 import type { PlayerRollBlock } from '@shared/types/chat'
 import { RollFeedback } from './RollFeedback'
-import { rollSkillCheck } from '@/lib/diceClient'
+import { programModifiers, rollSkillCheck } from '@/lib/diceClient'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useDiceStore } from '@/state/diceStore'
 
@@ -67,7 +67,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
       `Attack vs ${ice?.name ?? 'ICE'} DEF${programSuffix}`,
       interfaceRank,
       0,
-      atkBonus
+      programModifiers(program?.name, atkBonus)
     )
     setPendingRoll(rollBlock)
   }
@@ -85,7 +85,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
       defend: `Defend vs ${ice?.name ?? 'ICE'} ATK`,
       slide: `Slide vs ${ice?.name ?? 'ICE'} PER`,
     }
-    const rollBlock = rollSkillCheck(labels[action], interfaceRank, 0, 0)
+    const rollBlock = rollSkillCheck(labels[action], interfaceRank, 0, [])
     setPendingRoll(rollBlock)
     // Slide is now GM-driven (same pipeline as Attack/Defend):
     // player sends the roll card to the GM, GM emits the ice_combat fence, backend resolves.
@@ -98,7 +98,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
     const label = speedBonus > 0
       ? `Initiative vs ${ice?.name ?? 'ICE'} SPD [+${speedBonus} Speedy Gonzalvez]`
       : `Initiative vs ${ice?.name ?? 'ICE'}`
-    const rollBlock = rollSkillCheck(label, interfaceRank, 0, speedBonus)
+    const rollBlock = rollSkillCheck(label, interfaceRank, 0, programModifiers('Speedy Gonzalvez', speedBonus))
     setPendingRoll(rollBlock)
   }
 

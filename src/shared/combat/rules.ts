@@ -19,6 +19,12 @@ export const TREATMENT_KINDS: readonly TreatmentKind[] = ['quick_fix', 'treatmen
 export type AttackKind = 'ranged' | 'melee' | 'martial_arts' | 'brawling';
 export const ATTACK_KINDS: readonly AttackKind[] = ['ranged', 'melee', 'martial_arts', 'brawling'];
 
+/**
+ * Aimed Shot pool modifier (Core Rulebook PDF p.728): an attack aimed at a specific location (e.g. the head) takes -8
+ * to the attack check. Applied by the #468 `aimed` modifier provider.
+ */
+export const AIMED_SHOT_MODIFIER = -8;
+
 export type TreatmentOption = { skill: HealSkill; dv: number };
 
 const MAX_TREATMENT_TEXT = 500;

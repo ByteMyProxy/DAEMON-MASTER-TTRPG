@@ -58,7 +58,8 @@ const names = (items: unknown[]) => (items as Array<{ name: string }>).map(i => 
 
 const TEMPLATES_DIR = path.resolve(__dirname, '../../shared/data/templates');
 /** The template files (fixtures and schema examples): every catalog category except lifepath, which has none (#260). */
-const TEMPLATE_CATEGORIES = CATALOG_CATEGORIES.filter(k => k !== 'lifepath');
+// No lifepath (#260) or situational-modifiers (#468) data or template ships.
+const TEMPLATE_CATEGORIES = CATALOG_CATEGORIES.filter(k => k !== 'lifepath' && k !== 'situational-modifiers');
 
 const W = { name: 'Test Pistol', type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 50, skill: 'Handgun', concealable: true, availability: 'costly' };
 

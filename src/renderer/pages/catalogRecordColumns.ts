@@ -4,7 +4,7 @@
  */
 import type { CatalogCategory } from '@shared/types/gamedata';
 
-export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath';
+export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers';
 
 export type RecordColumn = {
   header: string;
@@ -46,6 +46,11 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
     { header: 'Roll max', field: 'roll_max', tone: 'mono' },
     { header: 'Result', field: 'result', tone: 'text' },
     { header: 'Detail', field: 'detail', tone: 'text' },
+  ]],
+  ['situational-modifiers', [
+    { header: 'Name', field: 'name', tone: 'name' },
+    { header: 'Value', field: 'value', tone: 'mono' },
+    { header: 'Description', field: 'description', tone: 'text' },
   ]],
 ]);
 

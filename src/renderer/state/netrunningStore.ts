@@ -530,7 +530,7 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
         if (activeIce) {
           const interfaceRank = updatedState?.interface_rank ?? 1;
           useDiceStore.getState().setPendingRoll(
-            rollSkillCheck(`Defend vs ${activeIce.name}`, interfaceRank, 0, 0)
+            rollSkillCheck(`Defend vs ${activeIce.name}`, interfaceRank, 0, [])
           );
         }
       }

@@ -1,0 +1,114 @@
+/**
+ * Server roll-modifier assembly (#468). Every app-made pool roll on the server gets its term list here: the derived
+ * terms of the providers registered for its roll kind (registry order), then the request terms the route already
+ * validated and resolved (`validateRequestModifiers` + `resolveSituational`), then `combineTerms`.
+ *
+ * Registration rule: a new modifier source appends a provider to MODIFIER_PROVIDERS for its roll kind and touches no
+ * route. Providers are synchronous and pure over already-read state (they run inside the atomic attack unit, where no
+ * `await` is allowed); they may read through synchronous readers on the context, never a Promise. The registry covers
+ * additive pool terms only: rules that change an input (armor penalty on MOVE, Skill Chip) stay outside it.
+ */
+import { rollPool, checkAgainstDV } from '../../../shared/dice/index.js';
+import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
+import {
+  ROLL_MODIFIER_SOURCES,
+  MODIFIER_LIMITS,
+  cleanModifierLabel,
+  combineTerms,
+  sumModifiers,
+} from '../../../shared/dice/modifiers.js';
+import type { RollModifier } from '../../../shared/dice/modifiers.js';
+import { AIMED_SHOT_MODIFIER } from '../../../shared/combat/rules.js';
+import type { AttackKind } from '../../../shared/combat/rules.js';
+import type { CombatantView } from '../../../shared/types/combat.js';
+
+export type RollKind = 'attack' | 'defense' | 'skill_check' | 'initiative';
+
+/** What a provider may read (#470 extends it). Synchronous values and readers only. */
+export interface ModifierContext {
+  combatant?: CombatantView;
+  aimed?: boolean;
+  attackKind?: AttackKind;
+}
+
+export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
+
+export type ModifierRegistry = Readonly<Record<RollKind, readonly ModifierProvider[]>>;
+
+/** Aimed Shot (Core Rulebook PDF p.728): one named term on an aimed attack. */
+export const aimedShotProvider: ModifierProvider = (ctx) =>
+  ctx.aimed ? [{ source: 'aimed', label: 'Aimed Shot', value: AIMED_SHOT_MODIFIER }] : [];
+
+export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
+  attack: Object.freeze([aimedShotProvider]),
+  defense: Object.freeze([]),
+  skill_check: Object.freeze([]),
+  initiative: Object.freeze([]),
+});
+
+const PROVIDER_TERM_DROPPED = '[modifiers] provider term out of bounds dropped';
+
+/**
+ * A provider term rebuilt from exactly `{source, label, value[, stack_group]}`, or null when it fails the term bounds
+ * (integer -10..10, a source of the fixed set, a non-blank label capped at 60 code points).
+ */
+function checkedProviderTerm(t: RollModifier): RollModifier | null {
+  if (typeof t !== 'object' || t === null) return null;
+  const source = ROLL_MODIFIER_SOURCES.find(s => s === t.source);
+  const label = cleanModifierLabel(t.label);
+  const v = t.value;
+  if (source === undefined || label === null || typeof v !== 'number' || !Number.isInteger(v)
+    || v < MODIFIER_LIMITS.value[0] || v > MODIFIER_LIMITS.value[1]) return null;
+  const out: RollModifier = { source, label, value: v };
+  if (typeof t.stack_group === 'string' && t.stack_group !== '') out.stack_group = t.stack_group;
+  return out;
+}
+
+/**
+ * Provider terms (registry order), then the resolved request terms, through combineTerms. An out-of-bounds provider
+ * term throws under tests and is dropped in production with one fixed log line (no term data), so it can never fail
+ * the atomic unit with a 500.
+ */
+export function buildAppliedModifiers(
+  kind: RollKind,
+  ctx: ModifierContext,
+  resolvedRequestTerms: readonly RollModifier[],
+  registry: ModifierRegistry = MODIFIER_PROVIDERS,
+): RollModifier[] {
+  const terms: RollModifier[] = [];
+  for (const provider of registry[kind]) {
+    for (const raw of provider(ctx)) {
+      const t = checkedProviderTerm(raw);
+      if (t === null) {
+        if (process.env.NODE_ENV === 'test') throw new Error(PROVIDER_TERM_DROPPED);
+        console.warn(PROVIDER_TERM_DROPPED);
+        continue;
+      }
+      terms.push(t);
+    }
+  }
+  for (const t of resolvedRequestTerms) terms.push(t);
+  return combineTerms(terms);
+}
+
+export interface SkillRollResult extends PoolResult {
+  success: boolean;
+  stat: number;
+  skill: number;
+  /** Sum of applied_modifiers (back-compat). */
+  modifier: number;
+  applied_modifiers: RollModifier[];
+}
+
+/** POST /roll body: pool of STAT + skill + d10 + the term sum, checked against the DV (a tie fails). */
+export function resolveSkillRoll(
+  stat: number,
+  skill: number,
+  applied: readonly RollModifier[],
+  dv: number,
+  rng?: RngFn,
+): SkillRollResult {
+  const modifier = sumModifiers(applied);
+  const pool = rollPool(stat, skill, modifier, rng);
+  return { ...pool, success: checkAgainstDV(pool.total, dv), stat, skill, modifier, applied_modifiers: [...applied] };
+}

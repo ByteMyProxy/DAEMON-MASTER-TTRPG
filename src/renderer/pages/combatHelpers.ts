@@ -7,6 +7,7 @@ import {
   stabilizationDv, woundState,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
+import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
@@ -251,6 +252,8 @@ export interface AttackRequestInput {
   dv?: number;
   /** Ranged only: the target dodges instead of the DV. */
   dodge?: boolean;
+  /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
+  modifiers?: RequestTerm[];
 }
 
 /**
@@ -272,16 +275,24 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.dv = i.dv;
     body.dodge = i.dodge === true;
   }
+  if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
   return body;
 }
 
-/** "1d10(7)+crit(4) + 8 + 5 = 24" for a pool roll; `roll <total>` without dice. */
+/**
+ * "1d10(7)+crit(4) + 8 + 5 = 24" for a pool roll; `roll <total>` without dice. With `applied_modifiers` (#468) each
+ * term prints as `+ Aimed Shot(-8)`; a result without terms keeps the summed modifier.
+ */
 export function poolBreakdown(p: {
   d10Roll?: number; explodingD10?: number; penaltyD10?: number; stat?: number; skill?: number; modifier?: number;
+  applied_modifiers?: readonly RollModifier[];
 }, total: number | undefined): string {
   if (p.d10Roll === undefined) return `roll ${total ?? '?'}`;
+  const terms = p.applied_modifiers && p.applied_modifiers.length > 0
+    ? p.applied_modifiers.map(t => ` + ${t.label}(${t.value > 0 ? `+${t.value}` : t.value})`).join('')
+    : p.modifier ? ` ${p.modifier}` : '';
   return `1d10(${p.d10Roll})${p.explodingD10 ? `+crit(${p.explodingD10})` : ''}${p.penaltyD10 ? `-fumble(${p.penaltyD10})` : ''}`
-    + ` + ${p.stat ?? '?'} + ${p.skill ?? '?'}${p.modifier ? ` ${p.modifier}` : ''} = ${total ?? '?'}`;
+    + ` + ${p.stat ?? '?'} + ${p.skill ?? '?'}${terms} = ${total ?? '?'}`;
 }
 
 /** The defender's side of an attack result as one line; null for a result without a defense (pre-#272 shape). */

@@ -24,7 +24,8 @@ import {
   getCyberwareOptions,
   getCriticalInjury,
   getSkillCostMultiplier,
-  getLifepath
+  getLifepath,
+  getSituationalModifiers,
 } from './GameDataLoader.js';
 
 // The loader starts empty (#250): seed it from the synthetic Core catalog (#255) through GameDataService, in a dir
@@ -458,5 +459,19 @@ describe('GameDataLoader lifepath (#260)', () => {
     const row = { table: 'friends', table_label: 'Friends', die: 10, roll_min: 2, roll_max: 2, result: 'Synthetic' };
     setCatalogSnapshot({ lifepath: [row, { ...row, die: 6, roll_min: 7, roll_max: 7 }] });
     expect(getLifepath()).toEqual([row]);
+  });
+});
+
+describe('GameDataLoader situational modifiers (#468)', () => {
+  afterAll(() => { setCatalogSnapshot(baseCatalog); });
+
+  it('keeps valid rows, drops invalid ones and filters template rows', () => {
+    const row = { name: '[EXAMPLE] Synthetic Haze', value: -1 };
+    setCatalogSnapshot({ 'situational-modifiers': [
+      row, { name: '[EXAMPLE] Big', value: 11 }, { name: '[EXAMPLE] Template', value: -2, source: 'template' },
+    ] });
+    expect(getSituationalModifiers()).toEqual([row]);
+    setCatalogSnapshot({});
+    expect(getSituationalModifiers()).toEqual([]);
   });
 });

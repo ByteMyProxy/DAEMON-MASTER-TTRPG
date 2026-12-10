@@ -40,6 +40,7 @@ import {
   stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
 import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
+import { planRollNow } from '@/lib/rollNow';
 import { checkAgainstDV } from '@shared/dice/index.js';
 import { useDiceStore } from '@/state/diceStore';
 import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
@@ -749,33 +750,19 @@ export function ChatPanel() {
 
   // Called when player clicks "Roll Now" on a GM roll request
   const handleRollNow = useCallback((request: RollRequestBlock) => {
-    const diceMatch = request.dice?.match(/^(\d+)d(\d+)$/);
-    const count = diceMatch ? Math.min(10, Math.max(1, parseInt(diceMatch[1], 10))) : 1;
-    const rawSides = diceMatch ? parseInt(diceMatch[2], 10) : 10;
-    const sides: 6 | 10 = rawSides === 6 ? 6 : 10;
-
-    // For 1d10 rolls with a named stat/skill, look up the character's actual values
-    if (count === 1 && sides === 10 && (request.stat || request.skill)) {
-      const char = useCharacterStore.getState().activeCharacter;
-      const statValue = request.stat && char?.stats
-        ? (char.stats[request.stat as keyof typeof char.stats] ?? 0)
-        : 0;
-      const skillEntry = request.skill && char?.skills
-        ? char.skills.find((s: { name: string; level: number }) => s.name.toLowerCase() === request.skill!.toLowerCase())
-        : undefined;
-      const skillValue = skillEntry?.level ?? 0;
-      if (statValue > 0 || skillValue > 0) {
-        setPendingRoll(rollSkillCheck(request.label, statValue, skillValue, 0, request.dv));
-        return;
-      }
+    // #468: planRollNow applies the GM's sanitized modifier terms to a skill check; raw dice ignore them
+    const plan = planRollNow(request, useCharacterStore.getState().activeCharacter);
+    if (plan.kind === 'skill') {
+      setPendingRoll(rollSkillCheck(plan.label, plan.stat, plan.skill, plan.modifiers, plan.dv));
+      return;
     }
 
     // Fallback: raw dice (damage rolls, or stat/skill not found on character sheet)
-    const block = rollRawDice(request.label, count, sides);
+    const block = rollRawDice(plan.label, plan.count, plan.sides);
     setPendingRoll({
       ...block,
-      dv: request.dv,
-      hit: request.dv !== undefined ? checkAgainstDV(block.total, request.dv) : undefined,
+      dv: plan.dv,
+      hit: plan.dv !== undefined ? checkAgainstDV(block.total, plan.dv) : undefined,
     });
   }, [setPendingRoll]);
 

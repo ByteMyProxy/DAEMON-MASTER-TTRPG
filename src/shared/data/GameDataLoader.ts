@@ -1,5 +1,5 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
@@ -34,6 +34,7 @@ function emptySnapshot(): Snapshot {
   return {
     weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [],
     skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [], lifepath: [],
+    'situational-modifiers': [],
   };
 }
 
@@ -159,6 +160,14 @@ export function getAmmunition(): Ammunition[] {
 /** Lifepath rows extracted from the player's Core Rulebook (#260); [] until it is imported. */
 export function getLifepath(): LifepathEntry[] {
   return read('lifepath');
+}
+
+/**
+ * #468: situational roll-modifier rows extracted from the player's Core Rulebook; [] until it is imported. Hand-made
+ * template rows (`source === 'template'`, #258) never drive mechanics.
+ */
+export function getSituationalModifiers(): SituationalModifier[] {
+  return read('situational-modifiers').filter(r => r.source !== 'template');
 }
 
 export function getWeaponAttachments(): WeaponAttachment[] {

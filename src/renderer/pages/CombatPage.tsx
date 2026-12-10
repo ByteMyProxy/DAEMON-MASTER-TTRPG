@@ -22,6 +22,9 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
 import { apiClient } from '@/lib/api';
+import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
+import type { ModifierPickerState } from '@/lib/modifierForm';
 import { STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
@@ -88,6 +91,7 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [dv, setDv] = useState('15');
   const [dodge, setDodge] = useState(false);
   const [location, setLocation] = useState<'head' | 'body'>('body');
+  const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [kind, setKind] = useState<AttackKind | ''>('');
   // Chosen ranged weapon skill: the player's when the weapon's skill is unknown (never guessed), an NPC's always
   const [chosenSkill, setChosenSkill] = useState('');
@@ -182,12 +186,19 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
       setError('Damage must be dice such as 2d6');
       return;
     }
+    // #468: the attacker's named terms (the server adds Aimed Shot itself and resolves condition values)
+    const built = buildRequestTerms(picker.selected, picker.manual);
+    if (!built.ok) {
+      setError(built.error);
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
         location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dv: parsedDv, dodge: canDodge && dodge,
+        modifiers: built.terms,
       }));
       setLocalResult(result);
       const atk = result.attack;
@@ -327,6 +338,9 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
               </SelectContent>
             </Select>
           </div>
+        </div>
+        <div className="text-xs">
+          <ModifierPicker state={picker} onChange={setPicker} />
         </div>
 
         {canDodge && (

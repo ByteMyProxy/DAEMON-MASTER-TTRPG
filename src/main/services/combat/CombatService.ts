@@ -34,6 +34,9 @@ import {
 import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
+import { buildAppliedModifiers } from '../rolls/modifierPipeline.js';
+import { sumModifiers } from '../../../shared/dice/modifiers.js';
+import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import {
   parseTreatmentOptions,
@@ -79,6 +82,8 @@ export interface AttackRequest {
   attackKind: AttackKind;
   dodge: boolean;
   weaponQuality?: 'poor' | 'standard' | 'excellent';
+  /** Request terms already validated and resolved by the route (#468); attacker pool only. */
+  modifiers?: RollModifier[];
 }
 
 /** What a hit reads from its target (#272 `applyHit`). */
@@ -326,14 +331,6 @@ export class CombatService {
     return record;
   }
 
-  /**
-   * Pool modifier of a combatant's roll (#272): -8 for an Aimed Shot (the only way to reach the head), 0 for a defense
-   * roll. Two-sided on purpose: #470 adds the derived modifiers (wound state, cyberware) for both rolls here.
-   */
-  private poolModifier(_combatant: CombatantView, role: 'attack' | 'defense', ctx: { aimed: boolean }): number {
-    return role === 'attack' && ctx.aimed ? -8 : 0;
-  }
-
   /** Player skills (mirrors getCharacterData): `characters.data.skills` when that row defines skills, else world-state. */
   private playerSkillList(campaignId: string, state: WorldState): unknown {
     const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as
@@ -481,6 +478,7 @@ export class CombatService {
     }
 
     const aimed = location === 'head';
+    const requestTerms = req.modifiers ?? [];
     type Side = { view: CombatantView; ref: number | null; dex: number | null; skills: SkillLookup };
     // Shared by both units: rolls, threshold, damage dice. Returns null on a miss.
     const roll = (attacker: { view: CombatantView; stat: number; skill: number }, defender: Side) => {
@@ -491,7 +489,9 @@ export class CombatService {
       if (mode !== 'dv') defenderDex = CombatService.statOrThrow(defender.dex);
       else if (req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
 
-      const modifier = this.poolModifier(attacker.view, 'attack', { aimed });
+      // #468: provider terms (Aimed Shot) then the request terms; synchronous, inside the atomic unit
+      const attackTerms = buildAppliedModifiers('attack', { combatant: attacker.view, aimed, attackKind }, requestTerms);
+      const modifier = sumModifiers(attackTerms);
       const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
       let threshold: number;
       let defense: DefenseResolution;
@@ -500,9 +500,13 @@ export class CombatService {
         defense = { mode, dv: threshold };
       } else {
         const evasion = evasionLevel(defender.skills);
-        const d = rollPool(defenderDex, evasion, this.poolModifier(defender.view, 'defense', { aimed }), rng);
+        const defenseTerms = buildAppliedModifiers('defense', { combatant: defender.view, aimed, attackKind }, []);
+        const d = rollPool(defenderDex, evasion, sumModifiers(defenseTerms), rng);
         threshold = d.total;
-        defense = { mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10, stat: defenderDex, skill: evasion };
+        defense = {
+          mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10,
+          stat: defenderDex, skill: evasion, applied_modifiers: defenseTerms,
+        };
       }
       const hit = checkAgainstDV(pool.total, threshold);
       const jammed = req.weaponQuality === 'poor' && pool.fumble ? true : undefined;
@@ -516,6 +520,7 @@ export class CombatService {
         stat: attacker.stat,
         skill: attacker.skill,
         modifier,
+        applied_modifiers: attackTerms,
         explodingD10: pool.explodingD10,
         penaltyD10: pool.penaltyD10,
         weapon_jammed: jammed,

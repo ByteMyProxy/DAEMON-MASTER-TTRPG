@@ -122,6 +122,36 @@ async function rejection(p: Promise<unknown>): Promise<Error> {
   return p.then(() => { throw new Error('expected a rejection'); }, (e: Error) => e);
 }
 
+describe('CombatService attack modifiers (#468)', () => {
+  const MANUAL = { source: 'manual' as const, label: '[EXAMPLE] Bad footing', value: -1 };
+
+  it('C: an aimed attack plus a request term: Aimed Shot first, then the request term, both in the pool', async () => {
+    const id = await setup({ skills: [skill('Handgun', 6)] }, { REF: 8 });
+    const { id: enc, player } = encounterOf(id);
+    const npc = ganger(id, { armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } } });
+
+    // 8 + 6 + 9 - 8 - 1 = 14 > 13; 3d6 = 4 + 3 + 2
+    const r = await service.resolveAttack(id, req(enc, player.id, npc.id, { weaponDamage: '3d6', location: 'head', modifiers: [MANUAL] }), seq([9, 4, 3, 2]));
+    expect(r.attack).toMatchObject({ hit: true, rollResult: 14, modifier: -9 });
+    expect(r.attack.applied_modifiers).toEqual([{ source: 'aimed', label: 'Aimed Shot', value: -8 }, MANUAL]);
+  });
+
+  it('D: request terms apply to the attacker only; the defender pool is unchanged', async () => {
+    const run = async (modifiers?: AttackRequest['modifiers']) => {
+      const id = await setup({ skills: [skill('Evasion', 3)] });
+      const { id: enc, player } = encounterOf(id);
+      const npc = ganger(id, { stats: { DEX: 7 }, skills: { 'Melee Weapon': 4 } });
+      return service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', modifiers }), seq([5, 2, 5, 3]));
+    };
+    const plain = await run();
+    const withTerm = await run([{ source: 'manual', label: '[EXAMPLE] Smoke', value: -2 }]);
+    expect(withTerm.defense).toEqual(plain.defense);
+    expect(withTerm.defense).toMatchObject({ mode: 'opposed', total: 11, applied_modifiers: [] });
+    expect(withTerm.attack.rollResult).toBe(plain.attack.rollResult - 2);
+    expect(withTerm.attack.modifier).toBe(-2);
+  });
+});
+
 describe('CombatService encounter attacks (#272)', () => {
   it('A: ranged DV, player -> NPC: the NPC is damaged, the player is not', async () => {
     const id = await setup({ skills: [skill('Handgun', 5)] });
@@ -209,6 +239,7 @@ describe('CombatService encounter attacks (#272)', () => {
     // 8 + 6 + 9 - 8 = 15 > 13; 3d6 = 9 - SP 4 = 5, x3 = 15
     const r = await service.resolveAttack(id, req(enc, player.id, npc.id, { weaponDamage: '3d6', location: 'head' }), seq([9, 4, 3, 2]));
     expect(r.attack).toMatchObject({ hit: true, rollResult: 15, modifier: -8 });
+    expect(r.attack.applied_modifiers).toEqual([{ source: 'aimed', label: 'Aimed Shot', value: -8 }]);
     expect(r.damage).toMatchObject({ multiplier: 3, penetrating_damage: 15, sp_after_ablation: 3 });
     const row = npcRow(npc.id);
     expect(row.hp_current).toBe(15);

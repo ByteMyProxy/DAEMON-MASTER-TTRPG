@@ -10,6 +10,7 @@ import { LIFEPATH_SLUG_RE } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { validShieldHp } from './shields.js';
 import { iceStatInRange } from './iceStats.js';
+import { stripInvisible } from '../utils/displayText.js';
 
 /** The 10 Cyberpunk Red stats. Shared with the character-library schema. */
 export const CHARACTER_STATS = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'] as const;
@@ -349,6 +350,21 @@ function isLifepathEntry(i: unknown): i is CatalogItemMap['lifepath'] {
     optOneOf(i.role, CYBERPUNK_ROLES);
 }
 
+const SITUATIONAL_KEYS: ReadonlySet<string> = new Set(['name', 'value', 'description', 'source']);
+
+// #468 situational roll modifiers (Core Rulebook PDF p.131): own keys are an allowlist (a JSON-parsed own `__proto__`
+// key is rejected); the name is a lookup key and becomes a roll label, so it must stay non-blank after the label
+// cleaning (stripInvisible, trim; S3). Same bounds as SITUATIONAL_MODIFIER_SCHEMA in GameDataExtractor.ts.
+function isSituationalModifier(i: unknown): i is CatalogItemMap['situational-modifiers'] {
+  if (!isRec(i)) return false;
+  if (!Object.keys(i).every(k => SITUATIONAL_KEYS.has(k))) return false;
+  return keyStr(i.name, 200) && stripInvisible(i.name as string).trim() !== '' &&
+    intIn(i.value, -10, 10) &&
+    optStr(i.description, 2000) &&
+    // `source` is set by GameDataService at load (as for lifepath): no length cap
+    (i.source === undefined || typeof i.source === 'string');
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -362,4 +378,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   ammunition: isAmmunition,
   'weapon-attachments': isWeaponAttachment,
   lifepath: isLifepathEntry,
+  'situational-modifiers': isSituationalModifier,
 };

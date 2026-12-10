@@ -1,3 +1,5 @@
+import type { RollModifier } from '../dice/modifiers.js';
+
 export interface ChatMessage {
   id: string;
   campaign_id: string;
@@ -40,7 +42,9 @@ export interface PlayerRollBlock {
   d10: number;
   stat: number;
   skill: number;
-  modifier: number;
+  modifier: number;   // sum of `modifiers` when present
+  /** #468: the named terms (display only; `total` already includes them). Absent on old history fences. */
+  modifiers?: RollModifier[];
   total: number;
   dv?: number;
   hit?: boolean;
@@ -56,6 +60,8 @@ export interface RollRequestBlock {
   stat?: string;   // stat name (for display only)
   skill?: string;  // skill name (for display only)
   dv?: number;
+  /** #468: GM terms, sanitized by sanitizeGmModifiers (source 'gm'). */
+  modifiers?: RollModifier[];
 }
 
 export interface IpMomentFencePayload {

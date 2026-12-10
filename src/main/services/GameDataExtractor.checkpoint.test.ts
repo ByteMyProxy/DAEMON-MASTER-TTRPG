@@ -13,6 +13,7 @@ import { CorrectionStoreService } from './CorrectionStoreService.js';
 import { DatabaseService } from './database/sqlite.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { phaseBSplit, phaseBResumeTargets, resumeStrandedExtraction, PHASE_B_RESUME_OPTIONS } from '../utils/startupExtraction.js';
+import { CATALOG_CATEGORIES } from '../../shared/types/gamedata.js';
 
 const VALID_UUID = '12345678-1234-4234-8234-123456789012';
 const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
@@ -191,7 +192,7 @@ describe('extraction checkpoints keep the previous rows (epic #361 audit, Fix A)
     await fs.writeFile(outputPath, raw, 'utf-8');
     const { done, pending } = phaseBSplit(ckpt.extraction_metadata);
     expect(done).toEqual([]);
-    expect(pending).toHaveLength(12);
+    expect(pending).toHaveLength(CATALOG_CATEGORIES.length);
     const targets = phaseBResumeTargets(ckpt, pending, Buffer.byteLength(raw, 'utf8'));
     expect(targets).toEqual(pending);
     stubCategories({ gated: '(none)', fail: 'programs' });
