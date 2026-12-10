@@ -15,7 +15,6 @@ export interface NpcAttack {
   weaponDamage: string;
   dv?: number;
   location?: 'head' | 'body';
-  weaponQuality?: 'poor' | 'standard' | 'excellent';
 }
 
 /** The campaign's active encounter, started (player row named 'V') when there is none. */
@@ -59,6 +58,5 @@ export async function npcAttacksPlayer(
     location: attack.location ?? 'body',
     attackKind: kind,
     dodge: false,
-    weaponQuality: attack.weaponQuality,
   }, rng);
 }

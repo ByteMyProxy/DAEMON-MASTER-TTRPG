@@ -18,6 +18,8 @@ export interface AttackResolution {
   explodingD10?: number;
   penaltyD10?: number;
   weapon_jammed?: boolean;
+  /** #470: the worst worn-armor penalty already applied to the player attacker's STAT (absent for an NPC). */
+  armor_penalty?: number;
 }
 
 export interface DamageBreakdown {
@@ -63,6 +65,8 @@ export interface CombatResult {
   critical_injury?: ActiveCriticalInjury;
   death_save_required: boolean;
   weapon_jammed?: boolean;
+  /** #470: the inventory row that holds the jam (a stacked row splits one jammed unit off). */
+  jammed_inventory_id?: string;
   /** Present only when the hit was interposed with a shield (issue #286). */
   shield?: ShieldInterposeResult;
   /** Encounter attacks (#272): how the defender resisted; `attack.dv` is the threshold beaten (DV or defense total). */
@@ -108,7 +112,7 @@ export interface CombatantView {
 
 /** One stored Initiative roll (#469): REF + 1d10 + the applied terms (Core PDF p.127-128, FAQ p.2 criticals). */
 export interface InitiativeRoll {
-  /** The REF used (`initiativeRef`); tie-break re-rolls reuse it. */
+  /** The REF used (`initiativeRef` lowered by the armor penalty, 0-20, #470); tie-break re-rolls reuse it. */
   ref: number;
   d10: number;
   exploding_d10?: number;
@@ -116,6 +120,8 @@ export interface InitiativeRoll {
   applied_modifiers: RollModifier[];
   /** Tie-break Initiative totals in depth order; ordering only (owner ruling F-S06-001). */
   tie_breaks: number[];
+  /** #470: the worst worn-armor penalty already in `ref` (integer -10..-1; absent when 0). */
+  armor_penalty?: number;
 }
 
 export interface EncounterView {
@@ -144,6 +150,8 @@ export interface DefenseResolution {
   skill?: number;
   /** #468: derived terms applied to the defender's pool (request terms never apply here). */
   applied_modifiers?: RollModifier[];
+  /** #470: the worst worn-armor penalty already applied to a player defender's DEX (absent for an NPC). */
+  armor_penalty?: number;
 }
 
 /** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */
@@ -167,6 +175,26 @@ export interface ShieldSummary {
   equipped: boolean;
 }
 
+/** One owned weapon row of the campaign character (#470): facts from the live catalog row, else its item_data. */
+export interface InventoryWeaponStatus {
+  inventory_id: string;
+  name: string;
+  damage?: string;
+  skill?: string;
+  kind?: 'ranged' | 'melee';
+  quality: 'poor' | 'standard' | 'excellent';
+  jammed: boolean;
+  equipped: boolean;
+  quantity: number;
+}
+
+/** POST /api/game/clear-jam (#470). */
+export interface ClearJamResult {
+  inventory_id: string;
+  name: string;
+  was_jammed: boolean;
+}
+
 export interface DeathSaveResult {
   roll: number;
   target: number;
@@ -180,6 +208,9 @@ export interface TreatInjuryResult {
   kind: TreatmentKind;
   skill_used: HealSkill | 'Cybertech';
   injury: ActiveCriticalInjury;
+  /** #470: sum of `applied_modifiers` (the wound term of a self-performed Quick Fix). */
+  modifier: number;
+  applied_modifiers: RollModifier[];
 }
 
 export interface RestResult {
@@ -200,6 +231,9 @@ export interface StabilizeResult {
   hp_before: number;
   hp_after: number;
   unconscious: boolean;
+  /** #470: sum of `applied_modifiers` (the wound term of a self-performed Stabilization). */
+  modifier: number;
+  applied_modifiers: RollModifier[];
 }
 
 export interface HealResult {
@@ -253,4 +287,31 @@ export interface CombatStatus {
   shields: ShieldSummary[];
   /** Repair hint per owned shield, same order as `shields` (empty without a character row). */
   shield_repair: Array<{ inventory_id: string; hint: ItemRepairHint | null }>;
+  /** #470: the worst worn-armor penalty (-10..0; 0 without a character row). */
+  armor_penalty: number;
+  /** #470: the world-state wound state and its Action penalty (0, -2 or -4). */
+  wound_state: WoundState;
+  wound_penalty: number;
+  /** #470: REF, DEX, MOVE and EMP after armor, wound and Humanity; null when the base STAT is missing. */
+  effective_stats: Record<'REF' | 'DEX' | 'MOVE' | 'EMP', number | null>;
+  /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
+  weapons: InventoryWeaponStatus[];
+}
+
+/** POST /api/game/roll (#468, #470): the pool, success, the terms and, for a named STAT, its base and armor penalty. */
+export interface SkillRollResponse {
+  total: number;
+  d10Roll: number;
+  critical: boolean;
+  fumble: boolean;
+  explodingD10?: number;
+  penaltyD10?: number;
+  success: boolean;
+  stat: number;
+  skill: number;
+  modifier: number;
+  applied_modifiers: RollModifier[];
+  stat_name?: CprStat;
+  base_stat?: number;
+  armor_penalty?: number;
 }

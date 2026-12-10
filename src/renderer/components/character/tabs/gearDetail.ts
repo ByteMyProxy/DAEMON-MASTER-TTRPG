@@ -46,7 +46,7 @@ export function detailStatRows(cat: string, entry: unknown, parsed: Rec): Detail
   } else if (cat === 'armor') {
     if (fin(src.sp)) add('sp', 'SP', String(src.sp));
     if (Array.isArray(src.covers) && src.covers.every(str)) add('cov', 'Covers', src.covers.join(' / '));
-    if (fin(src.penalty) && src.penalty !== 0) add('pen', 'Penalty', `${src.penalty < 0 ? src.penalty : -src.penalty} REF/DEX`);
+    if (fin(src.penalty) && src.penalty !== 0) add('pen', 'Penalty', `${src.penalty < 0 ? src.penalty : -src.penalty} REF/DEX/MOVE`);
   } else if (cat === 'cyberware') {
     if (str(src.humanity_loss)) add('hl', 'Hum. Loss', src.humanity_loss === '0' ? 'None' : src.humanity_loss);
     if (str(src.install)) add('inst', 'Install', src.install);

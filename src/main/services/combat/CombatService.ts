@@ -22,19 +22,24 @@ import type {
   CombatantView,
   DefenseResolution,
   EncounterView,
+  ClearJamResult,
+  SkillRollResponse,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { rollPool, rollDamage, rollDice, rollD10, checkAgainstDV } from '../../../shared/dice/index.js';
 import {
-  COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, attackSkillLevel, attackStatName, cleanCombatantStats, defenseMode,
-  evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
+  COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS, WEAPON_ERRORS, attackSkillLevel, attackStatName,
+  cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
+import { effectiveStat } from '../../../shared/combat/derivedStats.js';
+import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
-import { buildAppliedModifiers } from '../rolls/modifierPipeline.js';
+import { buildAppliedModifiers, resolveSkillRoll } from '../rolls/modifierPipeline.js';
+import { isValidHumanity } from '../../../shared/rules/humanity.js';
 import { sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -44,14 +49,16 @@ import {
   stabilizationDv,
   injuryEffectActive,
   hasEnhancedAntibodies,
+  woundActionPenalty,
   initiativeRef,
   HEAL_SKILLS,
   STABILIZE_SKILLS,
   TREATMENT_KINDS,
 } from '../../../shared/combat/rules.js';
-import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../../shared/combat/rules.js';
+import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind, WoundState } from '../../../shared/combat/rules.js';
 import type { GameDataService } from '../GameDataService.js';
 import { InventoryService } from '../inventory/InventoryService.js';
+import type { InventoryItem } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
 
@@ -74,17 +81,70 @@ export interface AttackRequest {
   encounterId: string;
   attackerId: string;
   targetId: string;
-  weaponDamage: string;
-  /** Ranged only: one of RANGED_WEAPON_SKILLS. */
+  /** `NdM`; with `weaponInventoryId` the row's damage wins (a differing value -> 400), else required. */
+  weaponDamage?: string;
+  /** Ranged only: one of RANGED_WEAPON_SKILLS; with `weaponInventoryId` the row's skill wins (a differing value -> 400). */
   weaponSkill?: string;
   /** Ranged DV; unused when the defender dodges or the attack is a melee kind. */
   dv?: number;
   location: 'head' | 'body';
   attackKind: AttackKind;
   dodge: boolean;
-  weaponQuality?: 'poor' | 'standard' | 'excellent';
+  /**
+   * #470: the player's inventory weapon row (required for a ranged/melee player attack in a campaign with a linked
+   * character). Quality, damage, skill and kind come from the row (catalog first), re-read inside the atomic unit.
+   */
+  weaponInventoryId?: string;
   /** Request terms already validated and resolved by the route (#468); attacker pool only. */
   modifiers?: RollModifier[];
+}
+
+/** The weapon an attack uses after the row facts are applied (#470 Assumption 8b). */
+interface AttackWeapon {
+  damage: string | undefined;
+  skill: string | undefined;
+  quality: WeaponQuality;
+}
+
+const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
+
+/**
+ * Merge a weapon row's facts with the request (#470 Assumption 8b): a fact the row yields wins, and a client value that
+ * differs from it -> 400 `Weapon does not match the attack`. A ranged attack needs a ranged row skill when the row has
+ * one. Fields the row lacks keep the client value.
+ */
+function mergeWeaponFacts(facts: WeaponRowFacts, req: AttackRequest): AttackWeapon {
+  const mismatch = () => new ValidationError(WEAPON_ERRORS.MISMATCH);
+  if (facts.kind !== undefined && facts.kind !== req.attackKind) throw mismatch();
+  let damage = req.weaponDamage;
+  if (facts.damage !== undefined) {
+    if (damage !== undefined && damage.trim().toLowerCase() !== facts.damage) throw mismatch();
+    damage = facts.damage;
+  }
+  let skill = req.weaponSkill;
+  if (req.attackKind === 'ranged' && facts.skill !== undefined) {
+    if (!(RANGED_WEAPON_SKILLS as readonly string[]).includes(facts.skill)) throw mismatch();
+    if (skill !== undefined && skill.trim().toLowerCase() !== facts.skill.toLowerCase()) throw mismatch();
+    skill = facts.skill;
+  }
+  return { damage, skill, quality: facts.quality };
+}
+
+/** `NdM` with 1-20 dice of 2-12 sides, else 400 (fixed text). */
+function parseWeaponDamage(damage: string | undefined): { count: number; sides: number } {
+  const m = typeof damage === 'string' ? /^(\d+)d(\d+)$/.exec(damage) : null;
+  if (!m) throw new ValidationError('Invalid weapon damage format');
+  const count = parseInt(m[1], 10);
+  const sides = parseInt(m[2], 10);
+  if (count < 1 || count > 20 || sides < 2 || sides > 12) {
+    throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
+  }
+  return { count, sides };
+}
+
+/** The wound state of an encounter row (#470): from its HP; null when the row has none. */
+function viewWound(view: CombatantView): WoundState | null {
+  return view.hp === null ? null : woundState(view.hp.current, view.hp.max);
 }
 
 /** What a hit reads from its target (#272 `applyHit`). */
@@ -360,6 +420,19 @@ export class CombatService {
   }
 
   /**
+   * The player's weapon row for an attack (#470), synchronous (also run inside the attack unit): owned and equipped
+   * (`attackWeapon`), not jammed (409), its facts merged with the request (400 on a contradiction), and for a Poor
+   * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
+   */
+  private checkedWeaponRow(characterId: string, req: AttackRequest): { row: InventoryItem; weapon: AttackWeapon } {
+    const { row, facts, jammed } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
+    if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
+    const weapon = mergeWeaponFacts(facts, req);
+    if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
+    return { row, weapon };
+  }
+
+  /**
    * Apply one hit to a target (#272; #472 routes `/damage` and GM chat here). Synchronous, no I/O, never mutates
    * `target`. Highest current SP among the sources covering the location (Core p.343/p.821); melee weapons and Martial
    * Arts halve that SP rounding up (Core PDF p.759, p.775), Brawling and ranged use it whole (p.766); the armor ablates
@@ -437,22 +510,24 @@ export class CombatService {
    * DEX + Evasion + 1d10. The defender wins ties. RNG order: attacker d10 (+ extra die), defender d10 (+ extra die),
    * damage dice, injury 2d6.
    *
+   * #470: STATs are effective (`effectiveStat`: the worst worn-armor penalty lowers a player's REF/DEX, also for the
+   * dodge REF >= 8 check); the attacker and defender pools take their `wound` term; a player attacker's ranged/melee
+   * weapon is an inventory row (`weaponInventoryId`) whose facts win, whose Excellent quality adds +1 and whose Poor
+   * quality jams on a natural 1 (hit or miss; Core PDF p.343, FAQ p.2), stored in the attack transaction.
+   *
    * Pre-checks run outside the atomic unit; inside it (player target: the `updateJson` updater; NPC target: the
    * `withNpcTarget` transaction; no `await` in either) the encounter and both rows are re-read and re-checked: an
    * ended or gone encounter is 404 `Encounter`, a defeated combatant 409 `COMBATANT_DEFEATED`. An NPC attacker's
    * STAT/skill come from that re-read row; a player attacker hitting an NPC is read before the transaction
-   * (world-state is async), so a concurrent character edit applies from the next attack.
+   * (world-state is async), so a concurrent character edit applies from the next attack. The weapon row (character
+   * id, facts, quality, jam) is re-read inside the transaction and decides.
    */
   async resolveAttack(campaignId: string, req: AttackRequest, rng?: RngFn): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
-    const dmgMatch = req.weaponDamage.match(/^(\d+)d(\d+)$/);
-    if (!dmgMatch) throw new ValidationError('Invalid weapon damage format');
-    const diceCount = parseInt(dmgMatch[1], 10);
-    const diceSides = parseInt(dmgMatch[2], 10);
-    if (diceCount < 1 || diceCount > 20 || diceSides < 2 || diceSides > 12) {
-      throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
-    }
+    if (req.weaponDamage !== undefined) parseWeaponDamage(req.weaponDamage);
     if (req.attackerId === req.targetId) throw new ValidationError(ENCOUNTER_ERRORS.SAME_COMBATANT);
+    const armed = req.attackKind === 'ranged' || req.attackKind === 'melee';
+    if (req.weaponInventoryId !== undefined && !armed) throw new ValidationError(WEAPON_ERRORS.UNARMED);
 
     const { encounterId, attackerId, targetId, attackKind, location } = req;
     this.encounters.requireActive(campaignId, encounterId);
@@ -460,29 +535,47 @@ export class CombatService {
     const target0 = this.encounters.getCombatant(campaignId, encounterId, targetId);
     CombatService.liveOrThrow(attacker0);
     CombatService.liveOrThrow(target0);
+    if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
 
     const statName = attackStatName(attackKind);
     const wsPath = this.getWorldStatePath(campaignId);
-    // Player attacker (target is then an NPC): STAT and skill read here, outside the SQLite transaction
-    let playerAttack: { stat: number; skill: number } | null = null;
+    // Player attacker (target is then an NPC): base STAT, skill list and wound read here, outside the SQLite
+    // transaction; the weapon row is checked here for fast refusals and, like the armor penalty, re-read inside it
+    let playerAttack: { baseStat: number; skills: SkillLookup; wound: WoundState } | null = null;
+    let weapon0: AttackWeapon | null = null;
     if (attacker0.kind === 'player' || target0.kind === 'player') {
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
       if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
       if (attacker0.kind === 'player') {
+        const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        if (req.weaponInventoryId !== undefined) {
+          if (characterId === null) throw new NotFoundError('Inventory item');
+          weapon0 = this.checkedWeaponRow(characterId, req).weapon;
+        } else if (armed && characterId !== null) {
+          throw new ValidationError(WEAPON_ERRORS.REQUIRED);
+        }
+        const hp = this.getCharacterHp(state);
+        const wound = woundState(hp.current, hp.max);
         playerAttack = {
-          stat: CombatService.statOrThrow(this.playerStat(state, statName)),
-          skill: attackSkillLevel(attackKind, req.weaponSkill, skillLookupFromList(this.playerSkillList(campaignId, state))),
+          baseStat: CombatService.statOrThrow(this.playerStat(state, statName)),
+          skills: skillLookupFromList(this.playerSkillList(campaignId, state)),
+          wound,
         };
       }
     } else {
       CombatService.statOrThrow(attacker0.stats[statName]);
     }
+    const damage0 = parseWeaponDamage(weapon0 !== null ? weapon0.damage : req.weaponDamage);
+    if (attackKind === 'ranged' && !(RANGED_WEAPON_SKILLS as readonly string[]).includes(weapon0?.skill ?? req.weaponSkill ?? '')) {
+      throw new ValidationError(RANGED_SKILL_ERROR);
+    }
 
     const aimed = location === 'head';
     const requestTerms = req.modifiers ?? [];
-    type Side = { view: CombatantView; ref: number | null; dex: number | null; skills: SkillLookup };
-    // Shared by both units: rolls, threshold, damage dice. Returns null on a miss.
-    const roll = (attacker: { view: CombatantView; stat: number; skill: number }, defender: Side) => {
+    type Side = { view: CombatantView; ref: number | null; dex: number | null; skills: SkillLookup; wound: WoundState | null; armorPenalty?: number };
+    type AttackerSide = { view: CombatantView; stat: number; skill: number; wound: WoundState | null; armorPenalty?: number; quality?: WeaponQuality };
+    // Shared by both units: rolls, threshold, damage dice. Returns null dice on a miss.
+    const roll = (attacker: AttackerSide, defender: Side, dmg: { count: number; sides: number }) => {
       const mode = defenseMode(attackKind, req.dodge, defender.ref);
       if (mode === 'cannot_dodge') throw new ConflictError(ENCOUNTER_ERRORS.DEFENDER_CANNOT_DODGE);
       if (mode === 'stat_missing') throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
@@ -490,8 +583,10 @@ export class CombatService {
       if (mode !== 'dv') defenderDex = CombatService.statOrThrow(defender.dex);
       else if (req.dv === undefined) throw new ValidationError('dv is required for ranged attacks');
 
-      // #468: provider terms (Aimed Shot) then the request terms; synchronous, inside the atomic unit
-      const attackTerms = buildAppliedModifiers('attack', { combatant: attacker.view, aimed, attackKind }, requestTerms);
+      // #468/#470: provider terms (Aimed Shot, wound, quality) then the request terms; synchronous, inside the unit
+      const attackTerms = buildAppliedModifiers('attack', {
+        combatant: attacker.view, aimed, attackKind, wound: attacker.wound, weaponQuality: attacker.quality,
+      }, requestTerms);
       const modifier = sumModifiers(attackTerms);
       const pool = rollPool(attacker.stat, attacker.skill, modifier, rng);
       let threshold: number;
@@ -501,16 +596,18 @@ export class CombatService {
         defense = { mode, dv: threshold };
       } else {
         const evasion = evasionLevel(defender.skills);
-        const defenseTerms = buildAppliedModifiers('defense', { combatant: defender.view, aimed, attackKind }, []);
+        const defenseTerms = buildAppliedModifiers('defense', {
+          combatant: defender.view, aimed, attackKind, wound: defender.wound,
+        }, []);
         const d = rollPool(defenderDex, evasion, sumModifiers(defenseTerms), rng);
         threshold = d.total;
         defense = {
           mode, total: d.total, d10Roll: d.d10Roll, explodingD10: d.explodingD10, penaltyD10: d.penaltyD10,
           stat: defenderDex, skill: evasion, applied_modifiers: defenseTerms,
         };
+        if (defender.armorPenalty !== undefined) defense.armor_penalty = defender.armorPenalty;
       }
       const hit = checkAgainstDV(pool.total, threshold);
-      const jammed = req.weaponQuality === 'poor' && pool.fumble ? true : undefined;
       const attack: AttackResolution = {
         hit,
         rollResult: pool.total,
@@ -524,21 +621,20 @@ export class CombatService {
         applied_modifiers: attackTerms,
         explodingD10: pool.explodingD10,
         penaltyD10: pool.penaltyD10,
-        weapon_jammed: jammed,
       };
-      const base = { attack, defense, jammed, attacker_id: attackerId, target_id: targetId, target_kind: defender.view.kind };
-      return { ...base, dice: hit ? rollDamage(diceCount, diceSides, rng) : null };
+      if (attacker.armorPenalty !== undefined) attack.armor_penalty = attacker.armorPenalty;
+      const base = { attack, defense, attacker_id: attackerId, target_id: targetId, target_kind: defender.view.kind };
+      return { ...base, dice: hit ? rollDamage(dmg.count, dmg.sides, rng) : null };
     };
     const npcSide = (view: CombatantView): Side => ({
-      view, ref: view.stats.REF ?? null, dex: view.stats.DEX ?? null, skills: skillLookupFromMap(view.skills),
+      view, ref: view.stats.REF ?? null, dex: view.stats.DEX ?? null, skills: skillLookupFromMap(view.skills), wound: viewWound(view),
     });
-    const attackerFrom = (view: CombatantView) => playerAttack !== null
-      ? { view, ...playerAttack }
-      : {
-        view,
-        stat: CombatService.statOrThrow(view.stats[statName]),
-        skill: attackSkillLevel(attackKind, req.weaponSkill, skillLookupFromMap(view.skills)),
-      };
+    const npcAttacker = (view: CombatantView): AttackerSide => ({
+      view,
+      stat: CombatService.statOrThrow(view.stats[statName]),
+      skill: attackSkillLevel(attackKind, req.weaponSkill, skillLookupFromMap(view.skills)),
+      wound: viewWound(view),
+    });
 
     if (target0.kind === 'npc') {
       return this.encounters.withNpcTarget<CombatResult>(campaignId, encounterId, targetId, (target) => {
@@ -546,18 +642,54 @@ export class CombatService {
         const attacker = this.encounters.getCombatant(campaignId, encounterId, attackerId);
         CombatService.liveOrThrow(attacker);
         if (target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
-        const r = roll(attackerFrom(attacker), npcSide(target));
+
+        // #470 (A4): the weapon row and the worn-armor penalty re-read here are authoritative (character id, facts,
+        // quality, jam, cap; armor equipped while the attack awaited)
+        let weaponRow: { characterId: string; row: InventoryItem; weapon: AttackWeapon } | null = null;
+        const unitCharacterId = playerAttack !== null ? this.campaignManager.getCampaignCharacterId(campaignId) : null;
+        if (playerAttack !== null && req.weaponInventoryId !== undefined) {
+          const characterId = unitCharacterId;
+          if (characterId === null) throw new NotFoundError('Inventory item');
+          const { row, weapon } = this.checkedWeaponRow(characterId, req);
+          weaponRow = { characterId, row, weapon };
+        }
+        const dmg = weaponRow !== null ? parseWeaponDamage(weaponRow.weapon.damage) : damage0;
+        let side: AttackerSide;
+        if (playerAttack !== null) {
+          const armorPenalty = unitCharacterId !== null ? this.inventoryService.getArmorPenalty(unitCharacterId) : 0;
+          side = {
+            view: attacker,
+            stat: effectiveStat(statName, playerAttack.baseStat, { armorPenalty, wound: playerAttack.wound }),
+            skill: attackSkillLevel(attackKind, weaponRow?.weapon.skill ?? req.weaponSkill, playerAttack.skills),
+            wound: playerAttack.wound,
+            armorPenalty,
+            quality: weaponRow?.weapon.quality,
+          };
+        } else {
+          side = npcAttacker(attacker);
+        }
+        const r = roll(side, npcSide(target), dmg);
+        // A Poor weapon jams on a natural 1, hit or miss (stored before the miss return)
+        let jammedId: string | undefined;
+        if (weaponRow !== null && weaponRow.weapon.quality === 'poor' && r.attack.fumble === true) {
+          jammedId = this.inventoryService.markJammed(weaponRow.characterId, weaponRow.row);
+          r.attack.weapon_jammed = true;
+        }
         const hpBefore = target.hp.current;
-        const common = {
+        const common: Omit<CombatResult, 'hp_after' | 'death_save_required'> = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hpBefore, weapon_jammed: r.jammed,
+          target_kind: r.target_kind, hp_before: hpBefore,
         };
+        if (jammedId !== undefined) {
+          common.weapon_jammed = true;
+          common.jammed_inventory_id = jammedId;
+        }
         if (!r.dice) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
         const sources = npcArmorSources(target.armor);
         const out = this.applyHit(
           { hp: target.hp, sources, injuries: target.critical_injuries, deathSavePenalty: target.death_save_penalty },
-          { damage: { rolls: r.dice.rolls, sides: diceSides }, location, attackKind },
+          { damage: { rolls: r.dice.rolls, sides: dmg.sides }, location, attackKind },
           rng,
         );
         const armor = { head: { ...target.armor.head }, body: { ...target.armor.body } };
@@ -601,17 +733,27 @@ export class CombatService {
         if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
         const character = state.character;
 
+        // #470: the player defender's DEX and dodge REF after the worst worn-armor penalty; the wound term on defense
+        const hp = this.getCharacterHp(state);
+        const wound = woundState(hp.current, hp.max);
+        const defenderCharacterId = this.campaignManager.getCampaignCharacterId(campaignId);
+        const armorPenalty = defenderCharacterId !== null ? this.inventoryService.getArmorPenalty(defenderCharacterId) : 0;
+        const effective = (name: 'REF' | 'DEX'): number | null => {
+          const base = this.playerStat(state, name);
+          return base === null ? null : effectiveStat(name, base, { armorPenalty, wound });
+        };
         const defender: Side = {
           view: target,
-          ref: this.playerStat(state, 'REF'),
-          dex: this.playerStat(state, 'DEX'),
+          ref: effective('REF'),
+          dex: effective('DEX'),
           skills: skillLookupFromList(this.playerSkillList(campaignId, state)),
+          wound,
+          armorPenalty,
         };
-        const r = roll(attackerFrom(attacker), defender);
-        const hp = this.getCharacterHp(state);
+        const r = roll(npcAttacker(attacker), defender, damage0);
         const common = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
-          target_kind: r.target_kind, hp_before: hp.current, weapon_jammed: r.jammed,
+          target_kind: r.target_kind, hp_before: hp.current,
         };
         if (!r.dice) {
           // A miss changes nothing (updateJson rewrites the same content)
@@ -624,7 +766,7 @@ export class CombatService {
         const running = clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY);
         const out = this.applyHit(
           { hp, sources: armor.sources, injuries: this.getInjuries(state), deathSavePenalty: running },
-          { damage: { rolls: r.dice.rolls, sides: diceSides }, location, attackKind },
+          { damage: { rolls: r.dice.rolls, sides: damage0.sides }, location, attackKind },
           rng,
         );
         const newSp = out.damage.sp_after_ablation;
@@ -844,7 +986,13 @@ export class CombatService {
         if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
 
         const tech = actorTech ?? state.character.stats?.TECH ?? 5;
-        const poolResult = rollPool(tech, skillLevel, 0, rng);
+        // #470: a self-performed Quick Fix takes the patient's wound term (Treatment always has a treater)
+        const hpNow = this.getCharacterHp(state);
+        const terms = actorTech === undefined
+          ? buildAppliedModifiers('skill_check', { wound: woundState(hpNow.current, hpNow.max) }, [])
+          : [];
+        const modifier = sumModifiers(terms);
+        const poolResult = rollPool(tech, skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, option.dv);
 
         if (success) {
@@ -863,6 +1011,8 @@ export class CombatService {
           kind,
           skill_used: cybertech ? 'Cybertech' : skill,
           injury: { ...injury },
+          modifier,
+          applied_modifiers: terms,
         };
 
         return this.validateAndWrite(state);
@@ -960,7 +1110,10 @@ export class CombatService {
         const dv = stabilizationDv[ws];
 
         const tech = opts.actorTech ?? character.stats?.TECH ?? 5;
-        const poolResult = rollPool(tech, opts.skillLevel, 0, rng);
+        // #470: self-stabilization (no treater TECH) takes the patient's wound term
+        const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws }, []) : [];
+        const modifier = sumModifiers(terms);
+        const poolResult = rollPool(tech, opts.skillLevel, modifier, rng);
         const success = checkAgainstDV(poolResult.total, dv);
 
         let hpAfter = hp.current;
@@ -983,6 +1136,8 @@ export class CombatService {
           hp_before: hp.current,
           hp_after: hpAfter,
           unconscious,
+          modifier,
+          applied_modifiers: terms,
         };
         return this.validateAndWrite(state);
       },
@@ -1172,7 +1327,7 @@ export class CombatService {
         skills,
         critical_injuries: status.critical_injuries,
         death_save_penalty: status.death_save_penalty,
-        can_dodge: stats.REF !== undefined && stats.REF >= DODGE_MIN_REF,
+        can_dodge: status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
       }),
     };
   }
@@ -1191,8 +1346,12 @@ export class CombatService {
     if (!state.character && before.combatants.some((c) => c.kind === 'player' && c.initiative === null)) {
       throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     }
-    const playerRef = state.character ? initiativeRef(state.character.stats) : null;
-    const view = this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms });
+    // #470: the player's REF after the worst worn-armor penalty (floor 0); never a wound term (FAQ p.2)
+    const baseRef = state.character ? initiativeRef(state.character.stats) : null;
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const playerArmorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
+    const playerRef = baseRef === null ? null : effectiveStat('REF', baseRef, { armorPenalty: playerArmorPenalty });
+    const view = this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty });
     return state.character ? this.getEncounterView(campaignId) : view;
   }
 
@@ -1224,6 +1383,14 @@ export class CombatService {
     const shieldStatus = inventoryCharacterId
       ? this.inventoryService.getShieldStatus(inventoryCharacterId)
       : { shields: [], shield_repair: [] };
+    // #470: derived inputs the client shows (the server applies them on every roll)
+    const armorPenalty = inventoryCharacterId ? this.inventoryService.getArmorPenalty(inventoryCharacterId) : 0;
+    const wound = woundState(hp.current, hp.max);
+    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state) };
+    const effectiveOf = (name: 'REF' | 'DEX' | 'MOVE' | 'EMP'): number | null => {
+      const base = this.playerStat(state, name);
+      return base === null ? null : effectiveStat(name, base, ctx);
+    };
 
     return {
       hp: { current: hp.current, max: hp.max },
@@ -1243,6 +1410,65 @@ export class CombatService {
       inventory_character_id: inventoryCharacterId,
       shields: shieldStatus.shields,
       shield_repair: shieldStatus.shield_repair,
+      armor_penalty: armorPenalty,
+      wound_state: wound,
+      wound_penalty: woundActionPenalty(wound),
+      effective_stats: { REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP') },
+      weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
+  }
+
+  /**
+   * The character's current Humanity (#292 rule of `overlayAuthoritativeCharacterFields`): with a campaign character
+   * row, its `characters.data.humanity` (invalid or absent -> null); else the world-state value when valid.
+   */
+  private playerHumanity(campaignId: string, state: WorldState): number | null {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE campaign_id = ?').get(campaignId) as
+      { data: string | null } | undefined;
+    const h = row ? ownValue(parseJsonObject(row.data), 'humanity') : state.character?.humanity;
+    return isValidHumanity(h) ? h : null;
+  }
+
+  /**
+   * POST /api/game/roll with a campaign (#470 Assumption 4). The world-state character is required (400). With
+   * `statName` the STAT is read here (integer 1-20, else 409 COMBATANT_STAT_MISSING; a client `stat` is ignored) and
+   * made effective (REF/DEX/MOVE worst armor penalty, MOVE mortal wound, EMP from Humanity); otherwise the client
+   * `stat` is used as sent. Either way the `skill_check` providers add the wound term.
+   */
+  async characterRoll(
+    campaignId: string,
+    opts: { statName?: CprStat; stat?: number; skill: number; dv: number; terms: readonly RollModifier[] },
+    rng?: RngFn,
+  ): Promise<SkillRollResponse> {
+    await this.validateCampaign(campaignId);
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const hp = this.getCharacterHp(state);
+    const wound = woundState(hp.current, hp.max);
+    const applied = buildAppliedModifiers('skill_check', { wound }, opts.terms);
+    if (opts.statName === undefined) {
+      if (opts.stat === undefined) throw new ValidationError('stat must be a number between 1 and 10');
+      return resolveSkillRoll(opts.stat, opts.skill, applied, opts.dv, rng);
+    }
+    const baseStat = CombatService.statOrThrow(this.playerStat(state, opts.statName));
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
+    const stat = effectiveStat(opts.statName, baseStat, {
+      armorPenalty, wound, humanity: opts.statName === 'EMP' ? this.playerHumanity(campaignId, state) : null,
+    });
+    return {
+      ...resolveSkillRoll(stat, opts.skill, applied, opts.dv, rng),
+      stat_name: opts.statName,
+      base_stat: baseStat,
+      armor_penalty: armorPenalty,
+    };
+  }
+
+  /** POST /api/game/clear-jam (#470): clear one weapon row's jam; no campaign character -> 404 like a foreign row. */
+  async clearJam(campaignId: string, inventoryId: string): Promise<ClearJamResult> {
+    await this.validateCampaign(campaignId);
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    if (!characterId) throw new NotFoundError('Inventory item');
+    return this.inventoryService.clearJam(characterId, inventoryId);
   }
 }

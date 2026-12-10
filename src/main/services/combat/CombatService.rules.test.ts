@@ -381,7 +381,9 @@ describe('stabilize', () => {
   it('mortal success => HP 1, running penalty cleared, injury penalties remain, unconscious', async () => {
     const id = await setup({ ...hp(0), death_save_penalty: 4, critical_injuries: [injury('lung')] });
     const r = await service.stabilize(id, { skill: 'Paramedic', skillLevel: 6, actorTech: 6 }, seq([5]));
-    expect(r).toEqual({ success: true, roll: 17, dv: 15, wound_state: 'mortal', hp_before: 0, hp_after: 1, unconscious: true });
+    expect(r).toEqual({
+      success: true, roll: 17, dv: 15, wound_state: 'mortal', hp_before: 0, hp_after: 1, unconscious: true, modifier: 0, applied_modifiers: [],
+    });
     const c = await character(id);
     expect(c.hp!.current).toBe(1);
     expect(c).not.toHaveProperty('death_save_penalty');

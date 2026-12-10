@@ -96,6 +96,19 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(slice.roll.modifiers).toEqual([COVER]);
   });
 
+  it('client terms with a server-derived source (wound, quality) are relabelled gm (#470)', async () => {
+    const { slice } = await send(roll([
+      { source: 'wound', label: '[EXAMPLE] Hurt', value: -2 },
+      { source: 'quality', label: '[EXAMPLE] Fine', value: 1 },
+      COVER,
+    ]));
+    expect(slice.roll.modifiers).toEqual([
+      { source: 'gm', label: '[EXAMPLE] Hurt', value: -2 },
+      { source: 'gm', label: '[EXAMPLE] Fine', value: 1 },
+      COVER,
+    ]);
+  });
+
   it('absent or non-array modifiers are omitted; the expression stays numeric', async () => {
     const absent = await send(roll(undefined));
     expect(absent.slice.roll).toBeDefined();

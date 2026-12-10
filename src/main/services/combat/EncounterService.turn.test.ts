@@ -96,7 +96,7 @@ describe('migration v43 (#469)', () => {
     db.close();
     db = new DatabaseService(DB_FILE());
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(43);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(44);
     const cols = (raw().prepare('PRAGMA table_info(encounters)').all() as { name: string }[]).map((x) => x.name);
     expect(cols.filter((n) => n === 'turn_version')).toHaveLength(1);
 
@@ -413,6 +413,24 @@ describe('invalid records and the tie fail-safe (S1, S2)', () => {
     expect(v.order).toEqual(ids);
     expect(warn).toHaveBeenCalledTimes(3);
     for (const call of warn.mock.calls) expect(call).toEqual(['[encounter] initiative record invalid']);
+  });
+
+  it('#470: ref 0 with an armor_penalty reads valid; an armor_penalty outside -10..-1 reads null', () => {
+    const c = addCampaign();
+    svc.start(c, '[EXAMPLE] Vee');
+    const [a, b, d] = ['[EXAMPLE] One', '[EXAMPLE] Two', '[EXAMPLE] Three'].map((n) => svc.addNpc(c, npc(n, 5)).id);
+    const base = { d10: 5, applied_modifiers: [], tie_breaks: [] };
+    const set = (id: string, rec: unknown) =>
+      raw().prepare('UPDATE encounter_combatants SET initiative = 5, initiative_roll = ? WHERE id = ?').run(JSON.stringify(rec), id);
+    set(a, { ...base, ref: 0, armor_penalty: -4 });
+    set(b, { ...base, ref: 5, armor_penalty: 0 });
+    set(d, { ...base, ref: 5, armor_penalty: -11 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const v = view(c);
+    expect(v.combatants.find((x) => x.id === a)?.initiative_roll).toEqual({ ...base, ref: 0, armor_penalty: -4 });
+    expect(v.combatants.find((x) => x.id === b)?.initiative_roll).toBeNull();
+    expect(v.combatants.find((x) => x.id === d)?.initiative_roll).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('a settle that would write a 257th tie-break throws (500), logs once, writes nothing', () => {

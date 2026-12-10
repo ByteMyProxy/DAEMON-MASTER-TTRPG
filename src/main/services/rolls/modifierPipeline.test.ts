@@ -4,6 +4,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   MODIFIER_PROVIDERS,
   aimedShotProvider,
+  woundProvider,
+  qualityProvider,
   buildAppliedModifiers,
   resolveSkillRoll,
 } from './modifierPipeline.js';
@@ -36,6 +38,37 @@ describe('modifier pipeline (#468)', () => {
     expect(buildAppliedModifiers('defense', { aimed: true }, [])).toEqual([]);
   });
 
+  it('#470: the wound provider gives serious -2 and mortal -4, nothing otherwise', () => {
+    expect(woundProvider({ wound: 'serious' })).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
+    expect(woundProvider({ wound: 'mortal' })).toEqual([{ source: 'wound', label: 'Mortally Wounded', value: -4 }]);
+    expect(woundProvider({ wound: 'light' })).toEqual([]);
+    expect(woundProvider({ wound: 'full' })).toEqual([]);
+    expect(woundProvider({ wound: null })).toEqual([]);
+    expect(woundProvider({})).toEqual([]);
+  });
+
+  it('#470: the quality provider adds +1 for an excellent weapon only', () => {
+    expect(qualityProvider({ weaponQuality: 'excellent' })).toEqual([{ source: 'quality', label: 'Excellent Quality', value: 1 }]);
+    expect(qualityProvider({ weaponQuality: 'standard' })).toEqual([]);
+    expect(qualityProvider({ weaponQuality: 'poor' })).toEqual([]);
+    expect(qualityProvider({})).toEqual([]);
+  });
+
+  it('#470: attack terms in registry order (aimed, wound, quality), then request terms; never on initiative', () => {
+    const ctx = { aimed: true, wound: 'serious' as const, weaponQuality: 'excellent' as const };
+    expect(buildAppliedModifiers('attack', ctx, [FOOTING])).toEqual([
+      { source: 'aimed', label: 'Aimed Shot', value: -8 },
+      { source: 'wound', label: 'Seriously Wounded', value: -2 },
+      { source: 'quality', label: 'Excellent Quality', value: 1 },
+      FOOTING,
+    ]);
+    expect(buildAppliedModifiers('defense', ctx, [])).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
+    expect(buildAppliedModifiers('skill_check', { wound: 'mortal' }, [])).toEqual([
+      { source: 'wound', label: 'Mortally Wounded', value: -4 },
+    ]);
+    expect(buildAppliedModifiers('initiative', { wound: 'mortal' }, [])).toEqual([]);
+  });
+
   it('request terms are appended after provider terms', () => {
     expect(buildAppliedModifiers('attack', { aimed: true }, [FOOTING])).toEqual([
       { source: 'aimed', label: 'Aimed Shot', value: -8 }, FOOTING,
@@ -45,9 +78,9 @@ describe('modifier pipeline (#468)', () => {
 
   it('providers are keyed by roll kind (attack, defense, skill_check, initiative) and the registry is frozen', () => {
     expect(Object.keys(MODIFIER_PROVIDERS).sort()).toEqual(['attack', 'defense', 'initiative', 'skill_check']);
-    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider]);
-    expect(MODIFIER_PROVIDERS.defense).toEqual([]);
-    expect(MODIFIER_PROVIDERS.skill_check).toEqual([]);
+    expect(MODIFIER_PROVIDERS.attack).toEqual([aimedShotProvider, woundProvider, qualityProvider]);
+    expect(MODIFIER_PROVIDERS.defense).toEqual([woundProvider]);
+    expect(MODIFIER_PROVIDERS.skill_check).toEqual([woundProvider]);
     expect(MODIFIER_PROVIDERS.initiative).toEqual([]);
     expect(Object.isFrozen(MODIFIER_PROVIDERS)).toBe(true);
     expect(Object.isFrozen(MODIFIER_PROVIDERS.attack)).toBe(true);

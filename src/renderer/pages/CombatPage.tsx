@@ -30,17 +30,17 @@ import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFr
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
   CombatResult, CombatStatus, EncounterView, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult,
-  ShieldRepairResult, StabilizeResult,
+  ShieldRepairResult, StabilizeResult, ClearJamResult,
 } from '@shared/types/combat';
 import { formatRepairHint } from '@shared/data/shieldRepair';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
   ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, armorSourceLabel, attackBody, attackKindOptions,
-  attackStatName, bodyDamageDice, defaultTarget, defenseLogText, formatArmorRecovered, formatTreatmentOptions,
+  attackStatName, bodyDamageDice, defaultTarget, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, parseNpcDialog, parseRepairAmount, poolBreakdown,
   rollInitiativeBlocker,
-  stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponSkillNotice, woundLabel,
+  stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 
@@ -82,11 +82,22 @@ interface AttackFormProps {
   setLastResult: (result: CombatResult, logEntry: string) => void;
   /** Re-reads the encounter and the player status after an attack. */
   onAttacked: () => Promise<void>;
+  /** #470: inventory weapons, jam state and the effective STATs come from the combat status. */
+  status: CombatStatus | null;
 }
 
-function AttackForm({ campaignId, character, encounter, setLastResult, onAttacked }: AttackFormProps) {
-  const equipped = (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped);
-  const [selectedWeapon, setSelectedWeapon] = useState(equipped[0]?.name ?? '');
+function AttackForm({ campaignId, character, encounter, setLastResult, onAttacked, status }: AttackFormProps) {
+  // #470: with an inventory character the weapons are its equipped inventory rows (keyed by inventory id); null =
+  // no inventory character, so the legacy world-state list (keyed by name) applies. Until the status loads: none.
+  const invChoices = useMemo(() => (status ? weaponChoices(status) : []), [status]);
+  const equipped = useMemo(
+    () => (invChoices === null ? (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped) : []),
+    [invChoices, character.weapons],
+  );
+  const weaponOptions = invChoices === null
+    ? equipped.map((w) => ({ key: w.name, label: `${w.name} (${w.damage})` }))
+    : invChoices.map((w) => ({ key: w.inventory_id, label: weaponChoiceLabel(w) }));
+  const [selectedWeapon, setSelectedWeapon] = useState('');
   const [attackerId, setAttackerId] = useState('');
   const [targetId, setTargetId] = useState('');
   const [dv, setDv] = useState('15');
@@ -101,13 +112,6 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLocalResult] = useState<CombatResult | null>(null);
 
-  // Sync selected weapon when equipped list changes (e.g. character loads after mount)
-  useEffect(() => {
-    if (!selectedWeapon && equipped.length > 0) {
-      setSelectedWeapon(equipped[0].name);
-    }
-  }, [equipped.length]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Attacker and target: non-defeated encounter rows; the attacker defaults to the player, the target per defaultTarget
   const live = (encounter?.combatants ?? []).filter((c) => !c.defeated);
   const attacker = live.find((c) => c.id === attackerId) ?? live.find((c) => c.kind === 'player') ?? live[0];
@@ -117,17 +121,28 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   const isPlayerAttacker = attacker?.kind === 'player';
   const attackerSkills = skillLookupFromMap(attacker?.skills ?? {});
 
-  const weapon = isPlayerAttacker ? equipped.find((w) => w.name === selectedWeapon) : undefined;
+  // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
+  const selectedKey = weaponOptions.some((o) => o.key === selectedWeapon) ? selectedWeapon : weaponOptions[0]?.key ?? '';
+  const invWeapon = isPlayerAttacker && invChoices !== null ? invChoices.find((w) => w.inventory_id === selectedKey) : undefined;
+  const weapon = isPlayerAttacker && invChoices === null ? equipped.find((w) => w.name === selectedKey) : undefined;
+  const hasWeapon = invWeapon !== undefined || weapon !== undefined;
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-  const catalogMatch = useMemo(() => getWeapons().find((w) => w.name === selectedWeapon), [selectedWeapon, catalogVersion]);
+  const legacyMode = invChoices === null;
+  const catalogMatch = useMemo(
+    () => (legacyMode ? getWeapons().find((w) => w.name === selectedKey) : undefined),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+    [selectedKey, catalogVersion, legacyMode],
+  );
+  // Inventory rows carry their own facts (catalog row first, server-side); legacy weapons read the catalog by name
+  const weaponSkillFact = invWeapon ? invWeapon.skill : catalogMatch?.skill;
+  const weaponTypeFact = invWeapon ? invWeapon.kind : catalogMatch?.type ?? weapon?.type;
   const maLevel = attackSkillLevel('martial_arts', undefined, attackerSkills);
-  // Player: the weapon decides (catalog skill, else its type). NPC: every kind, Martial Arts only with the skill.
+  // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
   const kindOptions: AttackKind[] = isPlayerAttacker
-    ? attackKindOptions(catalogMatch?.skill, weapon !== undefined, maLevel, catalogMatch?.type ?? weapon?.type)
+    ? attackKindOptions(weaponSkillFact, hasWeapon, maLevel, weaponTypeFact)
     : ['ranged', 'melee', 'brawling', ...(maLevel >= 1 ? ['martial_arts' as const] : [])];
   // Default (and fallback when the weapon changes): the selected weapon's own kind, else unarmed Brawling
-  const defaultKind = isPlayerAttacker && !weapon ? 'brawling' : kindOptions[0];
+  const defaultKind = isPlayerAttacker && !hasWeapon ? 'brawling' : kindOptions[0];
   const activeKind: AttackKind = kind !== '' && kindOptions.includes(kind) ? kind : defaultKind;
   const usesBody = activeKind === 'brawling' || activeKind === 'martial_arts';
   const npcBody = attacker?.stats.BODY;
@@ -143,9 +158,9 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   }, [attacker?.id, activeKind, bodyDice]);
 
   // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
-  const resolvedWeaponSkill = !isPlayerAttacker || usesBody ? null : weaponAttackSkill(activeKind, catalogMatch?.skill);
+  const resolvedWeaponSkill = !isPlayerAttacker || usesBody ? null : weaponAttackSkill(activeKind, weaponSkillFact);
   const needsSkillChoice = activeKind === 'ranged'
-    && (isPlayerAttacker ? weapon !== undefined && resolvedWeaponSkill === null : true);
+    && (isPlayerAttacker ? hasWeapon && resolvedWeaponSkill === null : true);
   const weaponSkill = resolvedWeaponSkill ?? chosenSkill;
   const skillName =
     activeKind === 'brawling' ? 'Brawling'
@@ -154,12 +169,20 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
   const level = attackSkillLevel(activeKind, weaponSkill || undefined, attackerSkills);
   const statName = attackStatName(activeKind);
-  const statValue = attacker?.stats[statName];
-  const damage = isPlayerAttacker && !usesBody ? weapon?.damage ?? '' : damageText.trim();
-  const attackLabel = isPlayerAttacker && !usesBody ? weapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
+  // #470: the player's STAT as the server will use it (worst armor penalty applied)
+  const statValue = isPlayerAttacker && status?.effective_stats
+    ? status.effective_stats[statName] ?? undefined
+    : attacker?.stats[statName];
+  const rowDamageMissing = invWeapon !== undefined && invWeapon.damage === undefined;
+  const damage = isPlayerAttacker && !usesBody
+    ? invWeapon ? invWeapon.damage ?? damageText.trim() : weapon?.damage ?? ''
+    : damageText.trim();
+  const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? weapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
   const canDodge = activeKind === 'ranged' && target?.can_dodge === true;
-  const missingWeapon = isPlayerAttacker && !usesBody && !weapon;
+  const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
+  const jammed = isPlayerAttacker && !usesBody && invWeapon?.jammed === true;
+  const derivedLine = isPlayerAttacker && status ? effectiveStatLine(status, character.stats ?? {}) : '';
 
   if (!encounter) {
     return (
@@ -172,8 +195,23 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
     );
   }
 
+  // #470: clearing a jam is an Action with no check (Core Rulebook PDF p.343)
+  const handleClearJam = async () => {
+    if (!invWeapon) return;
+    setError(null);
+    setLoading(true);
+    try {
+      await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id });
+      await onAttacked();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Clear jam failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleAttack = async () => {
-    if (!attacker || !target || missingWeapon) return;
+    if (!attacker || !target || missingWeapon || jammed) return;
     if (needsSkillChoice && chosenSkill === '') return;
     let parsedDv: number | undefined;
     if (activeKind === 'ranged') {
@@ -199,7 +237,7 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
       const result = await apiClient.post<CombatResult>('/api/game/attack', attackBody({
         campaignId, encounterId: encounter.id, attackerId: attacker.id, targetId: target.id, kind: activeKind, damage,
         location, weaponSkill: activeKind === 'ranged' ? weaponSkill : undefined, dv: parsedDv, dodge: canDodge && dodge,
-        modifiers: built.terms,
+        modifiers: built.terms, weaponInventoryId: isPlayerAttacker && !usesBody ? invWeapon?.inventory_id : undefined,
       }));
       setLocalResult(result);
       const atk = result.attack;
@@ -211,6 +249,8 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
       await onAttacked();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Attack failed');
+      // A refusal (e.g. a jam or an unequip elsewhere) may mean the weapon list changed
+      await onAttacked().catch(() => undefined);
     } finally {
       setLoading(false);
     }
@@ -222,7 +262,7 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
     <Card>
       <CardContent className="p-4 space-y-3">
         <h3 className="font-semibold">Attack</h3>
-        {isPlayerAttacker && equipped.length === 0 && (
+        {isPlayerAttacker && weaponOptions.length === 0 && (
           <p className="text-sm text-muted-foreground">
             No equipped weapons: unarmed attacks only. Equip a weapon on the character sheet for weapon attacks.
           </p>
@@ -254,17 +294,17 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
               </SelectContent>
             </Select>
           </div>
-          {isPlayerAttacker && equipped.length > 0 && (
+          {isPlayerAttacker && weaponOptions.length > 0 && (
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" id="attack-weapon-label">Weapon</label>
-              <Select value={selectedWeapon} onValueChange={(v) => { setSelectedWeapon(v); setKind(''); setChosenSkill(''); }}>
+              <Select value={selectedKey} onValueChange={(v) => { setSelectedWeapon(v); setKind(''); setChosenSkill(''); }}>
                 <SelectTrigger aria-labelledby="attack-weapon-label">
                   <SelectValue placeholder="Select weapon" />
                 </SelectTrigger>
                 <SelectContent>
-                  {equipped.map((w) => (
-                    <SelectItem key={w.name} value={w.name}>
-                      {w.name} ({w.damage})
+                  {weaponOptions.map((o) => (
+                    <SelectItem key={o.key} value={o.key}>
+                      {o.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -305,7 +345,7 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
               </Select>
             </div>
           )}
-          {(!isPlayerAttacker || usesBody) && (
+          {(!isPlayerAttacker || usesBody || rowDamageMissing) && (
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="attack-damage">
                 {usesBody
@@ -340,6 +380,7 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
             </Select>
           </div>
         </div>
+        {derivedLine && <p className="text-xs text-muted-foreground" role="status">{derivedLine}</p>}
         <div className="text-xs">
           <ModifierPicker state={picker} onChange={setPicker} />
         </div>
@@ -368,7 +409,14 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
 
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
 
-        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        {jammed && (
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-warning" role="status">Weapon jammed: clearing it takes an Action.</span>
+            <Button variant="outline" size="sm" onClick={handleClearJam} disabled={loading}>Clear Jam (Action)</Button>
+          </div>
+        )}
+
+        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || jammed || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 
@@ -1531,6 +1579,7 @@ export function CombatPage() {
           character={activeCharacter}
           encounter={encounter}
           setLastResult={setLastResult}
+          status={status}
           onAttacked={async () => {
             await fetchEncounter(activeCampaign.id);
             await fetchStatus(activeCampaign.id);

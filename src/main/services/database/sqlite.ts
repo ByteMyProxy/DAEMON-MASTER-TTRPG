@@ -166,6 +166,9 @@ export class DatabaseService {
     if (currentVersion < 43) {
       this.migrateToV43();
     }
+    if (currentVersion < 44) {
+      this.migrateToV44();
+    }
   }
 
   private migrateToV14(): void {
@@ -1495,6 +1498,27 @@ export class DatabaseService {
         if (!hasColumn(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(43);
+    })();
+  }
+
+  // #470 (plan .omc/02_plans/resolved/issue-470.md Assumption 13): the wizard seed stored `item_data.equipped: true` on
+  // weapon rows but left the column at its default 0, so seeded weapons were never "equipped" for an attack. Equips
+  // only rows whose parsed item_data has an own `equipped === true`; unreadable rows are skipped (counted, fixed log).
+  // Weapons have no hand slot, so there is no conflict check. Safe to run twice.
+  private migrateToV44(): void {
+    type Row = { id: string; character_id: string; item_data: string | null };
+    this.db.transaction(() => {
+      const candidates = this.db.prepare(`SELECT id, character_id, item_data FROM character_inventory
+        WHERE item_category IN ('weapon', 'weapons') AND equipped = 0`).all() as Row[];
+      const equip = this.db.prepare('UPDATE character_inventory SET equipped = 1 WHERE id = ? AND character_id = ? AND equipped = 0');
+      let malformed = 0;
+      for (const row of candidates) {
+        const data = parseJsonObject(row.item_data);
+        if (data === null) { malformed++; continue; }
+        if (ownValue(data, 'equipped') === true) equip.run(row.id, row.character_id);
+      }
+      if (malformed > 0) console.warn(`[DatabaseService] v44: ${malformed} weapon row(s) with unreadable item_data left unequipped`);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(44);
     })();
   }
 

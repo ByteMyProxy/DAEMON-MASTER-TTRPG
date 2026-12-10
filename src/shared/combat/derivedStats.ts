@@ -1,0 +1,168 @@
+/**
+ * Server-derived roll inputs (#470), shared by server and renderer. Pure, no I/O; every stored or catalog value is
+ * untrusted and read through `asObject`/`ownValue`.
+ *
+ * - Armor penalty (Core Rulebook PDF p.97, p.98, p.185, p.186, p.351): only the single worst penalty among the worn
+ *   armor applies, once; it lowers REF, DEX and MOVE (minimum 0). Shields and cyberware armor carry none.
+ * - Mortally Wounded (p.221): MOVE -6, minimum 1.
+ * - EMP is derived from Humanity (`effectiveEmp`) when the character has a Humanity value.
+ * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
+ */
+import { isShield } from '../data/shields.js';
+import { asObject, ownValue } from '../utils/rawObject.js';
+import { effectiveEmp } from '../rules/humanity.js';
+import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
+import type { AttackKind, WoundState } from './rules.js';
+import type { WornRowInput } from './armorSources.js';
+import { RANGED_WEAPON_SKILLS, SKILL_NAME_RE } from './combatants.js';
+
+/** Armor penalties are integers -10..0 (the catalog guard range). */
+export const ARMOR_PENALTY_RANGE = Object.freeze([-10, 0] as const);
+
+/** A raw penalty value: a finite number truncated toward zero and clamped -10..0; anything else is 0. */
+function readPenalty(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 0;
+  const t = Math.trunc(v);
+  const clamped = Math.min(ARMOR_PENALTY_RANGE[1], Math.max(ARMOR_PENALTY_RANGE[0], t));
+  return clamped === 0 ? 0 : clamped; // never -0
+}
+
+/**
+ * The penalty of one worn armor row. The live catalog row alone decides when present; else the row's own item_data
+ * `penalty`. A shield (catalog or stored) has none. SP is irrelevant (a row without readable SP still counts).
+ */
+export function wornArmorPenalty(r: WornRowInput): number {
+  const data = asObject(r.itemData) ?? {};
+  const facts: object = r.catalogItem ?? data;
+  if (isShield(facts)) return 0;
+  return readPenalty(ownValue(facts, 'penalty'));
+}
+
+/** The single worst (lowest) penalty, applied once; [] -> 0. */
+export function worstArmorPenalty(penalties: readonly number[]): number {
+  let worst = 0;
+  for (const p of penalties) {
+    const v = readPenalty(p);
+    if (v < worst) worst = v;
+  }
+  return worst;
+}
+
+export interface EffectiveStatContext {
+  /** The worst worn-armor penalty (-10..0). */
+  armorPenalty: number;
+  wound?: WoundState | null;
+  /** Current Humanity; when a finite number, EMP is `effectiveEmp(humanity)`. */
+  humanity?: number | null;
+}
+
+/**
+ * One STAT after the derived input changes: REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
+ * when Mortally Wounded `max(min(v, 1), v - 6)`; EMP from Humanity when known; every other STAT unchanged.
+ */
+export function effectiveStat(name: string, base: number, ctx: EffectiveStatContext): number {
+  const penalty = readPenalty(ctx.armorPenalty);
+  switch (name) {
+    case 'REF':
+    case 'DEX':
+      return Math.max(0, base + penalty);
+    case 'MOVE': {
+      const v = Math.max(0, base + penalty);
+      return ctx.wound === 'mortal' ? Math.max(Math.min(v, MORTAL_MOVE_MIN), v + MORTAL_MOVE_PENALTY) : v;
+    }
+    case 'EMP':
+      return typeof ctx.humanity === 'number' && Number.isFinite(ctx.humanity) ? effectiveEmp(ctx.humanity) : base;
+    default:
+      return base;
+  }
+}
+
+/** `effectiveStat` over every own numeric STAT of `stats` (a null-prototype map). */
+export function effectiveStats(stats: Readonly<Record<string, number>>, ctx: EffectiveStatContext): Record<string, number> {
+  const out: Record<string, number> = Object.create(null);
+  for (const name of Object.keys(stats)) {
+    const base = ownValue(stats, name);
+    if (typeof base !== 'number' || !Number.isFinite(base)) continue;
+    out[name] = effectiveStat(name, base, ctx);
+  }
+  return out;
+}
+
+/** Weapon quality as the app uses it; the catalog's `average` is `standard`. */
+export type WeaponQuality = 'poor' | 'standard' | 'excellent';
+export const WEAPON_QUALITIES: readonly WeaponQuality[] = Object.freeze(['poor', 'standard', 'excellent']);
+
+export interface WeaponRowFacts {
+  quality: WeaponQuality;
+  damage?: string;
+  skill?: string;
+  kind?: Extract<AttackKind, 'ranged' | 'melee'>;
+}
+
+const DAMAGE_RE = /^(\d{1,2})d(\d{1,2})$/;
+const MELEE_WEAPON_SKILL = 'melee weapon';
+
+function readQuality(v: unknown): WeaponQuality | undefined {
+  if (typeof v !== 'string') return undefined;
+  const q = v.trim().toLowerCase();
+  if (q === 'poor') return 'poor';
+  if (q === 'excellent') return 'excellent';
+  if (q === 'average' || q === 'standard') return 'standard';
+  return undefined;
+}
+
+/** `NdM` lowercased, dice 1-20, sides 2-12 (the /attack bounds); else undefined. */
+function readDamage(v: unknown): string | undefined {
+  if (typeof v !== 'string' || v.length > 16) return undefined;
+  const d = v.trim().toLowerCase();
+  const m = DAMAGE_RE.exec(d);
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  const sides = Number(m[2]);
+  return n >= 1 && n <= 20 && sides >= 2 && sides <= 12 ? d : undefined;
+}
+
+function readSkill(v: unknown): string | undefined {
+  if (typeof v !== 'string' || v.length > 100) return undefined;
+  const s = v.trim();
+  return SKILL_NAME_RE.test(s) ? s : undefined;
+}
+
+function kindFrom(skill: string | undefined, type: unknown): WeaponRowFacts['kind'] {
+  if (skill !== undefined) {
+    const lower = skill.toLowerCase();
+    const ranged = RANGED_WEAPON_SKILLS.find(s => s.toLowerCase() === lower);
+    if (ranged !== undefined) return 'ranged';
+    if (lower === MELEE_WEAPON_SKILL) return 'melee';
+  }
+  if (type === 'melee' || type === 'ranged') return type;
+  return undefined;
+}
+
+/**
+ * Facts of a weapon inventory row. Per field the live catalog row wins, then the row's own item_data key; quality
+ * defaults to standard. A ranged skill is returned in its canonical spelling. `kind` comes from the skill (a ranged
+ * Weapon Skill -> ranged, Melee Weapon -> melee), else from `type` melee/ranged; an exotic row without a skill has none.
+ */
+export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, unknown> | null): WeaponRowFacts {
+  const data = asObject(itemData) ?? {};
+  const cat: object | null = catalogItem;
+  const pick = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined =>
+    (cat ? read(ownValue(cat, key)) : undefined) ?? read(ownValue(data, key));
+
+  const quality = pick('quality', readQuality) ?? 'standard';
+  const damage = pick('damage', readDamage);
+  const rawSkill = pick('skill', readSkill);
+  const canonRanged = rawSkill === undefined
+    ? undefined
+    : RANGED_WEAPON_SKILLS.find(s => s.toLowerCase() === rawSkill.toLowerCase());
+  const skill = canonRanged ?? rawSkill;
+  const type = pick('type', (v) => (v === 'melee' || v === 'ranged' || v === 'exotic' ? v : undefined));
+  const kind = kindFrom(skill, type);
+
+  const out: WeaponRowFacts = { quality };
+  if (damage !== undefined) out.damage = damage;
+  if (skill !== undefined) out.skill = skill;
+  if (kind !== undefined) out.kind = kind;
+  return out;
+}

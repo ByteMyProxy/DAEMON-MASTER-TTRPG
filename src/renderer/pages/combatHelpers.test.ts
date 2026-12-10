@@ -3,10 +3,11 @@ import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
   armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
+  weaponChoices, weaponChoiceLabel, effectiveStatLine,
   rollInitiativeBlocker,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
-import type { CombatResult, CombatantView, EncounterView } from '@shared/types/combat';
+import type { CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
 import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
 
@@ -250,6 +251,48 @@ describe('attackBody', () => {
     expect(attackBody({ ...base, kind: 'melee', modifiers: [] })).not.toHaveProperty('modifiers');
     const terms = [{ source: 'situational' as const, name: '[EXAMPLE] Smoke' }];
     expect(attackBody({ ...base, kind: 'melee', modifiers: terms }).modifiers).toEqual(terms);
+  });
+
+  it('#470: weapon_inventory_id only for ranged/melee; the kind is always sent', () => {
+    expect(attackBody({ ...base, kind: 'ranged', weaponSkill: 'Handgun', dv: 13, weaponInventoryId: 'w' }))
+      .toMatchObject({ weapon_inventory_id: 'w', attack_kind: 'ranged' });
+    expect(attackBody({ ...base, kind: 'melee', weaponInventoryId: 'w' })).toMatchObject({ weapon_inventory_id: 'w', attack_kind: 'melee' });
+    expect(attackBody({ ...base, kind: 'brawling', weaponInventoryId: 'w' })).not.toHaveProperty('weapon_inventory_id');
+    expect(attackBody({ ...base, kind: 'martial_arts', weaponInventoryId: 'w' })).not.toHaveProperty('weapon_inventory_id');
+    expect(attackBody({ ...base, kind: 'melee' })).not.toHaveProperty('weapon_inventory_id');
+  });
+});
+
+describe('inventory weapons and derived STATs (#470)', () => {
+  const row = (over: Partial<InventoryWeaponStatus>): InventoryWeaponStatus => ({
+    inventory_id: 'i', name: '[EXAMPLE] Pistol', damage: '2d6', skill: 'Handgun', kind: 'ranged',
+    quality: 'standard', jammed: false, equipped: true, quantity: 1, ...over,
+  });
+
+  it('weaponChoices: equipped rows only, jam passed through; null only without an inventory character', () => {
+    const a = row({ inventory_id: 'a', jammed: true });
+    const b = row({ inventory_id: 'b', equipped: false });
+    expect(weaponChoices({ inventory_character_id: 'c', weapons: [a, b] })).toEqual([a]);
+    expect(weaponChoices({ inventory_character_id: 'c', weapons: [b] })).toEqual([]);
+    expect(weaponChoices({ inventory_character_id: null, weapons: [] })).toBeNull();
+  });
+
+  it('weaponChoiceLabel names quality and jam', () => {
+    expect(weaponChoiceLabel(row({}))).toBe('[EXAMPLE] Pistol (2d6)');
+    expect(weaponChoiceLabel(row({ quality: 'poor', jammed: true }))).toBe('[EXAMPLE] Pistol (2d6) · Poor · Jammed');
+    expect(weaponChoiceLabel(row({ quality: 'excellent', damage: undefined }))).toBe('[EXAMPLE] Pistol · Excellent');
+  });
+
+  it('effectiveStatLine names the base, the armor penalty and the wound', () => {
+    const status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> = {
+      effective_stats: { REF: 4, DEX: 2, MOVE: 3, EMP: 5 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,
+    };
+    expect(effectiveStatLine(status, { REF: 8, DEX: 6, MOVE: 7 }))
+      .toBe('REF 4 (8, armor -4) · DEX 2 (6, armor -4) · MOVE 3 (7, armor -4) · Seriously Wounded -2 to Actions');
+    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: null, EMP: 5 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0 },
+      { REF: 8, DEX: 6 })).toBe('REF 8 · DEX 6');
+    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: 1, EMP: 5 }, armor_penalty: 0, wound_state: 'mortal', wound_penalty: -4 },
+      { REF: 8, DEX: 6, MOVE: 4 })).toBe('REF 8 · DEX 6 · MOVE 1 (4, Mortally Wounded) · Mortally Wounded -4 to Actions');
   });
 });
 

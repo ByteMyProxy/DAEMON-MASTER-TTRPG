@@ -12,6 +12,7 @@ import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
 import type { Armor } from '@shared/types/gamedata';
+import { worstArmorPenalty } from '@shared/combat/derivedStats';
 
 export function StepArmor({ state, dispatch, warnings }: StepProps) {
   const { catalog, status, snapshotVersion } = useWizardCatalog();
@@ -43,6 +44,9 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   const selectedBodyItem = selectedBody
     ? armorCatalog.find((a) => a.name === selectedBody)
     : undefined;
+
+  // #470 (Core Rulebook PDF p.97, p.185): only the single worst worn penalty applies, once
+  const wornPenalty = worstArmorPenalty([selectedHeadItem?.penalty ?? 0, selectedBodyItem?.penalty ?? 0]);
 
   // A "set" is armor that simultaneously covers BOTH head and body (e.g. Bodyweight Suit).
   // Items with covers: ["head","body"] but is_set absent/false fit in EITHER slot (player's choice).
@@ -119,7 +123,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
             </Badge>
             {selectedItem.penalty !== 0 && (
               <Badge variant="outline" className="text-xs text-danger border-danger/50">
-                {selectedItem.penalty} REF/DEX
+                {selectedItem.penalty} REF/DEX/MOVE
               </Badge>
             )}
             <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">
@@ -184,6 +188,11 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
 
       {renderSlot('head', 'Head', headArmors, selectedHead, selectedHeadItem)}
       {renderSlot('body', 'Body', bodyArmors, selectedBody, selectedBodyItem)}
+      {wornPenalty !== 0 && (
+        <p className="text-xs text-text-muted">
+          Armor penalty {wornPenalty} REF/DEX/MOVE. Only the worst penalty applies.
+        </p>
+      )}
 
       {/* Shield (optional, one at most; HP instead of SP, Core Rulebook p.725) */}
       <div className="space-y-3">

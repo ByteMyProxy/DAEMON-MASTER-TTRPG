@@ -77,7 +77,7 @@ const TURN_VERSION_MAX = 2147483647;
 const RECORD_INVALID_LOG = '[encounter] initiative record invalid';
 const TIE_FAIL_SAFE = '[encounter] initiative tie fail-safe';
 const INITIATIVE_OUT_OF_RANGE = '[encounter] initiative out of range';
-const RECORD_KEYS: ReadonlySet<string> = new Set(['ref', 'd10', 'exploding_d10', 'penalty_d10', 'applied_modifiers', 'tie_breaks']);
+const RECORD_KEYS: ReadonlySet<string> = new Set(['ref', 'd10', 'exploding_d10', 'penalty_d10', 'applied_modifiers', 'tie_breaks', 'armor_penalty']);
 
 /** The hit columns `withNpcTarget`'s callback may write (values clamped again on write). */
 export interface NpcHitUpdate {
@@ -159,7 +159,10 @@ function parseRecord(json: unknown): InitiativeRoll | null {
   const penalty = ownValue(o, 'penalty_d10');
   const applied = ownValue(o, 'applied_modifiers');
   const ties = ownValue(o, 'tie_breaks');
-  if (!isIntIn(ref, 1, 20) || !isIntIn(d10, 1, 10)) return null;
+  const armorPenalty = ownValue(o, 'armor_penalty');
+  // #470: `ref` is the effective REF (armor penalty applied, floor 0)
+  if (!isIntIn(ref, 0, 20) || !isIntIn(d10, 1, 10)) return null;
+  if (armorPenalty !== undefined && !isIntIn(armorPenalty, -10, -1)) return null;
   if (exploding !== undefined && !isIntIn(exploding, 1, 10)) return null;
   if (penalty !== undefined && !isIntIn(penalty, 1, 10)) return null;
   if (!Array.isArray(applied) || applied.length > INITIATIVE_LIMITS.terms) return null;
@@ -173,6 +176,7 @@ function parseRecord(json: unknown): InitiativeRoll | null {
   const out: InitiativeRoll = { ref, d10, applied_modifiers: terms, tie_breaks: [...ties] };
   if (exploding !== undefined) out.exploding_d10 = exploding;
   if (penalty !== undefined) out.penalty_d10 = penalty;
+  if (armorPenalty !== undefined) out.armor_penalty = armorPenalty;
   return out;
 }
 
@@ -247,8 +251,11 @@ const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.sta
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
+  /** The player's effective REF (#470: armor penalty applied, 0-20). */
   playerRef: number | null;
   playerTerms: readonly RollModifier[];
+  /** #470: the worst worn-armor penalty already in `playerRef` (stored in the record when non-zero). */
+  playerArmorPenalty?: number;
 }
 
 export class EncounterService {
@@ -499,7 +506,10 @@ export class EncounterService {
         WHERE c.encounter_id = ? AND c.initiative IS NULL ORDER BY c.sort, c.id`).all(campaignId, state.id) as CombatantRow[];
       const refs = rows.map((row) => row.kind === 'player' ? input.playerRef : initiativeRef(cleanCombatantStats(parseJsonObject(row.stats))));
       if (refs.some((r) => r === null)) throw new ConflictError(TURN_ERRORS.INITIATIVE_REF_MISSING);
-      rows.forEach((row, i) => this.rollOne(state, row, refs[i] as number, row.kind === 'player' ? input.playerTerms : [], rng, registry));
+      rows.forEach((row, i) => this.rollOne(
+        state, row, refs[i] as number, row.kind === 'player' ? input.playerTerms : [], rng, registry,
+        row.kind === 'player' ? input.playerArmorPenalty : undefined,
+      ));
       this.settleAndWrite(state, (id) => {
         const v = this.views(state).find((x) => x.id === id);
         if (v === undefined) return null;
@@ -618,11 +628,15 @@ export class EncounterService {
   /** Roll one row's Initiative and write it (scoped by encounter id). Bounds are checked before the UPDATE. */
   private rollOne(
     state: TurnState, row: CombatantRow, ref: number, terms: readonly RollModifier[], rng: RngFn, registry: ModifierRegistry,
+    armorPenalty?: number,
   ): void {
     const applied = buildAppliedModifiers('initiative', { combatant: toView(row) }, terms, registry);
     const pool = rollPool(ref, 0, sumModifiers(applied), rng);
     if (!isInitiativeValue(pool.total)) throw new Error(INITIATIVE_OUT_OF_RANGE);
     const record: InitiativeRoll = { ref, d10: pool.d10Roll, applied_modifiers: applied, tie_breaks: [] };
+    if (armorPenalty !== undefined && Number.isInteger(armorPenalty) && armorPenalty >= -10 && armorPenalty <= -1) {
+      record.armor_penalty = armorPenalty;
+    }
     if (pool.explodingD10 !== undefined) record.exploding_d10 = pool.explodingD10;
     if (pool.penaltyD10 !== undefined) record.penalty_d10 = pool.penaltyD10;
     this.db.prepare('UPDATE encounter_combatants SET initiative = ?, initiative_roll = ? WHERE id = ? AND encounter_id = ?')

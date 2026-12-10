@@ -7,7 +7,7 @@ import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { dedupNameKey } from '../types/gamedata.js';
 import type { SituationalModifier } from '../types/gamedata.js';
 
-export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program';
+export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality';
 
 export interface RollModifier {
   source: ModifierSource;
@@ -17,8 +17,11 @@ export interface RollModifier {
   stack_group?: string;
 }
 
-/** The fixed source set (also the chat.ts roll-context allowlist). */
-export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program']);
+/**
+ * The fixed source set (also the chat.ts roll-context allowlist). `wound` and `quality` are server-derived (#470):
+ * `validateRequestModifiers` refuses them, and in a client-built chat roll context they are display-only claims.
+ */
+export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality']);
 
 export const MODIFIER_LIMITS = Object.freeze({
   count: 12,

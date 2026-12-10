@@ -7,7 +7,8 @@ import type { RollModifier } from '../../shared/dice/modifiers.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
-import { ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
+import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
+import type { CprStat } from '../../shared/combat/combatants.js';
 
 const router = Router();
 
@@ -135,31 +136,58 @@ function parseModifiers(body: Record<string, unknown>, svc: ServiceRequest['serv
 }
 
 // 1. POST /roll - Dice roll. `modifiers` is a named term list (#468); the old numeric `modifier` is refused.
+// #470 (Assumption 4, validation order S5): `stat_name` and `campaign_id` go together (400 before any I/O) and
+// `stat_name` is one of CPR_STATS; with them the server adds the wound term, reads the STAT itself (a client `stat` is
+// ignored) and applies the armor penalty / Humanity; without `campaign_id` the roll is the old free roll.
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const svc = (req as ServiceRequest).services;
     const body = req.body as Record<string, unknown>;
     const { stat, skill, dv } = body;
     if (Object.hasOwn(body, 'modifier')) throw new ValidationError(MODIFIER_ERRORS.LEGACY);
+    const hasCampaign = Object.hasOwn(body, 'campaign_id');
+    const hasStatName = Object.hasOwn(body, 'stat_name');
+    if (hasStatName && !hasCampaign) throw new ValidationError('stat_name requires campaign_id');
+    // A client `stat` never pairs with the server-derived terms (wound) of a campaign roll
+    if (hasCampaign && !hasStatName) throw new ValidationError('stat_name is required with campaign_id');
+    const statName: CprStat | undefined = hasStatName
+      ? validateOneOf(body.stat_name, CPR_STATS, 'stat_name must be one of: INT, REF, DEX, TECH, COOL, WILL, LUCK, MOVE, BODY, EMP')
+      : undefined;
+    const campaignId = hasCampaign ? validateCampaignId(body.campaign_id) : undefined;
 
-    const validStat = validateStat(stat, 'stat');
+    const validStat = statName === undefined ? validateStat(stat, 'stat') : undefined;
     const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = validatePositiveNumber(dv, 'dv');
-    const resolved = parseModifiers(body, (req as ServiceRequest).services);
-    const applied = buildAppliedModifiers('skill_check', {}, resolved);
+    const resolved = parseModifiers(body, svc);
 
-    res.json(resolveSkillRoll(validStat, validSkill, applied, validDv));
+    if (campaignId !== undefined) {
+      res.json(await svc.combatService.characterRoll(campaignId, {
+        statName, skill: validSkill, dv: validDv, terms: resolved,
+      }));
+      return;
+    }
+    const applied = buildAppliedModifiers('skill_check', {}, resolved);
+    res.json(resolveSkillRoll(validStat as number, validSkill, applied, validDv));
   } catch (error) {
     next(error);
   }
 });
 
+const WEAPON_DAMAGE_FORMAT_ERROR = 'weapon_damage must be in format XdY (e.g., "3d6")';
+const RANGED_SKILL_ERROR = 'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms';
+
 // 2. POST /attack - Resolve an attack between two combatants of the campaign's active encounter (#272).
 // The attacker's STAT/skill and the defender's values are read on the server; attacker_stat/attacker_skill are ignored.
+// #470: a player's ranged/melee attack names its inventory weapon (`weapon_inventory_id`); the row's damage, skill and
+// kind win (a differing client value -> 400), so with an id `weapon_damage`/`weapon_skill` are checked only when sent
+// and the service validates the final values. `weapon_quality` is never read.
 router.post('/attack', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge } =
-      req.body as Record<string, unknown>;
+    const {
+      campaign_id, encounter_id, attacker_id, target_id, weapon_damage, weapon_skill, dv, location, attack_kind, dodge,
+      weapon_inventory_id,
+    } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
     if (encounter_id === undefined || attacker_id === undefined || target_id === undefined) {
@@ -168,6 +196,9 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const encounterId = validateUuidField(encounter_id, 'encounter_id');
     const attackerId = validateUuidField(attacker_id, 'attacker_id');
     const targetId = validateUuidField(target_id, 'target_id');
+    const weaponInventoryId = weapon_inventory_id === undefined
+      ? undefined
+      : validateUuidField(weapon_inventory_id, 'weapon_inventory_id');
     const validLocation = validateLocation(location);
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
@@ -176,23 +207,28 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     let weaponSkill: string | undefined;
     if (validKind === 'ranged') {
       validDv = validatePositiveNumber(dv, 'dv');
-      weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS,
-        'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms');
+      if (weapon_skill !== undefined || weaponInventoryId === undefined) {
+        weaponSkill = validateOneOf(weapon_skill, RANGED_WEAPON_SKILLS, RANGED_SKILL_ERROR);
+      }
     }
     const validDodge = validateOptionalBoolean(dodge, 'dodge') ?? false;
     const modifiers = parseModifiers(req.body as Record<string, unknown>, svc);
 
-    if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
-      throw new ValidationError('weapon_damage must be in format XdY (e.g., "3d6")');
-    }
-    const dmgParts = weapon_damage.match(/^(\d+)d(\d+)$/);
-    if (dmgParts && (parseInt(dmgParts[1], 10) > 20 || parseInt(dmgParts[2], 10) > 12)) {
-      throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
+    let weaponDamage: string | undefined;
+    if (weapon_damage !== undefined || weaponInventoryId === undefined) {
+      if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
+        throw new ValidationError(WEAPON_DAMAGE_FORMAT_ERROR);
+      }
+      const dmgParts = weapon_damage.match(/^(\d+)d(\d+)$/);
+      if (dmgParts && (parseInt(dmgParts[1], 10) > 20 || parseInt(dmgParts[2], 10) > 12)) {
+        throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
+      }
+      weaponDamage = weapon_damage;
     }
 
     const result = await svc.combatService.resolveAttack(validCampaignId, {
-      encounterId, attackerId, targetId, weaponDamage: weapon_damage, weaponSkill, dv: validDv,
-      location: validLocation, attackKind: validKind, dodge: validDodge, modifiers,
+      encounterId, attackerId, targetId, weaponDamage, weaponSkill, dv: validDv,
+      location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId,
     });
 
     res.json(result);
@@ -445,6 +481,20 @@ router.post('/repair-shield', async (req: Request, res: Response, next: NextFunc
     const result = await svc.combatService.repairShield(validCampaignId, validInventoryId);
 
     res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 6c. POST /clear-jam - Clear one owned weapon's jam (#470, an Action, no check; Core Rulebook PDF p.343). Reads only
+// campaign_id and inventory_id; a foreign row, a non-weapon row and a campaign without a character -> 404 'Inventory item'.
+router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
+    const validCampaignId = validateCampaignId(campaign_id);
+    const validInventoryId = validateInventoryId(inventory_id);
+    res.json(await svc.combatService.clearJam(validCampaignId, validInventoryId));
   } catch (error) {
     next(error);
   }

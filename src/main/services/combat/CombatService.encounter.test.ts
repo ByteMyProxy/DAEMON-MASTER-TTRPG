@@ -432,12 +432,18 @@ describe('CombatService encounter attacks (#272)', () => {
     it('characters.data.skills that is not an array means no skills (world-state not used)', async () => {
       const id = await setup({ skills: [skill('Handgun', 5)] });
       const now = new Date().toISOString();
+      const characterId = uuidv4();
       db.getDatabase().prepare(
         'INSERT INTO characters (id, name, role, data, origin, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)',
-      ).run(uuidv4(), 'V', 'Solo', JSON.stringify({ name: 'V', role: 'Solo', skills: { Handgun: 5 } }), id, now, now);
+      ).run(characterId, 'V', 'Solo', JSON.stringify({ name: 'V', role: 'Solo', skills: { Handgun: 5 } }), id, now, now);
+      // #470: a linked player's ranged attack names an equipped inventory weapon (invented row, no catalog entry)
+      const weaponId = uuidv4();
+      db.getDatabase().prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data,
+        quantity, purchase_price, acquired_at, equipped) VALUES (?, ?, 'weapons:[example] pistol', '[EXAMPLE] Pistol', 'weapon', ?, 1, NULL, ?, 1)`)
+        .run(weaponId, characterId, JSON.stringify({ name: '[EXAMPLE] Pistol', type: 'ranged', damage: '2d6', skill: 'Handgun' }), now);
       const { id: enc, player } = encounterOf(id);
       const npc = ganger(id);
-      const r = await service.resolveAttack(id, req(enc, player.id, npc.id), seq([4]));
+      const r = await service.resolveAttack(id, req(enc, player.id, npc.id, { weaponInventoryId: weaponId }), seq([4]));
       expect(r.attack).toMatchObject({ skill: 0 });
     });
   });
