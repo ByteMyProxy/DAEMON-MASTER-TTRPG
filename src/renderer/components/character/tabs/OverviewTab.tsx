@@ -11,6 +11,7 @@ import { apiClient } from '@/lib/api';
 import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
+import { statDisplay } from '@/lib/statDisplay';
 
 interface OverviewTabProps {
   character: CyberpunkCharacter;
@@ -90,7 +91,9 @@ export function OverviewTab({ character }: OverviewTabProps) {
         <div className="px-3 py-2">
           <div className="grid grid-cols-5 gap-1.5">
             {STAT_NAMES.map((stat) => {
-              const value = stats?.[stat];
+              // #471: EMP lowered by Humanity, base shown when it differs (armor display: #653)
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty: 0, humanity: character.humanity });
+              const value = shown.value ?? undefined;
               return (
                 <div key={stat as string} className="flex flex-col items-center border border-[#1a2a3a] py-2 px-1">
                   <span
@@ -105,6 +108,9 @@ export function OverviewTab({ character }: OverviewTabProps) {
                   >
                     {value ?? '—'}
                   </span>
+                  {shown.base !== undefined && (
+                    <span className="text-[9px] text-[#5a8a9a] tabular-nums">(base {shown.base})</span>
+                  )}
                 </div>
               );
             })}

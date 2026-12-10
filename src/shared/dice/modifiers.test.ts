@@ -16,10 +16,10 @@ import { AIMED_SHOT_MODIFIER } from '../combat/rules.js';
 
 const manual = (value: unknown, label: unknown = '[EXAMPLE] Cover') => ({ source: 'manual', label, value });
 
-function throwsInvalid(input: unknown): void {
+function throwsInvalid(input: unknown, opts?: { allowGm?: boolean }): void {
   let caught: unknown;
   try {
-    validateRequestModifiers(input);
+    validateRequestModifiers(input, opts);
   } catch (err) {
     caught = err;
   }
@@ -67,6 +67,24 @@ describe('roll modifiers (#468)', () => {
       expect((err as Error).message).not.toContain('SECRET');
       expect((err as Error).message).not.toContain('99');
     }
+  });
+
+  it('allowGm (#471, /roll only) accepts a gm term under the manual rules; the default still refuses it', () => {
+    const gm = (value: unknown, label: unknown = '[EXAMPLE] Smoke') => ({ source: 'gm', label, value });
+    expect(validateRequestModifiers([gm(-2)], { allowGm: true })).toEqual([{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }]);
+    expect(validateRequestModifiers([gm(-2), manual(1)], { allowGm: true }))
+      .toEqual([{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }, { source: 'manual', label: '[EXAMPLE] Cover', value: 1 }]);
+    throwsInvalid([gm(-2)]);
+    throwsInvalid([gm(-2)], { allowGm: false });
+    throwsInvalid([gm(11)], { allowGm: true });
+    throwsInvalid([gm(-1, '   ')], { allowGm: true });
+    throwsInvalid([{ source: 'gm', label: 'x', value: -1, stack_group: 'g' }], { allowGm: true });
+    throwsInvalid([gm(-10), gm(-10), manual(-1)], { allowGm: true });
+    throwsInvalid([{ source: 'aimed', label: 'Aimed Shot', value: -8 }], { allowGm: true });
+    throwsInvalid([{ source: 'wound', label: 'Seriously Wounded', value: -2 }], { allowGm: true });
+    // resolveSituational passes gm terms through unchanged
+    expect(resolveSituational([{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }], []))
+      .toEqual([{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }]);
   });
 
   it('lenient validator (GM output) drops bad terms and drops all terms when the sum is out of bounds', () => {

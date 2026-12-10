@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   rollD10, rollD6, rollDice, rollPool, checkAgainstDV,
-  rollDamage, isCriticalSuccess, isCriticalFail, explodingRoll
+  rollDamage, isCriticalSuccess, isCriticalFail, explodingRoll, rollPercentile
 } from './index.js';
 import type { RngFn } from './index.js';
 
@@ -141,6 +141,41 @@ describe('Dice Engine', () => {
     });
     it('produces identical results with same seed', () => {
       expect(explodingRoll(createSeededRng([5]))).toBe(explodingRoll(createSeededRng([5])));
+    });
+  });
+
+  describe('rollPercentile (#471, Core PDF p.23-24)', () => {
+    function seq(values: number[]): { rng: RngFn; calls: Array<[number, number]> } {
+      const calls: Array<[number, number]> = [];
+      let i = 0;
+      const rng: RngFn = (min, max) => {
+        calls.push([min, max]);
+        if (i >= values.length) throw new Error('rng exhausted');
+        return values[i++];
+      };
+      return { rng, calls };
+    }
+
+    it('every (tens, ones) pair reads tens*10 + ones, 00 as 100, and covers 1..100 exactly once', () => {
+      const seen = new Set<number>();
+      for (let t = 0; t <= 9; t++) {
+        for (let o = 0; o <= 9; o++) {
+          const { rng, calls } = seq([t, o]);
+          const r = rollPercentile(rng);
+          expect(r).toEqual({ tens: t, ones: o, total: t * 10 + o || 100 });
+          expect(calls).toEqual([[0, 9], [0, 9]]);
+          seen.add(r.total);
+        }
+      }
+      expect(seen.size).toBe(100);
+      expect(Math.min(...seen)).toBe(1);
+      expect(Math.max(...seen)).toBe(100);
+    });
+
+    it('pins (0,0) 100, (3,7) 37, (0,5) 5', () => {
+      expect(rollPercentile(seq([0, 0]).rng).total).toBe(100);
+      expect(rollPercentile(seq([3, 7]).rng).total).toBe(37);
+      expect(rollPercentile(seq([0, 5]).rng).total).toBe(5);
     });
   });
 });

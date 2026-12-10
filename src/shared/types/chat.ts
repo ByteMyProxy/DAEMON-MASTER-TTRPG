@@ -52,6 +52,8 @@ export interface PlayerRollBlock {
   fumble: boolean;
   explodingD10?: number;
   penaltyD10?: number;
+  /** #471: the two d10s of a percentile roll (client display only; the expression carries the dice). */
+  percentile?: { tens: number; ones: number };
 }
 
 export interface RollRequestBlock {

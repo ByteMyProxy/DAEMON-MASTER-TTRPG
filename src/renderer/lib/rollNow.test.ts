@@ -1,10 +1,12 @@
-// #468 Phase 4 (plan .omc/02_plans/resolved/issue-468.md): Roll Now applies GM modifiers. Invented [EXAMPLE] data only.
+// #471 Phase 4 (plan .omc/02_plans/resolved/issue-471.md): Roll Now planning. Invented [EXAMPLE] data only.
 import { describe, it, expect } from 'vitest';
-import { planRollNow } from './rollNow';
+import { planRollNow, shouldApplyRollAnswer, ROLL_NOW_ERRORS, gmStatNote } from './rollNow';
+import type { RollNowCharacter } from './rollNow';
 import { parseRollRequestFence } from './mechanicsDispatcher';
-import { rollSkillCheck } from './diceClient';
+import { rollRawDice, rollSkillCheck } from './diceClient';
+import { diceTrayRollBody, playerRollFromServer } from './diceTrayRoll';
+import { buildSkillCatalogMap } from '@shared/rules/improvement';
 import type { RngFn } from '@shared/dice/index.js';
-import type { CyberpunkCharacter } from '@shared/types/character';
 
 function seq(values: number[]): RngFn {
   let i = 0;
@@ -15,53 +17,164 @@ function seq(values: number[]): RngFn {
 }
 
 const fence = (json: string) => `<!--ROLL_REQUEST\n${json}\nROLL_REQUEST-->`;
+const req = (json: string) => {
+  const r = parseRollRequestFence(fence(json));
+  if (!r) throw new Error('fence did not parse');
+  return r;
+};
+
 const CHAR = {
-  stats: { INT: 6 },
-  skills: [{ name: 'Perception', level: 5, stat: 'INT' }],
-} as unknown as Pick<CyberpunkCharacter, 'stats' | 'skills'>;
-const REQUEST = '{"label":"[EXAMPLE] Spot","dice":"1d10","stat":"INT","skill":"Perception","dv":15,'
-  + '"modifiers":[{"label":"[EXAMPLE] Smoke","value":-2},{"label":"bad","value":50}]}';
+  stats: { REF: 8, COOL: 5, INT: 6, DEX: 7, EMP: 8 },
+  humanity: 44,
+  role: 'Solo',
+  role_ability_rank: 4,
+  skills: [
+    { name: 'Handgun', level: 4, stat: 'REF' },
+    { name: 'Perception', level: 5, stat: 'INT' },
+    { name: 'Persuasion', level: 3, stat: 'EMP' },
+    { name: '[EXAMPLE] Odd Skill', level: 2, stat: '' },
+  ],
+} as unknown as RollNowCharacter;
 
-describe('rollNow (#468)', () => {
-  it('a GM modifier list reaches the total (STAT + skill + d10 + sum of terms)', () => {
-    const request = parseRollRequestFence(fence(REQUEST))!;
-    const plan = planRollNow(request, CHAR);
+const MAP = buildSkillCatalogMap([
+  { name: 'Handgun', stat: 'REF' },
+  { name: 'Perception', stat: 'INT' },
+  { name: 'Stealth', stat: 'DEX' },
+  { name: 'Language', stat: 'INT' },
+]);
+
+const CANNED = {
+  d10Roll: 6, total: 18, critical: false, fumble: false, success: true,
+  stat: 8, base_stat: 8, modifier: 0, applied_modifiers: [],
+};
+
+describe('planRollNow (#471)', () => {
+  it('wrong GM STAT: the linked STAT wins, with a note; the server answer becomes the chat block', () => {
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Shoot","dice":"1d10","stat":"COOL","skill":"Handgun","dv":13}'), CHAR, MAP);
     expect(plan).toEqual({
-      kind: 'skill', label: '[EXAMPLE] Spot', stat: 6, skill: 5, dv: 15,
-      modifiers: [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }],
+      kind: 'server', label: '[EXAMPLE] Shoot', statName: 'REF', skillLevel: 4, modifiers: [], dv: 13, gmStatIgnored: 'COOL',
     });
-    if (plan.kind !== 'skill') throw new Error('expected a skill plan');
-    const block = rollSkillCheck(plan.label, plan.stat, plan.skill, plan.modifiers, plan.dv, seq([7]));
-    // 6 + 5 + 7 - 2 = 16 > 15
-    expect(block).toMatchObject({ total: 16, hit: true, modifier: -2 });
-    expect(block.modifiers).toEqual([{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }]);
+    expect(gmStatNote('COOL', 'REF')).toBe('GM named COOL; rolled with the linked STAT REF');
+    if (plan.kind !== 'server') throw new Error('expected server');
+    const { block } = playerRollFromServer(CANNED, plan.label, plan.skillLevel, plan.dv);
+    expect(block).toMatchObject({ total: 18, stat: 8, skill: 4, hit: true, dv: 13 });
   });
 
-  it('the same request without modifiers totals 18', () => {
-    const request = parseRollRequestFence(fence('{"label":"[EXAMPLE] Spot","dice":"1d10","stat":"INT","skill":"Perception","dv":15}'))!;
-    const plan = planRollNow(request, CHAR);
-    if (plan.kind !== 'skill') throw new Error('expected a skill plan');
-    expect(plan.modifiers).toEqual([]);
-    expect(rollSkillCheck(plan.label, plan.stat, plan.skill, plan.modifiers, plan.dv, seq([7])).total).toBe(18);
+  it('skill only: the linked STAT (not 0)', () => {
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception"}'), CHAR, MAP);
+    expect(plan).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 5 });
+    expect(plan).not.toHaveProperty('gmStatIgnored');
+    // server pool INT 6 + 5 + d10 7 = 18 (the server reads the STAT; shown here through the client pool)
+    expect(rollSkillCheck('x', 6, 5, [], undefined, seq([7])).total).toBe(18);
   });
 
-  it('a raw-dice request ignores modifiers', () => {
-    const request = parseRollRequestFence(fence('{"label":"[EXAMPLE] Damage","dice":"3d6","modifiers":[{"label":"[EXAMPLE] Smoke","value":-2}]}'))!;
-    expect(planRollNow(request, CHAR)).toEqual({ kind: 'raw', label: '[EXAMPLE] Damage', count: 3, sides: 6, dv: undefined });
+  it('EMP skill plans EMP; the server answer for Humanity 44 shows stat 4, base 8', () => {
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Talk","skill":"Persuasion"}'), CHAR, MAP);
+    expect(plan).toMatchObject({ kind: 'server', statName: 'EMP', skillLevel: 3 });
+    const out = playerRollFromServer({ ...CANNED, stat: 4, base_stat: 8, total: 13 }, 'x', 3);
+    expect(out.block.stat).toBe(4);
+    expect(out.baseStat).toBe(8);
   });
 
-  it('S2: a stat that is not a CPR_STATS key is dropped and reads as 0 (no NaN, no prototype read)', () => {
-    const request = parseRollRequestFence(fence('{"label":"[EXAMPLE] Spot","stat":"constructor","skill":"Perception"}'))!;
-    expect(request.stat).toBeUndefined();
-    const plan = planRollNow(request, CHAR);
-    expect(plan).toMatchObject({ kind: 'skill', stat: 0, skill: 5 });
-    // a request naming a stat key the character lacks, or a non-finite stored value, also reads 0
-    const odd = { stats: { INT: Number.NaN }, skills: [] } as unknown as Pick<CyberpunkCharacter, 'stats' | 'skills'>;
-    expect(planRollNow({ label: 'x', dice: '1d10', stat: 'INT' }, odd)).toMatchObject({ kind: 'raw' });
-    expect(planRollNow({ label: 'x', dice: '1d10', stat: 'toString' }, CHAR)).toMatchObject({ kind: 'raw' });
+  it('catalog-only skill: catalog STAT at level 0; a specialisation resolves through the base', () => {
+    expect(planRollNow(req('{"label":"[EXAMPLE] Sneak","skill":"Stealth"}'), CHAR, MAP))
+      .toMatchObject({ kind: 'server', statName: 'DEX', skillLevel: 0 });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Read","skill":"Language (Japanese)"}'), CHAR, MAP))
+      .toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 0 });
   });
 
-  it('no character falls back to raw dice', () => {
-    expect(planRollNow({ label: 'x', dice: '1d10', stat: 'INT' }, null)).toEqual({ kind: 'raw', label: 'x', count: 1, sides: 10, dv: undefined });
+  it('STAT only, unknown skill and known skill without a usable STAT', () => {
+    expect(planRollNow(req('{"label":"[EXAMPLE] Fix","stat":"TECH"}'), CHAR, MAP))
+      .toMatchObject({ kind: 'server', statName: 'TECH', skillLevel: 0 });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Weave","skill":"[EXAMPLE] Basket Weaving"}'), CHAR, MAP))
+      .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Weave","skill":"[EXAMPLE] Basket Weaving","stat":"TECH"}'), CHAR, MAP))
+      .toMatchObject({ kind: 'server', statName: 'TECH', skillLevel: 0 });
+    const odd = planRollNow(req('{"label":"[EXAMPLE] Odd","skill":"[EXAMPLE] Odd Skill","stat":"COOL"}'), CHAR, MAP);
+    expect(odd).toMatchObject({ kind: 'server', statName: 'COOL', skillLevel: 2 });
+    expect(odd).not.toHaveProperty('gmStatIgnored');
+    expect(planRollNow(req('{"label":"[EXAMPLE] Odd","skill":"[EXAMPLE] Odd Skill"}'), CHAR, MAP))
+      .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });
+  });
+
+  it('Death Save: always a raw 1d10 without modifiers, whatever the request carries', () => {
+    const cases = [
+      '{"label":"Death Save","dice":"1d10"}',
+      '{"label":"Death Save","dice":"1d10","stat":"BODY"}',
+      '{"label":"[EXAMPLE] death save vs bleed","dice":"2d6","skill":"Handgun","modifiers":[{"label":"[EXAMPLE] Smoke","value":-2}]}',
+    ];
+    for (const c of cases) {
+      expect(planRollNow(req(c), CHAR, MAP)).toEqual({ kind: 'raw', label: req(c).label, count: 1, sides: 10 });
+    }
+    const block = rollRawDice('Death Save', 1, 10, seq([10]));
+    expect(block).toMatchObject({ total: 10, crit: false, fumble: false });
+    expect(block.explodingD10).toBeUndefined();
+  });
+
+  it('role ability is checked first, before a same-named sheet skill', () => {
+    const withSkill = { ...CHAR, skills: [...(CHAR.skills ?? []), { name: 'Combat Sense', level: 2, stat: 'REF' }] } as RollNowCharacter;
+    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), withSkill, MAP))
+      .toMatchObject({ kind: 'role', rank: 4 });
+  });
+
+  it('role ability: client check with crits; bad rank or role is not a role ability', () => {
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"combat sense"}'), CHAR, MAP);
+    expect(plan).toEqual({ kind: 'role', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
+    const block = rollSkillCheck('[EXAMPLE] Sense', 0, 4, [], undefined, seq([10, 3]));
+    expect(block.total).toBe(17);
+    expect(block.crit).toBe(true);
+    for (const bad of [{ role_ability_rank: 11 }, { role_ability_rank: 2.5 }, { role: '__proto__' }]) {
+      const c = { ...CHAR, ...bad } as RollNowCharacter;
+      expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), c, MAP))
+        .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });
+    }
+  });
+
+  it('dice: percentile, raw (modifiers ignored) and refused', () => {
+    expect(planRollNow(req('{"label":"[EXAMPLE] Loot","dice":"1d100","dv":40}'), CHAR, MAP))
+      .toEqual({ kind: 'percentile', label: '[EXAMPLE] Loot', dv: 40 });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Loot","dice":"d%"}'), CHAR, MAP))
+      .toEqual({ kind: 'percentile', label: '[EXAMPLE] Loot' });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Damage","dice":"2d6","skill":"Handgun","modifiers":[{"label":"[EXAMPLE] Smoke","value":-2}]}'), CHAR, MAP))
+      .toEqual({ kind: 'raw', label: '[EXAMPLE] Damage', count: 2, sides: 6 });
+    for (const d of ['1d12', '2d100']) {
+      expect(planRollNow(req(`{"label":"[EXAMPLE] Odd","dice":"${d}"}`), CHAR, MAP))
+        .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNSUPPORTED_DICE });
+    }
+  });
+
+  it('no character: a stat or skill request is refused NO_CHARACTER; plain dice still roll', () => {
+    expect(planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception"}'), null, MAP))
+      .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.NO_CHARACTER });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Fix","stat":"TECH"}'), null, MAP))
+      .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.NO_CHARACTER });
+    expect(planRollNow(req('{"label":"[EXAMPLE] Damage","dice":"3d6"}'), null, MAP))
+      .toEqual({ kind: 'raw', label: '[EXAMPLE] Damage', count: 3, sides: 6 });
+  });
+
+  it('GM terms ride on the server plan', () => {
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception","modifiers":[{"label":"[EXAMPLE] Smoke","value":-2}]}'), CHAR, MAP);
+    expect(plan).toMatchObject({ kind: 'server', modifiers: [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }] });
+  });
+
+  it('dv comes only from the parsed fence and the body sends it only through validDv', () => {
+    const noDv = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception","dv":0}'), CHAR, MAP);
+    expect(noDv).not.toHaveProperty('dv');
+    const odd = planRollNow({ label: '[EXAMPLE] Spot', dice: '1d10', skill: 'Perception', dv: 2.5 }, CHAR, MAP);
+    expect(odd).not.toHaveProperty('dv');
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception","dv":15}'), CHAR, MAP);
+    if (plan.kind !== 'server') throw new Error('expected server');
+    expect(diceTrayRollBody({ campaignId: 'c1', statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms: [] }))
+      .toEqual({ campaign_id: 'c1', stat_name: 'INT', skill: 5, dv: 15 });
+  });
+});
+
+describe('shouldApplyRollAnswer (#471)', () => {
+  it('applies only for the same non-empty campaign while mounted', () => {
+    expect(shouldApplyRollAnswer('c1', 'c1', true)).toBe(true);
+    expect(shouldApplyRollAnswer('c1', 'c2', true)).toBe(false);
+    expect(shouldApplyRollAnswer('c1', null, true)).toBe(false);
+    expect(shouldApplyRollAnswer('c1', 'c1', false)).toBe(false);
+    expect(shouldApplyRollAnswer('', '', true)).toBe(false);
   });
 });

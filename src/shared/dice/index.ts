@@ -87,6 +87,23 @@ export function rollPool(stat: number, skill: number, modifier: number = 0, rng:
   return result;
 }
 
+export interface PercentileResult {
+  tens: number;
+  ones: number;
+  /** 1-100; tens 0 and ones 0 read as 100. */
+  total: number;
+}
+
+/**
+ * Percentile roll (Core PDF p.23-24): two d10s read as tens and ones, each 0-9; 00 reads as 100.
+ * Plain table roll: no critical or fumble.
+ */
+export function rollPercentile(rng: RngFn = defaultRng): PercentileResult {
+  const tens = rng(0, 9);
+  const ones = rng(0, 9);
+  return { tens, ones, total: tens * 10 + ones || 100 };
+}
+
 /**
  * CPR: a Check succeeds only when it beats the DV ("If your Check is over that amount";
  * "If you beat the DV (Defender wins in a tie)"). A tie fails.

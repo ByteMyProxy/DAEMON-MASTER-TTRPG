@@ -115,6 +115,20 @@ function playerRollTerms(raw: unknown): RollModifier[] {
   return sum >= MODIFIER_LIMITS.sum[0] && sum <= MODIFIER_LIMITS.sum[1] ? out : [];
 }
 
+const isDigit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 9;
+
+/**
+ * #471 (S2): a PLAYER_ROLL `percentile` is kept only as a plain object whose own `tens`/`ones` are integers 0-9,
+ * rebuilt as exactly `{tens, ones}` (no spread); anything else -> null (the key is deleted).
+ */
+function percentileDigits(raw: unknown): { tens: number; ones: number } | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const tens = Object.hasOwn(o, 'tens') ? o.tens : undefined;
+  const ones = Object.hasOwn(o, 'ones') ? o.ones : undefined;
+  return isDigit(tens) && isDigit(ones) ? { tens, ones } : null;
+}
+
 export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
   const m = text.match(PLAYER_ROLL_RE);
   if (!m) return null;
@@ -127,6 +141,11 @@ export function parsePlayerRollFence(text: string): PlayerRollBlock | null {
       if (terms.length > 0) block.modifiers = terms;
       else delete block.modifiers;
     }
+    if (typeof parsed === 'object' && parsed !== null && Object.hasOwn(parsed, 'percentile')) {
+      const pct = percentileDigits((parsed as Record<string, unknown>).percentile);
+      if (pct !== null) block.percentile = pct;
+      else delete block.percentile;
+    }
     return block;
   } catch { return null; }
 }
@@ -137,11 +156,23 @@ export function stripPlayerRollFence(text: string): string {
 
 const ROLL_REQUEST_LABEL_MAX = 100;
 const ROLL_REQUEST_SKILL_MAX = 50;
-const ROLL_REQUEST_DICE_RE = /^\d{1,2}d\d{1,3}$/i;
+/** #471: `[N]dM` or `[N]d%`; a missing count is 1, `%` is 100. */
+const ROLL_REQUEST_DICE_RE = /^(\d{1,2})?d(\d{1,3}|%)$/i;
+
+/** GM dice normalised to `NdM` (lowercase): `d%`/`D100` -> `1d100`, `d6` -> `1d6`; absent or malformed -> `1d10`. */
+function normaliseRollRequestDice(raw: unknown): string {
+  if (typeof raw !== 'string') return '1d10';
+  const m = ROLL_REQUEST_DICE_RE.exec(raw);
+  if (!m) return '1d10';
+  const count = m[1] === undefined ? 1 : Number(m[1]);
+  const sides = m[2] === '%' ? 100 : Number(m[2]);
+  return `${count}d${sides}`;
+}
 
 /**
  * GM ROLL_REQUEST (LLM output, untrusted; #468). Every field is validated and rebuilt: `label` cleaned and capped at
- * 100 (the only field whose failure returns null); `dice` `NdM` lowercased, absent or malformed -> '1d10'; `stat`
+ * 100 (the only field whose failure returns null); `dice` normalised to `NdM` (#471: missing count 1, `%` 100),
+ * absent or malformed -> '1d10'; `stat`
  * kept only when its uppercase form is a CPR_STATS key (S2); `skill` a string <= 50; `dv` an integer 1-99; `modifiers`
  * through sanitizeGmModifiers (source 'gm'; bad entries dropped, all dropped when the sum leaves -20..20).
  */
@@ -158,8 +189,7 @@ export function parseRollRequestFence(text: string): RollRequestBlock | null {
     if (typeof rawLabel !== 'string') return null;
     const cleaned = capCodePoints(stripInvisible(rawLabel.slice(0, 2000)).trim(), ROLL_REQUEST_LABEL_MAX).trim();
     if (cleaned === '') return null;
-    const rawDice = own('dice');
-    const dice = typeof rawDice === 'string' && ROLL_REQUEST_DICE_RE.test(rawDice) ? rawDice.toLowerCase() : '1d10';
+    const dice = normaliseRollRequestDice(own('dice'));
     const block: RollRequestBlock = { label: cleaned, dice };
     const rawStat = own('stat');
     if (typeof rawStat === 'string') {

@@ -1,4 +1,4 @@
-import { rollPool, rollD10, rollDice, checkAgainstDV } from '@shared/dice/index.js';
+import { rollPool, rollD10, rollDice, rollPercentile, checkAgainstDV } from '@shared/dice/index.js';
 import type { RngFn } from '@shared/dice/index.js';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
 import { cleanModifierLabel, sumModifiers } from '@shared/dice/modifiers.js';
@@ -68,39 +68,46 @@ export function rollFreeD10(): { value: number; crit: boolean; fumble: boolean }
   return { value, crit: value === 10, fumble: value === 1 };
 }
 
-export function rollRawDice(label: string, count: number, sides: 6 | 10): PlayerRollBlock {
-  const result = rollDice(count, sides, cryptoRng as RngFn);
-  const isSingleD10 = count === 1 && sides === 10;
-  const firstRoll = result.rolls[0] ?? 0;
-  let total = result.total;
-  let explodingD10: number | undefined;
-  let penaltyD10: number | undefined;
-  if (isSingleD10 && firstRoll === 10) {
-    const extra = (cryptoRng as RngFn)(1, 10);
-    explodingD10 = extra;
-    total += extra;
-  } else if (isSingleD10 && firstRoll === 1) {
-    const penalty = (cryptoRng as RngFn)(1, 10);
-    penaltyD10 = penalty;
-    total -= penalty;
-  }
-  const suffix = explodingD10 !== undefined
-    ? `+crit(${explodingD10})`
-    : penaltyD10 !== undefined
-    ? `-fumble(${penaltyD10})`
-    : '';
+/** Raw dice count bounds (#471): netrunning damage passes an ICE-log count; 20 covers any CPR damage roll. */
+const RAW_DICE_MAX_COUNT = 20;
+
+/**
+ * A raw roll of `count` d6 or d10 (table or damage roll). Raw dice never get check criticals (FAQ p.2: no criticals
+ * for table rolls or Death Saves): the dice are summed, `crit`/`fumble` are false. `count` is clamped to 1-20.
+ */
+export function rollRawDice(label: string, count: number, sides: 6 | 10, rng: RngFn = cryptoRng): PlayerRollBlock {
+  const n = Math.min(RAW_DICE_MAX_COUNT, Math.max(1, Number.isFinite(count) ? Math.floor(count) : 1));
+  const result = rollDice(n, sides, rng);
   return {
     label,
-    expression: `${count}d${sides}(${result.rolls.join('+')})${suffix} = ${total}`,
-    d10: firstRoll,
+    expression: `${n}d${sides}(${result.rolls.join('+')}) = ${result.total}`,
+    d10: result.rolls[0] ?? 0,
     stat: 0,
     skill: 0,
     modifier: 0,
-    total,
-    crit: isSingleD10 ? firstRoll === 10 : false,
-    fumble: isSingleD10 ? firstRoll === 1 : false,
-    explodingD10,
-    penaltyD10,
+    total: result.total,
+    crit: false,
+    fumble: false,
+  };
+}
+
+/**
+ * A percentile roll (Core PDF p.23-24): tens and ones d10, 00 reads as 100. A table roll: `crit`/`fumble` are
+ * explicitly false (the chat roll context requires both booleans).
+ */
+export function rollPercentileBlock(label: string, rng: RngFn = cryptoRng): PlayerRollBlock {
+  const r = rollPercentile(rng);
+  return {
+    label,
+    expression: `1d100(tens ${r.tens} ones ${r.ones}) = ${r.total}`,
+    d10: r.ones,
+    stat: 0,
+    skill: 0,
+    modifier: 0,
+    total: r.total,
+    crit: false,
+    fumble: false,
+    percentile: { tens: r.tens, ones: r.ones },
   };
 }
 

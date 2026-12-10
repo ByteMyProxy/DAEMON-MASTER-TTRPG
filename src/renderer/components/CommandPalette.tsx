@@ -20,10 +20,11 @@ import { useSessionStore } from '@/state/sessionStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import {
   buildWindowIndex, buildEntityIndex, buildSourcebookIndex,
-  buildActionIndex, buildAdminWindowIndex, searchInstant, DICE_RE,
+  buildActionIndex, buildAdminWindowIndex, searchInstant, DICE_RE, PERCENTILE_RE, paletteDiceLabel, paletteDiceRoll,
 } from '@/lib/commandPalette'
 import type { PaletteResult } from '@/lib/commandPalette'
-import { rollDice } from '@shared/dice/index'
+import { useDiceStore } from '@/state/diceStore'
+import type { PlayerRollBlock } from '@shared/types/chat'
 
 // S1 (security): RAG content is plain text from sourcebook PDFs.
 // ALWAYS render using plain JSX text nodes — NEVER dangerouslySetInnerHTML.
@@ -70,10 +71,6 @@ const TYPE_BADGE: Record<string, string> = {
   action: 'Action',
 }
 
-// B5: Call-site dice bounds — tighter than rollDice's internal caps.
-// Prevents DoS from large counts at the palette level.
-const MAX_DICE_COUNT = 100
-const MAX_DICE_SIDES = 1000
 
 function extractLabel(content: string): string {
   const match = content.match(/^([^.!?\n]{10,120})[.!?\n]/)
@@ -98,6 +95,9 @@ export function CommandPalette({ open, onClose }: Props) {
   const [ragLoading, setRagLoading] = useState(false)
   const [hoveredRagLabel, setHoveredRagLabel] = useState<string | null>(null)
   const [diceRollResult, setDiceRollResult] = useState<string | null>(null)
+  // #471: a percentile or plain d6/d10 roll can be sent to chat
+  const [diceRollBlock, setDiceRollBlock] = useState<PlayerRollBlock | null>(null)
+  const setPendingRoll = useDiceStore((s) => s.setPendingRoll)
 
   // Reset state when palette closes — prevents stale results on reopen (A2)
   useEffect(() => {
@@ -106,11 +106,12 @@ export function CommandPalette({ open, onClose }: Props) {
       setRagResults([])
       setHoveredRagLabel(null)
       setDiceRollResult(null)
+      setDiceRollBlock(null)
     }
   }, [open])
 
   // Reset dice result when query changes (new expression = fresh roll)
-  useEffect(() => { setDiceRollResult(null) }, [query])
+  useEffect(() => { setDiceRollResult(null); setDiceRollBlock(null) }, [query])
 
   const combatActive = round !== null
 
@@ -155,30 +156,22 @@ export function CommandPalette({ open, onClose }: Props) {
   const filtered = useMemo(() => {
     if (!query.trim()) return contextualSuggestions
     const base = searchInstant(query, [...allInstant, ...actionIndex, ...adminIndex])
-    // Dice expression: inject a synthetic roll action at the top
-    const diceMatch = query.trim().match(DICE_RE)
-    if (diceMatch) {
-      const count = Math.min(parseInt(diceMatch[1], 10), MAX_DICE_COUNT)
-      const sides = Math.min(parseInt(diceMatch[2], 10), MAX_DICE_SIDES)
-      // B5: clamp modifier to prevent confusing overflow results
-      const modifier = diceMatch[3] ? Math.max(-10000, Math.min(10000, parseInt(diceMatch[3], 10))) : 0
-      if (count >= 1 && sides >= 1) {
-        const rollLabel = `Roll ${count}d${sides}${modifier !== 0 ? (modifier > 0 ? `+${modifier}` : `${modifier}`) : ''}`
-        const diceAction: PaletteResult = {
-          type: 'action',
-          group: 'Actions',
-          enabled: true,
-          label: rollLabel,
-          run: () => {
-            const result = rollDice(count, sides)
-            const total = result.total + modifier
-            const rollsStr = result.rolls.length > 1 ? ` [${result.rolls.join(', ')}]` : ''
-            const modStr = modifier !== 0 ? (modifier > 0 ? ` +${modifier}` : ` ${modifier}`) : ''
-            setDiceRollResult(`${rollLabel}${rollsStr}${modStr} = ${total}`)
-          },
-        }
-        return [diceAction, ...base]
+    // Dice expression: inject a synthetic roll action at the top (#471: rolled only when the action runs)
+    const q = query.trim()
+    const rollLabel = PERCENTILE_RE.test(q) || DICE_RE.test(q) ? paletteDiceLabel(q) : null
+    if (rollLabel !== null) {
+      const diceAction: PaletteResult = {
+        type: 'action',
+        group: 'Actions',
+        enabled: true,
+        label: rollLabel,
+        run: () => {
+          const out = paletteDiceRoll(q)
+          setDiceRollResult(out?.text ?? null)
+          setDiceRollBlock(out?.block ?? null)
+        },
       }
+      return [diceAction, ...base]
     }
     return base
   }, [query, allInstant, actionIndex, adminIndex, contextualSuggestions])
@@ -249,7 +242,7 @@ export function CommandPalette({ open, onClose }: Props) {
     if (result.type !== 'action' || !result.enabled) return
     result.run()
     // Dice rolls stay open so the user can see the result; other actions close
-    if (!DICE_RE.test(query.trim())) {
+    if (!DICE_RE.test(query.trim()) && !PERCENTILE_RE.test(query.trim())) {
       onClose()
     }
   }, [onClose, query])
@@ -277,6 +270,14 @@ export function CommandPalette({ open, onClose }: Props) {
             {diceRollResult && (
               <div className="px-4 py-2 border-b border-border/40 bg-amber/5 text-sm font-mono text-amber">
                 🎲 {diceRollResult}
+                {diceRollBlock && (
+                  <button
+                    onClick={() => { setPendingRoll(diceRollBlock); onClose() }}
+                    className="ml-3 px-2 py-0.5 text-xs border border-amber/50 hover:bg-amber/10 transition-colors"
+                  >
+                    Send to chat
+                  </button>
+                )}
               </div>
             )}
             <CommandList className="max-h-[420px]">

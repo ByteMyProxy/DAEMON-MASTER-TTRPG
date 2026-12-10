@@ -935,7 +935,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
 
   /** Roll-or-average choice (#292). Cancel keeps the server's pending roll; the next Install shows it again. */
   function renderChoice(c: PendingChoice) {
-    const v = hlChoiceView(c.roll, humanityModel.current);
+    const v = hlChoiceView(c.roll, humanityModel.current, humanityModel.baseEmp);
     const line = (o: { after: number; empAfter: number }) =>
       `Humanity ${humanityModel.current} -> ${o.after}, EMP ${v.empBefore} -> ${o.empAfter}`;
     return (

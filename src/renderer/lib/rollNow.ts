@@ -1,46 +1,122 @@
 /**
- * Roll Now (#468): plan a client-side roll from a parsed GM ROLL_REQUEST (pure; ChatPanel rolls it). A 1d10 request
- * naming a stat or skill the character has becomes a skill check with the GM's sanitized terms; anything else is a
- * raw-dice roll, which ignores modifiers (damage dice take no pool modifiers). Roll Now stays client-side until #471.
+ * Roll Now (#468, #471): plan a roll from a parsed GM ROLL_REQUEST (pure; ChatPanel executes the plan).
+ *
+ * Order (plan .omc/02_plans/resolved/issue-471.md):
+ * 1. A `/death save/i` label is always a raw 1d10: no crits, no modifiers (FAQ p.2), whatever else it carries.
+ * 2. Dice: `1d100` is a percentile roll; d6, or more than one d10, is a raw roll (modifiers ignored); any other
+ *    dice are refused. Only a single d10 that names a STAT or a skill continues as a check.
+ * 3. Role ability (Object.hasOwn on ROLE_ABILITIES, rank integer 0-10): client-side check (server path: #652).
+ * 4. Skill: the skill's linked STAT (catalog row, then sheet entry, Core PDF p.82) wins over a GM-named STAT; a
+ *    skill with no usable linked STAT, or an unknown skill, uses the GM STAT at the sheet level (else 0); with no
+ *    GM STAT it is refused. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
  */
 import type { RollRequestBlock } from '@shared/types/chat';
 import type { RollModifier } from '@shared/dice/modifiers';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import { ROLE_ABILITIES } from '@shared/types/character';
+import { resolveCatalogSkill } from '@shared/rules/improvement';
+import type { SkillCatalogMap } from '@shared/rules/improvement';
+import { CPR_STATS } from '@shared/combat/combatants';
+import type { CprStat } from '@shared/combat/combatants';
+import { linkedStat } from './statDisplay';
+import { validDv } from './diceTrayRoll';
+
+/** Fixed texts only (S6): never LLM text, never `err.message` of a non-ApiError. */
+export const ROLL_NOW_ERRORS = {
+  UNKNOWN_SKILL: 'Roll request names an unknown skill and no STAT',
+  UNSUPPORTED_DICE: 'Roll request uses dice the app does not roll',
+  NO_CHARACTER: 'No character in this campaign',
+  NO_CAMPAIGN: 'Open a campaign to roll a skill check',
+  FAILED: 'Roll failed',
+} as const;
 
 export type RollNowPlan =
-  | { kind: 'skill'; label: string; stat: number; skill: number; modifiers: RollModifier[]; dv?: number }
-  | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number };
-
-type CharacterLike = Pick<CyberpunkCharacter, 'stats' | 'skills'> | null | undefined;
-
-/** S2: own keys only, non-finite -> 0. `stat` is already a CPR_STATS key (parseRollRequestFence). */
-function statValue(char: CharacterLike, stat: string | undefined): number {
-  const stats = char?.stats as Record<string, unknown> | undefined;
-  if (!stat || !stats || typeof stats !== 'object' || !Object.hasOwn(stats, stat)) return 0;
-  const v = stats[stat];
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-}
-
-function skillValue(char: CharacterLike, skill: string | undefined): number {
-  if (!skill || !Array.isArray(char?.skills)) return 0;
-  const want = skill.toLowerCase();
-  const entry = char.skills.find(s => typeof s?.name === 'string' && s.name.toLowerCase() === want);
-  const v = entry?.level;
-  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-}
-
-export function planRollNow(request: RollRequestBlock, char: CharacterLike): RollNowPlan {
-  const diceMatch = typeof request.dice === 'string' ? request.dice.match(/^(\d+)d(\d+)$/) : null;
-  const count = diceMatch ? Math.min(10, Math.max(1, parseInt(diceMatch[1], 10))) : 1;
-  const rawSides = diceMatch ? parseInt(diceMatch[2], 10) : 10;
-  const sides: 6 | 10 = rawSides === 6 ? 6 : 10;
-
-  if (count === 1 && sides === 10 && (request.stat || request.skill)) {
-    const stat = statValue(char, request.stat);
-    const skill = skillValue(char, request.skill);
-    if (stat > 0 || skill > 0) {
-      return { kind: 'skill', label: request.label, stat, skill, modifiers: [...(request.modifiers ?? [])], dv: request.dv };
-    }
+  | {
+    kind: 'server'; label: string; statName: CprStat; skillLevel: number; modifiers: RollModifier[]; dv?: number;
+    /** The GM-named STAT when the linked STAT replaced it. */
+    gmStatIgnored?: CprStat;
   }
-  return { kind: 'raw', label: request.label, count, sides, dv: request.dv };
+  | { kind: 'role'; label: string; rank: number; modifiers: RollModifier[]; dv?: number }
+  | { kind: 'raw'; label: string; count: number; sides: 6 | 10; dv?: number }
+  | { kind: 'percentile'; label: string; dv?: number }
+  | { kind: 'refused'; error: string };
+
+export type RollNowCharacter = Pick<CyberpunkCharacter, 'skills' | 'role' | 'role_ability_rank'>;
+
+const DEATH_SAVE_RE = /death save/i;
+const DICE_RE = /^(\d{1,2})d(\d{1,3})$/;
+/** Raw Roll Now counts stay 1-10 as before #471. */
+const MAX_RAW_COUNT = 10;
+
+const isLevel = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 10;
+
+/** `GM named COOL; rolled with the linked STAT REF` (CPR_STATS keys only). */
+export function gmStatNote(gmStat: CprStat, linked: CprStat): string {
+  return `GM named ${gmStat}; rolled with the linked STAT ${linked}`;
+}
+
+function roleRank(char: RollNowCharacter, skill: string): number | undefined {
+  const role: unknown = char.role;
+  if (typeof role !== 'string' || !Object.hasOwn(ROLE_ABILITIES, role)) return undefined;
+  const ability = ROLE_ABILITIES[role as keyof typeof ROLE_ABILITIES];
+  if (ability.name.toLowerCase() !== skill.trim().toLowerCase()) return undefined;
+  return isLevel(char.role_ability_rank) ? char.role_ability_rank : undefined;
+}
+
+export function planRollNow(
+  request: RollRequestBlock,
+  char: RollNowCharacter | null | undefined,
+  catalogMap: SkillCatalogMap,
+): RollNowPlan {
+  const label = request.label;
+  const dv = validDv(request.dv) ? request.dv : undefined;
+  const withDv = <T extends object>(p: T): T & { dv?: number } => (dv !== undefined ? { ...p, dv } : p);
+
+  if (DEATH_SAVE_RE.test(label)) return { kind: 'raw', label, count: 1, sides: 10 };
+
+  const m = typeof request.dice === 'string' ? DICE_RE.exec(request.dice) : null;
+  if (!m) return { kind: 'refused', error: ROLL_NOW_ERRORS.UNSUPPORTED_DICE };
+  const count = Math.min(MAX_RAW_COUNT, Math.max(1, parseInt(m[1], 10)));
+  const sides = parseInt(m[2], 10);
+  if (sides === 100) {
+    return parseInt(m[1], 10) === 1
+      ? withDv({ kind: 'percentile' as const, label })
+      : { kind: 'refused', error: ROLL_NOW_ERRORS.UNSUPPORTED_DICE };
+  }
+  if (sides !== 6 && sides !== 10) return { kind: 'refused', error: ROLL_NOW_ERRORS.UNSUPPORTED_DICE };
+  const skillName = request.skill;
+  const gmStat = CPR_STATS.find((s) => s === request.stat);
+  if (sides === 6 || count > 1 || (gmStat === undefined && !skillName)) {
+    return withDv({ kind: 'raw' as const, label, count, sides: sides as 6 | 10 });
+  }
+
+  if (!char) return { kind: 'refused', error: ROLL_NOW_ERRORS.NO_CHARACTER };
+  const modifiers = [...(request.modifiers ?? [])];
+
+  if (!skillName) {
+    return withDv({ kind: 'server' as const, label, statName: gmStat as CprStat, skillLevel: 0, modifiers });
+  }
+
+  const rank = roleRank(char, skillName);
+  if (rank !== undefined) return withDv({ kind: 'role' as const, label, rank, modifiers });
+
+  const want = skillName.trim().toLowerCase();
+  const sheet = Array.isArray(char.skills)
+    ? char.skills.find((s) => typeof s?.name === 'string' && s.name.toLowerCase() === want)
+    : undefined;
+  const skillLevel = sheet && isLevel(sheet.level) ? sheet.level : 0;
+  const known = sheet !== undefined || resolveCatalogSkill(catalogMap, skillName) !== undefined;
+  const linked = known ? linkedStat({ name: skillName, stat: sheet?.stat }, catalogMap) : undefined;
+
+  if (linked !== undefined) {
+    const plan = withDv({ kind: 'server' as const, label, statName: linked, skillLevel, modifiers });
+    return gmStat !== undefined && gmStat !== linked ? { ...plan, gmStatIgnored: gmStat } : plan;
+  }
+  if (gmStat !== undefined) return withDv({ kind: 'server' as const, label, statName: gmStat, skillLevel, modifiers });
+  return { kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL };
+}
+
+/** Apply an async Roll Now answer only for the same non-empty campaign while the panel is still mounted. */
+export function shouldApplyRollAnswer(captured: string, current: string | null | undefined, mounted: boolean): boolean {
+  return mounted && captured !== '' && captured === current;
 }

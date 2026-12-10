@@ -2,6 +2,10 @@ import type { ComponentKey } from '@/components/layout/componentRegistry'
 import { COMPONENT_DEFAULTS } from '@/state/windowManagerStore'
 import { getEntityCandidates } from './entityTokenizer'
 import commandScore from './commandScore'
+import { rollPercentileBlock, rollRawDice } from './diceClient'
+import { defaultRng, rollDice } from '@shared/dice/index'
+import type { RngFn } from '@shared/dice/index'
+import type { PlayerRollBlock } from '@shared/types/chat'
 
 // Navigable window keys — excludes modal dialogs (createCampaign, assignCharacter, adjustEB)
 // NOTE: buildWindowIndex() must only be called inside mounted React components (via useMemo).
@@ -38,6 +42,60 @@ export type PaletteResult =
 // Dice expression pattern — bounded digit groups prevent absurd integer parsing.
 // B5: \d{1,4} limits count/sides to 4 digits (max 9999), modifier to 5 digits.
 export const DICE_RE = /^(\d{1,4})d(\d{1,4})([+-]\d{1,5})?$/i
+// #471: percentile (Core PDF p.23-24): `d100`, `1d100` or `d%`
+export const PERCENTILE_RE = /^(?:1?d100|d%)$/i
+
+// B5: palette dice bounds, tighter than rollDice's internal caps (prevents DoS from large counts)
+export const MAX_DICE_COUNT = 100
+export const MAX_DICE_SIDES = 1000
+/** Raw Nd6/Nd10 rolls the palette can send to chat (the chat roll grammar allows up to 20; the palette keeps 10). */
+const MAX_CHAT_DICE_COUNT = 10
+
+/** The synthetic palette action label, built from the parsed numbers only (never the raw query), or null. */
+export function paletteDiceLabel(query: string): string | null {
+  const q = query.trim()
+  if (PERCENTILE_RE.test(q)) return 'Roll d100'
+  const m = q.match(DICE_RE)
+  if (!m) return null
+  const count = Math.min(parseInt(m[1], 10), MAX_DICE_COUNT)
+  const sides = Math.min(parseInt(m[2], 10), MAX_DICE_SIDES)
+  // B5: clamp modifier to prevent confusing overflow results
+  const modifier = m[3] ? Math.max(-10000, Math.min(10000, parseInt(m[3], 10))) : 0
+  if (count < 1 || sides < 1) return null
+  return `Roll ${count}d${sides}${modifier !== 0 ? (modifier > 0 ? `+${modifier}` : `${modifier}`) : ''}`
+}
+
+/**
+ * #471: roll a palette dice expression (call it only when the action runs). Percentile and plain Nd6/Nd10 (N 1-10, no
+ * modifier) also give a chat roll block (raw: no criticals); other expressions are display-only (`block: null`).
+ */
+export function paletteDiceRoll(query: string, rng: RngFn = defaultRng): { text: string; block: PlayerRollBlock | null } | null {
+  const label = paletteDiceLabel(query)
+  if (label === null) return null
+  const q = query.trim()
+  if (PERCENTILE_RE.test(q)) {
+    const block = rollPercentileBlock(label, rng)
+    return { text: `${label} = ${block.total}`, block }
+  }
+  const m = q.match(DICE_RE)
+  if (!m) return null
+  const count = Math.min(parseInt(m[1], 10), MAX_DICE_COUNT)
+  const sides = Math.min(parseInt(m[2], 10), MAX_DICE_SIDES)
+  const modifier = m[3] ? Math.max(-10000, Math.min(10000, parseInt(m[3], 10))) : 0
+  const rolls: number[] = []
+  const recording: RngFn = (min, max) => { const v = rng(min, max); rolls.push(v); return v }
+  let total: number
+  let block: PlayerRollBlock | null = null
+  if ((sides === 6 || sides === 10) && count <= MAX_CHAT_DICE_COUNT && modifier === 0) {
+    block = rollRawDice(label, count, sides, recording)
+    total = block.total
+  } else {
+    total = rollDice(count, sides, recording).total + modifier
+  }
+  const rollsStr = rolls.length > 1 ? ` [${rolls.join(', ')}]` : ''
+  const modStr = modifier !== 0 ? (modifier > 0 ? ` +${modifier}` : ` ${modifier}`) : ''
+  return { text: `${label}${rollsStr}${modStr} = ${total}`, block }
+}
 
 export function buildWindowIndex(): PaletteResult[] {
   return WINDOW_KEYS.map((key) => ({

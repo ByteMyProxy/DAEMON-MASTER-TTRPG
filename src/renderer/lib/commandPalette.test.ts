@@ -4,9 +4,12 @@ import { resolve } from 'path'
 import {
   buildWindowIndex, buildEntityIndex, buildSourcebookIndex,
   buildActionIndex, buildAdminWindowIndex, searchInstant, DICE_RE,
+  PERCENTILE_RE, paletteDiceLabel, paletteDiceRoll,
   type PaletteResult,
 } from './commandPalette'
 import { COMPONENT_DEFAULTS } from '@/state/windowManagerStore'
+import type { RngFn } from '@shared/dice/index'
+import { ROLL_EXPRESSION_RE } from '@shared/dice/expression'
 
 type ActionResult = Extract<PaletteResult, { type: 'action' }>
 type WindowResult = Extract<PaletteResult, { type: 'window' }>
@@ -261,5 +264,63 @@ describe('CommandPalette S1 security (XSS)', () => {
     expect(result.content).toBe(raw)
     // The label truncation should apply but not strip HTML
     expect(result.label).toContain('<script>')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #471: percentile and Send to chat (invented [EXAMPLE]-free dice only)
+// ---------------------------------------------------------------------------
+describe('paletteDiceRoll (#471)', () => {
+  function seq(values: number[]): RngFn {
+    let i = 0
+    return () => {
+      if (i >= values.length) throw new Error(`rng exhausted after ${values.length} rolls`)
+      return values[i++]
+    }
+  }
+  // the chat roll-context label rule (src/main/routes/chat.ts LABEL_RE)
+  const CHAT_LABEL_RE = /^[a-zA-Z0-9 :+\-(),.!?'\u2014\u2013\[\]]{1,80}$/
+
+  it('d%, D100 and 1d100 roll a percentile block', () => {
+    for (const q of ['d%', 'D100', '1d100']) {
+      expect(PERCENTILE_RE.test(q)).toBe(true)
+      const out = paletteDiceRoll(q, seq([3, 7]))
+      expect(out?.text).toBe('Roll d100 = 37')
+      expect(out?.block).toMatchObject({ label: 'Roll d100', total: 37, percentile: { tens: 3, ones: 7 }, crit: false, fumble: false })
+      expect(ROLL_EXPRESSION_RE.test(out!.block!.expression)).toBe(true)
+    }
+    expect(paletteDiceRoll('d%', seq([0, 0]))?.block?.total).toBe(100)
+  })
+
+  it('2d6 gives a crit-free raw block; 1d10 rolling 10 does not explode', () => {
+    const out = paletteDiceRoll('2d6', seq([3, 4]))
+    expect(out?.text).toBe('Roll 2d6 [3, 4] = 7')
+    expect(out?.block).toMatchObject({ label: 'Roll 2d6', total: 7, crit: false, fumble: false })
+    expect(ROLL_EXPRESSION_RE.test(out!.block!.expression)).toBe(true)
+    const ten = paletteDiceRoll('1d10', seq([10]))
+    expect(ten?.block).toMatchObject({ total: 10, crit: false })
+    expect(ten?.block?.explodingD10).toBeUndefined()
+  })
+
+  it('other expressions are display-only; non-dice is null', () => {
+    expect(paletteDiceRoll('1d20', seq([15]))).toEqual({ text: 'Roll 1d20 = 15', block: null })
+    expect(paletteDiceRoll('2d6+3', seq([3, 4]))).toEqual({ text: 'Roll 2d6+3 [3, 4] +3 = 10', block: null })
+    expect(paletteDiceRoll('11d6', seq(Array(11).fill(1)))?.block).toBeNull()
+    expect(paletteDiceRoll('abc')).toBeNull()
+  })
+
+  it('labels come from the parsed numbers and pass the chat label rule', () => {
+    expect(paletteDiceLabel('d%')).toBe('Roll d100')
+    expect(paletteDiceLabel('2D6')).toBe('Roll 2d6')
+    expect(paletteDiceLabel('abc')).toBeNull()
+    for (const q of ['d%', '2D6', '1d100']) expect(CHAT_LABEL_RE.test(paletteDiceLabel(q)!)).toBe(true)
+  })
+
+  it('CommandPalette rolls only inside run(), never while filtering', () => {
+    const src = readFileSync(resolve(__dirname, '../components/CommandPalette.tsx'), 'utf8')
+    const memo = src.slice(src.indexOf('const filtered = useMemo'), src.indexOf('const grouped = useMemo'))
+    const run = memo.slice(memo.indexOf('run: () =>'))
+    expect(memo.indexOf('paletteDiceRoll(')).toBeGreaterThan(memo.indexOf('run: () =>'))
+    expect(run).toContain('paletteDiceRoll(')
   })
 })

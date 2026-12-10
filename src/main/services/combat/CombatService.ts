@@ -1437,7 +1437,7 @@ export class CombatService {
    */
   async characterRoll(
     campaignId: string,
-    opts: { statName?: CprStat; stat?: number; skill: number; dv: number; terms: readonly RollModifier[] },
+    opts: { statName?: CprStat; stat?: number; skill: number; dv?: number; terms: readonly RollModifier[] },
     rng?: RngFn,
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);

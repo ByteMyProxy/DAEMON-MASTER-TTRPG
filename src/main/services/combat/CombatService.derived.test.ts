@@ -238,6 +238,22 @@ describe('armor penalty (#470)', () => {
     expect(r).toMatchObject({ stat: 4, base_stat: 8, total: 11 });
   });
 
+  it('#471: EMP never reads above the base (loweredEmp): EMP 4 at Humanity 80 rolls stat 4', async () => {
+    const campaignId = await setup({ EMP: 4 });
+    link(campaignId, { humanity: 80 });
+    const r = await service.characterRoll(campaignId, { statName: 'EMP', skill: 2, dv: 10, terms: [] }, seq([5]));
+    expect(r).toMatchObject({ stat: 4, base_stat: 4, total: 11 });
+  });
+
+  it('#471: no DV -> the wound term still applies and the answer has no success', async () => {
+    const campaignId = await setup({ REF: 8 }, [], { current: 10, max: 40 });
+    const r = await service.characterRoll(campaignId, { statName: 'REF', skill: 4, terms: [] }, seq([5]));
+    // 8 + 4 + 5 - 2 (Seriously Wounded)
+    expect(r).toMatchObject({ stat: 8, total: 15, modifier: -2 });
+    expect(r.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
+    expect(Object.hasOwn(r, 'success')).toBe(false);
+  });
+
   it('a missing named STAT answers 409; no character 400; an unknown campaign 404', async () => {
     const campaignId = await setup();
     const ws = JSON.parse(fs.readFileSync(wsPath(campaignId), 'utf-8')) as WorldState;

@@ -24,7 +24,7 @@ import { weaponRowFacts, wornArmorPenalty, worstArmorPenalty, type WeaponRowFact
 import { WEAPON_ERRORS } from '../../../shared/combat/combatants.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
-  canonicalCyberwareName, cyberpsychosisTier, effectiveEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
+  canonicalCyberwareName, cyberpsychosisTier, loweredEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
   isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
   THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
@@ -650,7 +650,7 @@ export class InventoryService {
         humanity: {
           choice: record.choice, expr: record.expr, dice: record.dice, rolled: record.rolled, total: record.total,
           humanity_before: before, humanity_after: after,
-          emp_before: effectiveEmp(before), emp_after: effectiveEmp(after),
+          emp_before: loweredEmp(character.baseEmp, before), emp_after: loweredEmp(character.baseEmp, after),
           max_before: maxBefore, max_after: maxAfter, tier_after: cyberpsychosisTier(after),
         },
         campaignId: character.campaignId,

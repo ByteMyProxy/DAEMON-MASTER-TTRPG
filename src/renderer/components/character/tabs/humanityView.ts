@@ -6,9 +6,9 @@ import {
   HUMANITY_MIN,
   THERAPY,
   cyberpsychosisTier,
-  effectiveEmp,
   installedHlPieces,
   isValidHumanity,
+  loweredEmp,
   maxHumanity,
   parseHumanityLoss,
   pieceHl,
@@ -72,7 +72,7 @@ export function humanityPanelModel(input: HumanityPanelInput): HumanityPanelMode
     max,
     barPct: max > 0 ? Math.max(0, Math.min(current, max)) / max : 0,
     aboveMax: current > max,
-    effectiveEmp: Math.min(baseEmp, effectiveEmp(current)),
+    effectiveEmp: loweredEmp(baseEmp, current),
     baseEmp,
     tier: cyberpsychosisTier(current),
     lost: Math.max(0, base - current),
@@ -104,16 +104,20 @@ export interface HlChoiceView {
   average: HlOptionView;
 }
 
-function option(current: number, amount: number): HlOptionView {
+function option(current: number, amount: number, baseEmp: number): HlOptionView {
   const after = Math.max(HUMANITY_MIN, current - amount);
-  return { amount, after, empAfter: effectiveEmp(after) };
+  return { amount, after, empAfter: loweredEmp(baseEmp, after) };
 }
 
-/** The roll-or-average choice for a dice-HL hl-roll answer, at the current Humanity. */
-export function hlChoiceView(roll: Extract<HlRollResult, { needs_choice: true }>, current: number): HlChoiceView {
-  const average = option(current, roll.average);
+/** The roll-or-average choice for a dice-HL hl-roll answer, at the current Humanity (EMP never above `baseEmp`). */
+export function hlChoiceView(
+  roll: Extract<HlRollResult, { needs_choice: true }>,
+  current: number,
+  baseEmp: number,
+): HlChoiceView {
+  const average = option(current, roll.average, baseEmp);
   if ('roll_blocked' in roll) {
-    return { expr: roll.expr, blocked: true, rollText: null, empBefore: effectiveEmp(current), roll: null, average };
+    return { expr: roll.expr, blocked: true, rollText: null, empBefore: loweredEmp(baseEmp, current), roll: null, average };
   }
   const divisor = parseHumanityLoss(roll.expr)?.dice?.divisor ?? 1;
   const sum = roll.dice.join(' + ');
@@ -122,8 +126,8 @@ export function hlChoiceView(roll: Extract<HlRollResult, { needs_choice: true }>
     expr: roll.expr,
     blocked: false,
     rollText: `Humanity Loss ${roll.expr}: ${shown} = ${roll.total} (average ${roll.average})`,
-    empBefore: effectiveEmp(current),
-    roll: option(current, roll.total),
+    empBefore: loweredEmp(baseEmp, current),
+    roll: option(current, roll.total, baseEmp),
     average,
   };
 }

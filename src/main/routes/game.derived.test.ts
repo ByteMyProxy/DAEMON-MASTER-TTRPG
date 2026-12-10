@@ -109,6 +109,15 @@ describe('POST /api/game/roll with a campaign (#470)', () => {
     expect(res.body.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
   });
 
+  it('#471: no DV -> 200 with the wound term and no success', async () => {
+    const { campaignId } = await campaign();
+    const res = await request(app).post('/api/game/roll').send({ campaign_id: campaignId, stat_name: 'REF', skill: 4 });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ stat_name: 'REF', stat: 8, skill: 4, modifier: -2 });
+    expect(res.body.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
+    expect(Object.hasOwn(res.body, 'success')).toBe(false);
+  });
+
   it('campaign_id without stat_name is 400 before any read (a client stat never gets the wound term); no campaign: unchanged', async () => {
     const { campaignId } = await campaign(false);
     const roll = vi.spyOn(combatService, 'characterRoll');

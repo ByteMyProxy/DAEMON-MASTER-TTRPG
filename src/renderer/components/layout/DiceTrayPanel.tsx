@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { rollRawDice, rollSkillCheck } from '@/lib/diceClient';
+import { rollPercentileBlock, rollRawDice, rollSkillCheck } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
 import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -7,15 +7,25 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { apiClient } from '@/lib/api';
 import { extractRollHistory } from '@/lib/rollHistorySelectors';
 import type { PlayerRollBlock } from '@shared/types/chat';
-import type { CharacterStats, CharacterSkill, CyberpunkRole } from '@shared/types/character';
+import type { CharacterSkill, CyberpunkRole } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { formatModifiers } from '@shared/dice/modifiers';
-import type { RollModifier } from '@shared/dice/modifiers';
-import { getSituationalModifiers } from '@shared/data/GameDataLoader';
+import { getSituationalModifiers, getSkills } from '@shared/data/GameDataLoader';
+import { buildSkillCatalogMap } from '@shared/rules/improvement';
+import { CPR_STATS } from '@shared/combat/combatants';
+import { useCatalogStore } from '@/state/catalogStore';
+import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms, previewTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
-import { diceTrayChatStat, diceTrayRollBody } from '@/lib/diceTrayRoll';
+import {
+  ROLE_STAT_SENTINEL, diceTrayFill, diceTrayRollBody, playerRollFromServer, validDv,
+} from '@/lib/diceTrayRoll';
+import type { ServerRollResponse } from '@/lib/diceTrayRoll';
+import { ApiError } from '@/lib/api';
+
+/** Fixed text: a DV that is not a whole number of 1 or more is refused, never silently dropped. */
+const DV_ERROR = 'DV must be a whole number of 1 or more';
 
 type Tab = 'roll' | 'history';
 
@@ -36,7 +46,7 @@ export function DiceTrayPanel() {
   }, [activeChar, activeCampaign?.id, fetchCharacter]);
 
   const [tab, setTab] = useState<Tab>('roll');
-  const [sides, setSides] = useState<6 | 10>(10);
+  const [sides, setSides] = useState<6 | 10 | 100>(10);
   const [count, setCount] = useState(1);
   const [skillMode, setSkillMode] = useState(false);
   const [selectedSkillName, setSelectedSkillName] = useState('');
@@ -58,6 +68,10 @@ export function DiceTrayPanel() {
   const chatHistory = useMemo(() => extractRollHistory(messages), [messages]);
   const rollHistory = sessionHistory.length > 0 ? sessionHistory : chatHistory;
 
+  // #471: linked STAT lookup (catalog row first), memoised on the catalog snapshot
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Build skill list with role ability prepended as a synthetic entry
   const augmentedSkills = useMemo<CharacterSkill[]>(() => {
     const base = [...(activeChar?.skills ?? [])].sort((a, b) => a.name.localeCompare(b.name));
@@ -68,7 +82,7 @@ export function DiceTrayPanel() {
     // Use a sentinel stat key so the stat lookup returns undefined → 0.
     const roleEntry: CharacterSkill = {
       name: roleAbility.name,
-      stat: '_role',
+      stat: ROLE_STAT_SENTINEL,
       level: activeChar.role_ability_rank,
     };
     return [roleEntry, ...base];
@@ -82,9 +96,10 @@ export function DiceTrayPanel() {
     if (skillMode) {
       const statN = parseInt(stat, 10);
       const skillN = parseInt(skill, 10);
-      const dvN = dv ? parseInt(dv, 10) : undefined;
+      const dvText = dv.trim();
+      const dvN = dvText ? Number(dvText) : undefined;
+      if (dvN !== undefined && !validDv(dvN)) { setError(DV_ERROR); return; }
 
-      if (isNaN(statN) || statN < 0 || statN > 10) { setError('Stat must be 1–10'); return; }
       if (isNaN(skillN) || skillN < 0 || skillN > 10) { setError('Skill must be 0–10'); return; }
       // #468: named terms, validated by the same rule as the server
       const built = buildRequestTerms(picker.selected, picker.manual);
@@ -92,52 +107,39 @@ export function DiceTrayPanel() {
 
       const rollLabel = label.trim() || 'Skill Check';
 
-      if (dvN !== undefined) {
-        // Call /api/game/roll to surface the backend route (and use server-side RNG for DV checks)
-        setLoading(true);
-        try {
-          type RollResponse = {
-            d10Roll: number; total: number; critical: boolean; fumble: boolean; explodingD10?: number; penaltyD10?: number;
-            success: boolean; modifier: number; applied_modifiers: RollModifier[]; stat?: number; base_stat?: number;
-          };
-          const resp = await apiClient.post<RollResponse>('/api/game/roll', diceTrayRollBody({
-            campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
-          }));
-          // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
-          const chatStat = diceTrayChatStat(resp, statN);
-          setLastBaseStat(chatStat.base_stat ?? null);
-          const applied = Array.isArray(resp.applied_modifiers) ? resp.applied_modifiers : [];
-          const modN = typeof resp.modifier === 'number' ? resp.modifier : 0;
-          const apiExtraPart = resp.explodingD10 !== undefined
-            ? `+crit(${resp.explodingD10}) `
-            : resp.penaltyD10 !== undefined
-            ? `-fumble(${resp.penaltyD10}) `
-            : '';
-          const apiRoll: PlayerRollBlock = {
-            label: rollLabel,
-            expression: `1d10(${resp.d10Roll}) ${apiExtraPart}+ stat(${chatStat.stat}) + skill(${skillN}) + mod(${modN})`,
-            d10: resp.d10Roll,
-            stat: chatStat.stat, skill: skillN, modifier: modN, modifiers: applied,
-            total: resp.total,
-            dv: dvN, hit: resp.success,
-            crit: resp.critical, fumble: resp.fumble,
-            explodingD10: resp.explodingD10, penaltyD10: resp.penaltyD10,
-          };
-          setLastRoll(apiRoll);
-          addToHistory(apiRoll);
-        } catch (err) {
-          setError(err instanceof Error ? err.message : 'Roll failed');
-        } finally {
-          setLoading(false);
-        }
-      } else {
-        // No DV — client-side roll (API requires DV)
+      if (statName === ROLE_STAT_SENTINEL) {
+        // #471: a role ability rolls in the client (1d10 + Rank, crits, no wound term; server path #652)
         const preview = previewTerms(built.terms, getSituationalModifiers());
         if (!preview.ok) { setError(preview.error); return; }
-        const clientRoll = rollSkillCheck(rollLabel, statN, skillN, preview.terms);
-        setLastRoll(clientRoll);
-        addToHistory(clientRoll);
+        const roleRoll = rollSkillCheck(rollLabel, 0, skillN, preview.terms, dvN);
+        setLastRoll(roleRoll);
+        addToHistory(roleRoll);
+        return;
       }
+
+      // #471: every other check rolls on the server; a campaign check names its STAT (wound term, armor, Humanity)
+      const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
+      if (!serverStat && (isNaN(statN) || statN < 0 || statN > 10)) { setError('Stat must be 1–10'); return; }
+      setLoading(true);
+      try {
+        const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', diceTrayRollBody({
+          campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
+        }));
+        // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
+        const { block, baseStat } = playerRollFromServer(resp, rollLabel, skillN, dvN);
+        setLastBaseStat(baseStat ?? null);
+        setLastRoll(block);
+        addToHistory(block);
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Roll failed');
+      } finally {
+        setLoading(false);
+      }
+    } else if (sides === 100) {
+      // #471: percentile (tens + ones d10, 00 reads 100)
+      const pctRoll = rollPercentileBlock(label.trim() || 'd100');
+      setLastRoll(pctRoll);
+      addToHistory(pctRoll);
     } else {
       const rollLabel = label.trim() || `${count}d${sides}`;
       const rawRoll = rollRawDice(rollLabel, count, sides);
@@ -220,13 +222,11 @@ export function DiceTrayPanel() {
                         if (name) {
                           const entry = augmentedSkills.find((s) => s.name === name);
                           if (entry) {
-                            setSkill(String(entry.level));
-                            // Role ability entries use sentinel stat '_role' — no stat added to the roll
-                            const statVal = entry.stat === '_role'
-                              ? undefined
-                              : activeChar?.stats?.[entry.stat as keyof CharacterStats];
-                            setStat(statVal !== undefined ? String(statVal) : '0');
-                            setStatName(entry.stat);
+                            // #471: role entries fill STAT 0; others the linked STAT, EMP lowered by Humanity
+                            const fill = diceTrayFill(entry, activeChar, skillCatalogMap);
+                            setSkill(fill.skill);
+                            setStat(fill.stat);
+                            setStatName(fill.statName);
                             if (!label.trim() || label === selectedSkillName) setLabel(name);
                           }
                         } else {
@@ -239,13 +239,14 @@ export function DiceTrayPanel() {
                     >
                       <option value="">Select skill…</option>
                       {augmentedSkills.map((s) => {
-                          const isRoleAbility = s.stat === '_role';
-                          const statVal = isRoleAbility
-                            ? undefined
-                            : activeChar?.stats?.[s.stat as keyof CharacterStats];
+                          const isRoleAbility = s.stat === ROLE_STAT_SENTINEL;
+                          const linked = isRoleAbility ? undefined : linkedStat(s, skillCatalogMap);
+                          const statText = linked === undefined
+                            ? '?'
+                            : statDisplayText(statDisplay(linked, activeChar?.stats?.[linked], { armorPenalty: 0, humanity: activeChar?.humanity }));
                           const label = isRoleAbility
                             ? `★ ${s.name} (Rank ${s.level})`
-                            : `${s.name} (${s.stat}: ${statVal ?? '?'} / Lvl ${s.level})`;
+                            : `${s.name} (${linked ?? s.stat}: ${statText} / Lvl ${s.level})`;
                           return (
                             <option key={s.name} value={s.name}>
                               {label}
@@ -254,7 +255,7 @@ export function DiceTrayPanel() {
                         })}
                     </select>
                   </div>
-                  {selectedSkillName && skill && (
+                  {selectedSkillName && skill !== '' && (
                     <div className="text-[11px] text-text-muted flex gap-4">
                       {stat !== '0' && (
                         <span>Stat: <span className="text-text-primary">{stat}</span></span>
@@ -263,9 +264,23 @@ export function DiceTrayPanel() {
                     </div>
                   )}
                 </>
-              ) : (
-                /* Manual fallback when no character is loaded */
+              ) : null}
+              {!selectedSkillName && (
+                /* Hand-typed check: no skill picked (or no character loaded) */
                 <div className="grid grid-cols-2 gap-2">
+                  {activeCampaign?.id && (
+                    <div className="col-span-2">
+                      <div className="text-text-muted mb-0.5">STAT (read by the server)</div>
+                      <select
+                        value={CPR_STATS.some((c) => c === statName) ? statName : ''}
+                        onChange={(e) => setStatName(e.target.value)}
+                        className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
+                      >
+                        <option value="">None (use the typed STAT)</option>
+                        {CPR_STATS.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <div className="text-text-muted mb-0.5">Stat (1–10)</div>
                     <input
@@ -324,19 +339,31 @@ export function DiceTrayPanel() {
                 >
                   d6
                 </button>
+                <button
+                  onClick={() => { setSides(100); setCount(1); }}
+                  className={`flex-1 py-1 border transition-colors ${
+                    sides === 100
+                      ? 'border-neon-green text-neon-green'
+                      : 'border-border text-text-muted hover:border-neon-green/50'
+                  }`}
+                >
+                  d100
+                </button>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-text-muted">Count:</span>
                 <button
                   onClick={() => setCount(Math.max(1, count - 1))}
-                  className="w-6 h-6 border border-border text-text-muted hover:text-text hover:border-neon-green/50 flex items-center justify-center"
+                  disabled={sides === 100}
+                  className="w-6 h-6 border border-border text-text-muted hover:text-text hover:border-neon-green/50 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   −
                 </button>
                 <span className="w-6 text-center">{count}</span>
                 <button
                   onClick={() => setCount(Math.min(10, count + 1))}
-                  className="w-6 h-6 border border-border text-text-muted hover:text-text hover:border-neon-green/50 flex items-center justify-center"
+                  disabled={sides === 100}
+                  className="w-6 h-6 border border-border text-text-muted hover:text-text hover:border-neon-green/50 flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   +
                 </button>
@@ -352,7 +379,7 @@ export function DiceTrayPanel() {
             disabled={loading}
             className="w-full py-1.5 border border-neon-green/50 text-neon-green hover:bg-neon-green/10 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
-            {loading ? 'Rolling…' : skillMode ? 'Roll Skill Check' : `Roll ${count}d${sides}`}
+            {loading ? 'Rolling…' : skillMode ? 'Roll Skill Check' : sides === 100 ? 'Roll d100' : `Roll ${count}d${sides}`}
           </button>
 
           {/* Result */}
