@@ -1,8 +1,8 @@
 import { create } from 'zustand';
-import { apiClient } from '@/lib/api';
+import { ApiError, apiClient } from '@/lib/api';
 import type {
-  CombatStatus, CombatResult, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult, StabilizeResult,
-  ShieldRepairResult,
+  CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
+  TreatInjuryResult, RestResult, StabilizeResult, ShieldRepairResult,
 } from '@shared/types/combat';
 import { rollD10 } from '@shared/dice/index';
 import type { RngFn } from '@shared/dice/index';
@@ -15,21 +15,65 @@ export type CombatActionResult =
   | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult
   | ShieldRepairResult;
 
+/** An NPC row of the server encounter (#272) plus its client-side initiative (#469 owns the turn queue). */
 export interface NpcCombatant {
   id: string;
   name: string;
   hp: { current: number; max: number };
   armor: { head_sp: number; body_sp: number };
-  initiative: number;
+  /** Null until typed in this session (the NPC is then listed after the ordered ones). */
+  initiative: number | null;
   isPlayer: false;
   defeated: boolean;
 }
+
+/** Body of `POST /api/game/encounter/:campaignId/combatants` (the server validates every field). */
+export interface NewNpcInput {
+  name: string;
+  hp_max: number;
+  stats?: Record<string, number>;
+  skills?: Record<string, number>;
+  armor?: { head: { current: number; max: number }; body: { current: number; max: number } };
+}
+
+/** Fields the Combat window PATCHes on an NPC row. */
+export interface CombatantPatch {
+  hp_current?: number;
+  defeated?: boolean;
+}
+
+/** NPC rows of an encounter view mapped onto the tracker shape (the player row stays outside). */
+export function npcCombatantsFromView(
+  view: EncounterView | null, initiative: ReadonlyMap<string, number>,
+): NpcCombatant[] {
+  if (!view) return [];
+  return view.combatants
+    .filter((c) => c.kind === 'npc')
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      hp: c.hp ?? { current: 0, max: 0 },
+      armor: { head_sp: c.armor.head.current, body_sp: c.armor.body.current },
+      initiative: initiative.get(c.id) ?? null,
+      isPlayer: false as const,
+      defeated: c.defeated,
+    }));
+}
+
+const encounterPath = (campaignId: string) => `/api/game/encounter/${encodeURIComponent(campaignId)}`;
+const combatantPath = (campaignId: string, id: string) =>
+  `${encounterPath(campaignId)}/combatants/${encodeURIComponent(id)}`;
+const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
 interface CombatState {
   status: CombatStatus | null;
   lastResult: CombatActionResult | null;
   combatLog: string[]; // capped at 5
-  combatants: NpcCombatant[]; // NPCs only (player entry synthesized from status)
+  /** The campaign's active server encounter (#272), or null. */
+  encounter: EncounterView | null;
+  /** Client-typed NPC initiative keyed by server combatant id. */
+  npcInitiative: Map<string, number>;
+  combatants: NpcCombatant[]; // NPC rows of `encounter` only (player entry synthesized from status)
   /** REF + 1d10, or null until rolled (the player is then excluded from ordering and shown last). */
   playerInitiative: number | null;
   /** Ids (NPC ids and PLAYER_ID once rolled), highest initiative first, ties re-rolled. */
@@ -45,13 +89,24 @@ interface CombatState {
   setLastResult: (result: CombatActionResult, logEntry: string) => void;
   addLogEntry: (entry: string) => void;
   rollPlayerInitiative: (ref: number, rng?: RngFn) => number;
-  addNpc: (npc: Omit<NpcCombatant, 'id'>, rng?: RngFn) => void;
-  removeNpc: (id: string) => void;
-  damageNpc: (id: string, amount: number) => void;
-  healNpc: (id: string, amount: number) => void;
+  /** Replace the encounter view; recomputes the order and drops the initiative of vanished ids. */
+  applyEncounter: (view: EncounterView | null, rng?: RngFn) => void;
+  fetchEncounter: (campaignId: string, rng?: RngFn) => Promise<void>;
+  /** Start (or reuse) the campaign's active encounter; null on failure (`error` set). */
+  startEncounter: (campaignId: string) => Promise<EncounterView | null>;
+  endEncounter: (campaignId: string) => Promise<void>;
+  /** Add an NPC row on the server (starting an encounter first when none), then store its initiative. */
+  addNpc: (campaignId: string, input: NewNpcInput, initiative: number, rng?: RngFn) => Promise<boolean>;
+  patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
+  removeNpc: (campaignId: string, id: string) => Promise<void>;
+  /** PATCH `hp_current` clamped to 0..max; never sets `defeated` (the GM toggles it). */
+  damageNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
+  healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   nextTurn: () => void;
-  startCombat: () => void;
-  endCombat: () => void;
+  /** End the active encounter (if any), start a new one and clear the initiative. */
+  startCombat: (campaignId: string) => Promise<void>;
+  /** End the active encounter and clear the tracker. */
+  endCombat: (campaignId: string) => Promise<void>;
   clearError: () => void;
   applyPlayerStatusDelta: (field: string, delta: number) => void;
 }
@@ -63,7 +118,9 @@ function computeOrder(
   rng?: RngFn,
 ): { initiativeOrder: string[]; tieBreaks: Map<string, number[]> } {
   const next = new Map(tieBreaks);
-  const entries = combatants.map((c) => ({ id: c.id, initiative: c.initiative }));
+  // NPCs without a typed initiative stay out of the order (listed after it, like an unrolled player)
+  const entries: Array<{ id: string; initiative: number }> = [];
+  for (const c of combatants) if (c.initiative !== null) entries.push({ id: c.id, initiative: c.initiative });
   if (playerInitiative !== null) entries.push({ id: PLAYER_ID, initiative: playerInitiative });
   return { initiativeOrder: orderInitiative(entries, rng, next), tieBreaks: next };
 }
@@ -80,10 +137,12 @@ export function orderedCombatantIds(
   return ordered;
 }
 
-export const useCombatStore = create<CombatState>((set) => ({
+export const useCombatStore = create<CombatState>((set, get) => ({
   status: null,
   lastResult: null,
   combatLog: [],
+  encounter: null,
+  npcInitiative: new Map(),
   combatants: [],
   playerInitiative: null,
   initiativeOrder: [],
@@ -119,39 +178,95 @@ export const useCombatStore = create<CombatState>((set) => ({
     return total;
   },
 
-  addNpc: (npc, rng) =>
+  applyEncounter: (view, rng) =>
     set((s) => {
-      const combatants = [...s.combatants, { ...npc, id: crypto.randomUUID() }];
-      return { combatants, ...computeOrder(combatants, s.playerInitiative, s.tieBreaks, rng) };
+      const live = new Set((view?.combatants ?? []).map((c) => c.id));
+      const npcInitiative = new Map([...s.npcInitiative].filter(([id]) => live.has(id)));
+      const tieBreaks = new Map([...s.tieBreaks].filter(([id]) => id === PLAYER_ID || live.has(id)));
+      const combatants = npcCombatantsFromView(view, npcInitiative);
+      return {
+        encounter: view, npcInitiative, combatants,
+        ...computeOrder(combatants, s.playerInitiative, tieBreaks, rng),
+      };
     }),
 
-  removeNpc: (id) =>
-    set((s) => {
-      const combatants = s.combatants.filter((c) => c.id !== id);
-      const tieBreaks = new Map(s.tieBreaks);
-      tieBreaks.delete(id);
-      return { combatants, ...computeOrder(combatants, s.playerInitiative, tieBreaks) };
-    }),
+  fetchEncounter: async (campaignId, rng) => {
+    try {
+      const { encounter } = await apiClient.get<{ encounter: EncounterView | null }>(encounterPath(campaignId));
+      get().applyEncounter(encounter, rng);
+    } catch (err) {
+      set({ error: errorText(err, 'Failed to load the encounter') });
+    }
+  },
 
-  damageNpc: (id, amount) =>
-    set((s) => ({
-      combatants: s.combatants.map((c) =>
-        c.id === id
-          ? {
-              ...c,
-              hp: { ...c.hp, current: Math.max(0, c.hp.current - amount) },
-              defeated: c.hp.current - amount <= 0,
-            }
-          : c,
-      ),
-    })),
+  startEncounter: async (campaignId) => {
+    try {
+      const { encounter } = await apiClient.post<{ encounter: EncounterView }>('/api/game/encounter', { campaign_id: campaignId });
+      get().applyEncounter(encounter);
+      return encounter;
+    } catch (err) {
+      set({ error: errorText(err, 'Failed to start combat') });
+      return null;
+    }
+  },
 
-  healNpc: (id, amount) =>
-    set((s) => ({
-      combatants: s.combatants.map((c) =>
-        c.id === id ? { ...c, hp: { ...c.hp, current: Math.min(c.hp.max, c.hp.current + amount) } } : c,
-      ),
-    })),
+  endEncounter: async (campaignId) => {
+    try {
+      await apiClient.post(`${encounterPath(campaignId)}/end`);
+    } catch (err) {
+      // No active encounter (404) is already the wanted state
+      if (!(err instanceof ApiError && err.status === 404)) {
+        set({ error: errorText(err, 'Failed to end combat') });
+        return;
+      }
+    }
+    get().applyEncounter(null);
+  },
+
+  addNpc: async (campaignId, input, initiative, rng) => {
+    if (!get().encounter && !(await get().startEncounter(campaignId))) return false;
+    try {
+      const { combatant } = await apiClient.post<{ combatant: CombatantView }>(
+        `${encounterPath(campaignId)}/combatants`, input,
+      );
+      set((s) => ({ npcInitiative: new Map(s.npcInitiative).set(combatant.id, initiative) }));
+    } catch (err) {
+      set({ error: errorText(err, 'Failed to add the NPC') });
+      return false;
+    }
+    await get().fetchEncounter(campaignId, rng);
+    return true;
+  },
+
+  patchCombatant: async (campaignId, id, patch) => {
+    try {
+      await apiClient.patch(combatantPath(campaignId, id), patch);
+    } catch (err) {
+      set({ error: errorText(err, 'Failed to update the combatant') });
+    }
+    await get().fetchEncounter(campaignId);
+  },
+
+  removeNpc: async (campaignId, id) => {
+    try {
+      await apiClient.delete(combatantPath(campaignId, id));
+    } catch (err) {
+      set({ error: errorText(err, 'Failed to remove the NPC') });
+    }
+    await get().fetchEncounter(campaignId);
+  },
+
+  damageNpc: async (campaignId, id, amount) => {
+    const c = get().combatants.find((n) => n.id === id);
+    if (!c) return;
+    await get().patchCombatant(campaignId, id, { hp_current: Math.max(0, Math.min(c.hp.max, c.hp.current - amount)) });
+  },
+
+  healNpc: async (campaignId, id, amount) => {
+    const c = get().combatants.find((n) => n.id === id);
+    if (!c) return;
+    await get().patchCombatant(campaignId, id, { hp_current: Math.max(0, Math.min(c.hp.max, c.hp.current + amount)) });
+  },
 
   nextTurn: () =>
     set((s) => {
@@ -161,16 +276,25 @@ export const useCombatStore = create<CombatState>((set) => ({
       return { activeTurnIndex: next % totalCombatants, round: newRound };
     }),
 
-  startCombat: () =>
-    set((s) => ({
+  startCombat: async (campaignId) => {
+    if (get().encounter) {
+      await get().endEncounter(campaignId);
+      if (get().encounter) return; // the end failed (`error` set): keep the current encounter
+    }
+    set({
       round: 1, activeTurnIndex: 0, combatLog: [],
-      ...computeOrder(s.combatants, s.playerInitiative, s.tieBreaks),
-    })),
-  endCombat: () =>
+      playerInitiative: null, initiativeOrder: [], tieBreaks: new Map(), npcInitiative: new Map(),
+    });
+    await get().startEncounter(campaignId);
+  },
+  endCombat: async (campaignId) => {
+    await get().endEncounter(campaignId);
+    if (get().encounter) return;
     set({
       combatants: [], round: 1, activeTurnIndex: 0, combatLog: [],
-      playerInitiative: null, initiativeOrder: [], tieBreaks: new Map(),
-    }),
+      playerInitiative: null, initiativeOrder: [], tieBreaks: new Map(), npcInitiative: new Map(),
+    });
+  },
   clearError: () => set({ error: null }),
 
   applyPlayerStatusDelta: (field, delta) =>

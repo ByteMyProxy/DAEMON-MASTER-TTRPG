@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { CombatService } from './CombatService.js';
+import { npcAttacksPlayer } from './__fixtures__/encounter.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -71,7 +72,7 @@ describe('CombatService', () => {
       // rollPool: d10=8 (total: stat6+skill5+8=19, vs DV 15 = hit)
       // rollDamage: 3d6 = [3,4,5] = 12
       const rng = createSeededRng([8, 3, 4, 5]);
-      const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
+      const result = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng);
       expect(result.attack.hit).toBe(true);
       expect(result.damage).toBeDefined();
       expect(result.damage!.raw_damage).toBe(12);
@@ -86,7 +87,7 @@ describe('CombatService', () => {
       const campaign = await createCampaignWithCharacter();
       // d10=2, total = stat6 + skill5 + 2 = 13, vs DV 15 = miss
       const rng = createSeededRng([2]);
-      const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
+      const result = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng);
       expect(result.attack.hit).toBe(false);
       expect(result.damage).toBeUndefined();
       expect(result.hp_after).toBe(40);
@@ -96,7 +97,7 @@ describe('CombatService', () => {
       const campaign = await createCampaignWithCharacter(5, 0);
       // d10=8 (hit), damage: 3d6=[6,6,6]=18, injury 2d6=[2,3]=5 (synthetic body roll 5)
       const rng = createSeededRng([8, 6, 6, 6, 2, 3]);
-      const result = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng);
+      const result = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng);
       expect(result.hp_after).toBe(0);
       expect(result.death_save_required).toBe(true);
       expect(result.critical_injury).toBeDefined();
@@ -108,7 +109,7 @@ describe('CombatService', () => {
     it('does not ablate SP when no damage gets through', async () => {
       const campaign = await createCampaignWithCharacter(40, 11);
       const rng1 = createSeededRng([8, 1, 1, 1]); // hit, damage 3 vs SP 11
-      await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
       const status = await service.getStatus(campaign.id);
       expect(status.armor.body_sp.current).toBe(11);
     });
@@ -116,21 +117,21 @@ describe('CombatService', () => {
     it('persists SP ablation across attacks when damage gets through', async () => {
       const campaign = await createCampaignWithCharacter(40, 11);
       const rng1 = createSeededRng([8, 3, 4, 5]); // hit, damage 12 vs SP 11
-      await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
       const status = await service.getStatus(campaign.id);
       expect(status.armor.body_sp.current).toBe(10); // 11 - 1 ablation
     });
 
     it('throws for nonexistent campaign', async () => {
       await expect(
-        service.resolveAttack('nonexistent', 6, 5, '3d6', 15),
+        npcAttacksPlayer(service, 'nonexistent', { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15 }),
       ).rejects.toThrow('not found');
     });
 
     it('throws for no character', async () => {
       const campaign = await campaignManager.create({ name: 'Empty', tone: 'gritty' });
       await expect(
-        service.resolveAttack(campaign.id, 6, 5, '3d6', 15),
+        npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15 }),
       ).rejects.toThrow('No character');
     });
   });
@@ -175,7 +176,7 @@ describe('CombatService', () => {
       expect(row.quick_fix).toBe('Paramedic DV13');
       // First cause an injury: d10=8 (hit), damage=[6,6,6]=18, injury 2d6=[3,3]=6
       const rng1 = createSeededRng([8, 6, 6, 6, 3, 3]);
-      const attackResult = await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      const attackResult = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
       expect(attackResult.critical_injury!.name).toBe(row.name);
 
       // Quick Fix: d10=9, total = TECH (default 5) + Paramedic 6 + 9 = 20 vs DV13 => success
@@ -195,7 +196,7 @@ describe('CombatService', () => {
       const campaign = await createCampaignWithCharacter(40, 11);
       // First ablate: damage [6,5,4] = 15 vs SP 11 gets through
       const rng1 = createSeededRng([8, 6, 5, 4]);
-      await service.resolveAttack(campaign.id, 6, 5, '3d6', 15, 'body', rng1);
+      await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
       // Repair
       const result = await service.repairArmor(campaign.id, 'body');
       expect(result.sp_before).toBe(10);

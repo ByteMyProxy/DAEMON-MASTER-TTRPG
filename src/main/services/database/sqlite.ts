@@ -160,6 +160,9 @@ export class DatabaseService {
     if (currentVersion < 41) {
       this.migrateToV41();
     }
+    if (currentVersion < 42) {
+      this.migrateToV42();
+    }
   }
 
   private migrateToV14(): void {
@@ -1428,6 +1431,44 @@ export class DatabaseService {
       }
       if (malformed > 0) console.warn(`[DatabaseService] v41: ${malformed} seeded armor row(s) with unreadable item_data left unequipped`);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(41);
+    })();
+  }
+
+  // #272 (plan .omc/02_plans/resolved/issue-272.md Phase 2): encounters and their combatants. At most one active
+  // encounter per campaign and one player row per encounter (partial unique indexes). The player row keeps
+  // stats/skills/hp/armor/injuries NULL: it resolves live from the world-state character. Idempotent (IF NOT EXISTS).
+  private migrateToV42(): void {
+    this.db.transaction(() => {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS encounters (
+          id TEXT PRIMARY KEY,
+          campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+          status TEXT NOT NULL CHECK(status IN ('active','ended')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_encounters_one_active ON encounters(campaign_id) WHERE status = 'active';
+        CREATE TABLE IF NOT EXISTS encounter_combatants (
+          id TEXT PRIMARY KEY,
+          encounter_id TEXT NOT NULL REFERENCES encounters(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK(kind IN ('player','npc')),
+          name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),
+          npc_id TEXT REFERENCES npcs(id) ON DELETE SET NULL,
+          stats TEXT,
+          skills TEXT,
+          hp_current INTEGER,
+          hp_max INTEGER,
+          armor TEXT,
+          critical_injuries TEXT,
+          death_save_penalty INTEGER NOT NULL DEFAULT 0,
+          defeated INTEGER NOT NULL DEFAULT 0 CHECK(defeated IN (0,1)),
+          sort INTEGER NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_combatants_one_player ON encounter_combatants(encounter_id) WHERE kind = 'player';
+        CREATE INDEX IF NOT EXISTS idx_combatants_encounter ON encounter_combatants(encounter_id, sort);
+      `);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(42);
     })();
   }
 

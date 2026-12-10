@@ -22,6 +22,7 @@ import { HyDEService } from './services/rag/HyDEService.js';
 import { QueryDecompositionService } from './services/rag/QueryDecompositionService.js';
 import { RerankService } from './services/rag/RerankService.js';
 import { CombatService } from './services/combat/CombatService.js';
+import { EncounterService } from './services/combat/EncounterService.js';
 import { ReputationService } from './services/reputation/ReputationService.js';
 import { CognitiveRenderingService } from './services/rendering/CognitiveRenderingService.js';
 import { ConsequenceService } from './services/consequences/ConsequenceService.js';
@@ -101,6 +102,7 @@ export interface ServiceRequest extends Request {
     entityExtractor: EntityExtractor;
     ragSearch: RAGSearchService;
     combatService: CombatService;
+    encounterService: EncounterService;
     reputationService: ReputationService;
     renderingService: CognitiveRenderingService;
     consequenceService: ConsequenceService;
@@ -272,7 +274,8 @@ gameDataService.init();
 const inventoryService = new InventoryService(db, gameDataService);
 const campaignManager = new CampaignManager(db, getDataDir(), inventoryService);
 const characterManager = new CharacterManager(db, inventoryService);
-const combatService = new CombatService(db, campaignManager, gameDataService);
+const encounterService = new EncounterService(db);
+const combatService = new CombatService(db, campaignManager, gameDataService, getDataDir(), inventoryService, encounterService);
 const reputationService = new ReputationService(db, campaignManager);
 const renderingService = new CognitiveRenderingService(db, campaignManager);
 const consequenceService = new ConsequenceService(db, campaignManager);
@@ -664,9 +667,9 @@ const startIife = async (phaseS: PhaseSResult, phaseSAsync: PhaseSAsync): Promis
 };
 
 // Attach services to request (I-4: properly typed middleware)
-const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService });
+const services = (): ServiceRequest['services'] => ({ db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService });
 app.use((req: Request, _res: Response, next: NextFunction) => {
-  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService };
+  (req as ServiceRequest).services = { db, campaignManager, sessionManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, combatService, encounterService, reputationService, renderingService, consequenceService, missionService, characterManager, gameDataService, gameDataExtractor, inventoryService, chatService, extractionLlmClient, netrunningService, correctionStore, npcService, intelService, ipService, sessionBeatService };
   next();
 });
 
@@ -682,6 +685,8 @@ app.get('/api/sessions/*', readRateLimit);
 app.delete('/api/rag/entities/:id', writeRateLimit);
 app.post('/api/game/*', writeRateLimit);
 app.get('/api/game/*', readRateLimit);
+app.patch('/api/game/*', writeRateLimit);
+app.delete('/api/game/*', writeRateLimit);
 app.post('/api/consequences/*', writeRateLimit);
 app.get('/api/consequences/*', readRateLimit);
 app.post('/api/rendering/*', writeRateLimit);

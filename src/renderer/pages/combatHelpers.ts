@@ -7,9 +7,13 @@ import {
   stabilizationDv, woundState,
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
+import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
-import type { ArmorSpChange, CombatStatus } from '@shared/types/combat';
+import type { ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView } from '@shared/types/combat';
+
+// Moved to the shared combatant rules (#272); re-exported for the page and its tests.
+export { attackStatName, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants';
 
 export const ATTACK_KIND_LABELS: Readonly<Record<AttackKind, string>> = {
   ranged: 'Ranged',
@@ -42,9 +46,6 @@ export function weaponAttackSkill(kind: AttackKind, catalogSkill: string | undef
   return kind === 'melee' ? 'Melee Weapon' : null;
 }
 
-/** RAW Weapon Skills of ranged weapons (Core Rulebook weapon tables); Autofire replaces them only for Autofire. */
-export const RANGED_WEAPON_SKILLS = ['Archery', 'Handgun', 'Heavy Weapons', 'Shoulder Arms'] as const;
-
 /** Each RAW ranged weapon skill with the character's level; 0 when the character lacks it (RAW: STAT + 1d10). */
 export function rangedSkillChoices(character: CyberpunkCharacter): { name: string; level: number }[] {
   return RANGED_WEAPON_SKILLS.map((name) => ({ name, level: skillLevel(character, name) ?? 0 }));
@@ -57,11 +58,6 @@ export const WEAPON_SKILL_UNLISTED_TEXT = "This weapon's catalog entry lists no 
 /** Fixed text shown when a weapon's skill is unknown: the catalog row lists none, or the weapon is not in the catalog. */
 export function weaponSkillNotice(hasCatalogRow: boolean): string {
   return hasCatalogRow ? WEAPON_SKILL_UNLISTED_TEXT : WEAPON_SKILL_UNKNOWN_TEXT;
-}
-
-/** Melee Weapon, Brawling and Martial Arts are DEX skills; ranged attacks use REF. */
-export function attackStatName(kind: AttackKind): 'DEX' | 'REF' {
-  return kind === 'ranged' ? 'REF' : 'DEX';
 }
 
 /** Level of the character skill with this name (case-insensitive, trimmed), or undefined. */
@@ -228,4 +224,161 @@ export function parseRepairAmount(text: string): number | undefined | null {
   if (trimmed === '') return undefined;
   const n = Number(trimmed);
   return Number.isInteger(n) && n >= 1 && n <= MAX_REPAIR_AMOUNT ? n : null;
+}
+
+// ── Encounters (#272) ───────────────────────────────────────────────────────
+
+/** Default target: a player attacker targets the first non-defeated NPC, an NPC attacker the player; null if none. */
+export function defaultTarget(view: EncounterView | null, attackerId: string): CombatantView | null {
+  if (!view) return null;
+  const attacker = view.combatants.find((c) => c.id === attackerId);
+  if (!attacker) return null;
+  const wanted = attacker.kind === 'player' ? 'npc' : 'player';
+  return view.combatants.find((c) => c.kind === wanted && !c.defeated && c.id !== attackerId) ?? null;
+}
+
+export interface AttackRequestInput {
+  campaignId: string;
+  encounterId: string;
+  attackerId: string;
+  targetId: string;
+  kind: AttackKind;
+  damage: string;
+  location: 'head' | 'body';
+  /** Ranged only: one of RANGED_WEAPON_SKILLS. */
+  weaponSkill?: string;
+  /** Ranged only. */
+  dv?: number;
+  /** Ranged only: the target dodges instead of the DV. */
+  dodge?: boolean;
+}
+
+/**
+ * `POST /api/game/attack` body. The server reads the attacker's STAT/skill and the defender's values itself, so none
+ * are sent; `weapon_skill`, `dv` and `dodge` are sent for ranged attacks only.
+ */
+export function attackBody(i: AttackRequestInput): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    campaign_id: i.campaignId,
+    encounter_id: i.encounterId,
+    attacker_id: i.attackerId,
+    target_id: i.targetId,
+    weapon_damage: i.damage,
+    location: i.location,
+    attack_kind: i.kind,
+  };
+  if (i.kind === 'ranged') {
+    body.weapon_skill = i.weaponSkill;
+    body.dv = i.dv;
+    body.dodge = i.dodge === true;
+  }
+  return body;
+}
+
+/** "1d10(7)+crit(4) + 8 + 5 = 24" for a pool roll; `roll <total>` without dice. */
+export function poolBreakdown(p: {
+  d10Roll?: number; explodingD10?: number; penaltyD10?: number; stat?: number; skill?: number; modifier?: number;
+}, total: number | undefined): string {
+  if (p.d10Roll === undefined) return `roll ${total ?? '?'}`;
+  return `1d10(${p.d10Roll})${p.explodingD10 ? `+crit(${p.explodingD10})` : ''}${p.penaltyD10 ? `-fumble(${p.penaltyD10})` : ''}`
+    + ` + ${p.stat ?? '?'} + ${p.skill ?? '?'}${p.modifier ? ` ${p.modifier}` : ''} = ${total ?? '?'}`;
+}
+
+/** The defender's side of an attack result as one line; null for a result without a defense (pre-#272 shape). */
+export function defenseLogText(result: Pick<CombatResult, 'defense' | 'attack'>): string | null {
+  const d = result.defense;
+  if (!d) return null;
+  if (d.mode === 'dv') return `Defense: DV ${d.dv ?? result.attack.dv}`;
+  const label = d.mode === 'dodge' ? 'Dodge' : 'Defense';
+  return `${label}: ${poolBreakdown(d, d.total)} (DEX + Evasion)`;
+}
+
+/** Skills the Add NPC dialog offers (one weapon skill per NPC; Evasion has its own field). */
+export const NPC_DIALOG_SKILLS = [...RANGED_WEAPON_SKILLS, 'Melee Weapon', 'Brawling', 'Martial Arts'] as const;
+
+export interface NpcDialogFields {
+  name: string;
+  hp: string;
+  initiative: string;
+  headSp: string;
+  bodySp: string;
+  ref: string;
+  dex: string;
+  body: string;
+  evasion: string;
+  /** '' = no weapon skill. */
+  weaponSkill: string;
+  weaponSkillLevel: string;
+}
+
+export interface NpcDialogInput {
+  name: string;
+  hp_max: number;
+  stats: Record<string, number>;
+  skills: Record<string, number>;
+  armor: { head: { current: number; max: number }; body: { current: number; max: number } };
+}
+
+export type NpcDialogResult = { ok: true; input: NpcDialogInput; initiative: number } | { ok: false; error: string };
+
+/** Integer in [min, max] from a text field (digits only, at most 3); null otherwise. */
+function strictInt(text: string, min: number, max: number): number | null {
+  const t = text.trim();
+  if (!/^\d{1,3}$/.test(t)) return null;
+  const n = Number(t);
+  return n >= min && n <= max ? n : null;
+}
+
+const rangeError = (label: string, [min, max]: readonly [number, number]) =>
+  `${label} must be a whole number between ${min} and ${max}`;
+
+/**
+ * Add NPC dialog fields -> the combatant request body plus the client-side initiative. STATs and Evasion are optional
+ * (blank = absent; the server refuses an attack that needs a missing STAT); bounds come from COMBATANT_LIMITS. Every
+ * error is fixed text.
+ */
+export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
+  const name = f.name.trim();
+  if (!name) return { ok: false, error: 'Name is required' };
+  if ([...name].length > COMBATANT_LIMITS.name) {
+    return { ok: false, error: `Name must be ${COMBATANT_LIMITS.name} characters or fewer` };
+  }
+  const hp = strictInt(f.hp, ...COMBATANT_LIMITS.hpMax);
+  if (hp === null) return { ok: false, error: rangeError('Max HP', COMBATANT_LIMITS.hpMax) };
+  const initiative = strictInt(f.initiative, 1, 30);
+  if (initiative === null) return { ok: false, error: rangeError('Initiative', [1, 30]) };
+  const headSp = strictInt(f.headSp, ...COMBATANT_LIMITS.sp);
+  if (headSp === null) return { ok: false, error: rangeError('Head SP', COMBATANT_LIMITS.sp) };
+  const bodySp = strictInt(f.bodySp, ...COMBATANT_LIMITS.sp);
+  if (bodySp === null) return { ok: false, error: rangeError('Body SP', COMBATANT_LIMITS.sp) };
+
+  const stats: Record<string, number> = {};
+  for (const [stat, text] of [['REF', f.ref], ['DEX', f.dex], ['BODY', f.body]] as const) {
+    if (text.trim() === '') continue;
+    const v = strictInt(text, ...COMBATANT_LIMITS.stat);
+    if (v === null) return { ok: false, error: rangeError(stat, COMBATANT_LIMITS.stat) };
+    stats[stat] = v;
+  }
+  const skills: Record<string, number> = {};
+  if (f.evasion.trim() !== '') {
+    const v = strictInt(f.evasion, ...COMBATANT_LIMITS.skill);
+    if (v === null) return { ok: false, error: rangeError('Evasion', COMBATANT_LIMITS.skill) };
+    skills.Evasion = v;
+  }
+  if (f.weaponSkill !== '') {
+    if (!(NPC_DIALOG_SKILLS as readonly string[]).includes(f.weaponSkill)) {
+      return { ok: false, error: 'Choose a weapon skill from the list' };
+    }
+    const v = strictInt(f.weaponSkillLevel, ...COMBATANT_LIMITS.skill);
+    if (v === null) return { ok: false, error: rangeError('Weapon skill level', COMBATANT_LIMITS.skill) };
+    skills[f.weaponSkill] = v;
+  }
+  return {
+    ok: true,
+    initiative,
+    input: {
+      name, hp_max: hp, stats, skills,
+      armor: { head: { current: headSp, max: headSp }, body: { current: bodySp, max: bodySp } },
+    },
+  };
 }

@@ -7,6 +7,7 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { CombatService } from './CombatService.js';
+import { npcAttacksPlayer } from './__fixtures__/encounter.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -125,7 +126,7 @@ describe('CombatService armor sources (#270)', () => {
   it('a body hit ablates every body source and status shows the highest', async () => {
     const { campaignId, vest, skin } = await setup();
     // d10 5: 8 + 5 + 5 = 18 vs DV13 hits; 3d6 = 15, 4 through the effective SP 11
-    const res = await service.resolveAttack(campaignId, 8, 5, '3d6', 13, 'body', seq([5, 5, 5, 5]));
+    const res = await npcAttacksPlayer(service, campaignId, { stat: 8, skill: 5 }, { weaponDamage: '3d6', dv: 13, location: 'body' }, seq([5, 5, 5, 5]));
     expect(res.attack.hit).toBe(true);
     expect(res.damage).toMatchObject({
       raw_damage: 15, armor_sp: 11, effective_sp: 11, sp_after_ablation: 10, penetrating_damage: 4,
@@ -160,7 +161,7 @@ describe('CombatService armor sources (#270)', () => {
     expect(status.armor.body_source).toEqual({ name: SKIN.name, kind: 'cyberware' });
 
     // 3d6 = 1 + 2 + 2 = 5: nothing through SP 7, no ablation
-    const res = await service.resolveAttack(campaignId, 8, 5, '3d6', 13, 'body', seq([5, 1, 2, 2]));
+    const res = await npcAttacksPlayer(service, campaignId, { stat: 8, skill: 5 }, { weaponDamage: '3d6', dv: 13, location: 'body' }, seq([5, 1, 2, 2]));
     expect(res.damage).toMatchObject({
       raw_damage: 5, armor_sp: 7, effective_sp: 7, sp_after_ablation: 7, penetrating_damage: 0, armor_source: SKIN.name,
     });
@@ -171,8 +172,9 @@ describe('CombatService armor sources (#270)', () => {
 
   it('melee halves the effective SP', async () => {
     const { campaignId, vest } = await setup();
+    // #272 opposed: 8 + 5 + 5 = 18 vs the player's DEX 7 + Evasion 0 + d10 3 = 10 hits;
     // effective ceil(11/2) = 6; 3d6 = 5 + 1 + 1 = 7, 1 through
-    const res = await service.resolveAttack(campaignId, 8, 5, '3d6', 13, 'body', seq([5, 5, 1, 1]), undefined, 'melee');
+    const res = await npcAttacksPlayer(service, campaignId, { stat: 8, skill: 5, kind: 'melee' }, { weaponDamage: '3d6', location: 'body' }, seq([5, 3, 5, 1, 1]));
     expect(res.damage).toMatchObject({ armor_sp: 11, effective_sp: 6, penetrating_damage: 1, sp_after_ablation: 10 });
     expect(res.hp_after).toBe(39);
     expect(currentSp(vest)).toBe(10);
@@ -207,7 +209,7 @@ describe('CombatService armor sources (#270)', () => {
 
   it('a campaign without a linked inventory character keeps the world-state armor path', async () => {
     const campaignId = await createCampaign();
-    const res = await service.resolveAttack(campaignId, 8, 5, '3d6', 13, 'body', seq([5, 5, 5, 5]));
+    const res = await npcAttacksPlayer(service, campaignId, { stat: 8, skill: 5 }, { weaponDamage: '3d6', dv: 13, location: 'body' }, seq([5, 5, 5, 5]));
     expect(res.damage).toMatchObject({ armor_sp: 11, effective_sp: 11, sp_after_ablation: 10, penetrating_damage: 4, armor_source: null });
     expect(res.damage?.ablated).toEqual([]);
     expect(readState(campaignId).character?.armor?.body_sp).toEqual({ current: 10, max: 11 });
