@@ -310,7 +310,6 @@ export const NPC_DIALOG_SKILLS = [...RANGED_WEAPON_SKILLS, 'Melee Weapon', 'Braw
 export interface NpcDialogFields {
   name: string;
   hp: string;
-  initiative: string;
   headSp: string;
   bodySp: string;
   ref: string;
@@ -330,7 +329,7 @@ export interface NpcDialogInput {
   armor: { head: { current: number; max: number }; body: { current: number; max: number } };
 }
 
-export type NpcDialogResult = { ok: true; input: NpcDialogInput; initiative: number } | { ok: false; error: string };
+export type NpcDialogResult = { ok: true; input: NpcDialogInput } | { ok: false; error: string };
 
 /** Integer in [min, max] from a text field (digits only, at most 3); null otherwise. */
 function strictInt(text: string, min: number, max: number): number | null {
@@ -344,7 +343,7 @@ const rangeError = (label: string, [min, max]: readonly [number, number]) =>
   `${label} must be a whole number between ${min} and ${max}`;
 
 /**
- * Add NPC dialog fields -> the combatant request body plus the client-side initiative. STATs and Evasion are optional
+ * Add NPC dialog fields -> the combatant request body (Initiative is rolled on the server, #469). STATs and Evasion are optional
  * (blank = absent; the server refuses an attack that needs a missing STAT); bounds come from COMBATANT_LIMITS. Every
  * error is fixed text.
  */
@@ -356,8 +355,6 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
   }
   const hp = strictInt(f.hp, ...COMBATANT_LIMITS.hpMax);
   if (hp === null) return { ok: false, error: rangeError('Max HP', COMBATANT_LIMITS.hpMax) };
-  const initiative = strictInt(f.initiative, 1, 30);
-  if (initiative === null) return { ok: false, error: rangeError('Initiative', [1, 30]) };
   const headSp = strictInt(f.headSp, ...COMBATANT_LIMITS.sp);
   if (headSp === null) return { ok: false, error: rangeError('Head SP', COMBATANT_LIMITS.sp) };
   const bodySp = strictInt(f.bodySp, ...COMBATANT_LIMITS.sp);
@@ -386,10 +383,21 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
   }
   return {
     ok: true,
-    initiative,
     input: {
       name, hp_max: hp, stats, skills,
       armor: { head: { current: headSp, max: headSp }, body: { current: bodySp, max: bodySp } },
     },
   };
+}
+
+/** Why Roll Initiative is disabled (fixed text), or null when it can be pressed (#469, A12). */
+export function rollInitiativeBlocker(
+  hasEncounter: boolean,
+  rows: ReadonlyArray<{ initiative: number | null; refMissing: boolean }>,
+): string | null {
+  if (!hasEncounter) return 'Start a combat first';
+  const unrolled = rows.filter((r) => r.initiative === null);
+  if (unrolled.length === 0) return 'Everyone has rolled Initiative';
+  if (unrolled.some((r) => r.refMissing)) return 'REF needed: give every combatant a REF first';
+  return null;
 }

@@ -9,9 +9,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
 });
 
 import { ApiError, apiClient } from '@/lib/api';
-import { useCombatStore, orderedCombatantIds, PLAYER_ID, npcCombatantsFromView } from './combatStore';
+import { useCombatStore, npcCombatantsFromView, queueRows } from './combatStore';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
-import type { RngFn } from '@shared/dice/index';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 const ENCOUNTER = '22222222-2222-4222-8222-222222222222';
@@ -27,154 +26,151 @@ function row(id: string, name: string, extra: Partial<CombatantView> = {}): Comb
     id, kind: 'npc', name, npc_id: null, sort: 1,
     hp: { current: 20, max: 20 },
     armor: { head: { current: 0, max: 0 }, body: { current: 0, max: 0 } },
-    stats: {}, skills: {}, critical_injuries: [], death_save_penalty: 0, defeated: false, can_dodge: false,
+    stats: { REF: 6 }, skills: {}, critical_injuries: [], death_save_penalty: 0, defeated: false, can_dodge: false,
+    initiative: null, initiative_roll: null,
     ...extra,
   };
 }
 
-function viewOf(npcs: CombatantView[]): EncounterView {
+function viewOf(npcs: CombatantView[], turn: Partial<EncounterView> = {}): EncounterView {
   return {
     id: ENCOUNTER, campaign_id: CAMPAIGN,
-    combatants: [row(PLAYER_ROW, 'V', { kind: 'player', sort: 0 }), ...npcs],
+    combatants: [row(PLAYER_ROW, 'V', { kind: 'player', sort: 0, stats: { REF: 8 } }), ...npcs],
+    round: null, active_combatant_id: null, turn_version: 0, order: [],
+    ...turn,
   };
 }
 
-/** rng returning the given values in order; throws when exhausted so unexpected rolls fail loudly. */
-function seq(...values: number[]) {
-  const queue = [...values];
-  return vi.fn((min: number, max: number) => {
-    if (queue.length === 0) throw new Error(`unexpected rng(${min}, ${max}) call`);
-    return queue.shift()!;
-  });
-}
-
-/** Adds an NPC row (id = name) with a typed initiative the way the store does after a server add. */
-function addRow(name: string, initiative: number, rng: RngFn) {
-  const s = useCombatStore.getState();
-  const rows = (s.encounter?.combatants ?? []).filter((c) => c.kind === 'npc');
-  useCombatStore.setState({ npcInitiative: new Map(s.npcInitiative).set(name, initiative) });
-  useCombatStore.getState().applyEncounter(viewOf([...rows, row(name, name)]), rng);
-}
+const rolled = (initiative: number, tie_breaks: number[] = []) => ({
+  initiative,
+  initiative_roll: { ref: 6, d10: 5, applied_modifiers: [], tie_breaks },
+});
 
 function reset() {
-  useCombatStore.setState({
-    encounter: null, npcInitiative: new Map(), combatants: [], playerInitiative: null, initiativeOrder: [],
-    tieBreaks: new Map(), round: 1, activeTurnIndex: 0, combatLog: [], error: null,
-  });
+  useCombatStore.setState({ encounter: null, combatants: [], combatLog: [], error: null });
   vi.clearAllMocks();
 }
 
-describe('combatStore initiative over the server encounter', () => {
+describe('queueRows (#469)', () => {
+  it('rows follow the server order with the active row marked; unrolled rows come last', () => {
+    const view = viewOf([
+      row('a', '[EXAMPLE] A', { sort: 1, ...rolled(9) }),
+      row('b', '[EXAMPLE] B', { sort: 2, ...rolled(15, [7]) }),
+      row('n', '[EXAMPLE] No REF', { sort: 3, stats: {} }),
+    ], { round: 1, active_combatant_id: PLAYER_ROW, turn_version: 3, order: ['b', PLAYER_ROW, 'a'] });
+    view.combatants[0] = { ...view.combatants[0], ...rolled(12) };
+    const rows = queueRows(view);
+    expect(rows.map((r) => r.id)).toEqual(['b', PLAYER_ROW, 'a', 'n']);
+    expect(rows.map((r) => r.isActive)).toEqual([false, true, false, false]);
+    expect(rows[0].tie_breaks).toEqual([7]);
+    expect(rows[3]).toMatchObject({ initiative: null, refMissing: true, kind: 'npc' });
+    expect(rows.slice(0, 3).every((r) => !r.refMissing)).toBe(true);
+    expect(queueRows(null)).toEqual([]);
+  });
+
+  it('an unrolled row with a REF is not REF-needed; defeated comes from the flag', () => {
+    const view = viewOf([row('a', '[EXAMPLE] A', { defeated: true, hp: { current: 5, max: 20 } })]);
+    const rows = queueRows(view);
+    expect(rows.map((r) => r.id)).toEqual([PLAYER_ROW, 'a']);
+    expect(rows.every((r) => !r.refMissing)).toBe(true);
+    expect(rows[1].defeated).toBe(true);
+    // the player at 0 HP is not defeated (Core PDF p.187)
+    const atZero = viewOf([]);
+    atZero.combatants[0] = { ...atZero.combatants[0], hp: { current: 0, max: 40 } };
+    expect(queueRows(atZero)[0].defeated).toBe(false);
+  });
+});
+
+describe('combatStore selector stability (A5)', () => {
   beforeEach(reset);
 
-  it('before any roll the player is last and no tie-break rng is drawn for it', () => {
-    const rng = seq();
-    addRow('Goon', 10, rng);
-    const s = useCombatStore.getState();
-    expect(s.playerInitiative).toBeNull();
-    expect(s.initiativeOrder).toEqual(['Goon']);
-    expect(orderedCombatantIds(s)).toEqual(['Goon', PLAYER_ID]);
-    expect(rng).not.toHaveBeenCalled();
-  });
-
-  it('rollPlayerInitiative(6, rng => 7) => 13 and recomputes the order', () => {
-    addRow('Slow', 10, seq());
-    const total = useCombatStore.getState().rollPlayerInitiative(6, () => 7);
-    const s = useCombatStore.getState();
-    expect(total).toBe(13);
-    expect(s.initiativeOrder).toEqual([PLAYER_ID, 'Slow']);
-    expect(orderedCombatantIds(s)).toEqual([PLAYER_ID, 'Slow']);
-  });
-
-  it('applyEncounter forwards the rng to the tie-break rolls', () => {
-    addRow('A', 15, seq());
-    const rng = seq(3, 7);
-    addRow('B', 15, rng);
-    expect(rng).toHaveBeenCalledTimes(2);
-    expect(rng).toHaveBeenCalledWith(1, 10);
-    expect(useCombatStore.getState().initiativeOrder).toEqual(['B', 'A']);
-  });
-
-  it('an NPC tied with the player breaks the tie with the injected rng (either way)', () => {
-    useCombatStore.getState().rollPlayerInitiative(6, () => 7); // 13
-    addRow('Rival', 13, seq(9, 2));
-    expect(useCombatStore.getState().initiativeOrder).toEqual(['Rival', PLAYER_ID]);
-    reset();
-    useCombatStore.getState().rollPlayerInitiative(6, () => 7);
-    addRow('Rival', 13, seq(2, 9));
-    expect(useCombatStore.getState().initiativeOrder).toEqual([PLAYER_ID, 'Rival']);
-  });
-
-  it('re-applying the same view keeps a settled tie and draws no rng', () => {
-    addRow('A', 15, seq());
-    addRow('B', 15, seq(3, 7));
-    const rng = seq();
-    useCombatStore.getState().applyEncounter(useCombatStore.getState().encounter, rng);
-    expect(rng).not.toHaveBeenCalled();
-    expect(useCombatStore.getState().initiativeOrder).toEqual(['B', 'A']);
-  });
-
-  it('adding an unrelated NPC keeps the settled tie order; a new member re-rolls the whole group', () => {
-    addRow('A', 15, seq());
-    addRow('B', 15, seq(3, 7));
-    addRow('C', 10, seq());
-    expect(useCombatStore.getState().initiativeOrder).toEqual(['B', 'A', 'C']);
-    addRow('D', 15, seq(9, 1, 5)); // group order A, B, D: A 9, B 1, D 5
-    expect(useCombatStore.getState().initiativeOrder).toEqual(['A', 'D', 'B', 'C']);
-  });
-
-  it('an NPC row without a typed initiative is listed after the ordered ones', () => {
-    addRow('A', 12, seq());
-    useCombatStore.getState().applyEncounter(viewOf([row('A', 'A'), row('Fresh', 'Fresh')]));
-    const s = useCombatStore.getState();
-    expect(s.combatants.find((c) => c.id === 'Fresh')?.initiative).toBeNull();
-    expect(s.initiativeOrder).toEqual(['A']);
-    expect(orderedCombatantIds(s)).toEqual(['A', 'Fresh', PLAYER_ID]);
-  });
-
-  it('a vanished row drops its initiative and tie-breaks', () => {
-    addRow('A', 15, seq());
-    addRow('B', 15, seq(3, 7));
-    useCombatStore.getState().applyEncounter(viewOf([row('B', 'B')]));
-    const s = useCombatStore.getState();
-    expect(s.initiativeOrder).toEqual(['B']);
-    expect(s.npcInitiative.has('A')).toBe(false);
-    expect(s.tieBreaks.has('A')).toBe(false);
-    expect(s.combatants.map((c) => c.id)).toEqual(['B']);
+  it('two reads with no state change give the same encounter reference', () => {
+    useCombatStore.getState().applyEncounter(viewOf([row('a', '[EXAMPLE] A')]));
+    const first = useCombatStore.getState().encounter;
+    const second = useCombatStore.getState().encounter;
+    expect(first).toBe(second);
+    useCombatStore.getState().addLogEntry('[EXAMPLE] unrelated');
+    expect(useCombatStore.getState().encounter).toBe(first);
   });
 });
 
 describe('npcCombatantsFromView', () => {
-  it('maps NPC rows only, armor current SP and HP onto the tracker shape', () => {
+  it('maps NPC rows only, armor current SP, HP and the server Initiative onto the tracker shape', () => {
     const view = viewOf([row('N', 'Goon', {
-      hp: { current: 7, max: 30 }, defeated: true,
+      hp: { current: 7, max: 30 }, defeated: true, initiative: 14,
       armor: { head: { current: 4, max: 7 }, body: { current: 11, max: 11 } },
     }), row('X', 'No HP', { hp: null })]);
-    expect(npcCombatantsFromView(view, new Map([['N', 14]]))).toEqual([
+    expect(npcCombatantsFromView(view)).toEqual([
       { id: 'N', name: 'Goon', hp: { current: 7, max: 30 }, armor: { head_sp: 4, body_sp: 11 }, initiative: 14, isPlayer: false, defeated: true },
       { id: 'X', name: 'No HP', hp: { current: 0, max: 0 }, armor: { head_sp: 0, body_sp: 0 }, initiative: null, isPlayer: false, defeated: false },
     ]);
-    expect(npcCombatantsFromView(null, new Map())).toEqual([]);
+    expect(npcCombatantsFromView(null)).toEqual([]);
   });
 });
 
 describe('combatStore server calls', () => {
   beforeEach(reset);
 
-  it('addNpc starts an encounter when none, posts the row and keys the initiative by the server id', async () => {
+  it('addNpc starts an encounter when none and posts the row without an initiative key', async () => {
     const added = row('44444444-4444-4444-8444-444444444444', 'Goon');
     api.post.mockImplementation(async (path: string) => {
       if (path === '/api/game/encounter') return { encounter: viewOf([]) };
       return { combatant: added };
     });
     api.get.mockResolvedValue({ encounter: viewOf([added]) });
-    const ok = await useCombatStore.getState().addNpc(CAMPAIGN, { name: 'Goon', hp_max: 20 }, 12);
+    const ok = await useCombatStore.getState().addNpc(CAMPAIGN, { name: 'Goon', hp_max: 20 });
     expect(ok).toBe(true);
     expect(api.post).toHaveBeenNthCalledWith(1, '/api/game/encounter', { campaign_id: CAMPAIGN });
     expect(api.post).toHaveBeenNthCalledWith(2, `/api/game/encounter/${CAMPAIGN}/combatants`, { name: 'Goon', hp_max: 20 });
-    const s = useCombatStore.getState();
-    expect(s.npcInitiative.get(added.id)).toBe(12);
-    expect(s.combatants.map((c) => [c.id, c.initiative])).toEqual([[added.id, 12]]);
+    expect(Object.hasOwn(api.post.mock.calls[1][1] as object, 'initiative')).toBe(false);
+    expect(useCombatStore.getState().combatants.map((c) => [c.id, c.initiative])).toEqual([[added.id, null]]);
+  });
+
+  it('rollInitiative posts the modifiers and applies the returned view', async () => {
+    const after = viewOf([row('a', '[EXAMPLE] A', rolled(11))], { round: 1, active_combatant_id: 'a', turn_version: 1, order: ['a', PLAYER_ROW] });
+    api.post.mockResolvedValue({ encounter: after });
+    const term = { source: 'manual' as const, label: '[EXAMPLE] Ambushed', value: -2 };
+    await useCombatStore.getState().rollInitiative(CAMPAIGN, [term]);
+    expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/initiative`, { modifiers: [term] });
+    expect(useCombatStore.getState().encounter).toBe(after);
+    await useCombatStore.getState().rollInitiative(CAMPAIGN);
+    expect(api.post).toHaveBeenLastCalledWith(`/api/game/encounter/${CAMPAIGN}/initiative`, {});
+  });
+
+  it('nextTurn posts the compare-and-swap body from the stored view', async () => {
+    const before = viewOf([row('a', '[EXAMPLE] A', rolled(11))], { round: 1, active_combatant_id: PLAYER_ROW, turn_version: 3, order: [PLAYER_ROW, 'a'] });
+    useCombatStore.getState().applyEncounter(before);
+    const after = { ...before, active_combatant_id: 'a', turn_version: 4 };
+    api.post.mockResolvedValue({ encounter: after });
+    await useCombatStore.getState().nextTurn(CAMPAIGN);
+    expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/next-turn`, {
+      expected_active_id: PLAYER_ROW, expected_version: 3,
+    });
+    expect(useCombatStore.getState().encounter).toBe(after);
+  });
+
+  it('nextTurn: a 409 TURN_CHANGED re-fetches silently; another 409 or a 500 sets the error', async () => {
+    const before = viewOf([], { round: 1, active_combatant_id: PLAYER_ROW, turn_version: 3, order: [PLAYER_ROW] });
+    const fresh = { ...before, turn_version: 5 };
+    useCombatStore.getState().applyEncounter(before);
+    api.post.mockRejectedValue(new ApiError(409, 'The turn has already changed'));
+    api.get.mockResolvedValue({ encounter: fresh });
+    await useCombatStore.getState().nextTurn(CAMPAIGN);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(useCombatStore.getState().error).toBeNull();
+    expect(useCombatStore.getState().encounter).toBe(fresh);
+
+    api.get.mockClear();
+    api.post.mockRejectedValue(new ApiError(409, 'No combatant can take a turn'));
+    await useCombatStore.getState().nextTurn(CAMPAIGN);
+    expect(api.get).not.toHaveBeenCalled();
+    expect(useCombatStore.getState().error).toBe('No combatant can take a turn');
+
+    useCombatStore.setState({ error: null });
+    api.post.mockRejectedValue(new ApiError(500, 'Internal server error'));
+    await useCombatStore.getState().nextTurn(CAMPAIGN);
+    expect(api.get).not.toHaveBeenCalled();
+    expect(useCombatStore.getState().error).toBe('Internal server error');
   });
 
   it('damageNpc sends PATCH {hp_current: 0} and the row stays not defeated', async () => {
@@ -197,13 +193,12 @@ describe('combatStore server calls', () => {
   });
 
   it('removeNpc sends DELETE and re-reads the encounter', async () => {
-    addRow('A', 15, seq());
+    useCombatStore.getState().applyEncounter(viewOf([row('A', 'A')]));
     api.delete.mockResolvedValue(undefined);
     api.get.mockResolvedValue({ encounter: viewOf([]) });
     await useCombatStore.getState().removeNpc(CAMPAIGN, 'A');
     expect(api.delete).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/A`);
     expect(useCombatStore.getState().combatants).toEqual([]);
-    expect(useCombatStore.getState().npcInitiative.size).toBe(0);
   });
 
   it('a failed PATCH sets the error text', async () => {
@@ -214,9 +209,8 @@ describe('combatStore server calls', () => {
     expect(useCombatStore.getState().error).toBe('Combatant is defeated');
   });
 
-  it('startCombat ends the active encounter, starts a new one and clears the initiative', async () => {
-    useCombatStore.getState().rollPlayerInitiative(6, () => 7);
-    addRow('A', 15, seq());
+  it('startCombat ends the active encounter and starts a new one (Initiative not rolled)', async () => {
+    useCombatStore.getState().applyEncounter(viewOf([row('A', 'A', rolled(15))], { round: 2, active_combatant_id: 'A', turn_version: 6, order: ['A'] }));
     api.post.mockImplementation(async (path: string) =>
       (path === '/api/game/encounter' ? { encounter: { ...viewOf([]), id: '55555555-5555-4555-8555-555555555555' } } : { encounter: null }));
     await useCombatStore.getState().startCombat(CAMPAIGN);
@@ -224,27 +218,22 @@ describe('combatStore server calls', () => {
     expect(api.post).toHaveBeenNthCalledWith(2, '/api/game/encounter', { campaign_id: CAMPAIGN });
     const s = useCombatStore.getState();
     expect(s.encounter?.id).toBe('55555555-5555-4555-8555-555555555555');
-    expect(s.playerInitiative).toBeNull();
-    expect(s.initiativeOrder).toEqual([]);
-    expect(s.npcInitiative.size).toBe(0);
+    expect(s.encounter?.round).toBeNull();
+    expect(s.combatants).toEqual([]);
   });
 
   it('endCombat treats a 404 (no active encounter) as ended and clears the tracker', async () => {
-    useCombatStore.getState().rollPlayerInitiative(6, () => 7);
-    addRow('Rival', 13, seq(9, 2));
+    useCombatStore.getState().applyEncounter(viewOf([row('Rival', 'Rival', rolled(13))], { round: 1, active_combatant_id: 'Rival', turn_version: 1, order: ['Rival'] }));
     api.post.mockRejectedValue(new ApiError(404, 'Encounter not found'));
     await useCombatStore.getState().endCombat(CAMPAIGN);
     const s = useCombatStore.getState();
     expect(s.error).toBeNull();
     expect(s.encounter).toBeNull();
-    expect(s.playerInitiative).toBeNull();
-    expect(s.initiativeOrder).toEqual([]);
-    expect(s.tieBreaks.size).toBe(0);
     expect(s.combatants).toEqual([]);
   });
 
   it('endCombat keeps the encounter when the end fails for another reason', async () => {
-    addRow('A', 15, seq());
+    useCombatStore.getState().applyEncounter(viewOf([row('A', 'A')]));
     api.post.mockRejectedValue(new ApiError(500, 'Internal server error'));
     await useCombatStore.getState().endCombat(CAMPAIGN);
     const s = useCombatStore.getState();

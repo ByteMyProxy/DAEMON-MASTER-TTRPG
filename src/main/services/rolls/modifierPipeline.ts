@@ -52,7 +52,7 @@ const PROVIDER_TERM_DROPPED = '[modifiers] provider term out of bounds dropped';
  * A provider term rebuilt from exactly `{source, label, value[, stack_group]}`, or null when it fails the term bounds
  * (integer -10..10, a source of the fixed set, a non-blank label capped at 60 code points).
  */
-function checkedProviderTerm(t: RollModifier): RollModifier | null {
+export function checkedProviderTerm(t: RollModifier): RollModifier | null {
   if (typeof t !== 'object' || t === null) return null;
   const source = ROLL_MODIFIER_SOURCES.find(s => s === t.source);
   const label = cleanModifierLabel(t.label);

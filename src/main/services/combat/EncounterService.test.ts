@@ -287,7 +287,7 @@ describe('EncounterService (#272)', () => {
     db.close();
     db = new DatabaseService(path.join(ROOT, 'test.sqlite'));
     svc = new EncounterService(db);
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(42);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(43);
     expect(svc.getActive(c)?.id).toBe(enc.id);
   });
 });

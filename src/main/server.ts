@@ -937,5 +937,5 @@ if (!isTestRun) {
   });
 }
 
-export { app, db, campaignManager, sessionManager, combatService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService };
+export { app, db, campaignManager, sessionManager, combatService, encounterService, reputationService, renderingService, consequenceService, netrunningService, missionService, characterManager, chromadb, pdfExtractor, markdownExtractor, vectorService, llmClient, entityExtractor, ragSearch, gameDataService, inventoryService, chatService, ipService };
 export default app;

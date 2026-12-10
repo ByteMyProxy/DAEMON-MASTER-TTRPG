@@ -10,6 +10,11 @@
  *
  * Every combatant query is scoped by campaign through `encounters.campaign_id` and the active status; NPC-column
  * writes carry `AND kind = 'npc'`. Errors are fixed text; Ajv text and row data are never echoed.
+ *
+ * #469 (plan .omc/02_plans/resolved/issue-469.md Phase 2, schema v43): Initiative and the turn state. Every turn method
+ * runs in one `db.transaction` with no `await`; every turn UPDATE is scoped by the encounter id resolved from the
+ * campaign inside that transaction and bumps `turn_version` in the same statement. `rng` is always a method parameter
+ * (default CSPRNG), never request data or module state.
  */
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
@@ -18,11 +23,19 @@ import { ConflictError, NotFoundError, ValidationError } from '../../../shared/e
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { stripInvisible, capCodePoints } from '../../../shared/utils/displayText.js';
 import {
-  COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, cleanCombatantSkills, cleanCombatantStats,
+  COMBATANT_LIMITS, DODGE_MIN_REF, ENCOUNTER_ERRORS, INITIATIVE_LIMITS, TURN_ERRORS, cleanCombatantSkills, cleanCombatantStats,
 } from '../../../shared/combat/combatants.js';
+import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
+import type { QueueEntry } from '../../../shared/combat/rules.js';
+import { defaultRng, rollPool } from '../../../shared/dice/index.js';
+import type { RngFn } from '../../../shared/dice/index.js';
+import { sumModifiers } from '../../../shared/dice/modifiers.js';
+import type { RollModifier } from '../../../shared/dice/modifiers.js';
+import { MODIFIER_PROVIDERS, buildAppliedModifiers, checkedProviderTerm } from '../rolls/modifierPipeline.js';
+import type { ModifierRegistry } from '../rolls/modifierPipeline.js';
 import { validateNewCombatant, validatePatchCombatant } from '../../../shared/schemas/encounter.js';
 import type { CombatantInput } from '../../../shared/schemas/encounter.js';
-import type { CombatantArmor, CombatantView, EncounterView } from '../../../shared/types/combat.js';
+import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll } from '../../../shared/types/combat.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
@@ -46,7 +59,25 @@ interface CombatantRow {
   death_save_penalty: unknown;
   defeated: unknown;
   sort: number;
+  initiative: unknown;
+  initiative_roll: unknown;
 }
+
+/** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
+interface TurnState {
+  id: string;
+  campaign_id: string;
+  round: number | null;
+  active: string | null;
+  version: number;
+}
+
+/** `turn_version` refuses to grow past this (409 TURN_LIMIT; S7). */
+const TURN_VERSION_MAX = 2147483647;
+const RECORD_INVALID_LOG = '[encounter] initiative record invalid';
+const TIE_FAIL_SAFE = '[encounter] initiative tie fail-safe';
+const INITIATIVE_OUT_OF_RANGE = '[encounter] initiative out of range';
+const RECORD_KEYS: ReadonlySet<string> = new Set(['ref', 'd10', 'exploding_d10', 'penalty_d10', 'applied_modifiers', 'tie_breaks']);
 
 /** The hit columns `withNpcTarget`'s callback may write (values clamped again on write). */
 export interface NpcHitUpdate {
@@ -58,6 +89,8 @@ export interface NpcHitUpdate {
 
 const isIntIn = (v: unknown, lo: number, hi: number): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+
+const isInitiativeValue = (v: unknown): v is number => isIntIn(v, INITIATIVE_LIMITS.value[0], INITIATIVE_LIMITS.value[1]);
 
 const clampInt = (v: unknown, lo: number, hi: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.floor(v))) : lo;
@@ -103,6 +136,55 @@ function readHp(row: CombatantRow): { current: number; max: number } | null {
   return { current: Math.min(row.hp_max, Math.max(0, row.hp_current)), max: row.hp_max };
 }
 
+/**
+ * A stored Initiative record, or null. One read rule (S2): a non-string, a string over 16 KiB (checked before
+ * `JSON.parse`), unparsable JSON, a non-object, a key outside the record's, or any value outside its bounds reads as
+ * null; a non-null invalid record logs one fixed line (no row data).
+ */
+function readInitiativeRoll(json: unknown): InitiativeRoll | null {
+  if (json === null || json === undefined) return null;
+  const record = parseRecord(json);
+  if (record === null) console.warn(RECORD_INVALID_LOG);
+  return record;
+}
+
+function parseRecord(json: unknown): InitiativeRoll | null {
+  if (typeof json !== 'string' || json.length > INITIATIVE_LIMITS.recordBytes
+    || Buffer.byteLength(json, 'utf8') > INITIATIVE_LIMITS.recordBytes) return null;
+  const o = parseJsonObject(json);
+  if (o === null || Object.keys(o).some((k) => !RECORD_KEYS.has(k))) return null;
+  const ref = ownValue(o, 'ref');
+  const d10 = ownValue(o, 'd10');
+  const exploding = ownValue(o, 'exploding_d10');
+  const penalty = ownValue(o, 'penalty_d10');
+  const applied = ownValue(o, 'applied_modifiers');
+  const ties = ownValue(o, 'tie_breaks');
+  if (!isIntIn(ref, 1, 20) || !isIntIn(d10, 1, 10)) return null;
+  if (exploding !== undefined && !isIntIn(exploding, 1, 10)) return null;
+  if (penalty !== undefined && !isIntIn(penalty, 1, 10)) return null;
+  if (!Array.isArray(applied) || applied.length > INITIATIVE_LIMITS.terms) return null;
+  if (!Array.isArray(ties) || ties.length > INITIATIVE_LIMITS.tieBreaks || !ties.every(isInitiativeValue)) return null;
+  const terms: RollModifier[] = [];
+  for (const t of applied) {
+    const term = checkedProviderTerm(t as RollModifier);
+    if (term === null) return null;
+    terms.push(term);
+  }
+  const out: InitiativeRoll = { ref, d10, applied_modifiers: terms, tie_breaks: [...ties] };
+  if (exploding !== undefined) out.exploding_d10 = exploding;
+  if (penalty !== undefined) out.penalty_d10 = penalty;
+  return out;
+}
+
+/** The record as written: write caps checked first (so every written record reads back valid), else a plain Error. */
+function recordJson(record: InitiativeRoll): string {
+  if (record.applied_modifiers.length > INITIATIVE_LIMITS.terms) throw new Error(INITIATIVE_OUT_OF_RANGE);
+  if (record.tie_breaks.length > INITIATIVE_LIMITS.tieBreaks) throw new Error(TIE_FAIL_SAFE);
+  const json = JSON.stringify(record);
+  if (Buffer.byteLength(json, 'utf8') > INITIATIVE_LIMITS.recordBytes) throw new Error(INITIATIVE_OUT_OF_RANGE);
+  return json;
+}
+
 function toView(row: CombatantRow): CombatantView {
   const stats = cleanCombatantStats(parseJsonObject(row.stats));
   const ref = stats.REF;
@@ -120,7 +202,28 @@ function toView(row: CombatantRow): CombatantView {
     death_save_penalty: clampInt(row.death_save_penalty, 0, MAX_RUNNING_PENALTY),
     defeated: row.defeated === 1,
     can_dodge: ref !== undefined && ref >= DODGE_MIN_REF,
+    initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
+    initiative_roll: readInitiativeRoll(row.initiative_roll),
   };
+}
+
+/** Queue entries of the rolled views (an invalid record orders with no tie-breaks). */
+function queueEntries(views: readonly CombatantView[]): QueueEntry[] {
+  const out: QueueEntry[] = [];
+  for (const v of views) {
+    if (v.initiative !== null) out.push({ id: v.id, initiative: v.initiative, tie_breaks: v.initiative_roll?.tie_breaks ?? [], sort: v.sort });
+  }
+  return out;
+}
+
+/** Ids that can take a turn: rolled and not defeated (HP 0 is not defeated, Core PDF p.187), minus `except`. */
+function eligibleIds(views: readonly CombatantView[], except?: string): Set<string> {
+  return new Set(views.filter((v) => v.initiative !== null && !v.defeated && v.id !== except).map((v) => v.id));
+}
+
+/** The stored active id when it names a row of `views`, else null (A11). */
+function liveActive(state: TurnState, views: readonly CombatantView[]): string | null {
+  return state.active !== null && views.some((v) => v.id === state.active) ? state.active : null;
 }
 
 /** A plain JSON copy of a validated map (own keys only, through an `Object.create(null)` map). */
@@ -140,7 +243,13 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 }
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
-  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort`;
+  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll`;
+
+/** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
+export interface InitiativeInput {
+  playerRef: number | null;
+  playerTerms: readonly RollModifier[];
+}
 
 export class EncounterService {
   private readonly db: Database.Database;
@@ -175,14 +284,49 @@ export class EncounterService {
     return row;
   }
 
-  /** The campaign's active encounter with its combatants (insertion order), or null. */
-  getActive(campaignId: string): EncounterView | null {
-    const encounterId = this.activeEncounterId(campaignId);
-    if (encounterId === null) return null;
+  /** The active encounter's turn state (scoped by campaign and status), or null. */
+  private turnState(campaignId: string): TurnState | null {
+    const row = this.db.prepare(`SELECT id, campaign_id, round, active_combatant_id, turn_version FROM encounters
+      WHERE campaign_id = ? AND status = 'active'`).get(campaignId) as
+      { id: string; campaign_id: string; round: unknown; active_combatant_id: unknown; turn_version: unknown } | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      campaign_id: row.campaign_id,
+      round: isIntIn(row.round, 1, Number.MAX_SAFE_INTEGER) ? row.round : null,
+      active: typeof row.active_combatant_id === 'string' ? row.active_combatant_id : null,
+      version: isIntIn(row.turn_version, 0, TURN_VERSION_MAX) ? row.turn_version : TURN_VERSION_MAX,
+    };
+  }
+
+  private requireTurnState(campaignId: string): TurnState {
+    const state = this.turnState(campaignId);
+    if (state === null) throw new NotFoundError('Encounter');
+    return state;
+  }
+
+  /** Combatant views of the encounter of `state` (insertion order). */
+  private views(state: TurnState): CombatantView[] {
     const rows = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
       JOIN encounters e ON e.id = c.encounter_id AND e.campaign_id = ? AND e.status = 'active'
-      WHERE c.encounter_id = ? ORDER BY c.sort, c.id`).all(campaignId, encounterId) as CombatantRow[];
-    return { id: encounterId, campaign_id: campaignId, combatants: rows.map(toView) };
+      WHERE c.encounter_id = ? ORDER BY c.sort, c.id`).all(state.campaign_id, state.id) as CombatantRow[];
+    return rows.map(toView);
+  }
+
+  /** The campaign's active encounter with its combatants (insertion order) and turn state, or null. */
+  getActive(campaignId: string): EncounterView | null {
+    const state = this.turnState(campaignId);
+    if (state === null) return null;
+    const combatants = this.views(state);
+    return {
+      id: state.id,
+      campaign_id: campaignId,
+      combatants,
+      round: state.round,
+      active_combatant_id: liveActive(state, combatants),
+      turn_version: state.version,
+      order: queueOrder(queueEntries(combatants)),
+    };
   }
 
   /** 404 `Encounter` unless `encounterId` is this campaign's active encounter (an ended or foreign one included). */
@@ -226,7 +370,13 @@ export class EncounterService {
     if (result.changes === 0) throw new NotFoundError('Encounter');
   }
 
-  addNpc(campaignId: string, input: unknown): CombatantView {
+  /**
+   * Add an NPC. Once Initiative has been rolled (`round` set), an NPC with REF rolls in the same transaction (provider
+   * terms only) and slots by value: after the active row it acts this round, else next round; the active row is
+   * unchanged. Tie re-rolls of other rows use their stored record; the player's REF is not read here, so a tie that
+   * needs a re-roll of an invalid player record refuses 409 INITIATIVE_REF_MISSING (rolled back). Then `ensureActive`.
+   */
+  addNpc(campaignId: string, input: unknown, rng: RngFn = defaultRng, registry: ModifierRegistry = MODIFIER_PROVIDERS): CombatantView {
     if (!validateNewCombatant(input)) throw new ValidationError(INVALID);
     const name = cleanName(input.name);
     if (!name) throw new ValidationError(INVALID);
@@ -256,6 +406,19 @@ export class EncounterService {
         VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?)`).run(
         id, encId, name, input.npc_id ?? null, mapJson(input.stats), mapJson(input.skills), hpCurrent, hpMax,
         JSON.stringify(armor), (top ?? 0) + 1, now());
+      const state = this.requireTurnState(campaignId);
+      if (state.round !== null) {
+        const ref = initiativeRef(input.stats);
+        if (ref !== null) {
+          const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
+          this.rollOne(state, row, ref, [], rng, registry);
+          this.settleAndWrite(state, (cid) => {
+            const v = this.views(state).find((x) => x.id === cid);
+            return v !== undefined && v.kind === 'npc' ? initiativeRef(v.stats) : null;
+          }, rng);
+        }
+        this.ensureActive(state);
+      }
       return encId;
     })();
     return this.getCombatant(campaignId, encounterId, id);
@@ -273,6 +436,7 @@ export class EncounterService {
         if (Object.keys(input).some((k) => k !== 'defeated')) throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
         this.db.prepare("UPDATE encounter_combatants SET defeated = ? WHERE id = ? AND encounter_id = ? AND kind = 'player'")
           .run(input.defeated ? 1 : 0, row.id, row.encounter_id);
+        this.afterDefeatChange(campaignId, row, input.defeated);
         return row.encounter_id;
       }
 
@@ -300,6 +464,7 @@ export class EncounterService {
       if (input.defeated !== undefined) { set.push('defeated = ?'); values.push(input.defeated ? 1 : 0); }
       this.db.prepare(`UPDATE encounter_combatants SET ${set.join(', ')} WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
         .run(...values, row.id, row.encounter_id);
+      this.afterDefeatChange(campaignId, row, input.defeated);
       return row.encounter_id;
     })();
     return this.getCombatant(campaignId, encounterId, id);
@@ -310,8 +475,193 @@ export class EncounterService {
     this.db.transaction(() => {
       const row = this.requireCombatantRow(campaignId, id);
       if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+      this.moveActiveFrom(this.requireTurnState(campaignId), row.id);
       this.db.prepare("DELETE FROM encounter_combatants WHERE id = ? AND encounter_id = ? AND kind = 'npc'").run(row.id, row.encounter_id);
     })();
+  }
+
+  // ── #469 Initiative and turns ────────────────────────────────────────────
+
+  /**
+   * Roll Initiative for every row not yet rolled (REF + 1d10 + the `initiative` terms, Core PDF p.127-128; criticals
+   * per FAQ p.2 through `rollPool`). The player rolls with `input.playerRef` and the request terms; NPCs with their row
+   * REF and provider terms only. Any row to roll without REF -> 409 INITIATIVE_REF_MISSING before any write (never a
+   * default). Ties are settled (`settleAndWrite`); the first roll sets round 1; then `ensureActive`.
+   */
+  rollInitiative(
+    campaignId: string, input: InitiativeInput, rng: RngFn = defaultRng, registry: ModifierRegistry = MODIFIER_PROVIDERS,
+  ): EncounterView {
+    this.db.transaction(() => {
+      const state = this.requireTurnState(campaignId);
+      this.checkVersionRoom(state);
+      const rows = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
+        JOIN encounters e ON e.id = c.encounter_id AND e.campaign_id = ? AND e.status = 'active'
+        WHERE c.encounter_id = ? AND c.initiative IS NULL ORDER BY c.sort, c.id`).all(campaignId, state.id) as CombatantRow[];
+      const refs = rows.map((row) => row.kind === 'player' ? input.playerRef : initiativeRef(cleanCombatantStats(parseJsonObject(row.stats))));
+      if (refs.some((r) => r === null)) throw new ConflictError(TURN_ERRORS.INITIATIVE_REF_MISSING);
+      rows.forEach((row, i) => this.rollOne(state, row, refs[i] as number, row.kind === 'player' ? input.playerTerms : [], rng, registry));
+      this.settleAndWrite(state, (id) => {
+        const v = this.views(state).find((x) => x.id === id);
+        if (v === undefined) return null;
+        return v.kind === 'player' ? input.playerRef : initiativeRef(v.stats);
+      }, rng);
+      if (state.round === null) this.writeTurn(state, state.active, 1);
+      this.ensureActive(state);
+    })();
+    return this.getActive(campaignId) as EncounterView;
+  }
+
+  /**
+   * End the active turn: compare-and-swap on the expected active id and version (`null` matches only no active row),
+   * then the next rolled, not defeated combatant in queue order; past the end it wraps to round + 1.
+   * 409: INITIATIVE_NOT_ROLLED, TURN_CHANGED, NO_ELIGIBLE_COMBATANT, TURN_LIMIT.
+   */
+  nextTurn(campaignId: string, expected: { activeId: string | null; version: number }): EncounterView {
+    this.db.transaction(() => {
+      const state = this.requireTurnState(campaignId);
+      if (state.round === null) throw new ConflictError(TURN_ERRORS.INITIATIVE_NOT_ROLLED);
+      const views = this.views(state);
+      if (liveActive(state, views) !== expected.activeId || state.version !== expected.version) {
+        throw new ConflictError(TURN_ERRORS.TURN_CHANGED);
+      }
+      if (!this.advance(state, views)) throw new ConflictError(TURN_ERRORS.NO_ELIGIBLE_COMBATANT);
+    })();
+    return this.getActive(campaignId) as EncounterView;
+  }
+
+  /** The combatant whose turn it is in the campaign's active encounter, or null. For the Netrunning epic's NET turns. */
+  activeCombatant(campaignId: string): CombatantView | null {
+    const state = this.turnState(campaignId);
+    if (state === null || state.active === null) return null;
+    const row = this.combatantRow(campaignId, state.id, state.active);
+    return row ? toView(row) : null;
+  }
+
+  /** True only when `combatantId` is the active combatant of the campaign's active encounter (Netrunning epic hook). */
+  isActiveCombatant(campaignId: string, combatantId: string): boolean {
+    return this.activeCombatant(campaignId)?.id === combatantId;
+  }
+
+  /**
+   * Netrunning epic hook (A4): when a NET turn ends, the netrunner's queue turn ends too. In one transaction, if the
+   * stored active id equals `combatantId`, advance exactly like next-turn (same rules, version bump) and return the
+   * view; else null and nothing written.
+   */
+  endTurnIfActive(campaignId: string, combatantId: string): EncounterView | null {
+    const advanced = this.db.transaction((): boolean => {
+      const state = this.turnState(campaignId);
+      if (state === null || state.round === null) return false;
+      const views = this.views(state);
+      if (liveActive(state, views) !== combatantId) return false;
+      return this.advance(state, views);
+    })();
+    return advanced ? this.getActive(campaignId) : null;
+  }
+
+  /** 409 TURN_LIMIT when `turn_version` cannot grow (S7). */
+  private checkVersionRoom(state: TurnState): void {
+    if (state.version >= TURN_VERSION_MAX) throw new ConflictError(TURN_ERRORS.TURN_LIMIT);
+  }
+
+  /**
+   * Write `active_combatant_id` and `round`, bumping `turn_version`; compare-and-swap on the version this transaction
+   * read (0 changes -> 409 TURN_CHANGED). `state` is updated in place.
+   */
+  private writeTurn(state: TurnState, active: string | null, round: number | null): void {
+    this.checkVersionRoom(state);
+    const result = this.db.prepare(`UPDATE encounters SET active_combatant_id = ?, round = ?, turn_version = turn_version + 1,
+      updated_at = ? WHERE id = ? AND campaign_id = ? AND status = 'active' AND turn_version = ?`)
+      .run(active, round, now(), state.id, state.campaign_id, state.version);
+    if (result.changes === 0) throw new ConflictError(TURN_ERRORS.TURN_CHANGED);
+    state.active = active;
+    state.round = round;
+    state.version += 1;
+  }
+
+  /** Move to the next eligible combatant after the live active one (wrap -> round + 1); false when none is eligible. */
+  private advance(state: TurnState, views: readonly CombatantView[]): boolean {
+    const next = nextInQueue(queueOrder(queueEntries(views)), eligibleIds(views), liveActive(state, views));
+    if (next.id === null) return false;
+    this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
+    return true;
+  }
+
+  /**
+   * A1: when `leavingId` (removed or defeated) is the active row, the turn passes to its successor among rolled, not
+   * defeated rows other than it (wrap -> round + 1); with none, active NULL and the round unchanged.
+   */
+  private moveActiveFrom(state: TurnState, leavingId: string): void {
+    if (state.active !== leavingId) return;
+    const views = this.views(state);
+    const next = nextInQueue(queueOrder(queueEntries(views)), eligibleIds(views, leavingId), leavingId);
+    if (next.id === null) this.writeTurn(state, null, state.round);
+    else this.writeTurn(state, next.id, (state.round ?? 1) + (next.wrapped ? 1 : 0));
+  }
+
+  /** A8: with Initiative rolled and no live active row, the first eligible row in queue order becomes active (round unchanged). */
+  private ensureActive(state: TurnState): void {
+    if (state.round === null) return;
+    const views = this.views(state);
+    if (liveActive(state, views) !== null) return;
+    const next = nextInQueue(queueOrder(queueEntries(views)), eligibleIds(views), null);
+    if (next.id !== null) this.writeTurn(state, next.id, state.round);
+  }
+
+  /** After a `defeated` PATCH: 0 -> 1 on the active row moves the turn on; 1 -> 0 (revive) runs `ensureActive`. */
+  private afterDefeatChange(campaignId: string, row: CombatantRow, defeated: boolean | undefined): void {
+    if (defeated === undefined || defeated === (row.defeated === 1)) return;
+    const state = this.requireTurnState(campaignId);
+    if (defeated) this.moveActiveFrom(state, row.id);
+    else this.ensureActive(state);
+  }
+
+  /** Roll one row's Initiative and write it (scoped by encounter id). Bounds are checked before the UPDATE. */
+  private rollOne(
+    state: TurnState, row: CombatantRow, ref: number, terms: readonly RollModifier[], rng: RngFn, registry: ModifierRegistry,
+  ): void {
+    const applied = buildAppliedModifiers('initiative', { combatant: toView(row) }, terms, registry);
+    const pool = rollPool(ref, 0, sumModifiers(applied), rng);
+    if (!isInitiativeValue(pool.total)) throw new Error(INITIATIVE_OUT_OF_RANGE);
+    const record: InitiativeRoll = { ref, d10: pool.d10Roll, applied_modifiers: applied, tie_breaks: [] };
+    if (pool.explodingD10 !== undefined) record.exploding_d10 = pool.explodingD10;
+    if (pool.penaltyD10 !== undefined) record.penalty_d10 = pool.penaltyD10;
+    this.db.prepare('UPDATE encounter_combatants SET initiative = ?, initiative_roll = ? WHERE id = ? AND encounter_id = ?')
+      .run(pool.total, recordJson(record), row.id, state.id);
+  }
+
+  /**
+   * Settle every Initiative tie of the encounter (owner ruling F-S06-001, `settleInitiativeTies`) and write the new
+   * tie-breaks. A re-roll is a full Initiative from the stored record (its REF and its term sum, A2); a row whose
+   * record is invalid re-rolls with `currentRefOf(id)` and sum 0 (null -> 409 INITIATIVE_REF_MISSING) and keeps its
+   * stored record (it orders by `sort, id` among equals). Fail-safe (Assumption 10): a 257th tie-break for any row
+   * throws a plain Error (500, one fixed log line); the transaction rolls back, there is no id fallback.
+   */
+  private settleAndWrite(state: TurnState, currentRefOf: (id: string) => number | null, rng: RngFn): void {
+    const views = this.views(state);
+    const byId = new Map(views.map((v) => [v.id, v]));
+    const entries = queueEntries(views);
+    const counts = new Map(entries.map((e) => [e.id, e.tie_breaks.length]));
+    const seqs = settleInitiativeTies(entries, (id) => {
+      const n = counts.get(id) as number;
+      if (n >= INITIATIVE_LIMITS.tieBreaks) {
+        console.error(TIE_FAIL_SAFE);
+        throw new Error(TIE_FAIL_SAFE);
+      }
+      counts.set(id, n + 1);
+      const record = byId.get(id)?.initiative_roll ?? null;
+      const ref = record !== null ? record.ref : currentRefOf(id);
+      if (ref === null) throw new ConflictError(TURN_ERRORS.INITIATIVE_REF_MISSING);
+      const total = rollPool(ref, 0, record !== null ? sumModifiers(record.applied_modifiers) : 0, rng).total;
+      if (!isInitiativeValue(total)) throw new Error(INITIATIVE_OUT_OF_RANGE);
+      return total;
+    });
+    const write = this.db.prepare('UPDATE encounter_combatants SET initiative_roll = ? WHERE id = ? AND encounter_id = ?');
+    for (const e of entries) {
+      const record = byId.get(e.id)?.initiative_roll ?? null;
+      const seq = seqs.get(e.id) as number[];
+      if (record === null || seq.length === record.tie_breaks.length) continue;
+      write.run(recordJson({ ...record, tie_breaks: seq }), e.id, state.id);
+    }
   }
 
   /**

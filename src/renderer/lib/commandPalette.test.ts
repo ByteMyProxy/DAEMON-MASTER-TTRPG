@@ -143,7 +143,7 @@ describe('buildActionIndex', () => {
     const results = buildActionIndex(false, false, noop, noop, noop, noop)
     const turn = results.find((r) => r.type === 'action' && r.label === 'Next Turn') as ActionResult | undefined
     expect(turn?.enabled).toBe(false)
-    expect(turn?.disabledReason).toBeTruthy()
+    expect(turn?.disabledReason).toBe('Initiative has not been rolled')
   })
 
   it('enables Next Turn when combatActive=true', () => {

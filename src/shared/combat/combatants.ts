@@ -41,6 +41,23 @@ export const ENCOUNTER_ERRORS = {
   NO_CHARACTER: 'No character in campaign',
 } as const;
 
+/** #469 turn and Initiative refusals (fixed text). */
+export const TURN_ERRORS = {
+  TURN_CHANGED: 'The turn has already changed',
+  INITIATIVE_NOT_ROLLED: 'Initiative has not been rolled',
+  NO_ELIGIBLE_COMBATANT: 'No combatant can take a turn',
+  INITIATIVE_REF_MISSING: 'Combatant has no REF for Initiative',
+  TURN_LIMIT: 'This encounter has reached its turn limit',
+} as const;
+
+/**
+ * Bounds of a stored Initiative (#469; invented caps, not rules): the total and every tie-break, the tie-breaks and
+ * applied terms of one record, and the record's JSON size (checked before `JSON.parse`).
+ */
+export const INITIATIVE_LIMITS = {
+  value: [-100, 100], tieBreaks: 256, terms: 24, recordBytes: 16384,
+} as const;
+
 /** Melee Weapon, Brawling and Martial Arts are DEX skills; ranged attacks use REF. */
 export function attackStatName(kind: AttackKind): 'DEX' | 'REF' {
   return kind === 'ranged' ? 'REF' : 'DEX';

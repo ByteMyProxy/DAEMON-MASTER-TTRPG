@@ -8,15 +8,14 @@ import {
   martialArtsDamageDice,
   hasCyberarm,
   hasEnhancedAntibodies,
-  orderInitiative,
+  settleInitiativeTies,
+  compareQueue,
+  queueOrder,
+  nextInQueue,
+  initiativeRef,
 } from './rules.js';
-import type { RngFn } from '../dice/index.js';
+import type { QueueEntry } from './rules.js';
 import { SYNTHETIC_CORE } from '../data/__fixtures__/syntheticCatalog.js';
-
-function seq(values: number[]): { rng: RngFn; calls: () => number } {
-  let i = 0;
-  return { rng: () => values[i++ % values.length], calls: () => i };
-}
 
 // ── 2b-14 Brawling / Martial Arts damage (Core Rulebook BODY tables) ──────────
 describe('brawlingDamageDice', () => {
@@ -66,56 +65,125 @@ describe('hasEnhancedAntibodies', () => {
   });
 });
 
-// ── 2b-16 Initiative ties ─────────────────────────────────────────────────────
-describe('orderInitiative', () => {
-  it('distinct values => descending, no rng call', () => {
-    const { rng, calls } = seq([5]);
-    expect(orderInitiative([{ id: 'a', initiative: 10 }, { id: 'b', initiative: 15 }, { id: 'c', initiative: 12 }], rng))
-      .toEqual(['b', 'c', 'a']);
-    expect(calls()).toBe(0);
+// ── #469 Initiative queue (owner ruling F-S06-001) ───────────────────────────
+/** A stub reroll returning invented totals in sequence; records which ids were re-rolled. */
+function rerolls(values: number[]): { reroll: (id: string) => number; ids: string[] } {
+  const ids: string[] = [];
+  let i = 0;
+  return { reroll: (id) => { ids.push(id); return values[Math.min(i++, values.length - 1)]; }, ids };
+}
+
+const entry = (id: string, initiative: number, tie_breaks: number[] = [], sort = 0): QueueEntry =>
+  ({ id, initiative, tie_breaks, sort });
+
+function settleOrder(entries: QueueEntry[], reroll: (id: string) => number): { seqs: Map<string, number[]>; order: string[] } {
+  const seqs = settleInitiativeTies(entries, reroll);
+  const order = queueOrder(entries.map((e) => ({ ...e, tie_breaks: seqs.get(e.id) as number[] })));
+  return { seqs, order };
+}
+
+describe('settleInitiativeTies / queueOrder', () => {
+  it('distinct values => descending; reroll never called', () => {
+    const { reroll, ids } = rerolls([5]);
+    const { order } = settleOrder([entry('a', 10), entry('b', 15), entry('c', 12)], reroll);
+    expect(order).toEqual(['b', 'c', 'a']);
+    expect(ids).toHaveLength(0);
   });
 
-  it('two tied at 15 with rng 3 then 7 => the 7 first', () => {
-    const { rng } = seq([3, 7]);
-    expect(orderInitiative([{ id: 'a', initiative: 15 }, { id: 'b', initiative: 15 }], rng)).toEqual(['b', 'a']);
-  });
+  it('three-way tie re-rolls full Initiative until it breaks', () => {
+    const { reroll, ids } = rerolls([14, 14, 17, 9, 11]);
+    const { seqs, order } = settleOrder([entry('d', 20), entry('a', 12), entry('b', 12), entry('c', 12)], reroll);
+    expect(seqs.get('a')).toEqual([14, 9]);
+    expect(seqs.get('b')).toEqual([14, 11]);
+    expect(seqs.get('c')).toEqual([17]);
+    expect(seqs.get('d')).toEqual([]);
+    expect(order).toEqual(['d', 'c', 'b', 'a']);
+    expect(ids).toEqual(['a', 'b', 'c', 'a', 'b']);
+  }, 5000);
 
-  it('three-way tie needing a second round', () => {
-    // Round 1: a 5, b 5, c 9 => c first; round 2 between a and b: a 2, b 8 => b, a.
-    const { rng } = seq([5, 5, 9, 2, 8]);
-    expect(orderInitiative(
-      [{ id: 'a', initiative: 12 }, { id: 'b', initiative: 12 }, { id: 'c', initiative: 12 }, { id: 'd', initiative: 20 }],
-      rng,
-    )).toEqual(['d', 'c', 'b', 'a']);
-  });
+  it('50 rounds of equal rolls, then a break (two and three tied)', () => {
+    const two = rerolls([...Array(100).fill(15), 16, 15]);
+    const r2 = settleOrder([entry('a', 9), entry('b', 9)], two.reroll);
+    expect(two.ids).toHaveLength(102);
+    expect(r2.seqs.get('a')).toHaveLength(51);
+    expect(r2.seqs.get('a')?.at(-1)).toBe(16);
+    expect(r2.order).toEqual(['a', 'b']);
 
-  it('rng always equal => terminates after 20 rounds in id order', () => {
-    const { rng, calls } = seq([4]);
-    expect(orderInitiative([{ id: 'z', initiative: 9 }, { id: 'm', initiative: 9 }], rng)).toEqual(['m', 'z']);
-    expect(calls()).toBe(40);
-  });
+    const three = rerolls([...Array(150).fill(15), 14, 16, 15]);
+    const r3 = settleOrder([entry('a', 9), entry('b', 9), entry('c', 9)], three.reroll);
+    expect(three.ids).toHaveLength(153);
+    expect(r3.order).toEqual(['b', 'c', 'a']);
+  }, 5000);
 
-  it('reuses settled tie-breaks when every member of the tied group has one', () => {
-    const tieBreaks = new Map<string, number[]>();
-    const first = seq([3, 7]);
-    expect(orderInitiative([{ id: 'a', initiative: 15 }, { id: 'b', initiative: 15 }], first.rng, tieBreaks)).toEqual(['b', 'a']);
-    const second = seq([9, 1]);
-    expect(orderInitiative(
-      [{ id: 'a', initiative: 15 }, { id: 'b', initiative: 15 }, { id: 'c', initiative: 4 }],
-      second.rng, tieBreaks,
-    )).toEqual(['b', 'a', 'c']);
-    expect(second.calls()).toBe(0);
-  });
+  it('1000 equal rolls, then two different, settles (the pure function has no cap)', () => {
+    const { reroll, ids } = rerolls([...Array(2000).fill(12), 3, 8]);
+    const { seqs, order } = settleOrder([entry('x', 7), entry('y', 7)], reroll);
+    expect(ids).toHaveLength(2002);
+    expect(seqs.get('x')).toHaveLength(1001);
+    expect(order).toEqual(['y', 'x']);
+  }, 5000);
 
-  it('re-rolls the whole group when a new member joins the tie', () => {
-    const tieBreaks = new Map<string, number[]>([['a', [3]], ['b', [7]]]);
-    const { rng, calls } = seq([9, 1, 5]);
-    expect(orderInitiative(
-      [{ id: 'a', initiative: 15 }, { id: 'b', initiative: 15 }, { id: 'c', initiative: 15 }],
-      rng, tieBreaks,
-    )).toEqual(['a', 'c', 'b']);
-    expect(calls()).toBe(3);
-    expect(tieBreaks.get('c')).toEqual([5]);
+  it('a newcomer reuses stored tie-breaks and never reorders settled rows', () => {
+    const { reroll, ids } = rerolls([3, 6, 2]);
+    const { seqs, order } = settleOrder([entry('a', 15, [3]), entry('b', 15, [7]), entry('c', 15)], reroll);
+    expect(seqs.get('a')).toEqual([3, 6]);
+    expect(seqs.get('c')).toEqual([3, 2]);
+    expect(seqs.get('b')).toEqual([7]);
+    expect(order).toEqual(['b', 'a', 'c']);
+    expect(ids).toEqual(['c', 'a', 'c']);
+  }, 5000);
+
+  it('settled groups re-read with no reroll call', () => {
+    const { reroll, ids } = rerolls([1]);
+    const { order } = settleOrder([entry('a', 15, [3]), entry('b', 15, [7]), entry('c', 4)], reroll);
+    expect(order).toEqual(['b', 'a', 'c']);
+    expect(ids).toHaveLength(0);
+  }, 5000);
+});
+
+describe('compareQueue', () => {
+  it('equal over the common length (a prefix) falls back to sort, id', () => {
+    expect(queueOrder([entry('b', 15, [5, 2], 1), entry('a', 15, [5], 2)])).toEqual(['b', 'a']);
+    expect(queueOrder([entry('b', 15, [5, 2], 2), entry('a', 15, [5], 1)])).toEqual(['a', 'b']);
+  });
+  it('initiative first, then tie-breaks higher first', () => {
+    expect(compareQueue(entry('a', 16), entry('b', 15, [20]))).toBeLessThan(0);
+    expect(compareQueue(entry('a', 15, [4, 9]), entry('b', 15, [4, 2]))).toBeLessThan(0);
+    expect(compareQueue(entry('a', 15, [4, 1]), entry('b', 15, [4, 2]))).toBeGreaterThan(0);
+  });
+  it('both empty falls back to sort, then id', () => {
+    expect(queueOrder([entry('z', 15, [], 3), entry('y', 15, [], 1)])).toEqual(['y', 'z']);
+    expect(queueOrder([entry('z', 15, [], 1), entry('y', 15, [], 1)])).toEqual(['y', 'z']);
+  });
+});
+
+describe('nextInQueue', () => {
+  const order = ['x', 'y', 'z'];
+  it('skips ineligible ids and wraps', () => {
+    expect(nextInQueue(order, new Set(['x', 'z']), 'x')).toEqual({ id: 'z', wrapped: false });
+    expect(nextInQueue(order, new Set(['x', 'z']), 'z')).toEqual({ id: 'x', wrapped: true });
+  });
+  it('empty eligible => null', () => {
+    expect(nextInQueue(order, new Set(), 'x')).toEqual({ id: null, wrapped: false });
+    expect(nextInQueue(order, new Set(), null)).toEqual({ id: null, wrapped: false });
+  });
+  it('unknown or null active => first eligible, no wrap', () => {
+    expect(nextInQueue(order, new Set(['y', 'z']), 'q')).toEqual({ id: 'y', wrapped: false });
+    expect(nextInQueue(order, new Set(['y', 'z']), null)).toEqual({ id: 'y', wrapped: false });
+  });
+  it('a single eligible active row wraps to itself', () => {
+    expect(nextInQueue(order, new Set(['y']), 'y')).toEqual({ id: 'y', wrapped: true });
+  });
+});
+
+describe('initiativeRef', () => {
+  it('own integer REF 1-20 only', () => {
+    expect(initiativeRef({ REF: 7 })).toBe(7);
+    expect(initiativeRef({ REF: 1 })).toBe(1);
+    expect(initiativeRef({ REF: 20 })).toBe(20);
+    for (const bad of [{ REF: 0 }, { REF: 21 }, { REF: '7' }, { REF: 7.5 }, Object.create({ REF: 7 }), null, undefined, [7], {}]) {
+      expect(initiativeRef(bad)).toBeNull();
+    }
   });
 });
 

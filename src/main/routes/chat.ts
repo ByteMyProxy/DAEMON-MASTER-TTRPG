@@ -12,6 +12,7 @@ import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
+import { capCodePoints, stripInvisible } from '../../shared/utils/displayText.js';
 
 const router = Router();
 
@@ -28,6 +29,42 @@ const BEAT_TYPE_QUERIES: Record<BeatType, string> = {
 /** Strip HTML tags from a string before injecting into AI prompts (B5). */
 function stripHtml(s: string): string {
   return s.replace(/<[^>]*>/g, '');
+}
+
+/** #469: GM `[WORLD STATE].combat` limits (invented caps). */
+const COMBAT_QUEUE_MAX = 30;
+const COMBAT_NAME_MAX = 100;
+
+/** A combatant name for the GM prompt: invisible, control and line-break characters removed (`stripInvisible`), whitespace collapsed, capped. */
+function combatName(name: string): string {
+  return capCodePoints(stripInvisible(name).replace(/\s+/g, ' ').trim(), COMBAT_NAME_MAX).trim();
+}
+
+/**
+ * #469: the turn state the GM reads (fixed keys only): Combat Time while the campaign has an active encounter, with
+ * the round, the active combatant's name and up to 30 rolled rows in queue order. Non-fatal: any failure reads as
+ * Roleplaying Time.
+ */
+function turnSummary(svc: ServiceRequest['services'], campaignId: string): Record<string, unknown> {
+  try {
+    const view = svc.encounterService.getActive(campaignId);
+    if (view === null) return { time: 'Roleplaying Time' };
+    const byId = new Map(view.combatants.map((c) => [c.id, c]));
+    const active = view.active_combatant_id !== null ? byId.get(view.active_combatant_id) : undefined;
+    const queue: Array<{ name: string; initiative: number | null; defeated: boolean }> = [];
+    for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
+      const c = byId.get(id);
+      if (c) queue.push({ name: combatName(c.name), initiative: c.initiative, defeated: c.defeated });
+    }
+    return {
+      time: 'Combat Time',
+      round: view.round,
+      active_combatant: active ? combatName(active.name) : null,
+      queue,
+    };
+  } catch {
+    return { time: 'Roleplaying Time' };
+  }
 }
 
 function validateCampaignId(id: string): void {
@@ -370,6 +407,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),
+      combat: turnSummary(svc, campaignId),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(

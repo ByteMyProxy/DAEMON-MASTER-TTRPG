@@ -3,6 +3,7 @@ import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
   armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
+  rollInitiativeBlocker,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 import type { CombatResult, CombatantView, EncounterView } from '@shared/types/combat';
@@ -290,21 +291,21 @@ describe('defenseLogText', () => {
 
 describe('parseNpcDialog', () => {
   const fields: NpcDialogFields = {
-    name: ' [EXAMPLE] Goon ', hp: '30', initiative: '12', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
+    name: ' [EXAMPLE] Goon ', hp: '30', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
     evasion: '4', weaponSkill: 'Handgun', weaponSkillLevel: '5',
   };
 
-  it('valid fields give the request body and the initiative; a blank DEX is absent', () => {
+  it('valid fields give the request body (no initiative: the server rolls it); a blank DEX is absent', () => {
     const r = parseNpcDialog(fields);
     expect(r).toEqual({
       ok: true,
-      initiative: 12,
       input: {
         name: '[EXAMPLE] Goon', hp_max: 30, stats: { REF: 8, BODY: 6 }, skills: { Evasion: 4, Handgun: 5 },
         armor: { head: { current: 7, max: 7 }, body: { current: 11, max: 11 } },
       },
     });
     if (r.ok) expect(r.input.stats).not.toHaveProperty('DEX');
+    expect(r).not.toHaveProperty('initiative');
   });
 
   it('rejects out-of-bounds values with fixed text', () => {
@@ -322,5 +323,17 @@ describe('parseNpcDialog', () => {
   it('no weapon skill and no Evasion give no skills', () => {
     const r = parseNpcDialog({ ...fields, evasion: '', weaponSkill: '', weaponSkillLevel: '99' });
     expect(r.ok && r.input.skills).toEqual({});
+  });
+});
+
+describe('rollInitiativeBlocker (#469, A12)', () => {
+  it('disabled with a reason without an encounter, when everyone rolled, or when an unrolled row needs REF', () => {
+    expect(rollInitiativeBlocker(false, [])).toBe('Start a combat first');
+    expect(rollInitiativeBlocker(true, [{ initiative: 12, refMissing: false }])).toBe('Everyone has rolled Initiative');
+    expect(rollInitiativeBlocker(true, [{ initiative: null, refMissing: false }, { initiative: null, refMissing: true }]))
+      .toBe('REF needed: give every combatant a REF first');
+  });
+  it('enabled while a row is unrolled and none lacks REF', () => {
+    expect(rollInitiativeBlocker(true, [{ initiative: 12, refMissing: false }, { initiative: null, refMissing: false }])).toBeNull();
   });
 });

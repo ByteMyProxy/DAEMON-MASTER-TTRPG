@@ -2,8 +2,7 @@
  * Pure Cyberpunk RED combat rules shared by the server (CombatService) and the UI (CombatPage).
  * References are Core Rulebook sections; every input is treated as untrusted (`unknown`).
  */
-import { rollD10 } from '../dice/index.js';
-import type { RngFn } from '../dice/index.js';
+import { ownValue } from '../utils/rawObject.js';
 
 export type HealSkill = 'First Aid' | 'Paramedic' | 'Surgery';
 export const HEAL_SKILLS: readonly HealSkill[] = ['First Aid', 'Paramedic', 'Surgery'];
@@ -130,67 +129,105 @@ export function hasEnhancedAntibodies(character: unknown): boolean {
   return hasActiveCyberware(character, 'enhanced antibodies');
 }
 
-const MAX_TIE_ROUNDS = 20;
-
-function compareRollsDesc(a: number[] | undefined, b: number[] | undefined): number {
-  const x = a ?? [];
-  const y = b ?? [];
-  const n = Math.min(x.length, y.length);
-  for (let i = 0; i < n; i++) {
-    if (x[i] !== y[i]) return y[i] - x[i];
-  }
-  return 0;
+export interface QueueEntry {
+  id: string;
+  initiative: number;
+  /** Tie-break Initiative totals, in depth order (index 0 = first re-roll). Listing order only, never displayed as Initiative. */
+  tie_breaks: readonly number[];
+  /** Insertion order; the last fallback of `compareQueue`, not a tie rule. */
+  sort: number;
 }
 
 /**
- * Initiative order, highest first. Ties are resolved "by rolling again": each tied member rolls a d10,
- * members still tied re-roll, at most 20 rounds, then id order.
- * `tieBreaks` (optional, updated in place) keeps settled rolls per id: a tied group whose members all have
- * an entry reuses them (no rng call); otherwise the whole group rolls fresh. Callers delete the entry of an
- * id whose initiative changes.
+ * REF for Initiative (Core Rulebook PDF p.127-128: REF + 1d10): an own `REF` key holding an integer 1-20, else null
+ * (never a default). The one REF resolver for the player (world-state `character.stats`) and NPC rows (`stats`);
+ * #470 attaches the armor REF penalty here.
  */
-export function orderInitiative(
-  entries: readonly { id: string; initiative: number }[],
-  rng?: RngFn,
-  tieBreaks?: Map<string, number[]>,
-): string[] {
-  const value = (n: number) => (Number.isFinite(n) ? n : -Infinity);
-  const sorted = [...entries].sort((a, b) => value(b.initiative) - value(a.initiative));
-  const out: string[] = [];
-  let i = 0;
-  while (i < sorted.length) {
-    let j = i + 1;
-    while (j < sorted.length && value(sorted[j].initiative) === value(sorted[i].initiative)) j++;
-    const group = sorted.slice(i, j);
-    i = j;
-    if (group.length === 1) {
-      out.push(group[0].id);
-      continue;
-    }
+export function initiativeRef(stats: unknown): number | null {
+  if (stats === null || typeof stats !== 'object' || Array.isArray(stats)) return null;
+  const ref = ownValue(stats, 'REF');
+  return typeof ref === 'number' && Number.isInteger(ref) && ref >= 1 && ref <= 20 ? ref : null;
+}
 
-    let rolls: Map<string, number[]>;
-    if (tieBreaks && group.every(e => tieBreaks.has(e.id))) {
-      rolls = new Map(group.map(e => [e.id, tieBreaks.get(e.id)!]));
-    } else {
-      rolls = new Map(group.map(e => [e.id, [] as number[]]));
-      const settle = (ids: string[], round: number) => {
-        if (ids.length < 2 || round >= MAX_TIE_ROUNDS) return;
-        const byRoll = new Map<number, string[]>();
-        for (const id of ids) {
-          const r = rollD10(rng);
-          rolls.get(id)!.push(r);
-          byRoll.set(r, [...(byRoll.get(r) ?? []), id]);
-        }
-        for (const still of byRoll.values()) settle(still, round + 1);
-      };
-      settle(group.map(e => e.id), 0);
-      if (tieBreaks) for (const [id, r] of rolls) tieBreaks.set(id, r);
-    }
+/**
+ * Owner ruling F-S06-001: tied combatants make fresh full Initiative rolls, repeated until the tie breaks (no cap,
+ * no id fallback). Per tied group, depth by depth over the members whose sequences are still equal: a stored
+ * tie-break at that depth is reused, else `reroll(id)` is called and appended. Stored prefixes never change, so a
+ * newcomer never reorders settled rows. Returns every entry's resulting sequence (copies).
+ *
+ * Pure and uncapped; the caller's `reroll` enforces any engineering fail-safe (EncounterService: 256 tie-breaks).
+ */
+export function settleInitiativeTies(
+  entries: readonly QueueEntry[],
+  reroll: (id: string) => number,
+): Map<string, number[]> {
+  const seqs = new Map<string, number[]>();
+  for (const e of entries) seqs.set(e.id, [...e.tie_breaks]);
 
-    const ordered = group
-      .map(e => e.id)
-      .sort((a, b) => compareRollsDesc(rolls.get(a), rolls.get(b)) || (a < b ? -1 : a > b ? 1 : 0));
-    out.push(...ordered);
+  const groupBy = (ids: readonly string[], key: (id: string) => number): string[][] => {
+    const groups = new Map<number, string[]>();
+    for (const id of ids) {
+      const k = key(id);
+      const g = groups.get(k);
+      if (g) g.push(id); else groups.set(k, [id]);
+    }
+    return [...groups.values()];
+  };
+
+  const byInitiative = new Map(entries.map((e) => [e.id, e.initiative]));
+  // Work stack of [members, depth]; members share equal sequences over indices 0..depth-1.
+  const stack: Array<[string[], number]> = [];
+  for (const g of groupBy(entries.map((e) => e.id), (id) => byInitiative.get(id) as number).reverse()) {
+    if (g.length > 1) stack.push([g, 0]);
   }
-  return out;
+  while (stack.length > 0) {
+    const [members, depth] = stack.pop() as [string[], number];
+    for (const id of members) {
+      const seq = seqs.get(id) as number[];
+      if (seq.length <= depth) seq.push(reroll(id));
+    }
+    const sub = groupBy(members, (id) => (seqs.get(id) as number[])[depth]);
+    for (let i = sub.length - 1; i >= 0; i--) {
+      if (sub[i].length > 1) stack.push([sub[i], depth + 1]);
+    }
+  }
+  return seqs;
+}
+
+/**
+ * Queue order: Initiative descending, then tie-breaks index by index (higher first) over the common length; equal
+ * over the common length (a prefix or both empty, only possible for invalid records) falls back to `sort, id`.
+ */
+export function compareQueue(a: QueueEntry, b: QueueEntry): number {
+  if (a.initiative !== b.initiative) return b.initiative - a.initiative;
+  const n = Math.min(a.tie_breaks.length, b.tie_breaks.length);
+  for (let i = 0; i < n; i++) {
+    if (a.tie_breaks[i] !== b.tie_breaks[i]) return b.tie_breaks[i] - a.tie_breaks[i];
+  }
+  if (a.sort !== b.sort) return a.sort - b.sort;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+export function queueOrder(entries: readonly QueueEntry[]): string[] {
+  return [...entries].sort(compareQueue).map((e) => e.id);
+}
+
+/**
+ * The next eligible id after `activeId` in `order`; past the end it wraps to the first eligible (`wrapped`). An
+ * unknown or null `activeId` gives the first eligible without a wrap; no eligible id gives null.
+ */
+export function nextInQueue(
+  order: readonly string[],
+  eligible: ReadonlySet<string>,
+  activeId: string | null,
+): { id: string | null; wrapped: boolean } {
+  const at = activeId === null ? -1 : order.indexOf(activeId);
+  for (let i = at + 1; i < order.length; i++) {
+    if (eligible.has(order[i])) return { id: order[i], wrapped: false };
+  }
+  if (at < 0) return { id: null, wrapped: false };
+  for (let i = 0; i <= at; i++) {
+    if (eligible.has(order[i])) return { id: order[i], wrapped: true };
+  }
+  return { id: null, wrapped: false };
 }

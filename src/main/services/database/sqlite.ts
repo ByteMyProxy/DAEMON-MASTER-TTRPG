@@ -163,6 +163,9 @@ export class DatabaseService {
     if (currentVersion < 42) {
       this.migrateToV42();
     }
+    if (currentVersion < 43) {
+      this.migrateToV43();
+    }
   }
 
   private migrateToV14(): void {
@@ -1469,6 +1472,29 @@ export class DatabaseService {
         CREATE INDEX IF NOT EXISTS idx_combatants_encounter ON encounter_combatants(encounter_id, sort);
       `);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(42);
+    })();
+  }
+
+  /**
+   * #469: Initiative per combatant and the turn state per encounter. `initiative` NULL = not rolled; `initiative_roll`
+   * is the JSON roll record; `round` NULL = Initiative not rolled; `active_combatant_id` has no FK (written only from
+   * ids of that encounter); `turn_version` is the next-turn compare-and-swap token. Each column is added only when absent.
+   */
+  private migrateToV43(): void {
+    this.db.transaction(() => {
+      const hasColumn = (table: string, column: string): boolean =>
+        (this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column);
+      const columns: Array<[string, string, string]> = [
+        ['encounter_combatants', 'initiative', 'INTEGER CHECK (initiative IS NULL OR initiative BETWEEN -100 AND 100)'],
+        ['encounter_combatants', 'initiative_roll', 'TEXT'],
+        ['encounters', 'round', 'INTEGER CHECK (round IS NULL OR round >= 1)'],
+        ['encounters', 'active_combatant_id', 'TEXT'],
+        ['encounters', 'turn_version', 'INTEGER NOT NULL DEFAULT 0 CHECK (turn_version >= 0)'],
+      ];
+      for (const [table, column, decl] of columns) {
+        if (!hasColumn(table, column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${decl}`);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(43);
     })();
   }
 
