@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useCombatStore, orderedCombatantIds, PLAYER_ID } from '@/state/combatStore';
-import type { CombatActionResult, CombatantPatch, NewNpcInput, NpcCombatant } from '@/state/combatStore';
+import { useCombatStore, queueRows } from '@/state/combatStore';
+import type { CombatActionResult, CombatantPatch, NewNpcInput } from '@/state/combatStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -39,6 +39,7 @@ import {
   ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, armorSourceLabel, attackBody, attackKindOptions,
   attackStatName, bodyDamageDice, defaultTarget, defenseLogText, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, parseNpcDialog, parseRepairAmount, poolBreakdown,
+  rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
@@ -1074,46 +1075,38 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
 
 interface InitiativeTrackerProps {
   campaignId: string | null;
-  status: CombatStatus | null;
   character: CyberpunkCharacter | null;
   encounter: EncounterView | null;
-  combatants: NpcCombatant[];
-  round: number;
-  activeTurnIndex: number;
-  playerInitiative: number | null;
-  initiativeOrder: string[];
-  rollPlayerInitiative: (ref: number) => number;
-  addNpc: (campaignId: string, input: NewNpcInput, initiative: number) => Promise<boolean>;
+  rollInitiative: (campaignId: string) => Promise<void>;
+  addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
   removeNpc: (campaignId: string, id: string) => Promise<void>;
   damageNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
   addLogEntry: (entry: string) => void;
-  nextTurn: () => void;
+  nextTurn: (campaignId: string) => Promise<void>;
   startCombat: (campaignId: string) => Promise<void>;
   endCombat: (campaignId: string) => Promise<void>;
 }
 
 const EMPTY_NPC_DIALOG: NpcDialogFields = {
-  name: '', hp: '', initiative: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '',
+  name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '',
   weaponSkill: '', weaponSkillLevel: '',
 };
 
 const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; label: string; placeholder: string }> = [
   { key: 'hp', label: `Max HP (${COMBATANT_LIMITS.hpMax[0]}–${COMBATANT_LIMITS.hpMax[1]})`, placeholder: '20' },
-  { key: 'initiative', label: 'Initiative (1–30)', placeholder: '12' },
   { key: 'headSp', label: `Head SP (${COMBATANT_LIMITS.sp[0]}–${COMBATANT_LIMITS.sp[1]})`, placeholder: '0' },
   { key: 'bodySp', label: `Body SP (${COMBATANT_LIMITS.sp[0]}–${COMBATANT_LIMITS.sp[1]})`, placeholder: '11' },
-  { key: 'ref', label: 'REF (1–20, blank = unknown)', placeholder: '6' },
+  { key: 'ref', label: 'REF (1–20, needed for Initiative)', placeholder: '6' },
   { key: 'dex', label: 'DEX (1–20, blank = unknown)', placeholder: '6' },
   { key: 'body', label: 'BODY (1–20, blank = unknown)', placeholder: '6' },
   { key: 'evasion', label: 'Evasion (0–10, blank = none)', placeholder: '4' },
 ];
 
 function InitiativeTracker({
-  campaignId, status, character, encounter, combatants, round, activeTurnIndex, playerInitiative, initiativeOrder,
-  rollPlayerInitiative, addNpc, removeNpc, damageNpc, healNpc, patchCombatant, addLogEntry, nextTurn, startCombat,
-  endCombat,
+  campaignId, character, encounter, rollInitiative, addNpc, removeNpc, damageNpc, healNpc,
+  patchCombatant, addLogEntry, nextTurn, startCombat, endCombat,
 }: InitiativeTrackerProps) {
   const openWindow = useWindowManagerStore((s) => s.openWindow)
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1122,31 +1115,22 @@ function InitiativeTracker({
   const [adding, setAdding] = useState(false);
   const setField = (key: keyof NpcDialogFields, value: string) => setFields((f) => ({ ...f, [key]: value }));
 
-  const rollPlayerInit = () => {
-    // #469 owns the player's initiative (and this REF fallback); unchanged by #272
-    const total = rollPlayerInitiative(character?.stats?.REF ?? 6);
-    addLogEntry(`Initiative: ${(character?.name ?? 'Player').slice(0, 100)} rolled ${total}`);
+  // #469: the server owns the queue, the round and the active turn; rows are derived here, never in a selector
+  const rows = useMemo(() => queueRows(encounter), [encounter]);
+  const round = encounter?.round ?? null;
+  const rollBlocker = rollInitiativeBlocker(encounter !== null, rows);
+  const player = rows.find((r) => r.kind === 'player');
+
+  const handleRollInitiative = async () => {
+    if (!campaignId) return;
+    await rollInitiative(campaignId);
+    const rolled = useCombatStore.getState().encounter?.combatants.find((c) => c.kind === 'player');
+    if (rolled && rolled.initiative !== null) {
+      addLogEntry(`Initiative: ${(character?.name ?? rolled.name).slice(0, 100)} rolled ${rolled.initiative}`);
+    }
   };
 
-  // TIER 1: guard status access with explicit null check before comparison
-  const playerDefeated = status ? status.hp.current <= 0 : false;
-
-  const playerEntry = {
-    id: 'player' as const,
-    name: character?.name ?? 'Player',
-    initiative: playerInitiative,
-    isPlayer: true as const,
-    hp: status?.hp ?? { current: 0, max: 0 },
-    defeated: playerDefeated,
-  };
-
-  type AnyEntry = typeof playerEntry | NpcCombatant;
-  // Store-owned order (ties re-rolled); the player is listed last with "—" until initiative is rolled
-  const byId = new Map(combatants.map((c) => [c.id, c]));
-  const allCombatants: AnyEntry[] = orderedCombatantIds({ combatants, playerInitiative, initiativeOrder })
-    .map((id): AnyEntry | undefined => (id === PLAYER_ID ? playerEntry : byId.get(id)))
-    .filter((c): c is AnyEntry => c !== undefined);
-  // Max SP per NPC row (the tracker shape keeps the current SP only)
+  // Max SP per NPC row
   const armorMax = new Map((encounter?.combatants ?? []).map((c) => [c.id, c.armor]));
 
   const resetDialog = () => { setFields(EMPTY_NPC_DIALOG); setDialogError(null); };
@@ -1157,7 +1141,7 @@ function InitiativeTracker({
     if (!parsed.ok) { setDialogError(parsed.error); return; }
     setDialogError(null);
     setAdding(true);
-    const ok = await addNpc(campaignId, parsed.input, parsed.initiative);
+    const ok = await addNpc(campaignId, parsed.input);
     setAdding(false);
     if (!ok) { setDialogError('The NPC was not added'); return; }
     resetDialog();
@@ -1168,7 +1152,7 @@ function InitiativeTracker({
     <Card>
       <CardContent className="p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-semibold">Initiative — Round {round}</h3>
+          <h3 className="font-semibold">{round !== null ? `Initiative — Round ${round}` : 'Initiative not rolled'}</h3>
           <div className="flex gap-2">
             <Button size="sm" variant="outline" disabled={!campaignId} onClick={() => { if (campaignId) void startCombat(campaignId); }}>New Combat</Button>
             <Button size="sm" variant="outline" disabled={!campaignId || !encounter} onClick={() => { if (campaignId) void endCombat(campaignId); }}>End Combat</Button>
@@ -1177,8 +1161,15 @@ function InitiativeTracker({
 
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted-foreground">Your initiative:</span>
-          <span className="font-mono font-semibold">{playerInitiative ?? '—'}</span>
-          <Button size="sm" variant="outline" onClick={rollPlayerInit}>Roll REF+1d10</Button>
+          <span className="font-mono font-semibold">{player?.initiative ?? '—'}</span>
+          <span title={rollBlocker ?? undefined}>
+            <Button
+              size="sm" variant="outline"
+              disabled={!campaignId || rollBlocker !== null}
+              onClick={() => { void handleRollInitiative(); }}
+            >Roll Initiative</Button>
+          </span>
+          {rollBlocker && <span className="text-xs text-muted-foreground">{rollBlocker}</span>}
         </div>
 
         <Dialog open={dialogOpen} onOpenChange={(open) => { if (!open) resetDialog(); setDialogOpen(open); }}>
@@ -1242,9 +1233,10 @@ function InitiativeTracker({
         </Dialog>
 
         <div className="space-y-2">
-          {allCombatants.map((c, i) => {
-            const isActive = i === activeTurnIndex;
-            const sp = c.isPlayer ? undefined : armorMax.get(c.id);
+          {rows.map((c) => {
+            const isPlayer = c.kind === 'player';
+            const isActive = c.isActive;
+            const sp = isPlayer ? undefined : armorMax.get(c.id);
             return (
               <div
                 key={c.id}
@@ -1252,15 +1244,21 @@ function InitiativeTracker({
                   c.defeated ? 'opacity-50' : ''
                 } ${isActive ? 'border-neon-green ring-1 ring-neon-green' : 'border-border'}`}
               >
-                <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">
+                <span
+                  className="w-8 text-xs text-muted-foreground font-mono shrink-0"
+                  title={c.tie_breaks.length > 0 ? `Tie-break rolls: ${c.tie_breaks.join(', ')}` : undefined}
+                >
                   {c.initiative ?? '—'}
                 </span>
                 <span
-                  className={`flex-1 font-medium truncate ${c.defeated ? 'line-through' : (!c.isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
-                  onClick={!c.isPlayer && !c.defeated ? () => openWindow('world', { npcName: c.name }) : undefined}
+                  className={`flex-1 font-medium truncate ${c.defeated ? 'line-through' : (!isPlayer ? 'cursor-pointer hover:text-neon-cyan' : '')}`}
+                  onClick={!isPlayer && !c.defeated ? () => openWindow('world', { npcName: c.name }) : undefined}
                 >
                   {c.name}
-                  {c.isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
+                  {isPlayer && <span className="ml-1 text-xs text-muted-foreground">(you)</span>}
+                  {c.refMissing && (
+                    <Badge variant="outline" className="ml-2 text-xs">REF needed</Badge>
+                  )}
                   {c.defeated && (
                     <Badge variant="outline" className="ml-2 text-xs border-danger text-danger">
                       DEFEATED
@@ -1275,7 +1273,7 @@ function InitiativeTracker({
                 <span className="font-mono text-xs shrink-0">
                   {c.hp.current}/{c.hp.max} HP
                 </span>
-                {!c.isPlayer && campaignId && (
+                {!isPlayer && campaignId && (
                   <div className="flex gap-1 shrink-0">
                     <Button
                       size="sm" variant="ghost"
@@ -1307,12 +1305,16 @@ function InitiativeTracker({
               </div>
             );
           })}
-          {allCombatants.length <= 1 && (
+          {rows.length <= 1 && (
             <p className="text-sm text-muted-foreground italic">Add NPCs to track initiative.</p>
           )}
         </div>
 
-        <Button onClick={nextTurn} className="w-full" variant="outline">
+        <Button
+          onClick={() => { if (campaignId) void nextTurn(campaignId); }}
+          disabled={!campaignId || round === null}
+          className="w-full" variant="outline"
+        >
           Next Turn →
         </Button>
       </CardContent>
@@ -1335,9 +1337,6 @@ export function CombatPage() {
   const addLogEntry = useCombatStore((s) => s.addLogEntry);
   const combatLog = useCombatStore((s) => s.combatLog);
   const encounter = useCombatStore((s) => s.encounter);
-  const combatants = useCombatStore((s) => s.combatants);
-  const round = useCombatStore((s) => s.round);
-  const activeTurnIndex = useCombatStore((s) => s.activeTurnIndex);
   const addNpc = useCombatStore((s) => s.addNpc);
   const removeNpc = useCombatStore((s) => s.removeNpc);
   const damageNpc = useCombatStore((s) => s.damageNpc);
@@ -1346,9 +1345,7 @@ export function CombatPage() {
   const nextTurn = useCombatStore((s) => s.nextTurn);
   const startCombat = useCombatStore((s) => s.startCombat);
   const endCombat = useCombatStore((s) => s.endCombat);
-  const playerInitiative = useCombatStore((s) => s.playerInitiative);
-  const initiativeOrder = useCombatStore((s) => s.initiativeOrder);
-  const rollPlayerInitiative = useCombatStore((s) => s.rollPlayerInitiative);
+  const rollInitiative = useCombatStore((s) => s.rollInitiative);
   const { activeCampaign, fetchActiveCampaign } = useCampaignStore();
   const { activeCharacter, fetchCharacter } = useCharacterStore();
   const { registerContext, unregisterContext } = useGMContextStore();
@@ -1555,15 +1552,9 @@ export function CombatPage() {
       {/* Phase 5: Initiative Tracker */}
       <InitiativeTracker
         campaignId={activeCampaign?.id ?? null}
-        status={status}
         character={activeCharacter}
         encounter={encounter}
-        combatants={combatants}
-        round={round}
-        activeTurnIndex={activeTurnIndex}
-        playerInitiative={playerInitiative}
-        initiativeOrder={initiativeOrder}
-        rollPlayerInitiative={rollPlayerInitiative}
+        rollInitiative={rollInitiative}
         addNpc={addNpc}
         removeNpc={removeNpc}
         damageNpc={damageNpc}

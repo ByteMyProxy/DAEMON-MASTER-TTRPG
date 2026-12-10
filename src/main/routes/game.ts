@@ -247,6 +247,44 @@ router.delete('/encounter/:campaignId/combatants/:combatantId', async (req: Requ
   } catch (error) { next(error); }
 });
 
+// #469: roll Initiative for every unrolled row; `modifiers` (#468) apply to the player's roll only.
+router.post('/encounter/:campaignId/initiative', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const terms = parseModifiers((req.body ?? {}) as Record<string, unknown>, svc);
+    res.json({ encounter: await svc.combatService.rollInitiative(campaignId, terms) });
+  } catch (error) { next(error); }
+});
+
+const TURN_VERSION_MAX = 2147483647;
+
+// #469: end the active turn. Compare-and-swap on the turn the client saw (both keys required; `null` = no active row).
+router.post('/encounter/:campaignId/next-turn', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const raw: unknown = req.body;
+    const body = (raw !== null && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    if (!Object.hasOwn(body, 'expected_active_id') || !Object.hasOwn(body, 'expected_version')) {
+      throw new ValidationError('expected_active_id and expected_version are required');
+    }
+    if (Object.keys(body).some((k) => k !== 'expected_active_id' && k !== 'expected_version')) {
+      throw new ValidationError('Invalid next-turn request');
+    }
+    const activeId = body.expected_active_id;
+    if (activeId !== null && (typeof activeId !== 'string' || !isValidUUID(activeId))) {
+      throw new ValidationError('Invalid expected_active_id');
+    }
+    const version = body.expected_version;
+    if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 || version > TURN_VERSION_MAX) {
+      throw new ValidationError('expected_version must be a non-negative integer');
+    }
+    svc.encounterService.nextTurn(campaignId, { activeId, version });
+    res.json({ encounter: await svc.combatService.getEncounterView(campaignId) });
+  } catch (error) { next(error); }
+});
+
 router.post('/encounter/:campaignId/end', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;

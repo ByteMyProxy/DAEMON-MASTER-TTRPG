@@ -45,7 +45,7 @@ describe('DatabaseService - schema', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(42);
+    expect(version.version).toBe(43);
     db.close();
   });
 
@@ -467,7 +467,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(42);
+    expect(version.version).toBe(43);
     db2.close();
   });
 
@@ -535,7 +535,7 @@ describe('DatabaseService - migrations', () => {
   it('V25 migration: schema version is 30 (V26+V27+V28+V29+V30 run after V25) and migration runs without error', () => {
     const db = new DatabaseService(TEST_DB);
     const ver = db.getDatabase().prepare('SELECT version FROM schema_version ORDER BY version DESC LIMIT 1').get() as { version: number };
-    expect(ver.version).toBe(42);
+    expect(ver.version).toBe(43);
     db.close();
   });
 
@@ -764,7 +764,7 @@ describe('DatabaseService - migrations', () => {
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
 
-    expect(version.version).toBe(42);
+    expect(version.version).toBe(43);
     db.close();
   });
 
@@ -910,7 +910,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(42);
+    expect(version.version).toBe(43);
     db.close();
   });
 
@@ -932,7 +932,7 @@ describe('DatabaseService - migrations', () => {
     const version = db.getDatabase().prepare(
       'SELECT version FROM schema_version ORDER BY version DESC LIMIT 1'
     ).get() as { version: number };
-    expect(version.version).toBe(42);
+    expect(version.version).toBe(43);
     db.close();
   });
 
@@ -1051,7 +1051,7 @@ describe('V34 cyberware_hl_pending (#292)', () => {
   it('creates the pending-roll table', () => {
     const db = new DatabaseService(TEST_DB);
     const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(42);
+    expect(v.v).toBe(43);
     const cols = db.getDatabase().prepare('PRAGMA table_info(cyberware_hl_pending)').all() as Array<{ name: string; pk: number }>;
     expect(cols.map(c => c.name)).toEqual(['character_id', 'item_key', 'inventory_id', 'expr', 'dice', 'total', 'average', 'created_at', 'expires_at']);
     expect(cols.filter(c => c.pk > 0).sort((a, b) => a.pk - b.pk).map(c => c.name)).toEqual(['character_id', 'item_key']);
@@ -1098,7 +1098,7 @@ describe('V34 cyberware_hl_pending (#292)', () => {
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
     const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(42);
+    expect(v.v).toBe(43);
     expect(countPending(second!)).toBe(1);
     second!.close();
   });
@@ -1139,7 +1139,7 @@ describe('V35 picture-region recovery (#273)', () => {
   it('creates the four tables and the pdf_page_* columns on a fresh DB (version 35)', () => {
     const db = new DatabaseService(TEST_DB);
     const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(42);
+    expect(v.v).toBe(43);
     for (const t of ['document_picture_regions', 'document_retrieval_checks', 'chunk_regions', 'swap_journal']) {
       expect(columns(db, t).length).toBeGreaterThan(0);
     }
@@ -1161,7 +1161,7 @@ describe('V35 picture-region recovery (#273)', () => {
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
     const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(42);
+    expect(v.v).toBe(43);
     expect(count(second!, 'document_picture_regions')).toBe(1);
     expect(count(second!, 'swap_journal')).toBe(1);
     second!.close();
@@ -1266,7 +1266,7 @@ describe('V36 document_maps (#50)', () => {
   it('creates document_maps and its (document_id, page) index on a fresh DB (version 36)', () => {
     const db = new DatabaseService(TEST_DB);
     const v = db.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(42);
+    expect(v.v).toBe(43);
     const cols = (db.getDatabase().prepare('PRAGMA table_info(document_maps)').all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toEqual(['document_id', 'region_id', 'page', 'title', 'labels_json', 'markers_json', 'image_status',
       'attempts', 'width', 'height', 'render_version']);
@@ -1284,7 +1284,7 @@ describe('V36 document_maps (#50)', () => {
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
     const v = second!.getDatabase().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number };
-    expect(v.v).toBe(42);
+    expect(v.v).toBe(43);
     expect(count(second!)).toBe(1);
     second!.close();
   });
@@ -1339,7 +1339,7 @@ describe('V37 region_llm_answers, region hash columns, spend counters, patch jou
 
   it('creates the v37 tables, index and region columns on a fresh DB', () => {
     const db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     for (const t of V37_TABLES) expect(tables(db)).toContain(t);
     expect(regionCols(db)).toEqual(expect.arrayContaining(['content_hash', 'kept_hash', 'llm_note']));
     const idx = (db.getDatabase().prepare('PRAGMA index_info(idx_dpr_content_hash)').all() as Array<{ name: string }>).map((c) => c.name);
@@ -1355,7 +1355,7 @@ describe('V37 region_llm_answers, region hash columns, spend counters, patch jou
     first.close();
     let second: DatabaseService | undefined;
     expect(() => { second = new DatabaseService(TEST_DB); }).not.toThrow();
-    expect(maxVersion(second!)).toBe(42);
+    expect(maxVersion(second!)).toBe(43);
     expect(regionCols(second!).filter((c) => c === 'content_hash')).toHaveLength(1);
     expect((second!.getDatabase().prepare('SELECT COUNT(*) AS n FROM region_llm_answers').get() as { n: number }).n).toBe(1);
     second!.close();
@@ -1370,7 +1370,7 @@ describe('V37 region_llm_answers, region hash columns, spend counters, patch jou
     raw.prepare('DELETE FROM schema_version WHERE version >= 37').run();
     first.close();
     const second = new DatabaseService(TEST_DB);
-    expect(maxVersion(second)).toBe(42);
+    expect(maxVersion(second)).toBe(43);
     for (const t of V37_TABLES) expect(tables(second)).toContain(t);
     expect(regionCols(second)).toEqual(expect.arrayContaining(['content_hash', 'kept_hash', 'llm_note']));
     second.close();
@@ -1391,7 +1391,7 @@ describe('V38 region_ocr_results and region_ocr_regions (#335)', () => {
 
   it('creates both tables on a fresh DB (current version 41)', () => {
     const db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     expect(tables(db)).toEqual(expect.arrayContaining(['region_ocr_results', 'region_ocr_regions']));
     db.close();
   });
@@ -1417,13 +1417,13 @@ describe('V38 region_ocr_results and region_ocr_regions (#335)', () => {
     raw.prepare('DELETE FROM schema_version WHERE version >= 38').run();
     first.close();
     const second = new DatabaseService(TEST_DB);
-    expect(maxVersion(second)).toBe(42);
+    expect(maxVersion(second)).toBe(43);
     expect(tables(second)).toEqual(expect.arrayContaining(['region_ocr_results', 'region_ocr_regions']));
     insertResult(second, 'accepted', 'Alpha 10 2');
     second.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 38').run();
     second.close();
     const third = new DatabaseService(TEST_DB);
-    expect(maxVersion(third)).toBe(42);
+    expect(maxVersion(third)).toBe(43);
     expect((third.getDatabase().prepare('SELECT COUNT(*) AS n FROM region_ocr_results').get() as { n: number }).n).toBe(1);
     third.close();
   });
@@ -1445,7 +1445,7 @@ describe('V40 documents.gd_retry_md_hash / gd_retry_count (#464)', () => {
 
   it('a fresh DB (current version 41) has both V40 columns defaulting to NULL / 0', () => {
     const db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     expect(docCols(db)).toEqual(expect.arrayContaining(['gd_retry_md_hash', 'gd_retry_count']));
     insertDoc(db, 'd1');
     const row = db.getDatabase().prepare('SELECT gd_retry_md_hash AS h, gd_retry_count AS c FROM documents WHERE id = ?').get('d1');
@@ -1476,14 +1476,14 @@ describe('V40 documents.gd_retry_md_hash / gd_retry_count (#464)', () => {
     raw.prepare('DELETE FROM schema_version WHERE version >= 40').run();
     first.close();
     const second = new DatabaseService(TEST_DB);
-    expect(maxVersion(second)).toBe(42);
+    expect(maxVersion(second)).toBe(43);
     expect(docCols(second)).toEqual(expect.arrayContaining(['gd_retry_md_hash', 'gd_retry_count']));
     setDebt(second, 'd1', H, 1);
     second.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 39').run();
     second.close();
     let third: DatabaseService | undefined;
     expect(() => { third = new DatabaseService(TEST_DB); }).not.toThrow();
-    expect(maxVersion(third!)).toBe(42);
+    expect(maxVersion(third!)).toBe(43);
     expect(docCols(third!).filter((c) => c === 'gd_retry_md_hash')).toHaveLength(1);
     expect(third!.getDatabase().prepare('SELECT gd_retry_md_hash AS h, gd_retry_count AS c FROM documents WHERE id = ?').get('d1'))
       .toEqual({ h: H, c: 1 });
@@ -1528,7 +1528,7 @@ describe('V41 seeded armor equip (#270)', () => {
 
   it('equips never-touched seeded rows unless an equipped worn row conflicts; leaves shields, NULL slots and non-armor alone', () => {
     let db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     const raw = db.getDatabase();
     raw.prepare("INSERT INTO campaigns (id, name, created_at, tone, corpo_heat_decay, reputation_base) VALUES ('c-1', 'C', 'now', 'gritty', 0.1, 0)").run();
     // a: library character (no campaign), never-touched seeded body row
@@ -1561,7 +1561,7 @@ describe('V41 seeded armor equip (#270)', () => {
     const before = snapshotRows(db);
 
     db = rerun(db);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     expect(row(db, aBody).equipped).toBe(1);
     expect(row(db, bBody).equipped).toBe(0);
     expect(row(db, bHead).equipped).toBe(1);
@@ -1603,7 +1603,7 @@ describe('V41 seeded armor equip (#270)', () => {
     db.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 41').run();
     db.close();
     expect(() => { db = new DatabaseService(TEST_DB); }).not.toThrow();
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     BAD.forEach((bad, i) => {
       expect(row(db, candidates[i])).toEqual({ equipped: 0, slot: 'body', item_data: bad });
       expect(row(db, blocked[i]).equipped).toBe(0);
@@ -1624,7 +1624,7 @@ describe('V42 encounters (#272)', () => {
 
   it('a fresh DB is at v42 with both tables and their indexes', () => {
     const db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     expect(names(db, 'table')).toEqual(expect.arrayContaining(['encounters', 'encounter_combatants']));
     expect(names(db, 'index')).toEqual(expect.arrayContaining(['idx_encounters_one_active', 'idx_combatants_one_player', 'idx_combatants_encounter']));
     db.close();
@@ -1640,7 +1640,7 @@ describe('V42 encounters (#272)', () => {
     db.close();
 
     db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     expect(db.getDatabase().prepare('SELECT name FROM campaigns WHERE id = ?').get(CAMPAIGN)).toEqual({ name: '[EXAMPLE] C' });
     db.getDatabase().prepare("INSERT INTO encounters (id, campaign_id, status, created_at, updated_at) VALUES (?, ?, 'active', 'now', 'now')")
       .run(ENCOUNTER, CAMPAIGN);
@@ -1651,7 +1651,7 @@ describe('V42 encounters (#272)', () => {
     db.getDatabase().prepare('DELETE FROM schema_version WHERE version >= 42').run();
     db.close();
     db = new DatabaseService(TEST_DB);
-    expect(maxVersion(db)).toBe(42);
+    expect(maxVersion(db)).toBe(43);
     expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM encounter_combatants WHERE encounter_id = ?').get(ENCOUNTER)).toEqual({ n: 1 });
     db.close();
     db = new DatabaseService(TEST_DB);

@@ -88,7 +88,7 @@ export interface CombatantView {
   kind: CombatantKind;
   name: string;
   npc_id: string | null;
-  /** Insertion order (player 0); listing only, no turn semantics. */
+  /** Insertion order (player 0); listing tiebreak only (the queue falls back to it for invalid records). */
   sort: number;
   /** Null when the row has no usable `hp_max` (an attack on it answers 409 COMBATANT_STAT_MISSING). */
   hp: { current: number; max: number } | null;
@@ -100,12 +100,36 @@ export interface CombatantView {
   defeated: boolean;
   /** REF >= 8 (FAQ p.13): the combatant may dodge ranged attacks. */
   can_dodge: boolean;
+  /** Initiative total (#469); null until rolled. Tie-breaks never change it. */
+  initiative: number | null;
+  /** How the Initiative was rolled; null when unrolled or the stored record is invalid. */
+  initiative_roll: InitiativeRoll | null;
+}
+
+/** One stored Initiative roll (#469): REF + 1d10 + the applied terms (Core PDF p.127-128, FAQ p.2 criticals). */
+export interface InitiativeRoll {
+  /** The REF used (`initiativeRef`); tie-break re-rolls reuse it. */
+  ref: number;
+  d10: number;
+  exploding_d10?: number;
+  penalty_d10?: number;
+  applied_modifiers: RollModifier[];
+  /** Tie-break Initiative totals in depth order; ordering only (owner ruling F-S06-001). */
+  tie_breaks: number[];
 }
 
 export interface EncounterView {
   id: string;
   campaign_id: string;
   combatants: CombatantView[];
+  /** Null until Initiative is first rolled. */
+  round: number | null;
+  /** The combatant whose turn it is; null when none (or the stored id names no row). */
+  active_combatant_id: string | null;
+  /** Bumped by every turn-state write; the next-turn compare-and-swap token. */
+  turn_version: number;
+  /** Rolled combatant ids in queue order (defeated included). */
+  order: string[];
 }
 
 /** The defender's side of an attack (#272). */

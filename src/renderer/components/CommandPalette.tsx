@@ -86,6 +86,8 @@ export function CommandPalette({ open, onClose }: Props) {
   const libraryCharacters = useCharacterLibraryStore((s) => s.libraryCharacters)
   const combatants = useCombatStore((s) => s.combatants)
   const nextTurn = useCombatStore((s) => s.nextTurn)
+  // #469: a scalar selector (Zustand v5); Next Turn needs a rolled Initiative
+  const round = useCombatStore((s) => s.encounter?.round ?? null)
   const currentSession = useSessionStore((s) => s.currentSession)
   const startSession = useSessionStore((s) => s.startSession)
   const endSession = useSessionStore((s) => s.endSession)
@@ -110,7 +112,7 @@ export function CommandPalette({ open, onClose }: Props) {
   // Reset dice result when query changes (new expression = fresh roll)
   useEffect(() => { setDiceRollResult(null) }, [query])
 
-  const combatActive = combatants.length > 0
+  const combatActive = round !== null
 
   // Built inside component: COMPONENT_DEFAULTS populated after DesktopShell mount.
   // windowIndex is stable for the lifetime of the mount — COMPONENT_DEFAULTS doesn't change.
@@ -132,7 +134,7 @@ export function CommandPalette({ open, onClose }: Props) {
     openWindow,
     () => { if (activeCampaignId) void startSession(activeCampaignId) },
     () => { if (currentSession) void endSession(currentSession.id) },
-    nextTurn,
+    () => { if (activeCampaignId) void nextTurn(activeCampaignId) },
   ), [combatActive, currentSession, openWindow, startSession, endSession, nextTurn, activeCampaignId])
 
   const adminIndex = useMemo(() => buildAdminWindowIndex(), [])

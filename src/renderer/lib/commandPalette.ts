@@ -113,7 +113,7 @@ export function buildActionIndex(
       group: 'Combat',
       label: 'Next Turn',
       enabled: combatActive,
-      disabledReason: !combatActive ? 'No active combat' : undefined,
+      disabledReason: !combatActive ? 'Initiative has not been rolled' : undefined,
       run: nextTurn,
     },
     {

@@ -44,6 +44,7 @@ import {
   stabilizationDv,
   injuryEffectActive,
   hasEnhancedAntibodies,
+  initiativeRef,
   HEAL_SKILLS,
   STABILIZE_SKILLS,
   TREATMENT_KINDS,
@@ -1174,6 +1175,25 @@ export class CombatService {
         can_dodge: stats.REF !== undefined && stats.REF >= DODGE_MIN_REF,
       }),
     };
+  }
+
+  /**
+   * #469: roll Initiative for every unrolled row of the active encounter. The player's REF comes from the world-state
+   * character (`initiativeRef`, no fallback) and `terms` apply to the player's roll only. Without a world-state
+   * character the REF is "not read": 400 NO_CHARACTER only when the player row is still unrolled; an NPC-only roll
+   * proceeds (and the view is then the stored one). The rng is never passed from here (default CSPRNG).
+   */
+  async rollInitiative(campaignId: string, terms: readonly RollModifier[]): Promise<EncounterView | null> {
+    await this.validateCampaign(campaignId);
+    const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    const before = this.encounters.getActive(campaignId);
+    if (before === null) throw new NotFoundError('Encounter');
+    if (!state.character && before.combatants.some((c) => c.kind === 'player' && c.initiative === null)) {
+      throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    }
+    const playerRef = state.character ? initiativeRef(state.character.stats) : null;
+    const view = this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms });
+    return state.character ? this.getEncounterView(campaignId) : view;
   }
 
   /** Start (or return) the campaign's active encounter; the player row is named after the world-state character. */
