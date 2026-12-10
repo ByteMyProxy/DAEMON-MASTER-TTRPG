@@ -284,6 +284,25 @@ describe('Game API - combat', () => {
     expect(res.body).toHaveProperty('sp_after');
   });
 
+  // #270: SP is whole points; amount must be an integer 1-50 (fixed text)
+  it.each([0.5, 0, 51, '2'])('POST /api/game/repair-armor - rejects amount %j', async (amount) => {
+    await setupCharacter(campaignId, { armor: { head_sp: { current: 11, max: 11 }, body_sp: { current: 5, max: 11 } } });
+    const res = await request(app)
+      .post('/api/game/repair-armor')
+      .send({ campaign_id: campaignId, location: 'body', amount });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'amount must be an integer between 1 and 50' });
+  });
+
+  it('POST /api/game/repair-armor - integer amount 2 repairs 2 SP (world-state campaign)', async () => {
+    await setupCharacter(campaignId, { armor: { head_sp: { current: 11, max: 11 }, body_sp: { current: 5, max: 11 } } });
+    const res = await request(app)
+      .post('/api/game/repair-armor')
+      .send({ campaign_id: campaignId, location: 'body', amount: 2 });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ location: 'body', sp_before: 5, sp_after: 7 });
+  });
+
   it('POST /api/game/death-save - 400 when HP > 0 (not Mortally Wounded)', async () => {
     await setupCharacter(campaignId);
     const res = await request(app)

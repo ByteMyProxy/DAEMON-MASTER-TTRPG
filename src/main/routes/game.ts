@@ -291,9 +291,13 @@ router.post('/repair-armor', async (req: Request, res: Response, next: NextFunct
     const validCampaignId = validateCampaignId(campaign_id);
     const validLocation = validateLocation(location);
 
+    // #270: SP is whole points; an integer 1-50 (MAX_ARMOR_SP)
     let validAmount = 1;
     if (amount !== undefined) {
-      validAmount = validatePositiveNumber(amount, 'amount');
+      if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 50) {
+        throw new ValidationError('amount must be an integer between 1 and 50');
+      }
+      validAmount = amount;
     }
 
     const result = await svc.combatService.repairArmor(validCampaignId, validLocation, validAmount);

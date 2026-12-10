@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
+  armorSourceLabel, formatArmorRecovered, parseRepairAmount,
 } from './combatHelpers';
 import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
@@ -152,5 +153,34 @@ describe('injury helpers', () => {
       ok: true, options: [{ skill: 'Paramedic', dv: 15 }, { skill: 'Surgery', dv: 13 }],
     });
     expect(treatmentChoice(injury({ body_part: 'head' }), 'treatment', CATALOG).ok).toBe(false);
+  });
+});
+
+describe('armor SP display (#270)', () => {
+  it('names the source that sets the SP', () => {
+    expect(armorSourceLabel({ current: 10, max: 11 }, { name: '[EXAMPLE] Vest', kind: 'worn' }, [])).toBe('[EXAMPLE] Vest');
+  });
+  it('shows "no armor" only for an empty inventory source list at SP 0', () => {
+    expect(armorSourceLabel({ current: 0, max: 0 }, null, [])).toBe('no armor');
+    expect(armorSourceLabel({ current: 0, max: 0 }, null, undefined)).toBeNull();
+    expect(armorSourceLabel({ current: 7, max: 7 }, null, [])).toBeNull();
+    expect(armorSourceLabel({ current: 7, max: 7 }, undefined, undefined)).toBeNull();
+  });
+  it('lists recovered SP as name before -> after', () => {
+    expect(formatArmorRecovered([
+      { inventory_id: 'a', name: '[EXAMPLE] Weave', sp_before: 6, sp_after: 7 },
+      { inventory_id: 'b', name: '[EXAMPLE] Plate', sp_before: 3, sp_after: 4 },
+    ])).toBe('[EXAMPLE] Weave 6 → 7, [EXAMPLE] Plate 3 → 4');
+  });
+  it('accepts a repair amount only as an integer 1-50', () => {
+    expect(parseRepairAmount('')).toBeUndefined();
+    expect(parseRepairAmount('  ')).toBeUndefined();
+    expect(parseRepairAmount('1')).toBe(1);
+    expect(parseRepairAmount('50')).toBe(50);
+    expect(parseRepairAmount('51')).toBeNull();
+    expect(parseRepairAmount('0')).toBeNull();
+    expect(parseRepairAmount('2.5')).toBeNull();
+    expect(parseRepairAmount('-3')).toBeNull();
+    expect(parseRepairAmount('abc')).toBeNull();
   });
 });

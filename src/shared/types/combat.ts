@@ -26,6 +26,28 @@ export interface DamageBreakdown {
   multiplier?: number;          // 1, or 2 / 3 for an Aimed Shot to the head
   bonus_damage?: number;        // 0 or 5 (Critical Injury bonus, never multiplied, never ablates)
   attack_kind?: AttackKind;
+  /** Name of the inventory source that set the SP (#270); null without one or in world-state (legacy) mode. */
+  armor_source?: string | null;
+  /** Inventory armor rows ablated by this hit (#270); empty when nothing got through or in legacy mode. */
+  ablated?: ArmorSpChange[];
+}
+
+/** One armor row whose current SP changed (ablation, rest recovery, repair; #270). */
+export interface ArmorSpChange {
+  inventory_id: string;
+  name: string;
+  sp_before: number;
+  sp_after: number;
+}
+
+/** One armor SP source reported by combat status (#270). */
+export interface ArmorSourceSummary {
+  inventory_id: string | null;
+  name: string;
+  kind: 'worn' | 'cyberware' | 'legacy' | 'npc';
+  covers: Array<'head' | 'body'>;
+  current: number;
+  max: number;
 }
 
 export interface CombatResult {
@@ -82,6 +104,8 @@ export interface RestResult {
   hp_before: number;
   hp_after: number;
   reopened: boolean;
+  /** Installed cyberware armor that recovered SP (#270); empty for a pushed rest or without an inventory character. */
+  armor_recovered?: ArmorSpChange[];
 }
 
 export interface StabilizeResult {
@@ -130,6 +154,11 @@ export interface CombatStatus {
   armor: {
     head_sp: { current: number; max: number };
     body_sp: { current: number; max: number };
+    /** Source of the effective SP per location (#270); null without one or in world-state (legacy) mode. */
+    head_source?: { name: string; kind: ArmorSourceSummary['kind'] } | null;
+    body_source?: { name: string; kind: ArmorSourceSummary['kind'] } | null;
+    /** Every inventory armor source (#270); empty in world-state (legacy) mode. */
+    sources?: ArmorSourceSummary[];
   };
   critical_injuries: ActiveCriticalInjury[];
   /** Total: running penalty (0-50) + death_save_penalty of every injury whose effect is active. */

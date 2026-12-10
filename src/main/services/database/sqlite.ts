@@ -4,6 +4,8 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { getDataDir } from '../../utils/dataDir.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
+import { shieldRowHp } from '../../../shared/data/shields.js';
+import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 
 export class DatabaseService {
   private db: Database.Database;
@@ -154,6 +156,9 @@ export class DatabaseService {
     }
     if (currentVersion < 40) {
       this.migrateToV40();
+    }
+    if (currentVersion < 41) {
+      this.migrateToV41();
     }
   }
 
@@ -1377,6 +1382,52 @@ export class DatabaseService {
         if (!hasColumn(column)) this.db.exec(`ALTER TABLE documents ADD COLUMN ${column} ${decl}`);
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(40);
+    })();
+  }
+
+  // #270 (plan .omc/02_plans/resolved/issue-270.md Phase 2): wizard armor is worn at creation. Equips never-touched
+  // seeded armor rows (equipped = 0 with a head/body/set column slot: only the seed leaves that shape; unequip, evict and
+  // restore NULL the slot) unless an equipped non-shield armor row of the same character conflicts. Only flips
+  // `equipped` 0 -> 1: never touches item_data or the slot, never unequips. item_data is read only through
+  // parseJsonObject: a malformed candidate is skipped (one fixed log line), a malformed equipped row blocks (fail
+  // closed). Idempotent (a second run finds no conflict-free candidate it has not already equipped).
+  private migrateToV41(): void {
+    type Row = { id: string; character_id: string; item_category: string; item_data: string | null; slot: string | null };
+    this.db.transaction(() => {
+      const candidates = this.db.prepare(`SELECT id, character_id, item_category, item_data, slot FROM character_inventory
+        WHERE item_category = 'armor' AND equipped = 0 AND slot IN ('head', 'body', 'set')
+        ORDER BY character_id, acquired_at, id`).all() as Row[];
+      const equippedOf = this.db.prepare(`SELECT id, character_id, item_category, item_data, slot FROM character_inventory
+        WHERE character_id = ? AND item_category = 'armor' AND equipped = 1`);
+      const equip = this.db.prepare('UPDATE character_inventory SET equipped = 1 WHERE id = ? AND character_id = ? AND equipped = 0');
+      const locations = (slot: string): string[] => (slot === 'set' ? ['head', 'body'] : [slot]);
+      // Locations an equipped row may cover; null = unreadable (fail closed: conflicts with everything).
+      const heldBy = (row: Row): string[] | null => {
+        const data = parseJsonObject(row.item_data);
+        if (data === null) return null;
+        if (row.slot === 'head' || row.slot === 'body' || row.slot === 'set') return locations(row.slot);
+        const held = new Set<string>();
+        const covers = ownValue(data, 'covers');
+        if (Array.isArray(covers)) for (const c of covers) if (c === 'head' || c === 'body') held.add(c);
+        const itemSlot = ownValue(data, 'slot');
+        if (itemSlot === 'head' || itemSlot === 'body' || itemSlot === 'set') for (const l of locations(itemSlot)) held.add(l);
+        return [...held];
+      };
+      let malformed = 0;
+      for (const row of candidates) {
+        if (parseJsonObject(row.item_data) === null) { malformed++; continue; }
+        if (shieldRowHp({ item_category: row.item_category, item_data: row.item_data as string })) continue;
+        const wanted = locations(row.slot as string);
+        const conflict = (equippedOf.all(row.character_id) as Row[]).some((e) => {
+          if (parseJsonObject(e.item_data) === null) return true;
+          if (shieldRowHp({ item_category: e.item_category, item_data: e.item_data as string })) return false;
+          const held = heldBy(e);
+          return held === null || held.some((l) => wanted.includes(l));
+        });
+        if (!conflict) equip.run(row.id, row.character_id);
+      }
+      if (malformed > 0) console.warn(`[DatabaseService] v41: ${malformed} seeded armor row(s) with unreadable item_data left unequipped`);
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(41);
     })();
   }
 

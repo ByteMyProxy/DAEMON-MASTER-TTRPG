@@ -176,3 +176,21 @@ describe('Character Library API - combat fields (#259)', () => {
     expect(read.body.data.skills).toEqual(skills);
   });
 });
+
+// #270 (plan .omc/02_plans/resolved/issue-270.md Phase 2, security): client-created cyberware item_data can never carry
+// armor SP fields (`cyberwareItemSchema` additionalProperties: false), so cyberware SP comes only from server data.
+describe('Character Library API - cyberware schema pin (#270)', () => {
+  const ware = { name: 'Example Skin Mesh', type: 'internal', humanity_cost: 2, active: true };
+
+  it('accepts a cyberware item with only the schema fields', async () => {
+    const res = await request(app).post('/api/characters').send({ data: { ...validCharacter, cyberware: [ware] } });
+    expect(res.status).toBe(201);
+  });
+
+  for (const extra of [{ sp: 50 }, { description: '[EXAMPLE] armor SP40' }, { current_sp: 40 }]) {
+    it(`rejects a cyberware item carrying ${Object.keys(extra)[0]} -> 400`, async () => {
+      const res = await request(app).post('/api/characters').send({ data: { ...validCharacter, cyberware: [{ ...ware, ...extra }] } });
+      expect(res.status).toBe(400);
+    });
+  }
+});

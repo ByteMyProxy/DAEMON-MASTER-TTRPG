@@ -361,6 +361,14 @@ describe('InventoryService shields: purchase and seeding', () => {
     const others = rows.filter(r => r.item_key !== SHIELD_KEY);
     expect(others.length).toBeGreaterThan(0);
     for (const r of others) expect(JSON.parse(r.item_data)).not.toHaveProperty('shield_name');
+    // #270: the catalog body armor is seeded from its catalog row; head entry falls to its only allowed slot (body),
+    // so the first row is worn and the second (same slot) is not. The shield row stays unequipped.
+    expect(others.map(r => r.equipped).sort()).toEqual([0, 1]);
+    for (const r of others) {
+      expect(r.slot).toBe('body');
+      expect(JSON.parse(r.item_data)).toMatchObject({ sp: 11, covers: ['body'], slot: 'body' });
+    }
+    expect(shieldRows[0].equipped).toBe(0);
   });
 
   // Final epic review (L2): the wizard charges the shield before submit. A shield_name that does not resolve to a

@@ -305,7 +305,7 @@ describe('#332 Phase 1: budget, GM activity, schema v37', () => {
   });
 
   it('creates region_llm_answers at schema v37', () => {
-    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(40);
+    expect((raw().prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number }).v).toBe(41);
     const h = 'a'.repeat(64);
     expect(() => addAnswer(h, 'accepted', null)).toThrow(/CHECK/);
     expect(() => addAnswer(h, 'rejected', '| a |')).toThrow(/CHECK/);

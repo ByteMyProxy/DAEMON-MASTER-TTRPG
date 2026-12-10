@@ -331,6 +331,11 @@ describe('InventoryService', () => {
       expect(armorRows.map(r => r.slot).sort()).toEqual(['body', 'head']);
       expect(armorRows.find(r => r.slot === 'head')?.item_name).toBe('Light Helmet');
       expect(armorRows.find(r => r.slot === 'body')?.item_name).toBe('Leathers');
+      // #270: wizard armor is worn at creation; no catalog row -> {name, slot} only (client SP never stored)
+      for (const r of armorRows) {
+        expect(r.equipped).toBe(1);
+        expect(JSON.parse(r.item_data)).toEqual({ name: r.item_name, slot: r.slot });
+      }
     });
 
     it('seeds one inventory row with slot=set for full-body armor', () => {
@@ -350,18 +355,19 @@ describe('InventoryService', () => {
       expect(armorRows).toHaveLength(1);
       expect(armorRows[0].slot).toBe('set');
       expect(armorRows[0].item_name).toBe('Bodyweight Suit');
+      expect(armorRows[0].equipped).toBe(1);
     });
   });
 
   describe('setEquipped — armor slot enforcement', () => {
     // Helper to insert an armor row with a covers field in item_data
-    function insertArmorItem(characterId: string, name: string, covers: ('head' | 'body')[], equipped: 0 | 1 = 0): string {
+    function insertArmorItem(characterId: string, name: string, covers: ('head' | 'body')[], equipped: 0 | 1 = 0, extra: Record<string, unknown> = {}): string {
       const id = uuidv4();
       const now = new Date().toISOString();
       db.getDatabase().prepare(`
         INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped)
         VALUES (?, ?, ?, ?, 'armor', ?, 1, null, ?, ?)
-      `).run(id, characterId, `armor:${name.toLowerCase()}`, name, JSON.stringify({ name, covers }), now, equipped);
+      `).run(id, characterId, `armor:${name.toLowerCase()}`, name, JSON.stringify({ name, covers, ...extra }), now, equipped);
       return id;
     }
 
@@ -389,7 +395,8 @@ describe('InventoryService', () => {
       insertCharacter(charId);
       const helmId = insertArmorItem(charId, 'Light Helmet', ['head'], 1);
       const leathersId = insertArmorItem(charId, 'Leathers', ['body'], 1);
-      const suitId = insertArmorItem(charId, 'Bodyweight Suit', ['head', 'body'], 0);
+      // #270: a covers-both row without is_set and no slot hint now covers body only; the suit is a set (#379).
+      const suitId = insertArmorItem(charId, 'Bodyweight Suit', ['head', 'body'], 0, { is_set: true });
 
       const result = inventoryService.setEquipped(charId, suitId, true);
 
