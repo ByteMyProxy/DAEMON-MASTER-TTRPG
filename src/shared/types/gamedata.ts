@@ -58,7 +58,7 @@ export interface Armor {
   name: string;
   sp?: number;          // Stopping Power (standard armor; shields use hp instead)
   hp?: number;          // Hit Points (shields only, CPR p.195)
-  penalty: number;      // REF/DEX penalty (0 for light armor)
+  penalty: number;      // REF/DEX/MOVE penalty (0 for light armor; only the worst worn penalty applies, #470)
   covers: ('head' | 'body')[];
   /** True only for "set" armor (e.g. Bodyweight Suit) that simultaneously covers head AND body.
    *  Items with covers: ["head","body"] but is_set absent/false fit in EITHER slot (player's choice). */

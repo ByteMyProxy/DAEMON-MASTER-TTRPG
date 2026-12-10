@@ -172,7 +172,8 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             if (typeof label !== 'string' || !LABEL_RE.test(label) || source === undefined) continue;
             if (typeof value !== 'number' || !Number.isInteger(value)
               || value < MODIFIER_LIMITS.value[0] || value > MODIFIER_LIMITS.value[1]) continue;
-            terms.push({ source, label, value });
+            // #470: server-derived sources are never taken from the client; such a term is client-reported (gm)
+            terms.push({ source: source === 'wound' || source === 'quality' ? 'gm' : source, label, value });
           }
           gmContextSlice['roll'].modifiers = terms;
         }

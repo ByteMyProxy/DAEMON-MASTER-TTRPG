@@ -23,19 +23,19 @@
 | `skill` | string | Governing skill name (a skill name from the `skills` category) |
 | `concealable` | boolean | **Can this weapon be hidden under clothing?** `true` = can be hidden under clothing, `false` = obvious |
 | `availability` | enum | Market rarity tier (see Availability section) |
-| `quality` | enum? | Weapon quality tier: `poor`, `average`, `excellent` (the price and damage effect of each tier is defined by the rulebook; see the Core Rulebook weapon quality rules). Defaults to `average` if omitted. |
+| `quality` | enum? | Weapon quality tier: `poor`, `average`, `excellent` (Core Rulebook PDF p.343: Excellent adds +1 to the attack check, Poor jams on a Critical Failure; the tier also sets the price category). Defaults to `average` if omitted. |
 | `notes` | string? | Special rules or restrictions |
 | `description` | string? | Brief mechanical description |
 | `flavorText` | string? | Narrative description from sourcebook |
 
 ### Weapon Quality System
 
-Applies only to weapons with the `quality` field. `poor` and `excellent` change the listed cost and apply a small damage adjustment relative to `average`; the exact multipliers and modifiers are in the Core Rulebook (weapon quality rules) and are not reproduced here.
+Applies only to weapons with the `quality` field (Core Rulebook PDF p.343, FAQ p.2). Quality never changes the weapon's damage. `excellent` adds +1 to the attack check; `poor` jams on a Critical Failure (a natural 1) on any attack with it, hit or miss, and a jammed weapon cannot attack until the jam is cleared (an Action). The tier also moves the weapon to another price category; the prices are in the rulebook and are not reproduced here. In the app (#470) the quality comes from the inventory row (catalog row first), the jam is stored on that row and `POST /api/game/clear-jam` clears it.
 
-**Illustrative example (invented numbers):**
-- [EXAMPLE] Sample Pistol (average): 100eb, damage `2d6`
-- [EXAMPLE] Sample Pistol (poor): cost lower than listed, damage adjusted down
-- [EXAMPLE] Sample Pistol (excellent): cost higher than listed, damage adjusted up
+**Illustrative example (invented values):**
+- [EXAMPLE] Sample Pistol (average): damage `2d6`, no attack modifier
+- [EXAMPLE] Sample Pistol (poor): damage `2d6`, jams on a natural 1
+- [EXAMPLE] Sample Pistol (excellent): damage `2d6`, +1 to the attack check
 
 ---
 
@@ -113,7 +113,7 @@ special_effect?: {
 |-------|------|---------|
 | `name` | string | Armor name |
 | `sp` | number | **Stopping Power** - How much damage the armor blocks per hit. When armor takes damage, SP is reduced (ablation). When SP reaches 0, armor is destroyed. |
-| `penalty` | number | **REF/DEX/MOVE stat penalty** - How much this armor reduces Reflexes, Dexterity, and Movement stats while worn. Integer, 0 or negative (catalog guard accepts -10..0); `0` = no penalty. Penalties from several worn pieces add up. |
+| `penalty` | number | **REF/DEX/MOVE stat penalty** - How much this armor reduces Reflexes, Dexterity, and Movement stats while worn. Integer, 0 or negative (catalog guard accepts -10..0); `0` = no penalty. Only the single worst penalty among the worn pieces applies, once (never summed). |
 | `covers` | enum[] | **Body locations protected**: `head`, `body`, or both. Most armor covers one location; a "set" item may cover both (`is_set: true`, see the extraction pipeline notes in CLAUDE.md). |
 | `cost` | number | Price in Eurodollars (eb) |
 | `availability` | enum | Market rarity tier |
@@ -126,7 +126,7 @@ special_effect?: {
 Summary of the rules these fields feed (Core Rulebook armor and damage rules, and its armor tables):
 
 - Armor reduces incoming damage by its SP, and a hit that gets through wears the armor down (ablation). Head and body armor track SP separately.
-- A worn piece's `penalty` applies immediately and penalties from several pieces add up; they lower REF, DEX and MOVE.
+- A worn piece's `penalty` applies immediately; with several pieces only the single worst penalty applies, once (Core Rulebook PDF p.97, p.185). It lowers REF, DEX and MOVE.
 - Only one armor per location (one head, one body) is worn at a time; a shield is the exception and is used alongside body armor.
 - A shield is an armor row with `hp` (integer 0-100) and no `sp`: it tracks Hit Points instead of SP and occupies an arm. See "Shields (#286)" in CLAUDE.md for how the app handles `current_hp`, equip and repair.
 

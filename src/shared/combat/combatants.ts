@@ -41,6 +41,18 @@ export const ENCOUNTER_ERRORS = {
   NO_CHARACTER: 'No character in campaign',
 } as const;
 
+/** #470 inventory weapon refusals (fixed text, never row data). */
+export const WEAPON_ERRORS = {
+  REQUIRED: 'weapon_inventory_id is required for a weapon attack',
+  UNARMED: 'Unarmed attacks take no weapon',
+  NPC_ATTACKER: 'Only the player attacks with an inventory weapon',
+  NOT_EQUIPPED: 'Weapon is not equipped',
+  JAMMED: 'Weapon is jammed',
+  MISMATCH: 'Weapon does not match the attack',
+  JAM_TOO_LARGE: 'Weapon data too large to record a jam',
+  CHANGED: 'Weapon changed during the attack',
+} as const;
+
 /** #469 turn and Initiative refusals (fixed text). */
 export const TURN_ERRORS = {
   TURN_CHANGED: 'The turn has already changed',

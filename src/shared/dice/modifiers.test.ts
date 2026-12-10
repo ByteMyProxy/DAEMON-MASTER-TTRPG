@@ -48,6 +48,10 @@ describe('roll modifiers (#468)', () => {
     throwsInvalid([manual(-10), manual(-10), manual(-1)]);
     throwsInvalid([{ source: 'aimed', label: 'Aimed Shot', value: -8 }]);
     throwsInvalid([{ source: 'gm', label: 'x', value: -1 }]);
+    // #470: server-derived sources are never accepted from a request
+    throwsInvalid([{ source: 'wound' }]);
+    throwsInvalid([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
+    throwsInvalid([{ source: 'quality', label: 'Excellent Quality', value: 1 }]);
     throwsInvalid([manual(-1, '​‍﻿')]);
     throwsInvalid([JSON.parse('{"source":"manual","label":"x","value":-1,"__proto__":{"polluted":1}}')]);
     throwsInvalid([{ source: 'manual', label: 'x', value: -1, extra: 1 }]);
@@ -140,6 +144,6 @@ describe('roll modifiers (#468)', () => {
     expect(sumModifiers(terms)).toBe(-9);
     expect(sumModifiers([])).toBe(0);
     expect(formatModifiers(terms)).toBe('Aimed Shot -8, [EXAMPLE] Dim light -2, [EXAMPLE] Help +1');
-    expect([...ROLL_MODIFIER_SOURCES]).toEqual(['situational', 'manual', 'gm', 'aimed', 'program']);
+    expect([...ROLL_MODIFIER_SOURCES]).toEqual(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality']);
   });
 });

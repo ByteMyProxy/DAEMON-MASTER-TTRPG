@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
@@ -18,7 +18,10 @@ import {
   ablationTargets, allowedArmorSlots, clampCurrentSp, cyberwareArmorSp, resolveArmorSlot, wornArmorCovers, wornArmorSp,
   type ArmorLocation, type ArmorSlot, type ArmorSource, type WornRowInput,
 } from '../../../shared/combat/armorSources.js';
-import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
+import { weaponRowFacts, wornArmorPenalty, worstArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
+import { WEAPON_ERRORS } from '../../../shared/combat/combatants.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
   canonicalCyberwareName, cyberpsychosisTier, effectiveEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
@@ -28,7 +31,9 @@ import {
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
-import type { ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary } from '../../../shared/types/combat.js';
+import type {
+  ClearJamResult, InventoryWeaponStatus, ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary,
+} from '../../../shared/types/combat.js';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../../../shared/types/humanity.js';
 
 // Matches the wizard constant in compliance.ts
@@ -94,6 +99,10 @@ function medicalGradeItemJson(data: Record<string, unknown>, at: string): string
 }
 
 const MAX_PENDING_KEY_LENGTH = 200;
+
+/** #470 weapon status bounds (invented caps): rows per character and name code points. */
+const MAX_WEAPON_STATUS_ROWS = 100;
+const MAX_WEAPON_NAME = 100;
 
 /** The character row an inventory action works on (#292): parsed data, base EMP and current Humanity. */
 interface CharacterHumanity {
@@ -937,10 +946,12 @@ export class InventoryService {
         const input = this.wornInput(row);
         const sp = wornArmorSp(input);
         if (!sp) continue;
-        out.push({
-          source: { kind: 'worn', inventoryId: row.id, name: row.item_name, covers: wornArmorCovers(input), current: sp.current, max: sp.max },
-          row,
-        });
+        const source: ArmorSource = {
+          kind: 'worn', inventoryId: row.id, name: row.item_name, covers: wornArmorCovers(input), current: sp.current, max: sp.max,
+        };
+        const penalty = wornArmorPenalty(input);
+        if (penalty !== 0) source.penalty = penalty;
+        out.push({ source, row });
       } else {
         const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, this.gameDataService.getItemByKey(row.item_key)?.item ?? null);
         if (!sp) continue;
@@ -959,6 +970,143 @@ export class InventoryService {
    */
   getArmorSources(characterId: string): ArmorSource[] {
     return this.armorSourceRows(characterId).map(r => r.source);
+  }
+
+  /**
+   * The worst worn-armor penalty (#470, Core Rulebook PDF p.97, p.185): the lowest penalty among equipped armor rows,
+   * applied once to REF, DEX and MOVE. Shields carry none; SP is irrelevant (a row without readable SP still counts);
+   * cyberware armor has no penalty. Synchronous: usable inside a transaction.
+   */
+  getArmorPenalty(characterId: string): number {
+    const rows = this.db.getDatabase()
+      .prepare(`SELECT item_key, item_category, item_data, slot FROM character_inventory
+                WHERE character_id = ? AND equipped = 1 AND item_category = 'armor'`)
+      .all(characterId) as Array<Pick<InventoryItem, 'item_key' | 'item_category' | 'item_data' | 'slot'>>;
+    const penalties: number[] = [];
+    for (const row of rows) {
+      if (shieldRowHp(row)) continue;
+      penalties.push(wornArmorPenalty(this.wornInput(row)));
+    }
+    return worstArmorPenalty(penalties);
+  }
+
+  // ── Inventory weapons (#470) ───────────────────────────────────────────────
+
+  /** A weapon row's facts: the live catalog weapon row first (by stored item_key), then the row's own item_data. */
+  private weaponFacts(row: Pick<InventoryItem, 'item_key' | 'item_data'>): WeaponRowFacts {
+    const entry = this.gameDataService.getItemByKey(row.item_key);
+    const catalogItem = entry && entry.catalogCategory === 'weapons' ? entry.item : null;
+    return weaponRowFacts(parseJsonObject(row.item_data) ?? {}, catalogItem);
+  }
+
+  private static isJammed(itemData: string): boolean {
+    return ownValue(parseJsonObject(itemData), 'jammed') === true;
+  }
+
+  /** item_data with `jammed: true` added (every other key kept). */
+  private static jammedItemJson(row: Pick<InventoryItem, 'item_data'>): string {
+    return JSON.stringify({ ...(parseJsonObject(row.item_data) ?? {}), jammed: true });
+  }
+
+  /**
+   * The character's weapon row for an attack: owned (`id AND character_id`), category weapon/weapons, quantity >= 1,
+   * else 404 `Inventory item`; not equipped -> 409. Returns the row, its facts and whether it is jammed (the caller
+   * refuses a jammed weapon). Synchronous: the attack unit re-reads through it.
+   */
+  attackWeapon(characterId: string, inventoryId: string): { row: InventoryItem; facts: WeaponRowFacts; jammed: boolean } {
+    const row = this.db.getDatabase()
+      .prepare(`SELECT * FROM character_inventory WHERE id = ? AND character_id = ?
+                AND item_category IN ('weapon', 'weapons') AND quantity >= 1`)
+      .get(inventoryId, characterId) as InventoryItem | undefined;
+    if (!row) throw new NotFoundError('Inventory item');
+    if (row.equipped !== 1) throw new ConflictError(WEAPON_ERRORS.NOT_EQUIPPED);
+    return { row, facts: this.weaponFacts(row), jammed: InventoryService.isJammed(row.item_data) };
+  }
+
+  /** True when the row's item_data with `jammed: true` stays within the 4 KB cap. */
+  jamFits(row: Pick<InventoryItem, 'item_data'>): boolean {
+    return !exceedsItemDataCap(InventoryService.jammedItemJson(row));
+  }
+
+  /**
+   * Store a jam (#470, Poor Quality weapon on a Critical Failure, Core Rulebook PDF p.343) on one unit of the row and
+   * return the id of the jammed row. No own transaction: it runs inside the attack unit, and any throw rolls it back.
+   * A stack (quantity > 1) splits: a guarded `quantity - 1` UPDATE that must change exactly one row, then a copy with
+   * quantity 1, `jammed: true` and the original's equipped/slot (weapons have no hand slot). A single unit is marked in
+   * place. Over the 4 KB item_data cap -> ConflictError, never a silent skip.
+   */
+  markJammed(characterId: string, row: InventoryItem): string {
+    const itemJson = InventoryService.jammedItemJson(row);
+    if (exceedsItemDataCap(itemJson)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
+    const db = this.db.getDatabase();
+    if (row.quantity > 1) {
+      const split = db.prepare(`UPDATE character_inventory SET quantity = quantity - 1
+                                WHERE id = ? AND character_id = ? AND quantity > 1`).run(row.id, characterId);
+      if (split.changes !== 1) throw new ConflictError(WEAPON_ERRORS.CHANGED);
+      const id = uuidv4();
+      db.prepare(`INSERT INTO character_inventory
+        (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`)
+        .run(id, characterId, row.item_key, row.item_name, row.item_category, itemJson, row.purchase_price,
+          row.acquired_at, row.equipped, row.slot ?? null);
+      return id;
+    }
+    const marked = db.prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+      .run(itemJson, row.id, characterId);
+    if (marked.changes !== 1) throw new ConflictError(WEAPON_ERRORS.CHANGED);
+    return row.id;
+  }
+
+  /**
+   * Clear a jam (#470, an Action, no check; Core Rulebook PDF p.343). Weapon rows only (armor and shields -> 404);
+   * deletes only the own `jammed` key and writes only when it was present; every other key is kept as stored.
+   */
+  clearJam(characterId: string, inventoryId: string): ClearJamResult {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.db.getDatabase()
+        .prepare(`SELECT id, item_name, item_data FROM character_inventory WHERE id = ? AND character_id = ?
+                  AND item_category IN ('weapon', 'weapons')`)
+        .get(inventoryId, characterId) as Pick<InventoryItem, 'id' | 'item_name' | 'item_data'> | undefined;
+      if (!row) throw new NotFoundError('Inventory item');
+      const data = parseJsonObject(row.item_data);
+      const wasJammed = ownValue(data, 'jammed') === true;
+      if (data !== null && Object.hasOwn(data, 'jammed')) {
+        delete data.jammed;
+        this.db.getDatabase()
+          .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
+          .run(JSON.stringify(data), row.id, characterId);
+      }
+      return { inventory_id: row.id, name: InventoryService.weaponName(row.item_name), was_jammed: wasJammed };
+    })();
+  }
+
+  private static weaponName(name: string): string {
+    return capCodePoints(stripInvisible(name).trim(), MAX_WEAPON_NAME).trim();
+  }
+
+  /**
+   * The character's weapon rows (#470): at most 100, equipped first, then acquired_at, id. Names cleaned and capped.
+   */
+  getWeaponStatus(characterId: string): InventoryWeaponStatus[] {
+    const rows = this.db.getDatabase()
+      .prepare(`SELECT * FROM character_inventory WHERE character_id = ? AND item_category IN ('weapon', 'weapons')
+                AND quantity >= 1 ORDER BY equipped DESC, acquired_at, id LIMIT ${MAX_WEAPON_STATUS_ROWS}`)
+      .all(characterId) as InventoryItem[];
+    return rows.map((row) => {
+      const facts = this.weaponFacts(row);
+      const out: InventoryWeaponStatus = {
+        inventory_id: row.id,
+        name: InventoryService.weaponName(row.item_name),
+        quality: facts.quality,
+        jammed: InventoryService.isJammed(row.item_data),
+        equipped: row.equipped === 1,
+        quantity: row.quantity,
+      };
+      if (facts.damage !== undefined) out.damage = facts.damage;
+      if (facts.skill !== undefined) out.skill = facts.skill;
+      if (facts.kind !== undefined) out.kind = facts.kind;
+      return out;
+    });
   }
 
   /**
@@ -1130,15 +1278,21 @@ export class InventoryService {
       // Seed weapons (skip string-only items — no structured data or catalog match)
       for (const weapon of data.weapons ?? []) {
         if (typeof weapon === 'string') continue;
-        const itemJson = JSON.stringify(weapon);
-        if (exceedsItemDataCap(itemJson)) continue;
         const weaponKey = `weapons:${weapon.name}`;
         const catalogEntry = this.gameDataService.getItemByKey(weaponKey);
+        // Like the armor seed: a catalog match stores the catalog row; otherwise only the name and equip flag, never the
+        // client's damage/type/skill (weaponRowFacts reads item_data when the catalog row is gone).
+        const equippedFlag = weapon.equipped === true;
+        const itemJson = catalogEntry
+          ? JSON.stringify({ ...(JSON.parse(catalogItemJson(catalogEntry.item)) as Record<string, unknown>), equipped: equippedFlag })
+          : JSON.stringify({ name: weapon.name, equipped: equippedFlag });
+        if (exceedsItemDataCap(itemJson)) continue;
         const purchasePrice = catalogEntry ? (catalogEntry.item.cost as number | undefined) ?? null : null;
+        // #470: the equipped column follows the wizard weapon (it used to stay 0 although item_data said equipped)
         this.db.getDatabase().prepare(`
-          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-          VALUES (?, ?, ?, ?, 'weapon', ?, 1, ?, ?)
-        `).run(uuidv4(), characterId, weaponKey, weapon.name, itemJson, purchasePrice, now);
+          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped)
+          VALUES (?, ?, ?, ?, 'weapon', ?, 1, ?, ?, ?)
+        `).run(uuidv4(), characterId, weaponKey, weapon.name, itemJson, purchasePrice, now, equippedFlag ? 1 : 0);
       }
 
       // Seed armor — one row per slot (head and body may be different items)

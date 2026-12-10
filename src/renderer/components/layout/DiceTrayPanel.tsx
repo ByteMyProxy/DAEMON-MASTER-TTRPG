@@ -15,6 +15,7 @@ import { getSituationalModifiers } from '@shared/data/GameDataLoader';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms, previewTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
+import { diceTrayChatStat, diceTrayRollBody } from '@/lib/diceTrayRoll';
 
 type Tab = 'roll' | 'history';
 
@@ -40,6 +41,9 @@ export function DiceTrayPanel() {
   const [skillMode, setSkillMode] = useState(false);
   const [selectedSkillName, setSelectedSkillName] = useState('');
   const [stat, setStat] = useState('');
+  // #470: the picked skill's STAT key; with a campaign the server reads that STAT itself
+  const [statName, setStatName] = useState('');
+  const [lastBaseStat, setLastBaseStat] = useState<number | null>(null);
   const [skill, setSkill] = useState('');
   const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [dv, setDv] = useState('');
@@ -73,6 +77,7 @@ export function DiceTrayPanel() {
   async function handleRoll() {
     setError(null);
     setSentToChat(false);
+    setLastBaseStat(null);
 
     if (skillMode) {
       const statN = parseInt(stat, 10);
@@ -93,11 +98,14 @@ export function DiceTrayPanel() {
         try {
           type RollResponse = {
             d10Roll: number; total: number; critical: boolean; fumble: boolean; explodingD10?: number; penaltyD10?: number;
-            success: boolean; modifier: number; applied_modifiers: RollModifier[];
+            success: boolean; modifier: number; applied_modifiers: RollModifier[]; stat?: number; base_stat?: number;
           };
-          const resp = await apiClient.post<RollResponse>('/api/game/roll', {
-            stat: statN, skill: skillN, dv: dvN, ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
-          });
+          const resp = await apiClient.post<RollResponse>('/api/game/roll', diceTrayRollBody({
+            campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
+          }));
+          // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
+          const chatStat = diceTrayChatStat(resp, statN);
+          setLastBaseStat(chatStat.base_stat ?? null);
           const applied = Array.isArray(resp.applied_modifiers) ? resp.applied_modifiers : [];
           const modN = typeof resp.modifier === 'number' ? resp.modifier : 0;
           const apiExtraPart = resp.explodingD10 !== undefined
@@ -107,9 +115,9 @@ export function DiceTrayPanel() {
             : '';
           const apiRoll: PlayerRollBlock = {
             label: rollLabel,
-            expression: `1d10(${resp.d10Roll}) ${apiExtraPart}+ stat(${statN}) + skill(${skillN}) + mod(${modN})`,
+            expression: `1d10(${resp.d10Roll}) ${apiExtraPart}+ stat(${chatStat.stat}) + skill(${skillN}) + mod(${modN})`,
             d10: resp.d10Roll,
-            stat: statN, skill: skillN, modifier: modN, modifiers: applied,
+            stat: chatStat.stat, skill: skillN, modifier: modN, modifiers: applied,
             total: resp.total,
             dv: dvN, hit: resp.success,
             crit: resp.critical, fumble: resp.fumble,
@@ -178,7 +186,7 @@ export function DiceTrayPanel() {
             <input
               type="checkbox"
               checked={skillMode}
-              onChange={(e) => { setSkillMode(e.target.checked); if (!e.target.checked) { setSelectedSkillName(''); setStat(''); setSkill(''); } }}
+              onChange={(e) => { setSkillMode(e.target.checked); if (!e.target.checked) { setSelectedSkillName(''); setStat(''); setStatName(''); setSkill(''); } }}
               className="accent-neon-green"
             />
             <span className="text-text-muted">Skill Check</span>
@@ -218,10 +226,12 @@ export function DiceTrayPanel() {
                               ? undefined
                               : activeChar?.stats?.[entry.stat as keyof CharacterStats];
                             setStat(statVal !== undefined ? String(statVal) : '0');
+                            setStatName(entry.stat);
                             if (!label.trim() || label === selectedSkillName) setLabel(name);
                           }
                         } else {
                           setStat('');
+                          setStatName('');
                           setSkill('');
                         }
                       }}
@@ -349,6 +359,9 @@ export function DiceTrayPanel() {
           {lastRoll && (
             <div className="border border-neon-green/20 bg-void p-2 space-y-1">
               <div className="text-neon-green/80">{lastRoll.expression}</div>
+              {lastBaseStat !== null && (
+                <div className="text-text-muted">Stat {lastRoll.stat} (base {lastBaseStat}, armor or Humanity applied by the server)</div>
+              )}
               {lastRoll.modifiers && lastRoll.modifiers.length > 0 && (
                 <div className="text-text-muted">{formatModifiers(lastRoll.modifiers)}</div>
               )}

@@ -1,0 +1,123 @@
+// #470 Phase 1 (plan .omc/02_plans/resolved/issue-470.md): worst worn-armor penalty, effective STATs, weapon row facts,
+// wound constants. All item names and values are invented [EXAMPLE] data (RTG policy).
+import { describe, it, expect } from 'vitest';
+import {
+  wornArmorPenalty,
+  worstArmorPenalty,
+  effectiveStat,
+  effectiveStats,
+  weaponRowFacts,
+} from './derivedStats.js';
+import {
+  WOUND_ACTION_PENALTY,
+  MORTAL_MOVE_PENALTY,
+  MORTAL_MOVE_MIN,
+  woundActionPenalty,
+} from './rules.js';
+
+const row = (itemData: unknown, catalogItem: Record<string, unknown> | null = null) =>
+  ({ itemData, slot: null, catalogItem });
+
+describe('wound constants (#470)', () => {
+  it('serious -2, mortal -4, MOVE -6 minimum 1; other states 0', () => {
+    expect(WOUND_ACTION_PENALTY).toEqual({ serious: -2, mortal: -4 });
+    expect(MORTAL_MOVE_PENALTY).toBe(-6);
+    expect(MORTAL_MOVE_MIN).toBe(1);
+    expect(woundActionPenalty('serious')).toBe(-2);
+    expect(woundActionPenalty('mortal')).toBe(-4);
+    expect(woundActionPenalty('light')).toBe(0);
+    expect(woundActionPenalty('full')).toBe(0);
+    expect(woundActionPenalty(undefined)).toBe(0);
+    expect(woundActionPenalty(null)).toBe(0);
+  });
+});
+
+describe('worstArmorPenalty / wornArmorPenalty (#470)', () => {
+  it('only the single worst penalty applies, once', () => {
+    expect(worstArmorPenalty([-2, -4])).toBe(-4);
+    expect(worstArmorPenalty([-4, -2, 0])).toBe(-4);
+    expect(worstArmorPenalty([])).toBe(0);
+    expect(worstArmorPenalty([0, 0])).toBe(0);
+  });
+
+  it('the live catalog row beats a stored penalty', () => {
+    const catalog = { name: '[EXAMPLE] Heavy Vest', sp: 11, penalty: -2, covers: ['body'] };
+    expect(wornArmorPenalty(row({ penalty: -4, sp: 11 }, catalog))).toBe(-2);
+    expect(wornArmorPenalty(row(JSON.stringify({ penalty: -4, sp: 11 })))).toBe(-4);
+  });
+
+  it('a row without readable SP still counts; a shield has none', () => {
+    expect(wornArmorPenalty(row({ penalty: -2 }))).toBe(-2);
+    expect(wornArmorPenalty(row({ hp: 10, penalty: -2 }))).toBe(0);
+    expect(wornArmorPenalty(row({}, { name: '[EXAMPLE] Riot Board', hp: 10, penalty: -2 }))).toBe(0);
+  });
+
+  it('non-integers truncate toward zero; out-of-range values clamp; junk and inherited keys are 0', () => {
+    expect(wornArmorPenalty(row({ penalty: -2.5 }))).toBe(-2);
+    expect(wornArmorPenalty(row({ penalty: -11 }))).toBe(-10);
+    expect(wornArmorPenalty(row({ penalty: 3 }))).toBe(0);
+    expect(wornArmorPenalty(row({ penalty: 'x' }))).toBe(0);
+    expect(wornArmorPenalty(row({ penalty: Number.NaN }))).toBe(0);
+    expect(wornArmorPenalty(row('{"__proto__":{"penalty":-4}}'))).toBe(0);
+    expect(wornArmorPenalty(row(Object.create({ penalty: -4 })))).toBe(0);
+    expect(wornArmorPenalty(row('not json'))).toBe(0);
+    expect(Object.is(wornArmorPenalty(row({ penalty: -0.5 })), 0)).toBe(true);
+  });
+});
+
+describe('effectiveStat / effectiveStats (#470)', () => {
+  it('armor lowers REF/DEX/MOVE (min 0), mortal MOVE -6 min 1, EMP from Humanity', () => {
+    const out = effectiveStats({ REF: 3, DEX: 6, MOVE: 4, EMP: 8 }, { armorPenalty: -4, wound: 'mortal', humanity: 52 });
+    expect({ ...out }).toEqual({ REF: 0, DEX: 2, MOVE: 0, EMP: 5 });
+  });
+
+  it('mortal MOVE 8 -> 2; small MOVE stays at 1 minimum unless armor already took it lower', () => {
+    expect(effectiveStats({ MOVE: 8 }, { armorPenalty: 0, wound: 'mortal' }).MOVE).toBe(2);
+    expect(effectiveStat('MOVE', 4, { armorPenalty: 0, wound: 'mortal' })).toBe(1);
+    expect(effectiveStat('MOVE', 1, { armorPenalty: 0, wound: 'mortal' })).toBe(1);
+    expect(effectiveStat('MOVE', 6, { armorPenalty: 0, wound: 'serious' })).toBe(6);
+  });
+
+  it('EMP without Humanity stays base; armor never touches EMP or other STATs', () => {
+    expect(effectiveStats({ EMP: 8 }, { armorPenalty: -4 }).EMP).toBe(8);
+    expect(effectiveStat('EMP', 8, { armorPenalty: -4, humanity: 44 })).toBe(4);
+    expect(effectiveStat('BODY', 7, { armorPenalty: -4, wound: 'mortal' })).toBe(7);
+    expect(effectiveStat('REF', 8, { armorPenalty: -4 })).toBe(4);
+  });
+
+  it('effectiveStats skips non-numeric entries and returns a null-prototype map', () => {
+    const out = effectiveStats({ REF: 5, DEX: 'x' as unknown as number }, { armorPenalty: -2 });
+    expect({ ...out }).toEqual({ REF: 3 });
+    expect(Object.getPrototypeOf(out)).toBe(null);
+  });
+});
+
+describe('weaponRowFacts (#470)', () => {
+  it('the catalog row wins per field; average is standard; a ranged skill gives kind ranged', () => {
+    const facts = weaponRowFacts(
+      { quality: 'excellent' },
+      { name: '[EXAMPLE] Junk Pistol', quality: 'average', skill: 'Handgun', damage: '2d6', type: 'ranged' },
+    );
+    expect(facts).toEqual({ quality: 'standard', skill: 'Handgun', damage: '2d6', kind: 'ranged' });
+  });
+
+  it('item_data only: quality, type melee -> melee; skill Melee Weapon -> melee', () => {
+    expect(weaponRowFacts({ type: 'melee' }, null)).toEqual({ quality: 'standard', kind: 'melee' });
+    expect(weaponRowFacts(JSON.stringify({ quality: 'poor', skill: 'Melee Weapon', damage: '1D6' }), null))
+      .toEqual({ quality: 'poor', skill: 'Melee Weapon', damage: '1d6', kind: 'melee' });
+    expect(weaponRowFacts({ quality: 'excellent', skill: 'shoulder arms' }, null))
+      .toEqual({ quality: 'excellent', skill: 'Shoulder Arms', kind: 'ranged' });
+  });
+
+  it('an exotic row without a skill has no kind; junk values are ignored', () => {
+    expect(weaponRowFacts({ type: 'exotic', damage: '4d6' }, null)).toEqual({ quality: 'standard', damage: '4d6' });
+    expect(weaponRowFacts({ quality: 'legendary', damage: '99d99', skill: 42 }, null)).toEqual({ quality: 'standard' });
+    expect(weaponRowFacts('{"__proto__":{"quality":"excellent"}}', null)).toEqual({ quality: 'standard' });
+    expect(weaponRowFacts(null, null)).toEqual({ quality: 'standard' });
+  });
+
+  it('a catalog field that is missing falls back to the row', () => {
+    expect(weaponRowFacts({ quality: 'poor', damage: '3d6' }, { name: '[EXAMPLE] Thing', skill: 'Archery' }))
+      .toEqual({ quality: 'poor', damage: '3d6', skill: 'Archery', kind: 'ranged' });
+  });
+});

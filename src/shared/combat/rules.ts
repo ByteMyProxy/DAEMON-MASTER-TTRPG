@@ -72,6 +72,22 @@ export function woundState(hp: number, max: number): WoundState {
   return 'full';
 }
 
+/**
+ * Wound-state Action penalties (#470): Seriously Wounded -2 to all Actions (Core Rulebook PDF p.187, p.221); Mortally
+ * Wounded -4 to all Actions and -6 MOVE, minimum 1 (p.221; the p.187 copy omits it). Per the official FAQ (p.2) the
+ * penalty applies to skill checks, never to Initiative or Death Saves. Applied by the `wound` modifier provider.
+ */
+export const WOUND_ACTION_PENALTY = Object.freeze({ serious: -2, mortal: -4 } as const);
+export const MORTAL_MOVE_PENALTY = -6;
+export const MORTAL_MOVE_MIN = 1;
+
+/** The Action penalty of a wound state: serious -2, mortal -4, otherwise 0. */
+export function woundActionPenalty(ws: WoundState | null | undefined): number {
+  if (ws === 'serious') return WOUND_ACTION_PENALTY.serious;
+  if (ws === 'mortal') return WOUND_ACTION_PENALTY.mortal;
+  return 0;
+}
+
 export const stabilizationDv: Readonly<Record<Exclude<WoundState, 'full'>, number>> = {
   light: 10,
   serious: 13,

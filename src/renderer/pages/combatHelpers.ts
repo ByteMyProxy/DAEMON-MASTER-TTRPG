@@ -11,7 +11,9 @@ import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
-import type { ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView } from '@shared/types/combat';
+import type {
+  ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus,
+} from '@shared/types/combat';
 
 // Moved to the shared combatant rules (#272); re-exported for the page and its tests.
 export { attackStatName, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants';
@@ -254,6 +256,8 @@ export interface AttackRequestInput {
   dodge?: boolean;
   /** #468: request terms (validated by buildRequestTerms); sent only when non-empty. */
   modifiers?: RequestTerm[];
+  /** #470: the player's inventory weapon row; sent for ranged/melee only (the server refuses it for unarmed kinds). */
+  weaponInventoryId?: string;
 }
 
 /**
@@ -275,8 +279,55 @@ export function attackBody(i: AttackRequestInput): Record<string, unknown> {
     body.dv = i.dv;
     body.dodge = i.dodge === true;
   }
+  if (i.weaponInventoryId !== undefined && (i.kind === 'ranged' || i.kind === 'melee')) {
+    body.weapon_inventory_id = i.weaponInventoryId;
+  }
   if (i.modifiers && i.modifiers.length > 0) body.modifiers = i.modifiers;
   return body;
+}
+
+/**
+ * #470: the player's attack weapons. `null` only without an inventory character (the legacy world-state list applies);
+ * otherwise the equipped inventory weapon rows from combat-status (possibly empty), jam state included.
+ */
+export function weaponChoices(status: Pick<CombatStatus, 'inventory_character_id' | 'weapons'>): InventoryWeaponStatus[] | null {
+  if (status.inventory_character_id === null) return null;
+  return (status.weapons ?? []).filter((w) => w.equipped);
+}
+
+const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], string>> = {
+  poor: 'Poor', standard: 'Standard', excellent: 'Excellent',
+};
+
+/** One inventory weapon as a picker label: name, damage, a non-standard quality and the jam. */
+export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
+  const parts = [`${w.name}${w.damage ? ` (${w.damage})` : ''}`];
+  if (w.quality !== 'standard') parts.push(QUALITY_LABELS[w.quality]);
+  if (w.jammed) parts.push('Jammed');
+  return parts.join(' · ');
+}
+
+/**
+ * #470 preview of the server-derived inputs, e.g. `REF 4 (8, armor -4) · DEX 2 (6, armor -4) · Seriously Wounded -2
+ * to Actions`. A STAT equal to its base prints alone; a missing effective STAT is left out.
+ */
+export function effectiveStatLine(
+  status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'>,
+  base: Readonly<Partial<Record<'REF' | 'DEX' | 'MOVE', number>>>,
+): string {
+  const parts: string[] = [];
+  for (const name of ['REF', 'DEX', 'MOVE'] as const) {
+    const eff = status.effective_stats?.[name];
+    if (eff === null || eff === undefined) continue;
+    const b = base[name];
+    const why: string[] = [];
+    if (status.armor_penalty !== 0) why.push(`armor ${status.armor_penalty}`);
+    if (name === 'MOVE' && status.wound_state === 'mortal') why.push('Mortally Wounded');
+    parts.push(b !== undefined && b !== eff ? `${name} ${eff} (${b}, ${why.join(', ')})` : `${name} ${eff}`);
+  }
+  const label = status.wound_state === 'serious' ? 'Seriously Wounded' : status.wound_state === 'mortal' ? 'Mortally Wounded' : null;
+  if (label !== null && status.wound_penalty !== 0) parts.push(`${label} ${status.wound_penalty} to Actions`);
+  return parts.join(' · ');
 }
 
 /**

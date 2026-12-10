@@ -6,7 +6,8 @@
  * Registration rule: a new modifier source appends a provider to MODIFIER_PROVIDERS for its roll kind and touches no
  * route. Providers are synchronous and pure over already-read state (they run inside the atomic attack unit, where no
  * `await` is allowed); they may read through synchronous readers on the context, never a Promise. The registry covers
- * additive pool terms only: rules that change an input (armor penalty on MOVE, Skill Chip) stay outside it.
+ * additive pool terms only: rules that change an input (the worn-armor penalty on REF/DEX/MOVE, Humanity on EMP, Skill
+ * Chip) stay outside it and go through `effectiveStat` (`src/shared/combat/derivedStats.ts`, #470).
  */
 import { rollPool, checkAgainstDV } from '../../../shared/dice/index.js';
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
@@ -18,8 +19,9 @@ import {
   sumModifiers,
 } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
-import { AIMED_SHOT_MODIFIER } from '../../../shared/combat/rules.js';
-import type { AttackKind } from '../../../shared/combat/rules.js';
+import { AIMED_SHOT_MODIFIER, WOUND_ACTION_PENALTY } from '../../../shared/combat/rules.js';
+import type { AttackKind, WoundState } from '../../../shared/combat/rules.js';
+import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
 
 export type RollKind = 'attack' | 'defense' | 'skill_check' | 'initiative';
@@ -29,6 +31,10 @@ export interface ModifierContext {
   combatant?: CombatantView;
   aimed?: boolean;
   attackKind?: AttackKind;
+  /** The roller's wound state (#470), already read by the caller. */
+  wound?: WoundState | null;
+  /** The attacking weapon's quality (#470), from the inventory row. */
+  weaponQuality?: WeaponQuality;
 }
 
 export type ModifierProvider = (ctx: ModifierContext) => RollModifier[];
@@ -39,10 +45,24 @@ export type ModifierRegistry = Readonly<Record<RollKind, readonly ModifierProvid
 export const aimedShotProvider: ModifierProvider = (ctx) =>
   ctx.aimed ? [{ source: 'aimed', label: 'Aimed Shot', value: AIMED_SHOT_MODIFIER }] : [];
 
+/**
+ * Wound state (#470, Core Rulebook PDF p.187, p.221): Seriously Wounded -2, Mortally Wounded -4 to every Action. Per the
+ * FAQ (p.2) never on Initiative or Death Saves, so it is not registered for `initiative`.
+ */
+export const woundProvider: ModifierProvider = (ctx) => {
+  if (ctx.wound === 'serious') return [{ source: 'wound', label: 'Seriously Wounded', value: WOUND_ACTION_PENALTY.serious }];
+  if (ctx.wound === 'mortal') return [{ source: 'wound', label: 'Mortally Wounded', value: WOUND_ACTION_PENALTY.mortal }];
+  return [];
+};
+
+/** Excellent Quality weapon (#470, Core Rulebook PDF p.343): +1 to the attack check. Poor quality jams, no term. */
+export const qualityProvider: ModifierProvider = (ctx) =>
+  ctx.weaponQuality === 'excellent' ? [{ source: 'quality', label: 'Excellent Quality', value: 1 }] : [];
+
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
-  attack: Object.freeze([aimedShotProvider]),
-  defense: Object.freeze([]),
-  skill_check: Object.freeze([]),
+  attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider]),
+  defense: Object.freeze([woundProvider]),
+  skill_check: Object.freeze([woundProvider]),
   initiative: Object.freeze([]),
 });
 
