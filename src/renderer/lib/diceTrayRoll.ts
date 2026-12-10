@@ -8,7 +8,11 @@
  */
 import { CPR_STATS } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
-import type { RequestTerm } from '@shared/dice/modifiers';
+import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
+import type { PlayerRollBlock } from '@shared/types/chat';
+import type { CyberpunkCharacter } from '@shared/types/character';
+import type { SkillCatalogMap } from '@shared/rules/improvement';
+import { linkedStat, statDisplay } from './statDisplay';
 
 export interface DiceTrayRollInput {
   campaignId: string | null | undefined;
@@ -16,8 +20,14 @@ export interface DiceTrayRollInput {
   statName: string | null | undefined;
   stat: number;
   skill: number;
-  dv: number;
+  /** #471: optional; sent only when `validDv` holds (finite integer >= 1). */
+  dv?: number;
   terms: readonly RequestTerm[];
+}
+
+/** #471 (S5): a DV is sent only as a finite integer >= 1. */
+export function validDv(n: unknown): n is number {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 1;
 }
 
 function cprStat(name: string | null | undefined): CprStat | undefined {
@@ -34,7 +44,7 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
     body.stat = i.stat;
   }
   body.skill = i.skill;
-  body.dv = i.dv;
+  if (validDv(i.dv)) body.dv = i.dv;
   if (i.terms.length > 0) body.modifiers = [...i.terms];
   return body;
 }
@@ -48,4 +58,85 @@ const isStat = (v: unknown): v is number => typeof v === 'number' && Number.isIn
 export function diceTrayChatStat(resp: { stat?: unknown; base_stat?: unknown }, typedStat: number): { stat: number; base_stat?: number } {
   const stat = isStat(resp.stat) ? resp.stat : typedStat;
   return isStat(resp.base_stat) && resp.base_stat !== stat ? { stat, base_stat: resp.base_stat } : { stat };
+}
+
+/** The `POST /api/game/roll` answer fields the chat block reads (`success` only when a DV was sent, #471). */
+export interface ServerRollResponse {
+  d10Roll: number;
+  total: number;
+  critical: boolean;
+  fumble: boolean;
+  explodingD10?: number;
+  penaltyD10?: number;
+  success?: boolean;
+  modifier?: number;
+  applied_modifiers?: RollModifier[];
+  stat?: unknown;
+  base_stat?: unknown;
+}
+
+/**
+ * #471: the chat roll block for a server skill check (Roll Now, Dice Tray). The expression is the skill-check shape of
+ * `ROLL_EXPRESSION_RE`; `stat` is the server's effective STAT; `modifiers` the server's `applied_modifiers`; `hit`
+ * is the server's `success` only when a valid DV was sent. `baseStat` is set when the server changed the STAT.
+ */
+export function playerRollFromServer(
+  resp: ServerRollResponse,
+  label: string,
+  skillLevel: number,
+  dv?: number,
+): { block: PlayerRollBlock; baseStat?: number } {
+  const chatStat = diceTrayChatStat(resp, 0);
+  const modifier = typeof resp.modifier === 'number' && Number.isInteger(resp.modifier) ? resp.modifier : 0;
+  const extra = resp.explodingD10 !== undefined
+    ? `+crit(${resp.explodingD10}) `
+    : resp.penaltyD10 !== undefined
+    ? `-fumble(${resp.penaltyD10}) `
+    : '';
+  const block: PlayerRollBlock = {
+    label,
+    expression: `1d10(${resp.d10Roll}) ${extra}+ stat(${chatStat.stat}) + skill(${skillLevel}) + mod(${modifier})`,
+    d10: resp.d10Roll,
+    stat: chatStat.stat,
+    skill: skillLevel,
+    modifier,
+    modifiers: Array.isArray(resp.applied_modifiers) ? resp.applied_modifiers : [],
+    total: resp.total,
+    crit: resp.critical,
+    fumble: resp.fumble,
+    explodingD10: resp.explodingD10,
+    penaltyD10: resp.penaltyD10,
+  };
+  if (validDv(dv)) {
+    block.dv = dv;
+    if (typeof resp.success === 'boolean') block.hit = resp.success;
+  }
+  return chatStat.base_stat !== undefined ? { block, baseStat: chatStat.base_stat } : { block };
+}
+
+/** Dice Tray skill entry: a sheet skill, or the synthetic role-ability entry (`stat: '_role'`). */
+export interface DiceTraySkillEntry {
+  name: string;
+  level: number;
+  stat: string;
+}
+
+export const ROLE_STAT_SENTINEL = '_role';
+
+/**
+ * #471: what picking a Dice Tray skill fills in. A role entry: STAT 0 and the sentinel key. Any other: the linked
+ * STAT (catalog row, then sheet; `linkedStat`) and its displayed value through `statDisplay`, so a free roll sends a
+ * lowered EMP (armor is not applied here: a campaign roll gets it on the server). An unknown STAT fills '0' and ''.
+ */
+export function diceTrayFill(
+  entry: DiceTraySkillEntry,
+  char: Pick<CyberpunkCharacter, 'stats' | 'humanity'> | null | undefined,
+  catalogMap: SkillCatalogMap,
+): { stat: string; statName: string; skill: string } {
+  const skill = String(entry.level);
+  if (entry.stat === ROLE_STAT_SENTINEL) return { stat: '0', statName: ROLE_STAT_SENTINEL, skill };
+  const statName = linkedStat(entry, catalogMap);
+  if (statName === undefined) return { stat: '0', statName: '', skill };
+  const shown = statDisplay(statName, char?.stats?.[statName], { armorPenalty: 0, humanity: char?.humanity });
+  return { stat: shown.value !== null ? String(shown.value) : '0', statName, skill };
 }

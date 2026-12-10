@@ -112,7 +112,8 @@ export function buildAppliedModifiers(
 }
 
 export interface SkillRollResult extends PoolResult {
-  success: boolean;
+  /** Present only when a DV was given (#471). */
+  success?: boolean;
   stat: number;
   skill: number;
   /** Sum of applied_modifiers (back-compat). */
@@ -120,15 +121,20 @@ export interface SkillRollResult extends PoolResult {
   applied_modifiers: RollModifier[];
 }
 
-/** POST /roll body: pool of STAT + skill + d10 + the term sum, checked against the DV (a tie fails). */
+/**
+ * POST /roll body: pool of STAT + skill + d10 + the term sum. With a DV the result carries `success` (a tie fails);
+ * without one (#471) `success` is absent.
+ */
 export function resolveSkillRoll(
   stat: number,
   skill: number,
   applied: readonly RollModifier[],
-  dv: number,
+  dv?: number,
   rng?: RngFn,
 ): SkillRollResult {
   const modifier = sumModifiers(applied);
   const pool = rollPool(stat, skill, modifier, rng);
-  return { ...pool, success: checkAgainstDV(pool.total, dv), stat, skill, modifier, applied_modifiers: [...applied] };
+  const result: SkillRollResult = { ...pool, stat, skill, modifier, applied_modifiers: [...applied] };
+  if (dv !== undefined) result.success = checkAgainstDV(pool.total, dv);
+  return result;
 }

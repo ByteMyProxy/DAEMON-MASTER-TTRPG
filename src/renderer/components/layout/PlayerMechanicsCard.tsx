@@ -1,5 +1,11 @@
 import type { PlayerRollBlock } from '@shared/types/chat.js';
 
+const isDigit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 9;
+
+function validPercentile(p: PlayerRollBlock['percentile']): p is { tens: number; ones: number } {
+  return typeof p === 'object' && p !== null && isDigit(p.tens) && isDigit(p.ones);
+}
+
 interface PlayerMechanicsCardProps {
   block: PlayerRollBlock;
   onDismiss?: () => void; // undefined = read-only (history view)
@@ -44,6 +50,14 @@ export function PlayerMechanicsCard({ block, onDismiss }: PlayerMechanicsCardPro
         <span className="text-text-muted">Roll: </span>
         <span className="text-text-primary">{block.expression}</span>
       </div>
+
+      {/* #471: percentile dice (parsePlayerRollFence rebuilds `percentile` from integer digits 0-9) */}
+      {validPercentile(block.percentile) && (
+        <div className="mb-0.5">
+          <span className="text-text-muted">d100: </span>
+          <span>tens {block.percentile.tens}, ones {block.percentile.ones}</span>
+        </div>
+      )}
 
       {hasSkill && (
         <div className="mb-0.5">

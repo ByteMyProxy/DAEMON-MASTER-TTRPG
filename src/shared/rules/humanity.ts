@@ -197,6 +197,14 @@ export function effectiveEmp(humanity: number): number {
   return Math.max(0, Math.floor(humanity / 10));
 }
 
+/**
+ * The one EMP rule (Core PDF p.81, p.118): Humanity lowers EMP, it never raises it above the base.
+ * `min(base, effectiveEmp(humanity))` for a valid Humanity, else the base unchanged.
+ */
+export function loweredEmp(base: number, humanity: unknown): number {
+  return isValidHumanity(humanity) ? Math.min(base, effectiveEmp(humanity)) : base;
+}
+
 export type CyberpsychosisTier = 'none' | 'borderline_dissociative' | 'borderline_cyberpsychosis' | 'cyberpsychosis' | 'extreme';
 
 export function cyberpsychosisTier(humanity: number): CyberpsychosisTier {

@@ -5,8 +5,9 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   parseHumanityLoss, humanityLossAverage, rollHumanityLoss, readHlInstall, pieceHl, maxHumanity,
   installedHlPieces, makeHumanityLossLookup, effectiveEmp, cyberpsychosisTier, THERAPY, therapyResult,
-  canonicalCyberwareName, sameHlDice,
+  canonicalCyberwareName, sameHlDice, loweredEmp,
 } from './humanity.js';
+import { effectiveStat } from '../combat/derivedStats.js';
 import { validateCharacterData } from '../schemas/character-library.js';
 
 /** rng returning the given values in order (throws when exhausted). */
@@ -213,6 +214,26 @@ describe('effectiveEmp / cyberpsychosisTier (#292, Core p.212, p.937)', () => {
     expect(cyberpsychosisTier(9)).toBe('cyberpsychosis');
     expect(cyberpsychosisTier(0)).toBe('cyberpsychosis');
     expect(cyberpsychosisTier(-1)).toBe('extreme');
+  });
+});
+
+describe('loweredEmp (#471, Core PDF p.81, p.118)', () => {
+  // min(base, floor(h / 10)) for a valid Humanity; base otherwise
+  it('Humanity lowers EMP but never raises it above the base', () => {
+    expect(loweredEmp(8, 44)).toBe(4);
+    expect(loweredEmp(4, 80)).toBe(4);
+    expect(loweredEmp(8, -5)).toBe(0);
+  });
+  it('an absent or invalid Humanity keeps the base', () => {
+    expect(loweredEmp(8, undefined)).toBe(8);
+    expect(loweredEmp(8, null)).toBe(8);
+    expect(loweredEmp(8, Number.NaN)).toBe(8);
+    expect(loweredEmp(8, 101)).toBe(8);
+    expect(loweredEmp(8, '44')).toBe(8);
+  });
+  it('effectiveStat EMP uses the same rule', () => {
+    expect(effectiveStat('EMP', 4, { armorPenalty: 0, humanity: 80 })).toBe(4);
+    expect(effectiveStat('EMP', 8, { armorPenalty: 0, humanity: 44 })).toBe(4);
   });
 });
 

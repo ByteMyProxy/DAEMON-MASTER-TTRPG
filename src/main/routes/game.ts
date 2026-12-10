@@ -124,9 +124,13 @@ function validateOneOf<T extends string>(value: unknown, allowed: readonly T[], 
  * Request `modifiers` (#468): validated, then situational names resolved against the catalog (the catalog value and
  * label win). A ModifierError becomes a ValidationError with its fixed text (a plain Error would be a 500).
  */
-function parseModifiers(body: Record<string, unknown>, svc: ServiceRequest['services']): RollModifier[] {
+function parseModifiers(
+  body: Record<string, unknown>,
+  svc: ServiceRequest['services'],
+  opts: { allowGm?: boolean } = {},
+): RollModifier[] {
   try {
-    const terms = validateRequestModifiers(Object.hasOwn(body, 'modifiers') ? body.modifiers : undefined);
+    const terms = validateRequestModifiers(Object.hasOwn(body, 'modifiers') ? body.modifiers : undefined, opts);
     if (terms.length === 0) return [];
     return resolveSituational(terms, svc.gameDataService.getSituationalModifiers());
   } catch (error) {
@@ -139,6 +143,7 @@ function parseModifiers(body: Record<string, unknown>, svc: ServiceRequest['serv
 // #470 (Assumption 4, validation order S5): `stat_name` and `campaign_id` go together (400 before any I/O) and
 // `stat_name` is one of CPR_STATS; with them the server adds the wound term, reads the STAT itself (a client `stat` is
 // ignored) and applies the armor penalty / Humanity; without `campaign_id` the roll is the old free roll.
+// #471: `dv` is optional (absent -> no `success` in the answer) and `gm` terms are accepted here only (`allowGm`).
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
@@ -157,8 +162,8 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
 
     const validStat = statName === undefined ? validateStat(stat, 'stat') : undefined;
     const validSkill = validateSkillLevel(skill, 'skill');
-    const validDv = validatePositiveNumber(dv, 'dv');
-    const resolved = parseModifiers(body, svc);
+    const validDv = Object.hasOwn(body, 'dv') ? validatePositiveNumber(dv, 'dv') : undefined;
+    const resolved = parseModifiers(body, svc, { allowGm: true });
 
     if (campaignId !== undefined) {
       res.json(await svc.combatService.characterRoll(campaignId, {

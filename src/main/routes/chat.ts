@@ -12,6 +12,7 @@ import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
+import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
 import { capCodePoints, stripInvisible } from '../../shared/utils/displayText.js';
 
 const router = Router();
@@ -86,6 +87,9 @@ async function validateSession(
 
 // ── POST /api/chat/:campaignId/message  (SSE streaming) ────────────────────
 
+/** Roll-term sources only the server derives; a client-sent term with one is relabelled `gm`. */
+const SERVER_DERIVED_SOURCES: ReadonlySet<string> = new Set(['wound', 'quality', 'aimed']);
+
 router.post('/:campaignId/message', async (req: Request, res: Response, next: NextFunction) => {
   // #332: the background region-assist queue yields to GM chat while this request runs and for a quiet period after.
   const endGm = gmActivityBegin();
@@ -133,9 +137,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     if (gmContextSlice['roll']) {
       const r = gmContextSlice['roll'] as Record<string, unknown>;
       const LABEL_RE = /^[a-zA-Z0-9 :+\-(),.!?'\u2014\u2013\[\]]{1,80}$/; // includes em/en dash and brackets used in roll labels
-      const EXPR_RE = /^[a-zA-Z0-9()+\- */d]{1,120}$/;
       const labelOk = typeof r['label'] === 'string' && LABEL_RE.test(r['label'] as string);
-      const exprOk = typeof r['expression'] === 'string' && EXPR_RE.test(r['expression'] as string);
+      // #471 (S1): the one emitter grammar (skill check, raw dice, percentile); free text never reaches the prompt
+      const exprOk = typeof r['expression'] === 'string' && ROLL_EXPRESSION_RE.test(r['expression'] as string);
       const numsOk = ['d10', 'total', 'stat', 'skill', 'modifier'].every(
         (k) => typeof r[k] === 'number' && Number.isFinite(r[k] as number),
       );
@@ -172,8 +176,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             if (typeof label !== 'string' || !LABEL_RE.test(label) || source === undefined) continue;
             if (typeof value !== 'number' || !Number.isInteger(value)
               || value < MODIFIER_LIMITS.value[0] || value > MODIFIER_LIMITS.value[1]) continue;
-            // #470: server-derived sources are never taken from the client; such a term is client-reported (gm)
-            terms.push({ source: source === 'wound' || source === 'quality' ? 'gm' : source, label, value });
+            // #470/#471: server-derived sources (wound, quality, aimed) are never taken from the client;
+            // such a term is client-reported (gm). `program` stays: client netrunning rolls emit it.
+            terms.push({ source: SERVER_DERIVED_SOURCES.has(source) ? 'gm' : source, label, value });
           }
           gmContextSlice['roll'].modifiers = terms;
         }

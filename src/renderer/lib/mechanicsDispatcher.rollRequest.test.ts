@@ -70,3 +70,41 @@ describe('PLAYER_ROLL parsing (#468)', () => {
     expect(parsePlayerRollFence(playerFence({ ...base, modifiers: 'x' }))).toEqual(base);
   });
 });
+
+describe('ROLL_REQUEST dice and PLAYER_ROLL percentile (#471)', () => {
+  const dice = (d: unknown) => parseRollRequestFence(fence(JSON.stringify({ label: '[EXAMPLE] Loot', dice: d })))!.dice;
+
+  it('normalises GM dice to NdM: d%/D100/1d100 -> 1d100, d6 -> 1d6; others kept; malformed or absent -> 1d10', () => {
+    expect(dice('d%')).toBe('1d100');
+    expect(dice('D100')).toBe('1d100');
+    expect(dice('1d100')).toBe('1d100');
+    expect(dice('d6')).toBe('1d6');
+    expect(dice('1d12')).toBe('1d12');
+    expect(dice('2D6')).toBe('2d6');
+    expect(dice('abc')).toBe('1d10');
+    expect(dice('1d10+2')).toBe('1d10');
+    expect(dice(100)).toBe('1d10');
+    expect(parseRollRequestFence(fence('{"label":"x"}'))!.dice).toBe('1d10');
+  });
+
+  const base = { label: '[EXAMPLE] Loot', expression: '1d100(tens 3 ones 7) = 37', d10: 7, stat: 0, skill: 0, modifier: 0, total: 37, crit: false, fumble: false };
+
+  it('keeps a valid percentile, rebuilt as exactly {tens, ones}', () => {
+    expect(parsePlayerRollFence(playerFence({ ...base, percentile: { tens: 3, ones: 7 } }))!.percentile).toEqual({ tens: 3, ones: 7 });
+    const rebuilt = parsePlayerRollFence(playerFence({ ...base, percentile: { tens: 3, ones: 7, x: 1 } }))!.percentile;
+    expect(rebuilt).toEqual({ tens: 3, ones: 7 });
+    expect(Object.keys(rebuilt!)).toEqual(['tens', 'ones']);
+  });
+
+  it('deletes an array, null, out-of-range, string, fractional or inherited percentile', () => {
+    for (const percentile of [[3, 7], null, { tens: 10, ones: 0 }, { tens: '3', ones: 7 }, { tens: 1.5, ones: 7 }, { tens: 3 }]) {
+      const block = parsePlayerRollFence(playerFence({ ...base, percentile }))!;
+      expect(Object.hasOwn(block, 'percentile')).toBe(false);
+    }
+    const inherited = parsePlayerRollFence(`<!--PLAYER_ROLL\n${JSON.stringify(base).slice(0, -1)},"percentile":{"__proto__":{"tens":3,"ones":7}}}\nPLAYER_ROLL-->`);
+    // hasDangerousKeys refuses the whole fence, or the percentile is deleted: either way no inherited digits survive
+    expect(inherited === null || !Object.hasOwn(inherited, 'percentile')).toBe(true);
+    const absent = parsePlayerRollFence(playerFence(base))!;
+    expect(Object.hasOwn(absent, 'percentile')).toBe(false);
+  });
+});

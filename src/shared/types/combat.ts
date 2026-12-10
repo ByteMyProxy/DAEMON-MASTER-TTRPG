@@ -306,7 +306,8 @@ export interface SkillRollResponse {
   fumble: boolean;
   explodingD10?: number;
   penaltyD10?: number;
-  success: boolean;
+  /** Present only when the request carried a DV (#471). */
+  success?: boolean;
   stat: number;
   skill: number;
   modifier: number;

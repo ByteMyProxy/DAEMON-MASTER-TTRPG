@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { programModifiers, rollSkillCheck } from './diceClient';
+import { programModifiers, rollPercentileBlock, rollRawDice, rollSkillCheck } from './diceClient';
+import { ROLL_EXPRESSION_RE as EXPR_RE } from '@shared/dice/expression';
 import type { RngFn } from '@shared/dice/index.js';
 
 // cryptoRng maps a Uint32 value v to (v % range) + min, so v = d10 - 1 yields that d10.
@@ -44,8 +45,8 @@ function seq(values: number[]): RngFn {
   };
 }
 
-// Netrunning callers keep their numbers as named program terms (#468); the expression stays numeric (S1).
-const EXPR_RE = /^[a-zA-Z0-9()+\- */d]{1,120}$/;
+// Netrunning callers keep their numbers as named program terms (#468); the expression stays numeric (S1) and matches
+// the one shared grammar (#471, ROLL_EXPRESSION_RE).
 
 describe('rollSkillCheck named modifiers (#468)', () => {
   it('sums the terms into the total and the modifier, and keeps them on the block', () => {
@@ -84,5 +85,46 @@ describe('rollSkillCheck named modifiers (#468)', () => {
     const block = rollSkillCheck('Attack', 4, 0, terms, undefined, seq([5]));
     expect(block.total).toBe(4 + 5 + 12);
     expect(block.modifier).toBe(12);
+  });
+});
+
+describe('rollRawDice / rollPercentileBlock (#471)', () => {
+  function counted(values: number[]): { rng: RngFn; calls: () => number } {
+    let i = 0;
+    return {
+      rng: () => {
+        if (i >= values.length) throw new Error('rng exhausted');
+        return values[i++];
+      },
+      calls: () => i,
+    };
+  }
+
+  it('raw dice never get check criticals (FAQ p.2): a single d10 of 10 or 1 is just summed', () => {
+    const ten = counted([10]);
+    const hi = rollRawDice('[EXAMPLE] Table', 1, 10, ten.rng);
+    expect(hi).toMatchObject({ total: 10, crit: false, fumble: false });
+    expect(Object.hasOwn(hi, 'explodingD10')).toBe(false);
+    expect(ten.calls()).toBe(1);
+    const lo = rollRawDice('[EXAMPLE] Table', 1, 10, seq([1]));
+    expect(lo).toMatchObject({ total: 1, crit: false, fumble: false });
+    expect(Object.hasOwn(lo, 'penaltyD10')).toBe(false);
+    expect(rollRawDice('[EXAMPLE] Damage', 2, 6, seq([3, 4])).total).toBe(7);
+  });
+
+  it('count is clamped to 1-20', () => {
+    const many = counted(Array.from({ length: 25 }, () => 1));
+    expect(rollRawDice('[EXAMPLE] Damage', 25, 6, many.rng)).toMatchObject({ total: 20, expression: expect.stringMatching(/^20d6\(/) });
+    expect(many.calls()).toBe(20);
+    expect(rollRawDice('[EXAMPLE] Damage', 0, 6, seq([4])).expression).toBe('1d6(4) = 4');
+  });
+
+  it('percentile: 00 reads 100, explicit crit/fumble false, digits kept', () => {
+    const b = rollPercentileBlock('[EXAMPLE] Loot', seq([0, 0]));
+    expect(b).toMatchObject({ total: 100, percentile: { tens: 0, ones: 0 }, expression: '1d100(tens 0 ones 0) = 100' });
+    expect(Object.hasOwn(b, 'crit') && b.crit === false).toBe(true);
+    expect(Object.hasOwn(b, 'fumble') && b.fumble === false).toBe(true);
+    expect(rollPercentileBlock('[EXAMPLE] Loot', seq([3, 7])).total).toBe(37);
+    expect(EXPR_RE.test(b.expression)).toBe(true);
   });
 });

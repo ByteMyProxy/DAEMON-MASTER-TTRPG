@@ -19,6 +19,7 @@ import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import { characterSkillName } from '@shared/rules/improvement';
+import { HUMANITY_MIN, loweredEmp } from '@shared/rules/humanity';
 import type { StepProps } from './WizardShell';
 import type { CharacterSkill, CharacterCyberware } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
@@ -240,7 +241,8 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
       (c): c is CharacterCyberware => typeof c !== 'string'
     );
     const cyberwareCost = cyberwareList.reduce((sum, c) => sum + (c.humanity_cost ?? 0), 0);
-    return Math.max(0, Math.floor((baseEmp * 10 - cyberwareCost) / 10));
+    // #471: the one EMP rule; Humanity below the floor is clamped so the result stays 0 as before
+    return loweredEmp(baseEmp, Math.max(HUMANITY_MIN, baseEmp * 10 - cyberwareCost));
   }, [stats.EMP, state.character.cyberware]);
 
   const toggleCategory = (category: string) => {

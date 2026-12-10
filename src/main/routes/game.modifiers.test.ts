@@ -109,7 +109,8 @@ describe('Game API roll modifiers (#468)', () => {
       [{ ...MANUAL, value: 11 }],
       Array.from({ length: 13 }, () => ({ ...MANUAL, value: 0 })),
       [{ source: 'situational', name: GLARE.name }, { source: 'situational', name: GLARE.name.toUpperCase() }],
-      [{ source: 'gm', label: '[EXAMPLE] GM', value: -1 }],
+      [{ source: 'gm', label: '[EXAMPLE] GM', value: 11 }],
+      [{ source: 'gm', label: '[EXAMPLE] GM', value: -10 }, { source: 'gm', label: '[EXAMPLE] GM2', value: -10 }, { ...MANUAL, value: -1 }],
       [{ source: 'aimed', label: 'Aimed Shot', value: -8 }],
       [{ source: 'program', label: '[EXAMPLE] Program', value: 1 }],
       'x',
@@ -119,6 +120,39 @@ describe('Game API roll modifiers (#468)', () => {
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: 'Invalid modifiers' });
     }
+  });
+
+  it('#471: /roll accepts a gm term (manual rules) and answers without success when no DV is sent', async () => {
+    const smoke = { source: 'gm', label: '[EXAMPLE] Smoke', value: -2 };
+    const res = await request(app).post('/api/game/roll').send({ stat: 6, skill: 4, dv: 9, modifiers: [smoke] });
+    expect(res.status).toBe(200);
+    expect(res.body.applied_modifiers).toEqual([smoke]);
+    expect(res.body.modifier).toBe(-2);
+    expect(poolBase(res.body)).toBe(6 + 4 - 2);
+    expect(typeof res.body.success).toBe('boolean');
+
+    const free = await request(app).post('/api/game/roll').send({ stat: 6, skill: 4 });
+    expect(free.status).toBe(200);
+    expect(Object.hasOwn(free.body, 'success')).toBe(false);
+    expect(poolBase(free.body)).toBe(10);
+  });
+
+  it('#471: dv 0, -1 or a string answers 400 with fixed text', async () => {
+    for (const dv of [0, -1, 'x']) {
+      const res = await request(app).post('/api/game/roll').send({ stat: 6, skill: 4, dv });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: 'dv must be a positive number' });
+    }
+  });
+
+  it('#471: /attack still refuses a gm term', async () => {
+    const { cId, encounterId, playerId, npcId } = await attackSetup();
+    const res = await request(app).post('/api/game/attack').send({
+      campaign_id: cId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId,
+      weapon_damage: '2d6', weapon_skill: 'Handgun', dv: 13, modifiers: [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }],
+    });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Invalid modifiers' });
   });
 
   it('the removed /roll `modifier` field answers 400 with fixed text', async () => {

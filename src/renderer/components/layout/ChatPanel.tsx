@@ -39,8 +39,15 @@ import {
   parseAllSessionBeatFences,
   stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
-import { rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
-import { planRollNow } from '@/lib/rollNow';
+import { rollPercentileBlock, rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
+import { planRollNow, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
+import type { RollNowPlan } from '@/lib/rollNow';
+import { diceTrayRollBody, playerRollFromServer } from '@/lib/diceTrayRoll';
+import type { ServerRollResponse } from '@/lib/diceTrayRoll';
+import { ApiError } from '@/lib/api';
+import { useCatalogStore } from '@/state/catalogStore';
+import { getSkills } from '@shared/data/GameDataLoader';
+import { buildSkillCatalogMap } from '@shared/rules/improvement';
 import { checkAgainstDV } from '@shared/dice/index.js';
 import { useDiceStore } from '@/state/diceStore';
 import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStore';
@@ -50,7 +57,7 @@ import { useOnboardingStore } from '@/state/onboardingStore';
 import { CHAT_REMINDER, chatReminderVisible } from '@/components/onboarding/featureGate';
 import { PlayerMechanicsCard } from '@/components/layout/PlayerMechanicsCard';
 import { SessionHistoryDrawer } from './SessionHistoryDrawer';
-import type { ChatMessage, MechanicsBlock, RollRequestBlock } from '@shared/types/chat';
+import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 
 // A3: Module-scope Set deduplicates NPC auto-creates within a session.
@@ -106,11 +113,14 @@ function MessageBubble({
   campaignId,
   onFeedback,
   onRollRequest,
+  rollDisabled = false,
 }: {
   message: ChatMessage;
   campaignId: string;
   onFeedback: (messageId: string, type: 'up' | 'down' | 'regen') => void;
   onRollRequest?: (request: RollRequestBlock) => void;
+  /** #471: a Roll Now is in flight. */
+  rollDisabled?: boolean;
 }) {
   const isPlayer = message.role === 'player';
   const fullContent = message.content;
@@ -210,7 +220,8 @@ function MessageBubble({
         {rollRequest && onRollRequest && (
           <button
             onClick={() => onRollRequest(rollRequest)}
-            className="mt-2 px-3 py-1.5 text-xs border border-neon-green/50 text-neon-green hover:bg-neon-green/10 transition-colors font-mono"
+            disabled={rollDisabled}
+            className="mt-2 px-3 py-1.5 text-xs border border-neon-green/50 text-neon-green hover:bg-neon-green/10 transition-colors font-mono disabled:opacity-50 disabled:cursor-not-allowed"
           >
             🎲 Roll Now — {rollRequest.label}
             {rollRequest.dv !== undefined && ` (DV ${rollRequest.dv})`}
@@ -749,22 +760,78 @@ export function ChatPanel() {
   }, [messages, streamingContent]);
 
   // Called when player clicks "Roll Now" on a GM roll request
-  const handleRollNow = useCallback((request: RollRequestBlock) => {
-    // #468: planRollNow applies the GM's sanitized modifier terms to a skill check; raw dice ignore them
-    const plan = planRollNow(request, useCharacterStore.getState().activeCharacter);
-    if (plan.kind === 'skill') {
-      setPendingRoll(rollSkillCheck(plan.label, plan.stat, plan.skill, plan.modifiers, plan.dv));
+  // #471: Roll Now plans with the skill catalog (linked STAT); campaign skill checks roll on the server.
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [rollNowBusy, setRollNowBusy] = useState(false);
+  const [rollNowNote, setRollNowNote] = useState<string | null>(null);
+  const rollNowBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const handleRollNow = useCallback(async (request: RollRequestBlock) => {
+    if (rollNowBusyRef.current) return;
+    setRollNowNote(null);
+    const campaignId = useCampaignStore.getState().activeCampaign?.id ?? '';
+    const stillCurrent = () =>
+      shouldApplyRollAnswer(campaignId, useCampaignStore.getState().activeCampaign?.id ?? null, mountedRef.current);
+    const withDv = (block: PlayerRollBlock, dv: number | undefined): PlayerRollBlock =>
+      dv !== undefined ? { ...block, dv, hit: checkAgainstDV(block.total, dv) } : block;
+
+    let plan: RollNowPlan = planRollNow(request, useCharacterStore.getState().activeCharacter, skillCatalogMap);
+    const needsServer = plan.kind === 'server'
+      || (plan.kind === 'refused' && plan.error === ROLL_NOW_ERRORS.NO_CHARACTER);
+    if (!needsServer) {
+      if (plan.kind === 'refused') setRollNowNote(plan.error);
+      else if (plan.kind === 'role') setPendingRoll(rollSkillCheck(plan.label, 0, plan.rank, plan.modifiers, plan.dv));
+      else if (plan.kind === 'percentile') setPendingRoll(withDv(rollPercentileBlock(plan.label), plan.dv));
+      else if (plan.kind === 'raw') setPendingRoll(withDv(rollRawDice(plan.label, plan.count, plan.sides), plan.dv));
+      return;
+    }
+    if (campaignId === '') {
+      setRollNowNote(ROLL_NOW_ERRORS.NO_CAMPAIGN);
       return;
     }
 
-    // Fallback: raw dice (damage rolls, or stat/skill not found on character sheet)
-    const block = rollRawDice(plan.label, plan.count, plan.sides);
-    setPendingRoll({
-      ...block,
-      dv: plan.dv,
-      hit: plan.dv !== undefined ? checkAgainstDV(block.total, plan.dv) : undefined,
-    });
-  }, [setPendingRoll]);
+    rollNowBusyRef.current = true;
+    setRollNowBusy(true);
+    try {
+      if (plan.kind === 'refused') {
+        await useCharacterStore.getState().fetchCharacter(campaignId);
+        if (!stillCurrent()) return;
+        plan = planRollNow(request, useCharacterStore.getState().activeCharacter, skillCatalogMap);
+        if (plan.kind === 'refused') {
+          setRollNowNote(plan.error);
+          return;
+        }
+        if (plan.kind === 'role') {
+          setPendingRoll(rollSkillCheck(plan.label, 0, plan.rank, plan.modifiers, plan.dv));
+          return;
+        }
+      }
+      if (plan.kind !== 'server') return; // dice plans never need a character
+      const body = diceTrayRollBody({
+        campaignId,
+        statName: plan.statName,
+        stat: 0,
+        skill: plan.skillLevel,
+        dv: plan.dv,
+        terms: plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value })),
+      });
+      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', body);
+      if (!stillCurrent()) return;
+      setPendingRoll(playerRollFromServer(resp, plan.label, plan.skillLevel, plan.dv).block);
+      if (plan.gmStatIgnored !== undefined) setRollNowNote(gmStatNote(plan.gmStatIgnored, plan.statName));
+    } catch (err) {
+      if (stillCurrent()) setRollNowNote(err instanceof ApiError ? err.message : ROLL_NOW_ERRORS.FAILED);
+    } finally {
+      rollNowBusyRef.current = false;
+      if (mountedRef.current) setRollNowBusy(false);
+    }
+  }, [setPendingRoll, skillCatalogMap]);
 
   const handleSend = async () => {
     const hasContent = input.trim() || pendingRoll;
@@ -808,6 +875,7 @@ export function ChatPanel() {
 
     setInput('');
     setPendingRoll(null);
+    setRollNowNote(null);
     await sendMessage(activeCampaign.id, sessionId, text, contextToSend);
     // Ensure roll context doesn't persist in subsequent messages
     unregisterContext('roll');
@@ -967,7 +1035,8 @@ export function ChatPanel() {
                 message={msg}
                 campaignId={activeCampaign?.id ?? ''}
                 onFeedback={handleFeedback}
-                onRollRequest={handleRollNow}
+                onRollRequest={(r) => { void handleRollNow(r); }}
+                rollDisabled={rollNowBusy}
               />
             ))}
             {isStreaming && <StreamingBubble content={streamingContent} />}
@@ -982,8 +1051,11 @@ export function ChatPanel() {
       {/* Input */}
       <div className="flex-shrink-0 border-t border-border p-2">
         {/* Pending roll chip — hidden in read-only browsing mode */}
+        {rollNowNote && !isBrowsing && (
+          <div className="text-xs text-neon-yellow font-mono mb-1">{rollNowNote}</div>
+        )}
         {pendingRoll && !isBrowsing && (
-          <PlayerMechanicsCard block={pendingRoll} onDismiss={() => setPendingRoll(null)} />
+          <PlayerMechanicsCard block={pendingRoll} onDismiss={() => { setPendingRoll(null); setRollNowNote(null); }} />
         )}
         <div className="flex gap-2 items-end mt-2">
           <textarea

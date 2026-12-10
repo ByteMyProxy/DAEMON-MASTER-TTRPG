@@ -5,12 +5,12 @@
  * - Armor penalty (Core Rulebook PDF p.97, p.98, p.185, p.186, p.351): only the single worst penalty among the worn
  *   armor applies, once; it lowers REF, DEX and MOVE (minimum 0). Shields and cyberware armor carry none.
  * - Mortally Wounded (p.221): MOVE -6, minimum 1.
- * - EMP is derived from Humanity (`effectiveEmp`) when the character has a Humanity value.
+ * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
 import { isShield } from '../data/shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
-import { effectiveEmp } from '../rules/humanity.js';
+import { loweredEmp } from '../rules/humanity.js';
 import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
 import type { AttackKind, WoundState } from './rules.js';
 import type { WornRowInput } from './armorSources.js';
@@ -52,13 +52,13 @@ export interface EffectiveStatContext {
   /** The worst worn-armor penalty (-10..0). */
   armorPenalty: number;
   wound?: WoundState | null;
-  /** Current Humanity; when a finite number, EMP is `effectiveEmp(humanity)`. */
+  /** Current Humanity; when valid, EMP is `loweredEmp(base, humanity)` (never above the base). */
   humanity?: number | null;
 }
 
 /**
  * One STAT after the derived input changes: REF/DEX `max(0, base + penalty)`; MOVE `max(0, base + penalty)`, then
- * when Mortally Wounded `max(min(v, 1), v - 6)`; EMP from Humanity when known; every other STAT unchanged.
+ * when Mortally Wounded `max(min(v, 1), v - 6)`; EMP lowered by Humanity when known; every other STAT unchanged.
  */
 export function effectiveStat(name: string, base: number, ctx: EffectiveStatContext): number {
   const penalty = readPenalty(ctx.armorPenalty);
@@ -71,7 +71,7 @@ export function effectiveStat(name: string, base: number, ctx: EffectiveStatCont
       return ctx.wound === 'mortal' ? Math.max(Math.min(v, MORTAL_MOVE_MIN), v + MORTAL_MOVE_PENALTY) : v;
     }
     case 'EMP':
-      return typeof ctx.humanity === 'number' && Number.isFinite(ctx.humanity) ? effectiveEmp(ctx.humanity) : base;
+      return loweredEmp(base, ctx.humanity);
     default:
       return base;
   }

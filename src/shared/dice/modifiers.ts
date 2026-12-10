@@ -50,7 +50,13 @@ export class ModifierError extends Error {
 
 export type RequestTerm =
   | { source: 'manual'; label: string; value: number }
+  | { source: 'gm'; label: string; value: number }
   | { source: 'situational'; name: string };
+
+export interface ValidateRequestOptions {
+  /** Accept `{source:'gm', label, value}` under the manual rules (#471: `POST /api/game/roll` only). */
+  allowGm?: boolean;
+}
 
 /** Label input is bounded before NFKC (which can expand a code unit up to 18x). */
 const LABEL_MAX_INPUT = 2000;
@@ -88,9 +94,10 @@ export function cleanModifierLabel(s: unknown): string | null {
  * Strict request validator (server routes, renderer forms). `undefined` -> []. Throws ModifierError('INVALID') on any
  * bad entry: non-array, more than 12 entries, unknown/derived source, extra or prototype-named own keys, a manual value
  * that is not an integer -10..10, a blank label, a blank or over-long situational name, the same situational name
- * twice, or a manual sum outside -20..20.
+ * twice, or a manual sum outside -20..20. With `allowGm` (#471, `/roll` only) a `gm` term follows the manual rules
+ * (same keys, label cleaning, bounds, counted in the sum); without it a `gm` term is refused.
  */
-export function validateRequestModifiers(input: unknown): RequestTerm[] {
+export function validateRequestModifiers(input: unknown, { allowGm = false }: ValidateRequestOptions = {}): RequestTerm[] {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > MODIFIER_LIMITS.count) throw new ModifierError('INVALID');
   const out: RequestTerm[] = [];
@@ -99,12 +106,12 @@ export function validateRequestModifiers(input: unknown): RequestTerm[] {
   for (const entry of input) {
     if (!isRecord(entry)) throw new ModifierError('INVALID');
     const source = Object.hasOwn(entry, 'source') ? entry.source : undefined;
-    if (source === 'manual') {
+    if (source === 'manual' || (allowGm && source === 'gm')) {
       if (!ownKeysAllowed(entry, MANUAL_KEYS)) throw new ModifierError('INVALID');
       const label = cleanModifierLabel(entry.label);
       if (label === null || !inValueBounds(entry.value)) throw new ModifierError('INVALID');
       sum += entry.value;
-      out.push({ source: 'manual', label, value: entry.value });
+      out.push({ source, label, value: entry.value });
     } else if (source === 'situational') {
       if (!ownKeysAllowed(entry, SITUATIONAL_KEYS)) throw new ModifierError('INVALID');
       const name = entry.name;
@@ -154,8 +161,8 @@ export function resolveSituational(terms: readonly RequestTerm[], rows: readonly
   const out: RollModifier[] = [];
   const used = new Set<string>();
   for (const term of terms) {
-    if (term.source === 'manual') {
-      out.push({ source: 'manual', label: term.label, value: term.value });
+    if (term.source === 'manual' || term.source === 'gm') {
+      out.push({ source: term.source, label: term.label, value: term.value });
       continue;
     }
     const key = dedupNameKey(term.name);

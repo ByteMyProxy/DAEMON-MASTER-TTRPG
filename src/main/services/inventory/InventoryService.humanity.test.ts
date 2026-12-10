@@ -541,6 +541,13 @@ describe('install clamps the new Humanity to the maximum after the install (#294
     expect(svc.installCyberware(c, one).humanity).toMatchObject({ humanity_before: 40, humanity_after: 39, emp_after: 3, max_after: 58 });
     expect(humanityOf(c)).toBe(39);
   });
+
+  it('EMP never reads above the base (#471, loweredEmp): base EMP 4 at Humanity 80', () => {
+    const c = insertCharacter({ emp: 4, humanity: 80 });
+    const one = insertCw(c, { name: 'Homebrew One', data: { humanity_cost: 1 } });
+    // before: min(4, floor(80 / 10)) = 4; after: min(4, floor(38 / 10)) = 3 (clamped to the new max 38)
+    expect(svc.installCyberware(c, one).humanity).toMatchObject({ humanity_before: 80, emp_before: 4, humanity_after: 38, emp_after: 3 });
+  });
 });
 
 describe('uninstall and Humanity (#292)', () => {
