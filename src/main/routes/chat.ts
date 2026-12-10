@@ -11,6 +11,7 @@ import type { NpcGMSummary } from '../services/npc/NpcService.js';
 import type { BeatChart, BeatType } from '../../shared/types/session.js';
 import { gmActivityBegin } from '../services/llm/gmActivity.js';
 import { pursuitSummary } from '../../shared/data/pursuit.js';
+import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
 
 const router = Router();
 
@@ -120,6 +121,24 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
           ...(r['explodingD10'] !== undefined && { explodingD10: r['explodingD10'] }),
           ...(r['penaltyD10'] !== undefined && { penaltyD10: r['penaltyD10'] }),
         };
+        // #468 (S1): named terms rebuilt entry by entry (<= 12; LABEL_RE, integer -10..10, a known source); a bad
+        // entry is dropped, never the roll. `expression` stays numeric (labels never enter it).
+        const rawTerms = Object.hasOwn(r, 'modifiers') ? r['modifiers'] : undefined;
+        if (Array.isArray(rawTerms)) {
+          const terms: { source: string; label: string; value: number }[] = [];
+          for (const t of rawTerms.slice(0, MODIFIER_LIMITS.count)) {
+            if (typeof t !== 'object' || t === null || Array.isArray(t)) continue;
+            const e = t as Record<string, unknown>;
+            const label = Object.hasOwn(e, 'label') ? e['label'] : undefined;
+            const value = Object.hasOwn(e, 'value') ? e['value'] : undefined;
+            const source = ROLL_MODIFIER_SOURCES.find((s) => Object.hasOwn(e, 'source') && s === e['source']);
+            if (typeof label !== 'string' || !LABEL_RE.test(label) || source === undefined) continue;
+            if (typeof value !== 'number' || !Number.isInteger(value)
+              || value < MODIFIER_LIMITS.value[0] || value > MODIFIER_LIMITS.value[1]) continue;
+            terms.push({ source, label, value });
+          }
+          gmContextSlice['roll'].modifiers = terms;
+        }
       }
     }
 

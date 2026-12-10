@@ -2,7 +2,9 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
-import { rollPool, checkAgainstDV } from '../../shared/dice/index.js';
+import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_ERRORS } from '../../shared/dice/modifiers.js';
+import type { RollModifier } from '../../shared/dice/modifiers.js';
+import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 import { ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
@@ -117,30 +119,35 @@ function validateOneOf<T extends string>(value: unknown, allowed: readonly T[], 
   return found;
 }
 
-// 1. POST /roll - Dice roll
+/**
+ * Request `modifiers` (#468): validated, then situational names resolved against the catalog (the catalog value and
+ * label win). A ModifierError becomes a ValidationError with its fixed text (a plain Error would be a 500).
+ */
+function parseModifiers(body: Record<string, unknown>, svc: ServiceRequest['services']): RollModifier[] {
+  try {
+    const terms = validateRequestModifiers(Object.hasOwn(body, 'modifiers') ? body.modifiers : undefined);
+    if (terms.length === 0) return [];
+    return resolveSituational(terms, svc.gameDataService.getSituationalModifiers());
+  } catch (error) {
+    if (error instanceof ModifierError) throw new ValidationError(MODIFIER_ERRORS[error.code]);
+    throw error;
+  }
+}
+
+// 1. POST /roll - Dice roll. `modifiers` is a named term list (#468); the old numeric `modifier` is refused.
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { stat, skill, modifier, dv } = req.body as Record<string, unknown>;
+    const body = req.body as Record<string, unknown>;
+    const { stat, skill, dv } = body;
+    if (Object.hasOwn(body, 'modifier')) throw new ValidationError(MODIFIER_ERRORS.LEGACY);
 
     const validStat = validateStat(stat, 'stat');
     const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = validatePositiveNumber(dv, 'dv');
+    const resolved = parseModifiers(body, (req as ServiceRequest).services);
+    const applied = buildAppliedModifiers('skill_check', {}, resolved);
 
-    let validModifier = 0;
-    if (modifier !== undefined) {
-      if (typeof modifier !== 'number' || !Number.isFinite(modifier)) {
-        throw new ValidationError('modifier must be a number');
-      }
-      if (modifier < -20 || modifier > 20) {
-        throw new ValidationError('modifier must be between -20 and 20');
-      }
-      validModifier = modifier;
-    }
-
-    const poolResult = rollPool(validStat, validSkill, validModifier);
-    const success = checkAgainstDV(poolResult.total, validDv);
-
-    res.json({ ...poolResult, success });
+    res.json(resolveSkillRoll(validStat, validSkill, applied, validDv));
   } catch (error) {
     next(error);
   }
@@ -173,6 +180,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
         'weapon_skill must be one of: Archery, Handgun, Heavy Weapons, Shoulder Arms');
     }
     const validDodge = validateOptionalBoolean(dodge, 'dodge') ?? false;
+    const modifiers = parseModifiers(req.body as Record<string, unknown>, svc);
 
     if (typeof weapon_damage !== 'string' || !/^\d+d\d+$/.test(weapon_damage)) {
       throw new ValidationError('weapon_damage must be in format XdY (e.g., "3d6")');
@@ -184,7 +192,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
 
     const result = await svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage: weapon_damage, weaponSkill, dv: validDv,
-      location: validLocation, attackKind: validKind, dodge: validDodge,
+      location: validLocation, attackKind: validKind, dodge: validDodge, modifiers,
     });
 
     res.json(result);

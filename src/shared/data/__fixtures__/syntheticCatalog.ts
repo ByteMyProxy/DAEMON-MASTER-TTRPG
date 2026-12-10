@@ -203,6 +203,13 @@ export const SYN_LIFEPATH = [1, 2, 3, 4, 5, 6].map(r => ({
   table: 'synthetic_origin', table_label: 'Synthetic Origin', die: 6, roll_min: r, roll_max: r, result: `Synthetic origin ${r}`,
 }));
 
+/** #468: invented situational roll-modifier rows (never the book's table). */
+export const SYN_SITUATIONAL = [
+  { name: '[EXAMPLE] Synthetic Haze', value: -1 },
+  { name: '[EXAMPLE] Synthetic Glare', value: -2 },
+  { name: '[EXAMPLE] Synthetic Tremor', value: -4, description: 'An invented condition.' },
+];
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -221,6 +228,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   ammunition: [SYN_AMMO],
   'weapon-attachments': [SYN_ATTACHMENT],
   lifepath: SYN_LIFEPATH,
+  'situational-modifiers': SYN_SITUATIONAL,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

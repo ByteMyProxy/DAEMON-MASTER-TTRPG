@@ -147,7 +147,7 @@ describe('targeted re-extract (real fs)', () => {
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(5);
+    expect(UPGRADE_VERSION).toBe(6);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
@@ -255,7 +255,11 @@ describe('targeted re-extract (real fs)', () => {
     const STATLESS = { name: 'Hellhound', type: 'black_ice', cost: 500, availability: 'luxury', effect: 'y' };
     const coreFile = () => {
       const file = existingExpansion({ sourcebook: CORE, programs: [SWORD, STATLESS] });
-      Object.assign(file.extraction_metadata, { programs: { status: 'success', count: 2 }, lifepath: { status: 'success', count: 0 } });
+      // #468: a Core file that already has its situational-modifiers entry (else the upgrade also needs that category)
+      Object.assign(file.extraction_metadata, {
+        programs: { status: 'success', count: 2 }, lifepath: { status: 'success', count: 0 },
+        'situational-modifiers': { status: 'success', count: 0 },
+      });
       return file;
     };
     const runPrograms = async (answer: { items: unknown[]; failed_chunks?: number }) => {

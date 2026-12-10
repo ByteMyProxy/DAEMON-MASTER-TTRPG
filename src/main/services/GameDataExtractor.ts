@@ -28,7 +28,7 @@ import { getDataDir } from '../utils/dataDir.js';
 import {
   reconcileExpansionMetadata, isSnapshotShaped, CATEGORY_EXTRACTION_FAILED, SUSPICIOUS_REASON_EVIDENCE, SUSPICIOUS_REASON_PRICED,
   SUSPICIOUS_REASON_LIFEPATH, INCOMPLETE_INJURY_ROWS, INCOMPLETE_CORE_SKILLS, INCOMPLETE_LIFEPATH_TABLES, incompleteReason,
-  SUSPICIOUS_REASON_LLM_FAILED, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, gameDataMessageUpdate,
+  SUSPICIOUS_REASON_LLM_FAILED, SUSPICIOUS_REASON_SITUATIONAL, OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE, gameDataMessageUpdate,
 } from '../utils/expansionMetadata.js';
 import { normalizeRoutedArmor } from '../utils/routedArmor.js';
 import { BLOCK_CLOSE_RE, BLOCK_OPEN_RE } from './recovery/types.js';
@@ -56,15 +56,26 @@ import {
   isEvidenceCategory,
   isPlainObject,
   parseCriticalInjuryTables,
+  parseSituationalModifierTable,
 } from './extractorRules.js';
 
 export type ValidCategory = CatalogCategory;
 
-/** Extraction order: the original 7, then the #259 categories (hyphenated catalog keys), then lifepath (#260). */
+/**
+ * Extraction order: the original 7, then the #259 categories (hyphenated catalog keys), then lifepath (#260), then
+ * situational-modifiers (#468).
+ */
 export const VALID_CATEGORIES: ValidCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers',
 ];
+
+/**
+ * Categories added after books were already extracted, whose entry a file may legitimately lack (#260 lifepath, #468
+ * situational-modifiers): a missing entry is not partial (outageKeptStatus), and the final merge gives a book without
+ * the category's evidence `success`/0 instead of `failed` (T1-A1).
+ */
+export const LATE_EVIDENCE_CATEGORIES: ReadonlySet<ValidCategory> = new Set<ValidCategory>(['lifepath', 'situational-modifiers']);
 
 // 25KB per chunk: validated against core rulebook (1.6MB, 415 pages) where game data
 // concentrates in ~4 consecutive chunks (229–314KB). At 200KB the filter produced 9→9
@@ -106,6 +117,7 @@ const CATEGORY_RAG_QUERIES: Record<ValidCategory, string> = {
   ammunition: 'ammunition ammo types available bullet slug shell arrow grenade rocket',
   'weapon-attachments': 'weapon attachment eligible scope bayonet magazine slot',
   lifepath: 'lifepath cultural origins personality family background friends enemies tragic love affairs life goals roll 1d10',
+  'situational-modifiers': 'negative modifier examples situational modifiers skill check conditions table',
 };
 
 // Map per category -- only categories with rule-critical text fields
@@ -419,7 +431,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 5;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables
+export const UPGRADE_VERSION = 6;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -442,6 +454,7 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
   ammunition: ['ammunition', 'ammo'],
   'weapon-attachments': ['attachment', 'scope', 'eligible'],
   lifepath: ['lifepath'], // evidence category: chunks are filtered by chunkHasEvidence, never these keywords
+  'situational-modifiers': ['modifier'], // evidence category (#468): chunkHasEvidence, never these keywords
 };
 
 /**
@@ -1192,6 +1205,19 @@ const LIFEPATH_SCHEMA = {
   additionalProperties: false,
 };
 
+// #468: situational roll-modifier rows (Core Rulebook PDF p.131). Same bounds as CATALOG_VALIDATORS
+// ['situational-modifiers'], which passesSchema also runs (non-blank name after stripInvisible).
+const SITUATIONAL_MODIFIER_SCHEMA = {
+  type: 'object',
+  required: ['name', 'value'],
+  properties: {
+    name: { type: 'string', minLength: 1, maxLength: 200, not: { enum: [...KEY_DENY] } },
+    value: { type: 'integer', minimum: -10, maximum: 10 },
+    description: { type: 'string', maxLength: 2000 },
+  },
+  additionalProperties: false,
+};
+
 // ── Type interfaces ──────────────────────────────────────────────────────────
 type ExpansionJson = {
   sourcebook: string;
@@ -1291,7 +1317,8 @@ async function readExpansionSnapshot(outputPath: string, sourceName: string): Pr
  * - otherwise read the metadata after reconcileExpansionMetadata (as strandedDoneStatus does): a `failed` (or unknown
  *   status) entry, or a MISSING entry, means the file is partial (e.g. the checkpoint of a crash-interrupted import:
  *   unfinished categories have no entry, the phaseBSplit rule) -> `extraction_failed`. Missing-entry rule: a missing
- *   `lifepath` entry does not count (T1-A1: a file may legitimately hold none), and a file with no metadata object at
+ *   LATE_EVIDENCE_CATEGORIES entry (`lifepath`, `situational-modifiers`) does not count (T1-A1: a file may legitimately
+ *   hold none, and a v5 file predates #468), and a file with no metadata object at
  *   all is a legacy file and counts as clean;
  * - `suspicious` entries count as done (critic note on the plan: a working book with a suspicious category must not
  *   flip to `extraction_failed` because a re-extract hit an outage) -> `extraction_complete`.
@@ -1305,7 +1332,7 @@ export function outageKeptStatus(snapshot: Pick<ExpansionSnapshot, 'items' | 'me
   const meta = file.extraction_metadata as Record<string, unknown>;
   const partial = VALID_CATEGORIES.some(c => {
     const entry = Object.hasOwn(meta, c) ? meta[c] : undefined;
-    if (!isPlainObject(entry)) return c !== 'lifepath';
+    if (!isPlainObject(entry)) return !LATE_EVIDENCE_CATEGORIES.has(c);
     return entry.status !== 'success' && entry.status !== 'suspicious';
   });
   return partial ? 'extraction_failed' : 'extraction_complete';
@@ -1410,6 +1437,7 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
   ammunition: ajv.compile(AMMUNITION_SCHEMA),
   'weapon-attachments': ajv.compile(WEAPON_ATTACHMENT_SCHEMA),
   lifepath: ajv.compile(LIFEPATH_SCHEMA),
+  'situational-modifiers': ajv.compile(SITUATIONAL_MODIFIER_SCHEMA),
 };
 
 /** Fixed validateItem error for a lifepath row that passes Ajv but fails the shared guard (T1-S1). */
@@ -1417,10 +1445,11 @@ const LIFEPATH_GUARD_ERROR = '/ roll range or field out of bounds';
 /** Fixed validateItem error for a programs row that passes Ajv but fails the shared guard (#261 T1 #1). */
 const PROGRAMS_GUARD_ERROR = '/ program fields out of bounds';
 
-/** Ajv schema plus, for lifepath and programs, the shared catalog guard, so every written row also loads. */
+/** Ajv schema plus, for lifepath, programs and situational-modifiers, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (!VALIDATORS[category](item)) return false;
   if (category === 'lifepath') return CATALOG_VALIDATORS.lifepath(item);
+  if (category === 'situational-modifiers') return CATALOG_VALIDATORS['situational-modifiers'](item);
   if (category === 'programs') return CATALOG_VALIDATORS.programs(item);
   return true;
 }
@@ -1592,6 +1621,11 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   result: string;        // the cell text of this table's column
   detail?: string;       // a second column that describes the result (e.g. languages, a description)
 }`,
+  'situational-modifiers': `interface SituationalModifier {
+  name: string;          // the condition as printed (the table's first column)
+  value: number;         // the printed modifier: an integer from -10 to 10 (e.g. -2)
+  description?: string;  // only when the book prints an explanation for this row
+}`,
 };
 
 /**
@@ -1651,6 +1685,10 @@ Ignore rules text, examples, and any table that is not a Critical Injury table.`
     `e.g. solo_type.
 - table_label is the printed heading or column header; die comes from the "Roll 1dX" instruction.
 Ignore rules text, examples, character sheets, and any table that is not a Lifepath table.`,
+  'situational-modifiers': `CRITICAL RULE: Extract each row of a situational modifier table (a two-column table of conditions and the ` +
+    `modifier each applies to a check, under a "Modifier Examples" heading). One record per printed row; the value is the ` +
+    `printed number as an integer. Never invent rows or values that are not printed.
+Ignore rules text, examples, and any table that is not a situational modifier table.`,
 };
 
 /** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
@@ -2512,11 +2550,12 @@ export class GameDataExtractor {
         const meta = result?.metadata ?? keptGearHere?.metadata ?? prevMeta[cat];
         if (meta) {
           metaByCategory[cat] = meta;
-        } else if (cat !== 'lifepath') {
+        } else if (!LATE_EVIDENCE_CATEGORIES.has(cat)) {
           metaByCategory[cat] = { status: 'failed', count: 0 };
-        } else if (!hasEvidence('lifepath', normalized)) {
-          // T1-A1: a file from before lifepath existed, outside this run: a book without lifepath evidence has none
-          // (success/0); one with evidence gets no entry until a run extracts it (never a made-up `failed`).
+        } else if (!hasEvidence(cat, normalized)) {
+          // T1-A1: a file from before a late category existed (lifepath #260, situational-modifiers #468), outside this
+          // run: a book without its evidence has none (success/0); one with evidence gets no entry until a run extracts
+          // it (never a made-up `failed`).
           metaByCategory[cat] = { status: 'success', count: 0 };
         }
       }
@@ -3200,8 +3239,12 @@ export class GameDataExtractor {
     // Critical Injury table parser; the other new categories have no table pass.
     // #362: fashion reads its style x slot price table in code; a complete parse needs no LLM pass.
     const fashionMatrix = category === 'fashion' ? parseFashionMatrix(fashionSource) : undefined;
+    // #468: situational modifiers read their two-column table in code (never parseTableItems); a complete parse needs
+    // no LLM pass, an incomplete one sends the evidence chunks to the LLM.
+    const situationalTable = category === 'situational-modifiers' && evidence ? parseSituationalModifierTable(markdown) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
+      : category === 'situational-modifiers' ? (situationalTable?.rows ?? [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
@@ -3217,7 +3260,8 @@ export class GameDataExtractor {
     const injuryTableComplete = category === 'critical-injuries'
       && (['body', 'head'] as const).every(loc =>
         tableItems.filter(r => (r as { location?: unknown }).location === loc).length >= INJURY_ROWS_PER_LOCATION);
-    const skipLlm = (evidenceCategory && (!evidence || injuryTableComplete)) || fashionMatrix?.complete === true;
+    const skipLlm = (evidenceCategory && (!evidence || injuryTableComplete || situationalTable?.complete === true))
+      || fashionMatrix?.complete === true;
 
     const systemPrompt = this.buildSystemPrompt(category);
     const allChunks = skipLlm ? [] : this.chunkDocument(markdown, MAX_CHUNK_BYTES);
@@ -3415,6 +3459,11 @@ export class GameDataExtractor {
           suspicious_reason = SUSPICIOUS_REASON_LIFEPATH;
         }
       }
+    } else if (category === 'situational-modifiers' && situationalTable && !situationalTable.complete
+      && valid.length > 0 && valid.length < situationalTable.bodyRows && (status === 'success' || status === 'failed')) {
+      // #468: the table parse missed rows and the LLM fallback did not make up for them: fewer rows than printed.
+      status = 'suspicious';
+      suspicious_reason = SUSPICIOUS_REASON_SITUATIONAL;
     }
 
     const metadata: ExtractionCategoryMetadata = {

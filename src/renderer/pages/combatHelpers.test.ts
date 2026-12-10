@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
-  armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, defaultTarget, defenseLogText, parseNpcDialog,
+  armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 import type { CombatResult, CombatantView, EncounterView } from '@shared/types/combat';
@@ -242,6 +242,30 @@ describe('attackBody', () => {
     expect(body).not.toHaveProperty('dv');
     expect(body).not.toHaveProperty('weapon_skill');
     expect(body).not.toHaveProperty('dodge');
+  });
+
+  it('modifiers (#468): no key without terms, passed through with terms', () => {
+    expect(attackBody({ ...base, kind: 'melee' })).not.toHaveProperty('modifiers');
+    expect(attackBody({ ...base, kind: 'melee', modifiers: [] })).not.toHaveProperty('modifiers');
+    const terms = [{ source: 'situational' as const, name: '[EXAMPLE] Smoke' }];
+    expect(attackBody({ ...base, kind: 'melee', modifiers: terms }).modifiers).toEqual(terms);
+  });
+});
+
+describe('poolBreakdown (#468)', () => {
+  it('prints each applied term when present', () => {
+    expect(poolBreakdown({
+      d10Roll: 9, stat: 8, skill: 6, modifier: -10,
+      applied_modifiers: [
+        { source: 'aimed', label: 'Aimed Shot', value: -8 },
+        { source: 'situational', label: '[EXAMPLE] Smoke', value: -2 },
+      ],
+    }, 13)).toBe('1d10(9) + 8 + 6 + Aimed Shot(-8) + [EXAMPLE] Smoke(-2) = 13');
+  });
+
+  it('a result without terms keeps the summed modifier', () => {
+    expect(poolBreakdown({ d10Roll: 9, stat: 8, skill: 6, modifier: -8 }, 15)).toBe('1d10(9) + 8 + 6 -8 = 15');
+    expect(poolBreakdown({ d10Roll: 9, stat: 8, skill: 6, modifier: 0, applied_modifiers: [] }, 23)).toBe('1d10(9) + 8 + 6 = 23');
   });
 });
 

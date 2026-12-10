@@ -9,6 +9,12 @@ import { extractRollHistory } from '@/lib/rollHistorySelectors';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CharacterStats, CharacterSkill, CyberpunkRole } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
+import { formatModifiers } from '@shared/dice/modifiers';
+import type { RollModifier } from '@shared/dice/modifiers';
+import { getSituationalModifiers } from '@shared/data/GameDataLoader';
+import { ModifierPicker } from '@/components/dice/ModifierPicker';
+import { EMPTY_PICKER, buildRequestTerms, previewTerms } from '@/lib/modifierForm';
+import type { ModifierPickerState } from '@/lib/modifierForm';
 
 type Tab = 'roll' | 'history';
 
@@ -35,7 +41,7 @@ export function DiceTrayPanel() {
   const [selectedSkillName, setSelectedSkillName] = useState('');
   const [stat, setStat] = useState('');
   const [skill, setSkill] = useState('');
-  const [modifier, setModifier] = useState('');
+  const [picker, setPicker] = useState<ModifierPickerState>(EMPTY_PICKER);
   const [dv, setDv] = useState('');
   const [label, setLabel] = useState('');
   const [lastRoll, setLastRoll] = useState<PlayerRollBlock | null>(null);
@@ -71,12 +77,13 @@ export function DiceTrayPanel() {
     if (skillMode) {
       const statN = parseInt(stat, 10);
       const skillN = parseInt(skill, 10);
-      const modN = modifier ? parseInt(modifier, 10) : 0;
       const dvN = dv ? parseInt(dv, 10) : undefined;
 
       if (isNaN(statN) || statN < 0 || statN > 10) { setError('Stat must be 1–10'); return; }
       if (isNaN(skillN) || skillN < 0 || skillN > 10) { setError('Skill must be 0–10'); return; }
-      if (modifier && isNaN(modN)) { setError('Modifier must be a number'); return; }
+      // #468: named terms, validated by the same rule as the server
+      const built = buildRequestTerms(picker.selected, picker.manual);
+      if (!built.ok) { setError(built.error); return; }
 
       const rollLabel = label.trim() || 'Skill Check';
 
@@ -84,10 +91,15 @@ export function DiceTrayPanel() {
         // Call /api/game/roll to surface the backend route (and use server-side RNG for DV checks)
         setLoading(true);
         try {
-          type RollResponse = { d10Roll: number; total: number; critical: boolean; fumble: boolean; explodingD10?: number; penaltyD10?: number; success: boolean };
+          type RollResponse = {
+            d10Roll: number; total: number; critical: boolean; fumble: boolean; explodingD10?: number; penaltyD10?: number;
+            success: boolean; modifier: number; applied_modifiers: RollModifier[];
+          };
           const resp = await apiClient.post<RollResponse>('/api/game/roll', {
-            stat: statN, skill: skillN, modifier: modN, dv: dvN,
+            stat: statN, skill: skillN, dv: dvN, ...(built.terms.length > 0 ? { modifiers: built.terms } : {}),
           });
+          const applied = Array.isArray(resp.applied_modifiers) ? resp.applied_modifiers : [];
+          const modN = typeof resp.modifier === 'number' ? resp.modifier : 0;
           const apiExtraPart = resp.explodingD10 !== undefined
             ? `+crit(${resp.explodingD10}) `
             : resp.penaltyD10 !== undefined
@@ -97,7 +109,7 @@ export function DiceTrayPanel() {
             label: rollLabel,
             expression: `1d10(${resp.d10Roll}) ${apiExtraPart}+ stat(${statN}) + skill(${skillN}) + mod(${modN})`,
             d10: resp.d10Roll,
-            stat: statN, skill: skillN, modifier: modN,
+            stat: statN, skill: skillN, modifier: modN, modifiers: applied,
             total: resp.total,
             dv: dvN, hit: resp.success,
             crit: resp.critical, fumble: resp.fumble,
@@ -112,7 +124,9 @@ export function DiceTrayPanel() {
         }
       } else {
         // No DV — client-side roll (API requires DV)
-        const clientRoll = rollSkillCheck(rollLabel, statN, skillN, modN);
+        const preview = previewTerms(built.terms, getSituationalModifiers());
+        if (!preview.ok) { setError(preview.error); return; }
+        const clientRoll = rollSkillCheck(rollLabel, statN, skillN, preview.terms);
         setLastRoll(clientRoll);
         addToHistory(clientRoll);
       }
@@ -262,17 +276,9 @@ export function DiceTrayPanel() {
                   </div>
                 </div>
               )}
-              {/* Modifier + DV always shown */}
+              {/* Modifiers (#468) + DV always shown */}
+              <ModifierPicker state={picker} onChange={setPicker} />
               <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <div className="text-text-muted mb-0.5">Modifier</div>
-                  <input
-                    value={modifier}
-                    onChange={(e) => setModifier(e.target.value)}
-                    placeholder="0"
-                    className="w-full bg-void border border-border px-2 py-1 text-xs text-text-primary focus:outline-none focus:border-neon-green/50"
-                  />
-                </div>
                 <div>
                   <div className="text-text-muted mb-0.5">DV (optional)</div>
                   <input
@@ -343,6 +349,9 @@ export function DiceTrayPanel() {
           {lastRoll && (
             <div className="border border-neon-green/20 bg-void p-2 space-y-1">
               <div className="text-neon-green/80">{lastRoll.expression}</div>
+              {lastRoll.modifiers && lastRoll.modifiers.length > 0 && (
+                <div className="text-text-muted">{formatModifiers(lastRoll.modifiers)}</div>
+              )}
               <div className="text-sm font-semibold text-text-primary">
                 Total: {lastRoll.total}
               </div>
@@ -412,6 +421,9 @@ export function DiceTrayPanel() {
                   )}
                 </div>
                 <div className="text-text-muted text-[10px]">{entry.expression}</div>
+                {entry.modifiers && entry.modifiers.length > 0 && (
+                  <div className="text-text-muted text-[10px]">{formatModifiers(entry.modifiers)}</div>
+                )}
               </div>
             ))
           )}

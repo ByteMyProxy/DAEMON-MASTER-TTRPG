@@ -12,6 +12,7 @@
     "critical-injuries": 22,
     "ammunition": 13,
     "weapon-attachments": 8,
-    "lifepath": 522
+    "lifepath": 522,
+    "situational-modifiers": 10
   }
 }

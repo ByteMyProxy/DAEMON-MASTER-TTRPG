@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion'
-import { rollSkillCheck } from '@/lib/diceClient'
+import { programModifiers, rollSkillCheck } from '@/lib/diceClient'
 import { useDiceStore } from '@/state/diceStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 
@@ -52,7 +52,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
     const label = bonus > 0
       ? `${abilityName} — Interface [+${bonus} ${boosterName}]`
       : `${abilityName} — Interface`
-    const rollBlock = rollSkillCheck(label, interfaceRank, 0, bonus)
+    const rollBlock = rollSkillCheck(label, interfaceRank, 0, programModifiers(boosterName, bonus))
     setPendingRoll(rollBlock)
   }
 

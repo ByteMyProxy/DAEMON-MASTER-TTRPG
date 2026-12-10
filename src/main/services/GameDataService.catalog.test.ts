@@ -12,7 +12,7 @@ import { DatabaseService } from './database/sqlite.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers',
 ];
 
 // ── Valid fixtures (one per category) ────────────────────────────────────────

@@ -10,7 +10,8 @@ import { writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCata
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const BASELINE_DIR = 'src/shared/data/cyberpunk-red';
 // The 11 removed baseline files: every catalog category except lifepath (which never had one).
-const BASELINE_FILES = CATALOG_CATEGORIES.filter(c => c !== 'lifepath').map(c => `${BASELINE_DIR}/${c}.json`);
+// lifepath (#260) and situational-modifiers (#468) never had a baseline file
+const BASELINE_FILES = CATALOG_CATEGORIES.filter(c => c !== 'lifepath' && c !== 'situational-modifiers').map(c => `${BASELINE_DIR}/${c}.json`);
 
 /** Files git tracks under BASELINE_DIR. Fails loudly (never a silent pass) without git or a .git checkout. */
 function trackedBaselineFiles(): string[] {

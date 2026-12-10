@@ -291,6 +291,17 @@ describe('admin corrections with the 4 new categories', () => {
     expect(res.status).toBe(404);
   });
 
+  it('#468: situational-modifiers value is patchable within -10..10; 50 -> fixed 400', async () => {
+    const expansion = JSON.stringify({ 'situational-modifiers': [{ name: '[EXAMPLE] Synthetic Haze', value: -1 }], extraction_metadata: {} });
+    vi.mocked(fs.readFileSync).mockReturnValue(expansion);
+    const ok = await correction(createServices(), { category: 'situational-modifiers', item_name: '[EXAMPLE] Synthetic Haze', field: 'value', value: '-3' });
+    expect(ok.status).toBe(200);
+    vi.mocked(fs.readFileSync).mockReturnValue(expansion);
+    const bad = await correction(createServices(), { category: 'situational-modifiers', item_name: '[EXAMPLE] Synthetic Haze', field: 'value', value: '50' });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toBe('Corrected item failed catalog validation');
+  });
+
   it('death_save_penalty is patchable on critical-injuries', async () => {
     vi.mocked(fs.readFileSync).mockReturnValue(injuryExpansion([injury('body', 6, 'Foreign Object', 'body effect')]));
     const res = await correction(createServices(), { category: 'critical-injuries', item_name: 'body:Foreign Object', field: 'death_save_penalty', value: 2 });

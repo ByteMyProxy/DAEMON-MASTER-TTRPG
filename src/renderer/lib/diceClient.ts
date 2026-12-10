@@ -1,6 +1,8 @@
 import { rollPool, rollD10, rollDice, checkAgainstDV } from '@shared/dice/index.js';
 import type { RngFn } from '@shared/dice/index.js';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
+import { cleanModifierLabel, sumModifiers } from '@shared/dice/modifiers.js';
+import type { RollModifier } from '@shared/dice/modifiers.js';
 
 function cryptoRng(min: number, max: number): number {
   const range = max - min + 1;
@@ -14,14 +16,20 @@ function cryptoRng(min: number, max: number): number {
   return (value % range) + min;
 }
 
+/**
+ * A skill check rolled in the client. `modifiers` are named terms (#468): their sum enters the pool and `modifier`;
+ * the terms ride along for display. The expression stays numeric (labels never enter it, S1).
+ */
 export function rollSkillCheck(
   label: string,
   stat: number,
   skill: number,
-  modifier: number,
+  modifiers: readonly RollModifier[],
   dv?: number,
+  rng: RngFn = cryptoRng,
 ): PlayerRollBlock {
-  const result = rollPool(stat, skill, modifier, cryptoRng as RngFn);
+  const modifier = sumModifiers(modifiers);
+  const result = rollPool(stat, skill, modifier, rng);
   const extraPart = result.explodingD10 !== undefined
     ? `+crit(${result.explodingD10}) `
     : result.penaltyD10 !== undefined
@@ -34,6 +42,7 @@ export function rollSkillCheck(
     stat,
     skill,
     modifier,
+    modifiers: modifiers.map(t => ({ source: t.source, label: t.label, value: t.value })),
     total: result.total,
     dv,
     hit: dv !== undefined ? checkAgainstDV(result.total, dv) : undefined,
@@ -42,6 +51,16 @@ export function rollSkillCheck(
     explodingD10: result.explodingD10,
     penaltyD10: result.penaltyD10,
   };
+}
+
+/**
+ * A netrunning program or booster bonus as one named `program` term (#468; client-assigned, display only on the
+ * server side). A zero or non-finite bonus gives no term. The number is never clamped (a bonus over 10 still counts
+ * in the total; the chat roll-context sanitizer drops such a term from the GM context).
+ */
+export function programModifiers(name: unknown, value: number): RollModifier[] {
+  if (!Number.isFinite(value) || value === 0) return [];
+  return [{ source: 'program', label: cleanModifierLabel(name) ?? 'Program', value }];
 }
 
 export function rollFreeD10(): { value: number; crit: boolean; fumble: boolean } {

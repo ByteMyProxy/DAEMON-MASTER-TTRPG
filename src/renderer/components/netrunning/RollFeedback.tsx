@@ -24,7 +24,10 @@ export function RollFeedback({ block }: RollFeedbackProps) {
         <span className="text-[#8BBFD4]">
           {block.stat > 0 && <>{block.stat} stat + </>}
           {block.skill > 0 && <>{block.skill} skill + </>}
-          {block.modifier !== 0 && <>{block.modifier} mod + </>}
+          {/* #468: each named term; old fences (no `modifiers`) keep the summed mod text */}
+          {block.modifiers && block.modifiers.length > 0
+            ? block.modifiers.map((t, i) => <span key={i}>{t.value} {t.label} + </span>)
+            : block.modifier !== 0 && <>{block.modifier} mod + </>}
           <span className="text-[#D4EEF8] font-semibold">{block.d10} d10</span>
           {block.explodingD10 != null && (
             <span className="text-[#00FF94]"> + {block.explodingD10} explode</span>

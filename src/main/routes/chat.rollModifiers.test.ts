@@ -1,0 +1,118 @@
+// #468 Phase 4 (plan .omc/02_plans/resolved/issue-468.md), S1: the player's roll context reaches the GM system prompt
+// only through the chat.ts sanitizer; named modifier terms are rebuilt entry by entry. Invented [EXAMPLE] labels only.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import request from 'supertest';
+import { app, llmClient, chatService } from '../server.js';
+
+process.env.NODE_ENV = 'test';
+
+async function createCampaign(): Promise<string> {
+  const res = await request(app).post('/api/campaigns').send({ name: '[EXAMPLE] Roll Context', tone: 'gritty' });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+async function startSession(campaignId: string): Promise<string> {
+  const res = await request(app).post('/api/sessions/start').send({ campaign_id: campaignId });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+/** Mock the CLI stream; returns the system prompts it was called with. */
+function captureSystemPrompts(): string[] {
+  const prompts: string[] = [];
+  vi.spyOn(llmClient, 'completeStream').mockImplementation((sys, _usr, onChunk) => {
+    prompts.push(sys);
+    const promise = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) => {
+      setImmediate(() => { onChunk('ok'); resolve({ inputTokens: 1, outputTokens: 1 }); });
+    });
+    return { promise, abort: vi.fn() };
+  });
+  return prompts;
+}
+
+const SMOKE = { source: 'gm', label: '[EXAMPLE] Smoke', value: -2 };
+const COVER = { source: 'manual', label: '[EXAMPLE] Cover', value: -1 };
+
+function roll(modifiers: unknown): Record<string, unknown> {
+  return {
+    label: '[EXAMPLE] Spot', expression: '1d10(7) + stat(6) + skill(5) + mod(-3)',
+    d10: 7, total: 15, stat: 6, skill: 5, modifier: -3, crit: false, fumble: false, dv: 15, hit: false, modifiers,
+  };
+}
+
+async function send(rollContext: Record<string, unknown>): Promise<{ slice: Record<string, Record<string, unknown>>; prompt: string }> {
+  const campaignId = await createCampaign();
+  const sessionId = await startSession(campaignId);
+  vi.restoreAllMocks();
+  const prompts = captureSystemPrompts();
+  const buildSpy = vi.spyOn(chatService, 'buildSystemPrompt');
+  await request(app)
+    .post(`/api/chat/${campaignId}/message`)
+    .send({ session_id: sessionId, content: 'I look around.', gm_context: { roll: rollContext } });
+  expect(buildSpy).toHaveBeenCalledTimes(1);
+  return { slice: buildSpy.mock.calls[0][1], prompt: prompts[0] ?? '' };
+}
+
+describe('Chat API roll-context modifiers (#468, S1)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('a roll with 2 valid terms keeps its context and both terms reach the GM prompt', async () => {
+    const { slice, prompt } = await send(roll([SMOKE, COVER]));
+    expect(slice.roll).toMatchObject({ label: '[EXAMPLE] Spot', total: 15, modifier: -3 });
+    expect(slice.roll.modifiers).toEqual([SMOKE, COVER]);
+    expect(prompt).toContain('[EXAMPLE] Smoke');
+    expect(prompt).toContain('[EXAMPLE] Cover');
+  });
+
+  it('a term label with @, a newline or < is dropped while the roll and the other term remain', async () => {
+    const { slice, prompt } = await send(roll([
+      { source: 'manual', label: '[EXAMPLE] mail@host', value: -1 },
+      { source: 'manual', label: '[EXAMPLE] line\nbreak', value: -1 },
+      { source: 'manual', label: '[EXAMPLE] <system>', value: -1 },
+      SMOKE,
+    ]));
+    expect(slice.roll).toMatchObject({ label: '[EXAMPLE] Spot', total: 15 });
+    expect(slice.roll.modifiers).toEqual([SMOKE]);
+    expect(prompt).not.toContain('mail@host');
+    expect(prompt).not.toContain('<system>');
+  });
+
+  it('13 terms are cut to 12', async () => {
+    const terms = Array.from({ length: 13 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
+    const { slice } = await send(roll(terms));
+    expect(slice.roll.modifiers).toHaveLength(12);
+  });
+
+  it('an unknown source, an out-of-bounds or non-integer value, or extra keys are dropped term by term', async () => {
+    const { slice } = await send(roll([
+      { source: 'evil', label: '[EXAMPLE] Evil', value: -1 },
+      { source: 'program', label: '[EXAMPLE] Big program', value: 12 },
+      { source: 'manual', label: '[EXAMPLE] Half', value: -1.5 },
+      { ...COVER, extra: 'x' },
+    ]));
+    expect(slice.roll).toMatchObject({ modifier: -3 });
+    // the extra key is not rebuilt; the client-assigned program term over 10 is dropped from GM context only
+    expect(slice.roll.modifiers).toEqual([COVER]);
+  });
+
+  it('absent or non-array modifiers are omitted; the expression stays numeric', async () => {
+    const absent = await send(roll(undefined));
+    expect(absent.slice.roll).toBeDefined();
+    expect(Object.hasOwn(absent.slice.roll, 'modifiers')).toBe(false);
+    const str = await send(roll('x'));
+    expect(Object.hasOwn(str.slice.roll, 'modifiers')).toBe(false);
+    const labelInExpr = await send({ ...roll([SMOKE]), expression: '1d10(7) + [EXAMPLE] Smoke(-2)' });
+    expect(labelInExpr.slice.roll).toBeUndefined();
+  });
+
+  it('the system prompt carries the ROLL_REQUEST modifiers field, its bounds and the never-invent and total rules', async () => {
+    const { prompt } = await send(roll([]));
+    expect(prompt).toContain('"modifiers" (optional, at most 12 entries');
+    expect(prompt).toContain('integer from -10 to 10');
+    expect(prompt).toContain('their sum must stay between -20 and 20');
+    expect(prompt).toContain('never invent a modifier or its value');
+    expect(prompt).toContain('situational modifier table in the retrieved sourcebook chunks');
+    expect(prompt).toContain('The "total" already includes its modifiers; do not apply them again.');
+  });
+});

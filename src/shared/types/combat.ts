@@ -1,6 +1,7 @@
 import type { ActiveCriticalInjury } from './character.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
+import type { RollModifier } from '../dice/modifiers.js';
 
 export interface AttackResolution {
   hit: boolean;
@@ -11,7 +12,9 @@ export interface AttackResolution {
   d10Roll?: number;
   stat?: number;
   skill?: number;
-  modifier?: number;
+  modifier?: number;   // sum of applied_modifiers (back-compat)
+  /** #468: the named terms applied to the attacker's pool, in order. */
+  applied_modifiers?: RollModifier[];
   explodingD10?: number;
   penaltyD10?: number;
   weapon_jammed?: boolean;
@@ -115,6 +118,8 @@ export interface DefenseResolution {
   penaltyD10?: number;
   stat?: number;
   skill?: number;
+  /** #468: derived terms applied to the defender's pool (request terms never apply here). */
+  applied_modifiers?: RollModifier[];
 }
 
 /** Outcome of interposing the equipped shield (Core Rulebook p.723: the shield takes the entire attack). */

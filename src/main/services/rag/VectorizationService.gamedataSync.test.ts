@@ -4,7 +4,7 @@
 // act on an in-memory Map<id, metadata> (so stale ids are observable), and a GameDataService stub whose getAll()
 // returns a mutable snapshot. CATS = CATALOG_CATEGORIES order:
 // weapons, armor, cyberware, gear, fashion, programs, vehicles, skills, critical-injuries, ammunition, weapon-attachments,
-// lifepath (#260).
+// lifepath (#260), situational-modifiers (#468).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -16,7 +16,7 @@ import { DatabaseService } from '../database/sqlite.js';
 // Hand-written (not imported) so a reorder of the code list is caught here.
 const CATS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers',
 ];
 
 type Meta = Record<string, string>;
@@ -38,6 +38,7 @@ const oneEach = (): Snapshot => ({
   ammunition: [{ name: 'Basic Pistol Ammo', cost: 10 }],
   'weapon-attachments': [{ name: 'Smartgun Link', cost: 500, slot_cost: 1 }],
   lifepath: [{ table: 'personality', table_label: 'Personality', die: 10, roll_min: 1, roll_max: 1, result: 'Synthetic' }],
+  'situational-modifiers': [{ name: '[EXAMPLE] Thick Fog', value: -2 }],
 });
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -105,6 +106,19 @@ describe('VectorizationService.syncGameData (#253)', () => {
     expect(chroma.generateEmbeddings).not.toHaveBeenCalled();
     expect(chroma.upsertDocuments).not.toHaveBeenCalled();
     expect(report).toEqual({ status: 'synced', synced: CATS, failed: [] });
+  });
+
+  it('#468: indexes situational modifiers as one chunk for the whole category with the catalog label', async () => {
+    snapshot = { ...empty(), 'situational-modifiers': [
+      { name: '[EXAMPLE] Thick Fog', value: -2 }, { name: '[EXAMPLE] Steady Rest', value: 1, description: 'Invented.' },
+      { name: '[EXAMPLE] Template', value: -3, source: 'template' },
+    ] };
+    await svc.syncGameData('situational-modifiers');
+    const call = chroma.upsertDocuments.mock.calls.at(-1)!;
+    expect(call[3]).toEqual(['gamedata:situational-modifiers']);
+    expect(call[1]).toEqual([expect.stringContaining('[EXAMPLE] Thick Fog: -2\n[EXAMPLE] Steady Rest: +1 — Invented.')]);
+    expect(call[1][0]).not.toContain('Template');
+    expect((call[2] as Meta[])[0].source).toBe('situational-modifiers');
   });
 
   it('indexes skills with the documented text and the catalog label', async () => {

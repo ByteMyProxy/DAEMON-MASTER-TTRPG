@@ -34,7 +34,10 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `fashion` (Core Rulebook only) when a row's `style` is not one of the 10 CORE_FASHION_STYLES (#362, UPGRADE_VERSION 3:
  *   an LLM run read the "Dangerous Violent Rebellious" description as an 11th style; the table pass costs no LLM call);
  * - `lifepath` when `canonicaliseRoleTables` would change its rows (#419, UPGRADE_VERSION 5: one printed role table
- *   under two slugs, or two printed tables under one slug).
+ *   under two slugs, or two printed tables under one slug);
+ * - `situational-modifiers` (Core Rulebook only) when the metadata has no own entry for it (#468, UPGRADE_VERSION 6;
+ *   evidence-gated, and a complete table parse costs no LLM call). A supplement gets the entry on its next natural run
+ *   (`success`/0 without the heading).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -71,6 +74,8 @@ export function upgradeCategories(
   const lifepath = rows('lifepath');
   const canonical = canonicaliseRoleTables(lifepath);
   if (canonical.length !== lifepath.length || canonical.some((r, i) => r !== lifepath[i])) needs.add('lifepath');
+
+  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'situational-modifiers')) needs.add('situational-modifiers');
 
   if (sourceName === CORE_SLUG && rows('programs').some(r =>
     isRecord(r) && typeof own(r, 'type') === 'string' && COMBAT_PROGRAM_TYPES.includes(own(r, 'type') as string)

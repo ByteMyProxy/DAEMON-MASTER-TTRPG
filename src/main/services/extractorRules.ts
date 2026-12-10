@@ -15,7 +15,7 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
 ];
 
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
-export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath'] as const;
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
 
 export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
@@ -23,7 +23,9 @@ export function isEvidenceCategory(category: CatalogCategory): category is Evide
 }
 
 /** Categories whose fields are derived/coerced in code before Ajv (integer strings, death save, cost unit, x2). */
-const DERIVED_CATEGORIES: readonly CatalogCategory[] = ['skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'programs'];
+const DERIVED_CATEGORIES: readonly CatalogCategory[] = [
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'programs', 'situational-modifiers',
+];
 const STAT_FIELDS = ['per', 'spd', 'atk', 'def', 'rez'] as const;
 const INTEGER_FIELDS = ['roll', 'death_save_penalty', 'cost', 'slot_cost', 'die', 'roll_min', 'roll_max'] as const;
 
@@ -48,6 +50,13 @@ const SEPARATOR_ROW_RE = /^\|(?:\s*[-:]+\s*\|)+$/;
 const LIFEPATH_HEADING_RE = /^#{1,6}[^\n]{0,80}lifepath/i;
 /** #260 chunk evidence: a "Roll 1d6" / "Roll 1d10" line (most lifepath table chunks never repeat the word Lifepath). */
 const LIFEPATH_ROLL_RE = /\broll[ \t]{1,3}1d(?:6|10)\b/i;
+/**
+ * #468 document and chunk evidence: a heading naming "Modifier Example(s)" (the Core table heading is Docling mixed case
+ * with a glyph, e.g. "## ▶ neGAtive Modifier Examples"). Bounded and linear; run per line on lines <= 2000 chars.
+ */
+const SITUATIONAL_HEADING_RE = /^#{1,6}[^\n]{0,80}\bmodifier examples?\b/i;
+/** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
+const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
 
 /** Field read for derivation: strings sliced to FIELD_SLICE, anything else ''. */
@@ -62,6 +71,7 @@ const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] }
   skills: [SKILL_EVIDENCE_RE],
   'critical-injuries': [INJURY_HEADING_RE],
   lifepath: [LIFEPATH_HEADING_RE],
+  'situational-modifiers': [SITUATIONAL_HEADING_RE],
 };
 /** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
 const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {
@@ -331,6 +341,12 @@ export function deriveFields(
         delete o.stats;
         derived.add('stats');
       }
+    } else if (category === 'situational-modifiers') {
+      // #468: "-2", "−2" (U+2212), "–2" (en dash), "+1" => numbers; anything else stays and is dropped by the schema
+      if (typeof o.value === 'string') {
+        const n = parseSignedInt(o.value.trim());
+        if (n !== undefined) o.value = n;
+      }
     } else if (category === 'lifepath' && typeof o.role === 'string') {
       // T1-A7: 'solo' -> 'Solo'; an unknown role stays as is and is dropped by the schema
       o.role = ROLE_BY_LOWER.get(o.role.slice(0, 50).toLowerCase()) ?? o.role;
@@ -338,6 +354,88 @@ export function deriveFields(
     return o;
   });
   return { items: out, derivedFields: [...derived] };
+}
+
+/** #468: a signed integer cell (`SIGNED_INT_RE`, Unicode minus forms) as a number, else undefined. */
+export function parseSignedInt(cell: string): number | undefined {
+  if (!SIGNED_INT_RE.test(cell)) return undefined;
+  const negative = cell[0] === '-' || cell[0] === '\u2212' || cell[0] === '\u2013';
+  const digits = /^\d/.test(cell) ? cell : cell.slice(1);
+  const n = Number(digits);
+  return negative ? -n : n;
+}
+
+/** #468 bound on table rows read per document (the Core table has about a dozen). */
+const MAX_SITUATIONAL_ROWS = 500;
+const SITUATIONAL_NAME_MAX = 200;
+const HEADING_LINE_RE = /^#{1,6}[ \t]/;
+const PAGE_MARKER_LINE_RE = /^## Page \d{1,6}$/;
+
+export interface SituationalTableResult {
+  rows: { name: string; value: number }[];
+  /** At least one row, and every body row of every parsed table parsed. */
+  complete: boolean;
+  /** Body rows seen in the parsed tables (parsed or not). */
+  bodyRows: number;
+}
+
+/**
+ * #468 deterministic parse of the situational roll-modifier tables (Core Rulebook PDF p.131): under every evidence
+ * heading, the first pipe table before the next heading (`## Page N` markers do not end a section). A table is parsed
+ * when its header has exactly 2 cells, the second naming a modifier (`/mod/i`), followed by a separator row. A body row
+ * parses when it has 2 cells: a name of 1-200 characters and a signed integer -10..10. A repeated name (dedupNameKey)
+ * keeps the first row. Lines > MAX_EVIDENCE_LINE_CHARS end a table and count as unparsed rows. No book text is held.
+ */
+export function parseSituationalModifierTable(markdown: string): SituationalTableResult {
+  const lines = markdown.split('\n');
+  const rows: { name: string; value: number }[] = [];
+  const seen = new Set<string>();
+  let armed = false;
+  let bodyRows = 0;
+  let allParsed = true;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length > MAX_EVIDENCE_LINE_CHARS) continue;
+    if (HEADING_LINE_RE.test(line)) {
+      if (PAGE_MARKER_LINE_RE.test(line.trim())) continue;
+      armed = SITUATIONAL_HEADING_RE.test(line);
+      continue;
+    }
+    if (!armed || !line.trimStart().startsWith('|')) continue;
+
+    // The first pipe table under this heading: parsed or not, the heading is spent.
+    armed = false;
+    const header = splitCells(line);
+    const next = lines[i + 1];
+    if (header.length !== 2 || !/mod/i.test(header[1]) || next === undefined
+      || next.length > MAX_EVIDENCE_LINE_CHARS || !SEPARATOR_ROW_RE.test(next.trim())) {
+      continue;
+    }
+    i += 2;
+    for (; i < lines.length; i++) {
+      const row = lines[i];
+      if (row.length > MAX_EVIDENCE_LINE_CHARS) {
+        if (row.trimStart().startsWith('|')) { bodyRows++; allParsed = false; }
+        break;
+      }
+      if (!row.trimStart().startsWith('|')) break;
+      bodyRows++;
+      const cells = splitCells(row);
+      const name = cells[0] ?? '';
+      const value = cells.length === 2 ? parseSignedInt(cells[1]) : undefined;
+      if (name === '' || name.length > SITUATIONAL_NAME_MAX || value === undefined || value < -10 || value > 10) {
+        allParsed = false;
+        continue;
+      }
+      const key = dedupNameKey(name);
+      if (seen.has(key) || rows.length >= MAX_SITUATIONAL_ROWS) continue;
+      seen.add(key);
+      rows.push({ name, value });
+    }
+    i--; // the line that ended the table is read again (it may be the next heading)
+  }
+  return { rows, complete: rows.length > 0 && allParsed, bodyRows };
 }
 
 /** #362: the 9 clothing slots of the Core Rulebook fashion price table (p.103, repeated p.357), in printed order. */

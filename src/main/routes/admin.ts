@@ -129,6 +129,7 @@ router.post('/audit-gamedata', async (req: Request, res: Response, next: NextFun
       'critical-injuries':  ['effect', 'quick_fix', 'treatment'],
       ammunition:           ['effect', 'description'],
       'weapon-attachments': ['effect', 'description'],
+      'situational-modifiers': ['description'], // #468
     };
 
     // Minimum similarity score to use a RAG chunk for comparison.
@@ -296,6 +297,8 @@ const CORRECTION_FIELD_ALLOWLIST: Partial<Record<CatalogCategory, string[]>> = {
   'weapon-attachments': ['name', 'effect', 'description', 'availability'],
   // #260: never table/roll_min (the row key), die or roll_max (its table slot)
   lifepath:             ['table_label', 'result', 'detail'],
+  // #468: `value` is coerced by applyFieldPatch and bounded by the guard (integer -10..10, else a fixed 400)
+  'situational-modifiers': ['name', 'value', 'description'],
 };
 
 /** Case-insensitive match on the correction key (`location:name` for critical injuries, else `name`). */

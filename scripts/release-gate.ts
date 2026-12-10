@@ -43,13 +43,13 @@ const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !
 export type Targets = Record<CatalogCategory, number>;
 export interface AllowEntry { page: number; reason: string }
 
-/** `targets.json` -> the 12 per-category counts; fixed-text throw on any other shape. */
+/** `targets.json` -> one count per catalog category; fixed-text throw on any other shape. */
 export function parseTargets(json: unknown): Targets {
   const t = isRec(json) ? json.targets : undefined;
   if (!isRec(t)) throw new Error('targets.json: expected { targets: { <category>: <count> } }');
   const keys = Object.keys(t);
   if (keys.length !== CATALOG_CATEGORIES.length || !CATALOG_CATEGORIES.every((c) => Object.hasOwn(t, c))) {
-    throw new Error('targets.json: targets must name exactly the 12 catalog categories');
+    throw new Error('targets.json: targets must name exactly every catalog category');
   }
   const out = {} as Targets;
   for (const c of CATALOG_CATEGORIES) {

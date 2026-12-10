@@ -53,7 +53,10 @@ export function PlayerMechanicsCard({ block, onDismiss }: PlayerMechanicsCardPro
             {block.explodingD10 !== undefined && ` +crit(${block.explodingD10})`}
             {block.penaltyD10 !== undefined && ` -fumble(${block.penaltyD10})`}
             {` + stat(${block.stat}) + skill(${block.skill})`}
-            {block.modifier !== 0 && ` + mod(${block.modifier})`}
+            {/* #468: each named term; old history fences (no `modifiers`) keep the summed mod() text */}
+            {block.modifiers && block.modifiers.length > 0
+              ? block.modifiers.map((t) => ` + ${t.label}(${t.value > 0 ? `+${t.value}` : t.value})`).join('')
+              : block.modifier !== 0 && ` + mod(${block.modifier})`}
             {` = ${block.total}`}
           </span>
         </div>
