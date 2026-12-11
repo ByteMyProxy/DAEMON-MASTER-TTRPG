@@ -1,6 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
-import { app } from '../server.js';
+import fs from 'fs';
+import path from 'path';
+import { app, db, gameDataService } from '../server.js';
+import { getDataDir } from '../utils/dataDir.js';
+import { SYNTHETIC_CORE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -193,4 +197,62 @@ describe('Character Library API - cyberware schema pin (#270)', () => {
       expect(res.status).toBe(400);
     });
   }
+});
+
+// #473 (S1, S6): creation money is server-priced. Synthetic catalog in this file's DATA_DIR for this block only.
+describe('Character Library API - server-priced creation (#473)', () => {
+  const coreFile = path.join(getDataDir(), 'expansions', 'cyberpunk-red.json');
+  const BRICK = { name: '[EXAMPLE] Gold Brick', category: 'Tools', cost: 2600, availability: 'luxury', description: 'Invented.' };
+  const COAT = { name: '[EXAMPLE] Gold Coat', category: 'Jacket', style: '[EXAMPLE] Gilt', cost: 820, availability: 'luxury' };
+  const tableCount = (t: string) => (db.getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
+  const tables = ['characters', 'character_money', 'character_inventory', 'character_transactions'];
+
+  beforeAll(() => {
+    writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
+      gear: [...SYNTHETIC_CORE.gear, BRICK],
+      fashion: [...SYNTHETIC_CORE.fashion, COAT],
+    });
+    gameDataService.reloadGameData();
+  });
+
+  afterAll(() => {
+    fs.rmSync(coreFile, { force: true });
+    gameDataService.reloadGameData();
+  });
+
+  it('S1: gear totalling 2600 -> 400 Creation budget exceeded, nothing written', async () => {
+    const before = tables.map(tableCount);
+    const res = await request(app).post('/api/characters')
+      .send({ data: { ...validCharacter, name: 'Overspender', gear: [{ name: BRICK.name, cost: 0, category: 'Tools' }] } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Creation budget exceeded');
+    expect(tables.map(tableCount)).toEqual(before);
+  });
+
+  it('S1: fashion totalling 820 -> the same 400', async () => {
+    const before = tables.map(tableCount);
+    const res = await request(app).post('/api/characters')
+      .send({ data: { ...validCharacter, name: 'Overdresser', fashion: [{ name: COAT.name, cost: 0 }] } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Creation budget exceeded');
+    expect(tables.map(tableCount)).toEqual(before);
+  });
+
+  it('S6: PUT with money 100000000 keeps the stored money (2380)', async () => {
+    const created = await request(app).post('/api/characters').send({
+      data: {
+        ...validCharacter, name: 'Saver', money: 100000000,
+        gear: [{ name: 'Fold Ladder', cost: 0, category: 'Tools' }, { name: 'Glimmerscan', cost: 0, category: 'Program' }],
+        fashion: [{ name: 'Plain Weave Top', cost: 0 }],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.money).toBe(2380);
+    const put = await request(app).put(`/api/characters/${created.body.id}`)
+      .send({ data: { ...created.body.data, money: 100000000 } });
+    expect(put.status).toBe(200);
+    expect(put.body.data.money).toBe(2380);
+    const read = await request(app).get(`/api/characters/${created.body.id}`);
+    expect(read.body.data.money).toBe(2380);
+  });
 });

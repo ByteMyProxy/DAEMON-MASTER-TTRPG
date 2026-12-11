@@ -12,6 +12,7 @@ import { safeParseItemData, detailStatRows, detailDescription, armorSlotChoice }
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
+import { isUnpricedKey } from '@shared/data/unpricedKey';
 
 interface GearTabProps {
   character: CyberpunkCharacter;
@@ -74,11 +75,16 @@ function catalogEntryFor(cat: string, name: string): Weapon | Armor | Cyberware 
   return undefined;
 }
 
-/** Catalog entry re-read when the catalog snapshot changes. */
-function useCatalogEntry(cat: string, name: string) {
+/**
+ * Catalog entry re-read when the catalog snapshot changes. An `unpriced:` row (#473, a creation purchase the catalog
+ * lacked) never gets one, even after a later import names it (S3): it shows its stored item_data only.
+ */
+function useCatalogEntry(cat: string, item: Pick<InventoryItem, 'item_name' | 'item_key'>) {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const unpriced = isUnpricedKey(item.item_key);
+  const name = item.item_name;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-  return useMemo(() => catalogEntryFor(cat, name), [cat, name, catalogVersion]);
+  return useMemo(() => (unpriced ? undefined : catalogEntryFor(cat, name)), [cat, name, unpriced, catalogVersion]);
 }
 
 function isAmmoItem(parsed: Record<string, unknown>): boolean {
@@ -117,7 +123,7 @@ const INSTALL_STYLE: Record<string, string> = {
 
 function StatChips({ item }: { item: InventoryItem }) {
   const cat = effectiveCategory(item);
-  const catalogEntry = useCatalogEntry(cat, item.item_name);
+  const catalogEntry = useCatalogEntry(cat, item);
   const mono = { fontFamily: "'JetBrains Mono', monospace" };
 
   if (cat === 'weapon') {
@@ -226,7 +232,7 @@ function DetailPanel({ item, onNavigate }: { item: InventoryItem; onNavigate?: G
   const mono = { fontFamily: "'JetBrains Mono', monospace" };
   const raj  = { fontFamily: "'Rajdhani', sans-serif" };
 
-  const entry = useCatalogEntry(cat, item.item_name);
+  const entry = useCatalogEntry(cat, item);
 
   const p = safeParseItemData(item.item_data);
   const description = detailDescription(entry, p);
@@ -291,7 +297,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const isAmmo = isAmmoItem(parsed);
   const showQty = item.quantity > 1 || isAmmo;
   // "Either-slot" armor: may be worn on head or body (player picks the slot); the live catalog entry decides first (#270)
-  const armorEntry = useCatalogEntry('armor', item.item_name);
+  const armorEntry = useCatalogEntry('armor', item);
   const isShieldItem = shieldRowHp({ item_category: item.item_category, item_data: parsed }) !== null;
   const isEitherSlotArmor = item.item_category === 'armor'
     && !isShieldItem
@@ -309,7 +315,10 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
         onClick={onToggle}
       >
         <CategoryBadge category={effectiveCategory(item)} />
-        <span className="flex-1 text-sm text-text truncate min-w-0">{item.item_name}</span>
+        <span className="flex-1 text-sm text-text truncate min-w-0">
+          {item.item_name}
+          {isUnpricedKey(item.item_key) && <span className="ml-1.5 text-[10px] text-warning font-mono">(not in catalog)</span>}
+        </span>
         <StatChips item={item} />
         <div className="flex items-center gap-1 shrink-0" onClick={e => e.stopPropagation()}>
           {showQty && (

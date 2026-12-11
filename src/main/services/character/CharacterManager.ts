@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
-import { validateCharacterData, formatValidationErrors } from '../../../shared/schemas/character-library.js';
+import { validateCharacterData, formatValidationErrors, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
@@ -36,11 +36,16 @@ export class CharacterManager {
   /**
    * `options` is server-only: never build it from request data. `skipInventorySeed` is for the campaign export, which
    * replaces the inventory with `cloneInventory` (seeding would also reject a shield that left the catalog).
+   * `seedMoney` (#473) is the seed's money mode: `'catalog'` (default) prices every purchase from the catalog, refuses
+   * an over-budget build and writes the resulting cash back to `data.money` in the same transaction; `'payload'` (the
+   * legacy export without a character row) keeps the payload money as the balance.
    * `afterInsert(id)` runs inside the create transaction, so a throw there leaves no character row behind.
    */
   async create(
     input: CreateCharacterInput,
-    options: { skipInventorySeed?: boolean; afterInsert?: (characterId: string) => void } = {},
+    options: {
+      skipInventorySeed?: boolean; seedMoney?: 'catalog' | 'payload'; afterInsert?: (characterId: string) => void;
+    } = {},
   ): Promise<LibraryCharacter> {
     // Normalize legacy armor shapes before validation
     normalizeArmorShape(input.data as unknown as Record<string, unknown>);
@@ -73,7 +78,16 @@ export class CharacterManager {
     this.db.getDatabase().transaction(() => {
       stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
       // Seed normalized inventory and EB from creation data (Phase 5)
-      if (!options.skipInventorySeed) this.inventoryService.seedFromCreation(character.id, character.data);
+      if (!options.skipInventorySeed) {
+        const seedMoney = options.seedMoney ?? 'catalog';
+        const seeded = this.inventoryService.seedFromCreation(character.id, character.data, { money: seedMoney });
+        // #473: the server-priced cash is the character's money (the client's value is never kept).
+        if (seeded && seedMoney === 'catalog') {
+          character.data.money = seeded.balance;
+          this.db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?')
+            .run(JSON.stringify(character.data), character.id);
+        }
+      }
       // A promise here would settle after the commit, outside the transaction: fail loudly and roll back instead.
       const hookResult: unknown = options.afterInsert?.(character.id);
       if (hookResult && typeof (hookResult as { then?: unknown }).then === 'function') {
@@ -127,6 +141,13 @@ export class CharacterManager {
     if (!existing) throw new NotFoundError('Character');
     // Humanity is server-authoritative once stored (#294): a sheet save keeps it and ignores the client's value.
     if (isValidHumanity(existing.data.humanity)) input.data.humanity = existing.data.humanity;
+    // #473 (S6): money is server-authoritative too: a sheet save keeps the stored value (else drops the field).
+    const storedMoney = existing.data.money;
+    if (typeof storedMoney === 'number' && Number.isFinite(storedMoney) && storedMoney >= 0 && storedMoney <= MAX_CHARACTER_MONEY) {
+      input.data.money = storedMoney;
+    } else {
+      delete input.data.money;
+    }
 
     const now = new Date().toISOString();
     const stmt = this.db.getDatabase().prepare(`

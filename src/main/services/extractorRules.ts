@@ -8,6 +8,7 @@ import { dedupNameKey, meaningNameKey, precedenceKey, PRECEDENCE_CATEGORIES } fr
 import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
+import { FASHION_SLOTS, CORE_FASHION_STYLES } from '../../shared/data/fashion.js';
 
 /** Categories whose LLM prompt carries the "Cost:" rule and whose suspicious check uses Cost: lines. */
 export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
@@ -438,16 +439,8 @@ export function parseSituationalModifierTable(markdown: string): SituationalTabl
   return { rows, complete: rows.length > 0 && allParsed, bodyRows };
 }
 
-/** #362: the 9 clothing slots of the Core Rulebook fashion price table (p.103, repeated p.357), in printed order. */
-export const FASHION_SLOTS = ['Bottoms', 'Top', 'Jacket', 'Footwear', 'Jewelry', 'Mirrorshades', 'Glasses', 'Contact Lenses', 'Hats'] as const;
-/**
- * #362: the 10 Core Rulebook clothing styles (p.103 Fashion Trend table, p.357 price table, Lifepath p.47). The words
- * after each style in the price table ("Dangerous Violent Rebellious") describe it; they are not styles.
- */
-export const CORE_FASHION_STYLES = [
-  'Bag Lady Chic', 'Gang Colors', 'Generic Chic', 'Bohemian', 'Leisurewear',
-  'Nomad Leathers', 'Asia Pop', 'Urban Flash', 'Businesswear', 'High Fashion',
-] as const;
+// #362/#473: the slot and style names live in src/shared/data/fashion.ts (shared with the wizard grid).
+export { FASHION_SLOTS, CORE_FASHION_STYLES };
 
 const FASHION_CELL_MAX = 200;
 const FASHION_PRICE_RE = /^(\d{1,3}(?:,\d{3})*|\d{1,7})[ \t]{0,3}eb[ \t]{0,3}\(([A-Za-z. ]{1,30})\)$/i;

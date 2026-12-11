@@ -18,6 +18,8 @@ const SWORD = {
   name: 'Sword', type: 'attacker', class: 'Anti-Program Attacker', cost: 50, availability: 'costly',
   slot_cost: 1, stats: { atk: 1, def: 0, rez: 0 }, effect: 'Test effect.',
 };
+// #473: the inventory fallback needs a catalog deck row owned by the character.
+const DECK = { name: 'Test Deck', type: 'cyberdeck', class: 'Cyberdeck', cost: 100, availability: 'premium', slot_cost: 0, slots: 7, effect: 'Test deck.' };
 const FLOORS: NetFloor[] = [{ level: '0', floor_type: 'empty', description: 'Entry node', ice: [] }];
 
 let root: string;
@@ -33,7 +35,7 @@ beforeEach(() => {
   campaignManager = new CampaignManager(db, root);
   const expansionsDir = path.join(root, 'expansions');
   fs.mkdirSync(expansionsDir);
-  fs.writeFileSync(path.join(expansionsDir, 'test-programs.json'), JSON.stringify({ programs: [SWORD] }));
+  fs.writeFileSync(path.join(expansionsDir, 'test-programs.json'), JSON.stringify({ programs: [SWORD, DECK] }));
   const gameDataService = new GameDataService(undefined, { expansionsDir });
   gameDataService.init();
   service = new NetrunningService(db, campaignManager, mockLLMClient, gameDataService, root);
@@ -44,7 +46,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-async function campaignWithInventoryRow(category: 'cyberware' | 'program'): Promise<string> {
+async function campaignWithInventoryRow(category: 'cyberware' | 'programs'): Promise<string> {
   const campaign = await campaignManager.create({ name: `Test ${category}`, tone: 'gritty' });
   const characterId = uuidv4();
   const now = new Date().toISOString();
@@ -55,6 +57,10 @@ async function campaignWithInventoryRow(category: 'cyberware' | 'program'): Prom
     INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
     VALUES (?, ?, ?, 'Sword', ?, ?, 1, 50, ?, 1, NULL)
   `).run(uuidv4(), characterId, `${category}:Sword`, category, JSON.stringify({ name: 'Sword' }), now);
+  db.getDatabase().prepare(`
+    INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+    VALUES (?, ?, 'programs:Test Deck', 'Test Deck', 'programs', ?, 1, 100, ?, 1, NULL)
+  `).run(uuidv4(), characterId, JSON.stringify({ name: 'Test Deck' }), now);
   await service.saveArchitecture(campaign.id, 'corp-server', FLOORS);
   return campaign.id;
 }
@@ -66,7 +72,7 @@ describe('NetrunningService inventory fallback ignores cyberware (#288)', () => 
     expect(cyberwareState.programs.filter(p => p.name === 'Sword')).toHaveLength(0);
     expect(cyberwareState.programs).toHaveLength(0);
 
-    const programCampaign = await campaignWithInventoryRow('program');
+    const programCampaign = await campaignWithInventoryRow('programs');
     const programState = await service.jackIn(programCampaign, 'corp-server', 4);
     expect(programState.programs.filter(p => p.name === 'Sword')).toHaveLength(1);
   });

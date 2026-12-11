@@ -4,3 +4,13 @@
  * production CSP blocks in the browser: no 'unsafe-eval').
  */
 export const MAX_CHARACTER_MONEY = 100000000;
+
+/** Starting equipment budget (Core Rulebook PDF p.105): what is not spent is kept as cash. */
+export const EQUIPMENT_BUDGET = 2550;
+/** Separate fashion/fashionware budget (Core Rulebook PDF p.106): spendable only on those, lost when unspent. */
+export const FASHION_BUDGET = 800;
+
+/** #473: fixed texts of the creation seed (renderer-safe; ValidationError passes the server's class whitelist). */
+export const CREATION_ERRORS = {
+  BUDGET: 'Creation budget exceeded',
+} as const;

@@ -5,6 +5,7 @@
 import { PROGRAM_TYPES } from '@shared/data/catalogGuards';
 import type { NetrunnerProgram } from '@shared/types/gamedata';
 import type { CyberpunkCharacter, GearItem } from '@shared/types/character';
+import { isUnpricedKey } from '@shared/data/unpricedKey';
 import { safeParseItemData } from './gearDetail';
 
 export type ProgramLookup = (name: string) => NetrunnerProgram | undefined;
@@ -17,16 +18,62 @@ const DEFAULT_PROGRAM_SLOT_COST = 1;
 const intIn = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 
-/** Deck, program, or neither. Cyberware rows never count (#288); a row the catalog lacks is classified from item_data. */
-export function classifyDeckRow(
-  row: { item_name: string; item_category: string; item_data: string },
-  lookup: ProgramLookup,
-): 'cyberdeck' | 'program' | null {
-  if (row.item_category === 'cyberware') return null;
-  const entry = lookup(row.item_name);
-  if (entry) return entry.type === 'cyberdeck' ? 'cyberdeck' : 'program';
+/**
+ * A CyberDeck tab row. `item_category` is `''` for rows built from `character.gear` (no characterId, no inventory),
+ * else the inventory row's category; `item_key` is set for inventory rows only.
+ */
+export interface DeckSourceRow { item_name: string; item_category: string; item_data: string; item_key?: string }
+
+/**
+ * #473: the catalog program of a row. Gear-built rows (`item_category ''`) by catalog name, as before. Inventory rows
+ * only when they are `programs` rows whose key is not `unpriced:` (S2/S3: a gear or weapon row named like a program,
+ * or an unpriced creation row, never gets catalog program stats).
+ */
+export function catalogProgramFor(row: DeckSourceRow, lookup: ProgramLookup): NetrunnerProgram | undefined {
+  if (row.item_category === '') return lookup(row.item_name);
+  if (row.item_category !== 'programs' || isUnpricedKey(row.item_key)) return undefined;
+  return lookup(row.item_name);
+}
+
+/**
+ * Deck, program, or neither. Gear-built rows are classified by catalog name only. Inventory rows count only in the
+ * `programs` category (#473; cyberware never counted, #288): from the catalog, else from the stored item_data.
+ */
+export function classifyDeckRow(row: DeckSourceRow, lookup: ProgramLookup): 'cyberdeck' | 'program' | null {
+  if (row.item_category === '') {
+    const entry = lookup(row.item_name);
+    if (!entry) return null;
+    return entry.type === 'cyberdeck' ? 'cyberdeck' : 'program';
+  }
   if (row.item_category !== 'programs') return null;
+  const entry = catalogProgramFor(row, lookup);
+  if (entry) return entry.type === 'cyberdeck' ? 'cyberdeck' : 'program';
   return safeParseItemData(row.item_data).type === 'cyberdeck' ? 'cyberdeck' : 'program';
+}
+
+/**
+ * #473: the programs slotted in a deck, mirroring jack-in. The world-state loadout entry for the deck when there is one;
+ * else, when the deck is equipped or is the only deck owned, the equipped program rows whose catalog program resolves
+ * (not a deck, not a template row), in row order; else nothing. Nothing is written until the player toggles a slot.
+ */
+export function effectiveDeckLoadout(
+  loadout: readonly { deck: string; programs: string[] }[],
+  deckName: string,
+  deckEquipped: boolean,
+  deckCount: number,
+  rows: readonly (DeckSourceRow & { equipped?: number })[],
+  lookup: ProgramLookup,
+): string[] {
+  const entry = loadout.find(d => d.deck === deckName);
+  if (entry) return entry.programs;
+  if (!deckEquipped && deckCount !== 1) return [];
+  const names: string[] = [];
+  for (const row of rows) {
+    if (row.equipped !== 1) continue;
+    const program = catalogProgramFor(row, lookup);
+    if (program && program.type !== 'cyberdeck' && program.source !== 'template') names.push(row.item_name);
+  }
+  return names;
 }
 
 /** Deck option slots: catalog -> item_data (integer 0-20) -> 7. */

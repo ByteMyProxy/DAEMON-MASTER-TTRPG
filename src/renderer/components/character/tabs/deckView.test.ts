@@ -1,6 +1,6 @@
 // Issue #252 Phase 2.
 import { describe, it, expect } from 'vitest';
-import { classifyDeckRow, deckSlots, programView, showCyberdeckTab, unknownProgramGearCount } from './deckView';
+import { classifyDeckRow, deckSlots, effectiveDeckLoadout, programView, showCyberdeckTab, unknownProgramGearCount } from './deckView';
 import type { NetrunnerProgram } from '@shared/types/gamedata';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -80,5 +80,48 @@ describe('showCyberdeckTab / unknownProgramGearCount', () => {
     const c = char('Solo', ['X']);
     expect(showCyberdeckTab(c, empty)).toBe(false);
     expect(unknownProgramGearCount(c.gear, empty)).toBe(0);
+  });
+});
+
+// #473 Phase 4: inventory rows count only in the programs category; the tab loadout mirrors jack-in.
+describe('classifyDeckRow inventory vs gear-built rows (#473)', () => {
+  const X: NetrunnerProgram = { name: 'X', type: 'attacker', cost: 100, slot_cost: 1, stats: { atk: 1, def: 0, rez: 0 } };
+  const lookup = (n: string) => (n === 'X' ? X : n === 'Zetatech Deck' ? ZETATECH : undefined);
+  it('an inventory gear row named after a catalog program is not a program', () => {
+    expect(classifyDeckRow(row('X', 'gear'), lookup)).toBeNull();
+    expect(classifyDeckRow(row('X', 'weapon'), lookup)).toBeNull();
+  });
+  it("a gear-built row (item_category '') named after a catalog deck is still a cyberdeck", () => {
+    expect(classifyDeckRow(row('Zetatech Deck', ''), lookup)).toBe('cyberdeck');
+    expect(classifyDeckRow(row('X', ''), lookup)).toBe('program');
+    expect(classifyDeckRow(row('Unknown', ''), lookup)).toBeNull();
+  });
+  it('an unpriced programs row is classified from its item_data, never the catalog', () => {
+    const r = { ...row('Zetatech Deck', 'programs', '{"type":"attacker"}'), item_key: 'unpriced:programs:Zetatech Deck' };
+    expect(classifyDeckRow(r, lookup)).toBe('program');
+  });
+});
+
+describe('effectiveDeckLoadout (#473)', () => {
+  const A: NetrunnerProgram = { name: 'A', type: 'booster', cost: 100, slot_cost: 1 };
+  const B: NetrunnerProgram = { name: 'B', type: 'defender', cost: 100, slot_cost: 1 };
+  const T: NetrunnerProgram = { name: 'T', type: 'booster', cost: 100, slot_cost: 1, source: 'template' };
+  const catalog = new Map<string, NetrunnerProgram>([['A', A], ['B', B], ['T', T], ['Zetatech Deck', ZETATECH]]);
+  const lookup = (n: string) => catalog.get(n);
+  const prog = (name: string, equipped: number, item_key = `programs:${name}`) =>
+    ({ item_name: name, item_category: 'programs', item_data: '{}', item_key, equipped });
+  const rows = [prog('B', 1), prog('A', 1), prog('Gone', 1, 'unpriced:programs:Gone'), prog('A', 0), prog('T', 1)];
+
+  it('the loadout entry for the deck wins', () => {
+    expect(effectiveDeckLoadout([{ deck: 'Zetatech Deck', programs: ['A'] }], 'Zetatech Deck', false, 2, rows, lookup)).toEqual(['A']);
+  });
+  it('a single unequipped deck with no entry: the equipped resolving programs, in row order, unpriced skipped', () => {
+    expect(effectiveDeckLoadout([], 'Zetatech Deck', false, 1, rows, lookup)).toEqual(['B', 'A']);
+  });
+  it('an equipped deck with no entry among two: the equipped rows', () => {
+    expect(effectiveDeckLoadout([{ deck: 'Other', programs: ['B'] }], 'Zetatech Deck', true, 2, rows, lookup)).toEqual(['B', 'A']);
+  });
+  it('an unequipped deck among two: nothing, even when the other deck has an entry', () => {
+    expect(effectiveDeckLoadout([{ deck: 'Other', programs: ['B'] }], 'Zetatech Deck', false, 2, rows, lookup)).toEqual([]);
   });
 });

@@ -271,11 +271,18 @@ describe('InventoryService', () => {
   });
 
   describe('seedFromCreation', () => {
-    it('sets balance to data.money when provided', () => {
+    it('payload mode (legacy export) sets balance to data.money', () => {
+      const id = uuidv4();
+      insertCharacter(id);
+      expect(inventoryService.seedFromCreation(id, makeChar({ money: 1200 }), { money: 'payload' })).toEqual({ balance: 1200 });
+      expect(inventoryService.getBalance(id)).toBe(1200);
+    });
+
+    it('catalog mode (default) ignores data.money (#473)', () => {
       const id = uuidv4();
       insertCharacter(id);
       inventoryService.seedFromCreation(id, makeChar({ money: 1200 }));
-      expect(inventoryService.getBalance(id)).toBe(1200);
+      expect(inventoryService.getBalance(id)).toBe(2550);
     });
 
     it('defaults to EQUIPMENT_BUDGET (2550) when data.money is absent', () => {
@@ -285,13 +292,15 @@ describe('InventoryService', () => {
       expect(inventoryService.getBalance(id)).toBe(2550);
     });
 
-    it('is idempotent — second call is a no-op', () => {
+    it('is idempotent — a second call leaves rows and balance unchanged', () => {
       const id = uuidv4();
       insertCharacter(id);
-      inventoryService.seedFromCreation(id, makeChar({ money: 1000 }));
-      inventoryService.seedFromCreation(id, makeChar({ money: 9999 }));
-      // Balance should still be from the first call
-      expect(inventoryService.getBalance(id)).toBe(1000);
+      const weapons = [{ name: KNOWN_ITEM.name, type: 'melee' as const, damage: KNOWN_ITEM.damage, equipped: true }];
+      expect(inventoryService.seedFromCreation(id, makeChar({ weapons }))).toEqual({ balance: 2550 - KNOWN_ITEM.cost });
+      const rows = inventoryService.getInventory(id);
+      expect(inventoryService.seedFromCreation(id, makeChar({ weapons: [...weapons, ...weapons], money: 9999 }))).toBeNull();
+      expect(inventoryService.getInventory(id)).toEqual(rows);
+      expect(inventoryService.getBalance(id)).toBe(2550 - KNOWN_ITEM.cost);
     });
 
     it('seeds structured weapons into inventory', () => {

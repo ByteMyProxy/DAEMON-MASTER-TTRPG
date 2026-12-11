@@ -19,7 +19,10 @@ export function countBodySlots(cyberware: (string | CharacterCyberware)[]): numb
   ).length;
 }
 
-/** The one cyberware name canonicaliser (HL lookup, piece classification, pending key). */
+/**
+ * The one cyberware name canonicaliser (HL lookup, piece classification, pending key). Also the catalog name match of
+ * `getItemByKey` and the wizard's creation lookup (#473), so pricing and install rules agree on one name form.
+ */
 export function canonicalCyberwareName(s: string): string {
   return s.normalize('NFKC').trim().toLowerCase();
 }

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { apiClient } from '@/lib/api';
+import { apiClient, ApiError } from '@/lib/api';
+import { CREATION_ERRORS } from '@shared/schemas/moneyLimits';
 import type { LibraryCharacter, CyberpunkCharacter } from '@shared/types/character';
 
 interface CharacterLibraryState {
@@ -39,7 +40,9 @@ export const useCharacterLibraryStore = create<CharacterLibraryState>((set, get)
       return created;
     } catch (err) {
       console.error('createCharacter:', err);
-      set({ error: 'Failed to save character. Please try again.', loading: false });
+      // #473: the server's fixed budget refusal is shown as is; any other failure keeps the generic text.
+      const budget = err instanceof ApiError && err.message === CREATION_ERRORS.BUDGET;
+      set({ error: budget ? CREATION_ERRORS.BUDGET : 'Failed to save character. Please try again.', loading: false });
       throw err;
     }
   },

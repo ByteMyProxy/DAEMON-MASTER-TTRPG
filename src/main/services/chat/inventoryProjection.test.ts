@@ -69,4 +69,13 @@ describe('projectInventoryForGM cyberware (#288)', () => {
       expect(p).not.toHaveProperty('inactive');
     }
   });
+
+  // Security review (#473): an unpriced row is not the catalog implant of the same name.
+  it('an unpriced:cyberware: row takes no catalog install rules (not shown as the catalog option)', () => {
+    const asCatalog = projectInventoryForGM([{ ...cw('v', 'Virtuality', null), item_key: 'cyberware:Virtuality' }], lookup);
+    expect(asCatalog[0]).toMatchObject({ equipped: false, inactive: true });
+
+    const unpriced = projectInventoryForGM([{ ...cw('v', 'Virtuality', null), item_key: 'unpriced:cyberware:Virtuality' }], lookup);
+    expect(unpriced).toEqual([{ item_name: 'Virtuality', item_category: 'cyberware', quantity: 1, equipped: true }]);
+  });
 });

@@ -1,6 +1,6 @@
 import type { WizardState } from './wizardState';
-import type { CyberpunkCharacter, GearItem } from '@shared/types/character';
-import { getDerivedValues, computeEquipmentBudget, startingMoney } from './compliance';
+import type { CyberpunkCharacter } from '@shared/types/character';
+import { getDerivedValues, computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
 
 /** Trim whitespace and enforce max length on freeform text before API submission. */
 function sanitizeText(value: string | undefined, maxLength: number): string | undefined {
@@ -21,6 +21,8 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
   // Calculate remaining equipment budget (fashion budget is use-it-or-lose-it)
   const budget = computeEquipmentBudget(state);
   const moneyRemaining = startingMoney(state, budget);
+  // The gear/fashion lists compliance priced (one shape, so the wizard money matches the server seed).
+  const purchases = creationPurchasePayload(state);
 
   // Calculate humanity: EMP × 10 minus total cyberware humanity cost
   let cyberwareCost = 0;
@@ -44,17 +46,10 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     death_save: character.death_save ?? derived.deathSave,
     skills: (character.skills ?? []).filter((s) => s.level > 0),
     cyberware: character.cyberware,
-    gear: [
-      ...(character.gear ?? [])
-        .filter(g => typeof g === 'string' || g.category !== 'Program')
-        .map(g => typeof g === 'string'
-          ? g.trim().slice(0, 200)
-          : ({ name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100) } satisfies GearItem)),
-      ...state.programSelections.map(p => ({ name: p.name.trim().slice(0, 200), cost: p.cost, category: 'Program' }) satisfies GearItem),
-    ],
-    fashion: state.fashionItems.length > 0
-      ? state.fashionItems.map(f => ({ name: f.name.trim().slice(0, 200), cost: f.cost }))
-      : undefined,
+    // #473: `cost` (and `money` below) stay in the payload because the Ajv schema requires them, but the server
+    // ignores them at creation: it prices every purchase from the catalog and sets the cash itself.
+    gear: purchases.gear,
+    fashion: purchases.fashion,
     weapons: character.weapons,
     armor: character.armor,
     money: moneyRemaining,

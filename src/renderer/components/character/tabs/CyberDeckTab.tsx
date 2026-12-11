@@ -6,7 +6,7 @@ import { getProgramByName, getNetrunnerPrograms } from '@shared/data/GameDataLoa
 import { useCatalogStore } from '@/state/catalogStore'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
-import { classifyDeckRow, deckSlots, programView, unknownProgramGearCount } from './deckView'
+import { catalogProgramFor, classifyDeckRow, deckSlots, effectiveDeckLoadout, programView, unknownProgramGearCount } from './deckView'
 import { safeParseItemData } from './gearDetail'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useInventoryStore } from '@/state/inventoryStore'
@@ -49,7 +49,7 @@ const TYPE_LABEL: ReadonlyMap<string, string> = new Map([
 
 const DEFAULT_TYPE_COLOR = '#8BBFD4'
 
-interface DeckRow { id: string; item_name: string; item_data: string }
+interface DeckRow { id: string; item_name: string; item_category: string; item_data: string; item_key?: string; equipped: number }
 
 function SlotBar({ used, total }: { used: number; total: number }) {
   const pct = total > 0 ? Math.min((used / total) * 100, 100) : 0
@@ -96,20 +96,22 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   // Derive cyberdecks and programs from inventory if characterId available, else fall back to gear.
   // Inventory rows the catalog lacks are classified from their stored item_data; cyberware never counts (#288).
   const { cyberdeckItems, programEntries, unknownGearCount } = useMemo(() => {
-    const rows: (DeckRow & { item_category: string })[] = characterId
-      ? inventoryItems.map(i => ({ id: i.id, item_name: i.item_name, item_category: i.item_category, item_data: i.item_data }))
+    const rows: DeckRow[] = characterId
+      ? inventoryItems.map(i => ({
+          id: i.id, item_name: i.item_name, item_category: i.item_category, item_data: i.item_data, item_key: i.item_key,
+          equipped: i.equipped,
+        }))
       : (character.gear ?? []).map(g => {
           const name = typeof g === 'string' ? g : g.name
           // Gear rows carry no item_data: only the catalog can classify them (unknown ones are counted below)
-          return { id: name, item_name: name, item_category: '', item_data: '{}' }
+          return { id: name, item_name: name, item_category: '', item_data: '{}', equipped: 0 }
         })
     const decks: DeckRow[] = []
     const programs: DeckRow[] = []
     for (const r of rows) {
       const kind = classifyDeckRow(r, getProgramByName)
-      const row = { id: r.id, item_name: r.item_name, item_data: r.item_data }
-      if (kind === 'cyberdeck') decks.push(row)
-      else if (kind === 'program') programs.push(row)
+      if (kind === 'cyberdeck') decks.push(r)
+      else if (kind === 'program') programs.push(r)
     }
     return {
       cyberdeckItems: decks,
@@ -141,10 +143,10 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
     return `${d.item_name} #${n}`
   })
 
-  // Default to first deck on load (keyed by item id)
+  // Default to the equipped deck, else the first deck (keyed by item id)
   useEffect(() => {
     if (!selectedDeck && cyberdeckItems.length > 0) {
-      setSelectedDeck(cyberdeckItems[0].id)
+      setSelectedDeck((cyberdeckItems.find(d => d.equipped === 1) ?? cyberdeckItems[0]).id)
     }
   }, [cyberdeckItems, selectedDeck])
 
@@ -167,16 +169,17 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   // Resolve the selected deck's name (for loadout lookup which is keyed by name)
   const selectedDeckName = cyberdeckItems.find(d => d.id === selectedDeck)?.item_name ?? null
 
-  const deckLoadout = selectedDeckName
-    ? (loadout.find((d) => d.deck === selectedDeckName)?.programs ?? [])
+  const selectedDeckRow = cyberdeckItems.find(d => d.id === selectedDeck)
+  // #473: the loadout entry for this deck, else (like jack-in) the equipped catalog programs of an equipped or only deck
+  const deckLoadout = selectedDeckName && selectedDeckRow
+    ? effectiveDeckLoadout(loadout, selectedDeckName, selectedDeckRow.equipped === 1, cyberdeckItems.length, programEntries, getProgramByName)
     : []
 
-  const selectedDeckRow = cyberdeckItems.find(d => d.id === selectedDeck)
-  const deckEntry = selectedDeckName ? getProgramByName(selectedDeckName) : undefined
+  const deckEntry = selectedDeckRow ? catalogProgramFor(selectedDeckRow, getProgramByName) : undefined
   const totalSlots = deckSlots(deckEntry, selectedDeckRow ? safeParseItemData(selectedDeckRow.item_data) : {})
 
   // Program type and slot cost from the catalog, else the row's stored item_data
-  const viewOf = (row: DeckRow) => programView(getProgramByName(row.item_name), safeParseItemData(row.item_data))
+  const viewOf = (row: DeckRow) => programView(catalogProgramFor(row, getProgramByName), safeParseItemData(row.item_data))
   const slotsUsed = deckLoadout.reduce((sum, name) => {
     const row = programEntries.find(r => r.item_name === name)
     return sum + (row ? viewOf(row).slotCost : programView(getProgramByName(name), {}).slotCost)
@@ -204,7 +207,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
     nameSeenCount.set(item.item_name, n)
     return { ...item, occurrenceIndex: n }
   })
-  const hasUnknownPrograms = programEntries.some(r => getProgramByName(r.item_name) === undefined)
+  const hasUnknownPrograms = programEntries.some(r => catalogProgramFor(r, getProgramByName) === undefined)
 
   function isOccurrenceSlotted(name: string, occIdx: number): boolean {
     return (loadoutNameCounts.get(name) ?? 0) >= occIdx
@@ -286,7 +289,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
           ) : (
             <div className="space-y-1">
               {programsWithOccurrence.map((item) => {
-                const entry = getProgramByName(item.item_name)
+                const entry = catalogProgramFor(item, getProgramByName)
                 const slotted = isOccurrenceSlotted(item.item_name, item.occurrenceIndex)
                 const view = viewOf(item)
                 const slotCost = view.slotCost

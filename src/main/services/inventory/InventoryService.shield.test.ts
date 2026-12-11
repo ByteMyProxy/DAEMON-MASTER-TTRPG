@@ -343,8 +343,8 @@ describe('InventoryService shields: purchase and seeding', () => {
     const data = JSON.parse(row.item_data);
     expect(data.hp).toBe(10);
     expect(data).not.toHaveProperty('current_hp');
-    // The wizard already deducted the cost from money: no second charge.
-    expect(svc.getBalance(c)).toBe(2550);
+    // #473: the server charges the catalog price once (the client's money is ignored).
+    expect(svc.getBalance(c)).toBe(2450);
   });
 
   it('seedFromCreation keeps shield_name out of the head and body rows', () => {
@@ -369,13 +369,14 @@ describe('InventoryService shields: purchase and seeding', () => {
       expect(JSON.parse(r.item_data)).toMatchObject({ sp: 11, covers: ['body'], slot: 'body' });
     }
     expect(shieldRows[0].equipped).toBe(0);
+    // #473 (RAW p.97, p.185): the non-set pair is two purchases, plus the shield.
+    expect(svc.getBalance(c)).toBe(2550 - 100 - 100 - 100);
   });
 
-  // Final epic review (L2): the wizard charges the shield before submit. A shield_name that does not resolve to a
-  // catalog shield used to be dropped silently, so the money was lost.
-  it('seedFromCreation refunds a catalog non-shield shield_name (cost known) and seeds no row for it', () => {
+  // #473: the refund branch is gone. A catalog non-shield shield_name is neither seeded nor charged; the client's
+  // money is ignored in catalog mode.
+  it('seedFromCreation seeds no row for a catalog non-shield shield_name and charges nothing', () => {
     const c = insertCharacter();
-    // wizard: 2550 - 100 (the item it charged as a shield)
     svc.seedFromCreation(c, makeChar({
       money: 2450,
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
@@ -384,29 +385,31 @@ describe('InventoryService shields: purchase and seeding', () => {
     expect(svc.getBalance(c)).toBe(2550);
   });
 
-  // Second fix pass (security L): the refund never lifts the balance above the schema's money cap (100,000,000).
-  it('seedFromCreation caps a refunded balance at the money schema maximum', () => {
+  // Payload mode (legacy export): the payload money is the balance, capped at the schema maximum; a non-shield
+  // shield_name adds nothing.
+  it('payload-mode seedFromCreation keeps a money of 100,000,000 and a non-shield adds nothing', () => {
     const c = insertCharacter();
     svc.seedFromCreation(c, makeChar({
       money: 100000000,
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
-    }));
+    }), { money: 'payload' });
     expect(svc.getBalance(c)).toBe(100000000);
+    expect(svc.getInventory(c)).toEqual([]);
   });
 
-  it('seedFromCreation refunds exactly up to the cap (99,999,950 + 100 -> 100,000,000; 99,999,850 + 100 -> 99,999,950)', () => {
+  it('payload-mode seedFromCreation: 99,999,950 and 99,999,850 stay as sent (no refund)', () => {
     const a = insertCharacter();
     svc.seedFromCreation(a, makeChar({
       money: 99999950,
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
-    }));
-    expect(svc.getBalance(a)).toBe(100000000);
+    }), { money: 'payload' });
+    expect(svc.getBalance(a)).toBe(99999950);
     const b = insertCharacter();
     svc.seedFromCreation(b, makeChar({
       money: 99999850,
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, shield_name: 'Light Armorjack' },
-    }));
-    expect(svc.getBalance(b)).toBe(99999950);
+    }), { money: 'payload' });
+    expect(svc.getBalance(b)).toBe(99999850);
   });
 
   it('MAX_CHARACTER_MONEY is the money schema maximum (100,000,000)', async () => {

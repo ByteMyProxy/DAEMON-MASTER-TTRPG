@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { wizardReducer, initialWizardState, buildWizardStateFromCharacter, STEP_COUNT } from './wizardState';
 import type { WizardState, WizardAction } from './wizardState';
-import { checkCompliance } from './compliance';
+import { blockingErrors, checkCompliance, severityTextClass } from './compliance';
 import type { ComplianceWarning } from './compliance';
 import { StepProgress } from './StepProgress';
 import { randomizeStats, randomizeSkills } from './randomize';
@@ -111,6 +111,11 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
   }, [state.step]);
 
   const handleFinish = useCallback(() => {
+    // #473: a create-mode budget overrun is refused by the server too; Finish stays blocked and opens the panel.
+    if (blockingErrors(warnings).length > 0) {
+      setWarningsOpen(true);
+      return;
+    }
     const activeWarnings = warnings.filter((w) => w.severity === 'warning');
     if (activeWarnings.length > 0) {
       const msg = activeWarnings.map((w) => `\u2022 ${w.message}`).join('\n');
@@ -123,7 +128,8 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
 
   const isLastStep = state.step === STEP_COUNT - 1;
   const isFirstStep = state.step === 0;
-  const warningCount = warnings.filter((w) => w.severity === 'warning').length;
+  const errorCount = blockingErrors(warnings).length;
+  const warningCount = warnings.filter((w) => w.severity === 'warning').length + errorCount;
 
   const stepProps: StepProps = { state, dispatch, warnings };
 
@@ -184,8 +190,8 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
         <div className="rounded-none border border-yellow-400/50 bg-yellow-400/5 p-3 space-y-1">
           {warnings.map((w, i) => (
             <div key={i} className="flex items-start gap-2 text-sm">
-              <AlertTriangle className={`w-4 h-4 mt-0.5 flex-shrink-0 ${w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'}`} />
-              <span className={w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'}>{w.message}</span>
+              <AlertTriangle className={`w-4 h-4 mt-0.5 flex-shrink-0 ${severityTextClass(w.severity)}`} />
+              <span className={severityTextClass(w.severity)}>{w.message}</span>
             </div>
           ))}
         </div>
@@ -218,6 +224,7 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
               className="bg-neon-cyan text-void hover:bg-neon-cyan/80 font-bold"
             >
               {editMode ? 'Save Changes' : 'Create Character'}
+              {errorCount > 0 && ` (${errorCount} blocking)`}
             </Button>
           ) : (
             <Button variant="outline" onClick={handleNext}>

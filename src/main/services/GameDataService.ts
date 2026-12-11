@@ -8,6 +8,7 @@ import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
 import { RESERVED_SOURCE_NAMES } from '../../shared/data/reservedSourceNames.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
+import { canonicalCyberwareName } from '../../shared/utils/cyberware.js';
 import { getDataDir } from '../utils/dataDir.js';
 
 type GameDataCache = Record<CatalogCategory, unknown[]>;
@@ -716,6 +717,7 @@ export class GameDataService {
    * Returns the full item object and the catalog category key.
    * Used by InventoryService to derive server-side prices (never trust client prices).
    * Only the original 7 purchasable categories resolve (skills/injuries are not items).
+   * Names match in canonical form (`canonicalCyberwareName`: NFKC, trim, lowercase); first row wins.
    */
   getItemByKey(itemKey: string): { item: Record<string, unknown>; catalogCategory: string } | undefined {
     const colonIdx = itemKey.indexOf(':');
@@ -726,7 +728,9 @@ export class GameDataService {
     if (!PURCHASABLE_CATEGORIES.has(catalogCategory as CatalogCategory)) return undefined;
     const all = this.getAll();
     const catalog = all[catalogCategory as CatalogCategory] as Array<Record<string, unknown>>;
-    const item = catalog.find(i => typeof i.name === 'string' && i.name.toLowerCase() === name.toLowerCase());
+    // #473: names match in canonical form (NFKC, trim, lowercase), the same form as the cyberware install lookup.
+    const wanted = canonicalCyberwareName(name);
+    const item = catalog.find(i => typeof i.name === 'string' && canonicalCyberwareName(i.name) === wanted);
     if (!item) return undefined;
     return { item, catalogCategory };
   }

@@ -1463,6 +1463,40 @@ Return ONLY the JSON array, no markdown fences.`;
     return programs;
   }
 
+  /** The catalog program row a `programs:<name>` inventory key resolves to (S2: never by name; `unpriced:` never resolves). */
+  private programRowOf(itemKey: string): Record<string, unknown> | undefined {
+    const hit = this.gameDataService.getItemByKey(itemKey);
+    return hit && hit.catalogCategory === 'programs' ? hit.item : undefined;
+  }
+
+  /**
+   * #473: jack-in programs from the inventory when the world-state has no loadout entry for the deck. The deck row is
+   * `deckName`, else the single equipped deck row, else the single deck row owned; it must be a `programs` row whose key
+   * resolves to a catalog cyberdeck, and equipped when more than one deck is owned (A4: a Market-bought single deck
+   * stays usable). Programs are the equipped `programs` rows whose key resolves to a non-deck, non-template program
+   * (S2: a gear or weapon row named like a program is never loaded). No usable deck -> [].
+   */
+  private inventoryDeckPrograms(characterId: string, deckName?: string): string[] {
+    const rows = this.db.getDatabase()
+      // Installed cyberware is equipped = 1 too (#288): only programs rows are read.
+      .prepare("SELECT item_key, item_name, equipped FROM character_inventory WHERE character_id = ? AND item_category = 'programs' ORDER BY acquired_at, id")
+      .all(characterId) as { item_key: string; item_name: string; equipped: number }[];
+    const decks = rows.filter(r => this.programRowOf(r.item_key)?.type === 'cyberdeck');
+    const equippedDecks = decks.filter(r => r.equipped === 1);
+    const deck = deckName !== undefined
+      ? decks.find(r => r.item_name === deckName)
+      : equippedDecks.length === 1 ? equippedDecks[0] : decks.length === 1 ? decks[0] : undefined;
+    if (!deck || (decks.length > 1 && deck.equipped !== 1)) return [];
+    const names: string[] = [];
+    for (const r of rows) {
+      if (r.equipped !== 1) continue;
+      const e = this.programRowOf(r.item_key);
+      // The catalog spelling, so derivePrograms' exact-name lookup finds the row the key resolved to.
+      if (e && e.type !== 'cyberdeck' && e.source !== 'template' && typeof e.name === 'string') names.push(e.name);
+    }
+    return names;
+  }
+
   deriveNetActions(interfaceRank: number): number {
     if (interfaceRank <= 2) return 2;
     if (interfaceRank <= 6) return 3;
@@ -1492,15 +1526,7 @@ Return ONLY the JSON array, no markdown fences.`;
         .prepare('SELECT id FROM characters WHERE campaign_id = ?')
         .get(campaignId) as { id: string } | undefined;
       const charId = campCharRow?.id;
-      if (charId) {
-        const rows = this.db.getDatabase()
-          // Installed cyberware is equipped = 1 too (#288); an implant named like a program is not a program.
-          .prepare("SELECT item_name FROM character_inventory WHERE character_id = ? AND equipped = 1 AND item_category != 'cyberware'")
-          .all(charId) as { item_name: string }[];
-        inventoryFallbackNames = rows
-          .map(r => r.item_name)
-          .filter(name => { const e = this.gameDataService.getProgramByName(name); return e && e.type !== 'cyberdeck' && e.source !== 'template'; });
-      }
+      if (charId) inventoryFallbackNames = this.inventoryDeckPrograms(charId, deckName);
     }
 
     await updateJson<WorldState>(

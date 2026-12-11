@@ -21,6 +21,7 @@ interface GMInventoryItem {
 type ProjectionRow = {
   id: string;
   item_name: string;
+  item_key?: string | null;
   item_category: string;
   quantity: number;
   equipped: number;
@@ -45,7 +46,7 @@ export function projectInventoryForGM(
   const states = new Map<string, CyberwareState>(
     readCyberware(
       cyberwareRows.map(i => ({
-        id: i.id, item_name: i.item_name, item_data: i.item_data, equipped: i.equipped, slot: i.slot ?? null, acquired_at: i.acquired_at,
+        id: i.id, item_name: i.item_name, item_key: i.item_key ?? null, item_data: i.item_data, equipped: i.equipped, slot: i.slot ?? null, acquired_at: i.acquired_at,
       })),
       cyberwareLookup,
     ).map(s => [s.id, s]),

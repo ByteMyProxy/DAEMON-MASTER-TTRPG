@@ -1,0 +1,26 @@
+/**
+ * Stored inventory item_data helpers shared by the Market checkout and the creation seed (#473: moved out of
+ * InventoryService so the pure creation resolve can build the same rows).
+ */
+
+/** SEC: 4 KiB cap on the item_data JSON snapshot per inventory row (T4). */
+export const MAX_ITEM_DATA_BYTES = 4096;
+
+const encoder = new TextEncoder();
+
+export function exceedsItemDataCap(json: string): boolean {
+  return encoder.encode(json).length > MAX_ITEM_DATA_BYTES;
+}
+
+/**
+ * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4),
+ * `destroyed` and `medical_grade` (#293), `current_sp` and the legacy snapshot keys `head_sp`/`body_sp` (#270).
+ * Strips from a copy: the catalog object is never mutated.
+ */
+export function catalogItemJson(item: Record<string, unknown>): string {
+  const {
+    current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
+    current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp, ...clean
+  } = item;
+  return JSON.stringify(clean);
+}

@@ -3,6 +3,8 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
+import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
+import { creationTotals, exceedsCreationBudget, loadDeck, resolveCreationPurchases } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
 import {
@@ -10,7 +12,7 @@ import {
   isMedicalGradeRow, readCyberwareCondition,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
-  makeCyberwareLookup, readCyberware, seededInstallColumns, uninstallCascade, validateInstall,
+  makeCyberwareLookup, readCyberware, uninstallCascade, validateInstall,
   type CyberwareRowInput, type InstallError, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
@@ -29,15 +31,14 @@ import {
   THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
+import { CREATION_ERRORS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
-import type { CyberpunkCharacter, CharacterArmor } from '../../../shared/types/character.js';
+import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary,
 } from '../../../shared/types/combat.js';
 import type { HlInstallSummary, HlRollResult, HumanityTherapyResult } from '../../../shared/types/humanity.js';
 
-// Matches the wizard constant in compliance.ts
-const EQUIPMENT_BUDGET = 2550;
 
 // #288: fixed text per install error code (no item names, forwarded by ValidationError class).
 const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
@@ -58,27 +59,10 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   parent_medical_grade: 'Medical-grade cyberware has no option slots',
 };
 
-// SEC: 4KB cap on item_data JSON snapshot per item (T4 from milestone)
-const MAX_ITEM_DATA_BYTES = 4096;
-const exceedsItemDataCap = (json: string): boolean => Buffer.byteLength(json, 'utf8') > MAX_ITEM_DATA_BYTES;
-
 function assertItemDataCap(json: string): void {
   if (exceedsItemDataCap(json)) {
     throw new ValidationError(`Item data exceeds ${MAX_ITEM_DATA_BYTES} byte limit`);
   }
-}
-
-/**
- * Catalog item JSON without the server-only keys `current_hp` (#286), `hl_install` and `humanity_cost` (#292, S4),
- * `destroyed` and `medical_grade` (#293), `current_sp` and the legacy snapshot keys `head_sp`/`body_sp` (#270).
- * Strips from a copy: the catalog object is never mutated.
- */
-function catalogItemJson(item: Record<string, unknown>): string {
-  const {
-    current_hp: _hp, hl_install: _hl, humanity_cost: _cost, destroyed: _destroyed, medical_grade: _medical,
-    current_sp: _currentSp, head_sp: _headSp, body_sp: _bodySp, ...clean
-  } = item;
-  return JSON.stringify(clean);
 }
 
 /** Parsed cyberware item_data as a plain object, else the fixed 400. */
@@ -464,7 +448,7 @@ export class InventoryService {
   /** The character's cyberware rows as install-state input (inside the caller's transaction). */
   private cyberwareStates(characterId: string) {
     const rows = this.db.getDatabase()
-      .prepare(`SELECT id, item_name, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware'`)
+      .prepare(`SELECT id, item_name, item_key, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware'`)
       .all(characterId) as CyberwareRowInput[];
     return readCyberware(rows, makeCyberwareLookup(this.gameDataService.getCyberware()));
   }
@@ -1228,170 +1212,61 @@ export class InventoryService {
   // ── Character Creation Seeding ─────────────────────────────────────────────
 
   /**
-   * Seed character_money and character_inventory from creation wizard data.
-   * Called synchronously after character INSERT in CharacterManager.create().
-   * All DB ops are inside a single transaction — synchronous (better-sqlite3 requirement).
-   * Idempotent: INSERT OR IGNORE on character_money; guard on inventory count prevents duplication.
+   * Seed character_money and character_inventory from creation wizard data (#473).
+   * Called synchronously after character INSERT in CharacterManager.create(), inside its transaction.
+   * Every purchase is resolved against the catalog (`resolveCreationPurchases`), the first deck is loaded
+   * (`loadDeck`), and each becomes one inventory row.
+   *
+   * `opts.money` is server-only (never from request data):
+   * - `'catalog'` (default): prices come from the catalog only; a build over 2550eb equipment (Core p.105) or 800eb
+   *   fashion/fashionware (p.106) is refused with the fixed 400 and nothing is written. Cash is 2550 minus the
+   *   equipment spend; unspent fashion money is lost. The client's `cost` and `money` are never read.
+   * - `'payload'` (legacy campaign export without a character row): no budget check, the payload money is the real
+   *   balance, and no seeded row stores a resale price (S5).
+   * Fashion-pool rows always store `purchase_price` NULL: the fashion money cannot become cash through a sale.
+   * Returns the seeded balance, or null when the character already has inventory rows (idempotent, nothing written).
    */
-  seedFromCreation(characterId: string, data: CyberpunkCharacter): void {
-    this.db.getDatabase().transaction(() => {
+  seedFromCreation(
+    characterId: string, data: CyberpunkCharacter, opts: { money?: 'catalog' | 'payload' } = {},
+  ): { balance: number } | null {
+    const mode = opts.money ?? 'catalog';
+    return this.db.getDatabase().transaction((): { balance: number } | null => {
       // Idempotency guard: skip if inventory rows already exist for this character
       const existing = this.db.getDatabase()
         .prepare('SELECT COUNT(*) as count FROM character_inventory WHERE character_id = ?')
         .get(characterId) as { count: number };
-      if (existing.count > 0) return;
+      if (existing.count > 0) return null;
 
-      // Wizard shield: client sends only the name; the row is the server-resolved catalog shield, owned but not
-      // equipped (equipping is an Action, p.723). The wizard already deducted the cost from money, so there is no second
-      // charge. Resolved before the money row: a name that does not seed as a catalog shield is refunded at its catalog
-      // cost; with no catalog entry the cost the wizard charged is unknown, so the create is rejected (never dropped).
-      const shieldName = data.armor && typeof data.armor === 'object' ? (data.armor as CharacterArmor).shield_name : undefined;
-      let shieldSeed: { json: string; name: string; cost: number | null } | null = null;
-      let shieldRefund = 0;
-      if (typeof shieldName === 'string' && shieldName.length > 0) {
-        const catalogShield = this.gameDataService.getItemByKey(`armor:${shieldName}`);
-        const cost = catalogShield && validCost(catalogShield.item.cost) ? catalogShield.item.cost : null;
-        const shieldJson = catalogShield ? catalogItemJson(catalogShield.item) : '';
-        if (catalogShield && catalogShield.catalogCategory === 'armor' && isShield(catalogShield.item) && !exceedsItemDataCap(shieldJson)) {
-          const catalogName = typeof catalogShield.item.name === 'string' ? catalogShield.item.name : shieldName;
-          shieldSeed = { json: shieldJson, name: catalogName, cost };
-        } else if (cost !== null) {
-          console.warn(`[InventoryService] Wizard shield ${sanitizeLog(shieldName)} is not a catalog shield; not seeded, cost refunded`); // nosemgrep: unsafe-formatstring
-          shieldRefund = cost;
-        } else {
-          console.warn(`[InventoryService] Wizard shield ${sanitizeLog(shieldName)} is not in the catalog; character creation rejected`); // nosemgrep: unsafe-formatstring
-          throw new ValidationError('Selected shield is not in the catalog. Choose the shield again.');
-        }
-      }
-
-      // Use data.money if the wizard set it; otherwise default to full equipment budget. A shield refund never lifts the
-      // balance above the schema's money cap.
-      const startingBalance = Math.min((data.money ?? EQUIPMENT_BUDGET) + shieldRefund, MAX_CHARACTER_MONEY);
+      const purchases = loadDeck(resolveCreationPurchases(data, key => this.gameDataService.getItemByKey(key)));
+      const totals = creationTotals(purchases);
+      if (mode === 'catalog' && exceedsCreationBudget(totals)) throw new ValidationError(CREATION_ERRORS.BUDGET);
+      const seeded = mode === 'payload'
+        ? Math.min(Math.max(0, data.money ?? EQUIPMENT_BUDGET), MAX_CHARACTER_MONEY)
+        : EQUIPMENT_BUDGET - totals.equipment;
       const now = new Date().toISOString();
 
       // INSERT OR IGNORE: safe for lazy migration calls on pre-existing characters
       this.db.getDatabase().prepare(`
         INSERT OR IGNORE INTO character_money (character_id, balance, updated_at)
         VALUES (?, ?, ?)
-      `).run(characterId, Math.max(0, startingBalance), now);
+      `).run(characterId, seeded, now);
+      const balance = this.getBalance(characterId);
 
-      // Seed weapons (skip string-only items — no structured data or catalog match)
-      for (const weapon of data.weapons ?? []) {
-        if (typeof weapon === 'string') continue;
-        const weaponKey = `weapons:${weapon.name}`;
-        const catalogEntry = this.gameDataService.getItemByKey(weaponKey);
-        // Like the armor seed: a catalog match stores the catalog row; otherwise only the name and equip flag, never the
-        // client's damage/type/skill (weaponRowFacts reads item_data when the catalog row is gone).
-        const equippedFlag = weapon.equipped === true;
-        const itemJson = catalogEntry
-          ? JSON.stringify({ ...(JSON.parse(catalogItemJson(catalogEntry.item)) as Record<string, unknown>), equipped: equippedFlag })
-          : JSON.stringify({ name: weapon.name, equipped: equippedFlag });
-        if (exceedsItemDataCap(itemJson)) continue;
-        const purchasePrice = catalogEntry ? (catalogEntry.item.cost as number | undefined) ?? null : null;
-        // #470: the equipped column follows the wizard weapon (it used to stay 0 although item_data said equipped)
-        this.db.getDatabase().prepare(`
-          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped)
-          VALUES (?, ?, ?, ?, 'weapon', ?, 1, ?, ?, ?)
-        `).run(uuidv4(), characterId, weaponKey, weapon.name, itemJson, purchasePrice, now, equippedFlag ? 1 : 0);
+      const insert = this.db.getDatabase().prepare(`
+        INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+      `);
+      for (const p of purchases) {
+        const storedPrice = p.pool === 'fashion' || mode === 'payload' ? null : p.price;
+        insert.run(uuidv4(), characterId, p.key, p.name, p.category, p.itemJson, storedPrice, now, p.equipped, p.slot);
       }
-
-      // Seed armor — one row per slot (head and body may be different items)
-      if (data.armor && typeof data.armor === 'object') {
-        // #270: only the names are read. The wizard's `*_sp` values are client-supplied and never stored; shield_name
-        // never reaches the head/body rows (#286).
-        const { head_name: headName, body_name: bodyName } = data.armor as CharacterArmor;
-
-        type SeedEntry = { slot: ArmorSlot; name: string };
-        let armorEntries: SeedEntry[];
-
-        // Determine set status via catalog lookup (is_set: true means covers both slots simultaneously).
-        // Fallback: if catalog has no entry (e.g. expansion not loaded in test env), same name in
-        // both slots is assumed to be a set item (legacy heuristic).
-        const isSet = (() => {
-          if (!headName || headName !== bodyName) return false;
-          const catalogEntry = this.gameDataService.getItemByKey(`armor:${headName}`);
-          if (!catalogEntry) return true; // No catalog entry — treat same-name pair as set
-          return (catalogEntry.item as Record<string, unknown>)?.is_set === true;
-        })();
-
-        if (isSet && headName) {
-          // Full-body set (e.g. Bodyweight Suit) — one row, slot='set'
-          armorEntries = [{ slot: 'set', name: headName }];
-        } else {
-          armorEntries = [
-            headName ? { slot: 'head', name: headName } : null,
-            bodyName ? { slot: 'body', name: bodyName } : null,
-          ].filter((e): e is SeedEntry => e !== null);
-        }
-
-        // Slots already held by a row seeded above (wizard armor is worn at creation, Assumption 8).
-        const heldSlots: ArmorSlot[] = [];
-        for (const entry of armorEntries) {
-          const armorItemKey = `armor:${entry.name}`;
-          const catalogEntry = this.gameDataService.getItemByKey(armorItemKey);
-          const purchasePrice = catalogEntry ? (catalogEntry.item.cost as number | undefined) ?? null : null;
-          let slot: ArmorSlot = entry.slot;
-          let entryJson: string;
-          if (catalogEntry) {
-            const item = catalogEntry.item;
-            // The shield comes only from shield_name: a head/body entry naming a catalog shield is not seeded.
-            if (isShield(item)) continue;
-            const allowed = allowedArmorSlots({ itemData: {}, slot: null, catalogItem: item });
-            if (allowed.length === 0) continue;
-            slot = allowed.includes(entry.slot) ? entry.slot : allowed[0];
-            entryJson = JSON.stringify({ ...(JSON.parse(catalogItemJson(item)) as Record<string, unknown>), slot });
-            if (exceedsItemDataCap(entryJson)) {
-              const subset: Record<string, unknown> = {};
-              for (const k of ['name', 'sp', 'covers', 'is_set', 'penalty', 'cost'] as const) {
-                if (Object.prototype.hasOwnProperty.call(item, k)) subset[k] = item[k];
-              }
-              entryJson = JSON.stringify({ ...subset, slot });
-            }
-          } else {
-            entryJson = JSON.stringify({ name: entry.name, slot });
-          }
-          if (exceedsItemDataCap(entryJson)) continue;
-          const held = heldSlots.some(h => h === slot || h === 'set' || slot === 'set');
-          if (!held) heldSlots.push(slot);
-          this.db.getDatabase().prepare(`
-            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
-            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?, ?, ?)
-          `).run(uuidv4(), characterId, armorItemKey, entry.name, entryJson, purchasePrice, now, held ? 0 : 1, slot);
-        }
-
-        // Wizard shield (resolved above, before the money row)
-        if (shieldSeed) {
-          this.db.getDatabase().prepare(`
-            INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at)
-            VALUES (?, ?, ?, ?, 'armor', ?, 1, ?, ?)
-          `).run(uuidv4(), characterId, `armor:${shieldSeed.name}`, shieldSeed.name, shieldSeed.json, shieldSeed.cost, now);
-        }
-      }
-
-      // Seed cyberware (skip string-only items)
-      for (const cw of data.cyberware ?? []) {
-        if (typeof cw === 'string') continue;
-        const cwJson = JSON.stringify(cw);
-        if (exceedsItemDataCap(cwJson)) continue;
-        const cwKey = `cyberware:${cw.name}`;
-        const cwCatalogEntry = this.gameDataService.getItemByKey(cwKey);
-        const cwPurchasePrice = cwCatalogEntry ? (cwCatalogEntry.item.cost as number | undefined) ?? null : null;
-        // #288: install state lives in the columns (same derivation as V33 and old-snapshot restore)
-        const cwColumns = seededInstallColumns(cw);
-        this.db.getDatabase().prepare(`
-          INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
-          VALUES (?, ?, ?, ?, 'cyberware', ?, 1, ?, ?, ?, ?)
-        `).run(uuidv4(), characterId, cwKey, cw.name, cwJson, cwPurchasePrice, now, cwColumns.equipped, cwColumns.slot);
-      }
-
-      // gear is always string[] in CyberpunkCharacter — never seeded to inventory
-      // (no cost, no structured data, no catalog match)
 
       // Record a seed transaction
       this.db.getDatabase().prepare(`
         INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
         VALUES (?, ?, 'seed', 0, ?, 'Character creation seeding', NULL, ?)
-      `).run(uuidv4(), characterId, Math.max(0, startingBalance), now);
+      `).run(uuidv4(), characterId, balance, now);
+      return { balance };
     })();
   }
 

@@ -66,11 +66,12 @@ describe('computeEquipmentBudget / checkCompliance with empty and partial catalo
     expect(warnings.some((w) => w.field === 'equipmentBudget')).toBe(false);
   });
 
+  // #473: a non-set pair in head and body is two purchases (Core Rulebook PDF p.97, p.185): 2 x 50.
   it('partial catalog: priced armor counts, missing weapon is unpriced', () => {
     setCatalogSnapshot({ armor: [KEVLAR] });
     const state = withKevlarHeadAndBody(withGhost());
     const budget = computeEquipmentBudget(state);
-    expect(budget.spent).toBe(50);
+    expect(budget.spent).toBe(100);
     expect(budget.unpriced).toBe(1);
     expect(checkCompliance(state).filter((w) => w.field === 'catalogPricing')).toHaveLength(1);
   });
@@ -79,7 +80,7 @@ describe('computeEquipmentBudget / checkCompliance with empty and partial catalo
     setCatalogSnapshot({ weapons: [GHOST], armor: [KEVLAR] });
     const state = withKevlarHeadAndBody(withGhost());
     const budget = computeEquipmentBudget(state);
-    expect(budget.spent).toBe(150);
+    expect(budget.spent).toBe(200);
     expect(budget.unpriced).toBe(0);
     expect(checkCompliance(state).some((w) => w.field === 'catalogPricing')).toBe(false);
   });
@@ -124,7 +125,7 @@ describe('starting money never refunds unpriced costs', () => {
         head_name: 'Kevlar', body_name: 'Kevlar',
       },
     } as Partial<CyberpunkCharacter>));
-    expect(computeEquipmentBudget(state)).toMatchObject({ spent: 50, unpriced: 1 });
+    expect(computeEquipmentBudget(state)).toMatchObject({ spent: 100, unpriced: 1 }); // #473: two purchases
     expect(buildCharacter(state).money).toBe(300);
   });
 
@@ -218,7 +219,8 @@ describe('edit-mode program round trip with an empty program catalog', () => {
     }));
     expect(state.programSelections).toEqual([{ name: 'Sword', cost: 100, type: 'unknown', slot_cost: 1 }]);
     expect((state.character.gear ?? []).some((g) => typeof g !== 'string' && g.category === 'Program')).toBe(false);
-    expect(computeEquipmentBudget(state)).toMatchObject({ spent: 100, unpriced: 0 });
+    // #473: programs are priced from the catalog (the saved cost is never read): unlisted -> unpriced, spends 0.
+    expect(computeEquipmentBudget(state)).toMatchObject({ spent: 0, unpriced: 1 });
     const programRows = (buildCharacter(state).gear ?? []).filter(
       (g) => typeof g !== 'string' && g.category === 'Program',
     );

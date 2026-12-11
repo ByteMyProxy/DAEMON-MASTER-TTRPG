@@ -155,7 +155,8 @@ describe('POST /api/campaigns/:campaignId/export-character shield', () => {
       const exportedId = res.body.id as string;
       const rows = inventoryService.getInventory(exportedId);
       expect(rows.map(r => r.item_key)).toEqual([`armor:${SYN_SHIELD.name}`]);
-      expect(inventoryService.getBalance(exportedId)).toBe(2550);
+      // #473: creation charged the catalog shield; the clone carries that balance.
+      expect(inventoryService.getBalance(exportedId)).toBe(2550 - SYN_SHIELD.cost);
     } finally {
       writeSyntheticCore(expansionsDir, { armor: [SYN_SHIELD, SYN_BODY_ARMOR] });
       gameDataService.reloadGameData();
