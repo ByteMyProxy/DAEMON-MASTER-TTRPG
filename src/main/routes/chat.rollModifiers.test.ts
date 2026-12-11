@@ -2,6 +2,8 @@
 // only through the chat.ts sanitizer; named modifier terms are rebuilt entry by entry. Invented [EXAMPLE] labels only.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { app, llmClient, chatService } from '../server.js';
 
 process.env.NODE_ENV = 'test';
@@ -148,5 +150,18 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(prompt).toContain('The app rolls only d6, d10 and "1d100" (a percentile roll); never request other dice.');
     expect(prompt).toContain('Request a Death Save as "dice":"1d10" with no "stat" or "skill".');
     expect(prompt).toContain('Never request an Initiative roll; the app rolls Initiative itself.');
+    // #472: a damage block is the raw roll of a Melee or Ranged Attack hit; the app applies armor and HP
+    expect(prompt).toContain('raw damage rolled, before armor');
+    expect(prompt).toContain('only for a Melee or Ranged Attack');
+    expect(prompt).not.toContain('"delta":-6');
+    expect(prompt).not.toContain('"delta": -6');
+  });
+
+  it('#472: the gm-narrator persona file carries the same damage-block rules and no HP-delta hit example', () => {
+    const persona = readFileSync(join(process.cwd(), '.claude/agents/gm-narrator.md'), 'utf8');
+    expect(persona).toContain('raw damage rolled, before armor');
+    expect(persona).toContain('only for a Melee or Ranged Attack');
+    expect(persona).not.toContain('"delta": -6');
+    expect(persona).not.toContain('"delta":-6');
   });
 });

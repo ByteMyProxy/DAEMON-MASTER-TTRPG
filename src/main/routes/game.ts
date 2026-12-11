@@ -9,6 +9,7 @@ import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '..
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
 import { CPR_STATS, ENCOUNTER_ERRORS, RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
 import type { CprStat } from '../../shared/combat/combatants.js';
+import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 
 const router = Router();
 
@@ -60,9 +61,10 @@ function validatePositiveNumber(value: unknown, name: string): number {
   return value;
 }
 
-function validateNonNegativeNumber(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new ValidationError(`${name} must be a non-negative number`);
+/** Integer in [lo, hi], else 400 with the given fixed text. */
+function validateIntIn(value: unknown, lo: number, hi: number, message: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < lo || value > hi) {
+    throw new ValidationError(message);
   }
   return value;
 }
@@ -84,10 +86,15 @@ function validateFactionName(value: unknown): string {
 }
 
 function validateLocation(value: unknown): 'head' | 'body' {
+  return validateOptionalLocation(value) ?? 'body';
+}
+
+/** `head` | `body` | absent (#472: `/damage` without a location is direct damage, so no default). */
+function validateOptionalLocation(value: unknown): 'head' | 'body' | undefined {
   if (value !== undefined && value !== 'head' && value !== 'body') {
-    throw new ValidationError('location must be "head" or "body"');
+    throw new ValidationError(DAMAGE_ROUTE_ERRORS.LOCATION);
   }
-  return (value as 'head' | 'body') || 'body';
+  return value as 'head' | 'body' | undefined;
 }
 
 /** Integer skill level 0-10. */
@@ -207,7 +214,7 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
     const validLocation = validateLocation(location);
     const validKind: AttackKind = attack_kind === undefined
       ? 'ranged'
-      : validateOneOf(attack_kind, ATTACK_KINDS, 'attack_kind must be one of: ranged, melee, martial_arts, brawling');
+      : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
     let validDv: number | undefined;
     let weaponSkill: string | undefined;
     if (validKind === 'ranged') {
@@ -335,18 +342,23 @@ router.post('/encounter/:campaignId/end', async (req: Request, res: Response, ne
   } catch (error) { next(error); }
 });
 
-// 3. POST /damage - Apply direct damage
+// 3. POST /damage (#472). `amount` is an integer 0-1000. With `location` it is a Melee or Ranged Attack hit (SP,
+// ablation, head x2 as an Aimed Shot, the Mortally Wounded injury; `attack_kind` optional, default ranged); without
+// one it is direct damage (HP only; `attack_kind` is ignored). `interpose_shield` sends it to the equipped shield.
 router.post('/damage', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
-    const { campaign_id, amount, location, interpose_shield } = req.body as Record<string, unknown>;
+    const { campaign_id, amount, location, attack_kind, interpose_shield } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
-    const validAmount = validateNonNegativeNumber(amount, 'amount');
-    const validLocation = validateLocation(location);
+    const validAmount = validateIntIn(amount, 0, 1000, DAMAGE_ROUTE_ERRORS.AMOUNT);
+    const validLocation = validateOptionalLocation(location);
+    const attackKind: AttackKind | undefined = attack_kind === undefined
+      ? undefined
+      : validateOneOf(attack_kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
     const interposeShield = validateOptionalBoolean(interpose_shield, 'interpose_shield');
 
-    const result = await svc.combatService.applyDamage(validCampaignId, validAmount, validLocation, { interposeShield });
+    const result = await svc.combatService.applyDamage(validCampaignId, validAmount, validLocation, { interposeShield, attackKind });
 
     res.json(result);
   } catch (error) {
@@ -354,14 +366,14 @@ router.post('/damage', async (req: Request, res: Response, next: NextFunction) =
   }
 });
 
-// 4. POST /heal - Heal
+// 4. POST /heal - Heal (#472: `amount` an integer 1-1000)
 router.post('/heal', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
     const { campaign_id, amount } = req.body as Record<string, unknown>;
 
     const validCampaignId = validateCampaignId(campaign_id);
-    const validAmount = validatePositiveNumber(amount, 'amount');
+    const validAmount = validateIntIn(amount, 1, 1000, DAMAGE_ROUTE_ERRORS.HEAL_AMOUNT);
 
     const result = await svc.combatService.heal(validCampaignId, validAmount);
 
@@ -457,10 +469,7 @@ router.post('/repair-armor', async (req: Request, res: Response, next: NextFunct
     // #270: SP is whole points; an integer 1-50 (MAX_ARMOR_SP)
     let validAmount = 1;
     if (amount !== undefined) {
-      if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 1 || amount > 50) {
-        throw new ValidationError('amount must be an integer between 1 and 50');
-      }
-      validAmount = amount;
+      validAmount = validateIntIn(amount, 1, 50, DAMAGE_ROUTE_ERRORS.REPAIR_AMOUNT);
     }
 
     const result = await svc.combatService.repairArmor(validCampaignId, validLocation, validAmount);

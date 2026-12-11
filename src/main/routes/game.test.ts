@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import request from 'supertest';
 import { app, gameDataService } from '../server.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { getDataDir } from '../utils/dataDir.js';
 import { synInjury, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { DAMAGE_ROUTE_ERRORS } from '../../shared/combat/damageErrors.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -227,7 +228,7 @@ describe('Game API - combat', () => {
     expect(res.body.error).toBe('weapon_damage must be in format XdY (e.g., "3d6")');
   });
 
-  it('POST /api/game/damage - applies direct damage', async () => {
+  it('POST /api/game/damage - a body hit stopped by SP 11 changes nothing (#472)', async () => {
     // Reset character state first
     await setupCharacter(campaignId);
     const res = await request(app)
@@ -238,10 +239,88 @@ describe('Game API - combat', () => {
         location: 'body'
       });
     expect(res.status).toBe(200);
-    expect(res.body).toHaveProperty('hp_before');
-    expect(res.body).toHaveProperty('hp_after');
     expect(res.body.hp_before).toBe(40);
-    expect(res.body.hp_after).toBe(35);
+    expect(res.body.hp_after).toBe(40);
+    expect(res.body.damage.penetrating_damage).toBe(0);
+    const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    expect(status.body.armor.body_sp.current).toBe(11);
+  });
+
+  it('POST /api/game/damage - without a location is direct damage (no SP)', async () => {
+    await setupCharacter(campaignId);
+    const res = await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount: 10 });
+    expect(res.status).toBe(200);
+    expect(res.body.hp_after).toBe(30);
+    expect(res.body.damage.location).toBeUndefined();
+    expect(res.body.damage.kind).toBe('direct');
+    const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    expect(status.body.armor.body_sp.current).toBe(11);
+  });
+
+  it('POST /api/game/damage - a body hit through SP ablates legacy armor; melee halves SP', async () => {
+    await setupCharacter(campaignId);
+    const ranged = await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount: 15, location: 'body' });
+    expect(ranged.status).toBe(200);
+    expect(ranged.body.hp_after).toBe(36);
+    expect(ranged.body.damage.penetrating_damage).toBe(4);
+    let status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    expect(status.body.armor.body_sp.current).toBe(10);
+
+    await setupCharacter(campaignId);
+    const melee = await request(app).post('/api/game/damage')
+      .send({ campaign_id: campaignId, amount: 10, location: 'body', attack_kind: 'melee' });
+    expect(melee.status).toBe(200);
+    expect(melee.body.hp_after).toBe(36);
+    status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    expect(status.body.armor.body_sp.current).toBe(10);
+  });
+
+  it('POST /api/game/damage - a head hit is x2 after SP', async () => {
+    await setupCharacter(campaignId, { armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 11, max: 11 } } });
+    const res = await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount: 6, location: 'head' });
+    expect(res.status).toBe(200);
+    expect(res.body.hp_after).toBe(28);
+    expect(res.body.damage.multiplier).toBe(2);
+  });
+
+  it.each([7.5, -1, 1001, '5', null])('POST /api/game/damage - amount %j -> 400 (fixed text)', async (amount) => {
+    await setupCharacter(campaignId);
+    const res = await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount, location: 'body' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe(DAMAGE_ROUTE_ERRORS.AMOUNT);
+    const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    expect(status.body.hp.current).toBe(40);
+  });
+
+  it('POST /api/game/damage - location leg and attack_kind kick -> 400 (fixed texts)', async () => {
+    const leg = await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount: 5, location: 'leg' });
+    expect(leg.status).toBe(400);
+    expect(leg.body.error).toBe(DAMAGE_ROUTE_ERRORS.LOCATION);
+    const kick = await request(app).post('/api/game/damage')
+      .send({ campaign_id: campaignId, amount: 5, location: 'body', attack_kind: 'kick' });
+    expect(kick.status).toBe(400);
+    expect(kick.body.error).toBe(DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
+  });
+
+  it('POST /api/game/damage - a world state that fails the schema -> 400 fixed text, no Ajv detail', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await setupCharacter(campaignId);
+    const wsPath = path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json'); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture: ids are test-generated constants inside the per-file temp DATA_DIR, never user input
+    const ws = JSON.parse(await fs.readFile(wsPath, 'utf8')) as Record<string, unknown>;
+    await fs.writeFile(wsPath, JSON.stringify({ ...ws, npcs: '[EXAMPLE] not an array' })); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture, see above
+    const res = await request(app).post('/api/game/damage').send({ campaign_id: campaignId, amount: 5, location: 'body' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Invalid world state' });
+    expect(res.body.error).toBe(DAMAGE_ROUTE_ERRORS.WORLD_STATE);
+    expect(err).toHaveBeenCalledWith('[combat] world state invalid', expect.any(String));
+    err.mockRestore();
+    await setupCharacter(campaignId);
+  });
+
+  it.each([2.5, 0, 1001])('POST /api/game/heal - amount %j -> 400 (fixed text)', async (amount) => {
+    const res = await request(app).post('/api/game/heal').send({ campaign_id: campaignId, amount });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe(DAMAGE_ROUTE_ERRORS.HEAL_AMOUNT);
   });
 
   it('POST /api/game/damage - rejects negative amount', async () => {

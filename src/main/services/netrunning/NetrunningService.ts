@@ -22,6 +22,7 @@ import type { GameDataService } from '../GameDataService.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
+import { CombatService } from '../combat/CombatService.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
@@ -33,6 +34,13 @@ const validateWorldState = ajv.compile(WorldStateSchema);
 const MAX_INITIATIVE_TIE_ROUNDS = 20;
 
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
+
+/** #472: the world-state schema's `brain_damage` maximum; the per-dive tally is clamped to it. */
+const MAX_BRAIN_DAMAGE_TALLY = 1000;
+/** Upper bound of one dive hit (`applyHit`'s fixed-amount cap). */
+const MAX_HIT_AMOUNT = 1000;
+/** #472 Assumption 6: fixed encounter-log line when a dive hit finds no world-state character. */
+export const NO_CHARACTER_HP_LOG = 'No character: damage not applied to HP';
 
 const DEFAULT_WORLD_STATE: WorldState = {
   character: null,
@@ -58,19 +66,44 @@ export class NetrunningService {
   private llmClient: LLMClient;
   private gameDataService: GameDataService;
   private dataDir: string;
+  private combatService: CombatService;
 
   constructor(
     db: DatabaseService,
     campaignManager: CampaignManager,
     llmClient: LLMClient,
     gameDataService: GameDataService,
-    dataDir: string = getDataDir()
+    dataDir: string = getDataDir(),
+    combatService: CombatService = new CombatService(db, campaignManager, gameDataService, dataDir),
   ) {
     this.db = db;
     this.campaignManager = campaignManager;
     this.llmClient = llmClient;
     this.gameDataService = gameDataService;
     this.dataDir = dataDir;
+    this.combatService = combatService;
+  }
+
+  /**
+   * #472: one dive hit on the player's HP (Black ICE brain damage, cyberdeck fire), inside the caller's `updateJson`
+   * updater (synchronous, so HP, the tally, the log and the effects share one write). The amount is normalised (trunc,
+   * 0-1000, non-finite -> 0) and returned: the caller adds exactly that value to the `brain_damage` tally. Without a
+   * world-state character the HP write is skipped and one fixed line is logged; the tally still counts the damage.
+   * Brain damage and fire never ablate, so there is no `finalize()`.
+   */
+  private hurt(campaignId: string, state: WorldState, rawAmount: number, kind: 'brain' | 'direct', log: string[]): number {
+    const amount = Number.isFinite(rawAmount) ? Math.min(MAX_HIT_AMOUNT, Math.max(0, Math.trunc(rawAmount))) : 0;
+    if (amount === 0) return 0;
+    if (!state.character) {
+      log.push(NO_CHARACTER_HP_LOG);
+      return amount;
+    }
+    this.combatService.applyHitToPlayer(campaignId, state, { kind, damage: { amount } });
+    return amount;
+  }
+
+  private static addToTally(tally: number, amount: number): number {
+    return Math.min(MAX_BRAIN_DAMAGE_TALLY, tally + amount);
   }
 
   private getWorldStatePath(campaignId: string): string {
@@ -94,9 +127,9 @@ export class NetrunningService {
 
   private validateAndWrite(state: WorldState): WorldState {
     if (!validateWorldState(state)) {
-      throw new ValidationError(
-        `Invalid world state: ${ajv.errorsText(validateWorldState.errors)}`
-      );
+      // Ajv detail stays in the server log; the client gets fixed text
+      console.error('[netrunning] world state invalid', ajv.errorsText(validateWorldState.errors));
+      throw new ValidationError('Invalid world state');
     }
     return state;
   }
@@ -1150,14 +1183,15 @@ Return ONLY the JSON array, no markdown fences.`;
             if (activeIce.type === 'hellhound' && netrun.status_effects.some(e => e.type === 'cyberdeck_fire')) {
               hitEffect = { ...hitEffect, statusEffects: hitEffect.statusEffects.filter(e => e.type !== 'cyberdeck_fire') };
             }
-            damage = hitEffect.brainDmg;
+            // #472: the same normalised amount lowers HP and feeds the tally
+            damage = this.hurt(campaignId, state, hitEffect.brainDmg, 'brain', hitEffect.logLines);
           }
         }
 
         result = { success, damage, ice_status: iceStatus, log, iceRoll, playerTotal };
 
         const finalPrograms = hitEffect ? hitEffect.updatedPrograms : programsAfterAtk;
-        const newBrainDamage = netrun.brain_damage + (hitEffect?.brainDmg ?? 0);
+        const newBrainDamage = NetrunningService.addToTally(netrun.brain_damage, damage ?? 0);
         // #387: one entry per (type, source); a re-hit keeps the larger value and the later expiry
         const newStatusEffects = hitEffect
           ? mergeHitEffects(netrun.status_effects, hitEffect.statusEffects)
@@ -1557,15 +1591,15 @@ Return ONLY the JSON array, no markdown fences.`;
       (state) => {
         const netrun = this.getNetrun(state);
         preJackoutBrainDamage = netrun.brain_damage;
-        // Apply all status_effects before ending (Hellhound fire, etc.)
-        let brainDamage = netrun.brain_damage;
-        const fireDmg = netrun.status_effects
+        // Apply all status_effects before ending (Hellhound fire, etc.). #472: fire is direct damage to HP (no SP)
+        const hpLog: string[] = [];
+        const fireDmg = this.hurt(campaignId, state, netrun.status_effects
           .filter((e) => e.type === 'cyberdeck_fire')
-          .reduce((sum, e) => sum + e.value, 0);
-        brainDamage += fireDmg;
+          .reduce((sum, e) => sum + e.value, 0), 'direct', hpLog);
+        const brainDamage = NetrunningService.addToTally(netrun.brain_damage, fireDmg);
 
         const logEntries = fireDmg > 0
-          ? [...netrun.encounter_log, `Unsafe jack-out: ${fireDmg} fire damage applied.`, 'Jacked out.']
+          ? [...netrun.encounter_log, `Unsafe jack-out: ${fireDmg} fire damage applied.`, ...hpLog, 'Jacked out.']
           : [...netrun.encounter_log, 'Jacked out (unsafe).'];
 
         const ended: NetrunState = { ...netrun, active: false, brain_damage: brainDamage, encounter_log: logEntries };
@@ -1594,13 +1628,15 @@ Return ONLY the JSON array, no markdown fences.`;
         const logEntries = [...netrun.encounter_log];
 
         // cyberdeck_fire DoT: 2 brain damage per active fire effect (Hellhound)
+        // #472: fire is direct damage to HP (no SP); the same normalised amount feeds the tally
         let brainDamage = netrun.brain_damage;
-        const fireDmg = netrun.status_effects
+        const fireLog: string[] = [];
+        const fireDmg = this.hurt(campaignId, state, netrun.status_effects
           .filter((e) => e.type === 'cyberdeck_fire')
-          .reduce((sum, e) => sum + e.value, 0);
+          .reduce((sum, e) => sum + e.value, 0), 'direct', fireLog);
         if (fireDmg > 0) {
-          brainDamage += fireDmg;
-          logEntries.push(`CYBERDECK FIRE: ${fireDmg} brain damage (cyberdeck still burning)`);
+          brainDamage = NetrunningService.addToTally(brainDamage, fireDmg);
+          logEntries.push(`CYBERDECK FIRE: ${fireDmg} brain damage (cyberdeck still burning)`, ...fireLog);
         }
 
         // net_actions_penalty (Wisp): applies to this new turn's action budget, then expires
@@ -1619,7 +1655,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const pursuers = this.pursuers(netrun.floors);
         for (const ice of pursuers) {
           const hitEffect = this.applyICEHitEffect(ice, programs, newTurn);
-          brainDamage += hitEffect.brainDmg;
+          brainDamage = NetrunningService.addToTally(brainDamage, this.hurt(campaignId, state, hitEffect.brainDmg, 'brain', hitEffect.logLines));
           programs = hitEffect.updatedPrograms;
           // Hellhound fire does not stack (same rule as the defend path): drop a new fire when one is already
           // burning or another pursuer set one this turn; the hit's brain damage still applies

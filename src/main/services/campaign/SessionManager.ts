@@ -364,16 +364,15 @@ export class SessionManager {
     if ('snapshot_version' in (rawData as object)) {
       // V2 path — full-fidelity restore
       if (!validateSnapshotEnvelope(rawData)) {
-        throw new ValidationError(
-          `Invalid snapshot envelope: ${ajv.errorsText(validateSnapshotEnvelope.errors)}`
-        );
+        // Ajv detail stays in the server log; the client gets fixed text
+        console.error('[session] snapshot envelope invalid', ajv.errorsText(validateSnapshotEnvelope.errors));
+        throw new ValidationError('Invalid snapshot envelope');
       }
       const envelope = rawData as SnapshotEnvelope;
 
       if (!validateWorldState(envelope.world_state)) {
-        throw new ValidationError(
-          `Invalid world state in snapshot: ${ajv.errorsText(validateWorldState.errors)}`
-        );
+        console.error('[session] snapshot world state invalid', ajv.errorsText(validateWorldState.errors));
+        throw new ValidationError('Invalid world state in snapshot');
       }
 
       // Validate captured_at is a parseable date before using in SQL

@@ -20,13 +20,9 @@ import {
   stripPlayerRollFence,
   parseRollRequestFence,
   stripRollRequestFence,
-  parseAllNetrunActionFences,
   stripNetrunActionFence,
-  parseAllDiveLogFences,
   stripDiveLogFence,
-  parseAllLootLogFences,
   stripLootLogFence,
-  parseAllNpcMentionFences,
   stripNpcMentionFence,
   parseAllNpcUpdateFences,
   stripNpcUpdateFence,
@@ -39,6 +35,10 @@ import {
   parseAllSessionBeatFences,
   stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
+import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
+import { dispatchCommittedMessage } from '@/lib/chatDispatch';
+import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
+import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { rollPercentileBlock, rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
 import { planRollNow, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
 import type { RollNowPlan } from '@/lib/rollNow';
@@ -66,12 +66,18 @@ const autoCreatedNpcMentions = new Set<string>();
 
 // ── MechanicsCard ──────────────────────────────────────────────────────────
 
-function MechanicsCard({ block }: { block: MechanicsBlock }) {
+const OUTCOME_PREFIX: Readonly<Record<GmCombatOutcome['kind'], string>> = { applied: 'Applied: ', refused: 'Refused: ', note: '' };
+
+function MechanicsCard({ block, outcomes }: { block: MechanicsBlock; outcomes?: GmCombatOutcome[] }) {
+  // #472: combat changes show their own per-change outcome; the static badge is for non-combat mutations only
+  // A message of another campaign applied nothing (#472), so it gets no Applied badge either
+  const nonCombat = (block.state_mutations ?? []).some((m) => !m.field.toLowerCase().startsWith('combat.'))
+    && !(outcomes ?? []).some((o) => o.text === GM_COMBAT_ERRORS.NO_CAMPAIGN);
   return (
     <div className="mt-2 border border-neon-cyan/30 bg-void p-2 text-xs font-mono text-text-muted">
       <div className="flex items-center justify-between mb-1">
         <span className="text-neon-cyan text-xs font-bold tracking-wider">MECHANICS</span>
-        {block.state_mutations && block.state_mutations.length > 0 && (
+        {nonCombat && (
           <span className="px-2 py-0.5 text-xs border border-text-muted text-text-muted">
             Applied
           </span>
@@ -89,7 +95,9 @@ function MechanicsCard({ block }: { block: MechanicsBlock }) {
         <div className="mb-1">
           <span className="text-text-muted">Damage: </span>
           <span className="text-red-400">{block.damage.amount} to {block.damage.location}</span>
-          <span className="text-text-muted"> (SP remaining: {block.damage.armor_remaining})</span>
+          {typeof block.damage.armor_remaining === 'number' && (
+            <span className="text-text-muted"> (SP remaining: {block.damage.armor_remaining})</span>
+          )}
         </div>
       )}
       {block.state_mutations && block.state_mutations.length > 0 && (
@@ -98,6 +106,15 @@ function MechanicsCard({ block }: { block: MechanicsBlock }) {
           {block.state_mutations.map((m, i) => (
             <span key={i} className="block text-xs pl-2">
               {m.field}: {m.delta !== undefined ? (m.delta >= 0 ? `+${m.delta}` : m.delta) : String(m.value)}
+            </span>
+          ))}
+        </div>
+      )}
+      {outcomes && outcomes.length > 0 && (
+        <div className="mt-1">
+          {outcomes.map((o, i) => (
+            <span key={i} className={`block text-xs ${o.kind === 'refused' ? 'text-red-400' : o.kind === 'applied' ? 'text-neon-cyan' : 'text-text-muted'}`}>
+              {OUTCOME_PREFIX[o.kind]}{o.text}
             </span>
           ))}
         </div>
@@ -114,8 +131,11 @@ function MessageBubble({
   onFeedback,
   onRollRequest,
   rollDisabled = false,
+  combatOutcomes,
 }: {
   message: ChatMessage;
+  /** #472: outcomes of this message's GM combat changes (only for messages dispatched in this page session). */
+  combatOutcomes?: GmCombatOutcome[];
   campaignId: string;
   onFeedback: (messageId: string, type: 'up' | 'down' | 'regen') => void;
   onRollRequest?: (request: RollRequestBlock) => void;
@@ -210,7 +230,7 @@ function MessageBubble({
         )}
 
         {mechanics && (
-          <MechanicsCard block={mechanics} />
+          <MechanicsCard block={mechanics} outcomes={combatOutcomes} />
         )}
 
         {playerRollBlock && (
@@ -381,6 +401,192 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
   );
 }
 
+// #472 (S1): ids of GM messages whose fences were dispatched (module scope, like autoCreatedNpcMentions).
+const dispatchedMessageIds = new Set<string>();
+
+// A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
+function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayload): void {
+  const key = mention.name.toLowerCase();
+  if (autoCreatedNpcMentions.has(key)) return;
+  const alreadyInStore = useNpcStore.getState().npcs.some((n) => n.name.toLowerCase() === key);
+  if (alreadyInStore) return;
+  autoCreatedNpcMentions.add(key);
+  const today = new Date().toISOString().slice(0, 10);
+  createNpc(campaignId, {
+    name: mention.name,
+    relationship: mention.relationship ?? 'neutral',
+    position: mention.role ?? null,
+    organization: mention.organization ?? null,
+    first_met: today,
+    attitude_score: 0,
+    favors_owed: 0,
+    last_interaction: null,
+    backstory: null,
+    personality_traits: null,
+    plot_hooks: null,
+    notes: null,
+    stats: null,
+    skills: null,
+    created_by: 'ai',
+    tags: null,
+    pinned: false,
+  }).then((npc) => {
+    useNpcStore.getState().addNpc(npc);
+  }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
+}
+
+/** NPC_UPDATE, IP_MOMENT, SESSION_BEAT, SESSION_OUTCOME and GENERATE_ARCHITECTURE fences of a committed message. */
+function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
+  const currentSession = useSessionStore.getState().currentSession;
+  // A4: NPC_UPDATE fence — GM updates existing NPC fields and logs interactions
+  const npcUpdates = parseAllNpcUpdateFences(last.content);
+  for (const update of npcUpdates) {
+    const existing = useNpcStore.getState().npcs.find(
+      (n) => n.name.toLowerCase() === update.name.toLowerCase()
+    );
+    if (!existing) continue;
+
+    const patches: Record<string, unknown> = {};
+    if (update.relationship) patches.relationship = update.relationship;
+    if (update.attitude_delta !== undefined) {
+      patches.attitude_score = Math.max(-10, Math.min(10,
+        (existing.attitude_score ?? 0) + update.attitude_delta
+      ));
+    }
+    if (update.notes !== undefined) patches.notes = update.notes;
+    if (update.backstory !== undefined) patches.backstory = update.backstory;
+    // Compute updated plot_hooks for add/resolve operations
+    if (update.add_hooks?.length || update.resolve_hooks?.length) {
+      const DONE_PREFIX = '[x] ';
+      let hooks = existing.plot_hooks ? [...existing.plot_hooks] : [];
+      if (update.add_hooks?.length) {
+        hooks = [...hooks, ...update.add_hooks];
+      }
+      if (update.resolve_hooks?.length) {
+        const resolveSet = new Set(update.resolve_hooks.map((h) => h.toLowerCase()));
+        hooks = hooks.map((h: string) => {
+          const bare = h.startsWith(DONE_PREFIX) ? h.slice(DONE_PREFIX.length) : h;
+          return resolveSet.has(bare.toLowerCase()) ? `${DONE_PREFIX}${bare}` : h;
+        });
+      }
+      patches.plot_hooks = hooks;
+    }
+    if (Object.keys(patches).length > 0) {
+      updateNpc(campaignId, existing.id, patches as Parameters<typeof updateNpc>[2])
+        .then((updated) => useNpcStore.getState().updateNpc(existing.id, updated))
+        .catch(() => { /* non-fatal */ });
+    }
+    if (update.interaction) {
+      const sessionId = useSessionStore.getState().currentSession?.id;
+      addNpcInteraction(campaignId, existing.id, {
+        summary: update.interaction,
+        ...(sessionId ? { sessionId } : {}),
+      }).catch(() => { /* non-fatal */ });
+    }
+    if (update.add_relation) {
+      // Resolve target_label to a known NPC ID if one exists in the store
+      const targetNpc = useNpcStore.getState().npcs.find(
+        (n) => n.name.toLowerCase().trim() === update.add_relation!.target_label.toLowerCase().trim()
+      );
+      addNpcRelation(campaignId, existing.id, {
+        target_npc_id: targetNpc?.id ?? null,
+        target_label: update.add_relation.target_label,
+        relation_type: update.add_relation.relation_type,
+        description: update.add_relation.description ?? null,
+      }).catch(() => { /* non-fatal */ });
+    }
+    if (update.add_intel) {
+      const today = new Date().toISOString().slice(0, 10);
+      createIntel(campaignId, {
+        description: update.add_intel.description,
+        acquired_at: today,
+        source: 'manual',
+        hot: update.add_intel.hot ?? false,
+      }).then((intel: { id: string }) =>
+        attributeIntel(campaignId, intel.id, existing.id)
+      ).catch(() => { /* non-fatal */ });
+    }
+  }
+
+  // IP_MOMENT fence -- auto-log session moments
+  const ipMoments = parseAllIpMomentFences(last.content);
+  for (const moment of ipMoments) {
+    void apiClient.post(`/api/campaigns/${campaignId}/ip/moments`, {
+      session_id: currentSession?.id,
+      ...moment,
+    }).then(() => {
+      usePlayerIpStore.getState().addMoment({ ...moment, created_at: new Date().toISOString() });
+    }).catch(() => { /* best-effort */ });
+  }
+
+  // SESSION_BEAT fence -- auto-log narrative beats
+  if (campaignId && currentSession?.id) {
+    const sessionBeats = parseAllSessionBeatFences(last.content);
+    for (const beat of sessionBeats) {
+      void apiClient.post(`/api/campaigns/${campaignId}/beats`, {
+        session_id: currentSession.id,
+        ...beat,
+      }).then(() => {
+        usePlayerIpStore.getState().addBeat({ ...beat, outcome: beat.outcome ?? null, created_at: new Date().toISOString() });
+      }).catch(() => { /* best-effort */ });
+    }
+  }
+
+  // SESSION_OUTCOME fence — GM session outcome suggestion
+  const sessionOutcome = parseSessionOutcomeFence(last.content);
+  if (sessionOutcome) {
+    usePlayerIpStore.getState().setSessionOutcome(sessionOutcome);
+  }
+
+  // GENERATE_ARCHITECTURE fence — GM-initiated NET architecture generation
+  const genArchFences = parseAllGenerateArchitectureFences(last.content);
+  if (genArchFences.length > 0 && !campaignId) {
+    console.error('[NET:GENERATE] fence detected but no active campaignId — skipping');
+  }
+  if (genArchFences.length > 0 && campaignId) {
+    for (const fence of genArchFences) {
+      if (fence.floors && fence.floors.length > 0) {
+        // GM-authored import: floors provided inline — skip LLM generation
+        const archMeta = (fence.node_name || fence.associated_npc || fence.location)
+          ? { node_name: fence.node_name, associated_npc: fence.associated_npc, location: fence.location }
+          : undefined;
+        console.log('[NET:IMPORT] dispatching import:', { name: fence.name, floors: fence.floors.length, archMeta, campaignId });
+        void useNetrunningStore.getState()
+          .importArchitecture(campaignId, fence.name, fence.floors, archMeta)
+          .then((outcome) => {
+            // Decided from this request's own outcome (several fences can run at once)
+            const next = architectureFollowUp(outcome);
+            if (next === 'select') {
+              console.log('[NET:IMPORT] complete, selecting:', fence.name);
+              useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+              useWindowManagerStore.getState().openWindow('netrunning');
+            } else if (next === 'ice_notice') {
+              useWindowManagerStore.getState().openWindow('architectureGenerator');
+            }
+          })
+          .catch((err: unknown) => { console.error('[NET:IMPORT] import failed:', err); });
+      } else {
+        // LLM-generated architecture
+        console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
+        void useNetrunningStore.getState()
+          .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
+          .then((outcome) => {
+            // Decided from this request's own outcome (several fences can run at once)
+            const next = architectureFollowUp(outcome);
+            if (next === 'select') {
+              console.log('[NET:GENERATE] complete, selecting:', fence.name);
+              useNetrunningStore.getState().setPendingArchitectureName(fence.name);
+              useWindowManagerStore.getState().openWindow('netrunning');
+            } else if (next === 'ice_notice') {
+              useWindowManagerStore.getState().openWindow('architectureGenerator');
+            }
+          })
+          .catch((err: unknown) => { console.error('[NET:GENERATE] generation failed:', err); });
+      }
+    }
+  }
+}
+
 // ── ChatPanel ──────────────────────────────────────────────────────────────
 
 export function ChatPanel() {
@@ -428,12 +634,6 @@ export function ChatPanel() {
 
   // Register store-backed mechanics handlers
   useEffect(() => {
-    mechanicsDispatcher.register('combat', (mutations) => {
-      const { applyPlayerStatusDelta } = useCombatStore.getState();
-      for (const m of mutations) {
-        if (m.delta !== undefined) applyPlayerStatusDelta(m.field, m.delta);
-      }
-    });
     mechanicsDispatcher.register('character', (mutations) => {
       const charState = useCharacterStore.getState();
       const characterIdForInventory = charState.campaignCharacterId ?? charState.sourceCharacterId;
@@ -461,9 +661,7 @@ export function ChatPanel() {
       }
     });
     // reputation namespace: persists GM-awarded rep, faction, and heat changes
-    mechanicsDispatcher.register('reputation', (mutations) => {
-      const campaignId = useCampaignStore.getState().activeCampaign?.id;
-      if (!campaignId) return;
+    mechanicsDispatcher.register('reputation', (mutations, campaignId) => {
       for (const m of mutations) {
         if (m.delta === undefined) continue;
         if (m.field === 'reputation.base') {
@@ -490,228 +688,31 @@ export function ChatPanel() {
     });
   }, []);
 
-  // Auto-dispatch mechanics fence when a new assistant message commits from streaming.
-  // Gated on animatingId so history loads never trigger dispatch.
+  // #472 (S1): fences of a message committed from streaming are dispatched once per message id (dispatchedMessageIds),
+  // so a loadHistory or snapshot restore that re-sets `messages` never re-applies them. History never dispatches.
+  const [combatOutcomes, setCombatOutcomes] = useState<ReadonlyMap<string, GmCombatOutcome[]>>(() => new Map());
   useEffect(() => {
     if (!animatingId) return;
     const last = messages[messages.length - 1];
     if (!last || last.id !== animatingId) return;
-    const block = mechanicsDispatcher.parseFence(last.content);
-    if (block) mechanicsDispatcher.dispatch(block);
-    // Dispatch all NETRUN_ACTION fences sequentially so multi-action GM responses resolve in order
-    const netrunActions = parseAllNetrunActionFences(last.content);
-    if (netrunActions.length > 0) {
-      void (async () => {
-        for (const action of netrunActions) {
-          await dispatchNetrunAction(action);
-        }
-      })();
-    }
-    // Dispatch all DIVE_LOG fences -- buffered into current_dive_log on NetrunState (best-effort)
-    const campaignId = useCampaignStore.getState().activeCampaign?.id;
-    if (campaignId) {
-      const diveLogEntries = parseAllDiveLogFences(last.content);
-      if (diveLogEntries.length > 0) {
-        for (const entry of diveLogEntries) {
-          void apiClient.post(`/api/netrunning/${campaignId}/dive-log`, entry)
-            .catch(() => { /* non-critical -- dive log is best-effort */ });
-        }
-      }
-      // Dispatch all LOOT_LOG fences -- buffered into current_loot_log on NetrunState (best-effort)
-      const lootLogEntries = parseAllLootLogFences(last.content);
-      if (lootLogEntries.length > 0) {
-        for (const entry of lootLogEntries) {
-          void apiClient.post(`/api/netrunning/${campaignId}/loot-log`, entry)
-            .catch(() => { /* non-critical -- loot log is best-effort */ });
-        }
-      }
-    }
-
-    // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
-    const mentions = parseAllNpcMentionFences(last.content);
-    for (const mention of mentions) {
-      const key = mention.name.toLowerCase();
-      if (autoCreatedNpcMentions.has(key)) continue;
-      const alreadyInStore = useNpcStore.getState().npcs.some(
-        (n) => n.name.toLowerCase() === key
-      );
-      if (alreadyInStore) continue;
-      autoCreatedNpcMentions.add(key);
-      const campaignId = useCampaignStore.getState().activeCampaign?.id;
-      if (!campaignId) continue;
-      const today = new Date().toISOString().slice(0, 10);
-      createNpc(campaignId, {
-        name: mention.name,
-        relationship: mention.relationship ?? 'neutral',
-        position: mention.role ?? null,
-        organization: mention.organization ?? null,
-        first_met: today,
-        attitude_score: 0,
-        favors_owed: 0,
-        last_interaction: null,
-        backstory: null,
-        personality_traits: null,
-        plot_hooks: null,
-        notes: null,
-        stats: null,
-        skills: null,
-        created_by: 'ai',
-        tags: null,
-        pinned: false,
-      }).then((npc) => {
-        useNpcStore.getState().addNpc(npc);
-      }).catch(() => { /* non-fatal — NPC creation is best-effort */ });
-    }
-
-    // A4: NPC_UPDATE fence — GM updates existing NPC fields and logs interactions
-    const npcUpdates = parseAllNpcUpdateFences(last.content);
-    for (const update of npcUpdates) {
-      const campaignId = useCampaignStore.getState().activeCampaign?.id;
-      if (!campaignId) continue;
-      const existing = useNpcStore.getState().npcs.find(
-        (n) => n.name.toLowerCase() === update.name.toLowerCase()
-      );
-      if (!existing) continue;
-
-      const patches: Record<string, unknown> = {};
-      if (update.relationship) patches.relationship = update.relationship;
-      if (update.attitude_delta !== undefined) {
-        patches.attitude_score = Math.max(-10, Math.min(10,
-          (existing.attitude_score ?? 0) + update.attitude_delta
-        ));
-      }
-      if (update.notes !== undefined) patches.notes = update.notes;
-      if (update.backstory !== undefined) patches.backstory = update.backstory;
-      // Compute updated plot_hooks for add/resolve operations
-      if (update.add_hooks?.length || update.resolve_hooks?.length) {
-        const DONE_PREFIX = '[x] ';
-        let hooks = existing.plot_hooks ? [...existing.plot_hooks] : [];
-        if (update.add_hooks?.length) {
-          hooks = [...hooks, ...update.add_hooks];
-        }
-        if (update.resolve_hooks?.length) {
-          const resolveSet = new Set(update.resolve_hooks.map((h) => h.toLowerCase()));
-          hooks = hooks.map((h: string) => {
-            const bare = h.startsWith(DONE_PREFIX) ? h.slice(DONE_PREFIX.length) : h;
-            return resolveSet.has(bare.toLowerCase()) ? `${DONE_PREFIX}${bare}` : h;
-          });
-        }
-        patches.plot_hooks = hooks;
-      }
-      if (Object.keys(patches).length > 0) {
-        updateNpc(campaignId, existing.id, patches as Parameters<typeof updateNpc>[2])
-          .then((updated) => useNpcStore.getState().updateNpc(existing.id, updated))
-          .catch(() => { /* non-fatal */ });
-      }
-      if (update.interaction) {
-        const sessionId = useSessionStore.getState().currentSession?.id;
-        addNpcInteraction(campaignId, existing.id, {
-          summary: update.interaction,
-          ...(sessionId ? { sessionId } : {}),
-        }).catch(() => { /* non-fatal */ });
-      }
-      if (update.add_relation) {
-        // Resolve target_label to a known NPC ID if one exists in the store
-        const targetNpc = useNpcStore.getState().npcs.find(
-          (n) => n.name.toLowerCase().trim() === update.add_relation!.target_label.toLowerCase().trim()
-        );
-        addNpcRelation(campaignId, existing.id, {
-          target_npc_id: targetNpc?.id ?? null,
-          target_label: update.add_relation.target_label,
-          relation_type: update.add_relation.relation_type,
-          description: update.add_relation.description ?? null,
-        }).catch(() => { /* non-fatal */ });
-      }
-      if (update.add_intel) {
-        const today = new Date().toISOString().slice(0, 10);
-        createIntel(campaignId, {
-          description: update.add_intel.description,
-          acquired_at: today,
-          source: 'manual',
-          hot: update.add_intel.hot ?? false,
-        }).then((intel: { id: string }) =>
-          attributeIntel(campaignId, intel.id, existing.id)
-        ).catch(() => { /* non-fatal */ });
-      }
-    }
-
-    // IP_MOMENT fence -- auto-log session moments
-    const ipMoments = parseAllIpMomentFences(last.content);
-    for (const moment of ipMoments) {
-      void apiClient.post(`/api/campaigns/${campaignId}/ip/moments`, {
-        session_id: currentSession?.id,
-        ...moment,
-      }).then(() => {
-        usePlayerIpStore.getState().addMoment({ ...moment, created_at: new Date().toISOString() });
-      }).catch(() => { /* best-effort */ });
-    }
-
-    // SESSION_BEAT fence -- auto-log narrative beats
-    if (campaignId && currentSession?.id) {
-      const sessionBeats = parseAllSessionBeatFences(last.content);
-      for (const beat of sessionBeats) {
-        void apiClient.post(`/api/campaigns/${campaignId}/beats`, {
-          session_id: currentSession.id,
-          ...beat,
-        }).then(() => {
-          usePlayerIpStore.getState().addBeat({ ...beat, outcome: beat.outcome ?? null, created_at: new Date().toISOString() });
-        }).catch(() => { /* best-effort */ });
-      }
-    }
-
-    // SESSION_OUTCOME fence — GM session outcome suggestion
-    const sessionOutcome = parseSessionOutcomeFence(last.content);
-    if (sessionOutcome) {
-      usePlayerIpStore.getState().setSessionOutcome(sessionOutcome);
-    }
-
-    // GENERATE_ARCHITECTURE fence — GM-initiated NET architecture generation
-    const genArchFences = parseAllGenerateArchitectureFences(last.content);
-    if (genArchFences.length > 0 && !campaignId) {
-      console.error('[NET:GENERATE] fence detected but no active campaignId — skipping');
-    }
-    if (genArchFences.length > 0 && campaignId) {
-      for (const fence of genArchFences) {
-        if (fence.floors && fence.floors.length > 0) {
-          // GM-authored import: floors provided inline — skip LLM generation
-          const archMeta = (fence.node_name || fence.associated_npc || fence.location)
-            ? { node_name: fence.node_name, associated_npc: fence.associated_npc, location: fence.location }
-            : undefined;
-          console.log('[NET:IMPORT] dispatching import:', { name: fence.name, floors: fence.floors.length, archMeta, campaignId });
-          void useNetrunningStore.getState()
-            .importArchitecture(campaignId, fence.name, fence.floors, archMeta)
-            .then((outcome) => {
-              // Decided from this request's own outcome (several fences can run at once)
-              const next = architectureFollowUp(outcome);
-              if (next === 'select') {
-                console.log('[NET:IMPORT] complete, selecting:', fence.name);
-                useNetrunningStore.getState().setPendingArchitectureName(fence.name);
-                useWindowManagerStore.getState().openWindow('netrunning');
-              } else if (next === 'ice_notice') {
-                useWindowManagerStore.getState().openWindow('architectureGenerator');
-              }
-            })
-            .catch((err: unknown) => { console.error('[NET:IMPORT] import failed:', err); });
-        } else {
-          // LLM-generated architecture
-          console.log('[NET:GENERATE] dispatching:', { name: fence.name, difficulty: fence.difficulty, floor_count: fence.floor_count, campaignId });
-          void useNetrunningStore.getState()
-            .generateArchitecture(campaignId, fence.name, fence.difficulty, fence.context, fence.floor_count)
-            .then((outcome) => {
-              // Decided from this request's own outcome (several fences can run at once)
-              const next = architectureFollowUp(outcome);
-              if (next === 'select') {
-                console.log('[NET:GENERATE] complete, selecting:', fence.name);
-                useNetrunningStore.getState().setPendingArchitectureName(fence.name);
-                useWindowManagerStore.getState().openWindow('netrunning');
-              } else if (next === 'ice_notice') {
-                useWindowManagerStore.getState().openWindow('architectureGenerator');
-              }
-            })
-            .catch((err: unknown) => { console.error('[NET:GENERATE] generation failed:', err); });
-        }
-      }
-    }
+    void dispatchCommittedMessage(last, {
+      dispatched: dispatchedMessageIds,
+      activeCampaignId: useCampaignStore.getState().activeCampaign?.id ?? null,
+      mechanics: (campaignId, block) => mechanicsDispatcher.dispatch(block, campaignId),
+      runCombat: async (campaignId, block) => {
+        const out = await applyGmCombat(campaignId, block, (path, body) => apiClient.post(path, body));
+        void useCombatStore.getState().fetchStatus(campaignId);
+        return out;
+      },
+      onCombatOutcomes: (id, out) => {
+        if (mountedRef.current) setCombatOutcomes((prev) => new Map(prev).set(id, out));
+      },
+      netrunAction: dispatchNetrunAction,
+      post: (path, body) => apiClient.post(path, body),
+      createNpc: autoCreateMentionedNpc,
+      other: dispatchOtherFences,
+    });
+    animatingIdRef.current = null;
   }, [animatingId, messages]);
 
   // Append pending intent text (from UI buttons) to the chat input so the player can review and submit
@@ -1037,6 +1038,7 @@ export function ChatPanel() {
                 onFeedback={handleFeedback}
                 onRollRequest={(r) => { void handleRollNow(r); }}
                 rollDisabled={rollNowBusy}
+                combatOutcomes={combatOutcomes.get(msg.id)}
               />
             ))}
             {isStreaming && <StreamingBubble content={streamingContent} />}

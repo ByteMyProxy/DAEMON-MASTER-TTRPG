@@ -4,7 +4,8 @@ import { capCodePoints, stripInvisible } from '@shared/utils/displayText';
 import type { RollModifier } from '@shared/dice/modifiers';
 import { CPR_STATS } from '@shared/combat/combatants';
 
-type MutationHandler = (mutations: StateMutation[]) => void;
+/** `campaignId` is the committed message's own campaign (#472), never the active one read later. */
+type MutationHandler = (mutations: StateMutation[], campaignId: string) => void;
 const handlers = new Map<string, MutationHandler>();
 
 // Browser-safe prototype-pollution check (no Ajv / new Function required).
@@ -20,8 +21,11 @@ function hasDangerousKeys(obj: unknown): boolean {
 // Browser-safe MechanicsBlock validator.
 // Ajv is server-only — it calls new Function() which is blocked by the app's
 // script-src 'self' CSP. This manual check replaces it in the renderer.
-function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
+// #472: exported for GM chat dispatch; it also refuses dangerous keys anywhere, and `damage.armor_remaining` is
+// optional (finite when present).
+export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
   if (typeof block !== 'object' || block === null || Array.isArray(block)) return false;
+  if (hasDangerousKeys(block)) return false;
   const b = block as Record<string, unknown>;
   const allowed = new Set(['roll', 'damage', 'state_mutations']);
   if (Object.keys(b).some((k) => !allowed.has(k))) return false;
@@ -37,7 +41,7 @@ function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
     const d = b.damage as Record<string, unknown>;
     if (typeof d.amount !== 'number' || !Number.isFinite(d.amount)) return false;
     if (typeof d.location !== 'string') return false;
-    if (typeof d.armor_remaining !== 'number' || !Number.isFinite(d.armor_remaining)) return false;
+    if (d.armor_remaining !== undefined && (typeof d.armor_remaining !== 'number' || !Number.isFinite(d.armor_remaining))) return false;
   }
   if (b.state_mutations !== undefined) {
     if (!Array.isArray(b.state_mutations)) return false;
@@ -56,7 +60,7 @@ function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
 export const mechanicsDispatcher = {
   register: (namespace: string, handler: MutationHandler) => handlers.set(namespace, handler),
 
-  dispatch: (block: MechanicsBlock) => {
+  dispatch: (block: MechanicsBlock, campaignId: string) => {
     // Two-layer defense: dangerous key check first, then structural validation
     if (hasDangerousKeys(block)) {
       console.warn('[mechanicsDispatcher] Rejected block with dangerous keys');
@@ -75,7 +79,7 @@ export const mechanicsDispatcher = {
       const ns = mutation.field.split('.')[0];
       if (!ns || seen.has(ns)) continue;
       seen.add(ns);
-      handlers.get(ns)?.(mutations.filter((m) => m.field.startsWith(ns + '.')));
+      handlers.get(ns)?.(mutations.filter((m) => m.field.startsWith(ns + '.')), campaignId);
     }
   },
 

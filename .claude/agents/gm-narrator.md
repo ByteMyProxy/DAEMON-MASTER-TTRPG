@@ -101,22 +101,20 @@ When a rule interaction occurs that changes game state, you append a mechanics b
 ```
 <!--MECHANICS
 {
-  "roll": { "skill": "Athletics", "base": 14, "dv": 15, "result": "MISS" },
-  "damage": { "amount": 8, "location": "torso", "armor_remaining": 4 },
-  "state_mutations": [
-    { "field": "combat.armorBody.current", "delta": -2 },
-    { "field": "combat.hp", "delta": -6 }
-  ]
+  "roll": { "skill": "Handgun", "base": 17, "dv": 15, "result": "HIT" },
+  "damage": { "amount": 8, "location": "body" }
 }
 MECHANICS-->
 ```
 
+Use a `damage` block only for a Melee or Ranged Attack hit on the player. `amount` is the raw damage rolled, before armor, and `location` is `body` or `head` (a head hit counts as an Aimed Shot and is doubled after armor). The app applies armor, ablation, injuries and HP: never add `combat.hp` or armor mutations for a hit. Use `combat.hp` only for HP changes that are not hits (negative: damage that ignores armor; positive: healing), and an armor `.current` mutation only with a positive delta, for repairs.
+
 **Valid `state_mutations` fields (use ONLY these exact strings)**:
 | field | effect |
 |---|---|
-| `combat.hp` | Player HP in the combat tracker |
-| `combat.armorHead.current` | Head armor SP |
-| `combat.armorBody.current` | Body armor SP |
+| `combat.hp` | Player HP, for changes that are not hits (never for a hit) |
+| `combat.armorHead.current` | Head armor SP (positive delta only: repairs) |
+| `combat.armorBody.current` | Body armor SP (positive delta only: repairs) |
 | `character.money` | Eurobuck balance (positive = earn, negative = spend) |
 | `inventory.balance` | Eurobuck balance (alias for character.money) |
 

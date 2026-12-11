@@ -1,0 +1,87 @@
+// #472 (S1): every fence of a committed GM message is dispatched at most once per message id. ChatPanel holds the
+// module-level id Set; a `loadHistory` or snapshot restore that re-sets `messages` with the same last id is a no-op.
+import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
+import {
+  isValidMechanicsBlock,
+  mechanicsDispatcher,
+  parseAllDiveLogFences,
+  parseAllLootLogFences,
+  parseAllNetrunActionFences,
+  parseAllNpcMentionFences,
+} from '@/lib/mechanicsDispatcher';
+import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
+import { GM_COMBAT_ERRORS, hasGmCombat } from '@/lib/gmCombat';
+import type { GmCombatOutcome } from '@/lib/gmCombat';
+
+/** Invented cap on NETRUN_ACTION fences run from one message; the rest are dropped. */
+export const MAX_NETRUN_ACTIONS_PER_MESSAGE = 3;
+
+export type NetrunActionFence = { action: string; payload: Record<string, unknown> };
+
+export interface ChatDispatchDeps {
+  /** Message ids already dispatched (checked and added before any fence runs). */
+  dispatched: Set<string>;
+  activeCampaignId: string | null;
+  /** Non-combat MECHANICS namespaces (money, reputation, ...) for the message's campaign; `combat.*` has no handler there. */
+  mechanics: (campaignId: string, block: MechanicsBlock) => void;
+  /** GM combat through the server routes, for the message's own campaign. */
+  runCombat: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
+  onCombatOutcomes: (messageId: string, outcomes: GmCombatOutcome[]) => void;
+  netrunAction: (action: NetrunActionFence) => Promise<void>;
+  /** DIVE_LOG / LOOT_LOG writes (best-effort). */
+  post: (path: string, body: unknown) => Promise<unknown>;
+  createNpc: (campaignId: string, mention: NpcMentionFencePayload) => void;
+  /** The remaining fences (NPC_UPDATE, IP_MOMENT, SESSION_BEAT, SESSION_OUTCOME, GENERATE_ARCHITECTURE). */
+  other: (message: ChatMessage, campaignId: string) => void;
+}
+
+/** Dispatch the fences of one committed assistant message, once per id. Resolves when its async work settles. */
+export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDispatchDeps): Promise<void> {
+  if (deps.dispatched.has(last.id)) return;
+  deps.dispatched.add(last.id);
+
+  const block = mechanicsDispatcher.parseFence(last.content);
+  const validBlock = block !== null && isValidMechanicsBlock(block) ? block : null;
+
+  // A message of another campaign (or with no active campaign) dispatches no fence at all; every dep below gets the
+  // message's own campaign id.
+  const campaignId = last.campaign_id;
+  if (!campaignId || campaignId !== deps.activeCampaignId) {
+    deps.onCombatOutcomes(last.id, [{ kind: 'refused', text: GM_COMBAT_ERRORS.NO_CAMPAIGN }]);
+    return;
+  }
+
+  const pending: Promise<unknown>[] = [];
+
+  if (validBlock !== null) {
+    deps.mechanics(campaignId, validBlock);
+    if (hasGmCombat(validBlock)) {
+      pending.push(deps.runCombat(campaignId, validBlock)
+        .then((out) => deps.onCombatOutcomes(last.id, out))
+        .catch(() => deps.onCombatOutcomes(last.id, [{ kind: 'refused', text: GM_COMBAT_ERRORS.FAILED }])));
+    }
+  }
+
+  // NETRUN_ACTION fences run sequentially so multi-action GM turns resolve in order
+  const netrunActions = parseAllNetrunActionFences(last.content);
+  if (netrunActions.length > MAX_NETRUN_ACTIONS_PER_MESSAGE) {
+    console.warn('[chatDispatch] extra NETRUN_ACTION fences dropped');
+  }
+  const actions = netrunActions.slice(0, MAX_NETRUN_ACTIONS_PER_MESSAGE);
+  if (actions.length > 0) {
+    pending.push((async () => {
+      for (const action of actions) await deps.netrunAction(action);
+    })().catch(() => { /* best-effort */ }));
+  }
+
+  for (const entry of parseAllDiveLogFences(last.content)) {
+    pending.push(deps.post(`/api/netrunning/${campaignId}/dive-log`, entry).catch(() => { /* best-effort */ }));
+  }
+  for (const entry of parseAllLootLogFences(last.content)) {
+    pending.push(deps.post(`/api/netrunning/${campaignId}/loot-log`, entry).catch(() => { /* best-effort */ }));
+  }
+  for (const mention of parseAllNpcMentionFences(last.content)) deps.createNpc(campaignId, mention);
+
+  deps.other(last, campaignId);
+  await Promise.all(pending);
+}

@@ -25,7 +25,7 @@ export const mechanicsBlockSchema = {
         location:        { type: 'string' },
         armor_remaining: { type: 'number' },
       },
-      required: ['amount', 'location', 'armor_remaining'],
+      required: ['amount', 'location'],   // #472: armor_remaining is optional
     },
     state_mutations: {
       type: 'array',

@@ -330,7 +330,8 @@ describe('backend services use GameDataService (#250 phase 2)', () => {
     expect(src).toMatch(/const encounterService = new EncounterService\(\s*db\s*\)/);
     expect(src).toMatch(/new CombatService\(\s*db\s*,\s*campaignManager\s*,\s*gameDataService\s*,\s*getDataDir\(\)\s*,\s*inventoryService\s*,\s*encounterService\s*\)/);
     expect(src).not.toMatch(/beforeUnit/);
-    expect(src).toMatch(/new NetrunningService\(\s*db\s*,\s*campaignManager\s*,\s*llmClient\s*,\s*gameDataService\s*\)/);
+    // #472: the 6th arg is the routes' CombatService (one player hit writer for HP); the 5th is passed explicitly
+    expect(src).toMatch(/new NetrunningService\(\s*db\s*,\s*campaignManager\s*,\s*llmClient\s*,\s*gameDataService\s*,\s*getDataDir\(\)\s*,\s*combatService\s*\)/);
     expect(src).toMatch(/app\.get\('\/api\/catalog\/version',\s*readRateLimit\)/);
   });
 

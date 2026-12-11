@@ -207,6 +207,18 @@ describe('CombatService encounter attacks (#272)', () => {
     expect(ws.character!.armor!.body_sp).toEqual({ current: 10, max: 11 });
   });
 
+  it('C1: #472 an NPC hit that gets through clears a stabilized player (stabilization_lost)', async () => {
+    const id = await setup({ skills: [skill('Evasion', 3)], stabilized: true, hp: { current: 10, max: 40 } });
+    const { id: enc, player } = encounterOf(id);
+    const npc = ganger(id, { stats: { DEX: 7 }, skills: { 'Melee Weapon': 4 } });
+
+    // Same rolls as C: 2 through the halved SP
+    const r = await service.resolveAttack(id, req(enc, npc.id, player.id, { attackKind: 'melee', dv: undefined, weaponSkill: undefined }), seq([5, 2, 5, 3]));
+    expect(r).toMatchObject({ hp_before: 10, hp_after: 8, stabilization_lost: true });
+    const ws = JSON.parse(readWs(id)) as WorldState;
+    expect(ws.character!.stabilized).toBeUndefined();
+  });
+
   it('C2: inventory mode: Evasion comes from characters.data, the inventory armor ablates', async () => {
     const id = await setup({ skills: [skill('Evasion', 9)] });
     const characterId = uuidv4();
@@ -387,26 +399,29 @@ describe('CombatService encounter attacks (#272)', () => {
     });
 
     it('{ amount } never crits; { rolls } with two 6s crits', () => {
-      const a = service.applyHit(target(), { damage: { amount: 10 }, location: 'body', attackKind: 'ranged' }, seq([]));
+      const a = service.applyHit(target(), { kind: 'attack', damage: { amount: 10 }, location: 'body', attackKind: 'ranged' }, seq([]));
       expect(a).toMatchObject({ hpAfter: 34, injury: undefined, ablate: true });
       expect(a.damage).toMatchObject({ raw_damage: 10, bonus_damage: 0, sp_after_ablation: 3 });
 
-      const b = service.applyHit(target(), { damage: { rolls: [6, 6, 1], sides: 6 }, location: 'body', attackKind: 'ranged' }, seq([2, 3]));
+      const b = service.applyHit(target(), { kind: 'attack', damage: { rolls: [6, 6, 1], sides: 6 }, location: 'body', attackKind: 'ranged' }, seq([2, 3]));
       expect(b.damage.bonus_damage).toBe(5);
       expect(b.injury!.name).toBe(synInjury('body', 5).name);
       expect(b.hpAfter).toBe(40 - 9 - 5);
     });
 
-    it('bypassArmor leaves SP unchanged', () => {
-      const r = service.applyHit(target(), { damage: { amount: 10 }, bypassArmor: true, location: 'body', attackKind: 'ranged' }, seq([]));
+    it('a direct hit ignores SP and leaves it unchanged', () => {
+      const t = target();
+      const r = service.applyHit(t, { kind: 'direct', damage: { amount: 10 } }, seq([]));
       expect(r).toMatchObject({ hpAfter: 30, ablate: false });
-      expect(r.damage).toMatchObject({ effective_sp: 0, sp_after_ablation: 4 });
+      // #472: a non-attack hit reads no armor (SP 0 in the breakdown); the target's source keeps SP 4
+      expect(r.damage).toMatchObject({ effective_sp: 0, armor_sp: 0, sp_after_ablation: 0 });
+      expect(t.sources[0].current).toBe(4);
     });
 
     it.each([-5, NaN, 2.5, 1001])('amount %s -> Invalid damage amount, target unchanged', (amount) => {
       const t = target();
       const snapshot = JSON.stringify(t);
-      expect(() => service.applyHit(t, { damage: { amount }, location: 'body', attackKind: 'ranged' }, seq([])))
+      expect(() => service.applyHit(t, { kind: 'attack', damage: { amount }, location: 'body', attackKind: 'ranged' }, seq([])))
         .toThrow(new ValidationError('Invalid damage amount'));
       expect(JSON.stringify(t)).toBe(snapshot);
     });
@@ -415,7 +430,7 @@ describe('CombatService encounter attacks (#272)', () => {
       { rolls: [7], sides: 6 }, { rolls: [], sides: 6 }, { rolls: [1], sides: 13 }, { rolls: [1], sides: 1 },
       { rolls: Array(21).fill(1), sides: 6 }, { rolls: [0], sides: 6 }, { rolls: [1.5], sides: 6 },
     ])('dice %j -> Invalid damage dice', (damage) => {
-      expect(() => service.applyHit(target(), { damage, location: 'body', attackKind: 'ranged' }, seq([])))
+      expect(() => service.applyHit(target(), { kind: 'attack', damage, location: 'body', attackKind: 'ranged' }, seq([])))
         .toThrow(new ValidationError('Invalid damage dice'));
     });
   });

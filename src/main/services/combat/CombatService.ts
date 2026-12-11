@@ -34,6 +34,7 @@ import {
   cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
+import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
 import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
@@ -156,13 +157,19 @@ export interface HitTarget {
   deathSavePenalty: number;
 }
 
-export interface HitInput {
-  /** Rolled dice (the caller rolls them; a crit reads them) or a fixed amount (integer 0-1000, never crits). */
-  damage: { rolls: number[]; sides: number } | { amount: number };
-  bypassArmor?: boolean;
-  location: 'head' | 'body';
-  attackKind: AttackKind;
-}
+/**
+ * One hit (#472). `attack` is a Melee or Ranged Attack hit: location SP, ablation, head x2, crits and the Mortally
+ * Wounded rule. `direct` (damage that ignores armor) and `brain` (netrunning brain damage) lower HP only.
+ */
+export type HitInput =
+  | {
+    kind: 'attack';
+    /** Rolled dice (the caller rolls them; a crit reads them) or a fixed amount (integer 0-1000, never crits). */
+    damage: { rolls: number[]; sides: number } | { amount: number };
+    location: 'head' | 'body';
+    attackKind: AttackKind;
+  }
+  | { kind: 'direct' | 'brain'; damage: { amount: number } };
 
 export interface HitOutcome {
   /** `armor_source` is the covering source's name; `ablated` is left to the caller. */
@@ -174,6 +181,21 @@ export interface HitOutcome {
   mortal: boolean;
   /** Damage got through SP: every covering source loses 1. */
   ablate: boolean;
+  /** Damage reached HP (through SP, or the Critical Injury bonus); the one definition (#472 A7). */
+  damaged: boolean;
+}
+
+/** One hit written to the player's world-state (#472 `applyHitToPlayer`). */
+export interface PlayerHit {
+  outcome: HitOutcome;
+  damage: DamageBreakdown;
+  /** `stabilized` was set and this hit cleared it. */
+  stabilizationLost: boolean;
+  /**
+   * Call exactly once, inside the same `updateJson` updater, right after its final `validateAndWrite` and before
+   * `return`. Inventory-mode attack hits ablate there (a validation throw ablates nothing); a no-op otherwise.
+   */
+  finalize: () => void;
 }
 
 export interface CombatServiceOptions {
@@ -259,9 +281,9 @@ export class CombatService {
 
   private validateAndWrite(state: WorldState): WorldState {
     if (!validateWorldState(state)) {
-      throw new ValidationError(
-        `Invalid world state: ${ajv.errorsText(validateWorldState.errors)}`,
-      );
+      // Ajv detail stays in the server log; the client gets fixed text
+      console.error('[combat] world state invalid', ajv.errorsText(validateWorldState.errors));
+      throw new ValidationError(DAMAGE_ROUTE_ERRORS.WORLD_STATE);
     }
     return state;
   }
@@ -433,13 +455,18 @@ export class CombatService {
   }
 
   /**
-   * Apply one hit to a target (#272; #472 routes `/damage` and GM chat here). Synchronous, no I/O, never mutates
-   * `target`. Highest current SP among the sources covering the location (Core p.343/p.821); melee weapons and Martial
-   * Arts halve that SP rounding up (Core PDF p.759, p.775), Brawling and ranged use it whole (p.766); the armor ablates
-   * by 1 only when damage got through. `bypassArmor` skips SP and ablation. An Aimed head shot multiplies the damage
-   * through SP by 2 (x3 with an active Cracked Skull, evaluated before this hit's injury). Two or more 6s on d6 damage
-   * dice are a Critical Injury: 5 Bonus Damage straight to HP. A Mortally Wounded target that is damaged suffers an
-   * injury and its running Death Save Penalty rises by 1. At most one injury per hit. `{ amount }` never crits.
+   * Apply one hit to a target (#272, #472). Synchronous, no I/O, never mutates `target`.
+   *
+   * `direct` and `brain` hits take a fixed `{ amount }` straight off HP: no SP, no ablation, multiplier 1, no crit
+   * and no Mortally Wounded rule (Core p.187, p.221: that rule is for a Melee or Ranged Attack).
+   *
+   * `attack`: highest current SP among the sources covering the location (Core p.343/p.821); melee weapons and
+   * Martial Arts halve that SP rounding up (Core PDF p.759, p.775), Brawling and ranged use it whole (p.766); the armor
+   * ablates by 1 only when damage got through. An Aimed head shot multiplies the damage through SP by 2 (x3 with an
+   * active Cracked Skull, evaluated before this hit's injury). Two or more 6s on d6 damage dice are a Critical Injury.
+   * A Mortally Wounded target that is damaged (through SP or by a crit) suffers an injury and its running Death Save
+   * Penalty rises by 1. A Critical Injury, rolled or Mortally Wounded, deals 5 Bonus Damage straight to HP (Core
+   * p.188, FAQ p.5); HP floors at 0. At most one injury per hit. `{ amount }` never crits.
    */
   applyHit(target: HitTarget, hit: HitInput, rng?: RngFn): HitOutcome {
     let raw: number;
@@ -450,6 +477,7 @@ export class CombatService {
       if (!isIntIn(amount, 0, MAX_HIT_AMOUNT)) throw new ValidationError('Invalid damage amount');
       raw = amount;
     } else {
+      if (hit.kind !== 'attack') throw new ValidationError('Invalid damage dice');
       ({ rolls, sides } = hit.damage);
       if (!isIntIn(sides, 2, 12) || !Array.isArray(rolls) || rolls.length < 1 || rolls.length > 20
         || !rolls.every((r) => isIntIn(r, 1, sides))) {
@@ -458,38 +486,60 @@ export class CombatService {
       raw = rolls.reduce((sum, r) => sum + r, 0);
     }
 
-    const { location, attackKind } = hit;
-    const bypass = hit.bypassArmor === true;
     const hpBefore = target.hp.current;
+    if (hit.kind !== 'attack') {
+      return {
+        damage: {
+          kind: hit.kind,
+          raw_damage: raw,
+          armor_sp: 0,
+          effective_sp: 0,
+          sp_after_ablation: 0,
+          multiplier: 1,
+          penetrating_damage: raw,
+          bonus_damage: 0,
+          armor_source: null,
+          ablated: [],
+        },
+        hpAfter: safeNumber(Math.max(0, hpBefore - raw)),
+        deathSavePenaltyAfter: target.deathSavePenalty,
+        mortal: false,
+        ablate: false,
+        damaged: raw > 0,
+      };
+    }
+
+    const { location, attackKind } = hit;
     const locationArmor = effectiveArmorSp(target.sources, location);
     const currentSp = locationArmor.current;
     const halves = attackKind === 'melee' || attackKind === 'martial_arts';
-    const effectiveSp = bypass ? 0 : halves ? Math.ceil(currentSp / 2) : currentSp;
+    const effectiveSp = halves ? Math.ceil(currentSp / 2) : currentSp;
     const throughSp = safeNumber(Math.max(0, raw - effectiveSp));
     // Armor ablates only "if you ended up taking any damage"
-    const ablate = !bypass && throughSp > 0;
+    const ablate = throughSp > 0;
     const newSp = ablate ? safeNumber(Math.max(0, currentSp - 1)) : currentSp;
     const aimed = location === 'head';
     const multiplier = aimed ? (this.hasActiveInjury(target.injuries, 'head', 'cracked skull') ? 3 : 2) : 1;
     const penetrating = safeNumber(throughSp * multiplier);
-    let hpAfter = safeNumber(Math.max(0, hpBefore - penetrating));
 
     const sixes = sides === 6 ? rolls.filter(r => r === 6).length : 0;
     const critical = sixes >= 2;
-    if (critical) hpAfter = safeNumber(Math.max(0, hpAfter - CRITICAL_BONUS_DAMAGE));
-    const damaged = penetrating > 0 || critical;
-    const mortal = hpBefore <= 0 && damaged;
+    const mortal = hpBefore <= 0 && (penetrating > 0 || critical);
     const injury = critical || mortal ? this.rollUnheldInjury(location, target.injuries, rng) : undefined;
+    // Every Critical Injury deals its Bonus Damage, also the one a Mortally Wounded target suffers (A8)
+    const bonus = critical || (mortal && injury !== undefined) ? CRITICAL_BONUS_DAMAGE : 0;
+    const hpAfter = safeNumber(Math.max(0, hpBefore - penetrating - bonus));
 
     return {
       damage: {
+        kind: 'attack',
         raw_damage: raw,
         armor_sp: currentSp,
         effective_sp: effectiveSp,
         sp_after_ablation: newSp,
         multiplier,
         penetrating_damage: penetrating,
-        bonus_damage: critical ? CRITICAL_BONUS_DAMAGE : 0,
+        bonus_damage: bonus,
         attack_kind: attackKind,
         location,
         armor_source: locationArmor.source?.name ?? null,
@@ -500,7 +550,75 @@ export class CombatService {
       deathSavePenaltyAfter: mortal ? nextPenalty(target.deathSavePenalty) : target.deathSavePenalty,
       mortal,
       ablate,
+      damaged: penetrating > 0 || bonus > 0,
     };
+  }
+
+  /**
+   * The one writer of a hit on the player (#472). Synchronous: runs inside the caller's own `updateJson` updater
+   * (never a nested `updateJson`, no `await`). Mutates `state.character`: legacy world-state armor ablation (attack
+   * hits without a linked inventory character), the Mortally Wounded penalty, the injury, HP, and clears `stabilized`
+   * whenever the hit `damaged` (owner ruling F-S07-025, also at HP 0). The caller must call `finalize()` exactly once,
+   * after its final `validateAndWrite`, inside the updater. No world-state character -> 400 `No character in campaign`.
+   */
+  applyHitToPlayer(campaignId: string, state: WorldState, hit: HitInput, rng?: RngFn): PlayerHit {
+    if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
+    const character = state.character;
+    const hp = this.getCharacterHp(state);
+    const armor = hit.kind === 'attack'
+      ? this.armorSources(campaignId, state)
+      : { characterId: null, sources: [] as ArmorSource[] };
+    const inventoryCharacterId = armor.characterId;
+    const running = clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY);
+    const out = this.applyHit(
+      { hp, sources: armor.sources, injuries: this.getInjuries(state), deathSavePenalty: running },
+      hit,
+      rng,
+    );
+
+    const location = hit.kind === 'attack' ? hit.location : null;
+    const newSp = out.damage.sp_after_ablation;
+    if (location !== null && inventoryCharacterId === null && newSp !== out.damage.armor_sp) {
+      if (!character.armor || typeof character.armor !== 'object') {
+        character.armor = {
+          head_sp: { current: 0, max: 0 },
+          body_sp: { current: 0, max: 0 },
+        };
+      }
+      const structured = character.armor as {
+        head_sp: { current: number; max: number };
+        body_sp: { current: number; max: number };
+      };
+      if (location === 'head') structured.head_sp.current = newSp;
+      else structured.body_sp.current = newSp;
+    }
+    if (out.mortal) character.death_save_penalty = out.deathSavePenaltyAfter;
+    if (out.injury) {
+      if (!Array.isArray(character.critical_injuries)) character.critical_injuries = [];
+      character.critical_injuries.push(out.injury);
+    }
+    if (!character.hp) character.hp = { current: 40, max: 40 };
+    character.hp.current = out.hpAfter;
+    const stabilizationLost = out.damaged && character.stabilized === true;
+    if (out.damaged && character.stabilized !== undefined) delete character.stabilized;
+
+    const damage: DamageBreakdown = {
+      ...out.damage,
+      armor_source: inventoryCharacterId !== null ? out.damage.armor_source ?? null : null,
+      ablated: [],
+    };
+    let finalized = false;
+    const finalize = (): void => {
+      if (finalized) return;
+      finalized = true;
+      // Inventory mode: ablate after validation; synchronous, no await since the sources were read. Every covering
+      // source with SP left loses 1.
+      if (location !== null && inventoryCharacterId !== null && out.ablate) {
+        damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location);
+        damage.sp_after_ablation = effectiveArmorSp(this.inventoryService.getArmorSources(inventoryCharacterId), location).current;
+      }
+    };
+    return { outcome: out, damage, stabilizationLost, finalize };
   }
 
   /**
@@ -689,7 +807,7 @@ export class CombatService {
         const sources = npcArmorSources(target.armor);
         const out = this.applyHit(
           { hp: target.hp, sources, injuries: target.critical_injuries, deathSavePenalty: target.death_save_penalty },
-          { damage: { rolls: r.dice.rolls, sides: dmg.sides }, location, attackKind },
+          { kind: 'attack', damage: { rolls: r.dice.rolls, sides: dmg.sides }, location, attackKind },
           rng,
         );
         const armor = { head: { ...target.armor.head }, body: { ...target.armor.body } };
@@ -731,7 +849,6 @@ export class CombatService {
         CombatService.liveOrThrow(attacker);
         CombatService.liveOrThrow(target);
         if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
-        const character = state.character;
 
         // #470: the player defender's DEX and dodge REF after the worst worn-armor penalty; the wound term on defense
         const hp = this.getCharacterHp(state);
@@ -761,58 +878,20 @@ export class CombatService {
           return state;
         }
 
-        const armor = this.armorSources(campaignId, state);
-        const inventoryCharacterId = armor.characterId;
-        const running = clampInt(character.death_save_penalty, 0, MAX_RUNNING_PENALTY);
-        const out = this.applyHit(
-          { hp, sources: armor.sources, injuries: this.getInjuries(state), deathSavePenalty: running },
-          { damage: { rolls: r.dice.rolls, sides: damage0.sides }, location, attackKind },
-          rng,
+        const applied = this.applyHitToPlayer(
+          campaignId, state, { kind: 'attack', damage: { rolls: r.dice.rolls, sides: damage0.sides }, location, attackKind }, rng,
         );
-        const newSp = out.damage.sp_after_ablation;
-
-        if (inventoryCharacterId === null && newSp !== out.damage.armor_sp) {
-          if (!character.armor || typeof character.armor !== 'object') {
-            character.armor = {
-              head_sp: { current: 0, max: 0 },
-              body_sp: { current: 0, max: 0 },
-            };
-          }
-          const structured = character.armor as {
-            head_sp: { current: number; max: number };
-            body_sp: { current: number; max: number };
-          };
-          if (location === 'head') structured.head_sp.current = newSp;
-          else structured.body_sp.current = newSp;
-        }
-        if (out.mortal) character.death_save_penalty = out.deathSavePenaltyAfter;
-        if (out.injury) {
-          if (!Array.isArray(character.critical_injuries)) character.critical_injuries = [];
-          character.critical_injuries.push(out.injury);
-        }
-        if (!character.hp) character.hp = { current: 40, max: 40 };
-        character.hp.current = out.hpAfter;
-
-        const damage: DamageBreakdown = {
-          ...out.damage,
-          armor_source: inventoryCharacterId !== null ? out.damage.armor_source ?? null : null,
-          ablated: [],
-        };
         result = {
           ...common,
-          damage,
-          hp_after: out.hpAfter,
-          critical_injury: out.injury ? { ...out.injury } : undefined,
-          death_save_required: out.hpAfter <= 0,
+          damage: applied.damage,
+          hp_after: applied.outcome.hpAfter,
+          critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
+          death_save_required: applied.outcome.hpAfter <= 0,
         };
+        if (applied.stabilizationLost) result.stabilization_lost = true;
 
         const next = this.validateAndWrite(state);
-        // Inventory mode: ablate after validation (a validation throw ablates nothing); synchronous, no await since
-        // the sources were read. Every covering source with SP left loses 1.
-        if (inventoryCharacterId !== null && out.ablate) {
-          damage.ablated = this.inventoryService.ablateArmor(inventoryCharacterId, location);
-          damage.sp_after_ablation = effectiveArmorSp(this.inventoryService.getArmorSources(inventoryCharacterId), location).current;
-        }
+        applied.finalize();
         return next;
       },
       DEFAULT_WORLD_STATE,
@@ -822,11 +901,18 @@ export class CombatService {
     return result!;
   }
 
+  /**
+   * `POST /api/game/damage` (#472). With `location` the amount is a Melee or Ranged Attack hit (`attackKind`, default
+   * ranged): location SP, ablation, head x2, the Mortally Wounded injury. Without one it is direct damage (HP only).
+   * `amount` is an integer 0-1000 (`applyHit` refuses anything else before any write). `rng` is for tests only.
+   * `interposeShield` sends the whole amount to the equipped shield instead (#286; reports `location ?? 'body'`).
+   */
   async applyDamage(
     campaignId: string,
     amount: number,
-    location: 'head' | 'body' = 'body',
-    opts: { interposeShield?: boolean } = {},
+    location?: 'head' | 'body',
+    opts: { interposeShield?: boolean; attackKind?: AttackKind } = {},
+    rng?: RngFn,
   ): Promise<CombatResult> {
     await this.validateCampaign(campaignId);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -836,9 +922,9 @@ export class CombatService {
       // World state is only read, never written, so no lock is needed; the shield read and write
       // happen in one SQLite transaction inside damageEquippedShield. `location` is ignored.
       const state = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
-      if (!state.character) throw new ValidationError('No character in campaign');
+      if (!state.character) throw new ValidationError(DAMAGE_ROUTE_ERRORS.NO_CHARACTER);
       const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
-      if (!characterId) throw new ValidationError('No shield equipped');
+      if (!characterId) throw new ValidationError(DAMAGE_ROUTE_ERRORS.NO_SHIELD);
       const dmg = Math.max(0, Math.floor(safeNumber(amount)));
       const shield = this.inventoryService.damageEquippedShield(characterId, dmg);
       const hpNow = this.getCharacterHp(state).current;
@@ -849,7 +935,7 @@ export class CombatService {
           armor_sp: 0,
           sp_after_ablation: 0,
           penetrating_damage: 0,
-          location,
+          location: location ?? 'body',
         },
         hp_before: hpNow,
         hp_after: hpNow,
@@ -858,38 +944,29 @@ export class CombatService {
       };
     }
 
+    const hit: HitInput = location !== undefined
+      ? { kind: 'attack', damage: { amount }, location, attackKind: opts.attackKind ?? 'ranged' }
+      : { kind: 'direct', damage: { amount } };
     let result: CombatResult | undefined;
 
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        if (!state.character) throw new ValidationError('No character in campaign');
-
-        const hp = this.getCharacterHp(state);
-        const hpBefore = hp.current;
-        const safeAmount = safeNumber(amount);
-        const newHp = safeNumber(Math.max(0, hpBefore - safeAmount));
-
-        if (!state.character.hp) state.character.hp = { current: 40, max: 40 };
-        state.character.hp.current = newHp;
-
-        const damage: DamageBreakdown = {
-          raw_damage: safeAmount,
-          armor_sp: 0,
-          sp_after_ablation: 0,
-          penetrating_damage: safeAmount,
-          location,
-        };
-
+        const hpBefore = this.getCharacterHp(state).current;
+        const applied = this.applyHitToPlayer(campaignId, state, hit, rng);
         result = {
           attack: { hit: true, rollResult: 0, dv: 0, critical: false },
-          damage,
+          damage: applied.damage,
           hp_before: hpBefore,
-          hp_after: newHp,
-          death_save_required: newHp <= 0,
+          hp_after: applied.outcome.hpAfter,
+          critical_injury: applied.outcome.injury ? { ...applied.outcome.injury } : undefined,
+          death_save_required: applied.outcome.hpAfter <= 0,
         };
+        if (applied.stabilizationLost) result.stabilization_lost = true;
 
-        return this.validateAndWrite(state);
+        const next = this.validateAndWrite(state);
+        applied.finalize();
+        return next;
       },
       DEFAULT_WORLD_STATE,
       this.dataDir,

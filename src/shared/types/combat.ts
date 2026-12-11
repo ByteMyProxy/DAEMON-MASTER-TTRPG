@@ -22,16 +22,22 @@ export interface AttackResolution {
   armor_penalty?: number;
 }
 
+/** #472 hit kinds: only `attack` reads armor and the Critical Injury / Mortally Wounded rules. */
+export type HitKind = 'attack' | 'direct' | 'brain';
+
 export interface DamageBreakdown {
   raw_damage: number;
   armor_sp: number;
   sp_after_ablation: number;
   penetrating_damage: number;   // damage through SP after the hit-location multiplier (bonus excluded)
-  location: 'head' | 'body';
+  /** Hit location; absent for a non-attack hit (#472 `direct`/`brain`: no SP, no multiplier). */
+  location?: 'head' | 'body';
+  /** #472: `attack` (SP, ablation, head x2, crits, Mortally Wounded), `direct` or `brain` (HP only). */
+  kind?: HitKind;
   effective_sp?: number;        // SP used for this hit (half, rounded up, for melee / Martial Arts)
   multiplier?: number;          // 1, or 2 / 3 for an Aimed Shot to the head
   bonus_damage?: number;        // 0 or 5 (Critical Injury bonus, never multiplied, never ablates)
-  attack_kind?: AttackKind;
+  attack_kind?: AttackKind;   // attacks only
   /** Name of the inventory source that set the SP (#270); null without one or in world-state (legacy) mode. */
   armor_source?: string | null;
   /** Inventory armor rows ablated by this hit (#270); empty when nothing got through or in legacy mode. */
@@ -69,6 +75,8 @@ export interface CombatResult {
   jammed_inventory_id?: string;
   /** Present only when the hit was interposed with a shield (issue #286). */
   shield?: ShieldInterposeResult;
+  /** #472: true when this hit damaged a stabilized player, which cleared `stabilized`; absent otherwise. */
+  stabilization_lost?: boolean;
   /** Encounter attacks (#272): how the defender resisted; `attack.dv` is the threshold beaten (DV or defense total). */
   defense?: DefenseResolution;
   attacker_id?: string;
