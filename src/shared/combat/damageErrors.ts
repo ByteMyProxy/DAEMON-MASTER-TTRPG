@@ -1,0 +1,15 @@
+// #472: the fixed refusal texts of the player HP routes (`/damage`, `/heal`, `/repair-armor`). The one copy: the
+// routes throw them, and GM chat shows a route refusal only when its text is one of these values.
+import { ENCOUNTER_ERRORS } from './combatants.js';
+
+export const DAMAGE_ROUTE_ERRORS = {
+  AMOUNT: 'amount must be an integer between 0 and 1000',
+  HEAL_AMOUNT: 'amount must be an integer between 1 and 1000',
+  LOCATION: 'location must be "head" or "body"',
+  ATTACK_KIND: 'attack_kind must be one of: ranged, melee, martial_arts, brawling',
+  REPAIR_AMOUNT: 'amount must be an integer between 1 and 50',
+  NO_CHARACTER: ENCOUNTER_ERRORS.NO_CHARACTER,
+  NO_SHIELD: 'No shield equipped',
+  /** A world-state write that fails the schema (the Ajv detail is logged server-side only). */
+  WORLD_STATE: 'Invalid world state',
+} as const;

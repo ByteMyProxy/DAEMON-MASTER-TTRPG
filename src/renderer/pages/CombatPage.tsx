@@ -25,7 +25,7 @@ import { apiClient } from '@/lib/api';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
-import { STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
+import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
@@ -43,6 +43,8 @@ import {
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
+import { damageRequestBody, damageResultText } from '@/lib/damageText';
+import type { DamageTarget } from '@/lib/damageText';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[] — type guard required
 function isCharacterWeapon(w: string | CharacterWeapon): w is CharacterWeapon {
@@ -485,7 +487,8 @@ interface SupportActionsPanelProps {
 
 function SupportActionsPanel({ campaignId, characterName, status, setLastResult, fetchStatus }: SupportActionsPanelProps) {
   const [damageAmt, setDamageAmt] = useState('');
-  const [damageLocation, setDamageLocation] = useState<'head' | 'body'>('body');
+  const [damageLocation, setDamageLocation] = useState<DamageTarget>('body');
+  const [damageKind, setDamageKind] = useState<AttackKind>('ranged');
   const [damageLoading, setDamageLoading] = useState(false);
   const [damageError, setDamageError] = useState<string | null>(null);
   const [interposeShield, setInterposeShield] = useState(false);
@@ -565,21 +568,19 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   const [dsResult, setDsResult] = useState<DeathSaveResult | null>(null);
 
   const handleDamage = async () => {
-    const parsed = parseInt(damageAmt, 10);
-    if (isNaN(parsed) || parsed < 1) {
-      setDamageError('Enter a positive damage amount');
+    const trimmed = damageAmt.trim();
+    const parsed = /^\d{1,4}$/.test(trimmed) ? Number(trimmed) : NaN;
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
+      setDamageError('Enter a whole damage amount from 1 to 1000');
       return;
     }
     setDamageError(null);
     setDamageLoading(true);
     try {
       const interpose = interposeShield && canInterpose;
-      const result = await apiClient.post<CombatResult>('/api/game/damage', {
-        campaign_id: campaignId,
-        amount: parsed,
-        location: damageLocation,
-        interpose_shield: interpose,
-      });
+      const result = await apiClient.post<CombatResult>(
+        '/api/game/damage', damageRequestBody(campaignId, parsed, damageLocation, damageKind, interpose),
+      );
       if (interpose && result.shield) {
         const s = result.shield;
         const tail = s.destroyed
@@ -587,7 +588,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
           : '';
         setLastResult(result, `${s.name} absorbed ${s.absorbed}: HP ${s.hp_before} → ${s.hp_after}${tail}`);
       } else {
-        setLastResult(result, `${characterName} took ${parsed} damage (${damageLocation}): HP ${result.hp_before} → ${result.hp_after}`);
+        setLastResult(result, damageResultText(result, characterName));
       }
       await fetchStatus(campaignId);
       setDamageAmt('');
@@ -844,11 +845,22 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
                   className="w-24"
                 />
                 {!(interposeShield && canInterpose) && (
-                  <Select value={damageLocation} onValueChange={(v) => setDamageLocation(v as 'head' | 'body')}>
-                    <SelectTrigger className="w-28" aria-label="Damage location"><SelectValue /></SelectTrigger>
+                  <Select value={damageLocation} onValueChange={(v) => setDamageLocation(v as DamageTarget)}>
+                    <SelectTrigger className="w-44" aria-label="Damage location"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="body">Body</SelectItem>
-                      <SelectItem value="head">Head</SelectItem>
+                      <SelectItem value="head">Head (aimed, x2 after SP)</SelectItem>
+                      <SelectItem value="direct">Direct (ignores armor)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+                {!(interposeShield && canInterpose) && damageLocation !== 'direct' && (
+                  <Select value={damageKind} onValueChange={(v) => setDamageKind(v as AttackKind)}>
+                    <SelectTrigger className="w-32" aria-label="Attack kind"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {ATTACK_KINDS.map((k) => (
+                        <SelectItem key={k} value={k}>{ATTACK_KIND_LABELS[k]}</SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 )}

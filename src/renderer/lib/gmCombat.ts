@@ -1,0 +1,165 @@
+// #472: GM chat combat changes go through the server routes (`/damage`, `/heal`, `/repair-armor`), never a client HP
+// delta. GM output is untrusted: exact field strings, integer checks, invented caps (1 damage call and 4 `combat.*`
+// calls per message, amounts <= GM_MAX_AMOUNT), fixed texts, and a route refusal shown only when it is one of the
+// shared DAMAGE_ROUTE_ERRORS texts.
+import type { MechanicsBlock } from '@shared/types/chat';
+import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
+import type { CombatResult, HealResult, RepairResult } from '@shared/types/combat';
+import { ApiError } from '@/lib/api';
+import { injuryNameText } from '@/lib/damageText';
+
+export const GM_COMBAT_ERRORS = {
+  LOCATION: 'GM hit location must be head or body',
+  NOT_INTEGER: 'GM change must be a non-zero whole number',
+  UNKNOWN_FIELD: 'Unknown combat change',
+  TOO_MANY: 'Too many combat changes in one message',
+  TOO_LARGE: 'GM change is larger than 50',
+  NO_CAMPAIGN: 'This message belongs to another campaign',
+  RATE_LIMITED: 'Rate limited',
+  FAILED: 'Change failed',
+} as const;
+
+export const GM_COMBAT_NOTES = {
+  ARMOR_IGNORED: 'Armor loss ignored: the app applies armor ablation',
+  DELTA_IGNORED: 'HP and armor changes ignored: the app applies the hit',
+  DAMAGE_ON_MISS: 'Damage ignored: the roll missed',
+} as const;
+
+/** Invented cap (no CPR hit or heal from one GM message reaches it); the player's own routes allow 0-1000. */
+export const GM_MAX_AMOUNT = 50;
+/** Invented cap on `combat.*` route calls per message. */
+export const GM_MAX_COMBAT_CALLS = 4;
+
+export type GmCombatPath = '/api/game/damage' | '/api/game/heal' | '/api/game/repair-armor';
+
+export interface GmCombatCall {
+  path: GmCombatPath;
+  body: { amount: number; location?: 'head' | 'body' };
+}
+
+export interface GmCombatOutcome {
+  kind: 'applied' | 'refused' | 'note';
+  text: string;
+}
+
+const refused = (text: string): GmCombatOutcome => ({ kind: 'refused', text });
+const note = (text: string): GmCombatOutcome => ({ kind: 'note', text });
+
+const isCombatField = (field: string): boolean => field.toLowerCase().startsWith('combat.');
+
+/** GM hit location: `head`, or `body`/`torso`/`chest` (trimmed, any case); anything else is refused. */
+function gmLocation(raw: string): 'head' | 'body' | null {
+  const v = raw.trim().toLowerCase();
+  if (v === 'head') return 'head';
+  if (v === 'body' || v === 'torso' || v === 'chest') return 'body';
+  return null;
+}
+
+/** A non-zero integer within the GM cap, else the refusal text. */
+function gmAmount(n: number): number | string {
+  if (!Number.isInteger(n) || n === 0) return GM_COMBAT_ERRORS.NOT_INTEGER;
+  if (Math.abs(n) > GM_MAX_AMOUNT) return GM_COMBAT_ERRORS.TOO_LARGE;
+  return Math.abs(n);
+}
+
+/**
+ * Turn a validated MECHANICS block into bounded route calls plus local results. With a `damage` block (a Melee or
+ * Ranged Attack hit, raw damage before armor) every `combat.*` mutation is ignored; on a MISS the damage is ignored too.
+ */
+export function planGmCombat(block: MechanicsBlock): { calls: GmCombatCall[]; results: GmCombatOutcome[] } {
+  const calls: GmCombatCall[] = [];
+  const results: GmCombatOutcome[] = [];
+  const combat = (block.state_mutations ?? []).filter((m) => isCombatField(m.field));
+
+  if (block.damage !== undefined) {
+    if (block.roll?.result === 'MISS') {
+      results.push(note(GM_COMBAT_NOTES.DAMAGE_ON_MISS));
+    } else {
+      const location = gmLocation(block.damage.location);
+      const amount = block.damage.amount > 0 ? gmAmount(block.damage.amount) : GM_COMBAT_ERRORS.NOT_INTEGER;
+      if (location === null) results.push(refused(GM_COMBAT_ERRORS.LOCATION));
+      else if (typeof amount === 'string') results.push(refused(amount));
+      else calls.push({ path: '/api/game/damage', body: { amount, location } });
+    }
+    if (combat.length > 0) results.push(note(GM_COMBAT_NOTES.DELTA_IGNORED));
+    return { calls, results };
+  }
+
+  combat.forEach((m, i) => {
+    if (i >= GM_MAX_COMBAT_CALLS) {
+      results.push(refused(GM_COMBAT_ERRORS.TOO_MANY));
+      return;
+    }
+    const armor = m.field === 'combat.armorHead.current' ? 'head'
+      : m.field === 'combat.armorBody.current' ? 'body' : null;
+    if ((m.field !== 'combat.hp' && armor === null) || m.delta === undefined) {
+      results.push(refused(GM_COMBAT_ERRORS.UNKNOWN_FIELD));
+      return;
+    }
+    const amount = gmAmount(m.delta);
+    if (typeof amount === 'string') {
+      results.push(refused(amount));
+      return;
+    }
+    if (armor !== null) {
+      if (m.delta < 0) results.push(note(GM_COMBAT_NOTES.ARMOR_IGNORED));
+      else calls.push({ path: '/api/game/repair-armor', body: { location: armor, amount } });
+      return;
+    }
+    calls.push(m.delta < 0
+      ? { path: '/api/game/damage', body: { amount } }
+      : { path: '/api/game/heal', body: { amount } });
+  });
+  return { calls, results };
+}
+
+const num = (v: unknown): string => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '?');
+
+function appliedText(call: GmCombatCall, res: unknown): string {
+  if (call.path === '/api/game/repair-armor') {
+    const r = (res ?? {}) as Partial<RepairResult>;
+    return `${call.body.location === 'head' ? 'Head' : 'Body'} SP ${num(r.sp_after)}`;
+  }
+  const r = (res ?? {}) as Partial<CombatResult & HealResult>;
+  let text = `HP ${num(r.hp_before)} → ${num(r.hp_after)}`;
+  const injury = r.critical_injury && typeof r.critical_injury.name === 'string'
+    ? injuryNameText(r.critical_injury.name) : '';
+  if (injury) text += `, Critical Injury: ${injury}`;
+  return text;
+}
+
+const ROUTE_TEXTS: ReadonlySet<string> = new Set(Object.values(DAMAGE_ROUTE_ERRORS));
+
+export type GmPost = (path: string, body: Record<string, unknown>) => Promise<unknown>;
+
+/**
+ * Run the planned calls in order. A refusal shows its text only when it is a DAMAGE_ROUTE_ERRORS text, else
+ * `Change failed`. The first 429 stops the batch with one `Rate limited` line.
+ */
+export async function runGmCombat(campaignId: string, calls: GmCombatCall[], post: GmPost): Promise<GmCombatOutcome[]> {
+  const out: GmCombatOutcome[] = [];
+  for (const call of calls) {
+    try {
+      const res = await post(call.path, { campaign_id: campaignId, ...call.body });
+      out.push({ kind: 'applied', text: appliedText(call, res) });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        out.push(refused(GM_COMBAT_ERRORS.RATE_LIMITED));
+        break;
+      }
+      out.push(refused(err instanceof ApiError && ROUTE_TEXTS.has(err.message) ? err.message : GM_COMBAT_ERRORS.FAILED));
+    }
+  }
+  return out;
+}
+
+/** Plan, then run: route outcomes first, then the local refusals and notes. */
+export async function applyGmCombat(campaignId: string, block: MechanicsBlock, post: GmPost): Promise<GmCombatOutcome[]> {
+  const { calls, results } = planGmCombat(block);
+  return [...await runGmCombat(campaignId, calls, post), ...results];
+}
+
+/** True when the block holds anything GM combat handles (a `damage` block or a `combat.*` mutation). */
+export function hasGmCombat(block: MechanicsBlock): boolean {
+  return block.damage !== undefined || (block.state_mutations ?? []).some((m) => isCombatField(m.field));
+}

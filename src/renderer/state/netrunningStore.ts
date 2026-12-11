@@ -62,6 +62,14 @@ function syncGMContext(state: NetrunState | null): void {
   }
 }
 
+/**
+ * #472: Black ICE brain damage and Cyberdeck fire are written to the saved HP by the server, in the same write as the
+ * dive. The HP display re-reads the combat status after each action that can hurt the player; no client delta.
+ */
+function refreshPlayerHp(campaignId: string): void {
+  void useCombatStore.getState().fetchStatus(campaignId);
+}
+
 export const useNetrunningStore = create<NetrunningState>((set) => ({
   state: null,
   lastRoll: null,
@@ -125,18 +133,11 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   fetchState: async (campaignId) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
-      const prevBrainDmg = useNetrunningStore.getState().state?.brain_damage ?? 0;
       const data = await apiClient.get<{ state: NetrunState | null }>(
         `/api/netrunning/status/${campaignId}`
       );
       set({ state: data.state, loading: false });
       syncGMContext(data.state);
-      // Brain damage = direct HP loss in CPR — sync delta to the combat/character HP tracker
-      const newBrainDmg = data.state?.brain_damage ?? 0;
-      const delta = newBrainDmg - prevBrainDmg;
-      if (delta > 0) {
-        useCombatStore.getState().applyPlayerStatusDelta('combat.hp', -delta);
-      }
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -151,6 +152,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       set({ state: data.netrun_state, loading: false, generatedFloors: null });
       syncGMContext(data.netrun_state);
+      refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), iceDataMissing: isIceDataMissingError(err), loading: false });
     }
@@ -193,6 +195,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       set({ state: data.netrun_state, loading: false });
       syncGMContext(data.netrun_state);
+      refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -207,6 +210,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       set({ state: data.netrun_state, loading: false });
       syncGMContext(data.netrun_state);
+      refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -249,6 +253,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       set({ state: data.state, lastRoll, loading: false });
       syncGMContext(data.state);
+      refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), loading: false });
     }

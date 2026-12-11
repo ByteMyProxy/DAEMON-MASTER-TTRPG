@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import type { NetrunState } from '@shared/types/netrun'
 import { useCombatStore } from '@/state/combatStore'
@@ -25,8 +26,13 @@ interface DiveStatusBarProps {
   onExtinguishFire?: () => void
 }
 
-export function DiveStatusBar({ state, onJackOut, onEndTurn, onExtinguishFire }: DiveStatusBarProps) {
+export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtinguishFire }: DiveStatusBarProps) {
   const combatHp = useCombatStore((s) => s.status?.hp)
+  const fetchStatus = useCombatStore((s) => s.fetchStatus)
+  // #472: HP is the saved character HP (the server writes brain damage and fire to it); read it on mount and jack-in
+  useEffect(() => {
+    void fetchStatus(campaignId)
+  }, [fetchStatus, campaignId, state.active])
   const visitedFloors = state.visited_floors ?? [state.current_floor]
   const hasHiddenFloors = state.floors.some((f, i) =>
     i !== state.current_floor &&
@@ -87,19 +93,17 @@ export function DiveStatusBar({ state, onJackOut, onEndTurn, onExtinguishFire }:
 
       <div className="h-3 w-px bg-[#152233]" />
 
-      {/* Brain Damage — reads from combat HP tracker (brain damage = direct HP loss in CPR) */}
+      {/* HP: the saved character HP from the combat status (brain damage and fire are written there, #472) */}
       <div className="flex items-center gap-1.5 min-w-[140px]">
         <span className="text-[#4A7A9A] tracking-[0.1em] uppercase">HP</span>
         <span className="text-[#FF2040] font-semibold">
-          {combatHp?.current ?? (40 - state.brain_damage)} / {combatHp?.max ?? 40}
+          {combatHp ? `${combatHp.current} / ${combatHp.max}` : '—'}
         </span>
-        <div className="w-16">
-          <RezBar
-            current={combatHp?.current ?? (40 - state.brain_damage)}
-            max={combatHp?.max ?? 40}
-            color="#FF2040"
-          />
-        </div>
+        {combatHp && (
+          <div className="w-16">
+            <RezBar current={combatHp.current} max={combatHp.max} color="#FF2040" />
+          </div>
+        )}
       </div>
 
       {/* Status Effects */}

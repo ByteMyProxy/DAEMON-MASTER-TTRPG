@@ -160,7 +160,9 @@ describe('critical injuries', () => {
     // 3d6 [2,3,4] = 9 through; Mortally Wounded => injury 2d6 [3,4] = 7 => body roll 7.
     const r = await npcAttacksPlayer(service, id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, seq([8, 2, 3, 4, 3, 4]));
     expect(r.critical_injury!.name).toBe(B(7));
-    expect(r.damage!.bonus_damage).toBe(0);
+    // #472 (A8): the Mortally Wounded Critical Injury deals its 5 Bonus Damage too (Core p.188, FAQ p.5); HP floors at 0
+    expect(r.damage!.bonus_damage).toBe(5);
+    expect(r.hp_after).toBe(0);
     expect((await character(id)).death_save_penalty).toBe(1);
   });
 

@@ -74,9 +74,9 @@ export class ConsequenceService {
 
   private validateAndWrite(state: WorldState): WorldState {
     if (!validateWorldState(state)) {
-      throw new ValidationError(
-        `Invalid world state: ${ajv.errorsText(validateWorldState.errors)}`,
-      );
+      // Ajv detail stays in the server log; the client gets fixed text
+      console.error('[consequences] world state invalid', ajv.errorsText(validateWorldState.errors));
+      throw new ValidationError('Invalid world state');
     }
     return state;
   }

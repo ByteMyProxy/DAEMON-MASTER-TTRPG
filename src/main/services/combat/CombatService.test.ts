@@ -241,10 +241,10 @@ describe('CombatService', () => {
   });
 
   describe('NaN/Infinity guards', () => {
-    it('guards against NaN in damage', async () => {
+    it('refuses NaN damage and leaves HP on disk unchanged (#472)', async () => {
       const campaign = await createCampaignWithCharacter(40);
-      const result = await service.applyDamage(campaign.id, NaN);
-      expect(Number.isFinite(result.hp_after)).toBe(true);
+      await expect(service.applyDamage(campaign.id, NaN)).rejects.toThrow('Invalid damage amount');
+      expect((await service.getStatus(campaign.id)).hp.current).toBe(40);
     });
   });
 });

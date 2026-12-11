@@ -1,0 +1,140 @@
+// #472 (S1, S4): a committed GM message's fences are dispatched once per message id, GM combat runs only for the
+// message's own (active) campaign, a message of another campaign dispatches no fence, and at most 3 NETRUN_ACTION
+// fences run.
+import { describe, it, expect, vi } from 'vitest';
+import type { ChatMessage } from '@shared/types/chat';
+import { dispatchCommittedMessage, MAX_NETRUN_ACTIONS_PER_MESSAGE } from './chatDispatch';
+import type { ChatDispatchDeps } from './chatDispatch';
+import { GM_COMBAT_ERRORS } from './gmCombat';
+
+const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
+const OTHER = '22222222-2222-4222-8222-222222222222';
+
+const fence = (name: string, body: unknown) => `<!--${name}\n${JSON.stringify(body)}\n${name}-->`;
+
+const mechanics = fence('MECHANICS', {
+  roll: { skill: '[EXAMPLE] Handgun', base: 17, dv: 15, result: 'HIT' },
+  damage: { amount: 8, location: 'body' },
+  state_mutations: [{ field: 'character.money', delta: 50 }, { field: 'reputation.base', delta: 1 }],
+});
+const netrun = (n: number) => Array.from({ length: n }, () => fence('NETRUN_ACTION', { action: 'end_turn', payload: {} })).join('\n');
+const diveLog = fence('DIVE_LOG', { type: 'ice_encounter', floor: '1', turn: 1, detail: '[EXAMPLE] a wall', success: false });
+const lootLog = fence('LOOT_LOG', { type: 'data', target: '[EXAMPLE] data shard', summary: '[EXAMPLE] files', value_tier: null, hot: false });
+const mention = fence('NPC_MENTION', { name: '[EXAMPLE] Fixer' });
+const allFences = `Narration.\n${mechanics}\n${netrun(1)}\n${diveLog}\n${lootLog}\n${mention}`;
+
+function message(id: string, content: string, campaign = CAMPAIGN): ChatMessage {
+  return { id, campaign_id: campaign, session_id: 's', role: 'assistant', content, created_at: '2026-01-01T00:00:00Z' };
+}
+
+function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
+  return {
+    dispatched: new Set<string>(),
+    activeCampaignId: CAMPAIGN,
+    mechanics: vi.fn(),
+    runCombat: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'HP 30 → 22' }]),
+    onCombatOutcomes: vi.fn(),
+    netrunAction: vi.fn().mockResolvedValue(undefined),
+    post: vi.fn().mockResolvedValue({}),
+    createNpc: vi.fn(),
+    other: vi.fn(),
+    ...over,
+  };
+}
+
+describe('dispatchCommittedMessage (#472)', () => {
+  it('dispatching the same message three times calls each dep once in total', async () => {
+    const d = deps();
+    const msg = message('m1', `Narration.\n${mechanics}\n${netrun(1)}\n${diveLog}\n${mention}`);
+    // first commit, then a loadHistory and a snapshot restore re-set `messages` with the same last id
+    for (let i = 0; i < 3; i++) await dispatchCommittedMessage(msg, d);
+    expect(d.mechanics).toHaveBeenCalledTimes(1);
+    expect(d.runCombat).toHaveBeenCalledTimes(1);
+    expect(d.runCombat).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ damage: { amount: 8, location: 'body' } }));
+    expect(d.onCombatOutcomes).toHaveBeenCalledTimes(1);
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('m1', [{ kind: 'applied', text: 'HP 30 → 22' }]);
+    expect(d.netrunAction).toHaveBeenCalledTimes(1);
+    expect(d.post).toHaveBeenCalledTimes(1);
+    expect(d.post).toHaveBeenCalledWith(`/api/netrunning/${CAMPAIGN}/dive-log`, expect.any(Object));
+    expect(d.createNpc).toHaveBeenCalledTimes(1);
+    expect(d.other).toHaveBeenCalledTimes(1);
+  });
+
+  it('a different message id dispatches again', async () => {
+    const d = deps();
+    await dispatchCommittedMessage(message('m1', mechanics), d);
+    await dispatchCommittedMessage(message('m2', mechanics), d);
+    expect(d.mechanics).toHaveBeenCalledTimes(2);
+    expect(d.runCombat).toHaveBeenCalledTimes(2);
+  });
+
+  it('a message of another campaign calls no dep and records NO_CAMPAIGN', async () => {
+    const d = deps({ activeCampaignId: OTHER });
+    await dispatchCommittedMessage(message('m1', allFences, CAMPAIGN), d);
+    for (const dep of [d.mechanics, d.runCombat, d.netrunAction, d.post, d.createNpc, d.other]) {
+      expect(dep).not.toHaveBeenCalled();
+    }
+    expect(d.onCombatOutcomes).toHaveBeenCalledTimes(1);
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('m1', [{ kind: 'refused', text: GM_COMBAT_ERRORS.NO_CAMPAIGN }]);
+    expect(d.dispatched.has('m1')).toBe(true);
+  });
+
+  it('no active campaign calls no dep and records NO_CAMPAIGN', async () => {
+    const d = deps({ activeCampaignId: null });
+    await dispatchCommittedMessage(message('m1', allFences), d);
+    for (const dep of [d.mechanics, d.runCombat, d.netrunAction, d.post, d.createNpc, d.other]) {
+      expect(dep).not.toHaveBeenCalled();
+    }
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('m1', [{ kind: 'refused', text: GM_COMBAT_ERRORS.NO_CAMPAIGN }]);
+    expect(d.dispatched.has('m1')).toBe(true);
+  });
+
+  it("a message of the active campaign calls each dep once with the message's campaign", async () => {
+    const d = deps();
+    const msg = message('m1', allFences);
+    await dispatchCommittedMessage(msg, d);
+    expect(d.mechanics).toHaveBeenCalledTimes(1);
+    expect(d.mechanics).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ state_mutations: expect.any(Array) }));
+    expect(d.runCombat).toHaveBeenCalledTimes(1);
+    expect(d.runCombat).toHaveBeenCalledWith(CAMPAIGN, expect.any(Object));
+    expect(d.onCombatOutcomes).toHaveBeenCalledTimes(1);
+    expect(d.netrunAction).toHaveBeenCalledTimes(1);
+    expect(d.post).toHaveBeenCalledTimes(2);
+    expect(d.post).toHaveBeenCalledWith(`/api/netrunning/${CAMPAIGN}/dive-log`, expect.any(Object));
+    expect(d.post).toHaveBeenCalledWith(`/api/netrunning/${CAMPAIGN}/loot-log`, expect.any(Object));
+    expect(d.createNpc).toHaveBeenCalledTimes(1);
+    expect(d.createNpc).toHaveBeenCalledWith(CAMPAIGN, expect.objectContaining({ name: '[EXAMPLE] Fixer' }));
+    expect(d.other).toHaveBeenCalledTimes(1);
+    expect(d.other).toHaveBeenCalledWith(msg, CAMPAIGN);
+  });
+
+  it(`a message with 5 NETRUN_ACTION fences dispatches ${MAX_NETRUN_ACTIONS_PER_MESSAGE}`, async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const d = deps();
+    await dispatchCommittedMessage(message('m1', netrun(5)), d);
+    expect(d.netrunAction).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('an invalid MECHANICS block runs neither mechanics nor combat', async () => {
+    const d = deps();
+    await dispatchCommittedMessage(message('m1', fence('MECHANICS', { damage: { amount: 8, location: 'body', armor_remaining: 'x' } })), d);
+    expect(d.mechanics).not.toHaveBeenCalled();
+    expect(d.runCombat).not.toHaveBeenCalled();
+  });
+
+  it('a block without combat changes does not call runCombat', async () => {
+    const d = deps();
+    await dispatchCommittedMessage(message('m1', fence('MECHANICS', { state_mutations: [{ field: 'character.money', delta: 5 }] })), d);
+    expect(d.mechanics).toHaveBeenCalledTimes(1);
+    expect(d.runCombat).not.toHaveBeenCalled();
+    expect(d.onCombatOutcomes).not.toHaveBeenCalled();
+  });
+
+  it('a failed combat run shows Change failed', async () => {
+    const d = deps({ runCombat: vi.fn().mockRejectedValue(new Error('x')) });
+    await dispatchCommittedMessage(message('m1', mechanics), d);
+    expect(d.onCombatOutcomes).toHaveBeenCalledWith('m1', [{ kind: 'refused', text: GM_COMBAT_ERRORS.FAILED }]);
+  });
+});

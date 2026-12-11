@@ -1,0 +1,22 @@
+// #472: `damage.armor_remaining` is optional in the MECHANICS schema (the server applies armor itself).
+import { describe, it, expect } from 'vitest';
+import { validateMechanicsBlock } from './chat';
+
+describe('mechanicsBlockSchema damage (#472)', () => {
+  it('accepts a damage block without armor_remaining', () => {
+    expect(validateMechanicsBlock({ damage: { amount: 8, location: 'body' } })).toBe(true);
+  });
+
+  it('accepts a numeric armor_remaining', () => {
+    expect(validateMechanicsBlock({ damage: { amount: 8, location: 'body', armor_remaining: 4 } })).toBe(true);
+  });
+
+  it("rejects armor_remaining: 'x'", () => {
+    expect(validateMechanicsBlock({ damage: { amount: 8, location: 'body', armor_remaining: 'x' } })).toBe(false);
+  });
+
+  it('still requires amount and location', () => {
+    expect(validateMechanicsBlock({ damage: { location: 'body' } })).toBe(false);
+    expect(validateMechanicsBlock({ damage: { amount: 8 } })).toBe(false);
+  });
+});
