@@ -9,9 +9,9 @@ import { InventoryService } from './InventoryService.js';
 import { CharacterManager } from '../character/CharacterManager.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { ValidationError } from '../../../shared/errors.js';
-import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
+import { CREATION_ERRORS, CREATION_MAX_ROWS } from '../../../shared/schemas/moneyLimits.js';
 import {
-  SYNTHETIC_CORE, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
+  SYNTHETIC_CORE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -95,6 +95,14 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     const err = await cm.create({ data: makeChar({ gear: [tool(PRICEY.name)] }) }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ValidationError);
     expect((err as Error).message).toBe(CREATION_ERRORS.BUDGET);
+    expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
+  });
+
+  it('#474 review: more than CREATION_MAX_ROWS seeded rows is refused with fixed text and nothing is written', async () => {
+    const entries = Math.floor(CREATION_MAX_ROWS / 10) + 1;
+    const gear = Array.from({ length: entries }, () => ({ name: SYN_ATTACHMENT.name, cost: 0, category: 'Weapon Attachment', quantity: 10 }));
+    const before = ['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count);
+    await expect(cm.create({ data: makeChar({ gear }) })).rejects.toThrow(CREATION_ERRORS.TOO_MANY_ITEMS);
     expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
   });
 

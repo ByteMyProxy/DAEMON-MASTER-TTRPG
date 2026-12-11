@@ -1,9 +1,17 @@
 import {
-  getArmor, getCyberware, getFashion, getGear, getNetrunnerPrograms, getWeapons,
+  getAmmunition, getArmor, getCyberware, getFashion, getGear, getNetrunnerPrograms, getWeaponAttachments, getWeapons,
 } from '@shared/data/GameDataLoader';
+import { ammoRoundsPerPurchase, ammoUnitText, purchasableAmmoTypes } from '@shared/data/ammoUnit';
+import type { CartItem } from '@/state/cartStore';
 
 export interface CatalogEntry {
   itemKey: string;
+  /** #474: unique per list line: `itemKey|ammoType` for ammunition (one entry per purchasable type), else itemKey. */
+  lineKey: string;
+  /** #474: ammunition type of an ammo entry. */
+  ammoType?: string;
+  /** #474: fixed unit text of an ammo entry ('per 10 rounds' or 'each'). */
+  unitText?: string;
   name: string;
   cost: number;
   category: string;
@@ -35,7 +43,7 @@ export interface CatalogData {
 
 // Catalog categories that have a cost field and are purchaseable
 export const PURCHASEABLE_CATEGORIES = [
-  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion',
+  'weapons', 'armor', 'gear', 'cyberware', 'programs', 'fashion', 'ammunition', 'weapon-attachments',
 ];
 
 /** #254: the purchasable categories of the shared, validated catalog snapshot (no separate /api/catalog fetch). */
@@ -48,6 +56,8 @@ export function snapshotCategories(): CatalogData {
     cyberware: rows(getCyberware()),
     programs: rows(getNetrunnerPrograms()),
     fashion: rows(getFashion()),
+    ammunition: rows(getAmmunition()),
+    'weapon-attachments': rows(getWeaponAttachments()),
   };
 }
 
@@ -77,47 +87,108 @@ export function buildCatalogEntries(catalogData: CatalogData): CatalogEntry[] {
       const cost = normalizeCost(item);
       if (cost <= 0) continue;
       const itemKey = `${category}:${name.toLowerCase()}`;
-      if (seen.has(itemKey)) continue;
-      seen.add(itemKey);
-      const covers = category === 'armor' && Array.isArray(item.covers)
-        ? (item.covers as unknown[]).filter((v): v is 'head' | 'body' => v === 'head' || v === 'body')
-        : undefined;
-      const is_set = category === 'armor' && item.is_set === true ? true : undefined;
-      const description = typeof item.description === 'string' ? item.description : undefined;
-      entries.push({
-        itemKey,
-        name,
-        cost,
-        category,
-        ...(typeof item.source === 'string' ? { source: item.source } : {}),
-        availability: normalizeAvailability(item),
-        covers,
-        is_set,
-        description,
-        // weapons
-        ...(category === 'weapons' && {
-          damage: typeof item.damage === 'string' ? item.damage : undefined,
-          rof: typeof item.rof === 'number' ? item.rof : undefined,
-        }),
-        // armor
-        ...(category === 'armor' && {
-          sp: typeof item.sp === 'number' ? item.sp : undefined,
-          hp: typeof item.hp === 'number' ? item.hp : undefined,
-        }),
-        // cyberware
-        ...(category === 'cyberware' && {
-          humanity_loss: typeof item.humanity_loss === 'string' ? item.humanity_loss : undefined,
-          install: typeof item.install === 'string' ? item.install : undefined,
-          cyberware_type: typeof item.type === 'string' ? item.type : undefined,
-          foundational: item.foundational === true ? true : undefined,
-          slots_provided: typeof item.slots_provided === 'number' ? item.slots_provided : undefined,
-          slot_cost: typeof item.slot_cost === 'number' ? item.slot_cost : undefined,
-          requires: typeof item.requires === 'string' ? item.requires : undefined,
-          max_per_character: typeof item.max_per_character === 'number' ? item.max_per_character : undefined,
-          paired: item.paired === true ? true : undefined,
-        }),
-      });
+      // #474: an ammo row is one line per purchasable type (none -> no line, #252); any other row is one line.
+      const lines: Array<{ lineKey: string; ammoType?: string; unitText?: string }> = category === 'ammunition'
+        ? purchasableAmmoTypes(item).map(t => ({
+            lineKey: `${itemKey}|${t}`, ammoType: t, unitText: ammoUnitText(ammoRoundsPerPurchase(item, t)!),
+          }))
+        : [{ lineKey: itemKey }];
+      for (const line of lines) {
+        if (seen.has(line.lineKey)) continue;
+        seen.add(line.lineKey);
+        const covers = category === 'armor' && Array.isArray(item.covers)
+          ? (item.covers as unknown[]).filter((v): v is 'head' | 'body' => v === 'head' || v === 'body')
+          : undefined;
+        const is_set = category === 'armor' && item.is_set === true ? true : undefined;
+        const description = typeof item.description === 'string' ? item.description : undefined;
+        entries.push({
+          itemKey,
+          ...line,
+          name,
+          cost,
+          category,
+          ...(typeof item.source === 'string' ? { source: item.source } : {}),
+          availability: normalizeAvailability(item),
+          covers,
+          is_set,
+          description,
+          // weapons
+          ...(category === 'weapons' && {
+            damage: typeof item.damage === 'string' ? item.damage : undefined,
+            rof: typeof item.rof === 'number' ? item.rof : undefined,
+          }),
+          // armor
+          ...(category === 'armor' && {
+            sp: typeof item.sp === 'number' ? item.sp : undefined,
+            hp: typeof item.hp === 'number' ? item.hp : undefined,
+          }),
+          // cyberware
+          ...(category === 'cyberware' && {
+            humanity_loss: typeof item.humanity_loss === 'string' ? item.humanity_loss : undefined,
+            install: typeof item.install === 'string' ? item.install : undefined,
+            cyberware_type: typeof item.type === 'string' ? item.type : undefined,
+            foundational: item.foundational === true ? true : undefined,
+            slots_provided: typeof item.slots_provided === 'number' ? item.slots_provided : undefined,
+            slot_cost: typeof item.slot_cost === 'number' ? item.slot_cost : undefined,
+            requires: typeof item.requires === 'string' ? item.requires : undefined,
+            max_per_character: typeof item.max_per_character === 'number' ? item.max_per_character : undefined,
+            paired: item.paired === true ? true : undefined,
+          }),
+          // weapon attachments (#474)
+          ...(category === 'weapon-attachments' && {
+            slot_cost: typeof item.slot_cost === 'number' ? item.slot_cost : undefined,
+          }),
+        });
+      }
     }
   }
   return entries.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** A cart line as the cart store takes it (quantity is set by the store). */
+export type CartLine = Omit<CartItem, 'quantity'>;
+
+/** A stored wishlist row (`item_data` is the catalog row JSON at the time it was wishlisted). */
+export interface WishlistRow {
+  item_key: string;
+  item_name: string;
+  item_data: string;
+}
+
+/**
+ * #474 A1: the cart line for a wishlist row. The wishlist is per catalog row and has no ammo type, so an ammunition
+ * row goes into the cart only when it has exactly one purchasable type; otherwise (0 or 2+ types, or unreadable
+ * item_data) the player chooses the type in the Market. Any other row: cost and category from item_data (defaults
+ * 0 / 'gear'); paired cyberware as a two-copy pair, as from the catalog (#288).
+ */
+export function wishlistCartLine(item: WishlistRow): { line: CartLine } | { chooseType: true } {
+  let data: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(item.item_data);
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) data = parsed as Record<string, unknown>;
+  } catch { /* data stays null */ }
+  const cost = data !== null && typeof data.cost === 'number' ? data.cost : 0;
+  if (item.item_key.startsWith('ammunition:')) {
+    const types = data === null ? [] : purchasableAmmoTypes(data);
+    if (types.length !== 1) return { chooseType: true };
+    const t = types[0];
+    return {
+      line: {
+        itemKey: item.item_key, lineKey: `${item.item_key}|${t}`, name: item.item_name, cost, category: 'ammunition',
+        ammoType: t, unitText: ammoUnitText(ammoRoundsPerPurchase(data!, t)!),
+      },
+    };
+  }
+  let category = 'gear';
+  if (data !== null && typeof data.category === 'string') category = data.category;
+  else if (data !== null && typeof data.type === 'string') category = data.type;
+  const paired = item.item_key.startsWith('cyberware:') && data !== null && data.paired === true;
+  return {
+    line: { itemKey: item.item_key, lineKey: item.item_key, name: item.item_name, cost, category, ...(paired && { paired: true }) },
+  };
+}
+
+/** The checkout payload of the cart lines: only itemKey, quantity and (ammo lines) ammoType. */
+export function checkoutLines(items: readonly Pick<CartItem, 'itemKey' | 'quantity' | 'ammoType'>[]): Array<{ itemKey: string; quantity: number; ammoType?: string }> {
+  return items.map(i => ({ itemKey: i.itemKey, quantity: i.quantity, ...(i.ammoType !== undefined && { ammoType: i.ammoType }) }));
 }

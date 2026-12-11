@@ -13,9 +13,11 @@ import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
 import { isShield } from './shields.js';
 import { seededInstallColumns } from './cyberwareInstall.js';
 import { unpricedKey } from './unpricedKey.js';
+import { ammoRoundsPerPurchase } from './ammoUnit.js';
+import { CHECKOUT_MAX_QUANTITY } from '../schemas/checkoutLimits.js';
 import { allowedArmorSlots, type ArmorSlot } from '../combat/armorSources.js';
 import { EQUIPMENT_BUDGET, FASHION_BUDGET } from '../schemas/moneyLimits.js';
-import type { CharacterArmor, CyberpunkCharacter } from '../types/character.js';
+import type { CharacterArmor, CyberpunkCharacter, GearItem } from '../types/character.js';
 
 /** Catalog lookup by `<category>:<name>` key (GameDataService.getItemByKey). */
 export type CreationLookup = (key: string) => { item: Record<string, unknown>; catalogCategory: string } | undefined;
@@ -39,18 +41,45 @@ export interface ResolvedPurchase {
   bucket: PurchaseBucket;
   /** The matched catalog row (read-only), null when unpriced. */
   catalogItem: Record<string, unknown> | null;
+  /** #474: purchases this row holds (inventory `quantity`); `price` is per purchase. 1 except catalog ammunition. */
+  quantity: number;
 }
 
 /** The fixed 400 for a wizard shield the catalog does not list (the create is refused, never dropped). */
 export const UNKNOWN_SHIELD_ERROR = 'Selected shield is not in the catalog. Choose the shield again.';
 
 /**
- * Bucket table (#474 extension point): the catalog categories a gear/fashion entry is tried in, in order. The first
+ * Bucket table: the catalog categories a gear/fashion entry is tried in, in order. The first
  * category whose `getItemByKey` resolves wins; the row is stored under that category.
  */
 const GEAR_ORDER = ['gear', 'programs', 'weapons', 'armor', 'cyberware', 'fashion', 'vehicles'] as const;
 const PROGRAM_ORDER = ['programs', 'gear', 'weapons', 'armor', 'cyberware', 'fashion', 'vehicles'] as const;
 const FASHION_ORDER = ['fashion', ...GEAR_ORDER.filter(c => c !== 'fashion')] as const;
+
+/** #474: wizard gear-entry categories of the two new purchasable catalog categories. */
+export const CREATION_AMMO_CATEGORY = 'Ammunition';
+export const CREATION_ATTACHMENT_CATEGORY = 'Weapon Attachment';
+/** #474: own lists (not appended to GEAR_ORDER, so existing gear names never re-route). */
+export const AMMO_ORDER = ['ammunition'] as const;
+export const ATTACHMENT_ORDER = ['weapon-attachments'] as const;
+/** An attachment the attachment list lacks is tried as plain gear (A2). */
+const ATTACHMENT_FALLBACK_ORDER = [...ATTACHMENT_ORDER, ...GEAR_ORDER] as const;
+
+const ownField = (e: object, k: string): unknown =>
+  (Object.prototype.hasOwnProperty.call(e, k) ? (e as Record<string, unknown>)[k] : undefined);
+
+/** An `Ammunition` entry that carries a type takes the ammunition path; without one it is plain gear (A2). */
+const isAmmoEntry = (e: GearItem): boolean => e.category === CREATION_AMMO_CATEGORY && ownField(e, 'ammo_type') !== undefined;
+
+/**
+ * #474 S1: purchases of a wizard gear entry. Only an ammunition entry (with a type) or an attachment entry reads its
+ * `quantity`, and only an integer 1-10 counts; anything else (and every other entry) is 1.
+ */
+export function creationQty(e: GearItem): number {
+  if (!isAmmoEntry(e) && e.category !== CREATION_ATTACHMENT_CATEGORY) return 1;
+  const q = ownField(e, 'quantity');
+  return typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= CHECKOUT_MAX_QUANTITY ? q : 1;
+}
 
 /** Inventory item_category of a catalog category. */
 const rowCategory = (catalogCategory: string): string => (catalogCategory === 'weapons' ? 'weapon' : catalogCategory);
@@ -97,7 +126,7 @@ function resolveWeapons(data: CyberpunkCharacter, lookup: CreationLookup, out: R
     out.push({
       key: match ? key : unpricedKey('weapons', weapon.name), name: weapon.name, category: 'weapon', itemJson,
       price: match ? priceOf(match) : null, pool: 'equipment', equipped: equipped ? 1 : 0, slot: null, bucket: 'weapons',
-      catalogItem: match,
+      catalogItem: match, quantity: 1,
     });
   }
 }
@@ -153,7 +182,7 @@ function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: Res
     out.push({
       key: item ? `armor:${entry.name}` : unpricedKey('armor', entry.name), name: entry.name, category: 'armor', itemJson,
       price: item ? priceOf(item) : null, pool: 'equipment', equipped: held ? 0 : 1, slot, bucket: 'armor',
-      catalogItem: item,
+      catalogItem: item, quantity: 1,
     });
   }
 
@@ -167,7 +196,7 @@ function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: Res
       const name = catalogName(hit.item, shieldName);
       out.push({
         key: `armor:${name}`, name, category: 'armor', itemJson: shieldJson, price: priceOf(hit.item), pool: 'equipment',
-        equipped: 0, slot: null, bucket: 'shield', catalogItem: hit.item,
+        equipped: 0, slot: null, bucket: 'shield', catalogItem: hit.item, quantity: 1,
       });
     }
   }
@@ -190,7 +219,7 @@ function resolveCyberware(data: CyberpunkCharacter, lookup: CreationLookup, out:
     out.push({
       key: match ? key : unpricedKey('cyberware', cw.name), name: cw.name, category: 'cyberware', itemJson,
       price: match ? priceOf(match) : null, pool: poolOf('cyberware', match), equipped: columns.equipped,
-      slot: columns.slot, bucket: 'cyberware', catalogItem: match,
+      slot: columns.slot, bucket: 'cyberware', catalogItem: match, quantity: 1,
     });
   }
 }
@@ -207,13 +236,37 @@ function resolveListed(
     const rowName = catalogName(hit.item, name);
     return {
       key: `${category}:${rowName}`, name: rowName, category: rowCategory(category), itemJson, price: priceOf(hit.item),
-      pool: poolOf(category, hit.item), equipped: 0, slot: null, bucket, catalogItem: hit.item,
+      pool: poolOf(category, hit.item), equipped: 0, slot: null, bucket, catalogItem: hit.item, quantity: 1,
     };
   }
   const first = order[0];
   return {
     key: unpricedKey(first, name), name, category: rowCategory(first), itemJson: JSON.stringify({ name }), price: null,
-    pool: poolOf(first, null), equipped: 0, slot: null, bucket, catalogItem: null,
+    pool: poolOf(first, null), equipped: 0, slot: null, bucket, catalogItem: null, quantity: 1,
+  };
+}
+
+/**
+ * #474: an ammunition entry (with a type) as one row holding `creationQty` purchases, item data plus `ammo_type` and
+ * `rounds_per_unit` (as the Market checkout stores it). A row the catalog lacks, or a type the row cannot be bought as
+ * (`ammoRoundsPerPurchase` null, #252), is one unpriced row.
+ */
+function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase | null {
+  const hit = lookup(`${AMMO_ORDER[0]}:${entry.name}`);
+  const rounds = hit && hit.catalogCategory === 'ammunition' ? ammoRoundsPerPurchase(hit.item, entry.ammo_type) : null;
+  if (hit && rounds !== null) {
+    const itemJson = JSON.stringify({ ...parsed(catalogItemJson(hit.item)), ammo_type: entry.ammo_type, rounds_per_unit: rounds });
+    if (exceedsItemDataCap(itemJson)) return null;
+    const rowName = catalogName(hit.item, entry.name);
+    return {
+      key: `ammunition:${rowName}`, name: rowName, category: 'ammunition', itemJson, price: priceOf(hit.item),
+      pool: 'equipment', equipped: 0, slot: null, bucket: 'gear', catalogItem: hit.item, quantity: creationQty(entry),
+    };
+  }
+  return {
+    key: unpricedKey('ammunition', entry.name), name: entry.name, category: 'ammunition',
+    itemJson: JSON.stringify({ name: entry.name }), price: null, pool: 'equipment', equipped: 0, slot: null,
+    bucket: 'gear', catalogItem: null, quantity: 1,
   };
 }
 
@@ -229,6 +282,19 @@ export function resolveCreationPurchases(data: CyberpunkCharacter, lookup: Creat
   for (const entry of data.gear ?? []) {
     // String gear has no structured data (like string weapons/cyberware): skipped.
     if (typeof entry === 'string') continue;
+    if (isAmmoEntry(entry)) {
+      const row = resolveAmmo(entry, lookup);
+      if (row) out.push(row);
+      continue;
+    }
+    if (entry.category === CREATION_ATTACHMENT_CATEGORY) {
+      // One inventory row per attachment (like the Market checkout); a gear fallback or a miss is one row.
+      const row = resolveListed(entry.name, ATTACHMENT_FALLBACK_ORDER, 'gear', lookup);
+      if (!row) continue;
+      const copies = row.category === 'weapon-attachments' && row.catalogItem !== null ? creationQty(entry) : 1;
+      for (let i = 0; i < copies; i++) out.push({ ...row });
+      continue;
+    }
     const order = entry.category === 'Program' ? PROGRAM_ORDER : GEAR_ORDER;
     const row = resolveListed(entry.name, order, 'gear', lookup);
     if (row) out.push(row);
@@ -271,14 +337,14 @@ export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurcha
 
 export interface CreationTotals { equipment: number; fashion: number }
 
-/** Catalog spend per budget pool (unpriced rows cost nothing). */
+/** Catalog spend per budget pool: price per purchase x quantity (unpriced rows cost nothing). */
 export function creationTotals(purchases: readonly ResolvedPurchase[]): CreationTotals {
   let equipment = 0;
   let fashion = 0;
   for (const p of purchases) {
     if (p.price === null) continue;
-    if (p.pool === 'fashion') fashion += p.price;
-    else equipment += p.price;
+    if (p.pool === 'fashion') fashion += p.price * p.quantity;
+    else equipment += p.price * p.quantity;
   }
   return { equipment, fashion };
 }

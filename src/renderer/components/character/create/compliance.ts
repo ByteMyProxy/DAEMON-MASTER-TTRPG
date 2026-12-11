@@ -4,8 +4,14 @@ import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LE
 import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET } from '@shared/schemas/moneyLimits';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
-import { getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion } from '@shared/data/GameDataLoader';
-import { resolveCreationPurchases, creationTotals, UNKNOWN_SHIELD_ERROR, type CreationLookup } from '@shared/data/creationPurchases';
+import {
+  getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments,
+} from '@shared/data/GameDataLoader';
+import {
+  resolveCreationPurchases, creationTotals, creationQty, UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
+  CREATION_ATTACHMENT_CATEGORY, type CreationLookup,
+} from '@shared/data/creationPurchases';
+import { AMMO_TYPES } from '@shared/data/catalogGuards';
 
 export interface ComplianceWarning {
   field: string;
@@ -52,6 +58,20 @@ export function findCatalogByName<T extends { name: string }>(rows: readonly T[]
   return rows.find((r) => typeof r.name === 'string' && canonicalCyberwareName(r.name) === wanted);
 }
 
+/**
+ * One structured gear entry as sent. #474: `ammo_type` (an AMMO_TYPES member only) and `quantity` (`creationQty`) are
+ * forwarded on Ammunition and Weapon Attachment entries only; every other entry is name, cost and category.
+ */
+function gearPayloadEntry(g: GearItem): GearItem {
+  const base: GearItem = { name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100) };
+  if (g.category === CREATION_AMMO_CATEGORY) {
+    if (typeof g.ammo_type !== 'string' || !(AMMO_TYPES as readonly string[]).includes(g.ammo_type)) return base;
+    return { ...base, ammo_type: g.ammo_type, quantity: creationQty(g) };
+  }
+  if (g.category === CREATION_ATTACHMENT_CATEGORY) return { ...base, quantity: creationQty(g) };
+  return base;
+}
+
 /** The purchase lists the wizard sends (`buildCharacter`), shaped exactly as the server's create payload reads them. */
 export function creationPurchasePayload(
   state: WizardState,
@@ -70,7 +90,7 @@ export function creationPurchasePayload(
         .filter(g => typeof g === 'string' || g.category !== 'Program')
         .map(g => typeof g === 'string'
           ? g.trim().slice(0, 200)
-          : ({ name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100) } satisfies GearItem)),
+          : gearPayloadEntry(g)),
       ...(state.programSelections ?? []).map(p => ({ name: p.name.trim().slice(0, 200), cost: p.cost, category: 'Program' }) satisfies GearItem),
     ],
     fashion: (state.fashionItems ?? []).length > 0
@@ -91,6 +111,8 @@ export function snapshotCreationLookup(): CreationLookup {
     ['gear', getGear() as unknown as Record<string, unknown>[]],
     ['fashion', getFashion() as unknown as Record<string, unknown>[]],
     ['programs', getNetrunnerPrograms() as unknown as Record<string, unknown>[]],
+    ['ammunition', getAmmunition() as unknown as Record<string, unknown>[]],
+    ['weapon-attachments', getWeaponAttachments() as unknown as Record<string, unknown>[]],
   ]);
   return (key) => {
     const colon = key.indexOf(':');

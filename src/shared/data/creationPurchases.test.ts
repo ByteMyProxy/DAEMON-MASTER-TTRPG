@@ -5,16 +5,17 @@ import {
   SYN_GEAR, SYN_GEAR_2, SYN_FASHION, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER,
   SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE,
   SYN_WEAPON_PISTOL, SYN_BODY_ARMOR, SYN_HEAD_ARMOR, SYN_SHIELD, SYN_CYBER_FOUNDATION, SYN_CYBER_SINGLE,
+  SYN_AMMO_OVERRIDE, SYN_ATTACHMENT,
 } from './__fixtures__/syntheticCatalog.js';
 import { FASHION_SLOTS } from './fashion.js';
 import {
-  resolveCreationPurchases, loadDeck, creationTotals, exceedsCreationBudget, UNKNOWN_SHIELD_ERROR,
+  resolveCreationPurchases, loadDeck, creationTotals, exceedsCreationBudget, creationQty, UNKNOWN_SHIELD_ERROR,
   type CreationLookup, type ResolvedPurchase,
 } from './creationPurchases.js';
 import { ValidationError } from '../errors.js';
 import type { CyberpunkCharacter } from '../types/character.js';
 
-const PURCHASABLE = new Set(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles']);
+const PURCHASABLE = new Set(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments']);
 const SET_SUIT = { name: '[EXAMPLE] Mesh Suit', sp: 4, covers: ['head', 'body'], is_set: true, penalty: 0, cost: 300, availability: 'premium' };
 const BOTH_SLOT = { name: '[EXAMPLE] Flex Plate', sp: 7, covers: ['head', 'body'], penalty: 0, cost: 100, availability: 'premium' };
 const FASHION_SLOT_ROWS = FASHION_SLOTS.map((slot, i) => ({
@@ -33,6 +34,8 @@ const CATALOG: Record<string, Array<Record<string, unknown>>> = {
     SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE,
   ],
   vehicles: [],
+  ammunition: SYN_AMMO_OVERRIDE,
+  'weapon-attachments': [SYN_ATTACHMENT],
 };
 
 const lookup: CreationLookup = (key) => {
@@ -223,5 +226,87 @@ describe('creationTotals and budgets', () => {
     expect(exceedsCreationBudget({ equipment: 2550, fashion: 800 })).toBe(false);
     expect(exceedsCreationBudget({ equipment: 2551, fashion: 0 })).toBe(true);
     expect(exceedsCreationBudget({ equipment: 0, fashion: 801 })).toBe(true);
+  });
+});
+
+describe('ammunition and attachments (#474)', () => {
+  const ammo = (name: string, ammo_type: unknown, quantity?: unknown) =>
+    ({ name, cost: 0, category: 'Ammunition', ammo_type, ...(quantity !== undefined && { quantity }) }) as never;
+  const attach = (name: string, quantity?: unknown) =>
+    ({ name, cost: 0, category: 'Weapon Attachment', ...(quantity !== undefined && { quantity }) }) as never;
+
+  it('a mixed row bought as grenades is one row of 2 purchases, 1 round each, priced per purchase', () => {
+    const rows = resolve({ gear: [ammo('[EXAMPLE] Flash Canister', 'grenade', 2)] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      key: 'ammunition:[EXAMPLE] Flash Canister', category: 'ammunition', price: 50, quantity: 2, pool: 'equipment', equipped: 0,
+    });
+    expect(JSON.parse(rows[0].itemJson)).toMatchObject({ ammo_type: 'grenade', rounds_per_unit: 1 });
+    expect(creationTotals(rows).equipment).toBe(100);
+  });
+
+  it('a per-10 row bought as bullets records 10 rounds per purchase', () => {
+    const [row] = resolve({ gear: [ammo('Practice Rounds', 'bullet', 3)] });
+    expect(row).toMatchObject({ price: 10, quantity: 3 });
+    expect(JSON.parse(row.itemJson)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+    expect(creationTotals([row]).equipment).toBe(30);
+  });
+
+  it('an attachment bought twice is two rows of one (200)', () => {
+    const rows = resolve({ gear: [attach('Rail Clip', 2)] });
+    expect(rows).toHaveLength(2);
+    expect(rows.every(r => r.key === 'weapon-attachments:Rail Clip' && r.category === 'weapon-attachments' && r.quantity === 1 && r.price === 100)).toBe(true);
+    expect(creationTotals(rows).equipment).toBe(200);
+  });
+
+  it('a type the row does not list is one unpriced row (#252)', () => {
+    const rows = resolve({ gear: [ammo('Practice Rounds', 'grenade', 4)] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: 'unpriced:ammunition:Practice Rounds', price: null, catalogItem: null });
+    expect(creationTotals(rows).equipment).toBe(0);
+  });
+
+  it('an untyped row and an unknown ammunition name are unpriced', () => {
+    const rows = resolve({ gear: [ammo('[EXAMPLE] Blank Lot', 'bullet'), ammo('[EXAMPLE] Ghost Rounds', 'bullet', 3)] });
+    expect(rows.map(r => r.key)).toEqual(['unpriced:ammunition:[EXAMPLE] Blank Lot', 'unpriced:ammunition:[EXAMPLE] Ghost Rounds']);
+    expect(rows.every(r => r.price === null && r.quantity === 1)).toBe(true);
+  });
+
+  it('an unknown attachment bought 5 times is one unpriced row (A6)', () => {
+    const rows = resolve({ gear: [attach('[EXAMPLE] Ghost Scope', 5)] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: 'unpriced:weapon-attachments:[EXAMPLE] Ghost Scope', price: null, quantity: 1 });
+  });
+
+  it('an attachment name that is a gear row falls back to plain gear, quantity 1 (A2)', () => {
+    const rows = resolve({ gear: [attach('Pocket Lamp', 3)] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: 'gear:Pocket Lamp', category: 'gear', price: SYN_GEAR.cost, quantity: 1 });
+  });
+
+  it('an Ammunition entry without ammo_type is priced as gear (A2)', () => {
+    const [row] = resolve({ gear: [{ name: 'Pocket Lamp', cost: 0, category: 'Ammunition' }] });
+    expect(row).toMatchObject({ key: 'gear:Pocket Lamp', category: 'gear', price: SYN_GEAR.cost, quantity: 1 });
+  });
+
+  it.each([-5, 2.5, 1e9, '3', Number.NaN, 0, 11])('S1: quantity %s counts as 1', (q) => {
+    const [row] = resolve({ gear: [ammo('Practice Rounds', 'bullet', q)] });
+    expect(row.quantity).toBe(1);
+    expect(creationTotals([row]).equipment).toBe(10);
+    expect(resolve({ gear: [attach('Rail Clip', q)] })).toHaveLength(1);
+  });
+
+  it('S1: a priced Tools gear entry with quantity 10 is charged once', () => {
+    const rows = resolve({ gear: [{ name: 'Pocket Lamp', cost: 0, category: 'Tools', quantity: 10 }] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].quantity).toBe(1);
+    expect(creationTotals(rows).equipment).toBe(SYN_GEAR.cost);
+    expect(creationQty({ name: 'Pocket Lamp', cost: 0, category: 'Tools', quantity: 10 })).toBe(1);
+  });
+
+  it('creationQty reads an inherited quantity as 1', () => {
+    const entry = Object.assign(Object.create({ quantity: 5 }), { name: 'Rail Clip', cost: 0, category: 'Weapon Attachment' });
+    expect(creationQty(entry)).toBe(1);
+    expect(creationQty({ name: 'Rail Clip', cost: 0, category: 'Weapon Attachment', quantity: 10 })).toBe(10);
   });
 });

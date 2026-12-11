@@ -13,4 +13,8 @@ export const FASHION_BUDGET = 800;
 /** #473: fixed texts of the creation seed (renderer-safe; ValidationError passes the server's class whitelist). */
 export const CREATION_ERRORS = {
   BUDGET: 'Creation budget exceeded',
+  TOO_MANY_ITEMS: 'Too many creation items',
 } as const;
+
+/** Most inventory rows one character creation may seed (#474 review: attachments expand to one row per unit). */
+export const CREATION_MAX_ROWS = 200;

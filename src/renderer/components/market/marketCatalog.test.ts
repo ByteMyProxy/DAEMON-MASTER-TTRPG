@@ -42,3 +42,89 @@ describe('market catalog from the shared snapshot (#254)', () => {
     expect(availability).toBe('ready');
   });
 });
+
+// #474 Phase 3: ammunition is one entry per purchasable type; attachments carry their slot cost.
+describe('ammunition and weapon attachments (#474)', () => {
+  async function entriesFor() {
+    const fx = await import('@shared/data/__fixtures__/syntheticCatalog');
+    const { entries } = await load({
+      weapons: [W], ammunition: fx.SYN_AMMO_OVERRIDE, 'weapon-attachments': [fx.SYN_ATTACHMENT],
+    });
+    return entries;
+  }
+
+  it('Flash Canister -> one entry per type with unit text, both at the row cost and row key', async () => {
+    const flash = (await entriesFor()).filter(e => e.name === '[EXAMPLE] Flash Canister');
+    expect(flash.map(e => [e.lineKey, e.ammoType, e.unitText, e.cost, e.itemKey])).toEqual([
+      ['ammunition:[example] flash canister|bullet', 'bullet', 'per 10 rounds', 50, 'ammunition:[example] flash canister'],
+      ['ammunition:[example] flash canister|grenade', 'grenade', 'each', 50, 'ammunition:[example] flash canister'],
+    ]);
+  });
+
+  it('Blank Lot (no types) -> no entry; Rail Clip -> slot_cost 1; a weapon -> lineKey === itemKey', async () => {
+    const entries = await entriesFor();
+    expect(entries.some(e => e.name === '[EXAMPLE] Blank Lot')).toBe(false);
+    const rail = entries.find(e => e.name === 'Rail Clip')!;
+    expect(rail.slot_cost).toBe(1);
+    expect(rail.lineKey).toBe('weapon-attachments:rail clip');
+    const weapon = entries.find(e => e.name === W.name)!;
+    expect(weapon.lineKey).toBe(weapon.itemKey);
+    expect(weapon.ammoType).toBeUndefined();
+  });
+});
+
+describe('wishlistCartLine (#474 A1)', () => {
+  async function fixtures() {
+    const fx = await import('@shared/data/__fixtures__/syntheticCatalog');
+    const market = await import('./marketCatalog');
+    const row = (category: string, r: { name: string }, itemData?: string) => ({
+      item_key: `${category}:${r.name.toLowerCase()}`, item_name: r.name, item_data: itemData ?? JSON.stringify(r),
+    });
+    return { fx, market, row };
+  }
+
+  it('one purchasable type -> a typed line; 0 or 2+ types or unreadable data -> chooseType', async () => {
+    const { fx, market, row } = await fixtures();
+    expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO_GRENADE))).toEqual({
+      line: {
+        itemKey: 'ammunition:[example] smoke shell', lineKey: 'ammunition:[example] smoke shell|grenade',
+        name: '[EXAMPLE] Smoke Shell', cost: 30, category: 'ammunition', ammoType: 'grenade', unitText: 'each',
+      },
+    });
+    expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO_MIXED))).toEqual({ chooseType: true });
+    expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO_UNTYPED))).toEqual({ chooseType: true });
+    expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO, '{not json'))).toEqual({ chooseType: true });
+    expect(market.wishlistCartLine(row('ammunition', fx.SYN_AMMO, '["bullet"]'))).toEqual({ chooseType: true });
+  });
+
+  it('a non-ammo row keeps lineKey === itemKey; paired cyberware stays paired', async () => {
+    const { fx, market, row } = await fixtures();
+    const rail = market.wishlistCartLine(row('weapon-attachments', fx.SYN_ATTACHMENT));
+    expect('line' in rail && rail.line.lineKey).toBe('weapon-attachments:rail clip');
+    expect('line' in rail && rail.line.itemKey).toBe('weapon-attachments:rail clip');
+    expect('line' in rail && rail.line.cost).toBe(100);
+    const eye = market.wishlistCartLine(row('cyberware', { name: 'Example Eye', cost: 100, paired: true } as { name: string }));
+    expect('line' in eye && eye.line.paired).toBe(true);
+  });
+
+  it('no wishlist row ever yields an ammunition checkout line without ammoType', async () => {
+    const { fx, market, row } = await fixtures();
+    const wishlist = [
+      ...fx.SYN_AMMO_OVERRIDE.map(r => row('ammunition', r)),
+      row('ammunition', fx.SYN_AMMO, 'null'),
+      row('ammunition', fx.SYN_AMMO, '{"compatible_ammo_types":"bullet","cost_unit":"per_10_units"}'),
+      row('weapon-attachments', fx.SYN_ATTACHMENT),
+      row('weapons', W),
+    ];
+    const lines = wishlist.flatMap(w => {
+      const r = market.wishlistCartLine(w);
+      return 'line' in r ? [{ ...r.line, quantity: 1 }] : [];
+    });
+    const payload = market.checkoutLines(lines);
+    expect(payload.length).toBeGreaterThan(0);
+    for (const p of payload) {
+      if (p.itemKey.startsWith('ammunition:')) expect(p.ammoType).toBeDefined();
+      else expect(Object.hasOwn(p, 'ammoType')).toBe(false);
+    }
+  });
+});

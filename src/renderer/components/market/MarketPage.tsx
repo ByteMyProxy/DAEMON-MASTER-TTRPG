@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Heart, Trash2, ShoppingCart } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import type { Transaction } from '@/state/inventoryStore';
 import { useCartStore } from '@/state/cartStore';
 import { CatalogBrowser } from './CatalogBrowser';
 import { CartPanel } from './CartPanel';
+import { wishlistCartLine } from './marketCatalog';
 
 interface MarketPageProps {
   characterId: string;
@@ -18,6 +19,7 @@ interface MarketPageProps {
 
 export function MarketPage({ characterId, initialCategory, initialSearch, initialFoundation }: MarketPageProps) {
   const { balance, wishlist, transactions, fetchInventory, fetchTransactions, removeFromWishlist } = useInventoryStore();
+  const [tab, setTab] = useState<'shop' | 'wishlist' | 'ledger'>('shop');
 
   useEffect(() => {
     fetchInventory(characterId);
@@ -56,7 +58,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Left: Catalog + Inventory tabs */}
         <div className="lg:col-span-2">
-          <Tabs defaultValue="shop">
+          <Tabs value={tab} onValueChange={(v) => { if (v === 'shop' || v === 'wishlist' || v === 'ledger') setTab(v); }}>
             <TabsList className="rounded-none bg-[#0a0e14] border border-[#1a2a3a] h-auto p-0 gap-0">
               {(['shop', 'wishlist', 'ledger'] as const).map((tab) => (
                 <TabsTrigger
@@ -77,7 +79,7 @@ export function MarketPage({ characterId, initialCategory, initialSearch, initia
             </TabsContent>
 
             <TabsContent value="wishlist" className="mt-3">
-              <WishlistPanel wishlist={wishlist} onRemove={handleRemoveWishlist} />
+              <WishlistPanel wishlist={wishlist} onRemove={handleRemoveWishlist} onChooseType={() => setTab('shop')} />
             </TabsContent>
 
             <TabsContent value="ledger" className="mt-3">
@@ -107,25 +109,12 @@ interface WishlistItem {
 interface WishlistPanelProps {
   wishlist: WishlistItem[];
   onRemove: (wishlistId: string) => Promise<void>;
+  /** #474 A1: an ammo row with 0 or 2+ purchasable types is bought from the Market catalog, where the type is chosen. */
+  onChooseType: () => void;
 }
 
-function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
+function WishlistPanel({ wishlist, onRemove, onChooseType }: WishlistPanelProps) {
   const addToCart = useCartStore((s) => s.addItem);
-
-  function handleAddToCart(item: WishlistItem) {
-    let cost = 0;
-    let category = 'gear';
-    let paired = false;
-    try {
-      const data = JSON.parse(item.item_data) as Record<string, unknown>;
-      if (typeof data.cost === 'number') cost = data.cost;
-      if (typeof data.category === 'string') category = data.category;
-      else if (typeof data.type === 'string') category = data.type;
-      // Paired cyberware goes into the cart as a two-copy pair, as from the catalog (#288)
-      paired = item.item_key.startsWith('cyberware:') && data.paired === true;
-    } catch { /* use defaults */ }
-    addToCart({ itemKey: item.item_key, name: item.item_name, cost, category, ...(paired && { paired: true }) });
-  }
 
   if (wishlist.length === 0) {
     return (
@@ -168,15 +157,29 @@ function WishlistPanel({ wishlist, onRemove }: WishlistPanelProps) {
               {item.item_key}
             </p>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 w-6 p-0 text-[#3a5a6a] hover:text-[#00f0ff] hover:bg-[#00f0ff]/10"
-            title="Add to cart"
-            onClick={() => handleAddToCart(item)}
-          >
-            <ShoppingCart className="w-3 h-3" />
-          </Button>
+          {(() => {
+            const cart = wishlistCartLine(item);
+            return 'chooseType' in cart ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-[9px] text-[#3a5a6a] hover:text-[#00f0ff] hover:bg-[#00f0ff]/10"
+                onClick={onChooseType}
+              >
+                Choose type in the Market
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 p-0 text-[#3a5a6a] hover:text-[#00f0ff] hover:bg-[#00f0ff]/10"
+                title="Add to cart"
+                onClick={() => addToCart(cart.line)}
+              >
+                <ShoppingCart className="w-3 h-3" />
+              </Button>
+            );
+          })()}
           <Button
             variant="ghost"
             size="sm"

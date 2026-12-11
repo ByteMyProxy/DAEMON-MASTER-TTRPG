@@ -146,7 +146,7 @@ describe('InventoryService', () => {
 
       expect(() =>
         inventoryService.checkout(id, [{ itemKey: 'weapons:nonexistent_item_xyz', quantity: 1 }], 'street')
-      ).toThrow('Item not found');
+      ).toThrow(/^Item not found$/);
     });
 
     it.each([-5, Infinity, -Infinity, NaN])('checkout rejects an item with negative or non-finite cost (%s) with ValidationError', (badCost) => {
@@ -181,7 +181,7 @@ describe('InventoryService', () => {
           { itemKey: KNOWN_ITEM_KEY, quantity: 1 },
           { itemKey: 'weapons:nonexistent_xyz', quantity: 1 },
         ], 'street')
-      ).toThrow('Item not found');
+      ).toThrow(/^Item not found$/);
 
       // Balance and inventory both unchanged
       expect(inventoryService.getBalance(id)).toBe(200);

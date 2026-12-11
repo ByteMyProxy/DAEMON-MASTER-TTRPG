@@ -1,4 +1,5 @@
 import type { CampaignTone } from './campaign.js';
+import type { AmmoType } from '../data/ammoUnit.js';
 
 /** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
 export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
@@ -86,6 +87,10 @@ export interface GearItem {
   name: string;
   cost: number;
   category: string;
+  /** #474: the ammunition type of an `Ammunition` entry (one of AMMO_TYPES). */
+  ammo_type?: AmmoType;
+  /** #474: purchases of an ammunition or weapon-attachment entry, 1-10 (other entries are always 1). */
+  quantity?: number;
 }
 
 export interface CyberpunkCharacter {
