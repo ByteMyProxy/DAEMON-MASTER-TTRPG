@@ -11,10 +11,13 @@
  */
 import { FOUNDATION_SLOTS, canonicalCyberwareName as canon } from '../utils/cyberware.js';
 import { isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
+import { isUnpricedKey } from './unpricedKey.js';
 
 export interface CyberwareRowInput {
   id: string;
   item_name: string;
+  /** #473: an `unpriced:` key never takes catalog install rules by name (only its own item_data). */
+  item_key?: string | null;
   item_data: string | null;
   equipped: number;
   slot: string | null;
@@ -251,7 +254,7 @@ export function readCyberware(
     if (typeof row.item_data === 'string') {
       try { parsed = JSON.parse(row.item_data); } catch { parsed = null; }
     }
-    let rules = lookup(row.item_name);
+    let rules = isUnpricedKey(row.item_key) ? undefined : lookup(row.item_name);
     if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {});
     const medicalGrade = isMedicalGradeRow(row.item_name, parsed);
     const side: Side | null = row.slot === 'left' || row.slot === 'right' ? row.slot : null;

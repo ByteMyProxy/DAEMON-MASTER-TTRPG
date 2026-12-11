@@ -114,6 +114,11 @@ export const SYN_PROGRAM_CYBERDECK = {
   name: 'Practice Deck', type: 'cyberdeck', class: 'Cyberdeck', cost: 400, availability: 'premium', slot_cost: 0,
   slots: 6, effect: 'A synthetic training deck.',
 };
+/** #473: a hardware row (slot_cost 2), for test overrides only (A5); not in SYNTHETIC_CORE. */
+export const SYN_PROGRAM_HARDWARE = {
+  name: '[EXAMPLE] Signal Booster', type: 'hardware', class: 'Hardware', cost: 100, availability: 'premium', slot_cost: 2,
+  effect: 'A synthetic hardware module.',
+};
 /** Dual-damage attacker: 4d6 vs Black ICE, 2d6 vs other programs. */
 export const SYN_PROGRAM_ATTACKER_DUAL = {
   name: 'Spikefork', type: 'attacker', class: 'Anti-Program Attacker', cost: 140, availability: 'premium', slot_cost: 1,
@@ -182,7 +187,11 @@ export const SYN_GEAR_2 = {
   name: 'Fold Ladder', category: 'Tools', cost: 50, availability: 'costly', description: 'A synthetic folding ladder.',
 };
 export const SYN_FASHION = {
-  name: 'Plain Weave Tops', category: 'Tops', style: 'Plain Weave', cost: 20, availability: 'everyday',
+  name: 'Plain Weave Top', category: 'Top', style: 'Plain Weave', cost: 20, availability: 'everyday',
+};
+/** #473: for test overrides only (A5); not in SYNTHETIC_CORE. */
+export const SYN_FASHION_JACKET = {
+  name: 'Plain Weave Jacket', category: 'Jacket', style: 'Plain Weave', cost: 20, availability: 'everyday',
 };
 export const SYN_FASHION_2 = {
   name: 'Plain Weave Footwear', category: 'Footwear', style: 'Plain Weave', cost: 20, availability: 'everyday',

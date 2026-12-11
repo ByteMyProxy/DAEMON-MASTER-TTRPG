@@ -1,5 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { getAffordabilityVariant, computeEquipmentBudget, EQUIPMENT_BUDGET } from './compliance';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import {
+  getAffordabilityVariant, computeEquipmentBudget, EQUIPMENT_BUDGET, blockingErrors, findCatalogByName,
+} from './compliance';
+import {
+  SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_HEAD_ARMOR,
+  SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_WEAPON_PISTOL,
+} from '@shared/data/__fixtures__/syntheticCatalog';
 import type { WizardState } from './wizardState';
 import { initialWizardState } from './wizardState';
 
@@ -24,66 +30,198 @@ describe('getAffordabilityVariant', () => {
   });
 });
 
-// ── computeEquipmentBudget — GearItem cost accounting ──────────────────────
+// ── computeEquipmentBudget — catalog pricing (#473) ───────────────────────
 
 function makeState(overrides: Partial<WizardState> = {}): WizardState {
   return { ...initialWizardState, ...overrides };
 }
 
-describe('computeEquipmentBudget — GearItem handling', () => {
-  it('sums GearItem costs into equipment budget', () => {
-    const state = makeState({
-      character: {
-        ...initialWizardState.character,
-        gear: [
-          { name: 'Rope', cost: 10, category: 'gear' },
-          { name: 'Flashlight', cost: 25, category: 'gear' },
-        ],
-      },
-    });
-    const { spent } = computeEquipmentBudget(state);
-    expect(spent).toBe(35);
+// The shared synthetic catalog (invented rows only, writeSyntheticCore's SYNTHETIC_CORE), hydrated as the snapshot.
+const SYN_SNAPSHOT = {
+  gear: SYNTHETIC_CORE.gear, programs: SYNTHETIC_CORE.programs, fashion: SYNTHETIC_CORE.fashion,
+  weapons: SYNTHETIC_CORE.weapons, armor: SYNTHETIC_CORE.armor, cyberware: SYNTHETIC_CORE.cyberware,
+};
+const withGear = (gear: WizardState['character']['gear']) => makeState({ character: { ...initialWizardState.character, gear } });
+
+describe('computeEquipmentBudget — catalog pricing (#473)', () => {
+  beforeEach(() => {
+    setCatalogSnapshot(SYN_SNAPSHOT);
+  });
+  afterEach(() => {
+    setCatalogSnapshot({});
   });
 
-  it('excludes GearItems with category Program from equipment budget (counted via programSelections)', () => {
-    const state = makeState({
-      character: {
-        ...initialWizardState.character,
-        gear: [
-          { name: 'Sword & Shield', cost: 500, category: 'Program' },
-          { name: 'Rope', cost: 15, category: 'gear' },
-        ],
-      },
+  it('a gear entry is priced from the catalog, never its client cost: Pocket Lamp cost 999 counts 20', () => {
+    expect(computeEquipmentBudget(withGear([{ name: SYN_GEAR.name, cost: 999, category: 'Tools' }]))).toEqual({
+      spent: SYN_GEAR.cost, fashionSpent: 0, unpriced: 0,
     });
-    const { spent } = computeEquipmentBudget(state);
-    // Only 'Rope' should count — Program is excluded
-    expect(spent).toBe(15);
+    expect(SYN_GEAR.cost).toBe(20);
   });
 
-  it('skips legacy string gear entries (no cost)', () => {
-    const state = makeState({
-      character: {
-        ...initialWizardState.character,
-        gear: ['OldStringItem', { name: 'Medkit', cost: 50, category: 'gear' }],
-      },
+  it('an unknown gear name counts unpriced 1 and spends 0', () => {
+    expect(computeEquipmentBudget(withGear([{ name: '[EXAMPLE] Nowhere Widget', cost: 500, category: 'Tools' }]))).toEqual({
+      spent: 0, fashionSpent: 0, unpriced: 1,
     });
-    const { spent } = computeEquipmentBudget(state);
-    expect(spent).toBe(50);
   });
 
-  it('does not double-count programs already in programSelections', () => {
+  it('a fashion item with cost 0 adds its catalog price to fashionSpent', () => {
+    const state = makeState({ fashionItems: [{ name: SYN_FASHION.name, cost: 0 }] });
+    expect(computeEquipmentBudget(state)).toEqual({ spent: 0, fashionSpent: SYN_FASHION.cost, unpriced: 0 });
+  });
+
+  it('programs are priced from the catalog; Program gear rows are skipped (counted via programSelections)', () => {
+    const state = makeState({
+      character: { ...initialWizardState.character, gear: [{ name: 'Glimmerscan', cost: 1, category: 'Program' }] },
+      programSelections: [{ name: 'Glimmerscan', cost: 1, type: 'booster', slot_cost: 1 }],
+    });
+    expect(computeEquipmentBudget(state).spent).toBe(SYN_PROGRAM_BOOSTER.cost);
+  });
+
+  it('legacy string gear is skipped', () => {
+    expect(computeEquipmentBudget(withGear(['OldStringItem', { name: SYN_GEAR_2.name, cost: 0, category: 'Tools' }])).spent)
+      .toBe(SYN_GEAR_2.cost);
+  });
+
+  it('one mixed-case name per bucket is priced like the catalog row', () => {
     const state = makeState({
       character: {
         ...initialWizardState.character,
-        gear: [
-          { name: 'Sword & Shield', cost: 500, category: 'Program' },
-        ],
+        gear: [{ name: 'pOCKET lAMP', cost: 0, category: 'Tools' }],
+        weapons: [{ name: SYN_WEAPON_PISTOL.name.toUpperCase(), type: 'ranged', damage: '1d6', equipped: true }],
+        cyberware: [{ name: SYN_CYBER_FOUNDATION.name.toLowerCase(), type: 'neuralware', humanity_cost: 0 }],
       },
-      programSelections: [{ name: 'Sword & Shield', cost: 500, type: 'attacker', slot_cost: 1 }],
+      armorSelections: { head: SYN_HEAD_ARMOR.name.toUpperCase(), body: SYN_BODY_ARMOR.name.toLowerCase() },
+      programSelections: [{ name: 'glimmerSCAN', cost: 0, type: 'booster', slot_cost: 1 }],
+      fashionItems: [{ name: SYN_FASHION.name.toUpperCase(), cost: 0 }],
     });
-    const { spent } = computeEquipmentBudget(state);
-    // Program counted once via programSelections, GearItem with category='Program' skipped
-    expect(spent).toBe(500);
+    expect(computeEquipmentBudget(state)).toEqual({
+      spent: SYN_GEAR.cost + SYN_WEAPON_PISTOL.cost + SYN_CYBER_FOUNDATION.cost + SYN_HEAD_ARMOR.cost + SYN_BODY_ARMOR.cost
+        + SYN_PROGRAM_BOOSTER.cost,
+      fashionSpent: SYN_FASHION.cost,
+      unpriced: 0,
+    });
+  });
+
+  it('findCatalogByName: case-insensitive exact name, first row wins', () => {
+    const rows = [{ name: 'Dup', n: 1 }, { name: 'DUP', n: 2 }];
+    expect(findCatalogByName(rows, 'dup')?.n).toBe(1);
+    expect(findCatalogByName(rows, 'Du')).toBeUndefined();
+  });
+
+  it('findCatalogByName and the wizard price match the canonical name (NFKC, trim), like getItemByKey', () => {
+    const fullwidth = SYN_CYBER_FOUNDATION.name.replace(/[!-~]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xfee0));
+    expect(findCatalogByName([{ name: 'Dup', n: 1 }], ' dup ')?.n).toBe(1);
+    expect(findCatalogByName(SYNTHETIC_CORE.cyberware, fullwidth)?.name).toBe(SYN_CYBER_FOUNDATION.name);
+    for (const name of [`${SYN_CYBER_FOUNDATION.name} `, fullwidth]) {
+      const state = makeState({
+        character: { ...initialWizardState.character, cyberware: [{ name, type: 'neuralware', humanity_cost: 0, active: true }] },
+      });
+      expect(computeEquipmentBudget(state)).toEqual({ spent: SYN_CYBER_FOUNDATION.cost, fashionSpent: 0, unpriced: 0 });
+    }
+  });
+
+  it('armor: a non-set same-name pair is 2 charges, an is_set pair 1', () => {
+    const SET = { name: '[EXAMPLE] Weave Suit', sp: 4, covers: ['head', 'body'], is_set: true, penalty: 0, cost: 70, availability: 'costly' };
+    setCatalogSnapshot({ ...SYN_SNAPSHOT, armor: [...SYNTHETIC_CORE.armor, SET] });
+    const pair = makeState({ armorSelections: { head: SYN_BODY_ARMOR.name, body: SYN_BODY_ARMOR.name } });
+    expect(computeEquipmentBudget(pair).spent).toBe(2 * SYN_BODY_ARMOR.cost);
+    const set = makeState({ armorSelections: { head: SET.name, body: SET.name } });
+    expect(computeEquipmentBudget(set).spent).toBe(SET.cost);
+  });
+});
+
+describe('computeEquipmentBudget uses the server seed rules (#473)', () => {
+  beforeEach(() => {
+    setCatalogSnapshot(SYN_SNAPSHOT);
+  });
+  afterEach(() => {
+    setCatalogSnapshot({});
+  });
+
+  it('a gear entry whose name exists only as a program is priced from the program row (server bucket order)', () => {
+    expect(SYNTHETIC_CORE.gear.some(g => g.name === SYN_PROGRAM_BOOSTER.name)).toBe(false);
+    expect(computeEquipmentBudget(withGear([{ name: SYN_PROGRAM_BOOSTER.name, cost: 0, category: 'Tools' }]))).toEqual({
+      spent: SYN_PROGRAM_BOOSTER.cost, fashionSpent: 0, unpriced: 0,
+    });
+  });
+
+  it('a catalog shield in the body or head slot is not charged (the seed skips it); as the shield it is', () => {
+    expect(computeEquipmentBudget(makeState({ armorSelections: { body: SYN_SHIELD.name } }))).toEqual({
+      spent: 0, fashionSpent: 0, unpriced: 0,
+    });
+    expect(computeEquipmentBudget(makeState({ armorSelections: { head: SYN_SHIELD.name } })).spent).toBe(0);
+    expect(computeEquipmentBudget(makeState({ armorSelections: { shield: SYN_SHIELD.name } })).spent).toBe(SYN_SHIELD.cost);
+  });
+
+  it('a shield name the catalog lacks counts unpriced 1 (the server refuses that create)', () => {
+    expect(computeEquipmentBudget(makeState({ armorSelections: { shield: '[EXAMPLE] Nowhere Board' } }))).toEqual({
+      spent: 0, fashionSpent: 0, unpriced: 1,
+    });
+  });
+});
+
+describe('a shield the catalog lacks blocks Finish in create mode only (#473)', () => {
+  beforeEach(() => {
+    setCatalogSnapshot(SYN_SNAPSHOT);
+  });
+  afterEach(() => {
+    setCatalogSnapshot({});
+  });
+  const shieldWarnings = (o: Partial<WizardState>) => checkCompliance(makeState(o)).filter(w => w.field === 'shield');
+
+  it('create mode: an unknown shield is an error that blockingErrors returns, with the server text', () => {
+    const warnings = checkCompliance(makeState({ armorSelections: { shield: '[EXAMPLE] Nowhere Board' } }));
+    const blocking = blockingErrors(warnings);
+    expect(blocking).toEqual([{ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: 'error' }]);
+  });
+
+  it('edit mode: the same shield is a warning and does not block', () => {
+    const warnings = checkCompliance(makeState({ armorSelections: { shield: '[EXAMPLE] Nowhere Board' }, spentAtLoad: 0 }));
+    expect(warnings.filter(w => w.field === 'shield')).toEqual([{ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: 'warning' }]);
+    expect(blockingErrors(warnings)).toEqual([]);
+  });
+
+  it('a catalog shield (any case) or no shield raises nothing', () => {
+    expect(shieldWarnings({ armorSelections: { shield: SYN_SHIELD.name.toUpperCase() } })).toEqual([]);
+    expect(shieldWarnings({})).toEqual([]);
+  });
+});
+
+describe('budget overruns block Finish in create mode only (#473)', () => {
+  const PRICEY = { name: '[EXAMPLE] Gold Lamp', category: 'Tools', cost: 2560, availability: 'luxury', description: 'Invented.' };
+  const COAT = { name: '[EXAMPLE] Gold Coat', category: 'Jacket', style: '[EXAMPLE] Gilt', cost: 810, availability: 'luxury' };
+  beforeEach(() => {
+    setCatalogSnapshot({ ...SYN_SNAPSHOT, gear: [...SYNTHETIC_CORE.gear, PRICEY], fashion: [...SYNTHETIC_CORE.fashion, COAT] });
+  });
+  afterEach(() => {
+    setCatalogSnapshot({});
+  });
+  const over = (o: Partial<WizardState> = {}) => makeState({
+    character: { ...initialWizardState.character, gear: [{ name: PRICEY.name, cost: 0, category: 'Tools' }] },
+    ...o,
+  });
+  const budgetWarnings = (state: WizardState) => checkCompliance(state).filter(w => w.field.endsWith('Budget'));
+
+  it('create mode at 2560 spent: one equipmentBudget error, one blocking error', () => {
+    const state = over();
+    expect(computeEquipmentBudget(state).spent).toBe(2560);
+    const w = budgetWarnings(state);
+    expect(w).toEqual([{ field: 'equipmentBudget', message: 'Equipment budget exceeded by 10eb', severity: 'error' }]);
+    expect(blockingErrors(checkCompliance(state))).toHaveLength(1);
+  });
+
+  it('the same state in edit mode: a warning, nothing blocks', () => {
+    const state = over({ spentAtLoad: 0 });
+    expect(budgetWarnings(state).map(w => w.severity)).toEqual(['warning']);
+    expect(blockingErrors(checkCompliance(state))).toHaveLength(0);
+  });
+
+  it('fashion 810 in create mode: a fashionBudget error', () => {
+    const state = makeState({ fashionItems: [{ name: COAT.name, cost: 0 }] });
+    expect(budgetWarnings(state)).toEqual([
+      { field: 'fashionBudget', message: 'Fashion budget exceeded by 10eb (unspent fashion eb are lost)', severity: 'error' },
+    ]);
+    expect(blockingErrors(checkCompliance(state))).toHaveLength(1);
   });
 });
 
@@ -141,15 +279,17 @@ describe('buildCharacter — gear and fashion', () => {
     expect(char.fashion).toBeUndefined();
   });
 
-  it('calculates starting money as EQUIPMENT_BUDGET minus spent', () => {
+  it('calculates starting money as EQUIPMENT_BUDGET minus the catalog spend', () => {
+    setCatalogSnapshot({ gear: SYNTHETIC_CORE.gear });
     const state = makeState({
       character: {
         ...initialWizardState.character,
-        gear: [{ name: 'Rope', cost: 50, category: 'gear' }],
+        gear: [{ name: SYN_GEAR_2.name, cost: 1, category: 'Tools' }],
       },
     });
     const char = buildCharacter(state);
-    expect(char.money).toBe(EQUIPMENT_BUDGET - 50);
+    expect(char.money).toBe(EQUIPMENT_BUDGET - SYN_GEAR_2.cost);
+    setCatalogSnapshot({});
   });
 });
 
@@ -279,5 +419,108 @@ describe('buildCharacter — cultural language', () => {
   it('keeps the free Cultural Origin language', () => {
     const char = buildCharacter(makeState());
     expect(char.skills).toContainEqual({ name: 'Language (Based on Cultural Origin)', level: 4, stat: 'INT' });
+  });
+});
+
+// ── buildCharacter -> CharacterManager.create (#473 Phase 6) ────────────────
+// The wizard's payload seeded by the real server code (SQLite + GameDataService over the synthetic catalog in this
+// file's DATA_DIR); the same rows hydrate the renderer snapshot, so the wizard and the server price alike.
+
+import fs from 'fs';
+import path from 'path';
+import { DatabaseService } from '../../../../main/services/database/sqlite';
+import { GameDataService } from '../../../../main/services/GameDataService';
+import { InventoryService } from '../../../../main/services/inventory/InventoryService';
+import { CharacterManager } from '../../../../main/services/character/CharacterManager';
+import { getDataDir } from '../../../../main/utils/dataDir';
+import {
+  SYN_FASHION_2, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER, writeSyntheticCore,
+} from '@shared/data/__fixtures__/syntheticCatalog';
+import { resolveCreationPurchases, creationTotals, UNKNOWN_SHIELD_ERROR } from '@shared/data/creationPurchases';
+import { wizardReducer } from './wizardState';
+
+describe('buildCharacter -> CharacterManager.create', () => {
+  let root: string;
+  let db: DatabaseService;
+  let inv: InventoryService;
+  let cm: CharacterManager;
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(getDataDir(), 'wizard-create-'));
+    const expansionsDir = path.join(root, 'expansions');
+    writeSyntheticCore(expansionsDir);
+    db = new DatabaseService(path.join(root, 'test.sqlite'));
+    const gds = new GameDataService(undefined, { expansionsDir });
+    gds.init();
+    inv = new InventoryService(db, gds);
+    cm = new CharacterManager(db, inv);
+    setCatalogSnapshot(SYNTHETIC_CORE);
+  });
+  afterEach(() => {
+    setCatalogSnapshot({});
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('every purchase is one inventory row; balance = built money = stored money = 2550 - equipment spend', async () => {
+    let s = makeState({ character: { ...initialWizardState.character, name: '[EXAMPLE] Vex', role: 'Netrunner' } });
+    s = wizardReducer(s, { type: 'ADD_WEAPON', weapon: { name: SYN_WEAPON_PISTOL.name, type: 'ranged', damage: '2d6', equipped: true } });
+    s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'body', armorName: SYN_BODY_ARMOR.name, sp: SYN_BODY_ARMOR.sp });
+    s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_GEAR.name, cost: SYN_GEAR.cost, category: SYN_GEAR.category } });
+    for (const p of [SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER]) {
+      s = wizardReducer(s, { type: 'ADD_PROGRAM', program: { name: p.name, cost: p.cost, type: p.type, slot_cost: p.slot_cost } });
+    }
+    for (const f of [SYN_FASHION, SYN_FASHION_2]) s = wizardReducer(s, { type: 'ADD_FASHION', item: { name: f.name, cost: f.cost } });
+
+    const built = buildCharacter(s);
+    const created = await cm.create({ data: built });
+
+    const rows = inv.getInventory(created.id);
+    expect(rows).toHaveLength(8);
+    expect(rows.map(r => r.item_key).sort()).toEqual([
+      `armor:${SYN_BODY_ARMOR.name}`, `fashion:${SYN_FASHION.name}`, `fashion:${SYN_FASHION_2.name}`, `gear:${SYN_GEAR.name}`,
+      `programs:${SYN_PROGRAM_BOOSTER.name}`, `programs:${SYN_PROGRAM_DEFENDER.name}`, `programs:${SYN_PROGRAM_CYBERDECK.name}`,
+      `weapons:${SYN_WEAPON_PISTOL.name}`,
+    ].sort());
+    const equipment = SYN_WEAPON_PISTOL.cost + SYN_BODY_ARMOR.cost + SYN_GEAR.cost + SYN_PROGRAM_CYBERDECK.cost
+      + SYN_PROGRAM_BOOSTER.cost + SYN_PROGRAM_DEFENDER.cost;
+    expect(inv.getBalance(created.id)).toBe(EQUIPMENT_BUDGET - equipment);
+    expect(built.money).toBe(EQUIPMENT_BUDGET - equipment);
+    expect(created.data.money).toBe(EQUIPMENT_BUDGET - equipment);
+    // The deck and both programs are loaded (they fit its slots).
+    expect(rows.filter(r => r.item_category === 'programs').every(r => r.equipped === 1)).toBe(true);
+  });
+  it('parity: a mixed build (cross-bucket gear, shield in the body slot, real shield) is priced alike by wizard and seed', async () => {
+    let s = makeState({ character: { ...initialWizardState.character, name: '[EXAMPLE] Kade', role: 'Solo' } });
+    s = wizardReducer(s, { type: 'ADD_WEAPON', weapon: { name: SYN_WEAPON_PISTOL.name, type: 'ranged', damage: '2d6', equipped: true } });
+    s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'head', armorName: SYN_HEAD_ARMOR.name, sp: SYN_HEAD_ARMOR.sp });
+    s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'body', armorName: SYN_SHIELD.name, sp: 0 });
+    s = wizardReducer(s, { type: 'SELECT_SHIELD', shieldName: SYN_SHIELD.name });
+    s = wizardReducer(s, { type: 'ADD_CYBERWARE', cyberware: { name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 0, active: true } });
+    // A gear entry naming a program only: the seed's GEAR_ORDER resolves it in programs.
+    s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_PROGRAM_BOOSTER.name, cost: 0, category: 'Tools' } });
+    s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_GEAR.name, cost: 0, category: SYN_GEAR.category } });
+    s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: '[EXAMPLE] Nowhere Widget', cost: 500, category: 'Tools' } });
+    s = wizardReducer(s, { type: 'ADD_FASHION', item: { name: SYN_FASHION.name, cost: 0 } });
+
+    const budget = computeEquipmentBudget(s);
+    const built = buildCharacter(s);
+    // The pure server steps over GameDataService.getItemByKey give the same totals.
+    const gds = new GameDataService(undefined, { expansionsDir: path.join(root, 'expansions') });
+    gds.init();
+    const serverTotals = creationTotals(resolveCreationPurchases(built, (k) => gds.getItemByKey(k)));
+    expect({ spent: budget.spent, fashionSpent: budget.fashionSpent }).toEqual({
+      spent: serverTotals.equipment, fashionSpent: serverTotals.fashion,
+    });
+    const equipment = SYN_WEAPON_PISTOL.cost + SYN_HEAD_ARMOR.cost + SYN_SHIELD.cost + SYN_CYBER_FOUNDATION.cost
+      + SYN_PROGRAM_BOOSTER.cost + SYN_GEAR.cost;
+    expect(budget).toEqual({ spent: equipment, fashionSpent: SYN_FASHION.cost, unpriced: 1 });
+
+    // The real seed: one unpriced row keeps the built money at most the held money, so compare the seeded balance
+    // with 2550 - spend and with the money the wizard shows.
+    const created = await cm.create({ data: built });
+    expect(inv.getBalance(created.id)).toBe(EQUIPMENT_BUDGET - equipment);
+    expect(built.money).toBe(EQUIPMENT_BUDGET - equipment);
+    expect(inv.getInventory(created.id).some(r => r.item_key === `programs:${SYN_PROGRAM_BOOSTER.name}`)).toBe(true);
   });
 });

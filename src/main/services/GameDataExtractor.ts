@@ -1540,7 +1540,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
 }`,
   fashion: `interface Fashion {
   name: string;
-  category: string;      // Slot: e.g., "Hats", "Tops", "Bottoms"
+  category: string;      // Slot: e.g., "Hats", "Top", "Jacket", "Bottoms"
   style: string;         // Style: e.g., "Bag Lady Chic", "Urbanflash"
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';

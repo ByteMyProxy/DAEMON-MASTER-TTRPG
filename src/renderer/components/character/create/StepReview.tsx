@@ -9,6 +9,7 @@ import {
   startingMoney,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
+  severityTextClass,
 } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
 import { STAT_NAMES } from './wizardState';
@@ -95,10 +96,10 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
             <div key={i} className="flex items-start gap-2 text-sm">
               <AlertTriangle
                 className={`w-3 h-3 mt-0.5 flex-shrink-0 ${
-                  w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'
+                  severityTextClass(w.severity)
                 }`}
               />
-              <span className={w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'}>
+              <span className={severityTextClass(w.severity)}>
                 {w.message}
               </span>
             </div>

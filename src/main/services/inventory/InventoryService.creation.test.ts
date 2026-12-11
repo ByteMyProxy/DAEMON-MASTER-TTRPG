@@ -1,0 +1,226 @@
+// #473 Phase 3: creation purchases become inventory rows priced by the server. Real SQLite + GameDataService over the
+// synthetic catalog (writeSyntheticCore, [EXAMPLE] rows only) in this file's DATA_DIR.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'fs';
+import path from 'path';
+import { DatabaseService } from '../database/sqlite.js';
+import { GameDataService } from '../GameDataService.js';
+import { InventoryService } from './InventoryService.js';
+import { CharacterManager } from '../character/CharacterManager.js';
+import { getDataDir } from '../../utils/dataDir.js';
+import { ValidationError } from '../../../shared/errors.js';
+import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
+import {
+  SYNTHETIC_CORE, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
+  writeSyntheticCore,
+} from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+
+const CRATE = { name: '[EXAMPLE] Cargo Crate', category: 'Tools', cost: 2080, availability: 'luxury', description: 'An invented crate.' };
+const PRICEY = { name: '[EXAMPLE] Gold Lamp', category: 'Tools', cost: 2600, availability: 'luxury', description: 'An invented lamp.' };
+const PRICEY_COAT = { name: '[EXAMPLE] Gold Coat', category: 'Jacket', style: '[EXAMPLE] Gilt', cost: 820, availability: 'luxury' };
+
+let root: string;
+let expansionsDir: string;
+let db: DatabaseService;
+let gds: GameDataService;
+let inv: InventoryService;
+let cm: CharacterManager;
+
+const gearOverrides = {
+  gear: [SYN_GEAR, SYN_GEAR_2, CRATE, PRICEY],
+  fashion: [...SYNTHETIC_CORE.fashion, PRICEY_COAT],
+};
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(getDataDir(), 'inv-creation-'));
+  expansionsDir = path.join(root, 'expansions');
+  writeSyntheticCore(expansionsDir, gearOverrides);
+  db = new DatabaseService(path.join(root, 'test.sqlite'));
+  gds = new GameDataService(undefined, { expansionsDir });
+  gds.init();
+  inv = new InventoryService(db, gds);
+  cm = new CharacterManager(db, inv);
+});
+
+afterEach(() => {
+  db.close();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+const makeChar = (o: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
+  name: '[EXAMPLE] Vex', role: 'Netrunner',
+  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
+  hp: { current: 25, max: 25 }, skills: [], cyberware: [], gear: [], weapons: [],
+  ...o,
+});
+const tool = (name: string, cost = 0) => ({ name, cost, category: 'Tools' });
+const program = (name: string) => ({ name, cost: 0, category: 'Program' });
+const count = (table: string) => (db.getDatabase().prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+describe('seedFromCreation via CharacterManager.create (#473)', () => {
+  it('gear lands on the Gear tab: catalog key, catalog price, unequipped (Bag), cash 2530', async () => {
+    const c = await cm.create({ data: makeChar({ gear: [tool('Pocket Lamp')] }) });
+    const [row] = inv.getInventory(c.id);
+    expect(row).toMatchObject({
+      item_category: 'gear', item_key: 'gear:Pocket Lamp', item_name: 'Pocket Lamp', purchase_price: 20, equipped: 0, quantity: 1,
+    });
+    expect(inv.getBalance(c.id)).toBe(2530);
+  });
+
+  it('tampered cost and money are ignored; cash = 2550 - equipment spend, written back to data.money', async () => {
+    const c = await cm.create({
+      data: makeChar({
+        money: 100000000,
+        gear: [tool('Fold Ladder'), program('Glimmerscan')],
+        fashion: [{ name: 'Plain Weave Top', cost: 0 }],
+      }),
+    });
+    const expected = 2550 - SYN_GEAR_2.cost - SYN_PROGRAM_BOOSTER.cost;
+    expect(expected).toBe(2380);
+    expect(inv.getBalance(c.id)).toBe(2380);
+    expect(c.data.money).toBe(2380);
+    expect((await cm.get(c.id))!.data.money).toBe(2380);
+    const rows = inv.getInventory(c.id);
+    const fashion = rows.find(r => r.item_name === SYN_FASHION.name)!;
+    expect(fashion).toMatchObject({ item_category: 'fashion', item_key: `fashion:${SYN_FASHION.name}`, purchase_price: null });
+    expect(JSON.parse(fashion.item_data).cost).toBe(SYN_FASHION.cost);
+    expect(rows.find(r => r.item_name === 'Glimmerscan')).toMatchObject({ item_category: 'programs', purchase_price: 120 });
+    const seed = inv.getTransactions(c.id).find(t => t.type === 'seed')!;
+    expect(seed).toMatchObject({ amount: 0, balance_after: 2380 });
+  });
+
+  it('S1: an equipment spend over 2550 is refused with the fixed 400 and nothing is written', async () => {
+    const before = ['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count);
+    const err = await cm.create({ data: makeChar({ gear: [tool(PRICEY.name)] }) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toBe(CREATION_ERRORS.BUDGET);
+    expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
+  });
+
+  it('S1: a fashion spend over 800 is refused the same way', async () => {
+    const before = count('characters');
+    await expect(cm.create({ data: makeChar({ fashion: [{ name: PRICEY_COAT.name, cost: 0 }] }) }))
+      .rejects.toThrow(CREATION_ERRORS.BUDGET);
+    expect(count('characters')).toBe(before);
+    expect(count('character_inventory')).toBe(0);
+  });
+
+  it('S1: a valid build at 2550 spent, after uninstalling and selling every row, ends at most 2550', async () => {
+    const c = await cm.create({
+      data: makeChar({
+        cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 7, active: true }],
+        gear: [tool(CRATE.name), tool('Pocket Lamp')],
+        fashion: [{ name: 'Plain Weave Top', cost: 0 }],
+      }),
+    });
+    expect(inv.getBalance(c.id)).toBe(0);
+    for (const row of inv.getInventory(c.id)) {
+      if (row.item_category === 'cyberware' && row.equipped === 1) inv.uninstallCyberware(c.id, row.id);
+      inv.sellItem(c.id, row.id);
+    }
+    expect(inv.getInventory(c.id)).toEqual([]);
+    expect(inv.getBalance(c.id)).toBeLessThanOrEqual(2550);
+    expect(inv.getBalance(c.id)).toBe(2550);
+  });
+
+  it('S4: seeded cyberware stores the catalog row, never the client humanity_cost', async () => {
+    const c = await cm.create({
+      data: makeChar({ cyberware: [{ name: SYN_CYBER_FOUNDATION.name, type: 'x', humanity_cost: 0, active: true, location: 'left' }] }),
+    });
+    const [row] = inv.getInventory(c.id);
+    const data = JSON.parse(row.item_data);
+    expect(data).not.toHaveProperty('humanity_cost');
+    expect(data).toMatchObject({ name: SYN_CYBER_FOUNDATION.name, humanity_loss: SYN_CYBER_FOUNDATION.humanity_loss, location: 'left' });
+    expect(row).toMatchObject({ purchase_price: SYN_CYBER_FOUNDATION.cost, equipped: 1, slot: 'left' });
+  });
+
+  it('S3: unpriced rows gain no catalog stats after a later import defines them', async () => {
+    const c = await cm.create({
+      data: makeChar({
+        weapons: [{ name: '[EXAMPLE] Late Blade', type: 'melee', damage: '9d6', equipped: true }],
+        armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, body_name: '[EXAMPLE] Ghost Vest' },
+        gear: [tool('Practice Deck'), program('[EXAMPLE] Ghost Prog')],
+      }),
+    });
+    const rows = inv.getInventory(c.id);
+    const blade = rows.find(r => r.item_name === '[EXAMPLE] Late Blade')!;
+    const vest = rows.find(r => r.item_name === '[EXAMPLE] Ghost Vest')!;
+    const prog = rows.find(r => r.item_name === '[EXAMPLE] Ghost Prog')!;
+    expect([blade.item_key, vest.item_key, prog.item_key]).toEqual([
+      'unpriced:weapons:[EXAMPLE] Late Blade', 'unpriced:armor:[EXAMPLE] Ghost Vest', 'unpriced:programs:[EXAMPLE] Ghost Prog',
+    ]);
+    expect([blade.purchase_price, vest.purchase_price, prog.purchase_price]).toEqual([null, null, null]);
+    expect(prog.equipped).toBe(0);
+    expect(rows.find(r => r.item_name === 'Practice Deck')!.equipped).toBe(1);
+    // Cash: only the deck was priced.
+    expect(inv.getBalance(c.id)).toBe(2550 - 400);
+
+    // A sourcebook import now defines all three.
+    writeSyntheticCore(expansionsDir, {
+      ...gearOverrides,
+      weapons: [...SYNTHETIC_CORE.weapons, {
+        name: '[EXAMPLE] Late Blade', type: 'melee', damage: '4d6', rof: 1, cost: 500, skill: 'Melee Weapon', concealable: false,
+        availability: 'luxury', quality: 'excellent', description: 'Invented.',
+      }],
+      armor: [...SYNTHETIC_CORE.armor, { name: '[EXAMPLE] Ghost Vest', sp: 11, penalty: 0, covers: ['body'], cost: 500, availability: 'luxury' }],
+      programs: [...SYNTHETIC_CORE.programs, {
+        name: '[EXAMPLE] Ghost Prog', type: 'booster', class: 'Booster', cost: 100, availability: 'premium', slot_cost: 1,
+        stats: { atk: 0, def: 0, rez: 5 }, effect: 'Invented.',
+      }],
+    });
+    gds.reloadGameData();
+    expect(gds.getItemByKey('weapons:[EXAMPLE] Late Blade')).toBeDefined();
+
+    expect(inv.attackWeapon(c.id, blade.id).facts.damage).toBeUndefined();
+    expect(inv.getArmorSources(c.id)).toEqual([]);
+  });
+
+  it('S5: payload mode stores no resale price on any seeded row (weapons too); balance = data.money', async () => {
+    const c = await cm.create(
+      {
+        data: makeChar({
+          money: 1234, gear: [tool('Pocket Lamp')], fashion: [{ name: 'Plain Weave Top', cost: 0 }],
+          weapons: [{ name: SYN_WEAPON_MELEE_LIGHT.name, type: 'melee', damage: '1d6', equipped: true }],
+        }),
+      },
+      { seedMoney: 'payload' },
+    );
+    const rows = inv.getInventory(c.id);
+    expect(rows).toHaveLength(3);
+    const weapon = rows.find(r => r.item_category === 'weapon');
+    expect(weapon?.item_key).toBe(`weapons:${SYN_WEAPON_MELEE_LIGHT.name}`);
+    expect(weapon?.purchase_price).toBeNull();
+    expect(rows.map(r => r.purchase_price)).toEqual([null, null, null]);
+    expect(inv.getBalance(c.id)).toBe(1234);
+    expect(c.data.money).toBe(1234);
+  });
+
+  // Security review: a catalog name in another canonical spelling (trailing space, fullwidth) is the catalog item.
+  const fullwidth = (t: string) => t.replace(/[!-~]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0xfee0));
+  it.each([
+    ['a trailing space', `${SYN_CYBER_FOUNDATION.name} `],
+    ['fullwidth letters', fullwidth(SYN_CYBER_FOUNDATION.name)],
+  ])('cyberware named with %s is charged its catalog price under the priced key', async (_label, name) => {
+    const c = await cm.create({ data: makeChar({ cyberware: [{ name, type: 'neuralware', humanity_cost: 0, active: true }] }) });
+    const [row] = inv.getInventory(c.id);
+    expect(row.item_key).toBe(`cyberware:${name}`);
+    expect(row.purchase_price).toBe(SYN_CYBER_FOUNDATION.cost);
+    expect(inv.getBalance(c.id)).toBe(2550 - SYN_CYBER_FOUNDATION.cost);
+  });
+
+  it('S6: update keeps the stored money', async () => {
+    const c = await cm.create({ data: makeChar({ gear: [tool('Fold Ladder'), program('Glimmerscan')], fashion: [{ name: 'Plain Weave Top', cost: 0 }] }) });
+    expect(c.data.money).toBe(2380);
+    const updated = await cm.update(c.id, { data: { ...c.data, money: 100000000 } });
+    expect(updated.data.money).toBe(2380);
+    expect((await cm.get(c.id))!.data.money).toBe(2380);
+  });
+
+  it('S6: update drops a client money when none is stored', async () => {
+    const c = await cm.create({ data: makeChar() }, { skipInventorySeed: true });
+    expect(c.data).not.toHaveProperty('money');
+    const updated = await cm.update(c.id, { data: { ...c.data, money: 5000 } });
+    expect(updated.data).not.toHaveProperty('money');
+  });
+});

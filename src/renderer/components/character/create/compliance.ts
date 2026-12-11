@@ -1,14 +1,17 @@
 import type { WizardState } from './wizardState';
-import type { CharacterStats, CharacterSkill } from '@shared/types/character';
+import type { CharacterStats, CharacterSkill, CyberpunkCharacter, GearItem } from '@shared/types/character';
 import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, getSkillCostMultiplier } from './wizardState';
 import { parseDiceExpression } from './diceUtils';
-import { MAX_CHARACTER_MONEY } from '@shared/schemas/moneyLimits';
-import { getWeapons, getArmor, getCyberware } from '@shared/data/GameDataLoader';
+import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET } from '@shared/schemas/moneyLimits';
+import { canonicalCyberwareName } from '@shared/utils/cyberware';
+import { getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion } from '@shared/data/GameDataLoader';
+import { resolveCreationPurchases, creationTotals, UNKNOWN_SHIELD_ERROR, type CreationLookup } from '@shared/data/creationPurchases';
 
 export interface ComplianceWarning {
   field: string;
   message: string;
-  severity: 'warning' | 'info';
+  /** `error` blocks Finish (`blockingErrors`); `warning` asks to confirm; `info` never blocks. */
+  severity: 'error' | 'warning' | 'info';
 }
 
 export interface DerivedValues {
@@ -20,8 +23,7 @@ export interface DerivedValues {
 
 export const STAT_POINTS_TOTAL = 62;
 export const SKILL_POINTS_TOTAL = 86;
-export const EQUIPMENT_BUDGET = 2550;
-export const FASHION_BUDGET = 800;
+export { EQUIPMENT_BUDGET, FASHION_BUDGET };
 
 /**
  * Creation skill points spent (Complete Package): every Level costs its multiplier, Basic Skills
@@ -37,78 +39,91 @@ export function skillCreationCost(skills: CharacterSkill[]): number {
 export interface EquipmentBudget {
   spent: number;
   fashionSpent: number;
-  /** Selected weapons, armor and cyberware the current catalog does not list: their cost is not counted. */
+  /** Selections the current catalog does not list: their cost is not counted (the server stores them unpriced). */
   unpriced: number;
 }
 
-export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
-  const weaponsCatalog = getWeapons();
-  const armorCatalog = getArmor();
-  const cyberwareCatalog = getCyberware();
+/**
+ * #473: the catalog row for a selected name, matched like the server's `getItemByKey`: canonical name
+ * (`canonicalCyberwareName`: NFKC, trim, lowercase), first row wins. Array `find` only (names never become object keys).
+ */
+export function findCatalogByName<T extends { name: string }>(rows: readonly T[], name: string): T | undefined {
+  const wanted = canonicalCyberwareName(name);
+  return rows.find((r) => typeof r.name === 'string' && canonicalCyberwareName(r.name) === wanted);
+}
 
-  let spent = 0;
-  let fashionSpent = 0;
-  let unpriced = 0;
-
-  const chargeArmor = (name: string) => {
-    const cat = armorCatalog.find((a) => a.name === name);
-    if (cat) spent += cat.cost;
-    else unpriced += 1;
+/** The purchase lists the wizard sends (`buildCharacter`), shaped exactly as the server's create payload reads them. */
+export function creationPurchasePayload(
+  state: WizardState,
+): Pick<CyberpunkCharacter, 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion'> {
+  const { character } = state;
+  const sel = state.armorSelections ?? {};
+  return {
+    weapons: character.weapons,
+    cyberware: character.cyberware,
+    // Only the names are priced (the client SP is never read by the server).
+    armor: sel.head || sel.body || sel.shield
+      ? { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, head_name: sel.head, body_name: sel.body, shield_name: sel.shield }
+      : undefined,
+    gear: [
+      ...(character.gear ?? [])
+        .filter(g => typeof g === 'string' || g.category !== 'Program')
+        .map(g => typeof g === 'string'
+          ? g.trim().slice(0, 200)
+          : ({ name: g.name.trim().slice(0, 200), cost: g.cost, category: g.category.trim().slice(0, 100) } satisfies GearItem)),
+      ...(state.programSelections ?? []).map(p => ({ name: p.name.trim().slice(0, 200), cost: p.cost, category: 'Program' }) satisfies GearItem),
+    ],
+    fashion: (state.fashionItems ?? []).length > 0
+      ? state.fashionItems.map(f => ({ name: f.name.trim().slice(0, 200), cost: f.cost }))
+      : undefined,
   };
+}
 
-  // Weapons
-  for (const w of state.character.weapons || []) {
-    if (typeof w === 'string') continue;
-    const cat = weaponsCatalog.find((cw) => cw.name === w.name);
-    if (cat) spent += cat.cost;
-    else unpriced += 1;
+/**
+ * #473: `getItemByKey` over the hydrated snapshot: `<category>:<name>`, purchasable categories only, canonical name
+ * (NFKC, trim, lowercase), first row wins. The loader holds no vehicles, so a vehicle-only name stays unresolved here.
+ */
+export function snapshotCreationLookup(): CreationLookup {
+  const lists = new Map<string, readonly Record<string, unknown>[]>([
+    ['weapons', getWeapons() as unknown as Record<string, unknown>[]],
+    ['armor', getArmor() as unknown as Record<string, unknown>[]],
+    ['cyberware', getCyberware() as unknown as Record<string, unknown>[]],
+    ['gear', getGear() as unknown as Record<string, unknown>[]],
+    ['fashion', getFashion() as unknown as Record<string, unknown>[]],
+    ['programs', getNetrunnerPrograms() as unknown as Record<string, unknown>[]],
+  ]);
+  return (key) => {
+    const colon = key.indexOf(':');
+    if (colon === -1) return undefined;
+    const catalogCategory = key.slice(0, colon);
+    const rows = lists.get(catalogCategory);
+    if (!rows) return undefined;
+    const wanted = canonicalCyberwareName(key.slice(colon + 1));
+    const item = rows.find((r) => typeof r.name === 'string' && canonicalCyberwareName(r.name) === wanted);
+    return item ? { item, catalogCategory } : undefined;
+  };
+}
+
+/**
+ * Wizard spend, computed with the server seed's own rules (#473): `resolveCreationPurchases` + `creationTotals` over
+ * the snapshot, on the payload `buildCharacter` sends, so the wizard's money equals the seeded balance. Client costs
+ * are never read. A selection the catalog lacks counts toward `unpriced` and spends 0; a shield the catalog lacks
+ * (the server refuses the create) is counted unpriced too. Rows the server skips (a shield in a head/body slot, an
+ * armor row with no wearable slot, an oversize row) are neither charged nor counted.
+ */
+export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
+  const lookup = snapshotCreationLookup();
+  const payload = creationPurchasePayload(state);
+  let unpriced = 0;
+  const shieldName = payload.armor?.shield_name;
+  if (payload.armor && shieldName && !lookup(`armor:${shieldName}`)) {
+    payload.armor = { ...payload.armor, shield_name: undefined };
+    unpriced += 1;
   }
-
-  // Armor (using armorSelections for name lookup)
-  // Full-body armor (same item in both slots) counts once — charge only one cost.
-  const headName = state.armorSelections?.head;
-  const bodyName = state.armorSelections?.body;
-  if (headName && headName === bodyName) {
-    chargeArmor(headName);
-  } else {
-    if (headName) chargeArmor(headName);
-    if (bodyName) chargeArmor(bodyName);
-  }
-  // Shield (one at most, carried in addition to head/body armor)
-  const shieldName = state.armorSelections?.shield;
-  if (shieldName) chargeArmor(shieldName);
-
-  // Cyberware (fashionware → fashion budget, rest → equipment budget)
-  for (const c of state.character.cyberware || []) {
-    if (typeof c === 'string') continue;
-    const cat = cyberwareCatalog.find((cc) => cc.name === c.name);
-    if (cat) {
-      if (cat.type === 'fashionware') {
-        fashionSpent += cat.cost;
-      } else {
-        spent += cat.cost;
-      }
-    } else {
-      unpriced += 1;
-    }
-  }
-
-  // Fashion items (freeform entries with user-entered costs)
-  for (const f of state.fashionItems || []) {
-    fashionSpent += f.cost;
-  }
-
-  // Programs & cyberdecks (catalog items with known costs)
-  for (const p of state.programSelections || []) {
-    spent += p.cost;
-  }
-
-  // Gear catalog items (GearItem shape, skip legacy strings AND programs)
-  for (const g of state.character.gear || []) {
-    if (typeof g !== 'string' && g.category !== 'Program') spent += g.cost;
-  }
-
-  return { spent, fashionSpent, unpriced };
+  const purchases = resolveCreationPurchases(payload as CyberpunkCharacter, lookup);
+  for (const p of purchases) if (p.catalogItem === null) unpriced += 1;
+  const totals = creationTotals(purchases);
+  return { spent: totals.equipment, fashionSpent: totals.fashion, unpriced };
 }
 
 /**
@@ -244,14 +259,16 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     }
   }
 
-  // g) Equipment budget (computed from selected items)
+  // g) Equipment budget (computed from selected items). #473: a hard limit at creation (the server refuses the build,
+  // p.105/p.106), so an error that blocks Finish in create mode; edit mode (`spentAtLoad` set) stays advisory.
   const budget = computeEquipmentBudget(state);
+  const budgetSeverity: ComplianceWarning['severity'] = state.spentAtLoad === undefined ? 'error' : 'warning';
   if (budget.spent > EQUIPMENT_BUDGET) {
     const excess = budget.spent - EQUIPMENT_BUDGET;
     warnings.push({
       field: 'equipmentBudget',
       message: `Equipment budget exceeded by ${excess}eb`,
-      severity: 'warning',
+      severity: budgetSeverity,
     });
   }
 
@@ -261,8 +278,15 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     warnings.push({
       field: 'fashionBudget',
       message: `Fashion budget exceeded by ${excess}eb (unspent fashion eb are lost)`,
-      severity: 'warning',
+      severity: budgetSeverity,
     });
+  }
+
+  // h2) A shield the catalog lacks: the server refuses that create (UNKNOWN_SHIELD_ERROR, 400), so it blocks Finish in
+  // create mode; edit mode stays advisory like the budget rule.
+  const shieldName = state.armorSelections?.shield;
+  if (shieldName && !snapshotCreationLookup()(`armor:${shieldName}`)) {
+    warnings.push({ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: budgetSeverity });
   }
 
   // i) Selections the current catalog does not list (count only: names are catalog/user text).
@@ -277,6 +301,17 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   }
 
   return warnings;
+}
+
+/** Text colour of a compliance message: errors red, warnings yellow, info cyan. */
+export function severityTextClass(severity: ComplianceWarning['severity']): string {
+  if (severity === 'error') return 'text-danger';
+  return severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan';
+}
+
+/** #473: the warnings that block Finish (create-mode budget overruns). */
+export function blockingErrors(warnings: readonly ComplianceWarning[]): ComplianceWarning[] {
+  return warnings.filter((w) => w.severity === 'error');
 }
 
 export function getAffordabilityVariant(cost: number, remaining: number): 'default' | 'warning' | 'danger' {

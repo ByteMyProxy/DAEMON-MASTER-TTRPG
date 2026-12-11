@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, combatService, gameDataService } from '../server.js';
+import { app, combatService, gameDataService, inventoryService } from '../server.js';
 import { readJson, writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import type { WorldState } from '../../shared/types/session.js';
@@ -157,7 +157,7 @@ describe('Health check', () => {
   });
 });
 
-// Export uses the 5/min export limiter: this block makes 4 exports, each with a distinct name
+// Export uses the 5/min export limiter: this block makes 5 exports, each with a distinct name
 // (the route dedups same-name exports within 60s).
 describe('Campaign API - export-character', () => {
   const runTag = Date.now().toString(36);
@@ -227,6 +227,19 @@ describe('Campaign API - export-character', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.death_save).toBe(6);
     expect((await worldCharacter(campaignId))?.death_save).toBe(13);
+  });
+
+  // #473: a legacy campaign (no character row) seeds in payload mode: the exported money is the real balance.
+  it('a legacy export keeps the exported money', async () => {
+    const campaignId = await campaignWithCharacter(`Legacy Money ${runTag}`, {
+      money: 1234, gear: [{ name: 'Pocket Lamp', cost: 0, category: 'Tools' }],
+    });
+    const res = await request(app).post(`/api/campaigns/${campaignId}/export-character`);
+    expect(res.status).toBe(201);
+    expect(res.body.data.money).toBe(1234);
+    expect(inventoryService.getBalance(res.body.id)).toBe(1234);
+    const rows = inventoryService.getInventory(res.body.id);
+    expect(rows.map(r => [r.item_key, r.purchase_price])).toEqual([['gear:Pocket Lamp', null]]);
   });
 
   it('accepts death_save 14 with BODY 14', async () => {

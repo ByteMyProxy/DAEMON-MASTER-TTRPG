@@ -582,3 +582,17 @@ describe('cyberwareInstall: canonical name matching', () => {
     expect(validateInstall(states, 'grip', 'left')).toEqual({ ok: true, side: 'left' });
   });
 });
+
+// Security review (#473): an unpriced creation row never takes catalog install rules by name.
+describe('cyberwareInstall: unpriced rows', () => {
+  it('an unpriced:cyberware: row gets its own item_data rules, not the catalog row of its name', () => {
+    const states = readCyberware([
+      { ...row('priced', 'Virtuality', 0, null), item_key: 'cyberware:Virtuality' },
+      { ...row('unpriced', 'Virtuality', 0, null, { item_data: '{"slot_cost":1}' }), item_key: 'unpriced:cyberware:Virtuality' },
+    ], lookup);
+    expect(byId(states, 'priced').rules).toMatchObject({ requires: 'Cybereye', paired: true });
+    const own = byId(states, 'unpriced').rules;
+    expect(own).toEqual({ name: 'Virtuality', slot_cost: 1 });
+    expect(own).not.toHaveProperty('requires');
+  });
+});

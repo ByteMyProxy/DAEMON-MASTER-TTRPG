@@ -1,0 +1,289 @@
+/**
+ * #473: pure resolve of the creation wizard's purchases against the catalog. No DB, no money side effects: the seed
+ * (`InventoryService.seedFromCreation`) inserts the rows and checks the budgets, and the #657 backfill can reuse it.
+ *
+ * Prices come only from the catalog row (`validCost`); the client's `cost` and `money` are never read here.
+ * RAW: Core Rulebook PDF p.105 (2550eb equipment budget), p.106 (separate 800eb fashion/fashionware budget),
+ * p.97/p.185 (head and body armor are separate purchases), p.350 (a set covers both, one item), p.197/p.209 (programs
+ * and hardware share the deck's slots).
+ */
+import { ValidationError } from '../errors.js';
+import { validCost } from './catalogGuards.js';
+import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
+import { isShield } from './shields.js';
+import { seededInstallColumns } from './cyberwareInstall.js';
+import { unpricedKey } from './unpricedKey.js';
+import { allowedArmorSlots, type ArmorSlot } from '../combat/armorSources.js';
+import { EQUIPMENT_BUDGET, FASHION_BUDGET } from '../schemas/moneyLimits.js';
+import type { CharacterArmor, CyberpunkCharacter } from '../types/character.js';
+
+/** Catalog lookup by `<category>:<name>` key (GameDataService.getItemByKey). */
+export type CreationLookup = (key: string) => { item: Record<string, unknown>; catalogCategory: string } | undefined;
+
+export type PurchasePool = 'equipment' | 'fashion';
+export type PurchaseBucket = 'weapons' | 'armor' | 'shield' | 'cyberware' | 'gear' | 'fashion';
+
+export interface ResolvedPurchase {
+  /** Inventory item_key: a catalog key, or an `unpriced:` key that never resolves (#252). */
+  key: string;
+  name: string;
+  /** Inventory item_category (`weapons` is stored as `'weapon'`, the seed's historical shape). */
+  category: string;
+  itemJson: string;
+  /** Catalog cost charged at creation; null when unpriced. */
+  price: number | null;
+  pool: PurchasePool;
+  equipped: 0 | 1;
+  slot: string | null;
+  /** The payload list the entry came from. */
+  bucket: PurchaseBucket;
+  /** The matched catalog row (read-only), null when unpriced. */
+  catalogItem: Record<string, unknown> | null;
+}
+
+/** The fixed 400 for a wizard shield the catalog does not list (the create is refused, never dropped). */
+export const UNKNOWN_SHIELD_ERROR = 'Selected shield is not in the catalog. Choose the shield again.';
+
+/**
+ * Bucket table (#474 extension point): the catalog categories a gear/fashion entry is tried in, in order. The first
+ * category whose `getItemByKey` resolves wins; the row is stored under that category.
+ */
+const GEAR_ORDER = ['gear', 'programs', 'weapons', 'armor', 'cyberware', 'fashion', 'vehicles'] as const;
+const PROGRAM_ORDER = ['programs', 'gear', 'weapons', 'armor', 'cyberware', 'fashion', 'vehicles'] as const;
+const FASHION_ORDER = ['fashion', ...GEAR_ORDER.filter(c => c !== 'fashion')] as const;
+
+/** Inventory item_category of a catalog category. */
+const rowCategory = (catalogCategory: string): string => (catalogCategory === 'weapons' ? 'weapon' : catalogCategory);
+
+const priceOf = (item: Record<string, unknown>): number | null => (validCost(item.cost) ? item.cost : null);
+
+const catalogName = (item: Record<string, unknown>, fallback: string): string =>
+  (typeof item.name === 'string' ? item.name : fallback);
+
+/** Fashion and fashionware are paid from the separate fashion budget (p.106). */
+function poolOf(catalogCategory: string, item: Record<string, unknown> | null): PurchasePool {
+  if (catalogCategory === 'fashion') return 'fashion';
+  if (catalogCategory === 'cyberware' && item && item.type === 'fashionware') return 'fashion';
+  return 'equipment';
+}
+
+const parsed = (json: string): Record<string, unknown> => JSON.parse(json) as Record<string, unknown>;
+
+/** S4: only the three install fields the seed reads (`seededInstallColumns`), own and type-checked. */
+function cyberwareInstallFields(cw: object): Record<string, unknown> {
+  const own = (k: string): unknown => (Object.prototype.hasOwnProperty.call(cw, k) ? (cw as Record<string, unknown>)[k] : undefined);
+  const out: Record<string, unknown> = {};
+  const active = own('active');
+  if (typeof active === 'boolean') out.active = active;
+  const location = own('location');
+  if (location === 'left' || location === 'right') out.location = location;
+  const installedIn = own('installed_in');
+  if (typeof installedIn === 'string' && installedIn.length <= 200) out.installed_in = installedIn;
+  return out;
+}
+
+function resolveWeapons(data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[]): void {
+  for (const weapon of data.weapons ?? []) {
+    if (typeof weapon === 'string') continue;
+    const key = `weapons:${weapon.name}`;
+    const hit = lookup(key);
+    const match = hit && hit.catalogCategory === 'weapons' ? hit.item : null;
+    // A catalog match stores the catalog row; otherwise only the name and equip flag, never the client's stats.
+    const equipped = weapon.equipped === true;
+    const itemJson = match
+      ? JSON.stringify({ ...parsed(catalogItemJson(match)), equipped })
+      : JSON.stringify({ name: weapon.name, equipped });
+    if (exceedsItemDataCap(itemJson)) continue;
+    out.push({
+      key: match ? key : unpricedKey('weapons', weapon.name), name: weapon.name, category: 'weapon', itemJson,
+      price: match ? priceOf(match) : null, pool: 'equipment', equipped: equipped ? 1 : 0, slot: null, bucket: 'weapons',
+      catalogItem: match,
+    });
+  }
+}
+
+function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[]): void {
+  if (!data.armor || typeof data.armor !== 'object') return;
+  // #270: only the names are read; the client's `*_sp` values are never stored.
+  const { head_name: headName, body_name: bodyName, shield_name: shieldName } = data.armor as CharacterArmor;
+  const armorHit = (name: string) => {
+    const hit = lookup(`armor:${name}`);
+    return hit && hit.catalogCategory === 'armor' ? hit.item : null;
+  };
+
+  // An is_set row is one item covering both slots, charged once (p.350). Same name without a catalog row: the legacy
+  // set heuristic (one unpriced row). Any other same-name pair is two purchases (p.97, p.185).
+  const isSet = (() => {
+    if (!headName || headName !== bodyName) return false;
+    const item = armorHit(headName);
+    return item ? item.is_set === true : true;
+  })();
+  type SeedEntry = { slot: ArmorSlot; name: string };
+  const entries: SeedEntry[] = isSet && headName
+    ? [{ slot: 'set', name: headName }]
+    : [headName ? { slot: 'head', name: headName } : null, bodyName ? { slot: 'body', name: bodyName } : null]
+      .filter((e): e is SeedEntry => e !== null);
+
+  // Slots already held by a row seeded above (wizard armor is worn at creation).
+  const heldSlots: ArmorSlot[] = [];
+  for (const entry of entries) {
+    const item = armorHit(entry.name);
+    let slot: ArmorSlot = entry.slot;
+    let itemJson: string;
+    if (item) {
+      // The shield comes only from shield_name: a head/body entry naming a catalog shield is not seeded.
+      if (isShield(item)) continue;
+      const allowed = allowedArmorSlots({ itemData: {}, slot: null, catalogItem: item });
+      if (allowed.length === 0) continue;
+      slot = allowed.includes(entry.slot) ? entry.slot : allowed[0];
+      itemJson = JSON.stringify({ ...parsed(catalogItemJson(item)), slot });
+      if (exceedsItemDataCap(itemJson)) {
+        const subset: Record<string, unknown> = {};
+        for (const k of ['name', 'sp', 'covers', 'is_set', 'penalty', 'cost'] as const) {
+          if (Object.prototype.hasOwnProperty.call(item, k)) subset[k] = item[k];
+        }
+        itemJson = JSON.stringify({ ...subset, slot });
+      }
+    } else {
+      itemJson = JSON.stringify({ name: entry.name, slot });
+    }
+    if (exceedsItemDataCap(itemJson)) continue;
+    const held = heldSlots.some(h => h === slot || h === 'set' || slot === 'set');
+    if (!held) heldSlots.push(slot);
+    out.push({
+      key: item ? `armor:${entry.name}` : unpricedKey('armor', entry.name), name: entry.name, category: 'armor', itemJson,
+      price: item ? priceOf(item) : null, pool: 'equipment', equipped: held ? 0 : 1, slot, bucket: 'armor',
+      catalogItem: item,
+    });
+  }
+
+  // Wizard shield: owned, not equipped (equipping is an Action, p.723). A catalog row that is not a shield is neither
+  // seeded nor charged; a name the catalog lacks refuses the create (its cost is unknown).
+  if (typeof shieldName === 'string' && shieldName.length > 0) {
+    const hit = lookup(`armor:${shieldName}`);
+    if (!hit) throw new ValidationError(UNKNOWN_SHIELD_ERROR);
+    const shieldJson = catalogItemJson(hit.item);
+    if (hit.catalogCategory === 'armor' && isShield(hit.item) && !exceedsItemDataCap(shieldJson)) {
+      const name = catalogName(hit.item, shieldName);
+      out.push({
+        key: `armor:${name}`, name, category: 'armor', itemJson: shieldJson, price: priceOf(hit.item), pool: 'equipment',
+        equipped: 0, slot: null, bucket: 'shield', catalogItem: hit.item,
+      });
+    }
+  }
+}
+
+function resolveCyberware(data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[]): void {
+  for (const cw of data.cyberware ?? []) {
+    if (typeof cw === 'string') continue;
+    const key = `cyberware:${cw.name}`;
+    const hit = lookup(key);
+    const match = hit && hit.catalogCategory === 'cyberware' ? hit.item : null;
+    // S4: the catalog row plus the allowlisted install fields; the client's humanity_cost/type are never stored.
+    const install = cyberwareInstallFields(cw);
+    const itemJson = match
+      ? JSON.stringify({ ...parsed(catalogItemJson(match)), ...install })
+      : JSON.stringify({ name: cw.name, ...install });
+    if (exceedsItemDataCap(itemJson)) continue;
+    // #288: install state lives in the columns.
+    const columns = seededInstallColumns(install);
+    out.push({
+      key: match ? key : unpricedKey('cyberware', cw.name), name: cw.name, category: 'cyberware', itemJson,
+      price: match ? priceOf(match) : null, pool: poolOf('cyberware', match), equipped: columns.equipped,
+      slot: columns.slot, bucket: 'cyberware', catalogItem: match,
+    });
+  }
+}
+
+/** A gear/fashion entry in the Market row shape (unequipped, no slot, no install), tried across categories. */
+function resolveListed(
+  name: string, order: readonly string[], bucket: 'gear' | 'fashion', lookup: CreationLookup,
+): ResolvedPurchase | null {
+  for (const category of order) {
+    const hit = lookup(`${category}:${name}`);
+    if (!hit || hit.catalogCategory !== category) continue;
+    const itemJson = catalogItemJson(hit.item);
+    if (exceedsItemDataCap(itemJson)) return null;
+    const rowName = catalogName(hit.item, name);
+    return {
+      key: `${category}:${rowName}`, name: rowName, category: rowCategory(category), itemJson, price: priceOf(hit.item),
+      pool: poolOf(category, hit.item), equipped: 0, slot: null, bucket, catalogItem: hit.item,
+    };
+  }
+  const first = order[0];
+  return {
+    key: unpricedKey(first, name), name, category: rowCategory(first), itemJson: JSON.stringify({ name }), price: null,
+    pool: poolOf(first, null), equipped: 0, slot: null, bucket, catalogItem: null,
+  };
+}
+
+/**
+ * Every wizard purchase resolved against the catalog, in payload order (weapons, armor, shield, cyberware, gear,
+ * fashion). Pure: throws only the fixed unknown-shield ValidationError.
+ */
+export function resolveCreationPurchases(data: CyberpunkCharacter, lookup: CreationLookup): ResolvedPurchase[] {
+  const out: ResolvedPurchase[] = [];
+  resolveWeapons(data, lookup, out);
+  resolveArmor(data, lookup, out);
+  resolveCyberware(data, lookup, out);
+  for (const entry of data.gear ?? []) {
+    // String gear has no structured data (like string weapons/cyberware): skipped.
+    if (typeof entry === 'string') continue;
+    const order = entry.category === 'Program' ? PROGRAM_ORDER : GEAR_ORDER;
+    const row = resolveListed(entry.name, order, 'gear', lookup);
+    if (row) out.push(row);
+  }
+  for (const entry of data.fashion ?? []) {
+    if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string') continue;
+    const row = resolveListed(entry.name, FASHION_ORDER, 'fashion', lookup);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
+/** deckView defaults: a program takes 1 slot, a deck has 7. */
+const DEFAULT_SLOT_COST = 1;
+const DEFAULT_DECK_SLOTS = 7;
+const slotCount = (v: unknown, fallback: number): number =>
+  (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 20 ? (v as number) : fallback);
+
+const isProgramsRow = (p: ResolvedPurchase): boolean => p.category === 'programs' && p.catalogItem !== null;
+const isDeck = (p: ResolvedPurchase): boolean => isProgramsRow(p) && p.catalogItem!.type === 'cyberdeck';
+
+/**
+ * The first catalog deck bought is equipped; then catalog programs and hardware (not decks, not unpriced), in payload
+ * order, are equipped while they fit its slots (p.197, p.209). With no deck nothing is loaded. Returns a new array.
+ */
+export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurchase[] {
+  const deckIndex = purchases.findIndex(isDeck);
+  if (deckIndex === -1) return purchases.slice();
+  const slots = slotCount(purchases[deckIndex].catalogItem!.slots, DEFAULT_DECK_SLOTS);
+  let used = 0;
+  return purchases.map((p, i) => {
+    if (i === deckIndex) return { ...p, equipped: 1 };
+    if (!isProgramsRow(p) || isDeck(p)) return p;
+    const cost = slotCount(p.catalogItem!.slot_cost, DEFAULT_SLOT_COST);
+    if (used + cost > slots) return p;
+    used += cost;
+    return { ...p, equipped: 1 };
+  });
+}
+
+export interface CreationTotals { equipment: number; fashion: number }
+
+/** Catalog spend per budget pool (unpriced rows cost nothing). */
+export function creationTotals(purchases: readonly ResolvedPurchase[]): CreationTotals {
+  let equipment = 0;
+  let fashion = 0;
+  for (const p of purchases) {
+    if (p.price === null) continue;
+    if (p.pool === 'fashion') fashion += p.price;
+    else equipment += p.price;
+  }
+  return { equipment, fashion };
+}
+
+/** Hard creation budgets (p.105, p.106): over either one the build is refused. */
+export function exceedsCreationBudget(totals: CreationTotals): boolean {
+  return totals.equipment > EQUIPMENT_BUDGET || totals.fashion > FASHION_BUDGET;
+}

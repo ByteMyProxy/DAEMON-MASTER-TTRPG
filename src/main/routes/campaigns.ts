@@ -192,6 +192,8 @@ router.post(
         { data: exported, origin: 'exported' },
         {
           skipInventorySeed: campaignCharId !== null,
+          // #473: a legacy campaign's exported money is a real balance (no creation budget applies).
+          seedMoney: 'payload',
           afterInsert: campaignCharId
             ? (newId) => svc.inventoryService.cloneInventory(campaignCharId, newId)
             : undefined,

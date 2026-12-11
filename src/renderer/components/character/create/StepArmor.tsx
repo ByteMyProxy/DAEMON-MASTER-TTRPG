@@ -6,6 +6,7 @@ import { BudgetTracker } from './BudgetTracker';
 import { CatalogCard } from './CatalogCard';
 import { ComplianceBadge } from './ComplianceBadge';
 import { shieldArmors, slotArmors } from './armorSlots';
+import { armorSlotsToClear } from './armorSelect';
 import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
@@ -54,7 +55,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
 
   const handleSelect = (_slot: 'head' | 'body', armor: Armor) => {
     if (isFullBodyArmor(armor)) {
-      // Fill both slots simultaneously — dedup in compliance prevents double cost
+      // A set is one item covering both slots, charged once (p.350)
       dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: armor.name, sp: armor.sp ?? 0 });
       dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: armor.name, sp: armor.sp ?? 0 });
     } else {
@@ -63,16 +64,9 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   };
 
   const handleDeselect = (slot: 'head' | 'body') => {
-    const currentName = slot === 'head' ? selectedHead : selectedBody;
-    const armorItem = currentName ? armorCatalog.find((a) => a.name === currentName) : undefined;
-    // Same name in both slots is one item (compliance charges it once): clear both, even when the
-    // catalog no longer lists it (a set saved under a name the current catalog lacks).
-    if ((armorItem && isFullBodyArmor(armorItem)) || (selectedHead !== undefined && selectedHead === selectedBody)) {
-      // Clear both slots together for full-body armor
-      dispatch({ type: 'SELECT_ARMOR', slot: 'head', armorName: null, sp: 0 });
-      dispatch({ type: 'SELECT_ARMOR', slot: 'body', armorName: null, sp: 0 });
-    } else {
-      dispatch({ type: 'SELECT_ARMOR', slot, armorName: null, sp: 0 });
+    // A set clears both slots; a non-set same-name pair is two purchases (p.97, p.185), so only this slot clears
+    for (const s of armorSlotsToClear(slot, selectedHead, selectedBody, armorCatalog)) {
+      dispatch({ type: 'SELECT_ARMOR', slot: s, armorName: null, sp: 0 });
     }
   };
 

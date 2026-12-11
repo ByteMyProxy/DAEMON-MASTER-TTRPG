@@ -1,5 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
-import type { ComplianceWarning } from './compliance';
+import { severityTextClass, type ComplianceWarning } from './compliance';
 
 interface ComplianceBadgeProps {
   warnings: ComplianceWarning[];
@@ -14,8 +14,8 @@ export function ComplianceBadge({ warnings, field }: ComplianceBadgeProps) {
     <div className="space-y-0.5">
       {filtered.map((w, i) => (
         <div key={i} className="flex items-center gap-1 text-xs">
-          <AlertTriangle className={`w-3 h-3 flex-shrink-0 ${w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'}`} />
-          <span className={w.severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan'}>{w.message}</span>
+          <AlertTriangle className={`w-3 h-3 flex-shrink-0 ${severityTextClass(w.severity)}`} />
+          <span className={severityTextClass(w.severity)}>{w.message}</span>
         </div>
       ))}
     </div>

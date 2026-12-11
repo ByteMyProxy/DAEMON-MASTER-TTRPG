@@ -18,6 +18,7 @@ import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import { programSlots } from './slotCount';
+import { fashionColumnOf, fashionColumns } from './fashionGrid';
 import type { StepProps } from './WizardShell';
 import type { CharacterWeapon } from '@shared/types/character';
 import type { Weapon, NetrunnerProgram, Gear, Fashion } from '@shared/types/gamedata';
@@ -30,11 +31,6 @@ const WEAPON_TYPE_LABELS: Record<string, string> = {
   melee: 'Melee',
   exotic: 'Exotic',
 };
-
-const FASHION_CATEGORIES = [
-  'Bottoms', 'Tops', 'Jackets', 'Footwear',
-  'Jewelry', 'Mirrorshades', 'Glasses', 'Contact Lenses', 'Hats',
-] as const;
 
 /* ─── COMPONENT ─── */
 
@@ -124,15 +120,21 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
     [filteredFashion],
   );
 
-  // style → category → Fashion item
+  // #473: the printed slots, then any extra catalog slot (catalog slot names, src/shared/data/fashion.ts)
+  const fashionCols = useMemo(() => fashionColumns(filteredFashion), [filteredFashion]);
+
+  // style → column → Fashion item (first row wins)
   const fashionMatrix = useMemo(() => {
     const map = Object.create(null) as Record<string, Record<string, Fashion>>;
     filteredFashion.forEach((f) => {
+      const col = fashionColumnOf(f.category, fashionCols);
+      if (col === undefined) return;
       if (!map[f.style]) map[f.style] = Object.create(null) as Record<string, Fashion>;
-      map[f.style][f.category] = f;
+      if (!map[f.style][col]) map[f.style][col] = f;
     });
     return map;
-  }, [filteredFashion]);
+  }, [filteredFashion, fashionCols]);
+  const fashionGridTemplate = `160px repeat(${fashionCols.length}, minmax(80px, 1fr))`;
 
   // style → joined descriptor string (e.g. "Homeless · Ragged")
   const fashionDescriptors = useMemo(() => {
@@ -456,10 +458,10 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                 {/* Column headers */}
                 <div
                   className="grid gap-1 mb-1"
-                  style={{ gridTemplateColumns: '160px repeat(9, minmax(80px, 1fr))' }}
+                  style={{ gridTemplateColumns: fashionGridTemplate }}
                 >
                   <span />
-                  {FASHION_CATEGORIES.map((cat) => (
+                  {fashionCols.map((cat) => (
                     <span
                       key={cat}
                       className="text-[10px] font-semibold uppercase tracking-wider text-text-muted text-center px-1"
@@ -475,7 +477,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                   <div key={style} className="mb-4">
                     <div
                       className="grid gap-1 items-start"
-                      style={{ gridTemplateColumns: '160px repeat(9, minmax(80px, 1fr))' }}
+                      style={{ gridTemplateColumns: fashionGridTemplate }}
                     >
                       {/* Style label + descriptors */}
                       <div className="py-1 pr-2">
@@ -487,8 +489,8 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                         )}
                       </div>
 
-                      {/* 9 category cells */}
-                      {FASHION_CATEGORIES.map((cat) => {
+                      {/* One cell per slot column */}
+                      {fashionCols.map((cat) => {
                         const item = fashionMatrix[style]?.[cat];
                         if (!item) {
                           return (
