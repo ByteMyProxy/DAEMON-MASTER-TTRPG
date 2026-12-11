@@ -1,5 +1,6 @@
 import Ajv from 'ajv';
-import { CHARACTER_STATS } from '../data/catalogGuards.js';
+import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
+import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 
 // Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
 
@@ -134,7 +135,10 @@ export const LibraryCharacterSchema = {
         properties: {
           name: { type: 'string' as const, maxLength: 200 },
           cost: { type: 'number' as const, minimum: 0, maximum: 1000000 },
-          category: { type: 'string' as const, maxLength: 100 }
+          category: { type: 'string' as const, maxLength: 100 },
+          // #474: an ammunition entry's type and the purchase count of an ammo/attachment entry (re-derived by creationQty)
+          ammo_type: { type: 'string' as const, enum: [...AMMO_TYPES] },
+          quantity: { type: 'integer' as const, minimum: 1, maximum: CHECKOUT_MAX_QUANTITY }
         },
         additionalProperties: false
       }

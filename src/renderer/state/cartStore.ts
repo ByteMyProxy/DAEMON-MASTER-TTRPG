@@ -3,6 +3,12 @@ import { CHECKOUT_MAX_QUANTITY } from '@shared/schemas/checkoutLimits';
 
 export interface CartItem {
   itemKey: string;
+  /** #474: the cart line identity: `itemKey|ammoType` for ammunition (one line per type), else `itemKey`. */
+  lineKey: string;
+  /** #474: the ammunition type of an ammo line (sent to checkout). */
+  ammoType?: string;
+  /** #474: fixed unit text of an ammo line ('per 10 rounds' or 'each'). */
+  unitText?: string;
   name: string;
   cost: number;
   category: string;
@@ -13,9 +19,10 @@ export interface CartItem {
 
 interface CartState {
   items: CartItem[];
-  addItem: (item: Omit<CartItem, 'quantity'>) => void;
-  removeItem: (itemKey: string) => void;
-  updateQuantity: (itemKey: string, quantity: number) => void;
+  /** `lineKey` defaults to `itemKey`. */
+  addItem: (item: Omit<CartItem, 'quantity' | 'lineKey'> & { lineKey?: string }) => void;
+  removeItem: (lineKey: string) => void;
+  updateQuantity: (lineKey: string, quantity: number) => void;
   clear: () => void;
   total: number;
 }
@@ -35,35 +42,40 @@ export const useCartStore = create<CartState>((set, get) => ({
   addItem: (item) => {
     set((state) => {
       const step = quantityStep(item);
-      const existing = state.items.find((i) => i.itemKey === item.itemKey);
+      const lineKey = item.lineKey ?? item.itemKey;
+      const existing = state.items.find((i) => i.lineKey === lineKey);
+      // #474 A4: every line is capped at the checkout max (paired lines at the largest whole pair).
       const items = existing
         ? state.items.map((i) =>
-            i.itemKey === item.itemKey
-              ? { ...i, quantity: i.paired ? Math.min(i.quantity + step, PAIRED_MAX_QUANTITY) : i.quantity + step }
+            i.lineKey === lineKey
+              ? { ...i, quantity: Math.min(i.quantity + step, i.paired ? PAIRED_MAX_QUANTITY : CHECKOUT_MAX_QUANTITY) }
               : i
           )
-        : [...state.items, { ...item, quantity: step }];
+        : [...state.items, { ...item, lineKey, quantity: step }];
       return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
     });
   },
 
-  removeItem: (itemKey) => {
+  removeItem: (lineKey) => {
     set((state) => {
-      const items = state.items.filter((i) => i.itemKey !== itemKey);
+      const items = state.items.filter((i) => i.lineKey !== lineKey);
       return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
     });
   },
 
-  updateQuantity: (itemKey, quantity) => {
+  updateQuantity: (lineKey, quantity) => {
     set((state) => {
       if (quantity <= 0) {
-        const items = state.items.filter((i) => i.itemKey !== itemKey);
+        const items = state.items.filter((i) => i.lineKey !== lineKey);
         return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };
       }
       const items = state.items.map((i) => {
-        if (i.itemKey !== itemKey) return i;
+        if (i.lineKey !== lineKey) return i;
         // Paired items stay whole pairs: an odd count rounds up to the next even one, capped at the checkout max.
-        const q = i.paired ? Math.min(quantity % 2 !== 0 ? quantity + 1 : quantity, PAIRED_MAX_QUANTITY) : quantity;
+        // #474 A4: a non-paired line is capped at the checkout max too.
+        const q = i.paired
+          ? Math.min(quantity % 2 !== 0 ? quantity + 1 : quantity, PAIRED_MAX_QUANTITY)
+          : Math.min(quantity, CHECKOUT_MAX_QUANTITY);
         return { ...i, quantity: q };
       });
       return { items, total: items.reduce((sum, i) => sum + i.cost * i.quantity, 0) };

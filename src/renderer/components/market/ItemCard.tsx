@@ -31,7 +31,7 @@ export function ItemCard({ itemKey, name, cost, category, availability, covers, 
   const isWishlisted = !!wishlistEntry;
 
   function handleAddToCart() {
-    useCartStore.getState().addItem({ itemKey, name, cost, category });
+    useCartStore.getState().addItem({ itemKey, lineKey: itemKey, name, cost, category });
   }
 
   async function handleToggleWishlist() {

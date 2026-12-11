@@ -6,6 +6,7 @@ import { useCartStore, quantityStep } from '@/state/cartStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { pairedHint } from './pairedHint';
+import { checkoutLines } from './marketCatalog';
 
 interface CartPanelProps {
   characterId: string;
@@ -23,10 +24,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
     setError(null);
     setChecking(true);
     try {
-      await checkout(
-        characterId,
-        items.map((i) => ({ itemKey: i.itemKey, quantity: i.quantity }))
-      );
+      await checkout(characterId, checkoutLines(items));
       clear();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Checkout failed');
@@ -51,10 +49,13 @@ export function CartPanel({ characterId }: CartPanelProps) {
         ) : (
           <div className="space-y-2">
             {items.map((item) => (
-              <div key={item.itemKey} className="flex items-center gap-2 text-xs">
+              <div key={item.lineKey} className="flex items-center gap-2 text-xs">
                 <div className="flex-1 min-w-0">
                   <p className="text-text truncate">{item.name}</p>
-                  <p className="text-text-muted font-mono">{item.cost}eb each</p>
+                  {item.ammoType !== undefined && (
+                    <p className="text-text-muted">{item.ammoType} · {item.unitText}</p>
+                  )}
+                  <p className="text-text-muted font-mono">{item.cost}eb {item.ammoType !== undefined ? 'per purchase' : 'each'}</p>
                   {item.paired && (
                     <p className="text-text-muted">
                       {pairedHint(lookup(item.name)?.requires)}
@@ -66,7 +67,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                     variant="ghost"
                     size="sm"
                     className="h-5 w-5 p-0 text-text-muted"
-                    onClick={() => updateQuantity(item.itemKey, item.quantity - quantityStep(item))}
+                    onClick={() => updateQuantity(item.lineKey, item.quantity - quantityStep(item))}
                   >
                     <Minus className="w-3 h-3" />
                   </Button>
@@ -75,7 +76,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                     variant="ghost"
                     size="sm"
                     className="h-5 w-5 p-0 text-text-muted"
-                    onClick={() => updateQuantity(item.itemKey, item.quantity + quantityStep(item))}
+                    onClick={() => updateQuantity(item.lineKey, item.quantity + quantityStep(item))}
                   >
                     <Plus className="w-3 h-3" />
                   </Button>
@@ -83,7 +84,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                     variant="ghost"
                     size="sm"
                     className="h-5 w-5 p-0 text-danger"
-                    onClick={() => removeItem(item.itemKey)}
+                    onClick={() => removeItem(item.lineKey)}
                   >
                     <Trash2 className="w-3 h-3" />
                   </Button>

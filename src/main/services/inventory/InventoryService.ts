@@ -3,6 +3,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { validCost } from '../../../shared/data/catalogGuards.js';
+import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
 import { creationTotals, exceedsCreationBudget, loadDeck, resolveCreationPurchases } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
@@ -31,7 +32,7 @@ import {
   THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
-import { CREATION_ERRORS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
+import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
@@ -156,6 +157,8 @@ export interface WishlistItem {
 interface CheckoutRequestItem {
   itemKey: string;
   quantity: number;
+  /** #474: the ammunition type of an ammo line (Ajv enum; checked against the row's own list). */
+  ammoType?: string;
 }
 
 export class InventoryService {
@@ -228,11 +231,20 @@ export class InventoryService {
       for (const req of items) {
         const result = this.gameDataService.getItemByKey(req.itemKey);
         if (!result) {
-          throw new ValidationError(`Item not found: ${req.itemKey}`);
+          // SEC (#474 S3): fixed text, the key is never echoed.
+          throw new ValidationError('Item not found');
         }
         // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
         // current_hp is stripped so a shield always starts at full HP (#286).
-        const itemJson = catalogItemJson(result.item);
+        let itemJson = catalogItemJson(result.item);
+        // #474: an ammo line is a (row, type) pair; the rounds per purchase come only from the catalog row.
+        if (result.catalogCategory === 'ammunition') {
+          const rounds = ammoRoundsPerPurchase(result.item, req.ammoType);
+          if (rounds === null) throw new ValidationError(AMMO_ERRORS.TYPE);
+          itemJson = JSON.stringify({ ...JSON.parse(itemJson), ammo_type: req.ammoType, rounds_per_unit: rounds });
+        } else if (req.ammoType !== undefined) {
+          throw new ValidationError(AMMO_ERRORS.TYPE);
+        }
         assertItemDataCap(itemJson);
         // SEC (S1): never price a checkout from a negative/non-finite catalog cost
         if (!validCost(result.item.cost)) {
@@ -259,10 +271,11 @@ export class InventoryService {
       // 4. Insert inventory items.
       // Cyberware is always inserted as individual quantity=1 rows so each unit
       // can be independently slotted (e.g. left/right cybereye) and equipped.
-      // Shields likewise get one row per unit so each has its own HP (#286).
+      // Shields likewise get one row per unit so each has its own HP (#286), and so do weapon attachments (#474).
       const itemIds: string[] = [];
       for (const r of resolved) {
-        const perUnit = r.catalogCategory === 'cyberware' || (r.catalogCategory === 'armor' && isShield(r.item));
+        const perUnit = r.catalogCategory === 'cyberware' || r.catalogCategory === 'weapon-attachments' ||
+          (r.catalogCategory === 'armor' && isShield(r.item));
         const insertCount = perUnit ? r.quantity : 1;
         const unitQuantity = perUnit ? 1 : r.quantity;
         const itemData = r.itemJson;
@@ -365,6 +378,10 @@ export class InventoryService {
     // #288: cyberware install state is written only by installCyberware/uninstallCyberware.
     if (item.item_category === 'cyberware') {
       throw new ValidationError('Install cyberware from the Cyberware tab');
+    }
+    // #474 A5: attachments are fitted in the Gear epic; until then they are never equipped (equip and unequip alike).
+    if (item.item_category === 'weapon-attachments') {
+      throw new ValidationError(ATTACHMENT_ERRORS.EQUIP);
     }
 
     const unequipped: InventoryItem[] = [];
@@ -910,10 +927,12 @@ export class InventoryService {
 
   /** A worn armor row as rules input: item_data parsed fail-closed, the live catalog row by stored item_key. */
   private wornInput(row: { item_data: string; slot?: string | null; item_key: string }): WornRowInput {
+    const hit = this.gameDataService.getItemByKey(row.item_key);
     return {
       itemData: parseJsonObject(row.item_data) ?? {},
       slot: row.slot ?? null,
-      catalogItem: this.gameDataService.getItemByKey(row.item_key)?.item ?? null,
+      // SEC (#474 S4): only an armor catalog row may supply SP/coverage, whatever category the stored key names.
+      catalogItem: hit?.catalogCategory === 'armor' ? hit.item : null,
     };
   }
 
@@ -937,7 +956,9 @@ export class InventoryService {
         if (penalty !== 0) source.penalty = penalty;
         out.push({ source, row });
       } else {
-        const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, this.gameDataService.getItemByKey(row.item_key)?.item ?? null);
+        // SEC (#474 S4): the SP read takes the catalog row only when the key names a cyberware row.
+        const hit = this.gameDataService.getItemByKey(row.item_key);
+        const sp = cyberwareArmorSp(parseJsonObject(row.item_data) ?? {}, hit?.catalogCategory === 'cyberware' ? hit.item : null);
         if (!sp) continue;
         out.push({
           source: { kind: 'cyberware', inventoryId: row.id, name: row.item_name, covers: ['head', 'body'], current: sp.current, max: sp.max },
@@ -1238,6 +1259,7 @@ export class InventoryService {
       if (existing.count > 0) return null;
 
       const purchases = loadDeck(resolveCreationPurchases(data, key => this.gameDataService.getItemByKey(key)));
+      if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
       const totals = creationTotals(purchases);
       if (mode === 'catalog' && exceedsCreationBudget(totals)) throw new ValidationError(CREATION_ERRORS.BUDGET);
       const seeded = mode === 'payload'
@@ -1254,11 +1276,12 @@ export class InventoryService {
 
       const insert = this.db.getDatabase().prepare(`
         INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
-        VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const p of purchases) {
+        // #474: purchase_price is per purchase; quantity counts purchases (ammunition lots).
         const storedPrice = p.pool === 'fashion' || mode === 'payload' ? null : p.price;
-        insert.run(uuidv4(), characterId, p.key, p.name, p.category, p.itemJson, storedPrice, now, p.equipped, p.slot);
+        insert.run(uuidv4(), characterId, p.key, p.name, p.category, p.itemJson, p.quantity, storedPrice, now, p.equipped, p.slot);
       }
 
       // Record a seed transaction

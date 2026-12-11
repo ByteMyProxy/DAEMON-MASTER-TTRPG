@@ -80,7 +80,7 @@ router.post('/:characterId/checkout', (req: Request, res: Response, next: NextFu
     if (!validateCheckout(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCheckout.errors));
     }
-    const { items, source } = req.body as { items: Array<{ itemKey: string; quantity: number }>; source: 'street' | 'night_market' };
+    const { items, source } = req.body as { items: Array<{ itemKey: string; quantity: number; ammoType?: string }>; source: 'street' | 'night_market' };
     const svc = (req as ServiceRequest).services;
     const result = svc.inventoryService.checkout(req.params.characterId, items, source);
     res.status(201).json(result);

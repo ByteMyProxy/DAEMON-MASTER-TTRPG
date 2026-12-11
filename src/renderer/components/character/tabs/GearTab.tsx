@@ -13,6 +13,8 @@ import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { shieldRowHp, TWO_HANDED_WARNING } from '@shared/data/shields';
 import { isUnpricedKey } from '@shared/data/unpricedKey';
+import { ammoHoldingText } from '@shared/data/ammoUnit';
+import { isEquippableCategory, normalizeCategory, toCatalogCategory } from './gearCategory';
 
 interface GearTabProps {
   character: CyberpunkCharacter;
@@ -28,29 +30,18 @@ const CATEGORY_STYLE: Record<string, { label: string; className: string }> = {
   cyberware: { label: 'Cyberware', className: 'text-neon-cyan border-neon-cyan/40 bg-neon-cyan/10' },
   programs:  { label: 'Program',   className: 'text-neon-green border-neon-green/40 bg-neon-green/10' },
   gear:      { label: 'Gear',      className: 'text-text-muted border-border    bg-surface-elevated' },
+  attachment:{ label: 'Attach',    className: 'text-warning  border-warning/40  bg-warning/10'  },
 };
 
 // ── Category normalisation ─────────────────────────────────────────────────
-// item_category is inconsistent: seeded items use singular ('weapon', 'armor', 'cyberware')
-// while market-purchased items use plural catalog keys ('weapons', 'armor', 'ammunition', etc.)
-
-function normalizeCategory(cat: string | null | undefined): string {
-  if (!cat) return 'gear';
-  const MAP: Record<string, string> = { weapons: 'weapon', ammunition: 'ammo' };
-  return MAP[cat] ?? cat;
-}
-
-// Reverse: normalized singular → catalog plural key (used for "View in Market" navigation)
-function toCatalogCategory(cat: string): string {
-  const MAP: Record<string, string> = { weapon: 'weapons', ammo: 'ammunition' };
-  return MAP[normalizeCategory(cat)] ?? normalizeCategory(cat);
-}
+// normalizeCategory / toCatalogCategory / isEquippableCategory live in ./gearCategory (pure, tested)
 
 const FILTER_CATEGORIES = [
   { label: 'ALL',      value: 'all'      },
   { label: 'WEAPONS',  value: 'weapon'   },
   { label: 'ARMOR',    value: 'armor'    },
   { label: 'AMMO',     value: 'ammo'     },
+  { label: 'ATTACH',   value: 'attachment' },
   { label: 'CYBERWARE',value: 'cyberware'},
   { label: 'GEAR',     value: 'gear'     },
   { label: 'FASHION',  value: 'fashion'  },
@@ -296,6 +287,10 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
   const parsed = safeParseItemData(item.item_data);
   const isAmmo = isAmmoItem(parsed);
   const showQty = item.quantity > 1 || isAmmo;
+  // #474: an ammunition purchase records its type and rounds per purchase; show the rounds held
+  const holding = isAmmo ? ammoHoldingText(parsed, item.quantity) : null;
+  // #474 A5: attachments are fitted, not equipped (the server refuses); no Equip for them or for ammunition
+  const canEquip = isEquippableCategory(effectiveCategory(item));
   // "Either-slot" armor: may be worn on head or body (player picks the slot); the live catalog entry decides first (#270)
   const armorEntry = useCatalogEntry('armor', item);
   const isShieldItem = shieldRowHp({ item_category: item.item_category, item_data: parsed }) !== null;
@@ -326,7 +321,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
               className="text-[10px] tabular-nums text-neon-cyan/70 px-1"
               style={{ fontFamily: "'JetBrains Mono', monospace" }}
             >
-              ×{item.quantity}
+              ×{item.quantity}{holding !== null && ` (${holding})`}
             </span>
           )}
           {isCyberware ? (
@@ -338,7 +333,7 @@ function InventoryRow({ item, onEquip, onSell, expanded, onToggle, onNavigate }:
             >
               Install from the Cyberware tab
             </Button>
-          ) : !isAmmo && (
+          ) : canEquip && (
             isShieldItem ? (
               // Shield: equipping or dropping it takes an Action (Core Rulebook p.723); Drop keeps the item
               <Button

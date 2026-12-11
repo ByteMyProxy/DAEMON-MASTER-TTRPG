@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cellText, isRecordCategory, recordColumns, recordRow } from './catalogRecordColumns';
+import { SYN_AMMO, SYN_AMMO_MIXED, SYN_AMMO_UNTYPED } from '@shared/data/__fixtures__/syntheticCatalog';
 
 describe('recordColumns', () => {
   it('skills: name, stat, category', () => {
@@ -13,8 +14,17 @@ describe('recordColumns', () => {
       .toEqual(['location', 'roll', 'name', 'effect', 'quick_fix', 'treatment']);
   });
 
-  it('ammunition: name, cost, types, effect', () => {
-    expect(recordColumns('ammunition').map(c => c.field)).toEqual(['name', 'cost', 'compatible_ammo_types', 'effect']);
+  it('ammunition: name, cost, unit, types, effect', () => {
+    expect(recordColumns('ammunition').map(c => c.header)).toEqual(['Name', 'Cost', 'Unit', 'Types', 'Effect']);
+    expect(recordColumns('ammunition').map(c => c.field)).toEqual(['name', 'cost', 'cost_unit', 'compatible_ammo_types', 'effect']);
+  });
+
+  it('ammunition Unit cell comes from the shared per-type unit rule (#474)', () => {
+    const cols = recordColumns('ammunition');
+    expect(recordRow(SYN_AMMO, cols)[2]).toBe('per 10 rounds');
+    expect(recordRow(SYN_AMMO_MIXED, cols)[2]).toBe('per 10 rounds; grenade each');
+    expect(recordRow(SYN_AMMO_UNTYPED, cols)[2]).toBe('—');
+    expect(recordRow(null, cols)).toEqual(['—', '—', '—', '—', '—']);
   });
 
   it('weapon-attachments: name, cost, slots, effect', () => {

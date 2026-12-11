@@ -10,6 +10,7 @@ import type {
 import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
 // Call-time only (no top-level use in either module), so this import cycle with compliance.ts is safe.
 import { computeEquipmentBudget } from './compliance';
+import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 
 export interface FashionItem {
   name: string;
@@ -55,6 +56,7 @@ export type WizardAction =
   | { type: 'REMOVE_CYBERWARE_PAIRED'; name: string; foundationName: string }
   | { type: 'ADD_GEAR'; item: GearItem }
   | { type: 'REMOVE_GEAR'; index: number }
+  | { type: 'SET_GEAR_QUANTITY'; index: number; quantity: number }
   | { type: 'ADD_FASHION'; item: FashionItem }
   | { type: 'REMOVE_FASHION'; index: number }
   | { type: 'ADD_PROGRAM'; program: ProgramSelection }
@@ -375,11 +377,21 @@ export function wizardReducer(
     }
 
     case 'ADD_GEAR':
+      // #474 A3: ammunition and attachment entries merge into one counted line; other gear appends
       return {
         ...state,
         character: {
           ...state.character,
-          gear: [...(state.character.gear || []), action.item],
+          gear: mergeGearEntry(state.character.gear || [], action.item),
+        },
+      };
+
+    case 'SET_GEAR_QUANTITY':
+      return {
+        ...state,
+        character: {
+          ...state.character,
+          gear: setGearQuantity(state.character.gear || [], action.index, action.quantity),
         },
       };
 

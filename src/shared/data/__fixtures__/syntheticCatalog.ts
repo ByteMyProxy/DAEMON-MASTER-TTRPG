@@ -200,6 +200,21 @@ export const SYN_AMMO = {
   name: 'Practice Rounds', cost: 10, cost_unit: 'per_10_units', availability: 'cheap', compatible_ammo_types: ['bullet'],
   effect: 'Synthetic rounds with no special effect.',
 };
+/** #474: for test overrides only; not in SYNTHETIC_CORE. Invented rows. */
+export const SYN_AMMO_MIXED = {
+  name: '[EXAMPLE] Flash Canister', cost: 50, cost_unit: 'per_10_units', availability: 'costly',
+  compatible_ammo_types: ['bullet', 'grenade'], effect: 'An invented mixed-type ammunition row.',
+};
+export const SYN_AMMO_GRENADE = {
+  name: '[EXAMPLE] Smoke Shell', cost: 30, cost_unit: 'per_unit', availability: 'costly',
+  compatible_ammo_types: ['grenade'], effect: 'An invented one-at-a-time ammunition row.',
+};
+export const SYN_AMMO_UNTYPED = {
+  name: '[EXAMPLE] Blank Lot', cost: 5, cost_unit: 'per_10_units', availability: 'costly',
+  compatible_ammo_types: [], effect: 'An invented ammunition row with no type.',
+};
+/** An `ammunition` override replaces the whole category, so it starts with SYN_AMMO (A8). */
+export const SYN_AMMO_OVERRIDE = [SYN_AMMO, SYN_AMMO_MIXED, SYN_AMMO_GRENADE, SYN_AMMO_UNTYPED];
 export const SYN_ATTACHMENT = {
   name: 'Rail Clip', cost: 100, availability: 'premium', slot_cost: 1, eligible_weapons: ['all_ranged'],
   prevents_concealment: false, effect: 'A synthetic attachment.',

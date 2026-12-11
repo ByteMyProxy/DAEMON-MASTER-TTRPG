@@ -1,5 +1,6 @@
 import Ajv from 'ajv';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
+import { AMMO_TYPES } from '../data/catalogGuards.js';
 
 // SEC: UUID pattern for validating itemKey UUIDs in request bodies
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
@@ -8,14 +9,21 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0
 // Allows chars actually present in catalog item names: ()/.&'β∑ plus standard alphanum/space/hyphen/underscore
 // ('[' and ']' are allowed in names; kept as defense-in-depth only).
 // Primary security control is catalog lookup (server rejects unknown keys); this is defense-in-depth.
-const ITEM_KEY_PATTERN = "^[a-z]+:[a-z0-9 ()/&'._\\[\\]\u03b2\u2211-]+$";
+// #474: the category part is hyphen-separated lowercase runs (`weapon-attachments`). The separator '-' is outside
+// [a-z], so the runs never overlap (no nested quantifier over overlapping classes, CWE-1333).
+export const ITEM_KEY_CATEGORY_PATTERN = '[a-z]+(?:-[a-z]+)*';
+export const ITEM_KEY_PATTERN = `^${ITEM_KEY_CATEGORY_PATTERN}:[a-z0-9 ()/&'._\\[\\]\u03b2\u2211-]+$`;
+/** Catalog names are <= 200 characters (catalogGuards `base`), so a key never needs more. */
+export const ITEM_KEY_MAX_LENGTH = 256;
 
 export const CheckoutItemSchema = {
   type: 'object' as const,
   required: ['itemKey', 'quantity'] as const,
   properties: {
-    itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN },
+    itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN, maxLength: ITEM_KEY_MAX_LENGTH },
     quantity: { type: 'integer' as const, minimum: 1, maximum: CHECKOUT_MAX_QUANTITY },
+    // #474: the ammunition type of an ammo line; the service checks it against the row's own list.
+    ammoType: { type: 'string' as const, enum: [...AMMO_TYPES] },
   },
   additionalProperties: false,
 };
@@ -39,7 +47,7 @@ export const WishlistSchema = {
   type: 'object' as const,
   required: ['itemKey'] as const,
   properties: {
-    itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN },
+    itemKey: { type: 'string' as const, pattern: ITEM_KEY_PATTERN, maxLength: ITEM_KEY_MAX_LENGTH },
   },
   additionalProperties: false,
 };

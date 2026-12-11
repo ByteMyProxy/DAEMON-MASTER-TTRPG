@@ -434,7 +434,8 @@ import { InventoryService } from '../../../../main/services/inventory/InventoryS
 import { CharacterManager } from '../../../../main/services/character/CharacterManager';
 import { getDataDir } from '../../../../main/utils/dataDir';
 import {
-  SYN_FASHION_2, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER, writeSyntheticCore,
+  SYN_FASHION_2, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER, writeSyntheticCore, SYN_AMMO, SYN_AMMO_MIXED,
+  SYN_AMMO_OVERRIDE, SYN_ATTACHMENT,
 } from '@shared/data/__fixtures__/syntheticCatalog';
 import { resolveCreationPurchases, creationTotals, UNKNOWN_SHIELD_ERROR } from '@shared/data/creationPurchases';
 import { wizardReducer } from './wizardState';
@@ -522,5 +523,39 @@ describe('buildCharacter -> CharacterManager.create', () => {
     expect(inv.getBalance(created.id)).toBe(EQUIPMENT_BUDGET - equipment);
     expect(built.money).toBe(EQUIPMENT_BUDGET - equipment);
     expect(inv.getInventory(created.id).some(r => r.item_key === `programs:${SYN_PROGRAM_BOOSTER.name}`)).toBe(true);
+  });
+
+  it('#474 parity: ammunition lots and an attachment cost 230 in the wizard and in the seed', async () => {
+    // Own catalog with the ammunition override (mixed and per-unit rows), on the server and in the snapshot.
+    const dir = path.join(root, 'expansions-ammo');
+    writeSyntheticCore(dir, { ammunition: SYN_AMMO_OVERRIDE });
+    const gds = new GameDataService(undefined, { expansionsDir: dir });
+    gds.init();
+    const inv2 = new InventoryService(db, gds);
+    const cm2 = new CharacterManager(db, inv2);
+    setCatalogSnapshot({ ...SYNTHETIC_CORE, ammunition: SYN_AMMO_OVERRIDE });
+
+    let s = makeState({ character: { ...initialWizardState.character, name: '[EXAMPLE] Rook', role: 'Solo' } });
+    const add = (item: Parameters<typeof wizardReducer>[1] & { type: 'ADD_GEAR' }) => { s = wizardReducer(s, item); };
+    // Client costs are 0: only the catalog prices count.
+    for (let i = 0; i < 3; i++) add({ type: 'ADD_GEAR', item: { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 1 } });
+    add({ type: 'ADD_GEAR', item: { name: SYN_AMMO_MIXED.name, cost: 0, category: 'Ammunition', ammo_type: 'grenade', quantity: 1 } });
+    s = wizardReducer(s, { type: 'SET_GEAR_QUANTITY', index: 1, quantity: 2 });
+    add({ type: 'ADD_GEAR', item: { name: SYN_ATTACHMENT.name, cost: 0, category: 'Weapon Attachment', quantity: 1 } });
+
+    const budget = computeEquipmentBudget(s);
+    expect(budget).toEqual({ spent: 230, fashionSpent: 0, unpriced: 0 });
+    const built = buildCharacter(s);
+    expect(creationTotals(resolveCreationPurchases(built, (k) => gds.getItemByKey(k))).equipment).toBe(230);
+
+    const created = await cm2.create({ data: built });
+    expect(EQUIPMENT_BUDGET - inv2.getBalance(created.id)).toBe(230);
+    const rows = inv2.getInventory(created.id);
+    expect(rows).toHaveLength(3);
+    const byKey = (k: string) => rows.find(r => r.item_key === k)!;
+    expect(byKey(`ammunition:${SYN_AMMO.name}`)).toMatchObject({ quantity: 3, purchase_price: 10 });
+    expect(byKey(`ammunition:${SYN_AMMO_MIXED.name}`)).toMatchObject({ quantity: 2, purchase_price: 50 });
+    expect(byKey(`weapon-attachments:${SYN_ATTACHMENT.name}`)).toMatchObject({ quantity: 1, purchase_price: 100 });
+    expect(JSON.parse(byKey(`ammunition:${SYN_AMMO.name}`).item_data!)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
   });
 });

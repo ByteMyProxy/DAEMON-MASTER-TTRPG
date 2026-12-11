@@ -67,9 +67,11 @@ const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 // and injection of unexpected keys from expansion files (A08 mitigation)
 const VALID_CATEGORIES = new Set<CatalogCategory>(CATALOG_CATEGORIES);
 
-// The original 7 categories: the only ones purchasable via getItemByKey (#260 lifepath and #468 situational-modifiers
-// are never purchasable).
-const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles']);
+// 9 purchasable categories, the only ones getItemByKey resolves; #474 adds ammunition and weapon-attachments
+// (#260 lifepath, #468 situational-modifiers, skills and critical-injuries are never purchasable).
+const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>([
+  'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments',
+]);
 
 // SEC: Per-category validators for expansion items and correction upserts/patches.
 // Shared with the renderer-side loader (src/shared/data/catalogGuards.ts) so both agree.
@@ -716,7 +718,8 @@ export class GameDataService {
    * Searches the merged catalog (base + expansions) so expansion items are found.
    * Returns the full item object and the catalog category key.
    * Used by InventoryService to derive server-side prices (never trust client prices).
-   * Only the original 7 purchasable categories resolve (skills/injuries are not items).
+   * Only the 9 purchasable categories resolve (#474 adds ammunition and weapon-attachments; skills, injuries,
+   * lifepath and situational modifiers are not items).
    * Names match in canonical form (`canonicalCyberwareName`: NFKC, trim, lowercase); first row wins.
    */
   getItemByKey(itemKey: string): { item: Record<string, unknown>; catalogCategory: string } | undefined {

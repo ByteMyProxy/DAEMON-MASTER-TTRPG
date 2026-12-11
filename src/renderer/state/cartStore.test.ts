@@ -83,3 +83,48 @@ describe('cartStore paired cyberware (#288)', () => {
     expect(quantityStep(line(TELEOPTICS.itemKey)!)).toBe(1);
   });
 });
+
+// #474 Phase 3: ammunition lines are per (row, type); every line is capped at the checkout max (A4).
+describe('cartStore ammunition lines and caps (#474)', () => {
+  const ROW = 'ammunition:[example] flash canister';
+  const BULLET = { itemKey: ROW, lineKey: `${ROW}|bullet`, name: '[EXAMPLE] Flash Canister', cost: 50, category: 'ammunition', ammoType: 'bullet', unitText: 'per 10 rounds' };
+  const GRENADE = { itemKey: ROW, lineKey: `${ROW}|grenade`, name: '[EXAMPLE] Flash Canister', cost: 50, category: 'ammunition', ammoType: 'grenade', unitText: 'each' };
+  const byLine = (k: string) => useCartStore.getState().items.find((i) => i.lineKey === k);
+
+  beforeEach(() => {
+    useCartStore.getState().clear();
+  });
+
+  it('two types of one row stay two lines', () => {
+    useCartStore.getState().addItem(BULLET);
+    useCartStore.getState().addItem(GRENADE);
+    expect(useCartStore.getState().items).toHaveLength(2);
+    expect(useCartStore.getState().total).toBe(100);
+  });
+
+  it('updateQuantity and removeItem address one line only', () => {
+    useCartStore.getState().addItem(BULLET);
+    useCartStore.getState().addItem(GRENADE);
+    useCartStore.getState().updateQuantity(GRENADE.lineKey, 3);
+    expect(byLine(BULLET.lineKey)!.quantity).toBe(1);
+    expect(byLine(GRENADE.lineKey)!.quantity).toBe(3);
+    expect(useCartStore.getState().total).toBe(200);
+    useCartStore.getState().removeItem(BULLET.lineKey);
+    expect(byLine(BULLET.lineKey)).toBeUndefined();
+    expect(byLine(GRENADE.lineKey)!.quantity).toBe(3);
+  });
+
+  it('a line without lineKey defaults to its itemKey', () => {
+    useCartStore.getState().addItem(TELEOPTICS);
+    expect(useCartStore.getState().items[0].lineKey).toBe(TELEOPTICS.itemKey);
+  });
+
+  it('A4: 11 adds stay at 10, and updateQuantity(line, 50) gives 10', () => {
+    for (let n = 0; n < 11; n++) useCartStore.getState().addItem(BULLET);
+    expect(byLine(BULLET.lineKey)!.quantity).toBe(10);
+    useCartStore.getState().updateQuantity(BULLET.lineKey, 3);
+    useCartStore.getState().updateQuantity(BULLET.lineKey, 50);
+    expect(byLine(BULLET.lineKey)!.quantity).toBe(10);
+    expect(useCartStore.getState().total).toBe(500);
+  });
+});

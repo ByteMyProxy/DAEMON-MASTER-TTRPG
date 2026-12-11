@@ -255,4 +255,34 @@ describe('Character Library API - server-priced creation (#473)', () => {
     const read = await request(app).get(`/api/characters/${created.body.id}`);
     expect(read.body.data.money).toBe(2380);
   });
+
+  it.each([
+    ['quantity 11', { quantity: 11 }],
+    ['quantity 0', { quantity: 0 }],
+    ['quantity 2.5', { quantity: 2.5 }],
+    ['ammo_type laser', { ammo_type: 'laser' }],
+    ['an extra key', { cost_unit: 'per_unit' }],
+  ])('#474 Ajv: a gear entry with %s -> 400, nothing written', async (_label, extra) => {
+    const before = tables.map(tableCount);
+    const res = await request(app).post('/api/characters').send({
+      data: {
+        ...validCharacter, name: 'Ammo Hoarder',
+        gear: [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 3, ...extra }],
+      },
+    });
+    expect(res.status).toBe(400);
+    expect(tables.map(tableCount)).toEqual(before);
+  });
+
+  it('#474: a typed ammunition entry seeds one row of 3 purchases at the catalog price', async () => {
+    const res = await request(app).post('/api/characters').send({
+      data: { ...validCharacter, name: 'Ammo Buyer', gear: [{ name: 'Practice Rounds', cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 3 }] },
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.money).toBe(2550 - 30);
+    const row = db.getDatabase()
+      .prepare("SELECT quantity, purchase_price, item_category FROM character_inventory WHERE item_key = 'ammunition:Practice Rounds'")
+      .get() as { quantity: number; purchase_price: number; item_category: string } | undefined;
+    expect(row).toEqual({ quantity: 3, purchase_price: 10, item_category: 'ammunition' });
+  });
 });

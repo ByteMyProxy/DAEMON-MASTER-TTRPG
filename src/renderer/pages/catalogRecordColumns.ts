@@ -3,6 +3,7 @@
  * Pure module (no React): cells are plain strings, rendered by the page as React text only.
  */
 import type { CatalogCategory } from '@shared/types/gamedata';
+import { ammoUnitSummary } from '@shared/data/ammoUnit';
 
 export type RecordCategory = 'skills' | 'critical-injuries' | 'ammunition' | 'weapon-attachments' | 'lifepath' | 'situational-modifiers';
 
@@ -11,6 +12,8 @@ export type RecordColumn = {
   field: string;
   /** Visual style hint for the cell. */
   tone: 'name' | 'mono' | 'cost' | 'text';
+  /** Optional derived cell text from the whole record (own-property object); used instead of `field` when set. */
+  text?: (rec: Record<string, unknown>) => string;
 };
 
 const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<RecordCategory, readonly RecordColumn[]>([
@@ -30,6 +33,8 @@ const COLUMNS: ReadonlyMap<RecordCategory, readonly RecordColumn[]> = new Map<Re
   ['ammunition', [
     { header: 'Name', field: 'name', tone: 'name' },
     { header: 'Cost', field: 'cost', tone: 'cost' },
+    // #474: the price unit per purchasable type (Core PDF p.345, p.95), from the shared rule
+    { header: 'Unit', field: 'cost_unit', tone: 'text', text: ammoUnitSummary },
     { header: 'Types', field: 'compatible_ammo_types', tone: 'text' },
     { header: 'Effect', field: 'effect', tone: 'text' },
   ]],
@@ -79,5 +84,8 @@ export function cellText(value: unknown): string {
 /** Cell texts of one item for the given columns; own properties only, non-objects give dashes. */
 export function recordRow(item: unknown, columns: readonly RecordColumn[]): string[] {
   const rec = item !== null && typeof item === 'object' && !Array.isArray(item) ? (item as Record<string, unknown>) : null;
-  return columns.map(col => cellText(rec && Object.hasOwn(rec, col.field) ? rec[col.field] : undefined));
+  return columns.map(col => {
+    if (col.text) return rec ? col.text(rec) : EMPTY;
+    return cellText(rec && Object.hasOwn(rec, col.field) ? rec[col.field] : undefined);
+  });
 }

@@ -3,7 +3,9 @@ import request from 'supertest';
 import path from 'path';
 import { app, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, synKey, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import {
+  SYN_AMMO, SYN_AMMO_OVERRIDE, SYN_ATTACHMENT, SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, synKey, writeSyntheticCore,
+} from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { validateCheckout, validateWishlist } from '../../shared/schemas/inventory.js';
 
 process.env.NODE_ENV = 'test';
@@ -27,7 +29,7 @@ const KNOWN_ITEM_KEY = synKey('weapons', KNOWN_ITEM);
 
 // File scope, so it runs before every describe-level hook: the app singleton reads this file's DATA_DIR.
 beforeAll(() => {
-  writeSyntheticCore(path.join(getDataDir(), 'expansions'));
+  writeSyntheticCore(path.join(getDataDir(), 'expansions'), { ammunition: SYN_AMMO_OVERRIDE });
   gameDataService.reloadGameData();
 });
 
@@ -360,5 +362,57 @@ describe('template items are not purchasable (#353)', () => {
   it('POST /wishlist refuses "armor:[example] sample jacket" (not found)', async () => {
     const res = await request(app).post(`/api/inventory/${charId}/wishlist`).send({ itemKey: TEMPLATE_KEY });
     expect(res.status).toBe(404);
+  });
+});
+
+// ── #474: ammunition and weapon attachments are purchasable ──
+describe('ammunition and weapon attachments (#474)', () => {
+  const RAIL_KEY = synKey('weapon-attachments', SYN_ATTACHMENT);
+  const AMMO_KEY = synKey('ammunition', SYN_AMMO);
+  let charId: string;
+
+  beforeAll(async () => {
+    const res = await request(app).post('/api/characters').send({ data: { ...validCharacter, name: 'Ammo Buyer' } });
+    expect(res.status).toBe(201);
+    charId = res.body.id;
+  });
+
+  it('POST /wishlist accepts a hyphenated category key', async () => {
+    const res = await request(app).post(`/api/inventory/${charId}/wishlist`).send({ itemKey: RAIL_KEY });
+    expect(res.status).toBe(201);
+    expect(res.body.item_name).toBe(SYN_ATTACHMENT.name);
+  });
+
+  it('POST /checkout with ammoType -> 201 with type and rounds stored', async () => {
+    const res = await request(app)
+      .post(`/api/inventory/${charId}/checkout`)
+      .send({ items: [{ itemKey: AMMO_KEY, quantity: 2, ammoType: 'bullet' }], source: 'street' });
+    expect(res.status).toBe(201);
+    const row = res.body.items[0] as { quantity: number; item_data: string };
+    expect(row.quantity).toBe(2);
+    expect(JSON.parse(row.item_data)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
+  });
+
+  it('POST /checkout with an ammoType outside the enum -> 400', async () => {
+    const res = await request(app)
+      .post(`/api/inventory/${charId}/checkout`)
+      .send({ items: [{ itemKey: AMMO_KEY, quantity: 1, ammoType: 'laser' }], source: 'street' });
+    expect(res.status).toBe(400);
+  });
+
+  it('POST /checkout of an ammo line without ammoType -> 400 fixed text', async () => {
+    const res = await request(app)
+      .post(`/api/inventory/${charId}/checkout`)
+      .send({ items: [{ itemKey: AMMO_KEY, quantity: 1 }], source: 'street' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Invalid ammunition type');
+  });
+
+  it('POST /checkout of an unknown key -> 400 "Item not found" with no key echo', async () => {
+    const res = await request(app)
+      .post(`/api/inventory/${charId}/checkout`)
+      .send({ items: [{ itemKey: 'weapon-attachments:no such clip', quantity: 1 }], source: 'street' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Item not found');
   });
 });

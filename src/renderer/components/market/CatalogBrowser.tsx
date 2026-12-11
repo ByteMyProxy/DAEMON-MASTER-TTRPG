@@ -37,7 +37,7 @@ const SIDEBAR_LABELS: Record<string, string> = {
   cyberware: 'CYBERWARE',
   programs: 'PROGRAMS',
   fashion: 'FASHION',
-  weapon_attachments: 'ATTACHMENTS',
+  'weapon-attachments': 'ATTACHMENTS',
   ammunition: 'AMMO',
 };
 
@@ -156,8 +156,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   function handleAddToCart(e: React.MouseEvent) {
     e.stopPropagation();
     useCartStore.getState().addItem({
-      itemKey: entry.itemKey, name: entry.name, cost: entry.cost, category: entry.category,
+      itemKey: entry.itemKey, lineKey: entry.lineKey, name: entry.name, cost: entry.cost, category: entry.category,
       ...(isPaired && { paired: true }),
+      ...(entry.ammoType !== undefined && { ammoType: entry.ammoType, unitText: entry.unitText }),
     });
   }
 
@@ -180,6 +181,8 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
   else if (statLabel === 'SP' && entry.sp !== undefined) statValue = String(entry.sp);
   else if (statLabel === 'HP' && entry.hp !== undefined) statValue = String(entry.hp);
   else if (statLabel === 'HL' && entry.humanity_loss) statValue = entry.humanity_loss;
+  else if (statLabel === 'Type' && entry.ammoType) statValue = entry.ammoType;
+  else if (statLabel === 'Slots' && entry.slot_cost !== undefined) statValue = String(entry.slot_cost);
 
   return (
     <div className={`border-b border-border last:border-b-0 ${isExpanded ? 'bg-neon-cyan/5' : 'bg-surface hover:bg-surface/80'}`}>
@@ -193,6 +196,7 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
         <span className="text-right font-mono text-neon-cyan text-[11px]">
           {entry.cost}eb
           {isPaired && <span className="block text-[9px] text-text-muted">per copy</span>}
+          {entry.unitText && <span className="block text-[9px] text-text-muted">{entry.unitText}</span>}
         </span>
         <div className="flex gap-1 items-center shrink-0">
           <Button
@@ -415,6 +419,8 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
   const statLabel = selectedCategory === 'weapons' ? 'Damage'
     : selectedCategory === 'armor' ? 'SP'
     : selectedCategory === 'cyberware' ? 'HL'
+    : selectedCategory === 'ammunition' ? 'Type'
+    : selectedCategory === 'weapon-attachments' ? 'Slots'
     : '—';
 
   // Category change handler (A1: reset selectedFoundation)
@@ -563,13 +569,13 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
               )
               .map((entry) => (
                 <CatalogRow
-                  key={entry.itemKey}
+                  key={entry.lineKey}
                   entry={entry}
                   characterId={characterId}
                   statLabel="HL"
                   remaining={remaining}
-                  isExpanded={expandedItemKey === entry.itemKey}
-                  onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                  isExpanded={expandedItemKey === entry.lineKey}
+                  onToggle={() => setExpandedItemKey(expandedItemKey === entry.lineKey ? null : entry.lineKey)}
                 />
               ))}
           </div>
@@ -621,8 +627,8 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                       characterId={characterId}
                       statLabel="HL"
                       remaining={remaining}
-                      isExpanded={expandedItemKey === foundationCatalogEntry.itemKey}
-                      onToggle={() => setExpandedItemKey(expandedItemKey === foundationCatalogEntry.itemKey ? null : foundationCatalogEntry.itemKey)}
+                      isExpanded={expandedItemKey === foundationCatalogEntry.lineKey}
+                      onToggle={() => setExpandedItemKey(expandedItemKey === foundationCatalogEntry.lineKey ? null : foundationCatalogEntry.lineKey)}
                     />
                   </div>
                 )}
@@ -636,13 +642,13 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                 ) : (
                   foundationItems.map((entry) => (
                     <CatalogRow
-                      key={entry.itemKey}
+                      key={entry.lineKey}
                       entry={entry}
                       characterId={characterId}
                       statLabel="HL"
                       remaining={remaining}
-                      isExpanded={expandedItemKey === entry.itemKey}
-                      onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                      isExpanded={expandedItemKey === entry.lineKey}
+                      onToggle={() => setExpandedItemKey(expandedItemKey === entry.lineKey ? null : entry.lineKey)}
                     />
                   ))
                 )}
@@ -671,13 +677,13 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                       <ColumnHeader statLabel={sectionStat} />
                       {sectionItems.map((entry) => (
                         <CatalogRow
-                          key={entry.itemKey}
+                          key={entry.lineKey}
                           entry={entry}
                           characterId={characterId}
                           statLabel={sectionStat}
                           remaining={remaining}
-                          isExpanded={expandedItemKey === entry.itemKey}
-                          onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                          isExpanded={expandedItemKey === entry.lineKey}
+                          onToggle={() => setExpandedItemKey(expandedItemKey === entry.lineKey ? null : entry.lineKey)}
                         />
                       ))}
                     </div>
@@ -689,13 +695,13 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                 <ColumnHeader statLabel={statLabel} />
                 {filtered.map((entry) => (
                   <CatalogRow
-                    key={entry.itemKey}
+                    key={entry.lineKey}
                     entry={entry}
                     characterId={characterId}
                     statLabel={statLabel}
                     remaining={remaining}
-                    isExpanded={expandedItemKey === entry.itemKey}
-                    onToggle={() => setExpandedItemKey(expandedItemKey === entry.itemKey ? null : entry.itemKey)}
+                    isExpanded={expandedItemKey === entry.lineKey}
+                    onToggle={() => setExpandedItemKey(expandedItemKey === entry.lineKey ? null : entry.lineKey)}
                   />
                 ))}
                 {filtered.length === 0 && (

@@ -61,6 +61,8 @@ export interface MedicalGradeResult {
 interface CheckoutLineItem {
   itemKey: string;
   quantity: number;
+  /** #474: the ammunition type of an ammo line. */
+  ammoType?: string;
 }
 
 interface InventoryState {
