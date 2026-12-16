@@ -22,7 +22,8 @@ function hasDangerousKeys(obj: unknown): boolean {
 // Ajv is server-only — it calls new Function() which is blocked by the app's
 // script-src 'self' CSP. This manual check replaces it in the renderer.
 // #472: exported for GM chat dispatch; it also refuses dangerous keys anywhere, and `damage.armor_remaining` is
-// optional (finite when present).
+// optional (finite when present). `damage.attack_kind` is optional and any string here: planGmCombat sends it only
+// when it is one of ATTACK_KINDS, else derives the kind (epic #478 review).
 export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
   if (typeof block !== 'object' || block === null || Array.isArray(block)) return false;
   if (hasDangerousKeys(block)) return false;
@@ -42,6 +43,7 @@ export function isValidMechanicsBlock(block: unknown): block is MechanicsBlock {
     if (typeof d.amount !== 'number' || !Number.isFinite(d.amount)) return false;
     if (typeof d.location !== 'string') return false;
     if (d.armor_remaining !== undefined && (typeof d.armor_remaining !== 'number' || !Number.isFinite(d.armor_remaining))) return false;
+    if (d.attack_kind !== undefined && typeof d.attack_kind !== 'string') return false;
   }
   if (b.state_mutations !== undefined) {
     if (!Array.isArray(b.state_mutations)) return false;
@@ -103,20 +105,21 @@ const PLAYER_ROLL_RE = /<!--PLAYER_ROLL[\s\n]+([\s\S]*?)[\s\n]+PLAYER_ROLL-->/;
 const ROLL_REQUEST_RE = /<!--ROLL_REQUEST[\s\n]+([\s\S]*?)[\s\n]+ROLL_REQUEST-->/;
 
 /**
- * #468: a PLAYER_ROLL fence's `modifiers` go through sanitizeGmModifiers (bounds, labels, <= 12), then each kept term
- * gets back its own source when that is one of ROLL_MODIFIER_SOURCES (display only), else `gm`.
+ * #468: a PLAYER_ROLL fence's `modifiers` go through sanitizeGmModifiers term by term (value, label), then each kept
+ * term gets back its own source when that is one of ROLL_MODIFIER_SOURCES (display only), else `gm`. The list is a
+ * server-built applied list (request terms plus provider terms), so it takes the applied bounds (epic #478 review).
  */
 function playerRollTerms(raw: unknown): RollModifier[] {
   if (!Array.isArray(raw)) return [];
   const out: RollModifier[] = [];
-  for (const entry of raw.slice(0, MODIFIER_LIMITS.count)) {
+  for (const entry of raw.slice(0, MODIFIER_LIMITS.appliedCount)) {
     const [term] = sanitizeGmModifiers([entry]);
     if (term === undefined) continue;
     const src = Object.hasOwn(entry as object, 'source') ? (entry as Record<string, unknown>).source : undefined;
     out.push({ source: ROLL_MODIFIER_SOURCES.find(s => s === src) ?? 'gm', label: term.label, value: term.value });
   }
   const sum = sumModifiers(out);
-  return sum >= MODIFIER_LIMITS.sum[0] && sum <= MODIFIER_LIMITS.sum[1] ? out : [];
+  return sum >= MODIFIER_LIMITS.appliedSum[0] && sum <= MODIFIER_LIMITS.appliedSum[1] ? out : [];
 }
 
 const isDigit = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 9;

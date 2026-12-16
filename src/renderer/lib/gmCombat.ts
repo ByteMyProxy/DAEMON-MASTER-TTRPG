@@ -4,6 +4,8 @@
 // shared DAMAGE_ROUTE_ERRORS texts.
 import type { MechanicsBlock } from '@shared/types/chat';
 import { DAMAGE_ROUTE_ERRORS } from '@shared/combat/damageErrors';
+import { ATTACK_KINDS } from '@shared/combat/rules';
+import type { AttackKind } from '@shared/combat/rules';
 import type { CombatResult, HealResult, RepairResult } from '@shared/types/combat';
 import { ApiError } from '@/lib/api';
 import { injuryNameText } from '@/lib/damageText';
@@ -34,7 +36,7 @@ export type GmCombatPath = '/api/game/damage' | '/api/game/heal' | '/api/game/re
 
 export interface GmCombatCall {
   path: GmCombatPath;
-  body: { amount: number; location?: 'head' | 'body' };
+  body: { amount: number; location?: 'head' | 'body'; attack_kind?: AttackKind };
 }
 
 export interface GmCombatOutcome {
@@ -55,6 +57,23 @@ function gmLocation(raw: string): 'head' | 'body' | null {
   return null;
 }
 
+/** Attack skill names (trimmed, any case) that are not ranged; `Martial Arts (<style>)` counts as Martial Arts. */
+const SKILL_ATTACK_KINDS: ReadonlyMap<string, AttackKind> = new Map([
+  ['melee weapon', 'melee'], ['brawling', 'brawling'], ['martial arts', 'martial_arts'],
+]);
+
+/**
+ * The hit's attack kind (epic #478 review; it decides SP halving on the server): the block's own `attack_kind` when it
+ * is exactly one of ATTACK_KINDS, else from `roll.skill`, else `ranged`. An unknown value is never sent.
+ */
+function gmAttackKind(block: MechanicsBlock): AttackKind {
+  const own = ATTACK_KINDS.find((k) => k === block.damage?.attack_kind);
+  if (own !== undefined) return own;
+  const skill = typeof block.roll?.skill === 'string' ? block.roll.skill.slice(0, 100).trim().toLowerCase() : '';
+  const style = skill.indexOf(' (');
+  return SKILL_ATTACK_KINDS.get(style === -1 ? skill : skill.slice(0, style)) ?? 'ranged';
+}
+
 /** A non-zero integer within the GM cap, else the refusal text. */
 function gmAmount(n: number): number | string {
   if (!Number.isInteger(n) || n === 0) return GM_COMBAT_ERRORS.NOT_INTEGER;
@@ -64,7 +83,8 @@ function gmAmount(n: number): number | string {
 
 /**
  * Turn a validated MECHANICS block into bounded route calls plus local results. With a `damage` block (a Melee or
- * Ranged Attack hit, raw damage before armor) every `combat.*` mutation is ignored; on a MISS the damage is ignored too.
+ * Ranged Attack hit, raw damage before armor, sent with its attack kind) every `combat.*` mutation is ignored; on a
+ * MISS the damage is ignored too.
  */
 export function planGmCombat(block: MechanicsBlock): { calls: GmCombatCall[]; results: GmCombatOutcome[] } {
   const calls: GmCombatCall[] = [];
@@ -79,7 +99,7 @@ export function planGmCombat(block: MechanicsBlock): { calls: GmCombatCall[]; re
       const amount = block.damage.amount > 0 ? gmAmount(block.damage.amount) : GM_COMBAT_ERRORS.NOT_INTEGER;
       if (location === null) results.push(refused(GM_COMBAT_ERRORS.LOCATION));
       else if (typeof amount === 'string') results.push(refused(amount));
-      else calls.push({ path: '/api/game/damage', body: { amount, location } });
+      else calls.push({ path: '/api/game/damage', body: { amount, location, attack_kind: gmAttackKind(block) } });
     }
     if (combat.length > 0) results.push(note(GM_COMBAT_NOTES.DELTA_IGNORED));
     return { calls, results };

@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CREATION_ERRORS } from '@shared/schemas/moneyLimits';
 import { VEHICLE_ERRORS } from '@shared/data/vehicles';
+import { UNKNOWN_SHIELD_ERROR } from '@shared/data/creationPurchases';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 
@@ -50,6 +51,20 @@ describe('characterLibraryStore.createCharacter budget message (#473)', () => {
     post.mockRejectedValueOnce(new ApiError(400, VEHICLE_ERRORS.PER_ROOM));
     await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
     expect(store.getState().error).toBe('This vehicle is priced per room and cannot be bought yet');
+  });
+
+  it('(epic #478) a 400 Too many creation items sets error to that text', async () => {
+    const { store, ApiError } = await fresh();
+    post.mockRejectedValueOnce(new ApiError(400, CREATION_ERRORS.TOO_MANY_ITEMS));
+    await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
+    expect(store.getState().error).toBe('Too many creation items');
+  });
+
+  it('(epic #478) a 400 unknown shield refusal sets error to that text', async () => {
+    const { store, ApiError } = await fresh();
+    post.mockRejectedValueOnce(new ApiError(400, UNKNOWN_SHIELD_ERROR));
+    await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
+    expect(store.getState().error).toBe(UNKNOWN_SHIELD_ERROR);
   });
 
   it('a 400 with any other text sets the generic text', async () => {
