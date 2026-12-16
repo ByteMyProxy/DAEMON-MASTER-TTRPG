@@ -31,6 +31,7 @@ function deps(over: Partial<ChatDispatchDeps> = {}): ChatDispatchDeps {
   return {
     dispatched: new Set<string>(),
     activeCampaignId: CAMPAIGN,
+    currentCampaignId: () => CAMPAIGN,
     mechanics: vi.fn(),
     runCombat: vi.fn().mockResolvedValue([{ kind: 'applied', text: 'HP 30 → 22' }]),
     onCombatOutcomes: vi.fn(),

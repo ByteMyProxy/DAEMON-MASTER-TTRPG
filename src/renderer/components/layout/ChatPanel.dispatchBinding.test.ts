@@ -1,0 +1,187 @@
+// @vitest-environment jsdom
+// Epic #478 audit (run-1): GM fences dispatched by the real ChatPanel are bound to the stream that committed them and
+// to the message's own campaign.
+// - A failed stream after a mid-stream history browse dispatches nothing (the browsed session's last stored GM reply
+//   is not the message the stream committed; `lastCommittedId`), and ids loaded by `loadHistory` never dispatch.
+// - GM money (`character.money`, `inventory.balance`) goes to the message campaign's own character, resolved from
+//   the server, never to the character the shared characterStore holds; nothing when that campaign has none.
+// All network is an in-process fetch stub; ids and text are invented.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ChatPanel } from './ChatPanel';
+import { useCampaignStore } from '@/state/campaignStore';
+import { useSessionStore } from '@/state/sessionStore';
+import { useChatStore } from '@/state/chatStore';
+import { useCharacterStore } from '@/state/characterStore';
+import type { Campaign } from '@shared/types/campaign';
+import type { Session } from '@shared/types/session';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
+
+const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const S_OLD = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const S_NOW = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const CHAR_A = '44444444-4444-4444-8444-444444444444';
+const CHAR_B = '55555555-5555-4555-8555-555555555555';
+// Fresh message ids per run: ChatPanel's dispatch-once Set is module scope and outlives a test.
+let runNo = 0;
+let OLD_GM = '';
+let NEW_GM = '';
+
+const fence = (body: unknown) => `<!--MECHANICS\n${JSON.stringify(body)}\nMECHANICS-->`;
+const damageAndMoney = `[EXAMPLE] reply.\n${fence({ state_mutations: [{ field: 'combat.hp', delta: -7 }, { field: 'character.money', delta: 123 }] })}`;
+const moneyOnly = `[EXAMPLE] You pay the fixer.\n${fence({ state_mutations: [{ field: 'character.money', delta: -900 }, { field: 'inventory.balance', delta: -100 }] })}`;
+
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const enc = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n`);
+
+interface Stub {
+  /** State-changing requests other than the chat POST itself. */
+  writes: string[];
+  release: () => void;
+  released: boolean;
+}
+
+type ChatMode = 'http500' | 'sse-error' | 'success';
+
+function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, string | null>): Stub {
+  const stub: Stub = { writes: [], release: () => { throw new Error('no chat request'); }, released: false };
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const isChatPost = url.endsWith(`/api/chat/${A}/message`);
+    if (method !== 'GET' && !isChatPost) stub.writes.push(`${method} ${url}`);
+    for (const [campaign, charId] of Object.entries(characters)) {
+      if (url.endsWith(`/api/game/character/${campaign}`)) {
+        return json({ character: { name: '[EXAMPLE]' }, source_character_id: null, campaign_character_id: charId });
+      }
+    }
+    if (url.includes(`session_id=${S_OLD}`)) {
+      return json({ messages: [
+        { id: 'p-old', campaign_id: A, session_id: S_OLD, role: 'player', content: 'x', created_at: '2026-01-01T00:00:00Z' },
+        { id: OLD_GM, campaign_id: A, session_id: S_OLD, role: 'assistant', content: damageAndMoney, created_at: '2026-01-01T00:00:01Z' },
+      ] });
+    }
+    if (url.includes(`session_id=${S_NOW}`)) {
+      // after a successful stream, the reloaded current session holds the committed GM reply under the same id
+      return json({ messages: mode === 'success' && stub.released
+        ? [{ id: NEW_GM, campaign_id: A, session_id: S_NOW, role: 'assistant', content: gmText, created_at: '2026-01-02T00:00:01Z' }]
+        : [] });
+    }
+    if (isChatPost) {
+      if (mode === 'http500') {
+        return new Promise<Response>((res) => { stub.release = () => res(json({ error: 'Internal error' }, 500)); });
+      }
+      let ctl!: ReadableStreamDefaultController<Uint8Array>;
+      const body = new ReadableStream<Uint8Array>({ start(c) { ctl = c; } });
+      stub.release = () => {
+        stub.released = true;
+        if (mode === 'sse-error') {
+          ctl.enqueue(enc({ type: 'error', message: 'x' }));
+        } else {
+          ctl.enqueue(enc({ type: 'chunk', text: gmText }));
+          ctl.enqueue(enc({ type: 'done', messageId: NEW_GM }));
+        }
+        ctl.close();
+      };
+      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    if (url.includes('/balance')) return json({ balance: 1000 });
+    if (url.includes('/api/game/damage')) return json({});
+    return json({}, 404);
+  });
+  return stub;
+}
+
+interface Scenario {
+  mode: ChatMode;
+  gmText: string;
+  browse: boolean;
+  /** Campaign id -> its campaign character id (null = no character). */
+  characters: Record<string, string | null>;
+  /** Campaign whose character the shared characterStore holds (as CharacterPage leaves it). */
+  storeHolds: string;
+  /** After the stream: reload the current session's history (the committed reply comes back under its id). */
+  reloadAfter?: boolean;
+}
+
+async function run(s: Scenario): Promise<string[]> {
+  runNo += 1;
+  OLD_GM = `old-gm-${runNo}`;
+  NEW_GM = `new-gm-${runNo}`;
+  const stub = stubFetch(s.mode, s.gmText, s.characters);
+  useChatStore.setState({ messages: [], isStreaming: false, streamingContent: '', error: null });
+  useCampaignStore.setState({ activeCampaign: { id: A, name: '[EXAMPLE] A' } as Campaign });
+  useSessionStore.setState({
+    currentSession: { id: S_NOW, campaign_id: A, started_at: '2026-01-02T00:00:00Z' } as Session,
+    browsingSession: null,
+  });
+  useCharacterStore.setState({ campaignCharacterId: null, sourceCharacterId: null, activeCharacter: null });
+  await useCharacterStore.getState().fetchCharacter(s.storeHolds);
+
+  const el = document.createElement('div');
+  document.body.appendChild(el);
+  const root = createRoot(el);
+  await act(async () => { root.render(createElement(ChatPanel)); await tick(); });
+  stub.writes.length = 0;
+
+  let sent: Promise<void> = Promise.resolve();
+  await act(async () => { sent = useChatStore.getState().sendMessage(A, S_NOW, 'turn', {}); await tick(); });
+  if (s.browse) {
+    await act(async () => {
+      useSessionStore.getState().setBrowsingSession({ id: S_OLD, campaign_id: A, started_at: '2026-01-01T00:00:00Z' } as Session);
+      await tick();
+    });
+    expect(useChatStore.getState().messages.at(-1)?.id).toBe(OLD_GM);
+  }
+  await act(async () => { stub.release(); await sent; await tick(80); });
+  await act(async () => { await tick(80); });
+  if (s.reloadAfter) {
+    await act(async () => { await useChatStore.getState().loadHistory(A, S_NOW); await tick(80); });
+  }
+  await act(async () => { root.unmount(); });
+  el.remove();
+  return stub.writes;
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe('ChatPanel GM dispatch is bound to the committing stream (epic #478 audit)', () => {
+  for (const mode of ['http500', 'sse-error'] as const) {
+    it(`a failed stream (${mode}) after browsing a past session sends no state-changing request`, async () => {
+      const writes = await run({ mode, gmText: damageAndMoney, browse: true, characters: { [A]: CHAR_A }, storeHolds: A });
+      expect(writes).toEqual([]);
+    });
+  }
+
+  it('a successful stream dispatches its own reply once, and reloading that history does not re-apply it', async () => {
+    const writes = await run({
+      mode: 'success', gmText: damageAndMoney, browse: false, characters: { [A]: CHAR_A }, storeHolds: A, reloadAfter: true,
+    });
+    expect(writes.filter((w) => w.includes('/api/game/damage'))).toHaveLength(1);
+    expect(writes.filter((w) => w === `PATCH /api/inventory/${CHAR_A}/balance`)).toHaveLength(1);
+    expect(writes).toHaveLength(2);
+  });
+});
+
+describe('ChatPanel GM money targets the message campaign character (epic #478 audit)', () => {
+  it('with campaign B\'s character in characterStore, a campaign-A money mutation patches campaign A\'s character only', async () => {
+    const writes = await run({
+      mode: 'success', gmText: moneyOnly, browse: false, characters: { [A]: CHAR_A, [B]: CHAR_B }, storeHolds: B,
+    });
+    expect(useCharacterStore.getState().campaignCharacterId).toBe(CHAR_B);
+    expect(writes).toEqual([`PATCH /api/inventory/${CHAR_A}/balance`, `PATCH /api/inventory/${CHAR_A}/balance`]);
+  });
+
+  it('drops the money mutation when the message campaign has no character', async () => {
+    const writes = await run({
+      mode: 'success', gmText: moneyOnly, browse: false, characters: { [A]: null, [B]: CHAR_B }, storeHolds: B,
+    });
+    expect(writes).toEqual([]);
+  });
+});

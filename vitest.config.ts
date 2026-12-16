@@ -11,6 +11,8 @@ export default defineConfig({
       '@shared': resolve(__dirname, 'src/shared'),
     },
   },
+  // Same JSX runtime as tsconfig.renderer.json (`react-jsx`), so jsdom tests can render .tsx components.
+  esbuild: { jsx: 'automatic' },
   test: {
     globals: true,
     environment: 'node',
