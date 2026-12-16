@@ -105,6 +105,15 @@ describe('numeric and known fields', () => {
     expect(coerceFieldInput('death_save_penalty', '1', 0)).toBe(1);
   });
 
+  it('#476 R-A9: the vehicle table numbers are numeric and suggested', () => {
+    for (const f of ['sdp', 'combat_move', 'narrative_mph', 'narrative_kph']) {
+      expect(NUMERIC_FIELDS.has(f)).toBe(true);
+      expect(KNOWN_FIELD_NAMES).toContain(f);
+    }
+    expect(coerceFieldInput('sdp', '40', undefined)).toBe(40);
+    expect(coerceFieldInput('narrative_kph', '129', undefined)).toBe(129);
+  });
+
   it('keeps text fields as strings', () => {
     expect(coerceFieldInput('quick_fix', '13', 'Paramedic DV13')).toBe('13');
     expect(coerceFieldInput('roll', '', 7)).toBe('');

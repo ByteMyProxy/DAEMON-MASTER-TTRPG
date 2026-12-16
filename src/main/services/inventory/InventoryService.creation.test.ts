@@ -10,8 +10,9 @@ import { CharacterManager } from '../character/CharacterManager.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { ValidationError } from '../../../shared/errors.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS } from '../../../shared/schemas/moneyLimits.js';
+import { VEHICLE_ERRORS } from '../../../shared/data/vehicles.js';
 import {
-  SYNTHETIC_CORE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
+  SYNTHETIC_CORE, SYN_VEHICLE, SYN_ATTACHMENT, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_PROGRAM_BOOSTER, SYN_WEAPON_MELEE_LIGHT,
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -27,9 +28,13 @@ let gds: GameDataService;
 let inv: InventoryService;
 let cm: CharacterManager;
 
+// #476 R-S2: an invented per-room vehicle (seats and cost per room).
+const BARGE = { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true };
+
 const gearOverrides = {
   gear: [SYN_GEAR, SYN_GEAR_2, CRATE, PRICEY],
   fashion: [...SYNTHETIC_CORE.fashion, PRICEY_COAT],
+  vehicles: [SYN_VEHICLE, BARGE],
 };
 
 beforeEach(() => {
@@ -103,6 +108,15 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     const gear = Array.from({ length: entries }, () => ({ name: SYN_ATTACHMENT.name, cost: 0, category: 'Weapon Attachment', quantity: 10 }));
     const before = ['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count);
     await expect(cm.create({ data: makeChar({ gear }) })).rejects.toThrow(CREATION_ERRORS.TOO_MANY_ITEMS);
+    expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
+  });
+
+  it('#476 R-S2: a per-room vehicle gear entry is refused with the fixed 400 and nothing is written', async () => {
+    expect(gds.getItemByKey(`vehicles:${BARGE.name}`)?.item).toMatchObject({ per_room: true });
+    const before = ['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count);
+    const err = await cm.create({ data: makeChar({ gear: [tool(BARGE.name)] }) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as Error).message).toBe(VEHICLE_ERRORS.PER_ROOM);
     expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
   });
 

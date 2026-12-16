@@ -5,7 +5,7 @@
 // per line through evidenceLineIndices (lines > MAX_EVIDENCE_LINE_CHARS skipped); field regexes run on one
 // field string sliced to FIELD_SLICE chars.
 import { dedupNameKey, meaningNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
-import { AMMO_TYPES, CATALOG_VALIDATORS, COMBAT_PROGRAM_TYPES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
+import { AMMO_TYPES, CATALOG_VALIDATORS, COMBAT_PROGRAM_TYPES, VEHICLE_LIMITS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import type { AmmoType, MeleeClass, WeaponAltFire } from '../../shared/types/gamedata.js';
 import { RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
@@ -303,7 +303,8 @@ function deriveSetArmor(items: unknown[]): { items: unknown[]; derivedFields: st
  * - programs (#261): integer strings inside `stats` => numbers. Combat types (booster/defender/attacker/black_ice)
  *   get slot_cost from the rule as written, Core Rulebook p.371: "Black ICE takes up 2 Option Slots in a Cyberdeck.
  *   All other Programs take 1 Option Slot." Other types lose any `stats` (demons print REZ but no ATK/DEF); hardware
- *   keeps its extracted slot_cost ("only takes up one Option Slot unless otherwise noted").
+ *   keeps its extracted slot_cost ("only takes up one Option Slot unless otherwise noted"); a Demon loses any
+ *   slot_cost (#476 AS11).
  * LLM values for derived fields are overwritten. Non-object items pass through (Ajv drops them).
  */
 export function deriveFields(
@@ -344,6 +345,12 @@ export function deriveFields(
       } else if ('stats' in o) {
         delete o.stats;
         derived.add('stats');
+      }
+      // #476 AS11: the book prints no slot cost for a Demon (too big for a cyberdeck, Core PDF p.206, p.213); its
+      // printed numbers live in `demon_stats` (table only), never `stats`.
+      if (o.type === 'demon' && 'slot_cost' in o) {
+        delete o.slot_cost;
+        derived.add('slot_cost');
       }
     } else if (category === 'situational-modifiers') {
       // #468: "-2", "−2" (U+2212), "–2" (en dash), "+1" => numbers; anything else stays and is dropped by the schema
@@ -451,6 +458,15 @@ const FASHION_AVAILABILITY: ReadonlyMap<string, string> = new Map([
   ['cheap', 'cheap'], ['everyday', 'everyday'], ['costly', 'costly'], ['premium', 'premium'], ['expensive', 'expensive'],
   ['v. expensive', 'very_expensive'], ['very expensive', 'very_expensive'], ['luxury', 'luxury'], ['super luxury', 'super_luxury'],
 ]);
+/**
+ * #476 AS3: the printed availability tier of a `<n>eb (<Tier>)` cost cell ("100eb (Premium)" -> 'premium'), else
+ * undefined. SEC (CWE-1333): the cell is capped at FASHION_CELL_MAX before the anchored FASHION_PRICE_RE runs. Only the
+ * tier is read; callers take the cost from parseCostEb (R-A4: parseFashionMatrix keeps its own match).
+ */
+export function tierFromCostCell(cell: string): string | undefined {
+  const m = FASHION_PRICE_RE.exec(cell.slice(0, FASHION_CELL_MAX).trim());
+  return m ? FASHION_AVAILABILITY.get(m[2].trim().toLowerCase().replace(/\s+/g, ' ')) : undefined;
+}
 const foldLetters = (v: string): string => v.toLowerCase().replace(/[^a-z]/g, '');
 const FOLDED_STYLES = CORE_FASHION_STYLES.map(st => [st, foldLetters(st)] as const);
 const FOLDED_SLOTS = FASHION_SLOTS.map(foldLetters);
@@ -461,7 +477,7 @@ function tableCells(line: string): string[] | undefined {
   return t.slice(1, -1).split('|').map(c => c.trim().slice(0, FASHION_CELL_MAX));
 }
 
-/** The one Core style a row label names ("Athleticism Nomad Leathers Western..." -> Nomad Leathers), else undefined. */
+/** The one Core style a row label names ("Dusty Nomad Leathers Frayed..." -> Nomad Leathers), else undefined. */
 function labelStyle(label: string): string | undefined {
   const f = foldLetters(label);
   const hits = FOLDED_STYLES.filter(([, k]) => f.includes(k));
@@ -477,8 +493,8 @@ export interface FashionMatrixResult {
 /**
  * #362: fashion rows read in code from the style x slot price table, so the count no longer depends on how the LLM
  * reads the converted table. A table is one whose header holds the 9 FASHION_SLOTS. Docling splits a style name from
- * its price row ("Gang Colors" row empty, "Dangerous Violent Rebellious" row priced) or shifts a word across rows
- * ("Modular Bohemian ..."): a priced row takes the one Core style its own label names, else the style an empty row
+ * its price row (the style-name row empty, the descriptor-only row below it priced) or shifts a word across rows
+ * (a descriptor word before "Bohemian ..."): a priced row takes the one Core style its own label names, else the style an empty row
  * just before it named. One row per style x slot (`name` "{Style} {Slot}", `category` slot, `style`, `cost`,
  * `availability` from the printed tier); the first table wins on a repeat. Not complete (the LLM pass runs as before)
  * when a priced row has no style, an unparsable cell, a cell count other than 9, or a repeat with another price.
@@ -517,6 +533,73 @@ export function parseFashionMatrix(markdown: string): FashionMatrixResult {
     }
   }
   return { rows: [...byName.values()], complete: found && ok && byName.size > 0 };
+}
+
+// ── Fashion Trend table (#476, Core PDF p.329) ────────────────────────────────
+/** R-S1: a line longer than this is skipped before it is split into cells. */
+export const FASHION_TREND_LINE_MAX = 1024;
+/** R-S1: the trend map holds at most this many styles; parsing stops once it is full. */
+export const FASHION_TREND_MAX_ENTRIES = 100;
+const FASHION_TREND_STYLE_MAX = 100;
+const FASHION_TREND_MAX_WORDS = 20;
+const isSeparatorCells = (cells: string[]): boolean => cells.every(c => /^[-: ]*$/.test(c)) && cells.some(c => c.includes('-'));
+
+/**
+ * #476: the Fashion Trend table (2 columns: style, then the style's descriptor words) as a map from the folded style
+ * name (foldLetters) to its words. Header: exactly 2 cells, the first folding to contain `trend`, the second `style`,
+ * followed by a separator row. Body rows until the first non-table line; a separator, a row of another width, a row
+ * with an empty cell or a style over 100 chars is skipped. Words split on commas when the cell has one, else on
+ * whitespace (hyphenated words stay whole), at most 20. The first entry for a style wins (the first table wins).
+ * SEC (CWE-1333, R-S1): lines over FASHION_TREND_LINE_MAX are skipped before splitting, cells are capped at
+ * FASHION_CELL_MAX by tableCells, only literal splits and single-class replaces run, and at most
+ * FASHION_TREND_MAX_ENTRIES entries are kept. A Map, so a style name is never a plain-object key.
+ */
+export function parseFashionTrendTable(markdown: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const lines = markdown.split('\n');
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (lines[i].length > FASHION_TREND_LINE_MAX || lines[i + 1].length > FASHION_TREND_LINE_MAX) continue;
+    const header = tableCells(lines[i]);
+    if (!header || header.length !== 2) continue;
+    if (!foldLetters(header[0]).includes('trend') || !foldLetters(header[1]).includes('style')) continue;
+    const sep = tableCells(lines[i + 1]);
+    if (!sep || !isSeparatorCells(sep)) continue;
+    for (i = i + 2; i < lines.length; i++) {
+      if (lines[i].length > FASHION_TREND_LINE_MAX) continue;
+      const cells = tableCells(lines[i]);
+      if (!cells) break;
+      if (isSeparatorCells(cells) || cells.length !== 2) continue;
+      const [style, words] = cells;
+      if (style === '' || words === '' || style.length > FASHION_TREND_STYLE_MAX) continue;
+      const key = foldLetters(style);
+      if (key === '' || out.has(key)) continue;
+      const list = (words.includes(',') ? words.split(',') : words.split(/\s+/))
+        .map(w => w.trim()).filter(w => w !== '').slice(0, FASHION_TREND_MAX_WORDS);
+      if (list.length === 0) continue;
+      out.set(key, list);
+      if (out.size >= FASHION_TREND_MAX_ENTRIES) return out;
+    }
+    i--; // the line that ended the table is read again (it may start another table)
+  }
+  return out;
+}
+
+/**
+ * #476 (AS6): every fashion row whose folded `style` has a trend entry gets `style_descriptors` (a copy of the entry;
+ * the printed table wins over the LLM). Other rows are returned as they are; the input rows are never mutated.
+ */
+export function applyFashionTrend(
+  rows: readonly unknown[], trend: ReadonlyMap<string, readonly string[]>,
+): { rows: unknown[]; applied: boolean } {
+  let applied = false;
+  const out = rows.map(row => {
+    if (!isPlainObject(row) || typeof row.style !== 'string') return row;
+    const entry = trend.get(foldLetters(row.style.slice(0, FASHION_CELL_MAX)));
+    if (!entry) return row;
+    applied = true;
+    return { ...row, style_descriptors: [...entry] };
+  });
+  return { rows: out, applied };
 }
 
 // ── Weapon table cells (#475, Core PDF p.92-95, p.173, p.342-347) ─────────────
@@ -665,6 +748,87 @@ export function stripLlmWeaponFacts<T>(row: T): T {
   const out: Record<string, unknown> = { ...row };
   for (const k of LLM_WEAPON_FACT_KEYS) delete out[k];
   return out as T;
+}
+
+/** #476 (Core PDF p.191-192): vehicle fields only a printed vehicle table cell may set; never the LLM (AS9). */
+export const VEHICLE_TABLE_FIELDS = ['sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room'] as const;
+/** #476 (Core PDF p.373): program fields only a printed Demon table may set. */
+const PROGRAM_TABLE_FIELDS = ['demon_stats'] as const;
+
+/**
+ * #476 AS9: an LLM row without the fields only printed tables supply (a new object; non-objects and other categories
+ * pass through). Vehicles lose VEHICLE_TABLE_FIELDS, programs `demon_stats`, and gear both sets: a gear row can route
+ * to vehicles or programs, and GEAR_SCHEMA has none of these keys, so it would otherwise reject the whole row.
+ */
+export function stripLlmTableFacts<T>(category: string, row: T): T {
+  if (!isPlainObject(row)) return row;
+  const keys: readonly string[] = category === 'vehicles' ? VEHICLE_TABLE_FIELDS
+    : category === 'programs' ? PROGRAM_TABLE_FIELDS
+    : category === 'gear' ? [...VEHICLE_TABLE_FIELDS, ...PROGRAM_TABLE_FIELDS]
+    : [];
+  if (keys.length === 0) return row;
+  const out: Record<string, unknown> = { ...row };
+  for (const k of keys) delete out[k];
+  return out as T;
+}
+
+// ── Vehicle table cells (#476, Core PDF p.191-192) ────────────────────────────
+// SEC (CWE-1333): every cell is capped to VEHICLE_CELL_MAX_CHARS before any regex; the patterns are anchored, with
+// bounded quantifiers and no nesting. An unparsable cell leaves its field out (never a default, #252).
+
+/** Upper bound on one vehicle table cell before any parsing. */
+export const VEHICLE_CELL_MAX_CHARS = 300;
+const capVehicleCell = (v: string): string => v.slice(0, VEHICLE_CELL_MAX_CHARS).trim();
+const inLimit = (n: number, l: { min: number; max: number }): number | undefined => (n >= l.min && n <= l.max ? n : undefined);
+const SDP_CELL_RE = /^\d{1,4}$/;
+const COMBAT_MOVE_RE = /^(\d{1,3})\s{0,3}MOVE$/i;
+const NARRATIVE_SPEED_RE = /^(\d{1,5})\s{0,3}MPH\s{0,3}\/\s{0,3}(\d{1,5})\s{0,3}KPH$/i;
+const SEATS_RE = /^\d{1,3}$/;
+const SEATS_PER_ROOM_RE = /^(\d{1,3})\s{1,3}per\s{1,3}room$/i;
+const PER_ROOM_RE = /\bper\s{1,3}room\b/i;
+
+/** SDP cell: a bare 1-4 digit integer within VEHICLE_LIMITS.sdp, else undefined. */
+export function parseSdpCell(cell: string): number | undefined {
+  const v = capVehicleCell(cell);
+  return SDP_CELL_RE.test(v) ? inLimit(Number(v), VEHICLE_LIMITS.sdp) : undefined;
+}
+
+/** Combat speed cell `<n> MOVE` within VEHICLE_LIMITS.combat_move, else undefined. */
+export function parseCombatMoveCell(cell: string): number | undefined {
+  const m = COMBAT_MOVE_RE.exec(capVehicleCell(cell));
+  return m ? inLimit(Number(m[1]), VEHICLE_LIMITS.combat_move) : undefined;
+}
+
+/** Narrative speed cell `<n> MPH/ <n> KPH`, both within their limits, else undefined. */
+export function parseNarrativeSpeedCell(cell: string): { mph: number; kph: number } | undefined {
+  const m = NARRATIVE_SPEED_RE.exec(capVehicleCell(cell));
+  if (!m) return undefined;
+  const mph = inLimit(Number(m[1]), VEHICLE_LIMITS.narrative_mph);
+  const kph = inLimit(Number(m[2]), VEHICLE_LIMITS.narrative_kph);
+  return mph !== undefined && kph !== undefined ? { mph, kph } : undefined;
+}
+
+/** Seats cell: a bare integer, or `<n> per Room` (seats per room, AS8); anything else ({}), never a parseFloat. */
+export function parseSeatsCell(cell: string): { seats?: number; per_room?: true } {
+  const v = capVehicleCell(cell);
+  if (SEATS_RE.test(v)) return { seats: Number(v) };
+  const m = SEATS_PER_ROOM_RE.exec(v);
+  return m ? { seats: Number(m[1]), per_room: true } : {};
+}
+
+/** True when the (capped) cost cell prices the vehicle per room. */
+export function costCellPerRoom(cell: string): boolean {
+  return PER_ROOM_RE.test(capVehicleCell(cell));
+}
+
+/**
+ * C1: a per-room cost cell (`<n>eb (<Tier>) per room (...)`) cut before the literal `per room` (indexOf, no regex),
+ * so tierFromCostCell reads its printed tier; other cells pass through. Capped at VEHICLE_CELL_MAX_CHARS.
+ */
+export function vehicleTierCell(cell: string): string {
+  const v = cell.slice(0, VEHICLE_CELL_MAX_CHARS);
+  const at = v.toLowerCase().indexOf('per room');
+  return at >= 0 ? v.slice(0, at).trimEnd() : v;
 }
 
 /** NFKC, lowercase, every non-letter/digit run -> one space, trimmed. Callers cap the input first. */

@@ -273,7 +273,7 @@ describe('LLM outage during extraction (#415)', () => {
     const head = '|  | Bottoms | Top | Jacket | Footwear | Jewelry | Mirrorshades | Glasses | Contact Lenses | Hats |';
     const cells = ' 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) |';
     await fs.writeFile(stagingPath, ['## Fashion', '', head, '|---|---|---|---|---|---|---|---|---|---|',
-      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Dangerous Violent Rebellious |${cells}`].join('\n'), 'utf-8');
+      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Feral Loud Restless |${cells}`].join('\n'), 'utf-8');
     const { llm, calls } = makeLlm(() => reject());
     const outcome = await new GameDataExtractor(makeDb() as any, llm as any).extract(ID, stagingPath, ['fashion']);
 

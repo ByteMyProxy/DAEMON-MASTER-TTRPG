@@ -13,6 +13,7 @@ import {
   type CreationLookup, type ResolvedPurchase,
 } from './creationPurchases.js';
 import { ValidationError } from '../errors.js';
+import { VEHICLE_ERRORS, assertPurchasable } from './vehicles.js';
 import type { CyberpunkCharacter } from '../types/character.js';
 
 const PURCHASABLE = new Set(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments']);
@@ -22,6 +23,9 @@ const FASHION_SLOT_ROWS = FASHION_SLOTS.map((slot, i) => ({
   name: `[EXAMPLE] Plain Weave ${slot}`, category: slot, style: '[EXAMPLE] Plain Weave', cost: 10 + i, availability: 'everyday',
 }));
 const NEON_CAPE = { name: '[EXAMPLE] Neon Cape', category: '[EXAMPLE] Cape', style: '[EXAMPLE] Neon', cost: 55, availability: 'costly' };
+
+const VAN = { name: '[EXAMPLE] Hover Van', cost: 30000, availability: 'super_luxury', seats: 2 };
+const BARGE = { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true };
 
 const CATALOG: Record<string, Array<Record<string, unknown>>> = {
   weapons: [SYN_WEAPON_PISTOL],
@@ -33,7 +37,7 @@ const CATALOG: Record<string, Array<Record<string, unknown>>> = {
     SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER, SYN_PROGRAM_ATTACKER_DUAL,
     SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_HARDWARE,
   ],
-  vehicles: [],
+  vehicles: [VAN, BARGE],
   ammunition: SYN_AMMO_OVERRIDE,
   'weapon-attachments': [SYN_ATTACHMENT],
 };
@@ -308,5 +312,24 @@ describe('ammunition and attachments (#474)', () => {
     const entry = Object.assign(Object.create({ quantity: 5 }), { name: 'Rail Clip', cost: 0, category: 'Weapon Attachment' });
     expect(creationQty(entry)).toBe(1);
     expect(creationQty({ name: 'Rail Clip', cost: 0, category: 'Weapon Attachment', quantity: 10 })).toBe(10);
+  });
+});
+
+describe('#476 R-S2: a per-room vehicle is never a creation purchase (C4)', () => {
+  it('a gear entry or a programs-bucket entry that resolves to a per-room vehicle throws the fixed text', () => {
+    for (const entry of [gear(BARGE.name), prog(BARGE.name)]) {
+      expect(() => resolve({ gear: [entry] })).toThrow(ValidationError);
+      expect(() => resolve({ gear: [entry] })).toThrow(VEHICLE_ERRORS.PER_ROOM);
+    }
+    // a stub lookup that returns the per-room vehicle for any key: every bucket goes through the one wrapper
+    const always: CreationLookup = () => ({ item: BARGE, catalogCategory: 'vehicles' });
+    expect(() => resolveCreationPurchases(char({ fashion: [{ name: 'x', cost: 0 }] as never }), always)).toThrow(VEHICLE_ERRORS.PER_ROOM);
+  });
+
+  it('a vehicle without per_room still resolves; assertPurchasable passes other categories', () => {
+    expect(resolve({ gear: [gear(VAN.name)] })[0]).toMatchObject({ category: 'vehicles', price: 30000 });
+    expect(() => assertPurchasable({ item: { per_room: true }, catalogCategory: 'gear' })).not.toThrow();
+    expect(() => assertPurchasable({ item: Object.create({ per_room: true }), catalogCategory: 'vehicles' })).not.toThrow();
+    expect(VEHICLE_ERRORS.PER_ROOM).toBe('This vehicle is priced per room and cannot be bought yet');
   });
 });

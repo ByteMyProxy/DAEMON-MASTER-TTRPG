@@ -58,6 +58,27 @@ export const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocke
 export const MELEE_CLASSES = ['light', 'medium', 'heavy', 'very_heavy'] as const;
 /** Ammunition cost units; shared with the extractor's AMMUNITION_SCHEMA enum. */
 export const AMMO_COST_UNITS = ['per_10_units', 'per_unit'] as const;
+/**
+ * #476 (Core PDF p.191-192): vehicle table numbers. The caps are invented bounds (no rule sets them), shared with the
+ * extractor's VEHICLES_SCHEMA (parity). Integers only.
+ */
+export const VEHICLE_LIMITS = {
+  sdp: { min: 1, max: 1000 },
+  combat_move: { min: 0, max: 100 },
+  narrative_mph: { min: 0, max: 10000 },
+  narrative_kph: { min: 0, max: 10000 },
+} as const;
+/**
+ * #476 (Core PDF p.373): Demon stat block. The caps are invented bounds, shared with the extractor's
+ * DEMON_STATS_SCHEMA (parity). All four keys or none; integers only; only on `type: 'demon'`.
+ */
+export const DEMON_STAT_LIMITS = {
+  rez: { min: 1, max: 100 },
+  interface: { min: 0, max: 20 },
+  net_actions: { min: 0, max: 10 },
+  combat_number: { min: 0, max: 30 },
+} as const;
+const DEMON_STAT_KEYS = Object.keys(DEMON_STAT_LIMITS) as Array<keyof typeof DEMON_STAT_LIMITS>;
 
 type Rec = Record<string, unknown>;
 
@@ -108,6 +129,25 @@ function numIn(v: unknown, min: number, max: number): boolean {
 
 function optNumIn(v: unknown, min: number, max: number): boolean {
   return v === undefined || numIn(v, min, max);
+}
+
+/** Optional integer in [min, max] (#476). */
+function optIntIn(v: unknown, min: number, max: number): boolean {
+  return v === undefined || (Number.isInteger(v) && (v as number) >= min && (v as number) <= max);
+}
+
+/** #476: optional Demon stat block: own keys exactly the four DEMON_STAT_LIMITS keys (proto keys rejected), each an
+ *  integer in range. */
+function optDemonStats(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!isRec(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length !== DEMON_STAT_KEYS.length) return false;
+  if (!keys.every(k => !PROTO_KEYS.has(k) && Object.hasOwn(DEMON_STAT_LIMITS, k))) return false;
+  return DEMON_STAT_KEYS.every(k => {
+    const { min, max } = DEMON_STAT_LIMITS[k];
+    return Object.hasOwn(v, k) && v[k] !== undefined && optIntIn(v[k], min, max);
+  });
 }
 
 function optBool(v: unknown): boolean {
@@ -268,9 +308,12 @@ function isProgram(i: unknown): i is CatalogItemMap['programs'] {
     optStr(i.description, 2000) &&
     optStr(i.icon, 1000) &&
     optStr(i.category, 100) &&
-    optStr(i.notes, 1000))) {
+    optStr(i.notes, 1000) &&
+    optDemonStats(i.demon_stats))) {
     return false;
   }
+  // #476: demon_stats only on a Demon row (PROGRAMS_SCHEMA allOf parity).
+  if (i.demon_stats !== undefined && i.type !== 'demon') return false;
   if (i.stats !== undefined) {
     if (!isRec(i.stats)) return false;
     const s = i.stats;
@@ -295,7 +338,13 @@ function isVehicle(i: unknown): i is CatalogItemMap['vehicles'] {
     optStr(i.category, 100) &&
     optNonNeg(i.seats) &&
     optStr(i.description, 2000) &&
-    optStr(i.notes, 1000);
+    optStr(i.notes, 1000) &&
+    // #476 (Core PDF p.191-192): printed table numbers, invented caps (VEHICLE_LIMITS); per_room exactly true.
+    optIntIn(i.sdp, VEHICLE_LIMITS.sdp.min, VEHICLE_LIMITS.sdp.max) &&
+    optIntIn(i.combat_move, VEHICLE_LIMITS.combat_move.min, VEHICLE_LIMITS.combat_move.max) &&
+    optIntIn(i.narrative_mph, VEHICLE_LIMITS.narrative_mph.min, VEHICLE_LIMITS.narrative_mph.max) &&
+    optIntIn(i.narrative_kph, VEHICLE_LIMITS.narrative_kph.min, VEHICLE_LIMITS.narrative_kph.max) &&
+    (i.per_room === undefined || i.per_room === true);
 }
 
 function intIn(v: unknown, min: number, max: number): boolean {

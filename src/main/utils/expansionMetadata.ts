@@ -182,7 +182,7 @@ const INCOMPLETE_REASON_RE = new RegExp(
 export const SUSPICIOUS_REASON_FALLBACK = 'Suspicious extraction result';
 export const INCOMPLETE_REASON_FALLBACK = 'Fewer rows than the source holds';
 /** Every value `derived_fields` can hold (extractorRules.ts derived.add and finishWeaponRows, GameDataExtractor armor covers). */
-const DERIVED_FIELDS = ['cost_unit', 'slot_cost', 'stats', 'covers', 'is_set', 'counterpart', 'quality'] as const;
+const DERIVED_FIELDS = ['cost_unit', 'slot_cost', 'stats', 'covers', 'is_set', 'counterpart', 'quality', 'style_descriptors'] as const;
 const CATEGORY_STATUSES: ReadonlySet<string> = new Set(['success', 'failed', 'suspicious']);
 const COUNT_KEYS = ['count', 'low_confidence_count', 'dropped_count', 'table_only_count', 'truncated_count', 'failed_chunks', 'count_corrected_from'] as const;
 const LENGTH_ONLY_KEYS = ['validation_warnings', 'dropped_routing_items', 'dropped_dedup_items'] as const;

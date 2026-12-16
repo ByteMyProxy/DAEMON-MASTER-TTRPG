@@ -1,6 +1,7 @@
 // #473 Phase 1: the server's fixed budget refusal reaches the wizard as is; any other error keeps the generic text.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { CREATION_ERRORS } from '@shared/schemas/moneyLimits';
+import { VEHICLE_ERRORS } from '@shared/data/vehicles';
 
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 
@@ -42,6 +43,13 @@ describe('characterLibraryStore.createCharacter budget message (#473)', () => {
     await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
     expect(store.getState().error).toBe(CREATION_ERRORS.BUDGET);
     expect(store.getState().error).toBe('Creation budget exceeded');
+  });
+
+  it('(#476 C4) a 400 per-room vehicle refusal sets error to that text', async () => {
+    const { store, ApiError } = await fresh();
+    post.mockRejectedValueOnce(new ApiError(400, VEHICLE_ERRORS.PER_ROOM));
+    await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
+    expect(store.getState().error).toBe('This vehicle is priced per room and cannot be bought yet');
   });
 
   it('a 400 with any other text sets the generic text', async () => {

@@ -83,6 +83,7 @@ export const NUMERIC_FIELDS: ReadonlySet<string> = new Set([
   'cost', 'sp', 'penalty', 'rof', 'magazine', 'slot_cost',
   'slots_provided', 'max_per_character', 'seats', 'bonus',
   'roll', 'death_save_penalty', 'cost_multiplier',
+  'sdp', 'combat_move', 'narrative_mph', 'narrative_kph',  // #476 R-A9: vehicle table numbers
 ]);
 
 /** Converts a text-input value to a number for numeric fields (or fields that already hold a number). */
@@ -110,7 +111,7 @@ export const KNOWN_FIELD_NAMES: readonly string[] = [
   // Programs
   'slot_cost', 'stats',
   // Vehicles
-  'seats', 'move', 'bod', 'struct', 'passengers',
+  'seats', 'move', 'bod', 'struct', 'passengers', 'sdp', 'combat_move', 'narrative_mph', 'narrative_kph', 'per_room',
   // Skills
   'stat', 'cost_multiplier',
   // Critical injuries

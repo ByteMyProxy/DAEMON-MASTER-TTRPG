@@ -8,6 +8,7 @@ import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../
 import { creationTotals, exceedsCreationBudget, loadDeck, resolveCreationPurchases } from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
+import { assertPurchasable } from '../../../shared/data/vehicles.js';
 import {
   CYBERWARE_DESTROYED_KEY, MEDICAL_GRADE_COST, MEDICAL_GRADE_KEY, cyberwareRepairCost, isMedicalGradeFoundation,
   isMedicalGradeRow, readCyberwareCondition,
@@ -234,6 +235,8 @@ export class InventoryService {
           // SEC (#474 S3): fixed text, the key is never echoed.
           throw new ValidationError('Item not found');
         }
+        // #476 R-S2: a per-room vehicle is never bought at its flat price (fixed text).
+        assertPurchasable(result);
         // SEC: T4 — enforce 4KB cap on the stored item_data JSON (milestone requirement).
         // current_hp is stripped so a shield always starts at full HP (#286).
         let itemJson = catalogItemJson(result.item);

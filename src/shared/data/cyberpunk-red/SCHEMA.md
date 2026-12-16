@@ -191,6 +191,8 @@ Tiers, from most to least common: `cheap`, `everyday`, `costly`, `premium`, `exp
 | `cost` | number | Price in Eurodollars (eb) |
 | `description` | string? | What it does and how to use it |
 
+- **Table pass (#476, Core Rulebook PDF p.101-102)**: a gear table whose name column is headed exactly `Item` is read in code (exact header match, gear only). `availability` is the tier printed in the cost cell (e.g. `[EXAMPLE] 20eb (Everyday)` -> `everyday`), else the band of the price. A description cell over 2000 characters is left out, not cut.
+
 ---
 
 ## Fashion (`fashion`)
@@ -200,9 +202,13 @@ Tiers, from most to least common: `cheap`, `everyday`, `costly`, `premium`, `exp
 | Field | Type | Meaning |
 |-------|------|---------|
 | `name` | string | Clothing/accessory name |
-| `category` | string | Style category (a style name as printed, e.g., "[EXAMPLE] Sample Style") |
-| `cost` | number | Price in Eurodollars (eb) |
+| `category` | string | Slot as printed (one of `FASHION_SLOTS`, e.g. "Hats") |
+| `style` | string | Style name as printed (e.g., "[EXAMPLE] Sample Style"); required |
+| `cost`, `availability` | number, enum | From the price table cell |
+| `style_descriptors` | string[]? | The style's descriptor words (<= 20, each <= 200 chars), e.g. `["[EXAMPLE] Shiny", "[EXAMPLE] Loud"]` |
 | `description` | string? | Style description |
+
+- **Descriptors (#476, Core Rulebook PDF p.329)**: `style_descriptors` comes from the two-column Fashion Trend table (`parseFashionTrendTable`, one parse per run, at most 100 styles, lines over 1024 characters skipped). The table wins over LLM words; a style the table does not list keeps its LLM words, and without any there is no field (#252). The price-table row labels are never read for descriptors (Docling moves words between labels). The trend table is stored only as this field.
 
 **Fashion vs Armor**: Fashion items provide style but no protection. Armor provides protection but may not be socially acceptable (e.g., combat armor at a formal event).
 
@@ -251,10 +257,12 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 | `slots` | number? | Option slots a Cyberdeck provides. Integer 0-20 |
 | `stats` | object | Combat types only: `{ atk, def, rez }` integers (ATK/DEF 0-20, REZ 0-100); Black ICE also `per`, `spd` (0-20) and REZ 1-100. Removed from non-combat types |
 | `effect`, `description`, `notes`, `icon` | string? | Prose (<=2000/2000/1000/1000) |
+| `demon_stats` | object? | Demons only (#476, Core Rulebook PDF p.373): `{ rez 1-100, interface 0-20, net_actions 0-10, combat_number 0-30 }` integers, all four or none (caps invented). Example: `{ "rez": 9, "interface": 2, "net_actions": 1, "combat_number": 11 }` ([EXAMPLE] values) |
 
 - **Table authority**: stats come from the PDF program tables (exact `PER`/`SPD`/`ATK`/`DEF`/`REZ` headers). For a row the table pass found, the table decides `stats`, `class` and a combat `type`; a table row whose stat cells do not parse removes the stats, so the row is dropped and counted. The LLM keeps the prose fields.
 - **Duplicates**: the Core Rulebook prints its program tables twice, plus #273 recovered copies; one table row per folded name is kept (a row outside a recovered block first, then a row with stats). Disagreeing copies are listed in `extraction_metadata.programs.table_conflict_names`; names whose stats came only from the LLM in `unverified_stats_names` (each at most 50 names).
 - **Precedence**: programs are a precedence category keyed by the folded name (`dedupNameKey`): a supplement never shadows a core program, and a core-file row the guard drops still blocks a supplement row with its name.
+- **Demons (#476)**: a programs table whose header cells include exactly `REZ`, `Interface`, `NET Actions` and `Combat Number` is read by its own builder and gives a `demon` row with `demon_stats`, or no row when a cell does not parse (never a partial row, never a `utility` row); a header with ATK/DEF/REZ is always the combat table. A Demon has no `stats` and no `slot_cost` (the book prints none). Netrunning does not read `demon_stats` yet. Copies with different `demon_stats` are listed in `table_conflict_names`.
 - **Existing installs**: re-extract the Core Rulebook with `categories: ['programs']` (`NORMALIZATION_VERSION` is unchanged). Until then, stat-less combat programs are dropped and netrunning answers 409 for Black ICE.
 
 ---
@@ -269,10 +277,16 @@ Programs, Black ICE, Demons, Cyberdecks and Cyberdeck Hardware share one categor
 | `cost` | number | Price in Eurodollars (eb), >= 0; required |
 | `availability` | enum | Market rarity tier (see Availability section); required |
 | `category` | string? | Vehicle type as printed (<=100) |
-| `seats` | number? | Number of seats, >= 0 |
+| `seats` | number? | Number of seats, >= 0 (per room when `per_room`) |
+| `sdp` | integer? | Structural Damage Points, 1-1000 |
+| `combat_move` | integer? | Combat speed in MOVE, 0-100 |
+| `narrative_mph`, `narrative_kph` | integer? | Narrative speed, 0-10000 each (both or neither) |
+| `per_room` | `true`? | Seats and cost are per room; the minimum room count stays in `description`. Such a row cannot be bought (`VEHICLE_ERRORS.PER_ROOM`, Market checkout and creation seed) |
 | `description` | string? | Prose (<=2000) |
 | `notes` | string? | Special rules (<=1000) |
 | `source` | string? | Sourcebook slug, set by the loader (not the extractor); Core Rulebook rows carry `source: cyberpunk-red` |
+
+- **Table only (#476, Core Rulebook PDF p.191-192)**: `seats`, `per_room`, `sdp`, `combat_move` and `narrative_*` come only from the printed vehicle table (exact `SDP`, `Seats`, `Speed (Combat)`, `Speed (Narrative)` headers; anchored, length-capped cell parsers). LLM values are stripped and a cell that does not parse (e.g. `see text`) leaves the field out. Caps are invented. Example row ([EXAMPLE] values): `{ "name": "[EXAMPLE] Hover Sled", "cost": 30000, "availability": "super_luxury", "seats": 2, "sdp": 40, "combat_move": 12, "narrative_mph": 80, "narrative_kph": 129 }`.
 
 ---
 

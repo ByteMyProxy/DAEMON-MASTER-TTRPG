@@ -278,6 +278,13 @@ describe('public metadata projections (#359)', () => {
     expect(JSON.stringify(out)).not.toContain('leak-name');
   });
 
+  it('#476: style_descriptors passes the derived_fields allowlist', () => {
+    const out = projectStatusMetadata({
+      fashion: { status: 'success', count: 9, derived_fields: ['style_descriptors', 'evil'] },
+    } as never) as Record<string, any>;
+    expect(out.fashion).toEqual({ status: 'success', count: 9, derived_fields: ['style_descriptors'] });
+  });
+
   it('projectSummaryMetadata keeps only count and status per category', () => {
     const out = projectSummaryMetadata(hostile() as never) as Record<string, any>;
     const json = JSON.stringify(out);
