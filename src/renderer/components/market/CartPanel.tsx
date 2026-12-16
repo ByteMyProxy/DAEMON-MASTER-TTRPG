@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { useCartStore, quantityStep } from '@/state/cartStore';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
+import { hostsOf } from '@shared/data/cyberwareInstall';
 import { pairedHint } from './pairedHint';
 import { checkoutLines } from './marketCatalog';
 
@@ -58,7 +59,7 @@ export function CartPanel({ characterId }: CartPanelProps) {
                   <p className="text-text-muted font-mono">{item.cost}eb {item.ammoType !== undefined ? 'per purchase' : 'each'}</p>
                   {item.paired && (
                     <p className="text-text-muted">
-                      {pairedHint(lookup(item.name)?.requires)}
+                      {pairedHint(hostsOf(lookup, item.name)[0])}
                     </p>
                   )}
                 </div>

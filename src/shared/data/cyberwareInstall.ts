@@ -10,8 +10,18 @@
  * the same form the Humanity Loss lookup uses. All functions are pure.
  */
 import { FOUNDATION_SLOTS, canonicalCyberwareName as canon } from '../utils/cyberware.js';
+import type { CprStat } from '../combat/combatants.js';
+import { meaningNameKey } from '../types/gamedata.js';
+import { ownValue } from '../utils/rawObject.js';
 import { isMedicalGradeRow, readCyberwareCondition } from './cyberwareCondition.js';
+import {
+  limbKindOf, makeNameResolver, parseRequires, RESOLVER_BUDGET_SPENT, REQUIRES_MAX_RESOLVER_CALLS,
+  type CatalogNameResolver, type LimbKind, type NameResolver, type NeedEntry, type ResolvedName, type StatMin,
+} from './cyberwarePrereqs.js';
 import { isUnpricedKey } from './unpricedKey.js';
+
+export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
+export type { LimbKind } from './cyberwarePrereqs.js';
 
 export interface CyberwareRowInput {
   id: string;
@@ -27,12 +37,15 @@ export interface CyberwareRowInput {
 export type Side = 'left' | 'right';
 
 export type InactiveReason =
-  | 'needs_pair' | 'parent_missing' | 'parent_not_working' | 'cross_slot_missing' | 'destroyed' | 'invalid_placement';
+  | 'needs_pair' | 'parent_missing' | 'parent_not_working' | 'cross_slot_missing' | 'destroyed' | 'invalid_placement'
+  | 'requirement_missing';
 
 export type InstallError =
   | 'already_installed' | 'side_required' | 'side_not_allowed' | 'side_taken' | 'max_per_character'
   | 'parent_missing' | 'no_free_slots' | 'cross_slot_missing' | 'pair_needs_two' | 'already_on_side'
-  | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade';
+  | 'duplicate_in_parent' | 'limb_options_overflow' | 'destroyed' | 'parent_destroyed' | 'parent_medical_grade'
+  | 'host_required' | 'host_not_allowed' | 'natural_limb_taken' | 'requirement_missing' | 'stat_too_low' | 'stat_unknown'
+  | 'requirement_unreadable';
 
 /** Validated rule fields. `name` is the canonical catalog spelling (first entry wins), else the row name. */
 interface CyberwareRules {
@@ -45,9 +58,25 @@ interface CyberwareRules {
   slot_cost?: number;
   slots_provided?: number;
   max_per_character?: number;
+  /** Raw prerequisite text, for display only; logic reads the derived fields below (#477). */
   requires?: string;
   cross_slots?: string[];
+  /** Derived (#477): 1-4 alternative parents (catalog spellings); compare with `canon` on both sides. */
+  hosts?: string[];
+  /** Derived (#477): may be the one piece in the natural limb of this kind when no host is installed on its side. */
+  natural_limb?: LimbKind;
+  /** Derived (#477, AS6): Standard Hand/Foot, slot cost 0, never counted toward a natural limb's one piece. */
+  standard_end?: true;
+  /** Derived (#477): other cyberware that must be installed (no slot). */
+  needs?: NeedEntry[];
+  /** Derived (#477): STAT minimums, checked at install time only (AS11). */
+  stat_min?: StatMin[];
+  /** Derived (#477): compound prerequisite text that did not fully parse; never installs (fail closed). */
+  requires_unreadable?: true;
 }
+
+/** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
+export type CyberwareInstallRules = Readonly<CyberwareRules>;
 
 export type CyberwareLookup = (name: string) => CyberwareRules | undefined;
 
@@ -92,7 +121,18 @@ export interface FoundationInstance {
   destroyed: boolean;
 }
 
-type InstallResult = { ok: true; side: Side | null } | { ok: false; reason: InstallError };
+/**
+ * `host` (#477) is the canonical instance name for a cyberlimb or multi-host placement; absent otherwise (the server
+ * writes `item_data.installed_in` only when it is set).
+ */
+export type InstallResult = { ok: true; side: Side | null; host?: string } | { ok: false; reason: InstallError };
+
+export interface InstallOptions {
+  /** The chosen host foundation for an item with more than one possible host (canonical match). */
+  host?: string;
+  /** Stored character STATs (integers 1-20; anything else is unknown, #252). */
+  stats?: Readonly<Partial<Record<CprStat, unknown>>>;
+}
 
 const FOUNDATION_SLOT_MAP: ReadonlyMap<string, number> = new Map(
   Object.entries(FOUNDATION_SLOTS).map(([k, v]) => [canon(k), v]),
@@ -115,12 +155,69 @@ function intIn(v: unknown, min: number, max: number): number | undefined {
  */
 const SIDED_FOUNDATION_NAMES: ReadonlySet<string> = new Set(['cybereye', 'cyberarm', 'cyberleg']);
 
+/** Core borgware limited to one per character (AS4, a name rule; a catalog `max_per_character` wins). */
+const ONE_ONLY_NAMES: ReadonlySet<string> = new Set(['artificial shoulder mount', 'multioptic mount', 'sensor array']);
+
+/** Standard Hand / Standard Foot (AS6): slot cost 0 and not counted toward a natural limb's one piece. */
+const STANDARD_END_NAMES: ReadonlySet<string> = new Set(['standard hand', 'standard foot']);
+
+const LIMB_TYPES: ReadonlySet<string> = new Set(['arm', 'leg', 'both', 'covering']);
+
+/** Host foundations a limb option defaults to by `limb_type` (AS7). */
+const LIMB_DEFAULT_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['arm', ['Cyberarm']], ['leg', ['Cyberleg']], ['both', ['Cyberarm', 'Cyberleg']], ['covering', ['Cyberarm', 'Cyberleg']],
+]);
+
+const MAX_CROSS_SLOTS = 5;
+
 function defaultMaxPerCharacter(name: string, foundational: boolean): number | undefined {
-  return foundational && SIDED_FOUNDATION_NAMES.has(canon(name)) ? 2 : undefined;
+  if (foundational && SIDED_FOUNDATION_NAMES.has(canon(name))) return 2;
+  return !foundational && ONE_ONLY_NAMES.has(canon(name)) ? 1 : undefined;
 }
 
-/** Copies only valid rule fields; an invalid field counts as absent. */
-function sanitizeRules(name: string, src: RawObject): CyberwareRules {
+/**
+ * Limb placement rules (#477, AS2/AS7/AS8) for a non-foundational cyberlimb (`type` cyberlimbs) or meat-limb row:
+ * a host default from `limb_type`; a parsed host that is a non-limb foundation (Neural Link) becomes a cross slot
+ * and the item goes into the limb at slot cost 0; `natural_limb` from `limb_type`, else from a single limb host.
+ */
+function applyLimbRules(r: CyberwareRules, src: RawObject, resolve: NameResolver): void {
+  if (r.foundational === true) return;
+  const type = ownValue(src, 'type');
+  const isCyberlimb = typeof type === 'string' && type.length <= 50 && canon(type) === 'cyberlimbs';
+  if (!isCyberlimb && r.meat_limb !== true) return;
+  const lt = ownValue(src, 'limb_type');
+  const limbType = typeof lt === 'string' && LIMB_TYPES.has(lt) ? lt : undefined;
+  const spell = (n: string) => resolve.exact(n)?.name ?? n;
+  const defaults = limbType !== undefined ? LIMB_DEFAULT_HOSTS.get(limbType)?.map(spell) : undefined;
+
+  if (r.hosts === undefined) {
+    if (defaults !== undefined) r.hosts = defaults;
+  } else if (r.hosts.length === 1 && defaults !== undefined) {
+    const parsed = resolve.exact(r.hosts[0]);
+    if (parsed !== undefined && parsed.foundational && limbKindOf(parsed.name) === undefined) {
+      const cross = r.cross_slots ?? [];
+      if (!cross.some(c => canon(c) === canon(parsed.name))) {
+        if (cross.length >= MAX_CROSS_SLOTS) {
+          r.requires_unreadable = true;
+          delete r.hosts;
+          return;
+        }
+        r.cross_slots = [...cross, parsed.name];
+      }
+      r.slot_cost = 0;
+      r.hosts = defaults;
+    }
+  }
+  if (r.meat_limb === true) {
+    const kind: LimbKind | undefined = limbType === 'arm' || limbType === 'leg'
+      ? limbType
+      : r.hosts?.length === 1 ? limbKindOf(r.hosts[0]) : undefined;
+    if (kind !== undefined) r.natural_limb = kind;
+  }
+}
+
+/** Copies only valid rule fields; an invalid field counts as absent. Derives the #477 prerequisite fields. */
+function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): CyberwareRules {
   const r: CyberwareRules = { name };
   if (src.foundational === true) r.foundational = true;
   if (src.paired === true) r.paired = true;
@@ -139,18 +236,100 @@ function sanitizeRules(name: string, src: RawObject): CyberwareRules {
   if (Array.isArray(cross) && cross.length <= 5 && cross.every(e => typeof e === 'string' && e.length <= 200)) {
     r.cross_slots = [...(cross as string[])];
   }
+  if (r.requires !== undefined) {
+    const parsed = parseRequires(r.requires, resolve);
+    if (parsed.unreadable === true) r.requires_unreadable = true;
+    else {
+      if (parsed.hosts) r.hosts = parsed.hosts;
+      if (parsed.needs) r.needs = parsed.needs;
+      if (parsed.stat_min) r.stat_min = parsed.stat_min;
+    }
+  }
+  if (r.requires_unreadable !== true) applyLimbRules(r, src, resolve);
+  if (r.foundational !== true && STANDARD_END_NAMES.has(canon(name))) {
+    r.standard_end = true;
+    r.slot_cost = 0;
+  }
   return r;
 }
 
-/** Catalog lookup by canonical name; first entry per canonical name wins; junk entries are skipped. */
-export function makeCyberwareLookup(items: readonly unknown[]): CyberwareLookup {
+/** The catalog resolver of each lookup `makeCyberwareLookup` built (for the `readCyberware` row fallback, C5). */
+const lookupResolvers = new WeakMap<CyberwareLookup, CatalogNameResolver>();
+
+/** Fixed log text when a lookup build spends its prerequisite budget (no names). */
+export const PREREQ_BUDGET_LOG = '[cyberware] prerequisite budget spent';
+
+/**
+ * Catalog lookup by canonical name; first entry per canonical name wins; junk entries are skipped.
+ * Two passes (#477): the name resolver indexes every row first, then each row's `requires` is parsed against it.
+ * `opts.budget` lowers `PREREQ_RESOLVER_BUDGET` (tests only).
+ */
+export function makeCyberwareLookup(items: readonly unknown[], opts: { budget?: number } = {}): CyberwareLookup {
+  const resolver = makeNameResolver(items, { budget: opts.budget, onSpent: () => console.warn(PREREQ_BUDGET_LOG) });
   const map = new Map<string, CyberwareRules>();
   for (const item of items) {
     if (!isRawObject(item) || typeof item.name !== 'string') continue;
     const key = canon(item.name);
-    if (!map.has(key)) map.set(key, sanitizeRules(item.name, item));
+    if (!map.has(key)) map.set(key, sanitizeRules(item.name, item, resolver));
   }
-  return (name: string) => (typeof name === 'string' ? map.get(canon(name)) : undefined);
+  const lookup: CyberwareLookup = (name: string) => (typeof name === 'string' ? map.get(canon(name)) : undefined);
+  lookupResolvers.set(lookup, resolver);
+  return lookup;
+}
+
+/** Meaning-key calls charged by a lookup's build and whether its budget was spent (log and test seam, R-S1). */
+export function lookupResolverStats(lookup: CyberwareLookup): { meaningCalls: number; spent: boolean } | undefined {
+  const r = lookupResolvers.get(lookup);
+  return r === undefined ? undefined : { meaningCalls: r.meaningCalls, spent: r.spent };
+}
+
+const cachedLookups = new WeakMap<readonly unknown[], CyberwareLookup>();
+
+/**
+ * Server lookup memoised per catalog array (R-S1): `GameDataService.getCyberware()` returns its stable cached array
+ * and a reload replaces it, so the array identity is an exact key.
+ */
+export function cachedCyberwareLookup(items: readonly unknown[]): CyberwareLookup {
+  let lookup = cachedLookups.get(items);
+  if (lookup === undefined) {
+    lookup = makeCyberwareLookup(items);
+    cachedLookups.set(items, lookup);
+  }
+  return lookup;
+}
+
+function resolvedFromRules(r: CyberwareRules): ResolvedName {
+  const foundational = r.foundational === true;
+  const out: ResolvedName = { name: r.name, foundational, parent: isParent(r) };
+  const kind = foundational ? limbKindOf(r.name) : undefined;
+  if (kind !== undefined) out.limbKind = kind;
+  return out;
+}
+
+/** Rules' hosts as given by the lookup (empty when none). */
+export function hostsOf(lookup: CyberwareLookup, name: string): readonly string[] {
+  return lookup(name)?.hosts ?? [];
+}
+
+/** True when the entry goes into the foundation (canonical comparison on both sides). */
+export function fitsFoundation(lookup: CyberwareLookup, entryName: string, foundationName: string): boolean {
+  const target = canon(foundationName);
+  return hostsOf(lookup, entryName).some(h => canon(h) === target);
+}
+
+/** True when every `needs` entry is met by `counts` (installed rows by `meaningNameKey`, see `countByMeaning`). */
+export function needsMet(needs: readonly NeedEntry[] | undefined, counts: ReadonlyMap<string, number>): boolean {
+  return (needs ?? []).every(n => (counts.get(meaningNameKey(n.name)) ?? 0) >= n.count);
+}
+
+/** Installed row names counted by `meaningNameKey` (R-A4), the input of `needsMet`. */
+export function countByMeaning(names: Iterable<string>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const n of names) {
+    const k = meaningNameKey(n);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /** Wizard/creation shape: numeric `humanity_cost` and no `humanity_loss`. */
@@ -178,8 +357,18 @@ function capacityOf(r: CyberwareRules): number {
   return r.slots_provided ?? FOUNDATION_SLOT_MAP.get(canon(r.name)) ?? (r.chipware_socket ? 1 : 0);
 }
 
+/** Option slots a foundation provides (catalog value, else the `FOUNDATION_SLOTS` name fallback). */
+export function foundationCapacity(rules: CyberwareInstallRules): number {
+  return capacityOf(rules);
+}
+
 function costOf(r: CyberwareRules): number {
   return r.slot_cost ?? 1;
+}
+
+/** Option slots an item takes in its host (derived rules: Standard Hand/Foot and a cross-slot limb option cost 0). */
+export function optionSlotCost(rules: CyberwareInstallRules): number {
+  return costOf(rules);
 }
 
 function isSidedFoundation(r: CyberwareRules | undefined): boolean {
@@ -190,8 +379,36 @@ function isParent(r: CyberwareRules): boolean {
   return r.foundational === true || r.chipware_socket === true;
 }
 
+/**
+ * An option goes into a host (or a natural limb). A row with only `needs`/`stat_min` (a frame) is standalone.
+ * An unreadable row is an option of nothing (never installs); a meat-limb row with no derivable kind or host is an
+ * option that reads `parent_missing` (AS8, fail closed).
+ */
 function isOption(r: CyberwareRules): boolean {
-  return r.foundational !== true && (r.requires !== undefined || r.meat_limb === true);
+  return r.foundational !== true
+    && (r.hosts !== undefined || r.natural_limb !== undefined || r.requires_unreadable === true || r.meat_limb === true);
+}
+
+function uniqueHosts(r: CyberwareRules): string[] {
+  const out: string[] = [];
+  for (const h of r.hosts ?? []) if (!out.some(o => canon(o) === canon(h))) out.push(h);
+  return out;
+}
+
+/**
+ * `item_data.installed_in` of a multi-host row (R-S5): split at the LAST ':'; a `left`/`right` suffix gives the side,
+ * which must equal the row's side; otherwise the whole string is a bare host name and the row must be unsided.
+ */
+function installedInHost(installedIn: string | undefined, side: Side | null, hostNames: readonly string[] = []): string | undefined {
+  if (installedIn === undefined) return undefined;
+  // #477 security review: an unsided row whose whole token is one of its host names is that host, even when the
+  // name itself contains ':' (a split would misread a ':left'/':right' ending as a side).
+  if (side === null && hostNames.some(h => canon(h) === canon(installedIn))) return installedIn;
+  const i = installedIn.lastIndexOf(':');
+  const suffix = i >= 0 ? installedIn.slice(i + 1) : '';
+  const tokenSide: Side | null = suffix === 'left' || suffix === 'right' ? suffix : null;
+  if (tokenSide !== side) return undefined;
+  return tokenSide === null ? installedIn : installedIn.slice(0, i);
 }
 
 function compareRows(a: CyberwareRowInput, b: CyberwareRowInput): number {
@@ -223,11 +440,18 @@ interface Work {
   badSlot: boolean;
   parentMissing: boolean;
   crossMissing: boolean;
+  /** `requires_unreadable`: skips placement entirely and reads `requirement_missing` (R-A3, C4). */
+  unreadable: boolean;
+  needsMissing: boolean;
+  /** Own `item_data.installed_in` string (<= 200), the host choice of a multi-host row. */
+  installedIn: string | undefined;
   parent: Inst | null;
 }
 
 interface Inst {
   key: string;
+  /** Canonical catalog spelling of the foundation. */
+  name: string;
   owners: Work[];
   capacity: number;
   used: number;
@@ -248,16 +472,58 @@ export function readCyberware(
 ): CyberwareState[] {
   const isDestroyed = opts.isDestroyed ?? (() => false);
   const sorted = [...rows].sort(compareRows);
-
-  const works: Work[] = sorted.map(row => {
+  const parsedRows = sorted.map(row => {
     let parsed: unknown = null;
     if (typeof row.item_data === 'string') {
       try { parsed = JSON.parse(row.item_data); } catch { parsed = null; }
     }
+    return { row, parsed };
+  });
+
+  // Fallback rules (catalog miss or `unpriced:` row): names resolve through the catalog first, then owned rows.
+  const ownedRaw = new Map<string, ResolvedName>();
+  for (const { row, parsed } of parsedRows) {
+    const key = canon(row.item_name);
+    if (ownedRaw.has(key)) continue;
+    const foundational = isRawObject(parsed) && ownValue(parsed, 'foundational') === true;
+    const parent = foundational || (isRawObject(parsed) && ownValue(parsed, 'chipware_socket') === true);
+    const r: ResolvedName = { name: row.item_name, foundational, parent };
+    const kind = foundational ? limbKindOf(row.item_name) : undefined;
+    if (kind !== undefined) r.limbKind = kind;
+    ownedRaw.set(key, r);
+  }
+  let ownedMeaning: Map<string, ResolvedName> | undefined;
+  const catalogResolver = lookupResolvers.get(lookup);
+  // C5: a per-row cap (the parser's own call bound), never the lookup build's budget.
+  const fallbackResolver = (): NameResolver => {
+    let calls = 0;
+    return {
+      exact: run => {
+        const hit = lookup(run);
+        return hit !== undefined ? resolvedFromRules(hit) : ownedRaw.get(canon(run));
+      },
+      meaning: run => {
+        if (++calls > REQUIRES_MAX_RESOLVER_CALLS) return RESOLVER_BUDGET_SPENT;
+        const hit = catalogResolver?.meaningUncharged(run);
+        if (hit !== undefined) return hit;
+        if (ownedMeaning === undefined) {
+          ownedMeaning = new Map();
+          for (const r of ownedRaw.values()) {
+            const k = meaningNameKey(r.name);
+            if (!ownedMeaning.has(k)) ownedMeaning.set(k, r);
+          }
+        }
+        return ownedMeaning.get(meaningNameKey(run));
+      },
+    };
+  };
+
+  const works: Work[] = parsedRows.map(({ row, parsed }) => {
     let rules = isUnpricedKey(row.item_key) ? undefined : lookup(row.item_name);
-    if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {});
+    if (!rules) rules = sanitizeRules(row.item_name, isRawObject(parsed) ? parsed : {}, fallbackResolver());
     const medicalGrade = isMedicalGradeRow(row.item_name, parsed);
     const side: Side | null = row.slot === 'left' || row.slot === 'right' ? row.slot : null;
+    const installedIn = isRawObject(parsed) ? ownValue(parsed, 'installed_in') : undefined;
     return {
       baseRules: rules,
       state: {
@@ -280,6 +546,9 @@ export function readCyberware(
       badSlot: row.slot !== null && row.slot !== undefined && side === null,
       parentMissing: false,
       crossMissing: false,
+      unreadable: false,
+      needsMissing: false,
+      installedIn: typeof installedIn === 'string' && installedIn.length <= 200 ? installedIn : undefined,
       parent: null,
     };
   });
@@ -295,12 +564,14 @@ export function readCyberware(
   for (const w of works) {
     const r = w.state.rules;
     if (isParent(r) && !isOption(r)) w.state.needsSide = isSidedFoundation(r);
-    else if (isOption(r)) w.state.needsSide = r.meat_limb === true || (r.requires !== undefined && isSidedFoundation(parentRules(r.requires)));
+    else if (isOption(r)) {
+      w.state.needsSide = r.natural_limb !== undefined || (r.hosts ?? []).some(h => isSidedFoundation(parentRules(h)));
+    }
   }
 
   const instances = new Map<string, Inst>(); // keyed by instKey
   const validCount = new Map<string, number>(); // keyed by canonical name
-  const naturalLimb = new Map<string, Work[]>(); // keyed by side
+  const naturalLimb = new Map<string, Work[]>(); // keyed by `${side}:${kind}`
 
   const overMax = (w: Work) => {
     const max = w.state.rules.max_per_character;
@@ -317,7 +588,7 @@ export function readCyberware(
     const mapKey = instKey(r.name, side);
     let inst = instances.get(mapKey);
     if (!inst) {
-      inst = { key: sideKey(r.name, side), owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
+      inst = { key: sideKey(r.name, side), name: r.name, owners: [], capacity: 0, used: 0, children: [], pooled: r.chipware_socket === true, working: false, medicalGrade: false };
       instances.set(mapKey, inst);
     }
     inst.owners.push(w);
@@ -325,6 +596,9 @@ export function readCyberware(
     inst.capacity += capacityOf(r);
     w.state.instanceKey = inst.key;
   };
+  /** The instance of a host on a side (an unsided host is pooled by name). */
+  const hostInstance = (host: string, side: Side | null): Inst | undefined =>
+    instances.get(instKey(host, isSidedFoundation(parentRules(host)) ? side : null));
 
   const parents = works.filter(w => isParent(w.state.rules) && !isOption(w.state.rules));
   const standalone = works.filter(w => !isParent(w.state.rules) && !isOption(w.state.rules));
@@ -358,13 +632,25 @@ export function readCyberware(
     if (!w.state.installed) continue;
     const s = w.state;
     const r = s.rules;
+    // R-A3: an unreadable row takes no host, no natural limb, no cross slot and no max count.
+    if (r.requires_unreadable === true) { w.unreadable = true; continue; }
     if (w.badSlot || (s.needsSide && s.side === null) || (!s.needsSide && s.side !== null) || overMax(w)) {
       w.invalid = true;
       continue;
     }
-    const found = r.requires !== undefined ? instances.get(instKey(r.requires, s.side)) : undefined;
     // A medical-grade instance hosts no option (Core p.893).
-    const inst = found && !found.medicalGrade ? found : undefined;
+    const candidates: Inst[] = [];
+    for (const h of uniqueHosts(r)) {
+      const found = hostInstance(h, s.side);
+      if (found && !found.medicalGrade && !candidates.includes(found)) candidates.push(found);
+    }
+    let inst: Inst | undefined = candidates[0];
+    if (candidates.length > 1) {
+      // R-S5: several installed hosts on this side: the row's own `installed_in` decides (canonical match).
+      const chosen = installedInHost(w.installedIn, s.side, candidates.map(c => c.name));
+      inst = chosen === undefined ? undefined : candidates.find(c => canon(c.name) === canon(chosen));
+      if (!inst) { w.invalid = true; continue; }
+    }
     if (inst) {
       s.parentKey = inst.key;
       const name = canon(s.name);
@@ -373,11 +659,14 @@ export function readCyberware(
       inst.children.push(w);
       inst.used += costOf(r);
       w.parent = inst;
-    } else if (r.meat_limb === true && s.side !== null) {
-      const limb = naturalLimb.get(s.side) ?? [];
+    } else if (r.natural_limb !== undefined && s.side !== null) {
+      // One piece per natural limb, keyed by side and kind; Standard Hand/Foot never count (AS6).
+      const limbKey = `${s.side}:${r.natural_limb}`;
+      const limb = naturalLimb.get(limbKey) ?? [];
       if (limb.some(c => canon(c.state.name) === canon(s.name))) { w.invalid = true; continue; }
+      if (r.standard_end !== true && limb.some(c => c.state.rules.standard_end !== true)) { w.invalid = true; continue; }
       limb.push(w);
-      naturalLimb.set(s.side, limb);
+      naturalLimb.set(limbKey, limb);
     } else {
       w.parentMissing = true;
     }
@@ -394,13 +683,23 @@ export function readCyberware(
     if (isParent(r) && !w.parentMissing) addOwner(w);
   }
 
+  // Other required cyberware (R-A4): installed rows by meaning key, not destroyed, not invalid. #477 security review:
+  // a row that is never placed (unreadable requirements, missing host) does not satisfy another row's needs either.
+  // Read time never re-checks STATs (AS11).
+  const counts = countByMeaning(works.filter(w => w.state.installed && !w.invalid && !w.unreadable && !w.parentMissing && !w.state.destroyed).map(w => w.state.name));
+  for (const w of works) {
+    if (w.state.installed && !w.invalid && !w.unreadable && w.state.rules.needs) {
+      w.needsMissing = !needsMet(w.state.rules.needs, counts);
+    }
+  }
+
   // Working state: parents before their children (same order as placement).
   const partnerOk = (w: Work): boolean => {
     const s = w.state;
     if (s.side === null) return false;
     const want = otherSide(s.side);
     const name = canon(s.name);
-    return works.some(p => p !== w && p.state.installed && !p.invalid && !p.parentMissing
+    return works.some(p => p !== w && p.state.installed && !p.invalid && !p.unreadable && !p.parentMissing
       && p.state.side === want && canon(p.state.name) === name && !p.state.destroyed
       && (p.parent === null || p.parent.owners.some(o => !o.state.destroyed)));
   };
@@ -408,11 +707,13 @@ export function readCyberware(
     const s = w.state;
     let reason: InactiveReason | undefined;
     if (!s.installed) { s.working = false; return; }
-    if (w.invalid) reason = 'invalid_placement';
+    if (w.unreadable) reason = 'requirement_missing'; // C4: wins over every other reason
+    else if (w.invalid) reason = 'invalid_placement';
     else if (s.destroyed) reason = 'destroyed';
     else if (w.parentMissing) reason = 'parent_missing';
     else if (w.parent && !w.parent.working) reason = 'parent_not_working';
     else if (w.crossMissing) reason = 'cross_slot_missing';
+    else if (w.needsMissing) reason = 'requirement_missing';
     else if (s.rules.paired === true && isOption(s.rules) && !partnerOk(w)) reason = 'needs_pair';
     s.working = reason === undefined;
     if (reason !== undefined) s.inactiveReason = reason;
@@ -503,22 +804,54 @@ export function foundationSlotSummary(
   });
 }
 
-/** Owned, uninstalled, non-destroyed options whose `requires` names the given parent. */
+/** Owned, uninstalled, non-destroyed options whose derived `hosts` include the given parent (canonical match). */
 export function installCandidates(
   states: readonly CyberwareState[],
   target: { parentName: string; side: Side | null },
 ): CyberwareState[] {
   const parent = canon(target.parentName);
-  return states.filter(s => !s.installed && !s.destroyed && s.rules.requires !== undefined && canon(s.rules.requires) === parent);
+  return states.filter(s => !s.installed && !s.destroyed && (s.rules.hosts ?? []).some(h => canon(h) === parent));
 }
 
-/** Checks whether an owned, uninstalled item may be installed (on `side`). */
-export function validateInstall(states: readonly CyberwareState[], itemId: string, side?: Side): InstallResult {
+/**
+ * Rows that count for `needs` (R-A4): installed, not destroyed, placed (not `invalid_placement` or `parent_missing`)
+ * and readable (#477 security review: an unreadable row never works, so it never satisfies another row's needs).
+ */
+function needsCounts(states: readonly CyberwareState[]): Map<string, number> {
+  return countByMeaning(states.filter(s => s.installed && !s.destroyed
+    && s.inactiveReason !== 'invalid_placement' && s.inactiveReason !== 'parent_missing'
+    && s.rules.requires_unreadable !== true).map(s => s.name));
+}
+
+/** `needs` then `stat_min` (#477, C4 steps 5-6); a STAT that is not an own integer 1-20 is unknown (#252). */
+function requirementError(
+  r: CyberwareRules,
+  states: readonly CyberwareState[],
+  stats: InstallOptions['stats'],
+): InstallError | undefined {
+  if (r.needs && !needsMet(r.needs, needsCounts(states))) return 'requirement_missing';
+  for (const { stat, min } of r.stat_min ?? []) {
+    const v = stats && Object.prototype.hasOwnProperty.call(stats, stat) ? stats[stat] : undefined;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 20) return 'stat_unknown';
+    if (v < min) return 'stat_too_low';
+  }
+  return undefined;
+}
+
+/** Checks whether an owned, uninstalled item may be installed (on `side`, into `opts.host`). */
+export function validateInstall(
+  states: readonly CyberwareState[],
+  itemId: string,
+  side?: Side,
+  opts: InstallOptions = {},
+): InstallResult {
   const t = states.find(s => s.id === itemId);
   if (!t) throw new Error('Unknown cyberware item');
   if (t.installed) return { ok: false, reason: 'already_installed' };
   if (t.destroyed) return { ok: false, reason: 'destroyed' };
   const r = t.rules;
+  // C4: before the side checks, so the answer is the same whatever side is given.
+  if (r.requires_unreadable === true) return { ok: false, reason: 'requirement_unreadable' };
   const name = canon(t.name);
   const insts = instancesByCanonKey(states);
   const want: Side | null = side ?? null;
@@ -533,44 +866,69 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
   if (!isOption(r)) {
     if (isSidedFoundation(r) && want !== null) {
       if (insts.has(sideKey(name, want))) return { ok: false, reason: 'side_taken' };
-      const limbUsed = states
-        .filter(s => isValidInstalled(s) && s.rules.meat_limb === true && s.parentKey === null && s.side === want
-          && s.rules.requires !== undefined && canon(s.rules.requires) === name)
-        .reduce((sum, s) => sum + costOf(s.rules), 0);
+      // Natural-limb pieces of this limb's kind on that side move into it (R-A8): they must fit its slots.
+      const kind = limbKindOf(t.name);
       // A medical-grade limb has 0 slots, which is not a limb limit: skip the overflow check (A1).
-      if (!t.medicalGrade && limbUsed > capacityOf(r)) return { ok: false, reason: 'limb_options_overflow' };
+      if (kind !== undefined && !t.medicalGrade) {
+        const limbUsed = states
+          .filter(s => isValidInstalled(s) && s.parentKey === null && s.side === want && s.rules.natural_limb === kind)
+          .reduce((sum, s) => sum + costOf(s.rules), 0);
+        if (limbUsed > capacityOf(r)) return { ok: false, reason: 'limb_options_overflow' };
+      }
     }
+    const req = requirementError(r, states, opts.stats);
+    if (req) return { ok: false, reason: req };
     return { ok: true, side: want };
   }
 
-  // A sided option resolves to the parent instance on its side, a non-sided one to the pooled parent.
-  let inst: FoundationInstance | undefined;
-  if (r.requires !== undefined) {
-    const reqKey = canon(r.requires);
-    inst = insts.get(sideKey(reqKey, want));
-    if (inst?.medicalGrade) {
-      // A medical-grade host has no option slots; a meat_limb option is placed as on a natural limb.
-      if (r.meat_limb !== true) return { ok: false, reason: 'parent_medical_grade' };
-      inst = undefined;
+  // Host resolution, the same as Pass C (canonical comparisons on both sides, R-S5).
+  const hosts = uniqueHosts(r);
+  if (opts.host !== undefined && !hosts.some(h => canon(h) === canon(opts.host as string))) {
+    return { ok: false, reason: 'host_not_allowed' };
+  }
+  const named = opts.host === undefined ? hosts : hosts.filter(h => canon(h) === canon(opts.host as string));
+  const hostInst = (h: string, which: Side | null) =>
+    (which !== null ? insts.get(instKey(h, which)) : undefined) ?? insts.get(instKey(h, null));
+  const present: FoundationInstance[] = [];
+  for (const h of named) {
+    const i = hostInst(h, want);
+    if (i && !present.includes(i)) present.push(i);
+  }
+  const usable = present.filter(i => !i.medicalGrade);
+  if (usable.length > 1) return { ok: false, reason: 'host_required' };
+  const inst: FoundationInstance | undefined = usable[0];
+  const natural = r.natural_limb !== undefined && opts.host === undefined && want !== null;
+
+  if (!inst) {
+    // A medical-grade host has no option slots; a natural-limb option is placed as on a natural limb.
+    if (present.length > 0 && !natural) return { ok: false, reason: 'parent_medical_grade' };
+    if (!natural) return { ok: false, reason: 'parent_missing' };
+    const pieces = states.filter(s => s.id !== t.id && isValidInstalled(s) && s.parentKey === null && s.side === want
+      && s.rules.natural_limb === r.natural_limb && s.rules.requires_unreadable !== true);
+    if (pieces.some(p => canon(p.name) === name)) {
+      return { ok: false, reason: r.paired === true ? 'already_on_side' : 'duplicate_in_parent' };
     }
-    if (!inst && r.meat_limb !== true) return { ok: false, reason: 'parent_missing' };
-    if (inst?.destroyed) return { ok: false, reason: 'parent_destroyed' };
-    const usable = (which: Side) => {
-      const i = insts.get(sideKey(reqKey, which));
+    if (r.standard_end !== true && pieces.some(p => p.rules.standard_end !== true)) {
+      return { ok: false, reason: 'natural_limb_taken' };
+    }
+  } else {
+    if (inst.destroyed) return { ok: false, reason: 'parent_destroyed' };
+    // R-A8: a paired option needs a usable instance of the RESOLVED host on both sides.
+    const usableOn = (which: Side) => {
+      const i = insts.get(instKey(inst.name, which));
       return i !== undefined && !i.medicalGrade && !i.destroyed;
     };
-    if (r.paired === true && r.meat_limb !== true && t.needsSide && !(usable('left') && usable('right'))) {
+    if (r.paired === true && r.natural_limb === undefined && t.needsSide && !(usableOn('left') && usableOn('right'))) {
       return { ok: false, reason: 'pair_needs_two' };
+    }
+    if (inst.free < costOf(r)) return { ok: false, reason: 'no_free_slots' };
+    if (!inst.pooled && inst.children.some(c => canon(c.name) === name)) {
+      return { ok: false, reason: r.paired === true ? 'already_on_side' : 'duplicate_in_parent' };
     }
   }
 
-  if (inst && inst.free < costOf(r)) return { ok: false, reason: 'no_free_slots' };
-
-  const duplicate = inst
-    ? !inst.pooled && inst.children.some(c => canon(c.name) === name)
-    : states.some(s => isValidInstalled(s) && s.parentKey === null && s.rules.meat_limb === true
-      && s.side === want && canon(s.name) === name);
-  if (duplicate) return { ok: false, reason: r.paired === true ? 'already_on_side' : 'duplicate_in_parent' };
+  const req = requirementError(r, states, opts.stats);
+  if (req) return { ok: false, reason: req };
 
   for (const crossName of r.cross_slots ?? []) {
     const crossKey = canon(crossName);
@@ -578,7 +936,8 @@ export function validateInstall(states: readonly CyberwareState[], itemId: strin
     const needed = cross === inst ? costOf(r) + 1 : 1;
     if (!cross || cross.free < needed) return { ok: false, reason: 'cross_slot_missing' };
   }
-  return { ok: true, side: want };
+  const host = inst && (limbKindOf(inst.name) !== undefined || hosts.length > 1) ? inst.name : undefined;
+  return host === undefined ? { ok: true, side: want } : { ok: true, side: want, host };
 }
 
 /**

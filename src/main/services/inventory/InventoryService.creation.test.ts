@@ -246,3 +246,67 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     expect(updated.data).not.toHaveProperty('money');
   });
 });
+
+describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
+  const KIT = { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', humanity_loss: '2', cost: 100, install: 'clinic' };
+  const FRAME = {
+    name: '[EXAMPLE] Frame Omega', type: 'borgware', humanity_loss: '4', cost: 500, install: 'clinic',
+    requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits',
+  };
+  const frameEntry = { name: FRAME.name, type: 'borgware', humanity_cost: 4, active: true, installed_in: 'Cyberarm:left' };
+
+  function withFrame(): void {
+    db.close();
+    fs.rmSync(root, { recursive: true, force: true });
+    root = fs.mkdtempSync(path.join(getDataDir(), 'inv-creation-frame-'));
+    expansionsDir = path.join(root, 'expansions');
+    writeSyntheticCore(expansionsDir, { ...gearOverrides, cyberware: [...SYNTHETIC_CORE.cyberware, KIT, FRAME] });
+    db = new DatabaseService(path.join(root, 'test.sqlite'));
+    gds = new GameDataService(undefined, { expansionsDir });
+    gds.init();
+    inv = new InventoryService(db, gds);
+    cm = new CharacterManager(db, inv);
+  }
+
+  /** A characters row, then the seed called directly (so a payload the character Ajv would refuse can be tried). */
+  function seed(stats: Record<string, unknown> | undefined): { id: string; balance: number } {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    db.getDatabase().prepare('INSERT INTO characters (id, name, role, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, 'Frame', 'Solo', '{}', now, now);
+    const data = { ...makeChar({ cyberware: [frameEntry as never] }), stats: stats as never };
+    const out = inv.seedFromCreation(id, data);
+    return { id, balance: out!.balance };
+  }
+
+  const frameRow = (id: string) => inv.getInventory(id).find(r => r.item_name === FRAME.name)!;
+
+  it.each([
+    ['BODY 7', { EMP: 5, BODY: 7 }],
+    ['a string BODY', { EMP: 5, BODY: '9' }],
+    ['no BODY', { EMP: 5 }],
+  ])('%s: the frame is bought (price charged) but seeded uninstalled with no installed_in', (_label, stats) => {
+    withFrame();
+    const installed = seed({ EMP: 5, BODY: 9 });
+    const refused = seed(stats);
+    const row = frameRow(refused.id);
+    expect(row).toMatchObject({ equipped: 0, slot: null, purchase_price: 500, item_key: `cyberware:${FRAME.name}` });
+    const data = JSON.parse(row.item_data) as Record<string, unknown>;
+    for (const k of ['active', 'location', 'installed_in']) expect(Object.prototype.hasOwnProperty.call(data, k)).toBe(false);
+    expect(refused.balance).toBe(installed.balance);
+    expect(refused.balance).toBe(2550 - 500);
+  });
+
+  it('BODY 9: the frame is seeded installed', () => {
+    withFrame();
+    const { id } = seed({ EMP: 5, BODY: 9 });
+    expect(frameRow(id).equipped).toBe(1);
+  });
+
+  it('a row without stat_min is unaffected (CharacterManager.create path)', async () => {
+    withFrame();
+    const c = await cm.create({ data: makeChar({ stats: { ...makeChar().stats!, BODY: 2 }, cyberware: [{ name: KIT.name, type: 'borgware', humanity_cost: 2, active: true }] }) });
+    const kit = inv.getInventory(c.id).find(r => r.item_name === KIT.name)!;
+    expect(kit.equipped).toBe(1);
+  });
+});

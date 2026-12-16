@@ -129,7 +129,6 @@ describe('GameDataLoader snapshot API (#250 phase 3)', () => {
     expect(L.getProgramsByType('booster').map(p => p.name)).toEqual(['Eraser']);
     expect(L.getCyberwareByCategory('cyberoptics').map(c => c.name)).toEqual(['Test Eye']);
     expect(L.getCyberwareByName('Test Link')?.install).toBe('clinic');
-    expect(L.getCyberwareOptions('Test Link').map(c => c.name)).toEqual(['Test Socket']);
   });
 
   it('getCriticalInjuries returns a flat array of records and getCriticalInjury(location, roll) looks one up', async () => {

@@ -93,15 +93,18 @@ export const CyberwareInstallSchema = {
   properties: {
     side: { type: 'string' as const, enum: ['left', 'right'] as const },
     choice: { type: 'string' as const, enum: ['roll', 'average'] as const },
+    // #477: the chosen host foundation for an item with more than one possible host (canonical match server-side).
+    host: { type: 'string' as const, minLength: 1, maxLength: 200 },
   },
   additionalProperties: false,
 };
 
-// #292: hl-roll body (same side rule as install).
+// #292: hl-roll body (same side and host rules as install).
 export const CyberwareHlRollSchema = {
   type: 'object' as const,
   properties: {
     side: { type: 'string' as const, enum: ['left', 'right'] as const },
+    host: { type: 'string' as const, minLength: 1, maxLength: 200 },
   },
   additionalProperties: false,
 };

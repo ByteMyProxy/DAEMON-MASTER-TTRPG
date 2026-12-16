@@ -559,3 +559,58 @@ describe('buildCharacter -> CharacterManager.create', () => {
     expect(JSON.parse(byKey(`ammunition:${SYN_AMMO.name}`).item_data!)).toMatchObject({ ammo_type: 'bullet', rounds_per_unit: 10 });
   });
 });
+
+// ── #477: cyberware prerequisites and placement (the compliance lookup is memoised on the hydrated snapshot) ──
+import { CYBERWARE_PREREQ_ERROR } from './compliance';
+
+describe('checkCompliance — cyberware prerequisites (#477)', () => {
+  const cyber = (r: Record<string, unknown>) => ({ humanity_loss: '0', cost: 10, install: 'clinic', type: 'cyberlimbs', ...r });
+  const ARM = cyber({ name: 'Cyberarm', foundational: true, slots_provided: 4, limb_type: 'arm' });
+  const KIT = cyber({ name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' });
+  const FRAME = cyber({ name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' });
+  const SPURS = cyber({ name: '[EXAMPLE] Knuckle Spurs', meat_limb: true, limb_type: 'arm', slot_cost: 2 });
+  const CLAW = cyber({ name: '[EXAMPLE] Claw Kit', meat_limb: true, limb_type: 'arm', slot_cost: 3 });
+  const ROWS = [ARM, KIT, FRAME, SPURS, CLAW];
+  const cw = (name: string, extra: Record<string, unknown> = {}) =>
+    ({ name, type: 'cyberlimbs', humanity_cost: 0, active: true, ...extra });
+  const build = (cyberware: ReturnType<typeof cw>[], stats: Record<string, number> = {}, extra: Partial<WizardState> = {}) =>
+    makeState({
+      ...extra,
+      character: { ...initialWizardState.character, stats: { ...initialWizardState.character.stats!, ...stats }, cyberware },
+    });
+  const prereq = (ws: ReturnType<typeof checkCompliance>) => ws.filter((w) => w.message === CYBERWARE_PREREQ_ERROR);
+
+  beforeEach(() => { setCatalogSnapshot({ cyberware: ROWS }); });
+  afterEach(() => { setCatalogSnapshot({}); });
+
+  it('a frame with BODY 7 is one blocking error in create mode and a warning in edit mode', () => {
+    const cyberware = [cw(KIT.name), cw(KIT.name), cw(FRAME.name)];
+    const created = checkCompliance(build(cyberware, { BODY: 7 }));
+    expect(prereq(created)).toEqual([{ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: 'error' }]);
+    expect(blockingErrors(created)).toHaveLength(1);
+    const edited = checkCompliance(build(cyberware, { BODY: 7 }, { spentAtLoad: 0 }));
+    expect(prereq(edited).map((w) => w.severity)).toEqual(['warning']);
+    expect(blockingErrors(edited)).toHaveLength(0);
+    expect(prereq(checkCompliance(build(cyberware, { BODY: 8 })))).toHaveLength(0);
+  });
+
+  it('two non-standard pieces in the left natural arm are an error', () => {
+    const two = [cw(SPURS.name, { installed_in: 'natural-arm:left' }), cw(CLAW.name, { installed_in: 'natural-arm:left' })];
+    expect(prereq(checkCompliance(build(two))).map((w) => w.severity)).toEqual(['error']);
+    const split = [cw(SPURS.name, { installed_in: 'natural-arm:left' }), cw(CLAW.name, { installed_in: 'natural-arm:right' })];
+    expect(prereq(checkCompliance(build(split)))).toHaveLength(0);
+  });
+
+  it('re-keyed options costing 5 in a Cyberarm: error in create mode, warning in edit mode; the memo follows a new snapshot', () => {
+    const cyberware = [
+      cw('Cyberarm', { location: 'left' }),
+      cw(SPURS.name, { installed_in: 'Cyberarm:left' }),
+      cw(CLAW.name, { installed_in: 'Cyberarm:left' }),
+    ];
+    expect(prereq(checkCompliance(build(cyberware))).map((w) => w.severity)).toEqual(['error']);
+    expect(prereq(checkCompliance(build(cyberware, {}, { spentAtLoad: 0 }))).map((w) => w.severity)).toEqual(['warning']);
+    // A second hydrate where the claw costs 2 (total 4): the lookup is rebuilt and the overflow is gone.
+    setCatalogSnapshot({ cyberware: [ARM, KIT, FRAME, SPURS, { ...CLAW, slot_cost: 2 }] });
+    expect(prereq(checkCompliance(build(cyberware)))).toHaveLength(0);
+  });
+});

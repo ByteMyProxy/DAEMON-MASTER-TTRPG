@@ -21,7 +21,6 @@ import {
   getWeaponByName,
   getCyberwareByName,
   getCyberwareByCategory,
-  getCyberwareOptions,
   getCriticalInjury,
   getSkillCostMultiplier,
   getLifepath,
@@ -297,16 +296,6 @@ describe('GameDataLoader', () => {
       expect(Array.isArray(neuralware)).toBe(true);
       neuralware.forEach(item => {
         expect(item.type).toBe('neuralware');
-      });
-    });
-  });
-
-  describe('getCyberwareOptions', () => {
-    it('returns options for a foundation', () => {
-      const options = getCyberwareOptions(SYN_CYBER_FOUNDATION.name);
-      expect(options.length).toBeGreaterThan(0);
-      options.forEach(item => {
-        expect(item.requires).toBe(SYN_CYBER_FOUNDATION.name);
       });
     });
   });

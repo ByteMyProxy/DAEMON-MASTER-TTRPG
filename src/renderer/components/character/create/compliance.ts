@@ -12,6 +12,18 @@ import {
   CREATION_ATTACHMENT_CATEGORY, type CreationLookup,
 } from '@shared/data/creationPurchases';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
+import { cachedCyberwareLookup, type CyberwareLookup } from '@shared/data/cyberwareInstall';
+import { CYBERWARE_PREREQ_ERROR, cyberwarePrereqProblems } from './cyberwareLimbs';
+
+export { CYBERWARE_PREREQ_ERROR };
+
+/**
+ * #477 C1: the derived cyberware rules over the hydrated snapshot, memoised per `getCyberware()` array (a hydrate
+ * replaces it, so a new snapshot rebuilds the lookup; `WizardShell` recomputes compliance on `snapshotVersion`).
+ */
+export function complianceCyberwareLookup(): CyberwareLookup {
+  return cachedCyberwareLookup(getCyberware());
+}
 
 export interface ComplianceWarning {
   field: string;
@@ -309,6 +321,13 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   const shieldName = state.armorSelections?.shield;
   if (shieldName && !snapshotCreationLookup()(`armor:${shieldName}`)) {
     warnings.push({ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: budgetSeverity });
+  }
+
+  // h3) #477: unmet cyberware prerequisites (STAT minimums, other cyberware), a natural limb with more than one piece,
+  // and a cyberlimb whose options cost more than its slots. Fixed text, one entry per problem; create mode blocks.
+  const prereqProblems = cyberwarePrereqProblems(state, complianceCyberwareLookup());
+  for (let i = 0; i < prereqProblems; i += 1) {
+    warnings.push({ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: budgetSeverity });
   }
 
   // i) Selections the current catalog does not list (count only: names are catalog/user text).

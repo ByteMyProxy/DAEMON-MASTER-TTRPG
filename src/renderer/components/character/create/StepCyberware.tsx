@@ -17,11 +17,19 @@ import { clampSlotCount } from './slotCount';
 import { CyberwareTooltip } from './ItemTooltip';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
+import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
+import { prereqLabel } from '@shared/data/cyberwarePrereqs';
+import { limbKindOf, type CyberwareLookup, type LimbKind } from '@shared/data/cyberwareInstall';
+import {
+  blockCapacity, blockReasonText, borgwareBlockReason, naturalLimbBlocked, naturalLimbKey, naturalLimbOptions,
+  NATURAL_LIMB_FULL_TEXT, optionCost, optionsFor, rekeyIntoLimbOnAdd, rekeyNaturalOnRemove, usedSlotsIn,
+} from './cyberwareLimbs';
+import type { WizardState } from './wizardState';
 import { catalogAvailability } from './wizardCatalog';
 import type { StepProps } from './WizardShell';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware, CyberwareCategory } from '@shared/types/gamedata';
-import { countUsedSlots, countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
+import { countBodySlots, BODY_SLOT_LIMIT } from '@shared/utils/cyberware';
 
 /* ─── CATEGORY METADATA ─── */
 
@@ -177,8 +185,14 @@ function OptionRow({
   installedInValue,
   onAdd,
   onToggleExpand,
+  lookup,
+  blockedReason,
 }: {
   opt: Cyberware;
+  /** #477: derived prerequisites for the Requires line (never the raw `requires` text). */
+  lookup: CyberwareLookup;
+  /** #477: fixed text when the row cannot be added yet (Add disabled). */
+  blockedReason?: string;
   remaining: number;
   isExpanded: boolean;
   pairedBlocked: boolean;
@@ -190,6 +204,8 @@ function OptionRow({
   const dice = parseDiceExpression(opt.humanity_loss);
   const affordVariant = getAffordabilityVariant(opt.cost, remaining);
   const isPaired = !!opt.paired;
+  const optRules = isExpanded ? lookup(opt.name) : undefined;
+  const requiresLabel = optRules ? prereqLabel(optRules) : '';
 
   return (
     <div>
@@ -221,7 +237,7 @@ function OptionRow({
           variant="outline"
           size="sm"
           onClick={(e) => { e.stopPropagation(); onAdd(opt, installedInValue); }}
-          disabled={pairedBlocked}
+          disabled={pairedBlocked || blockedReason !== undefined}
           className={`h-6 px-2 text-xs ${
             affordVariant === 'warning'
               ? 'border-warning text-warning hover:border-warning hover:text-warning'
@@ -233,6 +249,9 @@ function OptionRow({
           <Plus className="w-3 h-3" />
         </Button>
       </div>
+      {blockedReason !== undefined && !pairedBlocked && (
+        <p className="px-2 text-[10px] text-warning">{blockedReason}</p>
+      )}
 
       {isExpanded && (
         <div className="px-3 py-2 border border-t-0 border-neon-cyan/30 bg-neon-cyan/5 text-[10px] space-y-1.5 rounded-none">
@@ -250,9 +269,9 @@ function OptionRow({
               <span className="text-text-muted">{opt.slot_cost} slots</span>
             )}
           </div>
-          {opt.requires && (
+          {requiresLabel && (
             <p className="text-text-muted">
-              Requires: <span className="text-warning">{opt.requires}</span>
+              Requires: <span className="text-warning">{requiresLabel}</span>
             </p>
           )}
           {pairedBlocked && foundation && (
@@ -280,8 +299,10 @@ function FoundationBlock({
   onAdd,
   onRemove,
   onRemoveFoundation,
+  lookup,
 }: {
   foundation: Cyberware;
+  lookup: CyberwareLookup;
   location?: 'left' | 'right';
   installed: boolean;
   children: CharacterCyberware[];
@@ -294,9 +315,9 @@ function FoundationBlock({
 }) {
   const [expandedOptionName, setExpandedOptionName] = useState<string | null>(null);
 
-  const totalSlots = foundation.slots_provided ?? 0;
-  const usedSlots = countUsedSlots(children, catalog);
-  const hasSpace = usedSlots < totalSlots;
+  // #477 R-A1: capacity and costs from the derived rules (a Cyberleg without slots_provided gets its 3).
+  const totalSlots = blockCapacity(lookup, foundation.name);
+  const usedSlots = usedSlotsIn(children, lookup);
   const installedInValue = installedInKey(foundation.name, location);
 
   // Build a human-readable install button label for L/R foundations
@@ -313,11 +334,11 @@ function FoundationBlock({
 
   const foundationDice = parseDiceExpression(foundation.humanity_loss);
 
-  const availableOptions = catalog.filter((c) => {
-    const matchesRequires = c.requires === foundation.name;
+  // #477: options whose derived hosts include this foundation (coverings, shielding, meat-limb options, Standard Hand).
+  const availableOptions = optionsFor(foundation.name, catalog, lookup).filter((c) => {
     const notInstalled = !children.some((child) => child.name === c.name);
-    const fitsSlots = (c.slot_cost ?? 1) <= (totalSlots - usedSlots);
-    return matchesRequires && notInstalled && fitsSlots;
+    const fitsSlots = optionCost(lookup, c.name) <= (totalSlots - usedSlots);
+    return notInstalled && fitsSlots;
   });
 
   return (
@@ -418,7 +439,7 @@ function FoundationBlock({
           )}
 
           {/* Available options — 4-col grid with inline expansion */}
-          {hasSpace && availableOptions.length > 0 && (
+          {availableOptions.length > 0 && (
             <div className="space-y-0.5">
               <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
                 <span>Name</span>
@@ -431,6 +452,7 @@ function FoundationBlock({
                 const pairedBlocked = !!(isPaired && location && !otherSideInstalled);
                 return (
                   <OptionRow
+                    lookup={lookup}
                     key={opt.name}
                     opt={opt}
                     remaining={remaining}
@@ -453,6 +475,74 @@ function FoundationBlock({
   );
 }
 
+/* ─── NATURAL LIMB BLOCK (#477) ─── */
+
+/** A meat arm or leg on a side with no cyberlimb: holds one non-standard piece (Standard Hand/Foot never count). */
+function NaturalLimbBlock({
+  kind,
+  side,
+  catalog,
+  children,
+  blocked,
+  lookup,
+  remaining,
+  onAdd,
+  onRemove,
+}: {
+  kind: LimbKind;
+  side: 'left' | 'right';
+  catalog: Cyberware[];
+  children: CharacterCyberware[];
+  blocked: boolean;
+  lookup: CyberwareLookup;
+  remaining: number;
+  onAdd: (item: Cyberware, installedIn: string) => void;
+  onRemove: (item: CharacterCyberware) => void;
+}) {
+  const [expandedOptionName, setExpandedOptionName] = useState<string | null>(null);
+  const installedInValue = naturalLimbKey(kind, side);
+  const options = naturalLimbOptions(kind, catalog, lookup)
+    .filter((c) => !children.some((child) => child.name === c.name));
+  const title = `Natural ${kind} (${side === 'left' ? 'Left' : 'Right'})`;
+
+  if (children.length === 0 && options.length === 0) return null;
+  return (
+    <div className="border border-border/60 rounded-none bg-background/30 px-3 py-2 space-y-1">
+      <span className="text-xs font-semibold text-text-muted">{title}</span>
+      {children.map((child, i) => (
+        <div
+          key={i}
+          className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
+        >
+          <span className="truncate">{child.name}</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onRemove(child)}
+            className="h-5 w-5 p-0 text-danger hover:text-danger"
+          >
+            <X className="w-3 h-3" />
+          </Button>
+        </div>
+      ))}
+      {options.map((opt) => (
+        <OptionRow
+          lookup={lookup}
+          key={opt.name}
+          opt={opt}
+          remaining={remaining}
+          isExpanded={expandedOptionName === opt.name}
+          pairedBlocked={false}
+          blockedReason={blocked && lookup(opt.name)?.standard_end !== true ? NATURAL_LIMB_FULL_TEXT : undefined}
+          installedInValue={installedInValue}
+          onAdd={onAdd}
+          onToggleExpand={() => setExpandedOptionName(expandedOptionName === opt.name ? null : opt.name)}
+        />
+      ))}
+    </div>
+  );
+}
+
 /* ─── CATEGORY PANEL ─── */
 
 function CategoryPanel({
@@ -465,8 +555,13 @@ function CategoryPanel({
   onAdd,
   onRemove,
   onRemoveFoundation,
+  lookup,
+  wizardState,
 }: {
   category: typeof CATEGORIES[number];
+  lookup: CyberwareLookup;
+  /** #477: the build (its own `character.stats` and selected cyberware) for the prerequisite gate. */
+  wizardState: WizardState;
   catalog: Cyberware[];
   installed: CharacterCyberware[];
   allCyberware: (string | CharacterCyberware)[];
@@ -476,9 +571,8 @@ function CategoryPanel({
   onRemove: (item: CharacterCyberware) => void;
   onRemoveFoundation: (foundationName: string, location?: 'left' | 'right') => void;
 }) {
-  // Shared expansion state for body-slot, borgware, and cyberlimb covering sections
+  // Shared expansion state for body-slot and borgware sections
   const [expandedItemName, setExpandedItemName] = useState<string | null>(null);
-  const [expandedCoveringName, setExpandedCoveringName] = useState<string | null>(null);
 
   const categoryCatalog = catalog.filter((c) => c.type === category.type);
   const itemRemaining = category.type === 'fashionware' ? fashionRemaining : remaining;
@@ -502,6 +596,7 @@ function CategoryPanel({
       <div className="space-y-3">
         {neuralLink && (
           <FoundationBlock
+            lookup={lookup}
             foundation={neuralLink}
             installed={hasNL}
             children={nlChildren}
@@ -650,94 +745,55 @@ function CategoryPanel({
     const cyberarm = categoryCatalog.find((c) => c.name === 'Cyberarm');
     const cyberleg = categoryCatalog.find((c) => c.name === 'Cyberleg');
 
-    const armOptions = categoryCatalog.filter((c) => c.limb_type === 'arm');
-    const legOptions = categoryCatalog.filter((c) => c.limb_type === 'leg');
-    const coverings = categoryCatalog.filter((c) => c.limb_type === 'covering');
+    // #477: each limb block lists the options whose derived hosts include it (coverings and shielding fit both);
+    // a side with no cyberlimb gets a natural-limb block for the meat-limb options.
+    const limbSection = (foundation: Cyberware, kind: LimbKind, heading: string) => (
+      <div className="space-y-2">
+        <h5 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
+          {heading}
+        </h5>
+        <div className="grid grid-cols-2 gap-2">
+          {(['left', 'right'] as const).map((loc) => {
+            const installed = hasFoundation(allCyberware, foundation.name, loc);
+            return (
+              <div key={loc} className="space-y-2">
+                <FoundationBlock
+                  lookup={lookup}
+                  foundation={foundation}
+                  location={loc}
+                  installed={installed}
+                  children={getOptionsIn(allCyberware, foundation.name, loc)}
+                  catalog={categoryCatalog}
+                  otherSideInstalled={hasFoundation(allCyberware, foundation.name, loc === 'left' ? 'right' : 'left')}
+                  remaining={remaining}
+                  onAdd={onAdd}
+                  onRemove={onRemove}
+                  onRemoveFoundation={() => onRemoveFoundation(foundation.name, loc)}
+                />
+                {!installed && (
+                  <NaturalLimbBlock
+                    kind={kind}
+                    side={loc}
+                    catalog={categoryCatalog}
+                    children={getOptionsIn(allCyberware, `natural-${kind}`, loc)}
+                    blocked={naturalLimbBlocked(kind, loc, allCyberware, lookup)}
+                    lookup={lookup}
+                    remaining={remaining}
+                    onAdd={onAdd}
+                    onRemove={onRemove}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
 
     return (
       <div className="space-y-4">
-        {/* Arms */}
-        {cyberarm && (
-          <div className="space-y-2">
-            <h5 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Cyberarms
-            </h5>
-            <div className="grid grid-cols-2 gap-2">
-              {(['left', 'right'] as const).map((loc) => (
-                <FoundationBlock
-                  key={loc}
-                  foundation={cyberarm}
-                  location={loc}
-                  installed={hasFoundation(allCyberware, 'Cyberarm', loc)}
-                  children={getOptionsIn(allCyberware, 'Cyberarm', loc)}
-                  catalog={armOptions}
-                  otherSideInstalled={hasFoundation(allCyberware, 'Cyberarm', loc === 'left' ? 'right' : 'left')}
-                  remaining={remaining}
-                  onAdd={onAdd}
-                  onRemove={onRemove}
-                  onRemoveFoundation={() => onRemoveFoundation('Cyberarm', loc)}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Legs */}
-        {cyberleg && (
-          <div className="space-y-2">
-            <h5 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Cyberlegs
-            </h5>
-            <div className="grid grid-cols-2 gap-2">
-              {(['left', 'right'] as const).map((loc) => (
-                <FoundationBlock
-                  key={loc}
-                  foundation={cyberleg}
-                  location={loc}
-                  installed={hasFoundation(allCyberware, 'Cyberleg', loc)}
-                  children={getOptionsIn(allCyberware, 'Cyberleg', loc)}
-                  catalog={legOptions}
-                  otherSideInstalled={hasFoundation(allCyberware, 'Cyberleg', loc === 'left' ? 'right' : 'left')}
-                  remaining={remaining}
-                  onAdd={onAdd}
-                  onRemove={onRemove}
-                  onRemoveFoundation={() => onRemoveFoundation('Cyberleg', loc)}
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Coverings — OptionRow for consistent click-to-expand */}
-        {coverings.length > 0 && (
-          <div className="space-y-2">
-            <h5 className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-              Cyberlimb Coverings
-            </h5>
-            <div className="space-y-0.5">
-              <div className="grid grid-cols-[1fr_3.5rem_5rem_auto] gap-2 px-2 py-0.5 text-[10px] text-text-muted uppercase tracking-wider">
-                <span>Name</span>
-                <span className="text-right">HL</span>
-                <span className="text-right">Cost</span>
-                <span />
-              </div>
-              {coverings.map((opt) => (
-                <OptionRow
-                  key={opt.name}
-                  opt={opt}
-                  remaining={remaining}
-                  isExpanded={expandedCoveringName === opt.name}
-                  pairedBlocked={false}
-                  installedInValue=""
-                  onAdd={onAdd}
-                  onToggleExpand={() =>
-                    setExpandedCoveringName(expandedCoveringName === opt.name ? null : opt.name)
-                  }
-                />
-              ))}
-            </div>
-          </div>
-        )}
+        {cyberarm && limbSection(cyberarm, 'arm', 'Cyberarms')}
+        {cyberleg && limbSection(cyberleg, 'leg', 'Cyberlegs')}
       </div>
     );
   }
@@ -751,6 +807,7 @@ function CategoryPanel({
       <div className="grid grid-cols-2 gap-2">
         {(['left', 'right'] as const).map((loc) => (
           <FoundationBlock
+            lookup={lookup}
             key={loc}
             foundation={foundation}
             location={loc}
@@ -772,6 +829,7 @@ function CategoryPanel({
   if (foundation) {
     return (
       <FoundationBlock
+        lookup={lookup}
         foundation={foundation}
         installed={hasFoundation(allCyberware, foundation.name)}
         children={getOptionsIn(allCyberware, foundation.name)}
@@ -859,6 +917,7 @@ function CategoryPanel({
               const alreadyInstalled = installed.some((c) => c.name === item.name);
               return (
                 <OptionRow
+                  lookup={lookup}
                   key={item.name}
                   opt={item}
                   remaining={itemRemaining}
@@ -937,13 +996,16 @@ function CategoryPanel({
           </div>
           {categoryCatalog.map((item) => {
             const alreadyInstalled = installed.some((c) => c.name === item.name);
+            const reason = borgwareBlockReason(item, wizardState, lookup);
             return (
               <OptionRow
+                lookup={lookup}
                 key={item.name}
                 opt={item}
                 remaining={remaining}
                 isExpanded={expandedItemName === item.name}
                 pairedBlocked={alreadyInstalled}
+                blockedReason={reason === null ? undefined : blockReasonText(reason)}
                 installedInValue=""
                 onAdd={onAdd}
                 onToggleExpand={() =>
@@ -966,6 +1028,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   const [installFilter, setInstallFilter] = useState<'all' | 'mall' | 'clinic' | 'hospital'>('all');
 
   const cyberwareCatalog = catalog.cyberware;
+  const lookup = useCyberwareLookup();
 
   const filteredCyberware = useMemo(() => {
     let result = cyberwareCatalog;
@@ -1062,7 +1125,12 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       }
     }
 
-    dispatch({ type: 'ADD_CYBERWARE', cyberware: newItem });
+    // #477 C1: adding a cyberlimb moves the natural-limb pieces of its kind and side into it.
+    const side = newItem.location;
+    const rekeyIntoLimb = item.foundational && side && limbKindOf(item.name)
+      ? rekeyIntoLimbOnAdd(item.name, side, allCyberware, lookup)
+      : undefined;
+    dispatch({ type: 'ADD_CYBERWARE', cyberware: newItem, rekeyIntoLimb });
   };
 
   const handleRemove = (item: CharacterCyberware) => {
@@ -1086,10 +1154,12 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   };
 
   const handleRemoveFoundation = (foundationName: string, location?: 'left' | 'right') => {
+    // #477 R-A9: a removed cyberlimb's natural-limb pieces go back to the natural limb (at most one non-standard).
     dispatch({
       type: 'REMOVE_CYBERWARE_CASCADE',
       foundationName,
       location,
+      rekeyNatural: location ? rekeyNaturalOnRemove(foundationName, location, allCyberware, lookup) : undefined,
     });
   };
 
@@ -1201,6 +1271,8 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
                 onAdd={handleAdd}
                 onRemove={handleRemove}
                 onRemoveFoundation={handleRemoveFoundation}
+                lookup={lookup}
+                wizardState={state}
               />
             </>
           ) : (

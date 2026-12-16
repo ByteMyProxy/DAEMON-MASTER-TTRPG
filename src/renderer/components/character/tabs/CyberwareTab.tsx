@@ -23,11 +23,13 @@ import {
   MEDICAL_GRADE_BUTTON,
   canReplaceWithMedicalGrade,
   destroyConfirmText,
+  hostedOptionText,
   inactiveLabel,
   injuryHints,
   medicalGradeConfirmText,
   pooledDestroyedLabel,
   repairHintLine,
+  requirementInstallTitle,
   sellLabel,
 } from './cyberwareConditionView';
 import { MEDICAL_GRADE_COST, isMedicalGradeRow } from '@shared/data/cyberwareCondition';
@@ -418,6 +420,8 @@ interface CyberwareTabProps {
 interface PendingChoice {
   id: string;
   side?: Side;
+  /** #477: the chosen host foundation (picker installs). */
+  host?: string;
   name: string;
   roll: Extract<HlRollResult, { needs_choice: true }>;
 }
@@ -590,27 +594,27 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   }
 
   /** Install with the chosen HL (or fixed HL), then show the result and refresh the character. */
-  async function applyInstall(id: string, side: Side | undefined, hl?: 'roll' | 'average') {
-    const result = await installCyberware(characterId!, id, side, hl);
+  async function applyInstall(id: string, side: Side | undefined, hl?: 'roll' | 'average', host?: string) {
+    const result = await installCyberware(characterId!, id, side, hl, host);
     setChoice(null);
     setNotice(installResultLine(result));
     onCharacterChanged?.();
   }
 
   /** Install step 1 (#292): the server rolls Humanity Loss first; fixed HL installs directly. */
-  const install = (id: string, side?: Side) => run(async () => {
-    const roll = await hlRoll(characterId!, id, side);
+  const install = (id: string, side?: Side, host?: string) => run(async () => {
+    const roll = await hlRoll(characterId!, id, side, host);
     if (!roll.needs_choice) {
-      await applyInstall(id, side);
+      await applyInstall(id, side, undefined, host);
       return;
     }
     const name = states.find((s) => s.id === id)?.name ?? 'Cyberware';
-    setChoice({ id, side, name, roll });
+    setChoice({ id, side, host, name, roll });
   });
   const takeChoice = (hl: 'roll' | 'average') => {
     if (!choice) return;
-    const { id, side } = choice;
-    void run(() => applyInstall(id, side, hl));
+    const { id, side, host } = choice;
+    void run(() => applyInstall(id, side, hl, host));
   };
   const runTherapy = (kind: TherapyKind) => run(async () => {
     const result = await therapy(characterId!, kind);
@@ -860,7 +864,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
                     <ActionButton
                       label="Install"
                       disabled={!canInstall}
-                      onClick={() => void install(c.id, c.needsSide && inst.side ? inst.side : undefined)}
+                      onClick={() => void install(c.id, c.needsSide && inst.side ? inst.side : undefined, inst.name)}
                     />
                   </div>
                 ))}
@@ -875,37 +879,45 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   function renderNotInstalled(s: CyberwareState) {
     let actions: React.ReactNode = null;
     if (characterId) {
-      const isOption = s.rules.requires !== undefined && s.rules.foundational !== true;
+      // #477: placement comes from the derived rules. A hosted option (no natural limb) installs from its foundation's
+      // picker; a natural-limb option keeps L/R (it lands in the cyberlimb on that side when there is one).
+      const r = s.rules;
+      const hostedOption = r.foundational !== true && r.natural_limb === undefined
+        && (r.hosts !== undefined || r.requires_unreadable === true);
+      const opts = { stats: character?.stats };
       const installButtons: React.ReactNode[] = [];
       if (!hlActionsEnabled) {
         // Legacy campaign without a campaign character row: Humanity Loss cannot be tracked (plan F9).
-      } else if (isOption && s.rules.meat_limb !== true) {
+      } else if (hostedOption) {
         installButtons.push(
           <span key="from" className="text-[9px] text-[#3a6a80]" style={RAJ}>
-            {s.destroyed ? 'Repair before installing' : `Install from ${s.rules.requires}`}
+            {s.destroyed ? 'Repair before installing' : hostedOptionText(r)}
           </span>,
         );
       } else if (s.needsSide) {
         for (const side of ['left', 'right'] as const) {
-          const check = validateInstall(states, s.id, side);
+          const check = validateInstall(states, s.id, side, opts);
           const taken = !check.ok && check.reason === 'side_taken';
+          const reqTitle = check.ok ? null : requirementInstallTitle(check.reason);
           installButtons.push(
             <ActionButton
               key={side}
               label={`Install ${side === 'left' ? 'L' : 'R'}`}
-              disabled={!canInstall || taken || s.destroyed}
-              title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : undefined}
+              disabled={!canInstall || taken || reqTitle !== null || s.destroyed}
+              title={s.destroyed ? DESTROYED_INSTALL_TITLE : taken ? 'That side is already taken' : reqTitle ?? undefined}
               onClick={() => void install(s.id, side)}
             />,
           );
         }
       } else {
+        const check = validateInstall(states, s.id, undefined, opts);
+        const reqTitle = check.ok ? null : requirementInstallTitle(check.reason);
         installButtons.push(
           <ActionButton
             key="install"
             label="Install"
-            disabled={!canInstall || s.destroyed}
-            title={s.destroyed ? DESTROYED_INSTALL_TITLE : undefined}
+            disabled={!canInstall || reqTitle !== null || s.destroyed}
+            title={s.destroyed ? DESTROYED_INSTALL_TITLE : reqTitle ?? undefined}
             onClick={() => void install(s.id)}
           />,
         );

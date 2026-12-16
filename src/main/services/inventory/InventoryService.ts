@@ -14,8 +14,8 @@ import {
   isMedicalGradeRow, readCyberwareCondition,
 } from '../../../shared/data/cyberwareCondition.js';
 import {
-  makeCyberwareLookup, readCyberware, uninstallCascade, validateInstall,
-  type CyberwareRowInput, type InstallError, type Side,
+  cachedCyberwareLookup, readCyberware, uninstallCascade, validateInstall,
+  type CyberwareRowInput, type InstallError, type InstallOptions, type Side,
 } from '../../../shared/data/cyberwareInstall.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import {
@@ -25,7 +25,7 @@ import {
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { weaponRowFacts, wornArmorPenalty, worstArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
-import { WEAPON_ERRORS } from '../../../shared/combat/combatants.js';
+import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
   canonicalCyberwareName, cyberpsychosisTier, loweredEmp, HL_PENDING_TTL_MS, HUMANITY_MIN, installedHlPieces,
@@ -59,6 +59,13 @@ const INSTALL_ERROR_MESSAGES: Readonly<{ [K in InstallError]: string }> = {
   destroyed: 'Repair this cyberware before installing it',
   parent_destroyed: 'Repair the foundation first',
   parent_medical_grade: 'Medical-grade cyberware has no option slots',
+  host_required: 'Choose which cyberlimb',
+  host_not_allowed: 'This cyberware does not fit that foundation',
+  natural_limb_taken: 'A natural limb holds only one piece of cyberware',
+  requirement_missing: 'Install the required cyberware first',
+  stat_too_low: 'A STAT requirement is not met',
+  stat_unknown: 'Character STAT is not set',
+  requirement_unreadable: "This cyberware's requirements could not be read",
 };
 
 function assertItemDataCap(json: string): void {
@@ -96,6 +103,25 @@ interface CharacterHumanity {
   campaignId: string | null;
   baseEmp: number;
   humanity: number;
+  /** #477: the character's own STATs that are integers 1-20 (`readCharacterStats`). */
+  stats: Readonly<Partial<Record<CprStat, number>>>;
+}
+
+/**
+ * #477 (AS3): the stored base STATs from the parsed `characters.data` record, for install prerequisites. Only own
+ * `stats` keys from `CPR_STATS` holding an integer 1-20 are kept; anything else is absent (unknown, #252, never a
+ * default). A null-prototype record, so no inherited key can read as a STAT.
+ */
+export function readCharacterStats(record: Readonly<Record<string, unknown>>): Partial<Record<CprStat, number>> {
+  const out = Object.create(null) as Partial<Record<CprStat, number>>;
+  const stats = Object.prototype.hasOwnProperty.call(record, 'stats') ? record.stats : undefined;
+  if (stats === null || typeof stats !== 'object' || Array.isArray(stats)) return out;
+  for (const stat of CPR_STATS) {
+    if (!Object.prototype.hasOwnProperty.call(stats, stat)) continue;
+    const v = (stats as Record<string, unknown>)[stat];
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 20) out[stat] = v;
+  }
+  return out;
 }
 
 interface PendingHlRow { expr: string; dice: string; total: number; expires_at: string }
@@ -470,7 +496,7 @@ export class InventoryService {
     const rows = this.db.getDatabase()
       .prepare(`SELECT id, item_name, item_key, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware'`)
       .all(characterId) as CyberwareRowInput[];
-    return readCyberware(rows, makeCyberwareLookup(this.gameDataService.getCyberware()));
+    return readCyberware(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
   }
 
   /** Owned cyberware row by id AND character_id (404 otherwise, 400 for a non-cyberware row). */
@@ -504,7 +530,10 @@ export class InventoryService {
       throw new ValidationError('Character EMP is not set');
     }
     const stored = Object.prototype.hasOwnProperty.call(record, 'humanity') ? record.humanity : undefined;
-    return { data: record, campaignId: row.campaign_id, baseEmp: emp, humanity: isValidHumanity(stored) ? stored : emp * 10 };
+    return {
+      data: record, campaignId: row.campaign_id, baseEmp: emp, humanity: isValidHumanity(stored) ? stored : emp * 10,
+      stats: readCharacterStats(record),
+    };
   }
 
   /** Write `characters.data` with a new Humanity (inside the caller's transaction). */
@@ -560,15 +589,16 @@ export class InventoryService {
    * inside. An unexpired roll for the same canonical key is returned unchanged (no re-roll); a different dice
    * signature answers `roll_blocked` with the current average (no rng, row kept, SEC-3).
    */
-  rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side): HlRollResult {
+  rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side, host?: string): HlRollResult {
     return this.db.getDatabase().transaction((): HlRollResult => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
-      this.readCharacterHumanity(characterId);
+      const { stats } = this.readCharacterHumanity(characterId);
       const nowIso = new Date(this.now()).toISOString();
       this.db.getDatabase()
         .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND expires_at <= ?')
         .run(characterId, nowIso);
-      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
+      const opts: InstallOptions = host === undefined ? { stats } : { host, stats };
+      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       const { parsed, key } = this.resolveHumanityLoss(item, makeHumanityLossLookup(this.gameDataService.getCyberware()));
       if (!parsed.dice) return { needs_choice: false, average: parsed.average };
@@ -596,15 +626,18 @@ export class InventoryService {
    * pending-roll consumption, the HL record, the install and the Humanity write happen in one synchronous transaction;
    * no await may be added inside (that is what rules out a validate-then-write race). Every rejection is a plain
    * throw, so nothing is written and a pending roll is kept. `campaignId` is for the route's mirror only.
+   * #477: the character (EMP, STATs) is read before the install rules, so a character without a valid EMP gets that
+   * error first; `host` picks the foundation for an item with more than one possible host.
    */
-  installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average'): {
+  installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average', host?: string): {
     installed: InventoryItem; humanity: HlInstallSummary; campaignId: string | null;
   } {
     return this.db.getDatabase().transaction(() => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
-      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side);
-      if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       const character = this.readCharacterHumanity(characterId);
+      const opts: InstallOptions = host === undefined ? { stats: character.stats } : { host, stats: character.stats };
+      const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
+      if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       const hlLookup = makeHumanityLossLookup(this.gameDataService.getCyberware());
       const { parsed, key } = this.resolveHumanityLoss(item, hlLookup);
 
@@ -632,7 +665,11 @@ export class InventoryService {
           .run(characterId, key);
       }
 
-      const itemData = parseCyberwareData(item.item_data);
+      const itemData: Record<string, unknown> = { ...parseCyberwareData(item.item_data) };
+      // #477 (R-S5): the host is stored only for a cyberlimb or multi-host placement (`<host>:<side>`, or the bare
+      // host when unsided); otherwise a stale `installed_in` is dropped so it never steers placement.
+      if (check.host !== undefined) itemData.installed_in = check.side !== null ? `${check.host}:${check.side}` : check.host;
+      else delete itemData.installed_in;
       const hlInstall: HlInstallRecord = { ...record, at: new Date(this.now()).toISOString() };
       const itemJson = JSON.stringify({ ...itemData, hl_install: hlInstall });
       assertItemDataCap(itemJson);
@@ -1261,7 +1298,9 @@ export class InventoryService {
         .get(characterId) as { count: number };
       if (existing.count > 0) return null;
 
-      const purchases = loadDeck(resolveCreationPurchases(data, key => this.gameDataService.getItemByKey(key)));
+      const purchases = loadDeck(resolveCreationPurchases(
+        data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()),
+      ));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
       const totals = creationTotals(purchases);
       if (mode === 'catalog' && exceedsCreationBudget(totals)) throw new ValidationError(CREATION_ERRORS.BUDGET);
