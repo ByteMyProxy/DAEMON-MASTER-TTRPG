@@ -7,6 +7,9 @@ import {
   rollInitiativeBlocker,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
+import { weaponAttackSkill } from './combatHelpers';
+import { weaponRowFacts } from '@shared/combat/derivedStats';
+import { SYN_WEAPON_EXOTIC } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
 import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
@@ -378,5 +381,22 @@ describe('rollInitiativeBlocker (#469, A12)', () => {
   });
   it('enabled while a row is unrolled and none lacks REF', () => {
     expect(rollInitiativeBlocker(true, [{ initiative: 12, refMissing: false }, { initiative: null, refMissing: false }])).toBeNull();
+  });
+});
+
+describe('Attack form with a resolved exotic (#475)', () => {
+  it('a catalog exotic with counterpart damage/skill offers only its kind, its skill and no free damage', () => {
+    const facts = weaponRowFacts({ name: SYN_WEAPON_EXOTIC.name }, SYN_WEAPON_EXOTIC);
+    expect(facts).toEqual({ quality: 'standard', damage: '2d6', skill: 'Handgun', kind: 'ranged' });
+    expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['ranged', 'brawling']);
+    expect(weaponAttackSkill('ranged', facts.skill)).toBe('Handgun');
+    // CombatPage.tsx: rowDamageMissing = invWeapon.damage === undefined (the free damage input)
+    expect(facts.damage === undefined).toBe(false);
+  });
+
+  it('a melee exotic (melee_class, no skill) offers melee with Melee Weapon', () => {
+    const facts = weaponRowFacts(null, { name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light' });
+    expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['melee', 'brawling']);
+    expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
   });
 });

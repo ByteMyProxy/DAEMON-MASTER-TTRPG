@@ -119,15 +119,15 @@ describe('repeated tables give one row per item (#357 cyberware, #345 weapons)',
 
   it('weapons: a melee table printed 3 times and a ranged table printed twice give 4 rows', async () => {
     const melee = table('| Melee Weapon Type | Damage | ROF | Cost |', [
-      '| Light Melee Weapon | 1d6 | 2 | 50eb (Costly) |',
-      '| Medium Melee Weapon | 2d6 | 2 | 50eb (Costly) |',
+      '| Light Melee Weapon | 1d4 | 2 | 40eb (Costly) |',
+      '| Medium Melee Weapon | 2d4 | 2 | 60eb (Costly) |',
     ]);
     const ranged = table('| Weapon Type | Single Shot Damage | ROF | Cost |', [
-      '| Medium Pistol | 2d6 | 2 | 50eb (Costly) |',
-      '| Heavy Pistol | 3d6 | 2 | 100eb (Premium) |',
+      '| Pocket Pistol | 3d4 | 2 | 70eb (Costly) |',
+      '| Heavy Pocket Pistol | 4d4 | 1 | 90eb (Premium) |',
     ]);
     const written = await run([melee, ranged, melee, ranged, melee].join('\n## Again\n'));
-    expect(names(written.weapons).sort()).toEqual(['Heavy Pistol', 'Light Melee Weapon', 'Medium Melee Weapon', 'Medium Pistol']);
+    expect(names(written.weapons).sort()).toEqual(['Heavy Pocket Pistol', 'Light Melee Weapon', 'Medium Melee Weapon', 'Pocket Pistol']);
     expect(written.extraction_metadata.weapons.count).toBe(4);
   });
 });
@@ -153,12 +153,12 @@ describe('spelling variants and prose mentions (#357)', () => {
   });
 
   it('a table row keeps its printed price and tier when the matching LLM row reports another', async () => {
-    const md = table('| Weapon Type | Single Shot Damage | ROF | Cost |', ['| Heavy Pistol | 3d6 | 2 | 100eb (Premium) |']);
+    const md = table('| Weapon Type | Single Shot Damage | ROF | Cost |', ['| Pocket Pistol | 3d4 | 2 | 70eb (Premium) |']);
     const written = await run(md, { weapons: [
-      { name: 'Heavy Pistol', type: 'ranged', damage: '3d6', rof: 2, cost: 500, availability: 'expensive', notes: 'LLM notes' },
+      { name: 'Pocket Pistol', type: 'ranged', damage: '3d4', rof: 2, cost: 500, availability: 'expensive', notes: 'LLM notes' },
     ] });
     expect(written.weapons).toHaveLength(1);
-    expect(written.weapons[0]).toMatchObject({ name: 'Heavy Pistol', cost: 100, availability: 'premium', notes: 'LLM notes' });
+    expect(written.weapons[0]).toMatchObject({ name: 'Pocket Pistol', cost: 70, availability: 'premium', notes: 'LLM notes' });
   });
 });
 

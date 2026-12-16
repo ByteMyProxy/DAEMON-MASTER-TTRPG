@@ -16,7 +16,7 @@ const VALID_UUID = '12345678-1234-4234-8234-123456789012';
 const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
 const STAGING = path.join(EXPANSIONS, 'staging');
 
-const WEAPON = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'everyday' };
+const WEAPON = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, hands: 1, cost: 50, availability: 'everyday' };
 const CYBERWARE = { name: 'Kept Chip', type: 'neuralware', humanity_loss: '0', cost: 100, description: 'Chip.', install: 'mall' };
 const SKILL_DOC = '## Fighting Skills\n## Brawling ............ DEX\nSkill text.';
 
@@ -147,7 +147,7 @@ describe('targeted re-extract (real fs)', () => {
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(6);
+    expect(UPGRADE_VERSION).toBe(7);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
@@ -191,6 +191,33 @@ describe('targeted re-extract (real fs)', () => {
       expect(ckpt).not.toHaveProperty('upgrade_version');
     }
     expect(JSON.parse(writes[writes.length - 1]).extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
+  });
+
+  it('(#475) a weapons-only upgrade run stamps 7; a failed weapons answer keeps the previous rows unstamped', async () => {
+    const OLD = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'everyday' }; // no #475 field
+    const file = () => {
+      const f = existingExpansion({ weapons: [OLD] });
+      Object.assign(f.extraction_metadata, { lifepath: { status: 'success', count: 0 }, upgrade_version: 6 });
+      return f;
+    };
+    expect(upgradeCategories(file(), UPGRADE_VERSION, slug)).toEqual(['weapons']);
+    const run = async (responder: (c: string) => unknown) => {
+      await fs.writeFile(outputPath, JSON.stringify(file()), 'utf-8');
+      await new GameDataExtractor(createMockDb() as any, createRoutedLlm(responder as (c: string) => unknown[]) as any)
+        .extract(VALID_UUID, stagingPath, ['weapons'], undefined, { keepSnapshotOnFailure: true });
+      return readOutput();
+    };
+
+    const ok = await run(c => (c === 'weapons' ? [{ ...OLD, name: 'Fresh Pistol', hands: 1 }] : []));
+    expect(ok.weapons.map((w: { name: string }) => w.name)).toEqual(['Fresh Pistol']);
+    expect(ok.extraction_metadata.upgrade_version).toBe(7);
+    expect(upgradeCategories(ok, UPGRADE_VERSION, slug)).toEqual([]);
+
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const failed = await run(c => (c === 'weapons' ? { not: 'an array' } : []));
+    expect(failed.weapons).toEqual([OLD]);
+    expect(failed.extraction_metadata.weapons.carried_from_snapshot).toBe(true);
+    expect(failed.extraction_metadata.upgrade_version).toBe(6);
   });
 
   it('(#358) an upgrade run keeps the previous items when a category comes back empty', async () => {

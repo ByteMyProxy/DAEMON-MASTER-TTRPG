@@ -21,6 +21,13 @@ export const SYN_WEAPON_MELEE_MEDIUM = {
 export const SYN_WEAPON_PISTOL = {
   name: 'Training Sidearm', type: 'ranged', damage: '2d6', rof: 2, magazine: 12, cost: 80, skill: 'Handgun',
   concealable: true, availability: 'costly', quality: 'average', description: 'A low-power training pistol.',
+  hands: 1, ammo_type: 'bullet',
+};
+/** #475: an invented exotic resolved to SYN_WEAPON_PISTOL. Not in SYNTHETIC_CORE; tests add it where they need it. */
+export const SYN_WEAPON_EXOTIC = {
+  name: '[EXAMPLE] Glow Repeater', type: 'exotic', damage: '2d6', skill: 'Handgun', rof: 2,
+  counterpart: 'Training Sidearm', cost: 120, availability: 'premium', quality: 'average',
+  description: 'An invented glowing sidearm that works like the training sidearm.',
 };
 
 // ── armor ────────────────────────────────────────────────────────────────────

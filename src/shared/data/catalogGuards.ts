@@ -54,6 +54,8 @@ export const SKILL_CATEGORIES = ['awareness', 'body', 'control', 'education', 'f
 const SKILL_STATS: readonly string[] = CHARACTER_STATS;
 /** Ammunition types; shared with the extractor's AMMUNITION_SCHEMA enum. */
 export const AMMO_TYPES = ['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket'] as const;
+/** Melee weapon weight classes (#475, Core PDF p.92-93); shared with the extractor's WEAPON_SCHEMA enum. */
+export const MELEE_CLASSES = ['light', 'medium', 'heavy', 'very_heavy'] as const;
 /** Ammunition cost units; shared with the extractor's AMMUNITION_SCHEMA enum. */
 export const AMMO_COST_UNITS = ['per_10_units', 'per_unit'] as const;
 
@@ -121,11 +123,27 @@ function base(i: Rec): boolean {
   return str(i.name, 200) && optStr(i.source, 200);
 }
 
+/** alt_fire keys (#475, Core PDF p.95, p.173): `autofire` is the multiplier (integer 2-10), the flags are exactly true. */
+const ALT_FIRE_FLAGS: readonly string[] = ['suppressive_fire', 'shotgun_shell', 'explosive'];
+
+/** Optional alt_fire object: own keys from the allowlist only (proto keys rejected), at least one. */
+function optAltFire(v: unknown): boolean {
+  if (v === undefined) return true;
+  if (!isRec(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length === 0) return false;
+  return keys.every(k => k === 'autofire'
+    ? Number.isInteger(v[k]) && (v[k] as number) >= 2 && (v[k] as number) <= 10
+    : ALT_FIRE_FLAGS.includes(k) && v[k] === true);
+}
+
 function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
   return isRec(i) && base(i) &&
     oneOf(i.type, WEAPON_TYPES) &&
-    str(i.damage, 50) &&
-    nonNeg(i.rof) &&
+    // #475: damage/rof are optional for an exotic only (no invented number, #252); WEAPON_SCHEMA if/then/else
+    (i.type === 'exotic'
+      ? (i.damage === undefined || str(i.damage, 50)) && optNonNeg(i.rof)
+      : str(i.damage, 50) && nonNeg(i.rof)) &&
     validCost(i.cost) &&
     oneOf(i.availability, AVAILABILITIES) &&
     // skill/concealable optional: extractor table fallback emits weapons without them
@@ -134,6 +152,10 @@ function isWeapon(i: unknown): i is CatalogItemMap['weapons'] {
     optNonNeg(i.magazine) &&
     optOneOf(i.quality, WEAPON_QUALITIES) &&
     (i.hands === undefined || i.hands === 1 || i.hands === 2) &&
+    optOneOf(i.melee_class, MELEE_CLASSES) &&
+    optOneOf(i.ammo_type, AMMO_TYPES) &&
+    optAltFire(i.alt_fire) &&
+    (i.counterpart === undefined || str(i.counterpart, 200)) &&
     optStr(i.category, 100) &&
     optStr(i.notes, 1000) &&
     optStr(i.description, 2000) &&

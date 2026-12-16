@@ -121,3 +121,39 @@ describe('weaponRowFacts (#470)', () => {
       .toEqual({ quality: 'poor', damage: '3d6', skill: 'Archery', kind: 'ranged' });
   });
 });
+
+describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
+  const GLOW_KNIFE = { name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light' };
+
+  it('a catalog exotic with a melee class and no skill is melee', () => {
+    expect(weaponRowFacts({ name: GLOW_KNIFE.name }, GLOW_KNIFE)).toEqual({ quality: 'standard', damage: '1d6', kind: 'melee' });
+    expect(weaponRowFacts({ melee_class: 'very_heavy', damage: '2d6' }, null)).toEqual({ quality: 'standard', damage: '2d6', kind: 'melee' });
+  });
+
+  it('item_data melee_class never gives a kind to a catalog exotic without a class', () => {
+    const exotic = { name: '[EXAMPLE] Glow Thing', type: 'exotic', damage: '2d6' };
+    expect(weaponRowFacts({ melee_class: 'light' }, exotic)).toEqual({ quality: 'standard', damage: '2d6' });
+  });
+
+  it('a stale item_data skill or type never changes a catalog row\'s kind (security review)', () => {
+    // a pre-#475 purchase copy carrying an LLM-guessed skill must not turn a melee-class exotic into a ranged weapon
+    const stale = { skill: 'Handgun', damage: '9d9', quality: 'excellent', type: 'ranged' };
+    expect(weaponRowFacts(stale, GLOW_KNIFE)).toEqual({ quality: 'excellent', damage: '1d6', kind: 'melee' });
+    const noDamage = { name: '[EXAMPLE] Glow Thing', type: 'exotic' };
+    expect(weaponRowFacts(stale, noDamage)).toEqual({ quality: 'excellent', damage: '9d9' });
+    // without a catalog row, item_data still decides
+    expect(weaponRowFacts(stale, null)).toEqual({ quality: 'excellent', damage: '9d9', skill: 'Handgun', kind: 'ranged' });
+  });
+
+  it('a ranged type or a ranged skill wins over a melee class; an unknown class is ignored', () => {
+    expect(weaponRowFacts(null, { name: 'x', type: 'ranged', melee_class: 'light' }).kind).toBe('ranged');
+    expect(weaponRowFacts(null, { name: 'x', type: 'exotic', skill: 'Handgun', melee_class: 'light' }).kind).toBe('ranged');
+    expect(weaponRowFacts(null, { name: 'x', type: 'exotic', melee_class: 'huge' }).kind).toBeUndefined();
+  });
+
+  it('an exotic with no damage still has none (#470 free-damage path unchanged)', () => {
+    const facts = weaponRowFacts(null, { name: '[EXAMPLE] Spark Glove', type: 'exotic' });
+    expect(facts.damage).toBeUndefined();
+    expect(facts).toEqual({ quality: 'standard' });
+  });
+});

@@ -73,6 +73,7 @@ export interface ExtractionCategoryMetadata {
   count_corrected_from?: number;   // stale recorded count replaced by the real array length at write time (#281)
   table_conflict_names?: string[];   // programs (#261): names whose table copies disagree on stats (max 50, <=200 chars)
   unverified_stats_names?: string[]; // programs (#261): names whose stats came only from the LLM (max 50, <=200 chars)
+  unresolved_counterpart_names?: string[]; // weapons (#475): exotics with no counterpart, no damage or own non-dice damage (max 50, <=200 chars)
 }
 
 export interface NormalizationWarning {

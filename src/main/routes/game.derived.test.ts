@@ -8,12 +8,17 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { app, db, gameDataService, combatService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYNTHETIC_CORE, SYN_SHIELD, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_SHIELD, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 
 const JUNK_PISTOL = {
   name: '[EXAMPLE] Junk Pistol', type: 'ranged', damage: '2d6', rof: 2, magazine: 8, cost: 20, skill: 'Handgun',
   availability: 'cheap', quality: 'poor', description: '[EXAMPLE] invented weapon.',
+};
+/** #475: an exotic melee weapon: a melee class, dice damage, no skill. */
+const GLOW_KNIFE = {
+  name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light', counterpart: '[EXAMPLE] Light Blade',
+  cost: 60, availability: 'premium', quality: 'average', description: '[EXAMPLE] invented weapon.',
 };
 const STEEL_HELM = {
   name: '[EXAMPLE] Steel Helm', sp: 12, penalty: -4, covers: ['head'], cost: 500, availability: 'expensive',
@@ -22,7 +27,7 @@ const STEEL_HELM = {
 
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
-    weapons: [...SYNTHETIC_CORE.weapons, JUNK_PISTOL],
+    weapons: [...SYNTHETIC_CORE.weapons, JUNK_PISTOL, SYN_WEAPON_EXOTIC, GLOW_KNIFE],
     armor: [...SYNTHETIC_CORE.armor, STEEL_HELM],
   });
   gameDataService.reloadGameData();
@@ -178,6 +183,44 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     expect(res.status).toBe(200);
     expect(res.body.attack.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
     expect(res.body.attack).toMatchObject({ stat: 8, skill: 4, armor_penalty: 0 });
+  });
+});
+
+describe('POST /api/game/attack with a resolved exotic (#475)', () => {
+  it('a catalog exotic with counterpart damage/skill attacks with only weapon_inventory_id; melee is refused', async () => {
+    const { campaignId, characterId } = await campaign();
+    const { encounterId, playerId, npcId } = await fight(campaignId);
+    const glow = insertRow(characterId!, 'weapons', { name: SYN_WEAPON_EXOTIC.name });
+    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, dv: 15, weapon_inventory_id: glow };
+
+    const ok = await request(app).post('/api/game/attack').send(base);
+    expect(ok.status).toBe(200);
+    expect(ok.body.attack).toMatchObject({ stat: 8, skill: 4 }); // REF and the character's Handgun level
+    // the row's 2d6/Handgun decide: the same values pass, another damage or skill is a mismatch
+    expect((await request(app).post('/api/game/attack').send({ ...base, weapon_damage: '2d6', weapon_skill: 'Handgun' })).status).toBe(200);
+    const otherDamage = await request(app).post('/api/game/attack').send({ ...base, weapon_damage: '3d6' });
+    expect(otherDamage.status).toBe(400);
+    expect(otherDamage.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
+    const otherSkill = await request(app).post('/api/game/attack').send({ ...base, weapon_skill: 'Archery' });
+    expect(otherSkill.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
+
+    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });
+    expect(melee.status).toBe(400);
+    expect(melee.body).toEqual({ error: 'Weapon does not match the attack' });
+  });
+
+  it('a melee exotic (melee_class, no skill) attacks in melee; its ranged attack is refused', async () => {
+    const { campaignId, characterId } = await campaign();
+    const { encounterId, playerId, npcId } = await fight(campaignId);
+    const knife = insertRow(characterId!, 'weapons', { name: GLOW_KNIFE.name });
+    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId, weapon_inventory_id: knife };
+
+    const melee = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'melee' });
+    expect(melee.status).toBe(200);
+    expect(melee.body.attack).toMatchObject({ stat: 7 }); // DEX
+    const ranged = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'ranged', dv: 15 });
+    expect(ranged.status).toBe(400);
+    expect(ranged.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
   });
 });
 

@@ -16,14 +16,19 @@
 |-------|------|---------|
 | `name` | string | Weapon name (e.g., "[EXAMPLE] Sample Pistol") |
 | `type` | enum | Weapon category: `melee`, `ranged`, or `exotic` |
-| `damage` | string | Dice notation for damage (e.g., "2d6" = roll 2 six-sided dice; the value is illustrative) |
-| `rof` | number | **Rate of Fire** - Number of shots per turn. `1` = semi-auto, `2` = standard auto, `3+` = high ROF |
+| `damage` | string (exotic: optional) | Dice notation for damage (e.g., "2d6" = roll 2 six-sided dice; the value is illustrative). Never a word such as `special`: an exotic without its own dice takes its counterpart's (#475), or has none |
+| `rof` | number (exotic: optional) | **Rate of Fire** - Number of shots per turn. `1` = semi-auto, `2` = standard auto, `3+` = high ROF. Read from the printed column only; no default (#475) |
 | `magazine` | number? | Ammo capacity before reload (undefined for melee weapons) |
 | `cost` | number | Price in Eurodollars (eb) |
 | `skill` | string | Governing skill name (a skill name from the `skills` category) |
 | `concealable` | boolean | **Can this weapon be hidden under clothing?** `true` = can be hidden under clothing, `false` = obvious |
 | `availability` | enum | Market rarity tier (see Availability section) |
-| `quality` | enum? | Weapon quality tier: `poor`, `average`, `excellent` (Core Rulebook PDF p.343: Excellent adds +1 to the attack check, Poor jams on a Critical Failure; the tier also sets the price category). Defaults to `average` if omitted. |
+| `quality` | enum? | Weapon quality tier: `poor`, `average`, `excellent` (Core Rulebook PDF p.343: Excellent adds +1 to the attack check, Poor jams on a Critical Failure; the tier also sets the price category). Defaults to `average` if omitted. Extraction sets it on exotics only (#475: as printed, else `average`) |
+| `hands` | 1 \| 2? | Hands needed to use the weapon (Core PDF p.95, p.342); absent on melee class rows |
+| `melee_class` | enum? | `light`, `medium`, `heavy`, `very_heavy`: the melee weapon class (Core PDF p.93); an exotic with a class and no skill attacks as melee |
+| `ammo_type` | enum? | The ammunition category it fires, one of the `ammunition` `ammo_type` values; pistol and rifle kinds are `bullet` |
+| `alt_fire` | object? | Alternate fire modes printed with the row: `autofire` (integer 2-10), `suppressive_fire`, `shotgun_shell`, `explosive` (`true` only); at least one key |
+| `counterpart` | string? | Exotics only, set by code: the ordinary weapon whose missing stats it took (Core PDF p.96, p.348) |
 | `notes` | string? | Special rules or restrictions |
 | `description` | string? | Brief mechanical description |
 | `flavorText` | string? | Narrative description from sourcebook |
@@ -36,6 +41,21 @@ Applies only to weapons with the `quality` field (Core Rulebook PDF p.343, FAQ p
 - [EXAMPLE] Sample Pistol (average): damage `2d6`, no attack modifier
 - [EXAMPLE] Sample Pistol (poor): damage `2d6`, jams on a natural 1
 - [EXAMPLE] Sample Pistol (excellent): damage `2d6`, +1 to the attack check
+
+### Table columns and exotic counterparts (#475)
+
+The extractor reads every printed weapon-table column: skill, magazine with its ammunition kind, hands, concealable, melee class and the alternate-fire line. On a row matched to an LLM row the printed stats win; `alt_fire`, `ammo_type`, `melee_class` and `counterpart` never come from the LLM. An exotic works as the ordinary weapon its own text names, so it takes that weapon's missing fields (never its alternate fire or quality); an exotic naming none keeps no damage and is listed for review.
+
+**Illustrative example (invented values):**
+```json
+{ "name": "[EXAMPLE] Sample Pistol", "type": "ranged", "skill": "Handgun", "damage": "2d6", "rof": 2, "magazine": 8,
+  "ammo_type": "bullet", "hands": 1, "concealable": true, "alt_fire": { "autofire": 3 }, "cost": 50, "availability": "costly" }
+{ "name": "[EXAMPLE] Glow Pistol", "type": "exotic", "description": "Fires like a sample pistol, but glows.",
+  "damage": "2d6", "skill": "Handgun", "rof": 2, "magazine": 8, "ammo_type": "bullet", "hands": 1, "concealable": true,
+  "counterpart": "[EXAMPLE] Sample Pistol", "quality": "average", "cost": 120, "availability": "premium" }
+{ "name": "[EXAMPLE] Sample Club", "type": "melee", "melee_class": "medium", "damage": "2d6", "rof": 2, "concealable": false,
+  "cost": 50, "availability": "costly" }
+```
 
 ---
 

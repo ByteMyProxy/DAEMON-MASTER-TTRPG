@@ -1,7 +1,7 @@
 // #259 Phase 1: validators and key helpers. Expected values come from the Core Rulebook PDF and the plan.
 // GameDataService core-override cases live in src/main/services/GameDataService.newCategories.test.ts.
 import { describe, it, expect } from 'vitest';
-import { CATALOG_VALIDATORS, SKILL_CATEGORIES, AMMO_TYPES, AMMO_COST_UNITS } from './catalogGuards.js';
+import { CATALOG_VALIDATORS, SKILL_CATEGORIES, AMMO_TYPES, AMMO_COST_UNITS, MELEE_CLASSES } from './catalogGuards.js';
 import { catalogItemKey, precedenceKey, PRECEDENCE_CATEGORIES, CATEGORY_ERROR, CATALOG_CATEGORIES } from '../types/gamedata.js';
 
 const isInjury = CATALOG_VALIDATORS['critical-injuries'];
@@ -125,6 +125,30 @@ describe('exported enums', () => {
     expect(SKILL_CATEGORIES).toEqual(['awareness', 'body', 'control', 'education', 'fighting', 'performance', 'ranged_weapon', 'social', 'technique']);
     expect(AMMO_TYPES).toEqual(['bullet', 'slug', 'shell', 'arrow', 'grenade', 'rocket']);
     expect(AMMO_COST_UNITS).toEqual(['per_10_units', 'per_unit']);
+  });
+});
+
+describe('#475 weapons guard', () => {
+  const isWeapon = CATALOG_VALIDATORS.weapons;
+  const EXOTIC = { name: '[EXAMPLE] Glow Sling', type: 'exotic', cost: 50, availability: 'premium' };
+
+  it('exports MELEE_CLASSES', () => {
+    expect(MELEE_CLASSES).toEqual(['light', 'medium', 'heavy', 'very_heavy']);
+  });
+
+  it('damage/rof are optional for an exotic only', () => {
+    expect(isWeapon(EXOTIC)).toBe(true);
+    expect(isWeapon({ ...EXOTIC, type: 'ranged' })).toBe(false);
+    expect(isWeapon({ ...EXOTIC, type: 'melee', damage: '1d6' })).toBe(false);
+    expect(isWeapon({ ...EXOTIC, type: 'melee', damage: '1d6', rof: 2 })).toBe(true);
+  });
+
+  it('alt_fire accepts allowlisted own keys only', () => {
+    const r = { ...EXOTIC, damage: '2d6', rof: 1 };
+    expect(isWeapon({ ...r, alt_fire: { autofire: 2, shotgun_shell: true } })).toBe(true);
+    expect(isWeapon({ ...r, alt_fire: { constructor: true } })).toBe(false);
+    expect(isWeapon({ ...r, alt_fire: { autofire: '3' } })).toBe(false);
+    expect(isWeapon({ ...r, alt_fire: null })).toBe(false);
   });
 });
 

@@ -5,7 +5,10 @@
 // per line through evidenceLineIndices (lines > MAX_EVIDENCE_LINE_CHARS skipped); field regexes run on one
 // field string sliced to FIELD_SLICE chars.
 import { dedupNameKey, meaningNameKey, precedenceKey, PRECEDENCE_CATEGORIES } from '../../shared/types/gamedata.js';
-import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
+import { AMMO_TYPES, CATALOG_VALIDATORS, COMBAT_PROGRAM_TYPES, stripProtoKeys } from '../../shared/data/catalogGuards.js';
+import type { AmmoType, MeleeClass, WeaponAltFire } from '../../shared/types/gamedata.js';
+import { RANGED_WEAPON_SKILLS } from '../../shared/combat/combatants.js';
+import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import { FASHION_SLOTS, CORE_FASHION_STYLES } from '../../shared/data/fashion.js';
@@ -514,4 +517,260 @@ export function parseFashionMatrix(markdown: string): FashionMatrixResult {
     }
   }
   return { rows: [...byName.values()], complete: found && ok && byName.size > 0 };
+}
+
+// ── Weapon table cells (#475, Core PDF p.92-95, p.173, p.342-347) ─────────────
+// SEC (CWE-1333): every cell is capped to WEAPON_CELL_MAX_CHARS before any regex; the patterns are anchored or
+// literal-bounded, with no nested quantifiers. An unparsable cell leaves its field out (never a default, #252).
+
+/** Upper bound on one weapon table cell before any parsing. */
+export const WEAPON_CELL_MAX_CHARS = 300;
+const capCell = (v: string): string => v.slice(0, WEAPON_CELL_MAX_CHARS);
+
+/** Docling splits the fi/fl ligatures ("Rif l e", "Autofi re"); `f`, an optional space, `i`/`l`, a space, a letter. */
+const LIGATURE_RE = /f ?([il]) (?=[a-z])/g;
+/** Re-joins a Docling-split fi/fl ligature. Used only on weapon table name, magazine kind and alt-fire cells. */
+export function repairLigatures(v: string): string {
+  return capCell(v).replace(LIGATURE_RE, 'f$1');
+}
+
+const MAG_COUNT_RE = /^(\d{1,4})(?:\s{0,5}\(([^()]{1,30})\))?$/;
+const MAG_NA_RE = /^n\/?a\s{0,5}\(([^()]{1,30})\)$/i;
+
+/** Standard Magazine cell: `<count>`, `<count> (<kind>)` or `N/A (<kind>)`; anything else is `{}`. */
+export function parseMagazineCell(v: string): { magazine?: number; kind?: string } {
+  const cell = capCell(v).trim();
+  const m = MAG_COUNT_RE.exec(cell);
+  if (m) return m[2] !== undefined ? { magazine: Number(m[1]), kind: m[2].trim() } : { magazine: Number(m[1]) };
+  const na = MAG_NA_RE.exec(cell);
+  return na ? { kind: na[1].trim() } : {};
+}
+
+/** The magazine's ammunition kind as an AMMO_TYPES member: a pistol or rifle calibre is a Bullet (p.344-347); else the
+ *  kind itself, singular, when it is an ammo type; else its last word, singular, when that is one; else undefined. */
+export function ammoTypeFromKind(kind: string): AmmoType | undefined {
+  const lower = repairLigatures(kind).toLowerCase().trim();
+  const words = lower.split(/[^a-z0-9]+/);
+  if (words.includes('pistol') || words.includes('rifle')) return 'bullet';
+  const asType = (w: string): AmmoType | undefined => {
+    const single = w.endsWith('s') ? w.slice(0, -1) : w;
+    return (AMMO_TYPES as readonly string[]).includes(single) ? single as AmmoType : undefined;
+  };
+  // The whole kind ("Slug", "Arrows"), else its last word ("Shotgun Shell" -> shell, "Heavy Slugs" -> slug).
+  const last = words.filter(w => w !== '').pop();
+  return asType(lower) ?? (last !== undefined ? asType(last) : undefined);
+}
+
+/** Weapon Skill cell -> the canonical RANGED_WEAPON_SKILLS spelling (case-insensitive), else undefined. */
+export function parseWeaponSkillCell(v: string): string | undefined {
+  const cell = capCell(v).trim().replace(/\s+/g, ' ').toLowerCase();
+  return RANGED_WEAPON_SKILLS.find(k => k.toLowerCase() === cell);
+}
+
+/** Hands Required cell: exactly `1` or `2` ("varies by type" and anything else -> undefined). */
+export function parseHandsCell(v: string): 1 | 2 | undefined {
+  const cell = capCell(v).trim();
+  return cell === '1' ? 1 : cell === '2' ? 2 : undefined;
+}
+
+/** Can be Concealed cell: YES -> true, NO -> false (case-insensitive), else undefined. */
+export function parseConcealCell(v: string): boolean | undefined {
+  const cell = capCell(v).trim();
+  if (/^yes$/i.test(cell)) return true;
+  if (/^no$/i.test(cell)) return false;
+  return undefined;
+}
+
+const MELEE_CLASS_RE = /^(very heavy|heavy|medium|light) melee weapons?$/i;
+/** Melee table class name cell ("Very Heavy Melee Weapon") -> MELEE_CLASSES member, else undefined. */
+export function parseMeleeClassCell(v: string): MeleeClass | undefined {
+  const m = MELEE_CLASS_RE.exec(capCell(v).trim().replace(/\s+/g, ' '));
+  return m ? m[1].toLowerCase().replace(' ', '_') as MeleeClass : undefined;
+}
+
+/** The "Alt. Fire Modes & Special Features" label at the start of a cell. */
+export const ALT_FIRE_LABEL_RE = /^alt\.?\s{0,3}fire modes/i;
+const ALT_FIRE_PREFIX_RE = /^alt\.?\s{0,3}fire modes[^:]{0,40}:\s{0,5}/i;
+const AUTOFIRE_RE = /autofire\s{0,3}\((\d{1,2})\)/i;
+const SUPPRESSIVE_RE = /suppressive\s{1,3}fire/i;
+const SHOTGUN_SHELL_RE = /shotgun\s{1,3}shells?/i;
+const EXPLOSIVE_RE = /explosive/i;
+
+/** Alt-fire line (label optional) -> structured flags; `None` or no known mode -> undefined. Autofire keeps 2-10. */
+export function parseAltFire(v: string): WeaponAltFire | undefined {
+  const text = repairLigatures(v).trim().replace(ALT_FIRE_PREFIX_RE, '').trim();
+  if (text === '' || /^none$/i.test(text)) return undefined;
+  const out: WeaponAltFire = {};
+  const auto = AUTOFIRE_RE.exec(text);
+  if (auto) {
+    const n = Number(auto[1]);
+    if (n >= 2 && n <= 10) out.autofire = n;
+  }
+  if (SUPPRESSIVE_RE.test(text)) out.suppressive_fire = true;
+  if (SHOTGUN_SHELL_RE.test(text)) out.shotgun_shell = true;
+  if (EXPLOSIVE_RE.test(text)) out.explosive = true;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * #475 A7: the book prints some weapon rows more than once (and a later copy may carry the alt-fire line). Per
+ * meaningItemKey the first copy gains every own field it lacks from the later copies; the later copies stay in the list
+ * so the merge's dedupeTableRows still skips them (table counts unchanged). Pure: changed rows are new objects.
+ */
+export function mergeRepeatedWeaponRows(rows: readonly unknown[]): unknown[] {
+  const out = rows.slice();
+  const firstIndex = new Map<string, number>();
+  rows.forEach((row, i) => {
+    const key = meaningItemKey(row);
+    if (key === undefined) return;
+    const at = firstIndex.get(key);
+    if (at === undefined) { firstIndex.set(key, i); return; }
+    const first = out[at] as Record<string, unknown>;
+    let filled: Record<string, unknown> | undefined;
+    for (const k of Object.keys(row as object)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype' || Object.hasOwn(first, k)) continue;
+      filled ??= { ...first };
+      filled[k] = (row as Record<string, unknown>)[k];
+    }
+    if (filled) out[at] = filled;
+  });
+  return out;
+}
+
+// ── Exotic weapons: counterparts and printed quality (#475, Core PDF p.96, p.343, p.348-350) ─────────────
+// An exotic works as the ordinary weapon its text names, except where its own text says otherwise, and is Average
+// quality unless stated. SEC (CWE-1333): names are capped at MAX_METADATA_NAME_CHARS and text at
+// EXOTIC_TEXT_MAX_CHARS before folding; the counterpart scan is indexOf over <= MAX_COUNTERPART_CANDIDATES keys for
+// <= MAX_EXOTICS_RESOLVED rows. Keys live in a Map (never a plain object).
+
+/** Cap and per-name length of the extraction metadata name lists (sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA). */
+export const MAX_METADATA_NAMES = 50;
+export const MAX_METADATA_NAME_CHARS = 200;
+/** At most this many ordinary rows are counterpart candidates per call (S2). */
+export const MAX_COUNTERPART_CANDIDATES = 500;
+/** At most this many exotics are resolved per call; the rest are listed unresolved with no fill (S3). */
+export const MAX_EXOTICS_RESOLVED = 200;
+/** An exotic's description + notes are read up to this many characters (before folding). */
+export const EXOTIC_TEXT_MAX_CHARS = 4000;
+
+/** Weapon facts only a printed table cell (or, for an exotic, its counterpart) may set; never the LLM (A8/S1). */
+const LLM_WEAPON_FACT_KEYS = ['alt_fire', 'ammo_type', 'melee_class', 'counterpart'] as const;
+/** Fields an exotic takes from its counterpart when it has none of its own (never alt_fire or quality). */
+const COUNTERPART_FILL_KEYS = ['damage', 'skill', 'rof', 'magazine', 'ammo_type', 'hands', 'concealable', 'melee_class'] as const;
+const WEAPON_QUALITY_VALUES: readonly unknown[] = ['poor', 'average', 'excellent'];
+
+/** #475 A8/S1: an LLM or routed weapon row without the code-set facts (a new object; non-objects pass through). */
+export function stripLlmWeaponFacts<T>(row: T): T {
+  if (!isPlainObject(row)) return row;
+  const out: Record<string, unknown> = { ...row };
+  for (const k of LLM_WEAPON_FACT_KEYS) delete out[k];
+  return out as T;
+}
+
+/** NFKC, lowercase, every non-letter/digit run -> one space, trimmed. Callers cap the input first. */
+export function foldWords(v: string): string {
+  return v.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * #475: finish the weapon rows after deriveFields and before Ajv.
+ * 1. The LLM hints `counterpart_hint` (a string <= 200) and `deals_no_damage` (true only) are read and deleted. An
+ *    exotic's non-dice damage with no digit ("special", "varies") is deleted; with a digit ("2d6+2") it is kept as
+ *    printed, inherits no damage and is listed (A5).
+ * 2. Candidates: melee/ranged rows with dice damage that pass the weapons guard, from `rows` first, then
+ *    `candidates`, keyed by foldWords(name) (empty keys skipped, first key wins, at most MAX_COUNTERPART_CANDIDATES).
+ * 3. Per exotic (at most MAX_EXOTICS_RESOLVED; the rest listed, no fill): the hint when its fold is a key, else the
+ *    leftmost, then longest, key found as whole words (or plural `s`) in the capped description + notes (A6).
+ * 4. On a hit only absent fields are filled (COUNTERPART_FILL_KEYS; damage not with deals_no_damage or own damage);
+ *    `counterpart` is the candidate's name. Never alt_fire or quality.
+ * 5. No hit, deals_no_damage or own non-dice damage: the name is listed (<= MAX_METADATA_NAMES, <= 200 chars).
+ * 6. Exotic quality: a printed "excellent/poor quality" in the capped text wins, else a valid LLM value, else average.
+ *    A non-exotic row loses any `quality` (AS6).
+ * Pure: changed rows are new objects; non-objects pass through.
+ */
+export function finishWeaponRows(
+  rows: readonly unknown[],
+  candidates: readonly unknown[],
+): { rows: unknown[]; derivedFields: string[]; unresolvedNames: string[] } {
+  const byKey = new Map<string, Record<string, unknown>>();
+  for (const c of [...rows, ...candidates]) {
+    if (byKey.size >= MAX_COUNTERPART_CANDIDATES) break;
+    if (!isPlainObject(c) || (c.type !== 'melee' && c.type !== 'ranged') || !isWeaponDamageDice(c.damage)) continue;
+    // A candidate lends fields only when it passes the weapons guard itself (else it is no key).
+    if (typeof c.name !== 'string' || !CATALOG_VALIDATORS.weapons(stripProtoKeys(c))) continue;
+    const key = foldWords(c.name.slice(0, MAX_METADATA_NAME_CHARS));
+    if (key !== '' && !byKey.has(key)) byKey.set(key, c);
+  }
+
+  const derived = new Set<string>();
+  const unresolvedNames: string[] = [];
+  const listUnresolved = (row: Record<string, unknown>): void => {
+    if (unresolvedNames.length < MAX_METADATA_NAMES && typeof row.name === 'string') {
+      unresolvedNames.push(row.name.slice(0, MAX_METADATA_NAME_CHARS));
+    }
+  };
+  let exotics = 0;
+
+  const out = rows.map(row => {
+    if (!isPlainObject(row)) return row;
+    const o: Record<string, unknown> = { ...row };
+    const hint = typeof o.counterpart_hint === 'string' && o.counterpart_hint.length <= MAX_METADATA_NAME_CHARS
+      ? o.counterpart_hint : undefined;
+    const noDamage = o.deals_no_damage === true;
+    delete o.counterpart_hint;
+    delete o.deals_no_damage;
+    // AS6: only an exotic carries quality; an ordinary row keeps none (an LLM value is dropped).
+    if (o.type !== 'exotic') { delete o.quality; return o; }
+
+    let ownDamage = false;
+    if (typeof o.damage === 'string' && !isWeaponDamageDice(o.damage)) {
+      if (/\d/.test(o.damage)) ownDamage = true;
+      else delete o.damage;
+    }
+
+    const text = [o.description, o.notes].filter((v): v is string => typeof v === 'string').join(' ')
+      .slice(0, EXOTIC_TEXT_MAX_CHARS);
+    const folded = ' ' + foldWords(text) + ' ';
+
+    exotics++;
+    let match: Record<string, unknown> | undefined;
+    if (exotics <= MAX_EXOTICS_RESOLVED) {
+      const hintKey = hint !== undefined ? foldWords(hint) : '';
+      match = hintKey !== '' ? byKey.get(hintKey) : undefined;
+      if (match === undefined) {
+        let best: { at: number; len: number; c: Record<string, unknown> } | undefined;
+        for (const [key, c] of byKey) {
+          const at1 = folded.indexOf(' ' + key + ' ');
+          const at2 = folded.indexOf(' ' + key + 's ');
+          const at = at1 < 0 ? at2 : at2 < 0 ? at1 : Math.min(at1, at2);
+          if (at < 0) continue;
+          if (best === undefined || at < best.at || (at === best.at && key.length > best.len)) best = { at, len: key.length, c };
+        }
+        match = best?.c;
+      }
+    }
+
+    if (match !== undefined) {
+      for (const k of COUNTERPART_FILL_KEYS) {
+        if (o[k] !== undefined || !Object.hasOwn(match, k)) continue;
+        if (k === 'damage' && (noDamage || ownDamage)) continue;
+        o[k] = match[k];
+      }
+      o.counterpart = String(match.name).slice(0, MAX_METADATA_NAME_CHARS);
+      derived.add('counterpart');
+    }
+    if (match === undefined || noDamage || ownDamage) listUnresolved(o);
+
+    const printed = folded.includes(' excellent quality ') ? 'excellent'
+      : folded.includes(' poor quality ') ? 'poor' : undefined;
+    if (printed !== undefined) {
+      if (o.quality !== printed) derived.add('quality');
+      o.quality = printed;
+    } else if (!WEAPON_QUALITY_VALUES.includes(o.quality)) {
+      o.quality = 'average';
+      derived.add('quality');
+    }
+    return o;
+  });
+  return { rows: out, derivedFields: [...derived], unresolvedNames };
 }

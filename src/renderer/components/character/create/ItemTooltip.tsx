@@ -87,8 +87,8 @@ export function WeaponTooltip({
       <TooltipContent side="top" className="max-w-xs space-y-1.5">
         <div className="font-semibold text-sm text-text">{item.name}</div>
         <div className="flex flex-wrap gap-x-3 gap-y-1">
-          <span>DMG: {item.damage}</span>
-          <span>ROF: {item.rof}</span>
+          <span>DMG: {item.damage ?? '—'}</span>
+          <span>ROF: {item.rof ?? '—'}</span>
           {item.magazine && <span>Mag: {item.magazine}</span>}
           <span>Skill: {item.skill}</span>
         </div>
