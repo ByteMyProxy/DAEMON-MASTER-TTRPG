@@ -169,6 +169,17 @@ export interface Gear {
   source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
 
+/**
+ * #476 (Core PDF p.373): a Demon's printed stat block. Not `stats` (that is ATK/DEF/REZ), and nothing in netrunning
+ * reads it. Caps are invented (DEMON_STAT_LIMITS, catalogGuards.ts).
+ */
+export interface DemonStats {
+  rez: number;
+  interface: number;
+  net_actions: number;
+  combat_number: number;
+}
+
 export interface NetrunnerProgram {
   name: string;
   type: 'booster' | 'defender' | 'attacker' | 'black_ice' | 'cyberdeck' | 'hardware' | 'demon' | 'utility';
@@ -186,6 +197,7 @@ export interface NetrunnerProgram {
   effect?: string;           // Effect description
   slots?: number;            // Total option slots provided (cyberdecks only)
   icon?: string;             // Icon description
+  demon_stats?: DemonStats;  // #476: Demon rows only (type 'demon'), from the printed table; not read by netrunning
   notes?: string;            // Special notes (restrictions, once per Netrun, etc.)
   source?: string;           // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
@@ -196,7 +208,7 @@ export interface Fashion {
   style: string;             // Style: "Bag Lady Chic" (secondary filter)
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  style_descriptors?: string[];  // e.g., ["Homeless", "Ragged"]
+  style_descriptors?: string[];  // e.g., ["[EXAMPLE] Shiny", "Loud"]
   description?: string;
   source?: string;  // Expansion slug (e.g., "black-chrome"); undefined for Core Rulebook items
 }
@@ -322,7 +334,13 @@ export interface Vehicle {
   category?: string;          // e.g., 'Ground Vehicle', 'AV', 'Motorcycle'
   cost: number;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  seats?: number;
+  seats?: number;             // with per_room: seats per room
+  // #476 (Core PDF p.191-192): printed table numbers only; caps invented (VEHICLE_LIMITS, catalogGuards.ts)
+  sdp?: number;
+  combat_move?: number;
+  narrative_mph?: number;
+  narrative_kph?: number;
+  per_room?: true;            // seats and cost are per room
   description?: string;
   notes?: string;
   source?: string;            // Expansion slug; undefined for Core Rulebook items

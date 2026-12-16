@@ -1,7 +1,7 @@
 // #259 Phase 1: validators and key helpers. Expected values come from the Core Rulebook PDF and the plan.
 // GameDataService core-override cases live in src/main/services/GameDataService.newCategories.test.ts.
 import { describe, it, expect } from 'vitest';
-import { CATALOG_VALIDATORS, SKILL_CATEGORIES, AMMO_TYPES, AMMO_COST_UNITS, MELEE_CLASSES } from './catalogGuards.js';
+import { CATALOG_VALIDATORS, SKILL_CATEGORIES, AMMO_TYPES, AMMO_COST_UNITS, MELEE_CLASSES, DEMON_STAT_LIMITS, VEHICLE_LIMITS } from './catalogGuards.js';
 import { catalogItemKey, precedenceKey, PRECEDENCE_CATEGORIES, CATEGORY_ERROR, CATALOG_CATEGORIES } from '../types/gamedata.js';
 
 const isInjury = CATALOG_VALIDATORS['critical-injuries'];
@@ -149,6 +149,46 @@ describe('#475 weapons guard', () => {
     expect(isWeapon({ ...r, alt_fire: { constructor: true } })).toBe(false);
     expect(isWeapon({ ...r, alt_fire: { autofire: '3' } })).toBe(false);
     expect(isWeapon({ ...r, alt_fire: null })).toBe(false);
+  });
+});
+
+describe('#476 vehicle and Demon fields guard', () => {
+  const isVehicle = CATALOG_VALIDATORS.vehicles;
+  const isProgram = CATALOG_VALIDATORS.programs;
+  const SLED = { name: '[EXAMPLE] Hover Sled', cost: 30000, availability: 'super_luxury' };
+  const DEMON = { name: '[EXAMPLE] Gremlin', type: 'demon', cost: 1000, availability: 'very_expensive' };
+  const STATS = { rez: 9, interface: 2, net_actions: 1, combat_number: 11 };
+
+  it('exports the invented caps the extractor schema shares', () => {
+    expect(VEHICLE_LIMITS).toEqual({
+      sdp: { min: 1, max: 1000 }, combat_move: { min: 0, max: 100 },
+      narrative_mph: { min: 0, max: 10000 }, narrative_kph: { min: 0, max: 10000 },
+    });
+    expect(DEMON_STAT_LIMITS).toEqual({
+      rez: { min: 1, max: 100 }, interface: { min: 0, max: 20 }, net_actions: { min: 0, max: 10 }, combat_number: { min: 0, max: 30 },
+    });
+  });
+
+  it('vehicle numbers are optional integers in range; per_room is exactly true', () => {
+    expect(isVehicle({ ...SLED, sdp: 40, combat_move: 0, narrative_mph: 10000, narrative_kph: 0, per_room: true })).toBe(true);
+    expect(isVehicle({ ...SLED, narrative_mph: -1 })).toBe(false);
+    expect(isVehicle({ ...SLED, sdp: Number.NaN })).toBe(false);
+    expect(isVehicle({ ...SLED, per_room: 'true' })).toBe(false);
+  });
+
+  it('demon_stats needs exactly the four own keys; an inherited key does not count', () => {
+    expect(isProgram({ ...DEMON, demon_stats: STATS })).toBe(true);
+    const inherited = Object.create({ combat_number: 11 }) as Record<string, unknown>;
+    Object.assign(inherited, { rez: 9, interface: 2, net_actions: 1 });
+    expect(isProgram({ ...DEMON, demon_stats: inherited })).toBe(false);
+    expect(isProgram({ ...DEMON, demon_stats: { ...STATS, constructor: 1 } })).toBe(false);
+    expect(isProgram({ ...DEMON, demon_stats: { ...STATS, combat_number: undefined } })).toBe(false);
+    expect(isProgram({ ...DEMON, demon_stats: null })).toBe(false);
+  });
+
+  it('demon_stats is refused on every non-Demon type', () => {
+    expect(isProgram({ ...DEMON, type: 'hardware', demon_stats: STATS })).toBe(false);
+    expect(isProgram({ ...DEMON, type: 'attacker', slot_cost: 1, stats: { atk: 1, def: 1, rez: 1 }, demon_stats: STATS })).toBe(false);
   });
 });
 

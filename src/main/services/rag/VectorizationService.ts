@@ -12,6 +12,11 @@ import { CLASSIFY_PROMPT_MAX_BYTES, classificationGate, reserveClassifyCalls } f
 import { LLM_ASSIST_CLIENT_MAX_PROMPT_BYTES } from '../recovery/caps.js';
 import { classifyItem, planClassifyBatches, type ClassifyPlan } from './classifyBatches.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
+import { stripInvisible } from '../../../shared/utils/displayText.js';
+
+/** #476 security review: every line separator in a descriptor word becomes a space before stripInvisible (which would
+ * delete it and join two words); escape-only regex, linear. */
+const DESCRIPTOR_BREAK_RE = /[\n\v\f\r\x1c-\x1e\u0085\u2028\u2029]+/g;
 
 /**
  * #253 (T1-1), #350: per-waiter deadline. Each `syncGameData` caller is resolved with `timeout` this long after it was
@@ -845,9 +850,17 @@ export class VectorizationService {
           const cost = defNum(item, 'cost');
           const availability = defStr(item, 'availability');
           const description = defStr(item, 'description');
+          // #476 (R-S3): at most 20 descriptor words, invisible characters removed, line separators flattened (an LLM
+          // row's words cannot open a forged chunk line), the line cut to 300 code points.
+          const raw = (item as Record<string, unknown>)['style_descriptors'];
+          const words = Array.isArray(raw)
+            ? raw.slice(0, 20).filter((w): w is string => typeof w === 'string').map(w => stripInvisible(w.replace(DESCRIPTOR_BREAK_RE, ' ')).trim()).filter(Boolean)
+            : [];
+          const descriptors = words.length > 0 ? Array.from(`Descriptors: ${words.join(', ')}`).slice(0, 300).join('') : '';
           const text = [
             `${name} — ${cat} (Fashion, ${style} style)`,
             `Cost: ${cost}eb | Availability: ${availability}`,
+            descriptors,
             description,
           ].filter(Boolean).join('\n');
           return { id: `gamedata:fashion:${toSlug(name)}`, text, name };
@@ -869,6 +882,12 @@ export class VectorizationService {
           const statsStr = stats
             ? `ATK: ${stats['atk'] ?? 0} | DEF: ${stats['def'] ?? 0} | REZ: ${stats['rez'] ?? 0}${stats['per'] !== undefined ? ` | PER: ${stats['per']}` : ''}${stats['spd'] !== undefined ? ` | SPD: ${stats['spd']}` : ''}`
             : '';
+          // #476: the Demon stat line, only when demon_stats holds all four numbers
+          const demon = r['demon_stats'];
+          const demonStr = typeof demon === 'object' && demon !== null && !Array.isArray(demon)
+            && ['rez', 'interface', 'net_actions', 'combat_number'].every(k => typeof (demon as Record<string, unknown>)[k] === 'number')
+            ? `REZ: ${defNum(demon, 'rez')} | Interface: ${defNum(demon, 'interface')} | NET Actions: ${defNum(demon, 'net_actions')} | Combat Number: ${defNum(demon, 'combat_number')}`
+            : '';
           const notes = defStr(item, 'notes');
           // Include notes only when it adds information beyond the effect text
           const notesLine = notes && notes !== effect ? `Notes: ${notes}` : '';
@@ -876,6 +895,7 @@ export class VectorizationService {
             `${name} — ${cls} (Netrunning Program)`,
             `Cost: ${cost}eb | Slot Cost: ${slotCost} | Availability: ${availability}`,
             statsStr,
+            demonStr,
             effect,
             notesLine,
           ].filter(Boolean).join('\n');
@@ -889,7 +909,16 @@ export class VectorizationService {
           const name = defStr(item, 'name', 'Unknown Vehicle');
           const cost = defNum(item, 'cost');
           const description = defStr(item, 'description');
-          const text = [`${name} — Vehicle`, `Cost: ${cost}eb`, description].filter(Boolean).join('\n');
+          // #476: printed vehicle numbers, each part only when its field is a number
+          const r = item as Record<string, unknown>;
+          const num = (k: string) => typeof r[k] === 'number';
+          const stats = [
+            num('sdp') ? `SDP: ${r['sdp']}` : '',
+            num('seats') ? `Seats: ${r['seats']}${r['per_room'] === true ? ' per room' : ''}` : '',
+            num('combat_move') ? `MOVE: ${r['combat_move']}` : '',
+            num('narrative_mph') && num('narrative_kph') ? `Speed: ${r['narrative_mph']} MPH / ${r['narrative_kph']} KPH` : '',
+          ].filter(Boolean).join(' | ');
+          const text = [`${name} — Vehicle`, `Cost: ${cost}eb`, stats, description].filter(Boolean).join('\n');
           return { id: `gamedata:vehicles:${toSlug(name)}`, text, name };
         })});
       }

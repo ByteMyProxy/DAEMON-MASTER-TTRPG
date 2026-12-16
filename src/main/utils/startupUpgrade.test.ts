@@ -89,8 +89,8 @@ describe('upgradeCategories (#358)', () => {
   });
 
   it('(#362) a Core file with a fashion style outside the 10 Core styles needs fashion; a supplement does not', () => {
-    const row = (style: string) => ({ name: `${style} Hats`, category: 'Hats', style, cost: 10, availability: 'cheap' });
-    expect(upgradeCategories(cleanFile({}, { fashion: [row('Gang Colors'), row('Dangerous')] }), UPGRADE, CORE)).toEqual(['fashion']);
+    const row = (style: string) => ({ name: `${style} Hats`, category: 'Hats', style, cost: 10, availability: 'cheap', style_descriptors: ['Shiny'] });
+    expect(upgradeCategories(cleanFile({}, { fashion: [row('Gang Colors'), row('Feral')] }), UPGRADE, CORE)).toEqual(['fashion']);
     expect(upgradeCategories(cleanFile({}, { fashion: [row('Gang Colors'), row('High Fashion')] }), UPGRADE, CORE)).toEqual([]);
     expect(upgradeCategories(cleanFile({}, { fashion: [row('Corporate Island')] }), UPGRADE, 'black-chrome')).toEqual([]);
   });
@@ -155,6 +155,43 @@ describe('upgradeCategories (#358)', () => {
     // own properties only
     const inherited = Object.assign(Object.create({ hands: 1 }), pistol);
     expect(upgradeCategories(v6([inherited]), 7, CORE)).toEqual(['weapons']);
+  });
+
+  describe('(#476) Core fashion descriptors, vehicle stats and Demon stats (UPGRADE_VERSION 8)', () => {
+    const v7 = (extra: Record<string, unknown>, meta: Record<string, unknown> = {}) =>
+      cleanFile({ upgrade_version: 7, ...meta }, extra);
+    const hat = (style: string, more: Record<string, unknown> = {}) =>
+      ({ name: `${style} Hats`, category: 'Hats', style, cost: 10, availability: 'cheap', ...more });
+    const sled = (more: Record<string, unknown> = {}) =>
+      ({ name: '[EXAMPLE] Hover Sled', seats: 2, cost: 30000, availability: 'super_luxury', ...more });
+    const gremlin = (more: Record<string, unknown> = {}) =>
+      ({ name: '[EXAMPLE] Gremlin', type: 'demon', cost: 1000, availability: 'very_expensive', ...more });
+    const stats = { rez: 9, interface: 2, net_actions: 1, combat_number: 11 };
+    const programs = (...extra: unknown[]) => [{ name: 'Sword', type: 'attacker', stats: { atk: 3, def: 0, rez: 0 } }, ...extra];
+
+    it('fires, each alone, on a Core file stamped 7', () => {
+      expect(upgradeCategories(v7({ fashion: [hat('Gang Colors'), hat('High Fashion')] }), 8, CORE)).toEqual(['fashion']);
+      expect(upgradeCategories(v7({ vehicles: [sled()] }), 8, CORE)).toEqual(['vehicles']);
+      expect(upgradeCategories(v7({ programs: programs(gremlin()) }), 8, CORE)).toEqual(['programs']);
+      expect(upgradeCategories(v7({ fashion: [hat('Gang Colors')], vehicles: [sled()], programs: programs(gremlin()) }), 8, CORE))
+        .toEqual(['fashion', 'programs', 'vehicles']);
+    });
+
+    it('fires when a vehicle row\'s only sdp is inherited (own properties only)', () => {
+      const inherited = Object.assign(Object.create({ sdp: 40 }), sled());
+      expect(upgradeCategories(v7({ vehicles: [inherited] }), 8, CORE)).toEqual(['vehicles']);
+    });
+
+    it('does not fire with one row carrying the own field, under a supplement slug, for empty arrays, or when stamped/capped', () => {
+      expect(upgradeCategories(v7({ fashion: [hat('Gang Colors'), hat('High Fashion', { style_descriptors: ['Shiny'] })] }), 8, CORE)).toEqual([]);
+      expect(upgradeCategories(v7({ vehicles: [sled(), sled({ name: '[EXAMPLE] Barge', sdp: 20 })] }), 8, CORE)).toEqual([]);
+      expect(upgradeCategories(v7({ programs: programs(gremlin(), gremlin({ name: '[EXAMPLE] Imp', demon_stats: stats })) }), 8, CORE)).toEqual([]);
+      const all = { fashion: [hat('Gang Colors')], vehicles: [sled()], programs: programs(gremlin()) };
+      expect(upgradeCategories(v7(all), 8, 'black-chrome')).toEqual([]);
+      expect(upgradeCategories(v7({ fashion: [], vehicles: [], programs: [] }), 8, CORE)).toEqual([]);
+      expect(upgradeCategories(v7(all, { upgrade_version: 8 }), 8, CORE)).toEqual([]);
+      expect(upgradeCategories(v7(all, { upgrade_attempts: { version: 8, count: 3 } }), 8, CORE)).toEqual([]);
+    });
   });
 
   it('a clean unstamped file needs nothing; precedence categories may repeat a meaning key', () => {

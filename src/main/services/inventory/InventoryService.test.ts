@@ -7,7 +7,8 @@ import { InventoryService } from './InventoryService.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import { v4 as uuidv4 } from 'uuid';
 import { ValidationError } from '../../../shared/errors.js';
-import { SYN_WEAPON_MELEE_LIGHT, synKey, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_VEHICLE, SYN_WEAPON_MELEE_LIGHT, synKey, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { VEHICLE_ERRORS } from '../../../shared/data/vehicles.js';
 
 // #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
 let TEST_DIR: string;
@@ -137,6 +138,28 @@ describe('InventoryService', () => {
 
       // Balance unchanged on failure
       expect(inventoryService.getBalance(id)).toBe(10);
+    });
+
+    it('#476 R-S2: a per-room vehicle is refused with the fixed 400; no row or money change; a plain vehicle checks out', () => {
+      const barge = { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true };
+      writeSyntheticCore(path.join(TEST_DIR, 'expansions'), { vehicles: [SYN_VEHICLE, barge] });
+      gameDataService.reloadGameData();
+      const id = uuidv4();
+      insertCharacter(id);
+      inventoryService.adjustBalance(id, 5000, 'Seed');
+      let err: unknown;
+      try {
+        inventoryService.checkout(id, [{ itemKey: `vehicles:${barge.name}`, quantity: 1 }], 'street');
+      } catch (e) { err = e; }
+      expect(err).toBeInstanceOf(ValidationError);
+      expect((err as ValidationError).statusCode).toBe(400);
+      expect((err as Error).message).toBe(VEHICLE_ERRORS.PER_ROOM);
+      expect(inventoryService.getBalance(id)).toBe(5000);
+      expect(inventoryService.getInventory(id)).toHaveLength(0);
+
+      const { items, newBalance } = inventoryService.checkout(id, [{ itemKey: synKey('vehicles', SYN_VEHICLE), quantity: 1 }], 'street');
+      expect(items).toHaveLength(1);
+      expect(newBalance).toBe(5000 - SYN_VEHICLE.cost);
     });
 
     it('throws ValidationError for unknown item key', () => {

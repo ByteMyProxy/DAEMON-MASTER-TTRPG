@@ -14,6 +14,7 @@ import { isShield } from './shields.js';
 import { seededInstallColumns } from './cyberwareInstall.js';
 import { unpricedKey } from './unpricedKey.js';
 import { ammoRoundsPerPurchase } from './ammoUnit.js';
+import { assertPurchasable } from './vehicles.js';
 import { CHECKOUT_MAX_QUANTITY } from '../schemas/checkoutLimits.js';
 import { allowedArmorSlots, type ArmorSlot } from '../combat/armorSources.js';
 import { EQUIPMENT_BUDGET, FASHION_BUDGET } from '../schemas/moneyLimits.js';
@@ -272,9 +273,15 @@ function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase 
 
 /**
  * Every wizard purchase resolved against the catalog, in payload order (weapons, armor, shield, cyberware, gear,
- * fashion). Pure: throws only the fixed unknown-shield ValidationError.
+ * fashion). Pure: throws only the fixed unknown-shield and per-room-vehicle ValidationErrors.
  */
-export function resolveCreationPurchases(data: CyberpunkCharacter, lookup: CreationLookup): ResolvedPurchase[] {
+export function resolveCreationPurchases(data: CyberpunkCharacter, catalogLookup: CreationLookup): ResolvedPurchase[] {
+  // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
+  const lookup: CreationLookup = key => {
+    const hit = catalogLookup(key);
+    if (hit) assertPurchasable(hit);
+    return hit;
+  };
   const out: ResolvedPurchase[] = [];
   resolveWeapons(data, lookup, out);
   resolveArmor(data, lookup, out);

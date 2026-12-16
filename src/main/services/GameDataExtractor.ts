@@ -22,7 +22,7 @@ import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
   AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES,
-  SKILL_CATEGORIES, stripProtoKeys,
+  SKILL_CATEGORIES, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
@@ -46,6 +46,8 @@ import {
   canonicalCyberarmDeckName,
   isBodyweightSuit,
   parseFashionMatrix,
+  parseFashionTrendTable,
+  applyFashionTrend,
   dedupKey,
   meaningItemKey,
   dedupNameKey,
@@ -69,6 +71,14 @@ import {
   repairLigatures,
   finishWeaponRows,
   stripLlmWeaponFacts,
+  stripLlmTableFacts,
+  tierFromCostCell,
+  parseSdpCell,
+  parseCombatMoveCell,
+  parseNarrativeSpeedCell,
+  parseSeatsCell,
+  costCellPerRoom,
+  vehicleTierCell,
   MAX_METADATA_NAMES,
   MAX_METADATA_NAME_CHARS,
 } from './extractorRules.js';
@@ -262,6 +272,13 @@ const programKey = (item: unknown): string | undefined => precedenceKey('program
 const hasStats = (item: unknown): boolean => isPlainObject(item) && isPlainObject(item.stats);
 const statsSignature = (stats: Record<string, unknown>): string =>
   ['per', 'spd', 'atk', 'def', 'rez'].map(k => String(stats[k] ?? '')).join('|');
+/** #476 R-A11: a Demon table row's printed stat block, compared like `stats`. */
+const hasDemonStats = (item: unknown): boolean => isPlainObject(item) && isPlainObject(item.demon_stats);
+const demonSignature = (d: Record<string, unknown>): string =>
+  ['rez', 'interface', 'net_actions', 'combat_number'].map(k => String(d[k] ?? '')).join('|');
+/** #476 R-A1 (Core PDF p.373): the Demon table header cells, matched exactly (a near-miss cell is not read). */
+const DEMON_HEADER = ['rez', 'interface', 'net actions', 'combat number'] as const;
+type ProgramHeaderKind = 'combat' | 'demon';
 
 /**
  * #261 T1 #4: the Core Rulebook prints each program table twice, plus #273 recovered copies. Keep one table row per
@@ -279,7 +296,7 @@ function collapseProgramTableRows(rows: unknown[], inBlock: readonly boolean[]):
   });
   const out: unknown[] = [];
   const conflictNames: string[] = [];
-  const rank = (i: number) => (inBlock[i] ? 0 : 2) + (hasStats(rows[i]) ? 1 : 0);
+  const rank = (i: number) => (inBlock[i] ? 0 : 2) + (hasStats(rows[i]) || hasDemonStats(rows[i]) ? 1 : 0);
   for (const idx of groups.values()) {
     let best = idx[0];
     for (const i of idx) if (rank(i) > rank(best)) best = i;
@@ -287,7 +304,12 @@ function collapseProgramTableRows(rows: unknown[], inBlock: readonly boolean[]):
     out.push(winner);
     const sigs = new Set(idx.filter(i => hasStats(rows[i]))
       .map(i => statsSignature((rows[i] as Record<string, Record<string, unknown>>).stats)));
-    if ((sigs.size > 1 || (sigs.size > 0 && !hasStats(winner))) && conflictNames.length < MAX_METADATA_NAMES) {
+    // #476 R-A11: Demon copies whose demon_stats disagree (or a winner without them) are conflicts the same way
+    const demonSigs = new Set(idx.filter(i => hasDemonStats(rows[i]))
+      .map(i => demonSignature((rows[i] as Record<string, Record<string, unknown>>).demon_stats)));
+    const statsConflict = sigs.size > 1 || (sigs.size > 0 && !hasStats(winner));
+    const demonConflict = demonSigs.size > 1 || (demonSigs.size > 0 && !hasDemonStats(winner));
+    if ((statsConflict || demonConflict) && conflictNames.length < MAX_METADATA_NAMES) {
       conflictNames.push(String(winner.name).slice(0, MAX_METADATA_NAME_CHARS));
     }
   }
@@ -323,7 +345,19 @@ function programTableWins(merged: Record<string, unknown>, table: Record<string,
   if (isPlainObject(table.stats)) merged.stats = { ...table.stats };
   else delete merged.stats;
   if (typeof table.class === 'string') merged.class = table.class;
-  if (typeof table.type === 'string' && COMBAT_PROGRAM_TYPES.includes(table.type)) merged.type = table.type;
+  // #476: a Demon table row's printed stat block and type win (the LLM's demon_stats were stripped before the merge)
+  if (isPlainObject(table.demon_stats)) merged.demon_stats = { ...table.demon_stats };
+  if (typeof table.type === 'string'
+    && (COMBAT_PROGRAM_TYPES.includes(table.type) || (table.type === 'demon' && isPlainObject(table.demon_stats)))) {
+    merged.type = table.type;
+  }
+  if (typeof table.icon === 'string' && typeof merged.icon !== 'string') merged.icon = table.icon;
+}
+
+/** #476 (Core PDF p.191-192): the printed vehicle columns a table row parsed replace the LLM's; the LLM keeps prose. */
+const VEHICLE_TABLE_WIN_FIELDS = ['seats', 'per_room', 'sdp', 'combat_move', 'narrative_mph', 'narrative_kph'] as const;
+function vehicleTableWins(merged: Record<string, unknown>, table: Record<string, unknown>): void {
+  for (const k of VEHICLE_TABLE_WIN_FIELDS) if (Object.hasOwn(table, k)) merged[k] = table[k];
 }
 
 /** Build a category-typed item from parsed table row cells. Returns null if required fields missing. */
@@ -334,7 +368,14 @@ function buildTableItem(
   get: (keyword: string) => string,
   cols: string[],
   cells: string[],
+  // #476 R-A1: which programs header set matched; a 'demon' header goes only to the Demon builder
+  headerKind?: ProgramHeaderKind,
 ): unknown | null {
+  /** The cell under an exact header name (never a substring match). */
+  const exact = (header: string): string => {
+    const idx = cols.indexOf(header);
+    return idx >= 0 && idx < cells.length ? cells[idx] : '';
+  };
   switch (category) {
     case 'cyberware': {
       const rawInstall = get('install').toLowerCase();
@@ -404,12 +445,37 @@ function buildTableItem(
     }
     case 'gear': {
       const desc = get('description');
-      return { name, category: 'Gear', cost, availability: costToAvailability(cost), ...(desc ? { description: desc } : {}) };
+      // #476 AS2/AS3: a description over the GEAR_SCHEMA cap is left out (never truncated); the printed tier wins.
+      return {
+        name, category: 'Gear', cost, availability: tierFromCostCell(get('cost')) ?? costToAvailability(cost),
+        ...(desc && desc.length <= 2000 ? { description: desc } : {}),
+      };
     }
     case 'programs': {
       // #261 security run-3: a name over the schema's 100-char cap can never be valid; skip it before it is keyed
       // (dedupNameKey/NFKC), so a hostile table cannot hold many large keys in the collapse and merge maps.
       if (name.length > PROGRAM_TABLE_NAME_MAX) return null;
+      if (headerKind === 'demon') {
+        // #476 (Core PDF p.373, AS10/AS13): all four printed stats within their invented caps, else no row (#252);
+        // the icon is the trailing cell Pass 5 merged from the repeated `Icon:` row (label stripped).
+        const demonStat = (header: string, l: { min: number; max: number }): number | undefined => {
+          const cell = exact(header);
+          if (!/^\d{1,3}$/.test(cell)) return undefined;
+          const n = Number(cell);
+          return n >= l.min && n <= l.max ? n : undefined;
+        };
+        const rez = demonStat('rez', DEMON_STAT_LIMITS.rez);
+        const iface = demonStat('interface', DEMON_STAT_LIMITS.interface);
+        const netActions = demonStat('net actions', DEMON_STAT_LIMITS.net_actions);
+        const combatNumber = demonStat('combat number', DEMON_STAT_LIMITS.combat_number);
+        if (rez === undefined || iface === undefined || netActions === undefined || combatNumber === undefined) return null;
+        const icon = cells.length > cols.length ? (cells[cols.length - 1] ?? '').trim() : '';
+        return {
+          name, type: 'demon', cost, availability: tierFromCostCell(get('cost')) ?? costToAvailability(cost),
+          demon_stats: { rez, interface: iface, net_actions: netActions, combat_number: combatNumber },
+          ...(icon && icon.length <= 1000 ? { icon } : {}),
+        };
+      }
       // #261: a recovered row (#273) carries "Icon: ..." inside the Class cell; split it off. A plain row's icon is a
       // trailing merged cell beyond the header width, which is never read.
       const { cls, icon } = splitProgramClassCell(get('class'));
@@ -438,8 +504,23 @@ function buildTableItem(
       };
     }
     case 'vehicles': {
-      const seatsRaw = parseFloat(get('seats'));
-      return { name, cost, availability: costToAvailability(cost), ...(isNaN(seatsRaw) ? {} : { seats: seatsRaw }) };
+      // #476 (Core PDF p.191-192): printed columns by exact header; an unparsable cell leaves its field out (#252).
+      // C1: a per-room cost cell's printed tier is read before its `per room` suffix.
+      const costCell = get('cost');
+      const desc = exact('description');
+      const seats = parseSeatsCell(exact('seats'));
+      const sdp = parseSdpCell(exact('sdp'));
+      const move = parseCombatMoveCell(exact('speed (combat)'));
+      const speed = parseNarrativeSpeedCell(exact('speed (narrative)'));
+      return {
+        name, cost, availability: tierFromCostCell(vehicleTierCell(costCell)) ?? costToAvailability(cost),
+        ...(desc && desc.length <= 2000 ? { description: desc } : {}),
+        ...(seats.seats !== undefined ? { seats: seats.seats } : {}),
+        ...(sdp !== undefined ? { sdp } : {}),
+        ...(move !== undefined ? { combat_move: move } : {}),
+        ...(speed ? { narrative_mph: speed.mph, narrative_kph: speed.kph } : {}),
+        ...(seats.per_room || costCellPerRoom(costCell) ? { per_room: true } : {}),
+      };
     }
     default: return null;
   }
@@ -492,7 +573,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 7;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields
+export const UPGRADE_VERSION = 8;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -1152,7 +1233,20 @@ const FASHION_SCHEMA = {
 // Slot counts 0-20 and name <= 100 chars: the netrun state schema caps (world-state.ts programs[].slots, .name),
 // which catalog rows reach through deriveActivePrograms. Same bounds as isProgram (catalogGuards.ts).
 const PROGRAM_SLOTS = { type: 'integer', minimum: 0, maximum: 20 };
-const PROGRAMS_SCHEMA = {
+const limit = (l: { min: number; max: number }) => ({ type: 'integer', minimum: l.min, maximum: l.max });
+/** #476 (Core PDF p.373): the Demon stat block, all four or none; invented caps shared with isProgram (parity). */
+const DEMON_STATS_SCHEMA = {
+  type: 'object',
+  required: ['rez', 'interface', 'net_actions', 'combat_number'],
+  properties: {
+    rez: limit(DEMON_STAT_LIMITS.rez),
+    interface: limit(DEMON_STAT_LIMITS.interface),
+    net_actions: limit(DEMON_STAT_LIMITS.net_actions),
+    combat_number: limit(DEMON_STAT_LIMITS.combat_number),
+  },
+  additionalProperties: false,
+};
+export const PROGRAMS_SCHEMA = {
   type: 'object',
   required: ['name', 'type', 'cost', 'availability'],
   properties: {
@@ -1169,9 +1263,12 @@ const PROGRAMS_SCHEMA = {
     description: { type: 'string', maxLength: 2000 },
     icon: { type: 'string', maxLength: 1000 },
     notes: { type: 'string', maxLength: 1000 },
+    demon_stats: DEMON_STATS_SCHEMA,  // #476: printed table only (stripLlmTableFacts), Demon rows only
   },
   additionalProperties: false,
   allOf: [
+    // #476 R-A7: demon_stats only on a Demon row (isProgram parity).
+    { if: { type: 'object', required: ['demon_stats'] }, then: { type: 'object', properties: { type: { const: 'demon' } } } },
     {
       if: { type: 'object', required: ['type'], properties: { type: { enum: [...COMBAT_PROGRAM_TYPES] } } },
       then: { type: 'object', required: ['stats', 'slot_cost'] },
@@ -1189,7 +1286,7 @@ const PROGRAMS_SCHEMA = {
   ],
 };
 
-const VEHICLES_SCHEMA = {
+export const VEHICLES_SCHEMA = {
   type: 'object',
   required: ['name', 'cost', 'availability'],
   properties: {
@@ -1200,6 +1297,12 @@ const VEHICLES_SCHEMA = {
     seats: { type: 'number', minimum: 0 },
     description: { type: 'string', maxLength: 2000 },
     notes: { type: 'string', maxLength: 1000 },
+    // #476 (Core PDF p.191-192): printed table numbers only (stripLlmTableFacts); invented caps, isVehicle parity.
+    sdp: limit(VEHICLE_LIMITS.sdp),
+    combat_move: limit(VEHICLE_LIMITS.combat_move),
+    narrative_mph: limit(VEHICLE_LIMITS.narrative_mph),
+    narrative_kph: limit(VEHICLE_LIMITS.narrative_kph),
+    per_room: { const: true },
   },
   additionalProperties: false,
 };
@@ -1426,6 +1529,8 @@ interface CategoryResult {
   items: unknown[];
   /** #257: in memory only (never written): fashion came from a complete price table, so gear routing adds no rows. */
   tableOwned?: true;
+  /** #476 R-A6: in memory only (never written): the run's Fashion Trend map, reused by gear routing and the retry. */
+  fashionTrend?: ReadonlyMap<string, readonly string[]>;
 }
 
 /**
@@ -2391,7 +2496,8 @@ export class GameDataExtractor {
             // A throwing retry must never abort extract(): keep the first pass, flag it, continue.
             try {
               const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
-              const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun);
+              const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun,
+                cat === 'fashion' ? (catResults.fashion?.fashionTrend ?? new Map()) : undefined);
               if (cat === 'lifepath' && sourceName === CORE_SLUG) {
                 catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
                 catResults[cat]!.metadata.auto_retried = true;
@@ -2446,6 +2552,7 @@ export class GameDataExtractor {
         const remainingGear: unknown[] = [];
         let armorCoversInferred = false;
         let routedSetArmor = false;
+        let routedFashionTrend = false;
         // #261: names of every parsed programs table row (valid or dropped). The table owns a program's stats, so a
         // gear row of that name is never routed in; computed once, on the first row routed to programs.
         let programTableKeys: Set<string> | undefined;
@@ -2500,6 +2607,7 @@ export class GameDataExtractor {
             // Armor needs `covers`, which the gear schema leaves optional: infer it from the row's name (#282).
             let candidate: unknown = item;
             let coversInferred = false;
+            let fashionTrendPending = false;
             let weaponFinish: ReturnType<typeof finishWeaponRows> | undefined;
             if (target === 'armor') {
               const normalized = normalizeRoutedArmor(item as Record<string, unknown>);
@@ -2514,11 +2622,19 @@ export class GameDataExtractor {
               coversInferred = normalized.coversInferred;
               routedSetArmor ||= setRule.derivedFields.length > 0;
             } else if (target === 'fashion' && catResults.fashion?.tableOwned) {
-              // #257: the gear pass can read the fashion price table too and name a style from a descriptor (Gang
-              // Colors rows as "Dangerous"); the table already holds every style x slot row.
+              // #257: the gear pass can read the fashion price table too and name a style from a descriptor word;
+              // the table already holds every style x slot row.
               routingDrops.push({ name: itemName, target, ajv_errors: FASHION_OWNED_BY_TABLE, original_item: buildOriginalItem() });
               console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: ${FASHION_OWNED_BY_TABLE}`);
               continue;
+            } else if (target === 'fashion') {
+              // #476 R-A6: the run's Fashion Trend map (parsed once by the fashion pass), never a reparse
+              const trend = catResults.fashion?.fashionTrend;
+              if (trend && trend.size > 0) {
+                const applied = applyFashionTrend([item], trend);
+                candidate = applied.rows[0];
+                fashionTrendPending = applied.applied;
+              }
             } else if (target === 'programs') {
               programTableKeys ??= new Set(this.parseTableItems(normalized, 'programs')
                 .map(programKey).filter((k): k is string => k !== undefined));
@@ -2552,6 +2668,7 @@ export class GameDataExtractor {
             if (passesSchema(target, candidate)) {
               catResults[target]!.items.push(candidate);
               if (coversInferred) armorCoversInferred = true;
+              if (fashionTrendPending) routedFashionTrend = true;
               // #261 LOW (A08): a routed program never matches a table row (dropped above), so its stats are LLM-only
               if (target === 'programs' && hasStats(candidate)) routedUnverified.push(itemName.slice(0, MAX_METADATA_NAME_CHARS));
               if (weaponFinish) {
@@ -2597,6 +2714,13 @@ export class GameDataExtractor {
             ...(fields.length > 0 ? { derived_fields: fields } : {}),
             ...(names.length > 0 ? { unresolved_counterpart_names: names } : {}),
           };
+        }
+        // #476: trend words set on a routed fashion row are announced like the fashion pass's own.
+        if (routedFashionTrend && catResults.fashion) {
+          const existing = catResults.fashion.metadata.derived_fields ?? [];
+          if (!existing.includes('style_descriptors')) {
+            catResults.fashion.metadata = { ...catResults.fashion.metadata, derived_fields: [...existing, 'style_descriptors'] };
+          }
         }
         // Zones set in code (not read from the source) are announced like the other derived fields (#282).
         if ((armorCoversInferred || routedSetArmor) && catResults.armor) {
@@ -2934,8 +3058,17 @@ export class GameDataExtractor {
         headerLower.includes('stopping power') || headerLower.includes('armor penalty')
       )) continue;
 
-      // Check all discriminators are present in this header.
-      if (!discriminators.every(d => headerLower.includes(d))) continue;
+      // Check all discriminators are present in this header. #476 R-A1: programs also accept the Demon header set
+      // (every DEMON_HEADER cell exact) when the ATK/DEF/REZ set does not match; the ATK/DEF/REZ set wins when both do.
+      let headerKind: ProgramHeaderKind | undefined;
+      if (!discriminators.every(d => headerLower.includes(d))) {
+        if (category !== 'programs') continue;
+        const headerCells = headerLine.split('|').map(c => c.trim().toLowerCase());
+        if (!DEMON_HEADER.every(h => headerCells.includes(h))) continue;
+        headerKind = 'demon';
+      } else if (category === 'programs') {
+        headerKind = 'combat';
+      }
 
       // Found a matching header. Skip the separator row (|---|...).
       const sepIndex = i + 1;
@@ -2957,6 +3090,11 @@ export class GameDataExtractor {
         };
 
         let rawName = get('name') || get('vehicle') || get('weapon type') || get('melee weapon type') || get('armor type');
+        // #476 AS1: the Core gear tables head their name column `Item`; exact header only (never a substring), gear only.
+        if (!rawName && category === 'gear') {
+          const itemIdx = cols.indexOf('item');
+          rawName = itemIdx >= 0 && itemIdx < cells.length ? cells[itemIdx] : '';
+        }
         // #475: re-join a Docling-split fi/fl ligature before the cost check, so the name meets its LLM twin.
         if (category === 'weapons') rawName = repairLigatures(rawName);
         if (!rawName) continue;
@@ -2964,7 +3102,7 @@ export class GameDataExtractor {
         const parsedCost = parseCostEb(get('cost'));
         if (parsedCost === null) continue; // no cost = not a priced item row
 
-        const item = buildTableItem(category, rawName, parsedCost, get, cols, cells);
+        const item = buildTableItem(category, rawName, parsedCost, get, cols, cells, headerKind);
         if (item) {
           // #475: an "Alt. Fire Modes" row under a weapon row (text in the first cell, or every non-empty cell the same
           // text) belongs to it: parse it when the row has no alt_fire yet, and consume it.
@@ -3032,7 +3170,7 @@ export class GameDataExtractor {
        *  `sp`), and keep the table's covers when the LLM reports an empty array. */
       armorTableRules?: boolean;
       /** #357: on a matched row the table's finite `cost` (and its `availability`, when present) wins over the LLM's,
-       *  so a prose mention at another price (e.g. "Helicopters" 50,000eb) never replaces the printed price list. */
+       *  so a prose mention at another price (e.g. an invented "Sky Skiffs" at 50,000eb) never replaces the printed price list. */
       tableCost?: boolean;
       /** Programs (#261): field-level table authority applied to a matched row after the LLM-wins merge
        *  (programTableWins: stats, class, combat type). */
@@ -3366,10 +3504,12 @@ export class GameDataExtractor {
     sourceName: string,
     maxItemsPerCategory: number = MAX_ITEMS_PER_CATEGORY,
     // #362: the fashion price table is read from the document before normalization: T2.4 drops its style-only rows
-    // ("Gang Colors" above "Dangerous Violent Rebellious"), which name the style of the priced row below them.
+    // (a style-name row above a descriptor-only priced row), which name the style of the priced row below them.
     fashionSource: string = markdown,
     // #376: the run's shared LLM call counters (and outage breaker); absent outside extract().
     llmRun?: LlmRunCalls,
+    // #476 R-A6/R-S1: the Fashion Trend map parsed by this run's first fashion pass (the retry reuses it).
+    fashionTrendIn?: ReadonlyMap<string, readonly string[]>,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3379,6 +3519,8 @@ export class GameDataExtractor {
     // Critical Injury table parser; the other new categories have no table pass.
     // #362: fashion reads its style x slot price table in code; a complete parse needs no LLM pass.
     const fashionMatrix = category === 'fashion' ? parseFashionMatrix(fashionSource) : undefined;
+    // #476 R-A6/R-S1: the Fashion Trend table is parsed once per run (the retry passes the first pass's map in).
+    const fashionTrend = category === 'fashion' ? (fashionTrendIn ?? parseFashionTrendTable(fashionSource)) : undefined;
     // #468: situational modifiers read their two-column table in code (never parseTableItems); a complete parse needs
     // no LLM pass, an incomplete one sends the evidence chunks to the LLM.
     const situationalTable = category === 'situational-modifiers' && evidence ? parseSituationalModifierTable(markdown) : undefined;
@@ -3525,11 +3667,16 @@ export class GameDataExtractor {
           : {
             keyFn: meaningItemKey, dedupeTableRows: true, tableCost: true, armorTableRules: category === 'armor',
             ...(category === 'weapons' ? { tableWins: weaponTableWins } : {}),
+            ...(category === 'vehicles' ? { tableWins: vehicleTableWins } : {}),
           };
     // #475 A7: a repeated weapon row's later copy (e.g. the one carrying the alt-fire line) fills the first copy.
     if (category === 'weapons') tableItems = mergeRepeatedWeaponRows(tableItems);
     // #475 A8/S1: alt_fire/ammo_type/melee_class/counterpart come only from the table (or an exotic's counterpart).
-    const llmRows = category === 'weapons' ? llmDeduplicated.map(stripLlmWeaponFacts) : llmDeduplicated;
+    // #476 AS9: vehicle numbers and demon_stats come only from printed tables (gear: a row can route to either).
+    const llmRows = category === 'weapons' ? llmDeduplicated.map(stripLlmWeaponFacts)
+      : category === 'vehicles' || category === 'programs' || category === 'gear'
+        ? llmDeduplicated.map(r => stripLlmTableFacts(category, r))
+        : llmDeduplicated;
     const { merged: deduplicated, tableOnlyCount, truncatedCount } =
       this.mergeTableAndLlmItems(tableItems, llmRows, maxItemsPerCategory, mergeOptions);
 
@@ -3541,8 +3688,12 @@ export class GameDataExtractor {
 
     // Every path (table and LLM rows): stripProtoKeys -> stripConfidence -> deriveFields -> validateItems.
     const protoSafe = deduplicated.map(item => (isPlainObject(item) ? stripProtoKeys(item) : item));
-    const stripped = this.stripConfidence(protoSafe);
-    const { items: derivedRows, derivedFields: ruleFields } = deriveFields(category, stripped, x2Names);
+    const confidenceFree = this.stripConfidence(protoSafe);
+    // #476 AS6: the printed Fashion Trend words win over the LLM's for every row of a style the table lists.
+    const trend = fashionTrend && fashionTrend.size > 0 ? applyFashionTrend(confidenceFree, fashionTrend) : undefined;
+    const stripped = trend?.rows ?? confidenceFree;
+    const { items: derivedRows, derivedFields: rule } = deriveFields(category, stripped, x2Names);
+    const ruleFields = trend?.applied ? [...rule, 'style_descriptors'] : rule;
     // #475: exotics take their counterpart's missing stats and their printed quality; the LLM hints are removed.
     const weaponsFinish = category === 'weapons' ? finishWeaponRows(derivedRows, this.weaponCandidates(sourceName)) : undefined;
     const derived = weaponsFinish?.rows ?? derivedRows;
@@ -3635,7 +3786,11 @@ export class GameDataExtractor {
       ...(unresolvedCounterpartNames.length > 0 ? { unresolved_counterpart_names: unresolvedCounterpartNames } : {}),
     };
 
-    return { metadata, items: valid, ...(fashionMatrix?.complete === true ? { tableOwned: true as const } : {}) };
+    return {
+      metadata, items: valid,
+      ...(fashionMatrix?.complete === true ? { tableOwned: true as const } : {}),
+      ...(fashionTrend && fashionTrend.size > 0 ? { fashionTrend } : {}),
+    };
   }
 
   /**

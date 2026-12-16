@@ -198,7 +198,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   }, [filteredFashion, fashionCols]);
   const fashionGridTemplate = `160px repeat(${fashionCols.length}, minmax(80px, 1fr))`;
 
-  // style → joined descriptor string (e.g. "Homeless · Ragged")
+  // style → joined descriptor string (e.g. "Shiny · Loud")
   const fashionDescriptors = useMemo(() => {
     const map = Object.create(null) as Record<string, string>;
     fashionCatalog.forEach((f) => {

@@ -18,6 +18,9 @@ import {
   hasEvidence,
   parseCriticalInjuryTables,
   parseFashionMatrix,
+  parseFashionTrendTable,
+  applyFashionTrend,
+  FASHION_TREND_MAX_ENTRIES,
   WEAPON_CELL_MAX_CHARS,
   ammoTypeFromKind,
   mergeRepeatedWeaponRows,
@@ -396,9 +399,15 @@ describe('deriveFields programs (#261, slot rule PDF p.371)', () => {
   });
 
   it('stats are removed from non-combat types and announced only when one was removed', () => {
-    const demon = one({ name: 'Synthetic Demon', type: 'demon', cost: 1000, availability: 'expensive', stats: { rez: 15 } });
+    const demonStats = { rez: 9, interface: 2, net_actions: 1, combat_number: 11 };
+    const demon = one({ name: 'Synthetic Demon', type: 'demon', cost: 1000, availability: 'expensive', stats: { rez: 15 }, slot_cost: 1, demon_stats: demonStats });
     expect(demon.item.stats).toBeUndefined();
+    // #476 AS11: a Demon keeps its printed demon_stats and loses any slot_cost
+    expect(demon.item.demon_stats).toEqual(demonStats);
+    expect(Object.hasOwn(demon.item, 'slot_cost')).toBe(false);
     expect(demon.derivedFields).toContain('stats');
+    expect(demon.derivedFields).toContain('slot_cost');
+    expect(one({ name: 'Synthetic Demon', type: 'demon', cost: 1000, availability: 'expensive' }).derivedFields).not.toContain('slot_cost');
     const deck = one({ name: 'Synthetic Deck', type: 'cyberdeck', cost: 100, availability: 'premium' });
     expect(deck.derivedFields).not.toContain('stats');
   });
@@ -465,14 +474,14 @@ describe('parseFashionMatrix (#362, Core Rulebook p.103 / p.357 price table)', (
   const HIGH = '| 1,000eb (V. Expensive) | 500eb (Expensive) | 1,000eb (V. Expensive) | 5,000eb (Luxury) | 50,000eb (Luxury) | 1,000eb (V. Expensive) | 1,000eb (V. Expensive) | 1,000eb (V. Expensive) | 5,000eb (Luxury) |';
   // The Docling shape of p.103: style names split from or shifted across their price rows.
   const P103 = [HEAD, SEP,
-    `| Bag Lady Chic Homeless Ragged ${BAG}`,
+    `| Bag Lady Chic Dusty Frayed ${BAG}`,
     `| Gang Colors ${EMPTY}`,
-    `| Dangerous Violent Rebellious ${GANG}`,
+    `| Feral Loud Restless ${GANG}`,
     `| High Fashion ${EMPTY}`,
-    `| Exclusive Designer Couture ${HIGH}`,
+    `| Gilded Rare Tailored ${HIGH}`,
     '', 'Prose.'].join('\n');
 
-  it('one row per style x slot; a style split from its price row takes the empty row before it; "Dangerous" is not a style', () => {
+  it('one row per style x slot; a style split from its price row takes the empty row before it; "Feral" is not a style', () => {
     const { rows, complete } = parseFashionMatrix(P103);
     expect(complete).toBe(true);
     expect(rows).toHaveLength(27);
@@ -482,8 +491,8 @@ describe('parseFashionMatrix (#362, Core Rulebook p.103 / p.357 price table)', (
     expect(rows.find(r => r.name === 'High Fashion Bottoms')).toMatchObject({ cost: 1000, availability: 'very_expensive' });
   });
 
-  it('a word shifted from the row above ("Modular Bohemian ...", "Athleticism Nomad Leathers ...") keeps the row style', () => {
-    const md = [HEAD, SEP, `| Modular Bohemian Folksy Retro ${GANG}`, `| Athleticism Nomad Leathers Western ${GANG}`].join('\n');
+  it('a word shifted from the row above ("Snapjoint Bohemian ...", "Sprinter Nomad Leathers ...") keeps the row style', () => {
+    const md = [HEAD, SEP, `| Snapjoint Bohemian Driftwood Patchy ${GANG}`, `| Sprinter Nomad Leathers Dustbowl ${GANG}`].join('\n');
     const { rows, complete } = parseFashionMatrix(md);
     expect(complete).toBe(true);
     expect([...new Set(rows.map(r => r.style))]).toEqual(['Bohemian', 'Nomad Leathers']);
@@ -491,7 +500,7 @@ describe('parseFashionMatrix (#362, Core Rulebook p.103 / p.357 price table)', (
 
   it('the repeated table adds nothing; a repeat with another price is not complete', () => {
     expect(parseFashionMatrix(`${P103}\n\n${P103}`).rows).toHaveLength(27);
-    const other = P103.replace('| Bag Lady Chic Homeless Ragged | 20eb', '| Bag Lady Chic Homeless Ragged | 30eb');
+    const other = P103.replace('| Bag Lady Chic Dusty Frayed | 20eb', '| Bag Lady Chic Dusty Frayed | 30eb');
     expect(parseFashionMatrix(`${P103}\n\n${other}`).complete).toBe(false);
   });
 
@@ -500,6 +509,65 @@ describe('parseFashionMatrix (#362, Core Rulebook p.103 / p.357 price table)', (
     expect(parseFashionMatrix([HEAD, SEP, `| Bohemian ${GANG.replace('50eb (Costly)', 'see p.12')}`].join('\n')).complete).toBe(false);
     expect(parseFashionMatrix([HEAD, SEP, `| Bohemian | 50eb (Costly) | 20eb (Everyday) |`].join('\n')).complete).toBe(false);
     expect(parseFashionMatrix('| Name | Cost |\n|---|---|\n| Kevlar | 50eb (Costly) |')).toEqual({ rows: [], complete: false });
+  });
+});
+
+// ── #476 Fashion Trend table (invented header, styles' words invented) ───────
+describe('#476 parseFashionTrendTable', () => {
+  const HEAD = '| [EXAMPLE] Trend | Style Words |';
+  const SEP = '|---|---|';
+  const trend = (rows: string[]) => [HEAD, SEP, ...rows].join('\n');
+
+  it('reads one entry per style: whitespace words, comma words (hyphens kept); sub-row and empty cells add nothing', () => {
+    const out = parseFashionTrendTable(trend([
+      '| Style | |', '| Bohemian | Shiny Loud Brash |', '| Urban Flash | Quiet, Neat, Sharp-Edged |', '| | Orphan Words |',
+    ]));
+    expect([...out.entries()]).toEqual([
+      ['bohemian', ['Shiny', 'Loud', 'Brash']],
+      ['urbanflash', ['Quiet', 'Neat', 'Sharp-Edged']],
+    ]);
+  });
+
+  it('the first table wins on a repeated style; a header without a separator is not a table', () => {
+    const md = `${trend(['| Bohemian | Shiny Loud Brash |'])}\n\n${trend(['| Bohemian | Other Words Here |'])}`;
+    expect(parseFashionTrendTable(md).get('bohemian')).toEqual(['Shiny', 'Loud', 'Brash']);
+    expect(parseFashionTrendTable(`${HEAD}\n| Bohemian | Shiny Loud Brash |`).size).toBe(0);
+    expect(parseFashionTrendTable('| Name | Words |\n|---|---|\n| Bohemian | Shiny |').size).toBe(0);
+  });
+
+  it('bounds: descriptor cell capped to 200 before the split (<= 20 words); a 150-char style is skipped', () => {
+    const words = Array.from({ length: 200 }, (_, i) => `w${i}`).join(' '); // > 200 chars, many words
+    const long = parseFashionTrendTable(trend([`| Bohemian | ${'a'.repeat(1000)} |`, `| Urban Flash | ${words} |`]));
+    expect(long.get('bohemian')).toEqual(['a'.repeat(200)]);
+    expect(long.get('urbanflash')!.length).toBe(20);
+    expect(long.get('urbanflash')!.join(' ').length).toBeLessThanOrEqual(200);
+    expect(parseFashionTrendTable(trend([`| ${'S'.repeat(150)} | Shiny |`])).size).toBe(0);
+  });
+
+  it('(R-S1) a line over 1024 chars is skipped; at most FASHION_TREND_MAX_ENTRIES entries; hostile input is empty', () => {
+    const over = parseFashionTrendTable(trend([`| Bohemian | Shiny ${' '.repeat(1100)} |`, '| Urban Flash | Neat |']));
+    expect(over.has('bohemian')).toBe(false);
+    expect(over.get('urbanflash')).toEqual(['Neat']);
+    const letters = (n: number) => n.toString(26).split('').map(d => String.fromCharCode(97 + parseInt(d, 26))).join('');
+    const many = parseFashionTrendTable(trend(Array.from({ length: 5000 }, (_, i) => `| Style ${letters(i)} | Shiny |`)));
+    expect(FASHION_TREND_MAX_ENTRIES).toBe(100);
+    expect(many.size).toBe(100);
+    expect(parseFashionTrendTable('| a |'.repeat(5000)).size).toBe(0);
+  });
+
+  it('applyFashionTrend: rows of a listed style get a copy of the words; other rows and the input are unchanged', () => {
+    const map = parseFashionTrendTable(trend(['| Bohemian | Shiny Loud Brash |']));
+    const rows = [{ name: 'Bohemian Hats', style: 'Bohemian', style_descriptors: ['X'] }, { name: 'Urban Flash Hats', style: 'Urban Flash' }, 'junk'];
+    const before = JSON.stringify(rows);
+    const { rows: out, applied } = applyFashionTrend(rows, map);
+    expect(applied).toBe(true);
+    expect(out[0]).toEqual({ name: 'Bohemian Hats', style: 'Bohemian', style_descriptors: ['Shiny', 'Loud', 'Brash'] });
+    expect(out[1]).toBe(rows[1]);
+    expect(out[2]).toBe('junk');
+    expect(JSON.stringify(rows)).toBe(before);
+    (out[0] as { style_descriptors: string[] }).style_descriptors.push('Y');
+    expect(map.get('bohemian')).toEqual(['Shiny', 'Loud', 'Brash']);
+    expect(applyFashionTrend([{ style: 'Urban Flash' }], map).applied).toBe(false);
   });
 });
 

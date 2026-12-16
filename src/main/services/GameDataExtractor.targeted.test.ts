@@ -96,9 +96,9 @@ describe('targeted re-extract (real fs)', () => {
     const head = '|  | Bottoms | Top | Jacket | Footwear | Jewelry | Mirrorshades | Glasses | Contact Lenses | Hats |';
     const cells = ' 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) |';
     await fs.writeFile(stagingPath, ['## Fashion', '', head, '|---|---|---|---|---|---|---|---|---|---|',
-      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Dangerous Violent Rebellious |${cells}`].join('\n'), 'utf-8');
+      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Feral Loud Restless |${cells}`].join('\n'), 'utf-8');
     const asked: string[] = [];
-    const llm = createRoutedLlm(c => { asked.push(c); return c === 'fashion' ? [{ name: 'Dangerous Hats', category: 'Hats', style: 'Dangerous', cost: 10, availability: 'cheap' }] : []; });
+    const llm = createRoutedLlm(c => { asked.push(c); return c === 'fashion' ? [{ name: 'Feral Hats', category: 'Hats', style: 'Feral', cost: 10, availability: 'cheap' }] : []; });
     await extract(['fashion', 'programs'], llm);
     const out = await readOutput();
     expect(asked).not.toContain('fashion');
@@ -111,26 +111,26 @@ describe('targeted re-extract (real fs)', () => {
     const head = '|  | Bottoms | Top | Jacket | Footwear | Jewelry | Mirrorshades | Glasses | Contact Lenses | Hats |';
     const cells = ' 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 50eb (Costly) | 20eb (Everyday) | 20eb (Everyday) | 10eb (Cheap) | 10eb (Cheap) |';
     const table = ['## Fashion', '', head, '|---|---|---|---|---|---|---|---|---|---|',
-      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Dangerous Violent Rebellious |${cells}`].join('\n');
-    const routed = { name: 'Dangerous Hats', category: 'Fashion', style: 'Dangerous', cost: 10, availability: 'cheap' };
+      '| Gang Colors |  |  |  |  |  |  |  |  |  |', `| Feral Loud Restless |${cells}`].join('\n');
+    const routed = { name: 'Feral Hats', category: 'Fashion', style: 'Feral', cost: 10, availability: 'cheap' };
     const llm = () => createRoutedLlm(c => (c === 'gear' ? [routed, { name: 'Synthetic Rope', category: 'Gear', cost: 20, availability: 'everyday' }] : []));
 
     await fs.writeFile(stagingPath, `${table}\n\n## Gear\nGear list. Cost: 20eb.`, 'utf-8');
     await extract(['gear', 'fashion'], llm());
     const out = await readOutput();
     expect(out.fashion).toHaveLength(9);
-    expect(out.fashion.some((r: any) => r.style === 'Dangerous')).toBe(false);
+    expect(out.fashion.some((r: any) => r.style === 'Feral')).toBe(false);
     expect(out.gear.map((r: any) => r.name)).toEqual(['Synthetic Rope']);
     expect(out.extraction_metadata.fashion).toMatchObject({ status: 'success', count: 9 });
     expect(out.extraction_metadata.fashion.tableOwned).toBeUndefined();
     expect(out.extraction_metadata.gear.dropped_routing_items).toEqual([
-      expect.objectContaining({ name: 'Dangerous Hats', target: 'fashion', ajv_errors: 'fashion owned by its price table' }),
+      expect.objectContaining({ name: 'Feral Hats', target: 'fashion', ajv_errors: 'fashion owned by its price table' }),
     ]);
 
     await fs.rm(outputPath, { force: true });
     await fs.writeFile(stagingPath, '## Gear\nGear list. Cost: 20eb.', 'utf-8');
     await extract(['gear', 'fashion'], llm());
-    expect((await readOutput()).fashion.map((r: any) => r.name)).toEqual(['Dangerous Hats']);
+    expect((await readOutput()).fashion.map((r: any) => r.name)).toEqual(['Feral Hats']);
   });
 
   it('(#362) the programs pass never keeps a Bodyweight Suit or a cyberarm cyberdeck option', async () => {
@@ -147,7 +147,7 @@ describe('targeted re-extract (real fs)', () => {
   // #358: the upgrade stamp is written only when the run covers what the file still needs (existingExpansion() has no
   // lifepath entry, so it predates #260 and needs ['lifepath']).
   it('(#358) a skills-only run on a pre-#260 file keeps it unstamped; a lifepath run and a full run stamp it', async () => {
-    expect(UPGRADE_VERSION).toBe(7);
+    expect(UPGRADE_VERSION).toBe(8);
     await fs.writeFile(outputPath, JSON.stringify(existingExpansion()), 'utf-8');
     await extract(['skills']);
     expect((await readOutput()).extraction_metadata).not.toHaveProperty('upgrade_version');
@@ -210,7 +210,7 @@ describe('targeted re-extract (real fs)', () => {
 
     const ok = await run(c => (c === 'weapons' ? [{ ...OLD, name: 'Fresh Pistol', hands: 1 }] : []));
     expect(ok.weapons.map((w: { name: string }) => w.name)).toEqual(['Fresh Pistol']);
-    expect(ok.extraction_metadata.upgrade_version).toBe(7);
+    expect(ok.extraction_metadata.upgrade_version).toBe(UPGRADE_VERSION);
     expect(upgradeCategories(ok, UPGRADE_VERSION, slug)).toEqual([]);
 
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -218,6 +218,57 @@ describe('targeted re-extract (real fs)', () => {
     expect(failed.weapons).toEqual([OLD]);
     expect(failed.extraction_metadata.weapons.carried_from_snapshot).toBe(true);
     expect(failed.extraction_metadata.upgrade_version).toBe(6);
+  });
+
+  // #476 (R-A2): the UPGRADE_VERSION 8 signals are Core-only, so this run writes the Core slug's own files.
+  describe('(#476) a Core fashion+programs+vehicles upgrade run', () => {
+    const CORE = 'cyberpunk-red';
+    const corePaths = { staging: path.join(STAGING, `${CORE}.md`), output: path.join(EXPANSIONS, `${CORE}.json`) };
+    const HAT = { name: '[EXAMPLE] Bohemian Hats', category: 'Hats', style: 'Bohemian', cost: 10, availability: 'cheap' };
+    const SLED = { name: '[EXAMPLE] Hover Sled', seats: 2, cost: 30000, availability: 'super_luxury' };
+    const GREMLIN = { name: '[EXAMPLE] Gremlin', type: 'demon', cost: 1000, availability: 'very_expensive', effect: 'x' };
+    const coreFile = () => {
+      const file = existingExpansion({ sourcebook: CORE, fashion: [HAT], vehicles: [SLED], programs: [GREMLIN] });
+      Object.assign(file.extraction_metadata, {
+        fashion: { status: 'success', count: 1 }, vehicles: { status: 'success', count: 1 },
+        programs: { status: 'success', count: 1 }, lifepath: { status: 'success', count: 0 },
+        'situational-modifiers': { status: 'success', count: 0 }, upgrade_version: 7,
+      });
+      return file;
+    };
+    const run = async (responder: (c: string) => unknown) => {
+      await fs.writeFile(corePaths.output, JSON.stringify(coreFile()), 'utf-8');
+      await new GameDataExtractor(createMockDb() as any, createRoutedLlm(responder as (c: string) => unknown[]) as any)
+        .extract(VALID_UUID, corePaths.staging, ['fashion', 'programs', 'vehicles'], undefined, { keepSnapshotOnFailure: true });
+      return JSON.parse(await fs.readFile(corePaths.output, 'utf-8'));
+    };
+    const fresh = (c: string): unknown[] => {
+      if (c === 'fashion') return [{ ...HAT, name: '[EXAMPLE] Fresh Hats' }];
+      if (c === 'vehicles') return [{ ...SLED, name: '[EXAMPLE] Fresh Sled' }];
+      if (c === 'programs') return [{ ...GREMLIN, name: '[EXAMPLE] Fresh Gremlin' }];
+      return [];
+    };
+    beforeEach(async () => { await fs.writeFile(corePaths.staging, SKILL_DOC, 'utf-8'); });
+    afterEach(async () => {
+      await fs.rm(corePaths.staging, { force: true });
+      await fs.rm(corePaths.output, { force: true });
+    });
+
+    it('needs the three categories before; a covering run stamps 8 even with no table to read (no loop)', async () => {
+      expect(upgradeCategories(coreFile(), 8, CORE)).toEqual(['fashion', 'programs', 'vehicles']);
+      const after = await run(fresh);
+      expect(after.vehicles.map((v: { name: string }) => v.name)).toEqual(['[EXAMPLE] Fresh Sled']);
+      expect(after.extraction_metadata.upgrade_version).toBe(8);
+      expect(upgradeCategories(after, 8, CORE)).toEqual([]);
+    });
+
+    it('a failed vehicles answer keeps the previous rows and leaves the stamp unwritten', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const after = await run(c => (c === 'vehicles' ? { not: 'an array' } : fresh(c)));
+      expect(after.vehicles).toEqual([SLED]);
+      expect(after.extraction_metadata.vehicles.carried_from_snapshot).toBe(true);
+      expect(after.extraction_metadata.upgrade_version).toBe(7);
+    });
   });
 
   it('(#358) an upgrade run keeps the previous items when a category comes back empty', async () => {

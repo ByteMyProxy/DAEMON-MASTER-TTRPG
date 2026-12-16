@@ -7,8 +7,9 @@
 export const FASHION_SLOTS = ['Bottoms', 'Top', 'Jacket', 'Footwear', 'Jewelry', 'Mirrorshades', 'Glasses', 'Contact Lenses', 'Hats'] as const;
 
 /**
- * #362: the 10 Core Rulebook clothing styles (PDF p.103 Fashion Trend table, p.357 price table, Lifepath p.47). The
- * words after each style in the price table describe it; they are not styles.
+ * #362: the 10 Core Rulebook clothing styles (PDF p.329 Fashion Trend table, p.103/p.357 price table, Lifepath p.47).
+ * The words after each style in the price table describe it; they are not styles (#476: the descriptor words are read
+ * from the p.329 trend table into `style_descriptors`).
  */
 export const CORE_FASHION_STYLES = [
   'Bag Lady Chic', 'Gang Colors', 'Generic Chic', 'Bohemian', 'Leisurewear',

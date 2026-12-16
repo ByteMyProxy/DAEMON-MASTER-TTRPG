@@ -94,7 +94,7 @@ router.post('/sync-gamedata', async (req: Request, res: Response, next: NextFunc
 });
 
 // POST /api/admin/audit-gamedata
-// Retrospective LLM audit of stored game data against sourcebook RAG.
+// After-the-fact LLM audit of stored game data against sourcebook RAG.
 // Compares rule-critical text fields (effect, description, notes) against ChromaDB chunks
 // to detect paraphrasing or condensation introduced during extraction.
 // SEC: Reuses SYNC_GAMEDATA_CATEGORIES allowlist. Reads category/offset/limit from req.body.

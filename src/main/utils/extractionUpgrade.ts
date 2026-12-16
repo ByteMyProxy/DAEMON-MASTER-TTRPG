@@ -37,7 +37,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   spellings count as one name (#311, UPGRADE_VERSION 4);
  * - `armor` when a Bodyweight Suit row is not `is_set: true` (#379, UPGRADE_VERSION 2);
  * - `fashion` (Core Rulebook only) when a row's `style` is not one of the 10 CORE_FASHION_STYLES (#362, UPGRADE_VERSION 3:
- *   an LLM run read the "Dangerous Violent Rebellious" description as an 11th style; the table pass costs no LLM call);
+ *   an LLM run read a descriptor-only row as an 11th style; the table pass costs no LLM call);
  * - `lifepath` when `canonicaliseRoleTables` would change its rows (#419, UPGRADE_VERSION 5: one printed role table
  *   under two slugs, or two printed tables under one slug);
  * - `situational-modifiers` (Core Rulebook only) when the metadata has no own entry for it (#468, UPGRADE_VERSION 6;
@@ -47,6 +47,9 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  *   typed melee/ranged and no row has an own `hands`, `melee_class`, `ammo_type` or `alt_fire` (#475, UPGRADE_VERSION 7:
  *   the table pass now keeps every printed column and exotics take their counterpart's stats). A weapons-only run has
  *   no gear, so the #357 claims are unaffected.
+ * - (Core Rulebook only, #476, UPGRADE_VERSION 8) `fashion` when it has rows and none has an own `style_descriptors`
+ *   (the trend table pass; no LLM call when the price matrix is complete); `vehicles` when it has rows and none has an
+ *   own `sdp`; `programs` when a `demon` row exists and no row has an own `demon_stats`. No gear signal.
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -95,6 +98,19 @@ export function upgradeCategories(
   const coreStyles: ReadonlySet<string> = new Set(CORE_FASHION_STYLES);
   if (sourceName === CORE_SLUG && rows('fashion').some(r => isRecord(r) && !coreStyles.has(String(own(r, 'style'))))) {
     needs.add('fashion');
+  }
+
+  if (sourceName === CORE_SLUG) {
+    const lacks = (c: CatalogCategory, field: string): boolean => {
+      const list = rows(c).filter(isRecord);
+      return list.length > 0 && !list.some(r => Object.hasOwn(r, field));
+    };
+    if (lacks('fashion', 'style_descriptors')) needs.add('fashion');
+    if (lacks('vehicles', 'sdp')) needs.add('vehicles');
+    const programs = rows('programs').filter(isRecord);
+    if (programs.some(r => own(r, 'type') === 'demon') && !programs.some(r => Object.hasOwn(r, 'demon_stats'))) {
+      needs.add('programs');
+    }
   }
 
   if (rows('armor').some(r => isRecord(r) && isBodyweightSuit(r) && own(r, 'is_set') !== true)) needs.add('armor');

@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { apiClient, ApiError } from '@/lib/api';
 import { CREATION_ERRORS } from '@shared/schemas/moneyLimits';
+import { VEHICLE_ERRORS } from '@shared/data/vehicles';
 import type { LibraryCharacter, CyberpunkCharacter } from '@shared/types/character';
+
+/** #473/#476 (C4): fixed server texts a refused create shows as is (a Set of known texts; never a server message). */
+const CREATE_REFUSALS: ReadonlySet<string> = new Set([CREATION_ERRORS.BUDGET, VEHICLE_ERRORS.PER_ROOM]);
 
 interface CharacterLibraryState {
   libraryCharacters: LibraryCharacter[];
@@ -40,9 +44,9 @@ export const useCharacterLibraryStore = create<CharacterLibraryState>((set, get)
       return created;
     } catch (err) {
       console.error('createCharacter:', err);
-      // #473: the server's fixed budget refusal is shown as is; any other failure keeps the generic text.
-      const budget = err instanceof ApiError && err.message === CREATION_ERRORS.BUDGET;
-      set({ error: budget ? CREATION_ERRORS.BUDGET : 'Failed to save character. Please try again.', loading: false });
+      // #473/#476: the server's fixed creation refusals are shown as is; any other failure keeps the generic text.
+      const known = err instanceof ApiError && CREATE_REFUSALS.has(err.message);
+      set({ error: known ? (err as ApiError).message : 'Failed to save character. Please try again.', loading: false });
       throw err;
     }
   },

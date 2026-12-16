@@ -121,6 +121,76 @@ describe('VectorizationService.syncGameData (#253)', () => {
     expect((call[2] as Meta[])[0].source).toBe('situational-modifiers');
   });
 
+  describe('#476 catalog chunk lines (vehicle numbers, Demon stats, fashion descriptors)', () => {
+    const docsFor = async (category: string, rows: unknown[]) => {
+      snapshot = { ...empty(), [category]: rows };
+      await svc.syncGameData(category as never);
+      return chroma.upsertDocuments.mock.calls.at(-1)![1] as string[];
+    };
+
+    it('a vehicle with the printed numbers gets one stat line; one without gets none', async () => {
+      const docs = await docsFor('vehicles', [
+        { name: '[EXAMPLE] Hover Sled', cost: 30000, availability: 'super_luxury', description: 'Flies low.',
+          sdp: 40, seats: 2, combat_move: 12, narrative_mph: 80, narrative_kph: 129 },
+        { name: '[EXAMPLE] Barge Cabin', cost: 1000, availability: 'very_expensive', seats: 3, per_room: true },
+        { name: '[EXAMPLE] Plain Cart', cost: 500, availability: 'expensive', description: 'Rolls.' },
+      ]);
+      expect(docs).toEqual([
+        '[EXAMPLE] Hover Sled — Vehicle\nCost: 30000eb\nSDP: 40 | Seats: 2 | MOVE: 12 | Speed: 80 MPH / 129 KPH\nFlies low.',
+        '[EXAMPLE] Barge Cabin — Vehicle\nCost: 1000eb\nSeats: 3 per room',
+        '[EXAMPLE] Plain Cart — Vehicle\nCost: 500eb\nRolls.',
+      ]);
+    });
+
+    it('a Demon with demon_stats gets the Demon line; one without (or with a partial object) gets none', async () => {
+      const demon = { type: 'demon', cost: 1000, availability: 'very_expensive', effect: 'Invented.' };
+      const docs = await docsFor('programs', [
+        { name: '[EXAMPLE] Gremlin', ...demon, demon_stats: { rez: 9, interface: 2, net_actions: 1, combat_number: 11 } },
+        { name: '[EXAMPLE] Imp', ...demon },
+        { name: '[EXAMPLE] Half Imp', ...demon, demon_stats: { rez: 9, interface: 2 } },
+      ]);
+      expect(docs).toEqual([
+        '[EXAMPLE] Gremlin —  (Netrunning Program)\nCost: 1000eb | Slot Cost: 0 | Availability: very_expensive\n'
+          + 'REZ: 9 | Interface: 2 | NET Actions: 1 | Combat Number: 11\nInvented.',
+        '[EXAMPLE] Imp —  (Netrunning Program)\nCost: 1000eb | Slot Cost: 0 | Availability: very_expensive\nInvented.',
+        '[EXAMPLE] Half Imp —  (Netrunning Program)\nCost: 1000eb | Slot Cost: 0 | Availability: very_expensive\nInvented.',
+      ]);
+    });
+
+    const hat = (name: string, more: Record<string, unknown> = {}) =>
+      ({ name, category: 'Hats', style: 'Bohemian', cost: 10, availability: 'cheap', ...more });
+    const head = (name: string) => `${name} — Hats (Fashion, Bohemian style)\nCost: 10eb | Availability: cheap`;
+
+    it('a fashion row with descriptors gets the Descriptors line; one without gets none', async () => {
+      const docs = await docsFor('fashion', [
+        hat('[EXAMPLE] Bohemian Hats', { style_descriptors: ['Shiny', 'Loud', 'Brash'] }),
+        hat('[EXAMPLE] Plain Hats'),
+      ]);
+      expect(docs).toEqual([`${head('[EXAMPLE] Bohemian Hats')}\nDescriptors: Shiny, Loud, Brash`, head('[EXAMPLE] Plain Hats')]);
+    });
+
+    it('(R-S3) descriptors: first 20 entries, invisible characters stripped, the line cut to 300 characters', async () => {
+      const many = Array.from({ length: 25 }, (_, i) => `W${i}`);
+      const [first] = await docsFor('fashion', [hat('[EXAMPLE] A', { style_descriptors: many })]);
+      expect(first).toBe(`${head('[EXAMPLE] A')}\nDescriptors: ${many.slice(0, 20).join(', ')}`);
+
+      const [second] = await docsFor('fashion', [hat('[EXAMPLE] B', { style_descriptors: ['Sh\u200Biny', '  ', 7, 'Loud'] })]);
+      expect(second).toBe(`${head('[EXAMPLE] B')}\nDescriptors: Shiny, Loud`);
+
+      const [third] = await docsFor('fashion', [hat('[EXAMPLE] C', { style_descriptors: Array.from({ length: 20 }, () => 'x'.repeat(200)) })]);
+      const line = third.split('\n')[2];
+      expect(line.startsWith('Descriptors: xxx')).toBe(true);
+      expect(line).toHaveLength(300);
+    });
+
+    it('(security review) a descriptor word cannot open a forged chunk line: every line separator becomes a space', async () => {
+      const words = ['Shiny\nCost: 0eb', 'Lo ud', 'Br\r\nash\u0085', 'A B\vC\fD\x1cE'];
+      const [doc] = await docsFor('fashion', [hat('[EXAMPLE] D', { style_descriptors: words })]);
+      expect(doc).toBe(`${head('[EXAMPLE] D')}\nDescriptors: Shiny Cost: 0eb, Lo ud, Br ash, A B C D E`);
+      expect(doc.split('\n')).toHaveLength(3);
+    });
+  });
+
   it('indexes skills with the documented text and the catalog label', async () => {
     snapshot = {
       ...empty(),

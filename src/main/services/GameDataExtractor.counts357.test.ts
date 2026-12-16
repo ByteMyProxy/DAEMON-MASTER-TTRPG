@@ -142,14 +142,14 @@ describe('spelling variants and prose mentions (#357)', () => {
     expect(names(written.gear)).toEqual(['Electric Guitar/ Other Instrument', 'Rope (60m/yd)', 'Tent and Camping Equipment']);
   });
 
-  it('vehicles: a plural prose row does not add a second Helicopter, and the table price (40,000eb) is kept', async () => {
-    const md = table('| Vehicle | SDP | Seats | Speed | Cost |', ['| Helicopter | 60 | 4 | 200 MPH | 40,000eb (Luxury) |']);
+  it('vehicles: a plural prose row does not add a second Sky Skiff, and the table price (12,000eb) is kept', async () => {
+    const md = table('| Vehicle | SDP | Seats | Speed | Cost |', ['| Sky Skiff | 30 | 4 | 200 MPH | 12,000eb (Luxury) |']);
     const written = await run(md, { vehicles: [
-      { name: 'Helicopter', cost: 40000, availability: 'luxury', seats: 4 },
-      { name: 'Helicopters', cost: 50000, availability: 'luxury', description: 'Tilt-rotor aircraft.' },
+      { name: 'Sky Skiff', cost: 12000, availability: 'luxury', seats: 4 },
+      { name: 'Sky Skiffs', cost: 50000, availability: 'luxury', description: 'Invented skiffs.' },
     ] });
-    expect(names(written.vehicles)).toEqual(['Helicopter']);
-    expect(written.vehicles[0].cost).toBe(40000);
+    expect(names(written.vehicles)).toEqual(['Sky Skiff']);
+    expect(written.vehicles[0].cost).toBe(12000);
   });
 
   it('a table row keeps its printed price and tier when the matching LLM row reports another', async () => {
