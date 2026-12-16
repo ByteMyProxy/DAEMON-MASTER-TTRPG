@@ -8,7 +8,8 @@ import { useCartStore } from '@/state/cartStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCyberwareLookup } from '@/hooks/useCyberwareLookup';
 import { FOUNDATION_SLOTS } from '@shared/utils/cyberware';
-import { readCyberware, foundationSlotSummary } from '@shared/data/cyberwareInstall';
+import { readCyberware, foundationSlotSummary, fitsFoundation, type CyberwareLookup } from '@shared/data/cyberwareInstall';
+import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { armorSections } from './armorSections';
 import { initialFoundationStep } from './initialFoundation';
 import { canAddPair } from './pairedAdd';
@@ -127,9 +128,11 @@ const VENUE_COLOR: Record<string, string> = {
 };
 
 /** One item row with click-to-expand detail panel */
-function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onToggle }: {
+function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onToggle, lookup }: {
   entry: CatalogEntry;
   characterId: string;
+  /** #477: derived cyberware prerequisites for the Requires line (never the raw `requires` text). */
+  lookup: CyberwareLookup;
   statLabel: string;
   remaining: number | null;
   isExpanded: boolean;
@@ -137,6 +140,8 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
 }) {
   const { wishlist, addToWishlist, removeFromWishlist, items: inventoryItems } = useInventoryStore();
   const openWindow = useWindowManagerStore((s) => s.openWindow);
+  const cwRules = isExpanded && entry.category === 'cyberware' ? lookup(entry.name) : undefined;
+  const requiresLabel = cwRules ? prereqLabel(cwRules) : '';
 
   const wishlistEntry = wishlist.find((w) => w.item_key === entry.itemKey);
   const isWishlisted = !!wishlistEntry;
@@ -293,9 +298,9 @@ function CatalogRow({ entry, characterId, statLabel, remaining, isExpanded, onTo
               <span className="text-text-muted/70">{entry.availability}</span>
             )}
           </div>
-          {entry.requires && (
+          {requiresLabel && (
             <p className="text-[10px] text-text-muted">
-              Requires: <span className="text-neon-cyan">{entry.requires}</span>
+              Requires: <span className="text-neon-cyan">{requiresLabel}</span>
             </p>
           )}
           {entry.description && (
@@ -404,11 +409,11 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
     if (!selectedFoundation) return [];
     return catalog.filter((e) =>
       e.category === 'cyberware'
-      && e.requires === selectedFoundation
+      && fitsFoundation(lookup, e.name, selectedFoundation)
       && (installFilter === 'all' || e.install === installFilter)
       && (search.trim() === '' || e.name.toLowerCase().includes(search.toLowerCase()))
     );
-  }, [catalog, selectedFoundation, installFilter, search]);
+  }, [catalog, selectedFoundation, installFilter, search, lookup]);
 
   const armorBySection = useMemo(() => armorSections(filtered), [filtered]);
 
@@ -572,6 +577,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                   key={entry.lineKey}
                   entry={entry}
                   characterId={characterId}
+                  lookup={lookup}
                   statLabel="HL"
                   remaining={remaining}
                   isExpanded={expandedItemKey === entry.lineKey}
@@ -625,6 +631,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                     <CatalogRow
                       entry={foundationCatalogEntry}
                       characterId={characterId}
+                      lookup={lookup}
                       statLabel="HL"
                       remaining={remaining}
                       isExpanded={expandedItemKey === foundationCatalogEntry.lineKey}
@@ -645,6 +652,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                       key={entry.lineKey}
                       entry={entry}
                       characterId={characterId}
+                      lookup={lookup}
                       statLabel="HL"
                       remaining={remaining}
                       isExpanded={expandedItemKey === entry.lineKey}
@@ -680,6 +688,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                           key={entry.lineKey}
                           entry={entry}
                           characterId={characterId}
+                          lookup={lookup}
                           statLabel={sectionStat}
                           remaining={remaining}
                           isExpanded={expandedItemKey === entry.lineKey}
@@ -698,6 +707,7 @@ export function CatalogBrowser({ characterId, initialCategory, initialSearch, in
                     key={entry.lineKey}
                     entry={entry}
                     characterId={characterId}
+                    lookup={lookup}
                     statLabel={statLabel}
                     remaining={remaining}
                     isExpanded={expandedItemKey === entry.lineKey}

@@ -51,6 +51,25 @@ describe('inventoryStore Humanity Loss actions (#292)', () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it('#477: installCyberware sends host only when it is given', async () => {
+    post.mockResolvedValue({ installed: { id: INV }, humanity: {} });
+    stubFetchInventory(0);
+    await useInventoryStore.getState().installCyberware(CHAR, INV, 'left', 'average', 'Cyberleg');
+    expect(post).toHaveBeenLastCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/install`, { side: 'left', choice: 'average', host: 'Cyberleg' });
+    await useInventoryStore.getState().installCyberware(CHAR, INV, 'left', 'average');
+    const body = post.mock.calls[post.mock.calls.length - 1][1] as Record<string, unknown>;
+    expect(body).toEqual({ side: 'left', choice: 'average' });
+    expect(Object.prototype.hasOwnProperty.call(body, 'host')).toBe(false);
+  });
+
+  it('#477: hlRoll sends host only when it is given', async () => {
+    post.mockResolvedValue({ needs_choice: false, average: 0 });
+    await useInventoryStore.getState().hlRoll(CHAR, INV, 'left', 'Cyberarm');
+    expect(post).toHaveBeenLastCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/hl-roll`, { side: 'left', host: 'Cyberarm' });
+    await useInventoryStore.getState().hlRoll(CHAR, INV);
+    expect(post).toHaveBeenLastCalledWith(`/api/inventory/${CHAR}/cyberware/${INV}/hl-roll`, {});
+  });
+
   it('therapy posts the kind, refetches and returns the result', async () => {
     const result = { kind: 'extreme', cost: 1000, dice: [1, 2, 3, 4], rolled: 10, restored: 10, humanity_before: 20, humanity_after: 30, max: 36, balance: 500 };
     post.mockResolvedValueOnce(result);

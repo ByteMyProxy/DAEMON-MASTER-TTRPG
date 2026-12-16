@@ -1684,7 +1684,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   install: 'mall' | 'clinic' | 'hospital';
   foundational?: boolean;
   slots_provided?: number;
-  requires?: string;     // Parent foundation name
+  requires?: string;     // Prerequisite text as printed (foundation, "A or B", STAT minimums, other cyberware); parsed at read time
   slot_cost?: number;
   paired?: boolean;
   meat_limb?: boolean;

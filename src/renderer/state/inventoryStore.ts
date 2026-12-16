@@ -77,9 +77,11 @@ interface InventoryState {
   /** Resolves to the server's warnings (e.g. 'two_handed_weapon'); [] when none. */
   setEquipped: (characterId: string, inventoryId: string, equipped: boolean, slot?: 'head' | 'body' | 'set' | 'shield') => Promise<string[]>;
   /** Server-held Humanity Loss roll before install (#292); the server keeps it until install or expiry. */
-  hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right') => Promise<HlRollResult>;
+  hlRoll: (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => Promise<HlRollResult>;
   /** Server-validated cyberware install (#288) with the Humanity Loss choice (#292); refetches the inventory afterwards. */
-  installCyberware: (characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average') => Promise<HlInstallSummary>;
+  installCyberware: (
+    characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average', host?: string,
+  ) => Promise<HlInstallSummary>;
   /** Humanity Loss therapy (#292); refetches the inventory and balance afterwards. */
   therapy: (characterId: string, kind: TherapyKind) => Promise<HumanityTherapyResult>;
   /** Uninstalls the item and its cascaded options (#288); refetches the inventory afterwards. */
@@ -217,11 +219,14 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     }
   },
 
-  hlRoll: async (characterId: string, inventoryId: string, side?: 'left' | 'right') => {
+  hlRoll: async (characterId: string, inventoryId: string, side?: 'left' | 'right', host?: string) => {
     try {
+      const body: { side?: 'left' | 'right'; host?: string } = {};
+      if (side) body.side = side;
+      if (host !== undefined) body.host = host;
       return await apiClient.post<HlRollResult>(
         `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/hl-roll`,
-        side ? { side } : {}
+        body
       );
     } catch (err) {
       console.error('[inventoryStore] hlRoll:', err);
@@ -229,12 +234,15 @@ export const useInventoryStore = create<InventoryState>((set, get) => ({
     }
   },
 
-  installCyberware: async (characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average') => {
+  installCyberware: async (
+    characterId: string, inventoryId: string, side?: 'left' | 'right', choice?: 'roll' | 'average', host?: string,
+  ) => {
     let res: { installed: InventoryItem; humanity: HlInstallSummary };
     try {
-      const body: { side?: 'left' | 'right'; choice?: 'roll' | 'average' } = {};
+      const body: { side?: 'left' | 'right'; choice?: 'roll' | 'average'; host?: string } = {};
       if (side) body.side = side;
       if (choice) body.choice = choice;
+      if (host !== undefined) body.host = host;
       res = await apiClient.post<{ installed: InventoryItem; humanity: HlInstallSummary }>(
         `/api/inventory/${encodeURIComponent(characterId)}/cyberware/${encodeURIComponent(inventoryId)}/install`,
         body

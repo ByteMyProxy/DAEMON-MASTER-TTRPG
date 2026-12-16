@@ -13,6 +13,7 @@ import {
   type CreationLookup, type ResolvedPurchase,
 } from './creationPurchases.js';
 import { ValidationError } from '../errors.js';
+import { makeCyberwareLookup } from './cyberwareInstall.js';
 import { VEHICLE_ERRORS, assertPurchasable } from './vehicles.js';
 import type { CyberpunkCharacter } from '../types/character.js';
 
@@ -331,5 +332,50 @@ describe('#476 R-S2: a per-room vehicle is never a creation purchase (C4)', () =
     expect(() => assertPurchasable({ item: { per_room: true }, catalogCategory: 'gear' })).not.toThrow();
     expect(() => assertPurchasable({ item: Object.create({ per_room: true }), catalogCategory: 'vehicles' })).not.toThrow();
     expect(VEHICLE_ERRORS.PER_ROOM).toBe('This vehicle is priced per room and cannot be bought yet');
+  });
+});
+
+describe('resolveCreationPurchases: cyberware STAT minimum (#477, R-S4)', () => {
+  const KIT = { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware', cost: 100, humanity_loss: '2' };
+  const FRAME = { name: '[EXAMPLE] Frame Omega', type: 'borgware', cost: 500, humanity_loss: '4', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' };
+  const ROWS = [SYN_CYBER_FOUNDATION, SYN_CYBER_SINGLE, KIT, FRAME];
+  const frameLookup: CreationLookup = (key) => {
+    const name = key.startsWith('cyberware:') ? key.slice('cyberware:'.length).toLowerCase() : undefined;
+    const item = name === undefined ? undefined : ROWS.find(r => r.name.toLowerCase() === name);
+    return item ? { item, catalogCategory: 'cyberware' } : lookup(key);
+  };
+  const rules = makeCyberwareLookup(ROWS);
+  const frameEntry = { name: FRAME.name, type: 'borgware', humanity_cost: 4, active: true, installed_in: 'Cyberarm:left' };
+  const stats = (BODY: unknown) => ({ INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, EMP: 5, BODY }) as never;
+
+  it.each([
+    ['BODY 7', stats(7)],
+    ['a string BODY', stats('9')],
+    ['no BODY', { EMP: 5 } as never],
+    ['no stats', undefined],
+  ])('%s: the frame is bought but seeded uninstalled with no install fields', (_label, s) => {
+    const [row] = resolveCreationPurchases(char({ stats: s, cyberware: [frameEntry as never] }), frameLookup, rules);
+    expect(row).toMatchObject({ key: `cyberware:${FRAME.name}`, price: 500, equipped: 0, slot: null });
+    const data = JSON.parse(row.itemJson) as Record<string, unknown>;
+    for (const k of ['active', 'location', 'installed_in']) expect(Object.prototype.hasOwnProperty.call(data, k)).toBe(false);
+  });
+
+  it('BODY 9: the frame is seeded installed with its install fields', () => {
+    const [row] = resolveCreationPurchases(char({ stats: stats(9), cyberware: [frameEntry as never] }), frameLookup, rules);
+    expect(row).toMatchObject({ price: 500, equipped: 1 });
+    expect(JSON.parse(row.itemJson)).toMatchObject({ active: true, installed_in: 'Cyberarm:left' });
+  });
+
+  it('without installRules the STAT is not checked (client pricing path)', () => {
+    const [row] = resolveCreationPurchases(char({ stats: stats(7), cyberware: [frameEntry as never] }), frameLookup);
+    expect(row.equipped).toBe(1);
+  });
+
+  it('a row without stat_min is unaffected by low stats', () => {
+    const [row] = resolveCreationPurchases(
+      char({ stats: stats(1), cyberware: [{ name: KIT.name, type: 'borgware', humanity_cost: 2, active: true } as never] }),
+      frameLookup, rules,
+    );
+    expect(row.equipped).toBe(1);
   });
 });

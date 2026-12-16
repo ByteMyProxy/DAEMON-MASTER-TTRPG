@@ -1,0 +1,154 @@
+/**
+ * Wizard cyberlimb and natural-limb helpers (issue #477). Pure: every rule comes from the shared derived install
+ * rules (`CyberwareLookup`), so the wizard counts slots and hosts the way the server's install engine does.
+ */
+import {
+  countByMeaning, fitsFoundation, foundationCapacity, limbKindOf, needsMet, optionSlotCost,
+  type CyberwareLookup, type LimbKind,
+} from '@shared/data/cyberwareInstall';
+import type { CharacterCyberware } from '@shared/types/character';
+import type { Cyberware } from '@shared/types/gamedata';
+import type { WizardState } from './wizardState';
+import { clampSlotCount } from './slotCount';
+
+type Side = 'left' | 'right';
+type Entry = string | CharacterCyberware;
+
+/** Fixed compliance text for an unmet prerequisite, an over-full natural limb or an over-full cyberlimb (no names). */
+export const CYBERWARE_PREREQ_ERROR = 'Cyberware prerequisites or placement not met';
+export const NATURAL_LIMB_FULL_TEXT = 'A natural limb holds only one piece of cyberware';
+export const BORGWARE_STAT_TEXT = 'Needs a higher STAT';
+export const BORGWARE_NEEDS_TEXT = 'Needs other cyberware first';
+
+/** Upper bound on the re-key lists a wizard action carries (the reducer also caps them). */
+export const REKEY_MAX = 20;
+
+/** `installed_in` key of the natural limb of a kind on a side. */
+export function naturalLimbKey(kind: LimbKind, side: Side): string {
+  return `natural-${kind}:${side}`;
+}
+
+function isEntry(c: Entry): c is CharacterCyberware {
+  return typeof c !== 'string';
+}
+
+/** Option slots a foundation block shows: the catalog value, else the `FOUNDATION_SLOTS` fallback (clamped for display). */
+export function blockCapacity(lookup: CyberwareLookup, foundationName: string): number {
+  return clampSlotCount(foundationCapacity(lookup(foundationName) ?? { name: foundationName }));
+}
+
+/** Slots an option takes in its host (derived rules; a catalog miss costs 1). */
+export function optionCost(lookup: CyberwareLookup, name: string): number {
+  const r = lookup(name);
+  return r === undefined ? 1 : optionSlotCost(r);
+}
+
+/** Slots used by a block's children. */
+export function usedSlotsIn(children: readonly CharacterCyberware[], lookup: CyberwareLookup): number {
+  return children.reduce((sum, c) => sum + optionCost(lookup, c.name), 0);
+}
+
+/** Catalog rows whose derived hosts include the foundation. */
+export function optionsFor(foundationName: string, catalog: readonly Cyberware[], lookup: CyberwareLookup): Cyberware[] {
+  return catalog.filter((c) => fitsFoundation(lookup, c.name, foundationName));
+}
+
+/** Catalog rows that may be the piece in a natural limb of this kind. */
+export function naturalLimbOptions(kind: LimbKind, catalog: readonly Cyberware[], lookup: CyberwareLookup): Cyberware[] {
+  return catalog.filter((c) => lookup(c.name)?.natural_limb === kind);
+}
+
+function nonStandardCount(entries: readonly Entry[], key: string, lookup: CyberwareLookup): number {
+  return entries.filter((c) => isEntry(c) && c.installed_in === key && lookup(c.name)?.standard_end !== true).length;
+}
+
+/** True when the natural limb already holds its one non-standard piece. */
+export function naturalLimbBlocked(kind: LimbKind, side: Side, cyberware: readonly Entry[], lookup: CyberwareLookup): boolean {
+  return nonStandardCount(cyberware, naturalLimbKey(kind, side), lookup) >= 1;
+}
+
+/**
+ * Names of a removed cyberlimb's children that move back to the natural limb: only pieces whose `natural_limb` is the
+ * limb's kind; every standard end plus at most one non-standard piece (the earliest; none when the natural limb
+ * already holds one). Everything else is removed with the limb.
+ */
+export function rekeyNaturalOnRemove(
+  foundationName: string, side: Side, cyberware: readonly Entry[], lookup: CyberwareLookup,
+): string[] {
+  const kind = limbKindOf(foundationName);
+  if (kind === undefined) return [];
+  const key = `${foundationName}:${side}`;
+  let pieceTaken = nonStandardCount(cyberware, naturalLimbKey(kind, side), lookup) >= 1;
+  const out: string[] = [];
+  for (const c of cyberware) {
+    if (out.length >= REKEY_MAX) break;
+    if (!isEntry(c) || c.installed_in !== key) continue;
+    const r = lookup(c.name);
+    if (r?.natural_limb !== kind) continue;
+    if (r.standard_end === true) out.push(c.name);
+    else if (!pieceTaken) {
+      out.push(c.name);
+      pieceTaken = true;
+    }
+  }
+  return out;
+}
+
+/** Names of the natural-limb entries (same kind and side) that move into a cyberlimb being added. */
+export function rekeyIntoLimbOnAdd(
+  foundationName: string, side: Side, cyberware: readonly Entry[], _lookup: CyberwareLookup,
+): string[] {
+  const kind = limbKindOf(foundationName);
+  if (kind === undefined) return [];
+  const key = naturalLimbKey(kind, side);
+  return cyberware.filter(isEntry).filter((c) => c.installed_in === key).slice(0, REKEY_MAX).map((c) => c.name);
+}
+
+/**
+ * Why a row cannot be taken yet: `'stat'` (a STAT minimum the build's own `character.stats` does not meet; integers
+ * only), `'needs'` (other cyberware not selected, counted by meaning key; or unreadable prerequisite text), else null.
+ */
+export function borgwareBlockReason(
+  row: { name: string }, state: WizardState, lookup: CyberwareLookup,
+): 'stat' | 'needs' | null {
+  const r = lookup(row.name);
+  if (r === undefined) return null;
+  if (r.requires_unreadable === true) return 'needs';
+  const stats = (state.character.stats ?? {}) as Readonly<Record<string, unknown>>;
+  for (const { stat, min } of r.stat_min ?? []) {
+    const v = Object.hasOwn(stats, stat) ? stats[stat] : undefined;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min) return 'stat';
+  }
+  if (r.needs !== undefined) {
+    const names = (state.character.cyberware ?? []).map((c) => (isEntry(c) ? c.name : c));
+    if (!needsMet(r.needs, countByMeaning(names))) return 'needs';
+  }
+  return null;
+}
+
+/** Fixed text for a block reason. */
+export function blockReasonText(reason: 'stat' | 'needs'): string {
+  return reason === 'stat' ? BORGWARE_STAT_TEXT : BORGWARE_NEEDS_TEXT;
+}
+
+/**
+ * Number of placement/prerequisite problems in a build: each entry with a block reason, each natural limb holding
+ * more than one non-standard piece, and each cyberlimb whose children cost more than its capacity.
+ */
+export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLookup): number {
+  const entries = (state.character.cyberware ?? []).filter(isEntry);
+  let n = 0;
+  for (const c of entries) if (borgwareBlockReason(c, state, lookup) !== null) n += 1;
+  for (const kind of ['arm', 'leg'] as const) {
+    for (const side of ['left', 'right'] as const) {
+      if (nonStandardCount(entries, naturalLimbKey(kind, side), lookup) > 1) n += 1;
+    }
+  }
+  for (const c of entries) {
+    if (c.location === undefined || limbKindOf(c.name) === undefined) continue;
+    const key = `${c.name}:${c.location}`;
+    const children = entries.filter((e) => e.installed_in === key);
+    if (usedSlotsIn(children, lookup) > foundationCapacity(lookup(c.name) ?? { name: c.name })) n += 1;
+  }
+  return n;
+}

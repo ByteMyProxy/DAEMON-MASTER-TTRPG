@@ -107,7 +107,8 @@ describe('cyberwareInstall: sides and slots', () => {
       row('grip', 'Subdermal Grip', 0, null),
     ], lookup);
     expect(foundationInstances(withLink).find(f => f.key === 'Neural Link')!.used).toBe(0);
-    expect(validateInstall(withLink, 'grip', 'left')).toEqual({ ok: true, side: 'left' });
+    // #477: a cyberlimb placement reports its host (the server writes it to item_data.installed_in).
+    expect(validateInstall(withLink, 'grip', 'left')).toEqual({ ok: true, side: 'left', host: 'Cyberarm' });
 
     const after = readCyberware([
       row('arm-l', 'Cyberarm', 1, 'left'),
@@ -177,19 +178,24 @@ describe('cyberwareInstall: sides and slots', () => {
     expect(validateInstall(states, 'tele-b', 'right')).toEqual({ ok: true, side: 'right' });
   });
 
-  it('a Cyberarm cannot be installed over natural-limb options that exceed its capacity', () => {
+  // #477 (replaces the pre-#477 two-options-on-one-meat-arm case): a natural limb holds one piece, and the
+  // natural pieces of a side move into a Cyberarm installed there, so they must fit its slots.
+  it('a Cyberarm cannot be installed over a natural-limb option that exceeds its capacity', () => {
     const limbLookup = makeCyberwareLookup([
       { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
-      { name: 'Limb Option A', requires: 'Cyberarm', meat_limb: true, slot_cost: 2 },
-      { name: 'Limb Option B', requires: 'Cyberarm', meat_limb: true, slot_cost: 3 },
+      { name: 'Limb Option A', type: 'cyberlimbs', meat_limb: true, limb_type: 'arm', slot_cost: 5 },
+      { name: 'Limb Option B', type: 'cyberlimbs', meat_limb: true, limb_type: 'arm', slot_cost: 1 },
     ]);
-    const states = readCyberware([
-      row('opt-a', 'Limb Option A', 1, 'left'),
-      row('opt-b', 'Limb Option B', 1, 'left'),
-      row('arm', 'Cyberarm', 0, null),
-    ], limbLookup);
+    const states = readCyberware([row('opt-a', 'Limb Option A', 1, 'left'), row('arm', 'Cyberarm', 0, null)], limbLookup);
     expect(validateInstall(states, 'arm', 'left')).toEqual({ ok: false, reason: 'limb_options_overflow' });
     expect(validateInstall(states, 'arm', 'right')).toEqual({ ok: true, side: 'right' });
+
+    const two = readCyberware([
+      row('opt-a', 'Limb Option A', 1, 'left', { acquired_at: '2026-01-01T00:00:00.000Z' }),
+      row('opt-b', 'Limb Option B', 1, 'left', { acquired_at: '2026-01-02T00:00:00.000Z' }),
+    ], limbLookup);
+    expect(byId(two, 'opt-a')).toMatchObject({ working: true, parentKey: null });
+    expect(byId(two, 'opt-b')).toMatchObject({ installed: true, working: false, inactiveReason: 'invalid_placement' });
   });
 });
 

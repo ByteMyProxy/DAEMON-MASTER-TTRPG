@@ -11,6 +11,25 @@ import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameD
 // Call-time only (no top-level use in either module), so this import cycle with compliance.ts is safe.
 import { computeEquipmentBudget } from './compliance';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
+import { limbKindOf } from '@shared/data/cyberwarePrereqs';
+
+/** #477: at most this many names of a re-key list are applied (the component builds them, capped the same). */
+const REKEY_LIST_MAX = 20;
+
+/** Multiset of the first `REKEY_LIST_MAX` names (Map, names never become object keys). */
+function nameCounts(names: readonly string[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const n of names.slice(0, REKEY_LIST_MAX)) if (typeof n === 'string') m.set(n, (m.get(n) ?? 0) + 1);
+  return m;
+}
+
+/** Consumes one occurrence of `name` (exact match); false when none is left. */
+function takeName(m: Map<string, number>, name: string): boolean {
+  const left = m.get(name) ?? 0;
+  if (left <= 0) return false;
+  m.set(name, left - 1);
+  return true;
+}
 
 export interface FashionItem {
   name: string;
@@ -49,10 +68,12 @@ export type WizardAction =
   | { type: 'SET_ARMOR'; armor: CyberpunkCharacter['armor'] }
   | { type: 'SELECT_ARMOR'; slot: 'head' | 'body'; armorName: string | null; sp: number }
   | { type: 'SELECT_SHIELD'; shieldName: string | null }
-  | { type: 'ADD_CYBERWARE'; cyberware: CharacterCyberware }
+  /** #477 C1: `rekeyIntoLimb` (from `rekeyIntoLimbOnAdd`) names natural-limb entries that move into an added cyberlimb. */
+  | { type: 'ADD_CYBERWARE'; cyberware: CharacterCyberware; rekeyIntoLimb?: readonly string[] }
   | { type: 'ADD_CYBERWARE_PAIRED'; item: CharacterCyberware; pairedItem: CharacterCyberware }
   | { type: 'REMOVE_CYBERWARE'; index: number }
-  | { type: 'REMOVE_CYBERWARE_CASCADE'; foundationName: string; location?: 'left' | 'right' }
+  /** #477 R-A9: `rekeyNatural` (from `rekeyNaturalOnRemove`) names children that move back to the natural limb. */
+  | { type: 'REMOVE_CYBERWARE_CASCADE'; foundationName: string; location?: 'left' | 'right'; rekeyNatural?: readonly string[] }
   | { type: 'REMOVE_CYBERWARE_PAIRED'; name: string; foundationName: string }
   | { type: 'ADD_GEAR'; item: GearItem }
   | { type: 'REMOVE_GEAR'; index: number }
@@ -314,14 +335,28 @@ export function wizardReducer(
       };
     }
 
-    case 'ADD_CYBERWARE':
+    case 'ADD_CYBERWARE': {
+      const added = action.cyberware;
+      const kind = limbKindOf(added.name);
+      let existing = state.character.cyberware || [];
+      // #477 C1/C3: natural-limb pieces of the same kind and side move into the added cyberlimb (names matched exactly).
+      if (kind !== undefined && added.location && action.rekeyIntoLimb && action.rekeyIntoLimb.length > 0) {
+        const naturalKey = `natural-${kind}:${added.location}`;
+        const limbKey = `${added.name}:${added.location}`;
+        const pending = nameCounts(action.rekeyIntoLimb);
+        existing = existing.map((c) => {
+          if (typeof c === 'string' || c.installed_in !== naturalKey || !takeName(pending, c.name)) return c;
+          return { ...c, installed_in: limbKey };
+        });
+      }
       return {
         ...state,
         character: {
           ...state.character,
-          cyberware: [...(state.character.cyberware || []), action.cyberware],
+          cyberware: [...existing, added],
         },
       };
+    }
 
     case 'ADD_CYBERWARE_PAIRED':
       return {
@@ -347,15 +382,21 @@ export function wizardReducer(
     case 'REMOVE_CYBERWARE_CASCADE': {
       const { foundationName, location } = action;
       const key = location ? `${foundationName}:${location}` : foundationName;
-      const filtered = (state.character.cyberware || []).filter((c) => {
-        if (typeof c === 'string') return true;
+      // #477 R-A9: listed children of a removed cyberlimb go back to the natural limb of its kind and side.
+      const kind = limbKindOf(foundationName);
+      const naturalKey = kind !== undefined && location ? `natural-${kind}:${location}` : undefined;
+      const pending = nameCounts(naturalKey !== undefined ? action.rekeyNatural ?? [] : []);
+      const filtered = (state.character.cyberware || []).flatMap((c): (string | CharacterCyberware)[] => {
+        if (typeof c === 'string') return [c];
         // Remove the foundation itself
-        if (c.name === foundationName && c.location === location) return false;
-        // Remove all children installed in this foundation
-        if (c.installed_in === key) return false;
+        if (c.name === foundationName && c.location === location) return [];
+        // Remove all children installed in this foundation (except the re-keyed ones)
+        if (c.installed_in === key) {
+          return naturalKey !== undefined && takeName(pending, c.name) ? [{ ...c, installed_in: naturalKey }] : [];
+        }
         // Remove chipware if removing Chipware Socket
-        if (foundationName === 'Chipware Socket' && c.installed_in === 'Chipware Socket') return false;
-        return true;
+        if (foundationName === 'Chipware Socket' && c.installed_in === 'Chipware Socket') return [];
+        return [c];
       });
       return {
         ...state,

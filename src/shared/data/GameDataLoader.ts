@@ -127,10 +127,6 @@ export function getCyberwareByCategory(category: CyberwareCategory): Cyberware[]
   return read('cyberware').filter(c => c.type === category);
 }
 
-export function getCyberwareOptions(foundationName: string): Cyberware[] {
-  return read('cyberware').filter(c => c.requires === foundationName);
-}
-
 /** Critical injury for a location and 2d6 roll (clamped 2-12). Throws when the table has no such row. */
 export function getCriticalInjury(location: 'body' | 'head', roll: number): CriticalInjuryRecord {
   const clamped = Math.max(2, Math.min(12, roll));

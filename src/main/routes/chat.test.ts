@@ -146,6 +146,25 @@ describe('Chat API - message persistence', () => {
     expect(historyRes.body.messages[1].role).toBe('assistant');
     expect(historyRes.body.messages[1].content).toBe('The streets are dark.');
   });
+
+  it('(#477 security review) a stream failure sends the fixed error text, never the raw exception message', async () => {
+    vi.spyOn(llmClient, 'completeStream').mockImplementation(() => ({
+      promise: Promise.reject(new Error('spawn /home/[EXAMPLE]/secret-path ENOENT')),
+      abort: vi.fn(),
+    }));
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const campaignId = await createCampaign();
+    const sessionId = await startSession(campaignId);
+
+    const res = await request(app)
+      .post(`/api/chat/${campaignId}/message`)
+      .send({ session_id: sessionId, content: 'I look around.' });
+
+    expect(res.status).toBe(200);
+    expect(res.text).toContain(`data: ${JSON.stringify({ type: 'error', message: 'Stream failed' })}`);
+    expect(res.text).not.toContain('secret-path');
+    expect(errSpy.mock.calls.flat().join(' ')).not.toContain('secret-path');
+  });
 });
 
 // ── Training data export ───────────────────────────────────────────────────

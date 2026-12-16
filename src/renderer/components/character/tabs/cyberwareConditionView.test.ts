@@ -3,15 +3,17 @@
 // 1 Week; Price Categories Costly 50, Premium 100, Expensive 500; medical-grade 50eb p.925; p.895 sell 0), not
 // from the implementation.
 import { describe, it, expect } from 'vitest';
-import { makeCyberwareLookup, readCyberware, type CyberwareRowInput } from '@shared/data/cyberwareInstall';
+import { makeCyberwareLookup, readCyberware, validateInstall, type CyberwareRowInput } from '@shared/data/cyberwareInstall';
 import {
   canReplaceWithMedicalGrade,
   destroyConfirmText,
+  hostedOptionText,
   inactiveLabel,
   injuryHints,
   medicalGradeConfirmText,
   pooledDestroyedLabel,
   repairHintLine,
+  requirementInstallTitle,
   sellLabel,
 } from './cyberwareConditionView';
 
@@ -136,5 +138,85 @@ describe('injuryHints', () => {
       { name: 'Broken Arm' },
     ], states)).toEqual([]);
     expect(injuryHints(undefined, states)).toEqual([]);
+  });
+});
+
+describe('inactiveLabel from derived prerequisites (#477)', () => {
+  const prereqLookup = makeCyberwareLookup([
+    { name: 'Cyberarm', foundational: true, slots_provided: 4, max_per_character: 2 },
+    { name: 'Cyberleg', foundational: true, slots_provided: 3, max_per_character: 2 },
+    { name: '[EXAMPLE] Chrome Skin', type: 'cyberlimbs', requires: 'Cyberarm or Cyberleg', limb_type: 'covering', slot_cost: 0 },
+    { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' },
+    { name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' },
+    { name: '[EXAMPLE] Odd Frame', type: 'borgware', requires: 'BODY 8 and [EXAMPLE] Unknown' },
+  ]);
+  const stateIn = (rows: CyberwareRowInput[], id: string) => {
+    const s = readCyberware(rows, prereqLookup).find((x) => x.id === id);
+    if (!s) throw new Error(`no state ${id}`);
+    return s;
+  };
+
+  it('a frame with a missing kit -> needs BODY 8, 2x kit', () => {
+    const rows = [row('k1', '[EXAMPLE] Muscle Graft Kit', 1, null), row('f', '[EXAMPLE] Frame Omega', 1, null)];
+    const s = stateIn(rows, 'f');
+    expect(s.inactiveReason).toBe('requirement_missing');
+    expect(inactiveLabel(s)).toBe('inactive: needs BODY 8, 2x [EXAMPLE] Muscle Graft Kit');
+  });
+
+  it('a covering whose installed_in was lost -> invalid placement', () => {
+    const rows = [row('a', 'Cyberarm', 1, 'left'), row('l', 'Cyberleg', 1, 'left'), row('c', '[EXAMPLE] Chrome Skin', 1, 'left')];
+    expect(inactiveLabel(stateIn(rows, 'c'))).toBe('inactive: invalid placement');
+  });
+
+  it('a covering with no cyberlimb -> needs Cyberarm or Cyberleg (not the raw text)', () => {
+    const rows = [row('c', '[EXAMPLE] Chrome Skin', 1, 'left')];
+    const s = stateIn(rows, 'c');
+    expect(s.inactiveReason).toBe('parent_missing');
+    expect(inactiveLabel(s)).toBe('inactive: needs Cyberarm or Cyberleg');
+  });
+
+  it('an unreadable prerequisite -> requirements unreadable', () => {
+    const s = stateIn([row('o', '[EXAMPLE] Odd Frame', 1, null)], 'o');
+    expect(s.inactiveReason).toBe('requirement_missing');
+    expect(inactiveLabel(s)).toBe('inactive: requirements unreadable');
+  });
+});
+
+describe('Cyberware tab install texts (#477)', () => {
+  const l = makeCyberwareLookup([
+    { name: 'Cyberarm', foundational: true, slots_provided: 4 },
+    { name: 'Cyberleg', foundational: true, slots_provided: 3 },
+    { name: '[EXAMPLE] Chrome Skin', type: 'cyberlimbs', requires: 'Cyberarm or Cyberleg', limb_type: 'covering' },
+    { name: '[EXAMPLE] Odd Frame', type: 'borgware', requires: 'BODY 8 and [EXAMPLE] Unknown' },
+  ]);
+
+  it('a hosted option names its derived hosts; an unreadable one says so', () => {
+    expect(hostedOptionText(l('[EXAMPLE] Chrome Skin')!)).toBe('Install from Cyberarm or Cyberleg');
+    expect(hostedOptionText(l('[EXAMPLE] Odd Frame')!)).toBe('Requirements could not be read');
+  });
+
+  it('prerequisite failures get the server texts; other reasons get no title', () => {
+    expect(requirementInstallTitle('requirement_missing')).toBe('Install the required cyberware first');
+    expect(requirementInstallTitle('stat_too_low')).toBe('A STAT requirement is not met');
+    expect(requirementInstallTitle('stat_unknown')).toBe('Character STAT is not set');
+    expect(requirementInstallTitle('natural_limb_taken')).toBe('A natural limb holds only one piece of cyberware');
+    expect(requirementInstallTitle('side_taken')).toBeNull();
+  });
+
+  it('the client check for a frame reads the character stats (Install title)', () => {
+    const fl = makeCyberwareLookup([
+      { name: '[EXAMPLE] Muscle Graft Kit', type: 'borgware' },
+      { name: '[EXAMPLE] Frame Omega', type: 'borgware', requires: 'BODY 8 and 2 [EXAMPLE] Muscle Graft Kits' },
+    ]);
+    const rows = [row('k1', '[EXAMPLE] Muscle Graft Kit', 1, null), row('k2', '[EXAMPLE] Muscle Graft Kit', 1, null),
+      row('f', '[EXAMPLE] Frame Omega', 0, null)];
+    const states = readCyberware(rows, fl);
+    const title = (stats: Record<string, unknown>) => {
+      const check = validateInstall(states, 'f', undefined, { stats });
+      return check.ok ? null : requirementInstallTitle(check.reason);
+    };
+    expect(title({ BODY: 7 })).toBe('A STAT requirement is not met');
+    expect(title({})).toBe('Character STAT is not set');
+    expect(title({ BODY: 8 })).toBeNull();
   });
 });

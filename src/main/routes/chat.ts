@@ -4,7 +4,7 @@ import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { ChatService } from '../services/chat/ChatService.js';
 import { projectInventoryForGM } from '../services/chat/inventoryProjection.js';
-import { makeCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
+import { cachedCyberwareLookup } from '../../shared/data/cyberwareInstall.js';
 import { MMR_LAMBDA_DEFAULT } from '../services/rag/RAGSearchService.js';
 import type { MessageFeedback } from '../../shared/types/chat.js';
 import type { NpcGMSummary } from '../services/npc/NpcService.js';
@@ -14,6 +14,7 @@ import { pursuitSummary } from '../../shared/data/pursuit.js';
 import { MODIFIER_LIMITS, ROLL_MODIFIER_SOURCES } from '../../shared/dice/modifiers.js';
 import { ROLL_EXPRESSION_RE } from '../../shared/dice/expression.js';
 import { capCodePoints, stripInvisible } from '../../shared/utils/displayText.js';
+import { publicErrorMessage } from '../utils/publicError.js';
 
 const router = Router();
 
@@ -95,7 +96,9 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
   const endGm = gmActivityBegin();
   res.once('close', endGm);
   // ── Pre-flush zone: all validation + prep (errors go through next()) ───────
-  const svc = (req as ServiceRequest).services;
+  // The handler answers text/event-stream frames, each JSON.stringify'd, with X-Content-Type-Options nosniff set
+  // globally (server.ts); nothing is rendered as HTML, so reflected XSS does not apply (#477 security review).
+  const svc = (req as ServiceRequest).services; // nosemgrep: ajinabraham.njsscan.xss.xss_node.express_xss
   let campaignId = '';
   let sessionId = '';
   let content = '';
@@ -370,7 +373,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
     }
 
     // O2: GM-relevant inventory fields only (see projectInventoryForGM).
-    const inventoryCompact = projectInventoryForGM(inventory, makeCyberwareLookup(svc.gameDataService.getCyberware()));
+    const inventoryCompact = projectInventoryForGM(inventory, cachedCyberwareLookup(svc.gameDataService.getCyberware()));
 
     // Inject session IP moments so the GM has a full-session arc for SESSION_OUTCOME assessment,
     // regardless of the 20-message context window.
@@ -481,7 +484,10 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         .catch(() => { /* non-critical */ });
     }
   } catch (streamErr) {
-    const message = streamErr instanceof Error ? streamErr.message : 'Stream failed';
+    // #477 security review: never stream raw exception text to the client (CLAUDE.md sanitised errors); AppError text
+    // is ours, anything else is the fixed fallback. The full error goes to the server log only.
+    console.error('[chat] stream failed:', streamErr instanceof Error ? streamErr.name : typeof streamErr);
+    const message = publicErrorMessage(streamErr, 'Stream failed');
     if (!res.writableEnded) {
       res.write(`data: ${JSON.stringify({ type: 'error', message })}\n\n`);
       res.end();

@@ -58,3 +58,58 @@ describe('wizardState creation skill rules', () => {
     expect(stored.character.skills).toEqual([{ name: 'Handgun', level: 4, stat: 'REF' }]);
   });
 });
+
+// #477 C1/R-A9/C3: the reducer applies the component's re-key lists by exact name; it reads no catalog.
+describe('wizardState cyberlimb re-keying (#477)', () => {
+  const cw = (name: string, extra: Record<string, unknown> = {}) =>
+    ({ name, type: 'cyberlimbs', humanity_cost: 0, active: true, ...extra });
+  const withCyberware = (cyberware: ReturnType<typeof cw>[]) => ({
+    ...initialWizardState,
+    character: { ...initialWizardState.character, cyberware },
+  });
+  const limbBuild = () => withCyberware([
+    cw('Cyberarm', { location: 'left' }),
+    cw('Standard Hand', { installed_in: 'Cyberarm:left' }),
+    cw('[EXAMPLE] Knuckle Spurs', { installed_in: 'Cyberarm:left' }),
+    cw('[EXAMPLE] Claw Kit', { installed_in: 'Cyberarm:left' }),
+    cw('[EXAMPLE] Chrome Skin', { installed_in: 'Cyberarm:left' }),
+    cw('[EXAMPLE] Talon Kit', { installed_in: 'Cyberleg:left' }),
+  ]);
+
+  it('REMOVE_CYBERWARE_CASCADE re-keys the listed children to the natural limb and removes the rest', () => {
+    const next = wizardReducer(limbBuild(), {
+      type: 'REMOVE_CYBERWARE_CASCADE', foundationName: 'Cyberarm', location: 'left',
+      rekeyNatural: ['Standard Hand', '[EXAMPLE] Knuckle Spurs'],
+    });
+    expect(next.character.cyberware).toEqual([
+      cw('Standard Hand', { installed_in: 'natural-arm:left' }),
+      cw('[EXAMPLE] Knuckle Spurs', { installed_in: 'natural-arm:left' }),
+      cw('[EXAMPLE] Talon Kit', { installed_in: 'Cyberleg:left' }),
+    ]);
+  });
+
+  it('REMOVE_CYBERWARE_CASCADE without rekeyNatural removes every child as before', () => {
+    const next = wizardReducer(limbBuild(), { type: 'REMOVE_CYBERWARE_CASCADE', foundationName: 'Cyberarm', location: 'left' });
+    expect(next.character.cyberware).toEqual([cw('[EXAMPLE] Talon Kit', { installed_in: 'Cyberleg:left' })]);
+  });
+
+  it('ADD_CYBERWARE with rekeyIntoLimb moves only the listed natural-arm:left entries into the added arm', () => {
+    const state = withCyberware([
+      cw('[EXAMPLE] Knuckle Spurs', { installed_in: 'natural-arm:left' }),
+      cw('Standard Hand', { installed_in: 'natural-arm:left' }),
+      cw('[EXAMPLE] Claw Kit', { installed_in: 'natural-arm:right' }),
+      cw('[EXAMPLE] Talon Kit', { installed_in: 'natural-leg:left' }),
+    ]);
+    const next = wizardReducer(state, {
+      type: 'ADD_CYBERWARE', cyberware: cw('Cyberarm', { location: 'left' }),
+      rekeyIntoLimb: ['[EXAMPLE] Knuckle Spurs', '[EXAMPLE] Claw Kit', '[EXAMPLE] Talon Kit'],
+    });
+    expect(next.character.cyberware).toEqual([
+      cw('[EXAMPLE] Knuckle Spurs', { installed_in: 'Cyberarm:left' }),
+      cw('Standard Hand', { installed_in: 'natural-arm:left' }),
+      cw('[EXAMPLE] Claw Kit', { installed_in: 'natural-arm:right' }),
+      cw('[EXAMPLE] Talon Kit', { installed_in: 'natural-leg:left' }),
+      cw('Cyberarm', { location: 'left' }),
+    ]);
+  });
+});

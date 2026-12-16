@@ -124,9 +124,11 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
     if (!validateCyberwareInstall(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareInstall.errors));
     }
-    const { side, choice } = req.body as { side?: 'left' | 'right'; choice?: 'roll' | 'average' };
+    const { side, choice, host } = req.body as { side?: 'left' | 'right'; choice?: 'roll' | 'average'; host?: string };
     const svc = (req as ServiceRequest).services;
-    const { campaignId, ...result } = svc.inventoryService.installCyberware(req.params.characterId, req.params.inventoryId, side, choice);
+    const { campaignId, ...result } = svc.inventoryService.installCyberware(
+      req.params.characterId, req.params.inventoryId, side, choice, host,
+    );
     await mirrorHumanity(svc, campaignId);
     res.json(result);
   } catch (error) { next(error); }
@@ -140,9 +142,9 @@ router.post('/:characterId/cyberware/:inventoryId/hl-roll', (req: Request, res: 
     if (!validateCyberwareHlRoll(req.body)) {
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareHlRoll.errors));
     }
-    const { side } = req.body as { side?: 'left' | 'right' };
+    const { side, host } = req.body as { side?: 'left' | 'right'; host?: string };
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side));
+    res.json(svc.inventoryService.rollHumanityLossForInstall(req.params.characterId, req.params.inventoryId, side, host));
   } catch (error) { next(error); }
 });
 

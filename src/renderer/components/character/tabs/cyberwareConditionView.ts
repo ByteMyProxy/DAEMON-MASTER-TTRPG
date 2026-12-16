@@ -10,8 +10,9 @@ import {
   isMedicalGradeFoundation,
 } from '@shared/data/cyberwareCondition';
 import { formatRepairHint, repairHintForCost } from '@shared/data/shieldRepair';
+import { prereqLabel } from '@shared/data/cyberwarePrereqs';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
-import type { CyberwareState, Side } from '@shared/data/cyberwareInstall';
+import type { CyberwareInstallRules, CyberwareState, InstallError, Side } from '@shared/data/cyberwareInstall';
 
 /** Title of the disabled Install buttons of a destroyed row (same text as the server's install error). */
 export const DESTROYED_INSTALL_TITLE = 'Repair this cyberware before installing it';
@@ -21,6 +22,34 @@ export const DESTROYED_BADGE = 'Destroyed';
 
 function sideText(side: Side | null): string {
   return side ? ` (${side})` : '';
+}
+
+/** "needs <prerequisites>" from the derived rules (#477), never the raw `requires` text. */
+function needsText(s: CyberwareState): string {
+  if (s.rules.requires_unreadable === true) return 'inactive: requirements unreadable';
+  return `inactive: needs ${prereqLabel(s.rules) || 'foundation'}`;
+}
+
+/**
+ * #477: title of a disabled Install button when the client check fails a prerequisite (same texts as the server's
+ * install errors); null for any other reason (the server still decides every install).
+ */
+const REQUIREMENT_TITLES: ReadonlyMap<InstallError, string> = new Map<InstallError, string>([
+  ['requirement_missing', 'Install the required cyberware first'],
+  ['stat_too_low', 'A STAT requirement is not met'],
+  ['stat_unknown', 'Character STAT is not set'],
+  ['requirement_unreadable', "This cyberware's requirements could not be read"],
+  ['natural_limb_taken', 'A natural limb holds only one piece of cyberware'],
+]);
+
+export function requirementInstallTitle(reason: InstallError): string | null {
+  return REQUIREMENT_TITLES.get(reason) ?? null;
+}
+
+/** Not-installed hosted option: where it installs from (derived hosts), never the raw `requires` text. */
+export function hostedOptionText(rules: CyberwareInstallRules): string {
+  if (rules.requires_unreadable === true) return 'Requirements could not be read';
+  return `Install from ${prereqLabel(rules) || 'foundation'}`;
 }
 
 /** Installed-row inactive label; a destroyed parent instance reads "foundation destroyed". */
@@ -33,8 +62,8 @@ export function inactiveLabel(s: CyberwareState, parentDestroyed = false): strin
     case 'cross_slot_missing': return `inactive: needs ${(s.rules.cross_slots ?? []).join(', ')}`;
     case 'parent_not_working':
       if (parentDestroyed) return 'inactive: foundation destroyed';
-      return `inactive: needs ${s.rules.requires ?? 'foundation'}`;
-    default: return `inactive: needs ${s.rules.requires ?? 'foundation'}`;
+      return needsText(s);
+    default: return needsText(s);
   }
 }
 

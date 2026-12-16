@@ -11,7 +11,7 @@ import { ValidationError } from '../errors.js';
 import { validCost } from './catalogGuards.js';
 import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
 import { isShield } from './shields.js';
-import { seededInstallColumns } from './cyberwareInstall.js';
+import { seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
 import { unpricedKey } from './unpricedKey.js';
 import { ammoRoundsPerPurchase } from './ammoUnit.js';
 import { assertPurchasable } from './vehicles.js';
@@ -203,20 +203,39 @@ function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: Res
   }
 }
 
-function resolveCyberware(data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[]): void {
+/**
+ * #477 (R-S4, AS14): true when every STAT minimum of the row's derived rules is met by the payload's own `stats`
+ * (own property, integer 1-20; anything else is unmet, #252). No rules or no `stat_min` is met.
+ */
+function statMinMet(data: CyberpunkCharacter, name: string, installRules: CyberwareLookup | undefined): boolean {
+  const mins = installRules?.(name)?.stat_min;
+  if (mins === undefined || mins.length === 0) return true;
+  const stats = ownField(data, 'stats');
+  if (stats === null || typeof stats !== 'object' || Array.isArray(stats)) return false;
+  return mins.every(({ stat, min }) => {
+    const v = ownField(stats, stat);
+    return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 20 && v >= min;
+  });
+}
+
+function resolveCyberware(
+  data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], installRules?: CyberwareLookup,
+): void {
   for (const cw of data.cyberware ?? []) {
     if (typeof cw === 'string') continue;
     const key = `cyberware:${cw.name}`;
     const hit = lookup(key);
     const match = hit && hit.catalogCategory === 'cyberware' ? hit.item : null;
     // S4: the catalog row plus the allowlisted install fields; the client's humanity_cost/type are never stored.
-    const install = cyberwareInstallFields(cw);
+    // #477 (R-S4): a catalog row whose STAT minimum the payload's stats do not meet is bought but seeded uninstalled.
+    const statUnmet = match !== null && !statMinMet(data, catalogName(match, cw.name), installRules);
+    const install = statUnmet ? {} : cyberwareInstallFields(cw);
     const itemJson = match
       ? JSON.stringify({ ...parsed(catalogItemJson(match)), ...install })
       : JSON.stringify({ name: cw.name, ...install });
     if (exceedsItemDataCap(itemJson)) continue;
     // #288: install state lives in the columns.
-    const columns = seededInstallColumns(install);
+    const columns = statUnmet ? { equipped: 0 as const, slot: null } : seededInstallColumns(install);
     out.push({
       key: match ? key : unpricedKey('cyberware', cw.name), name: cw.name, category: 'cyberware', itemJson,
       price: match ? priceOf(match) : null, pool: poolOf('cyberware', match), equipped: columns.equipped,
@@ -274,8 +293,12 @@ function resolveAmmo(entry: GearItem, lookup: CreationLookup): ResolvedPurchase 
 /**
  * Every wizard purchase resolved against the catalog, in payload order (weapons, armor, shield, cyberware, gear,
  * fashion). Pure: throws only the fixed unknown-shield and per-room-vehicle ValidationErrors.
+ * `installRules` (#477, server seed only): cyberware install rules; a row whose STAT minimum is unmet is seeded
+ * uninstalled (`equipped 0`, `slot` null, no install fields) and still bought.
  */
-export function resolveCreationPurchases(data: CyberpunkCharacter, catalogLookup: CreationLookup): ResolvedPurchase[] {
+export function resolveCreationPurchases(
+  data: CyberpunkCharacter, catalogLookup: CreationLookup, installRules?: CyberwareLookup,
+): ResolvedPurchase[] {
   // #476 R-S2 (C4): wrapped once, so every bucket and order list refuses a per-room vehicle the same way.
   const lookup: CreationLookup = key => {
     const hit = catalogLookup(key);
@@ -285,7 +308,7 @@ export function resolveCreationPurchases(data: CyberpunkCharacter, catalogLookup
   const out: ResolvedPurchase[] = [];
   resolveWeapons(data, lookup, out);
   resolveArmor(data, lookup, out);
-  resolveCyberware(data, lookup, out);
+  resolveCyberware(data, lookup, out, installRules);
   for (const entry of data.gear ?? []) {
     // String gear has no structured data (like string weapons/cyberware): skipped.
     if (typeof entry === 'string') continue;
