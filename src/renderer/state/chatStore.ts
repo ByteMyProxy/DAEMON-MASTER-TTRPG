@@ -1,11 +1,14 @@
 import { create } from 'zustand';
 import type { ChatMessage, MessageFeedback } from '@shared/types/chat';
+import { markDispatched } from '@/lib/chatDispatch';
 
 interface ChatState {
   messages: ChatMessage[];
   streamingContent: string;
   isStreaming: boolean;
   error: string | null;
+  /** Id of the assistant message the last `sendMessage` committed; null from stream start and after a failure. */
+  lastCommittedId: string | null;
 
   loadHistory: (campaignId: string, sessionId: string) => Promise<void>;
   sendMessage: (
@@ -23,12 +26,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingContent: '',
   isStreaming: false,
   error: null,
+  lastCommittedId: null,
 
   loadHistory: async (campaignId: string, sessionId: string) => {
     try {
       const res = await fetch(`/api/chat/${campaignId}/messages?session_id=${encodeURIComponent(sessionId)}`);
       if (!res.ok) throw new Error(`Failed to load history: ${res.status}`);
       const data = await res.json() as { messages: ChatMessage[] };
+      // Stored history never dispatches its fences (epic #478 audit).
+      markDispatched(data.messages.map((m) => m.id));
       set({ messages: data.messages, error: null });
     } catch (err) {
       set({ error: err instanceof Error ? err.message : 'Failed to load chat history' });
@@ -36,7 +42,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   sendMessage: async (campaignId, sessionId, content, gmContextSlice) => {
-    set({ isStreaming: true, streamingContent: '', error: null });
+    set({ isStreaming: true, streamingContent: '', error: null, lastCommittedId: null });
 
     // Optimistically append the player message
     const playerMsg: ChatMessage = {
@@ -108,11 +114,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
         messages: [...state.messages, assistantMsg],
         streamingContent: '',
         isStreaming: false,
+        lastCommittedId: assistantMsg.id,
       }));
     } catch (err) {
       set({
         isStreaming: false,
         streamingContent: '',
+        lastCommittedId: null,
         error: err instanceof Error ? err.message : 'Chat failed',
       });
     }
@@ -130,5 +138,5 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  clearMessages: () => set({ messages: [], streamingContent: '', isStreaming: false, error: null }),
+  clearMessages: () => set({ messages: [], streamingContent: '', isStreaming: false, error: null, lastCommittedId: null }),
 }));

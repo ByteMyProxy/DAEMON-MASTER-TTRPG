@@ -36,7 +36,7 @@ import {
   stripSessionBeatFences,
 } from '@/lib/mechanicsDispatcher';
 import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
-import { dispatchCommittedMessage } from '@/lib/chatDispatch';
+import { dispatchCommittedMessage, dispatchedMessageIds } from '@/lib/chatDispatch';
 import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
 import { rollPercentileBlock, rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
@@ -401,8 +401,28 @@ function SessionTitle({ campaignId, sessionId, name, nameLocked, startedAt }: {
   );
 }
 
-// #472 (S1): ids of GM messages whose fences were dispatched (module scope, like autoCreatedNpcMentions).
-const dispatchedMessageIds = new Set<string>();
+/**
+ * The character a GM money change of `campaignId` applies to: that campaign's own character, read from the server
+ * (never the shared characterStore, which may hold another campaign's character). Null when it has none.
+ */
+async function gmMoneyTarget(campaignId: string): Promise<string | null> {
+  const data = await apiClient.get<{ source_character_id: string | null; campaign_character_id: string | null }>(
+    `/api/game/character/${encodeURIComponent(campaignId)}`,
+  );
+  return data.campaign_character_id ?? data.source_character_id ?? null;
+}
+
+/** Apply GM money deltas to the message campaign's character; dropped when that campaign has none. Best-effort. */
+function applyGmMoney(campaignId: string, deltas: number[]): void {
+  if (deltas.length === 0) return;
+  void (async () => {
+    const characterId = await gmMoneyTarget(campaignId);
+    if (!characterId) return;
+    for (const delta of deltas) {
+      await useInventoryStore.getState().adjustBalance(characterId, delta, 'GM: mechanics update', 'gm_grant');
+    }
+  })().catch(() => { /* silent — GM mutations are best-effort */ });
+}
 
 // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
 function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayload): void {
@@ -590,7 +610,7 @@ function dispatchOtherFences(last: ChatMessage, campaignId: string): void {
 // ── ChatPanel ──────────────────────────────────────────────────────────────
 
 export function ChatPanel() {
-  const { messages, streamingContent, isStreaming, error, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
+  const { messages, streamingContent, isStreaming, error, lastCommittedId, loadHistory, sendMessage, updateFeedback, clearMessages } = useChatStore();
   const { contexts: gmContexts, registerContext, unregisterContext } = useGMContextStore();
   const { activeCampaign } = useCampaignStore();
   const coreSignal = useOnboardingStore((s) => s.signal);
@@ -620,10 +640,11 @@ export function ChatPanel() {
   const isCreatingSessionRef = useRef(false);
   const justCreatedSessionRef = useRef<'pending' | null>(null);
 
-  // Synchronously detect streaming→done during render (same pass as the new MessageBubble mount)
+  // Synchronously detect streaming→done during render (same pass as the new MessageBubble mount). Only the message
+  // this stream committed dispatches: after a failed stream (or a history browse mid-stream) the last message is not it.
   if (prevStreamingRef.current && !isStreaming) {
     const lastMsg = messages[messages.length - 1];
-    if (lastMsg?.role === 'assistant') {
+    if (lastMsg?.role === 'assistant' && lastMsg.id === lastCommittedId) {
       animatingIdRef.current = lastMsg.id;
     }
   }
@@ -634,31 +655,20 @@ export function ChatPanel() {
 
   // Register store-backed mechanics handlers
   useEffect(() => {
-    mechanicsDispatcher.register('character', (mutations) => {
-      const charState = useCharacterStore.getState();
-      const characterIdForInventory = charState.campaignCharacterId ?? charState.sourceCharacterId;
+    // Money goes to the message campaign's own character (applyGmMoney); other deltas only update local display state.
+    mechanicsDispatcher.register('character', (mutations, campaignId) => {
+      const money: number[] = [];
       for (const m of mutations) {
-        if (m.field === 'character.money' && m.delta !== undefined && characterIdForInventory) {
-          void useInventoryStore.getState().adjustBalance(
-            characterIdForInventory, m.delta, 'GM: mechanics update', 'gm_grant'
-          ).catch(() => { /* silent — GM mutations are best-effort */ });
-        } else if (m.delta !== undefined) {
-          charState.applyCharacterFieldDelta(m.field, m.delta);
-        }
+        if (m.delta === undefined) continue;
+        if (m.field === 'character.money') money.push(m.delta);
+        else useCharacterStore.getState().applyCharacterFieldDelta(m.field, m.delta);
       }
+      applyGmMoney(campaignId, money);
     });
     // inventory namespace: handles LLM mutations that use `inventory.balance` field
-    mechanicsDispatcher.register('inventory', (mutations) => {
-      const charState = useCharacterStore.getState();
-      const characterIdForInventory = charState.campaignCharacterId ?? charState.sourceCharacterId;
-      if (!characterIdForInventory) return;
-      for (const m of mutations) {
-        if (m.field === 'inventory.balance' && m.delta !== undefined) {
-          void useInventoryStore.getState().adjustBalance(
-            characterIdForInventory, m.delta, 'GM: mechanics update', 'gm_grant'
-          ).catch(() => { /* silent — GM mutations are best-effort */ });
-        }
-      }
+    mechanicsDispatcher.register('inventory', (mutations, campaignId) => {
+      applyGmMoney(campaignId, mutations.flatMap((m) =>
+        m.field === 'inventory.balance' && m.delta !== undefined ? [m.delta] : []));
     });
     // reputation namespace: persists GM-awarded rep, faction, and heat changes
     mechanicsDispatcher.register('reputation', (mutations, campaignId) => {
@@ -689,7 +699,8 @@ export function ChatPanel() {
   }, []);
 
   // #472 (S1): fences of a message committed from streaming are dispatched once per message id (dispatchedMessageIds),
-  // so a loadHistory or snapshot restore that re-sets `messages` never re-applies them. History never dispatches.
+  // so a loadHistory or snapshot restore that re-sets `messages` never re-applies them. History never dispatches:
+  // loadHistory marks every id it loads, and only the id this stream committed (lastCommittedId) is dispatched.
   const [combatOutcomes, setCombatOutcomes] = useState<ReadonlyMap<string, GmCombatOutcome[]>>(() => new Map());
   useEffect(() => {
     if (!animatingId) return;
@@ -698,6 +709,7 @@ export function ChatPanel() {
     void dispatchCommittedMessage(last, {
       dispatched: dispatchedMessageIds,
       activeCampaignId: useCampaignStore.getState().activeCampaign?.id ?? null,
+      currentCampaignId: () => useCampaignStore.getState().activeCampaign?.id ?? null,
       mechanics: (campaignId, block) => mechanicsDispatcher.dispatch(block, campaignId),
       runCombat: async (campaignId, block) => {
         const out = await applyGmCombat(campaignId, block, (path, body) => apiClient.post(path, body));

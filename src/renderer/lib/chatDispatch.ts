@@ -1,5 +1,6 @@
-// #472 (S1): every fence of a committed GM message is dispatched at most once per message id. ChatPanel holds the
-// module-level id Set; a `loadHistory` or snapshot restore that re-sets `messages` with the same last id is a no-op.
+// #472 (S1): every fence of a committed GM message is dispatched at most once per message id. The module-level id Set
+// lives here; a `loadHistory` or snapshot restore that re-sets `messages` with the same last id is a no-op, and every id
+// `loadHistory` loads is marked dispatched (`markDispatched`), so stored history never dispatches, even after a reload.
 import type { ChatMessage, MechanicsBlock } from '@shared/types/chat';
 import {
   isValidMechanicsBlock,
@@ -18,16 +19,26 @@ export const MAX_NETRUN_ACTIONS_PER_MESSAGE = 3;
 
 export type NetrunActionFence = { action: string; payload: Record<string, unknown> };
 
+/** Ids of GM messages whose fences were dispatched, or that were loaded from history (page lifetime). */
+export const dispatchedMessageIds = new Set<string>();
+
+/** Mark message ids (e.g. every id `loadHistory` loads) as dispatched, so they never dispatch. */
+export function markDispatched(ids: Iterable<string>): void {
+  for (const id of ids) dispatchedMessageIds.add(id);
+}
+
 export interface ChatDispatchDeps {
   /** Message ids already dispatched (checked and added before any fence runs). */
   dispatched: Set<string>;
   activeCampaignId: string | null;
+  /** The live active campaign id, re-read before each NETRUN_ACTION fence; a switch stops the batch. */
+  currentCampaignId: () => string | null;
   /** Non-combat MECHANICS namespaces (money, reputation, ...) for the message's campaign; `combat.*` has no handler there. */
   mechanics: (campaignId: string, block: MechanicsBlock) => void;
   /** GM combat through the server routes, for the message's own campaign. */
   runCombat: (campaignId: string, block: MechanicsBlock) => Promise<GmCombatOutcome[]>;
   onCombatOutcomes: (messageId: string, outcomes: GmCombatOutcome[]) => void;
-  netrunAction: (action: NetrunActionFence) => Promise<void>;
+  netrunAction: (campaignId: string, action: NetrunActionFence) => Promise<void>;
   /** DIVE_LOG / LOOT_LOG writes (best-effort). */
   post: (path: string, body: unknown) => Promise<unknown>;
   createNpc: (campaignId: string, mention: NpcMentionFencePayload) => void;
@@ -70,7 +81,10 @@ export async function dispatchCommittedMessage(last: ChatMessage, deps: ChatDisp
   const actions = netrunActions.slice(0, MAX_NETRUN_ACTIONS_PER_MESSAGE);
   if (actions.length > 0) {
     pending.push((async () => {
-      for (const action of actions) await deps.netrunAction(action);
+      for (const action of actions) {
+        if (deps.currentCampaignId() !== campaignId) break;
+        await deps.netrunAction(campaignId, action);
+      }
     })().catch(() => { /* best-effort */ }));
   }
 

@@ -355,10 +355,13 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
 
 /**
  * Dispatches a NETRUN_ACTION fence action to the store.
- * Called from ChatPanel when the GM emits a NETRUN_ACTION fence.
+ * Called from ChatPanel when the GM emits a NETRUN_ACTION fence, with the GM message's own campaign id.
  * Validates action enum and per-action payload shape before dispatching.
  */
-export async function dispatchNetrunAction(parsed: { action: string; payload: Record<string, unknown> }): Promise<void> {
+export async function dispatchNetrunAction(
+  campaignId: string,
+  parsed: { action: string; payload: Record<string, unknown> },
+): Promise<void> {
   const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'ice_initiative', 'interface_ability'] as const;
   type ValidAction = typeof VALID_ACTIONS[number];
 
@@ -442,8 +445,8 @@ export async function dispatchNetrunAction(parsed: { action: string; payload: Re
   const netState = store.state;
   if (!netState?.active) return;
 
-  const campaignId = useCampaignStore.getState().activeCampaign?.id;
-  if (!campaignId) return;
+  // Every request goes to the GM message's own campaign; once another campaign is active the fence does nothing.
+  if (!campaignId || useCampaignStore.getState().activeCampaign?.id !== campaignId) return;
 
   switch (parsed.action as ValidAction) {
     case 'end_turn':
