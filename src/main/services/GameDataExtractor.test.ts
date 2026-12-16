@@ -376,37 +376,37 @@ describe('normalizeDoclingMarkdown', () => {
 
   it('merges alt-fire row as 9th column into preceding data row', () => {
     const altFireCell =
-      'Alt. Fire Modes &Special Features : Autofire (3) •Suppressive Fire';
+      'Alt. Fire Modes &Special Features : Autofire (4) •Suppressive Fire';
     const altFireRow = Array(8)
       .fill(altFireCell)
       .map((c) => `| ${c}`)
       .join('') + ' |';
     const input = [
-      '| SMG | Handgun | 2d6 | 30 (M Pistol) | 1 | 1 | YES | 100eb (Premium) |',
+      '| Pocket Pistol | Handgun | 3d4 | 9 (Pocket Pistol) | 2 | 1 | YES | 70eb (Costly) |',
       altFireRow,
     ].join('\n');
     expect(norm(input)).toBe(
-      '| SMG | Handgun | 2d6 | 30 (M Pistol) | 1 | 1 | YES | 100eb (Premium) | Autofire (3) •Suppressive Fire |',
+      '| Pocket Pistol | Handgun | 3d4 | 9 (Pocket Pistol) | 2 | 1 | YES | 70eb (Costly) | Autofire (4) •Suppressive Fire |',
     );
   });
 
   it('drops None repeated-cell rows without appending to data row', () => {
     const input = [
-      '| Medium Pistol | Handgun | 2d6 | 12 (M Pistol) | 2 | 1 | YES | 50eb (Costly) |',
+      '| Pocket Pistol | Handgun | 3d4 | 9 (Pocket Pistol) | 2 | 1 | YES | 70eb (Costly) |',
       '| None | None | None | None | None | None | None | None |',
     ].join('\n');
     expect(norm(input)).toBe(
-      '| Medium Pistol | Handgun | 2d6 | 12 (M Pistol) | 2 | 1 | YES | 50eb (Costly) |',
+      '| Pocket Pistol | Handgun | 3d4 | 9 (Pocket Pistol) | 2 | 1 | YES | 70eb (Costly) |',
     );
   });
 
   it('drops empty repeated-cell rows', () => {
     const input = [
-      '| Heavy Pistol | Handgun | 3d6 | 8 | 2 | 1 | YES | 100eb (Premium) |',
+      '| Heavy Pocket Pistol | Handgun | 4d4 | 7 | 1 | 1 | YES | 90eb (Premium) |',
       '|  |  |  |  |  |  |  |  |',
     ].join('\n');
     expect(norm(input)).toBe(
-      '| Heavy Pistol | Handgun | 3d6 | 8 | 2 | 1 | YES | 100eb (Premium) |',
+      '| Heavy Pocket Pistol | Handgun | 4d4 | 7 | 1 | 1 | YES | 90eb (Premium) |',
     );
   });
 

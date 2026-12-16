@@ -9,7 +9,7 @@ import { CATALOG_CATEGORIES } from '../../types/gamedata.js';
 import type { CriticalInjuryRecord, NetrunnerProgram } from '../../types/gamedata.js';
 import { ICE_TYPES } from '../../types/netrun.js';
 import { GameDataService } from '../../../main/services/GameDataService.js';
-import { SYNTHETIC_CORE, SYN_ICE, writeSyntheticCore } from './syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_ICE, SYN_WEAPON_EXOTIC, SYN_WEAPON_PISTOL, writeSyntheticCore } from './syntheticCatalog.js';
 
 const dataDir = () => process.env.DATA_DIR!;
 
@@ -21,6 +21,14 @@ describe('synthetic catalog fixture (#255)', () => {
       const rejected = rows.filter(r => !CATALOG_VALIDATORS[cat](r));
       expect(rejected, cat).toEqual([]);
     }
+  });
+
+  it('#475: the extended pistol and the invented exotic pass the weapons guard; the exotic is not in SYNTHETIC_CORE', () => {
+    expect(SYN_WEAPON_PISTOL).toMatchObject({ hands: 1, ammo_type: 'bullet' });
+    expect(CATALOG_VALIDATORS.weapons(SYN_WEAPON_PISTOL)).toBe(true);
+    expect(CATALOG_VALIDATORS.weapons(SYN_WEAPON_EXOTIC)).toBe(true);
+    expect(SYN_WEAPON_EXOTIC).toMatchObject({ type: 'exotic', counterpart: SYN_WEAPON_PISTOL.name });
+    expect(SYNTHETIC_CORE.weapons.some(w => w.name === SYN_WEAPON_EXOTIC.name)).toBe(false);
   });
 
   it('writeSyntheticCore + GameDataService gives core status loaded and 11 body + 11 head injury rows', () => {

@@ -267,6 +267,17 @@ describe('public metadata projections (#359)', () => {
     expect('extracted_at' in long).toBe(false);
   });
 
+  it('#475: counterpart and quality pass the derived_fields allowlist; unresolved_counterpart_names is never projected', () => {
+    const out = projectStatusMetadata({
+      weapons: {
+        status: 'success', count: 2, derived_fields: ['counterpart', 'quality', 'evil'],
+        unresolved_counterpart_names: ['leak-name'],
+      },
+    } as never) as Record<string, any>;
+    expect(out.weapons).toEqual({ status: 'success', count: 2, derived_fields: ['counterpart', 'quality'] });
+    expect(JSON.stringify(out)).not.toContain('leak-name');
+  });
+
   it('projectSummaryMetadata keeps only count and status per category', () => {
     const out = projectSummaryMetadata(hostile() as never) as Record<string, any>;
     const json = JSON.stringify(out);

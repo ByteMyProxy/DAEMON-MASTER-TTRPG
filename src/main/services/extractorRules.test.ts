@@ -18,6 +18,22 @@ import {
   hasEvidence,
   parseCriticalInjuryTables,
   parseFashionMatrix,
+  WEAPON_CELL_MAX_CHARS,
+  ammoTypeFromKind,
+  mergeRepeatedWeaponRows,
+  parseAltFire,
+  parseConcealCell,
+  parseHandsCell,
+  parseMagazineCell,
+  parseMeleeClassCell,
+  parseWeaponSkillCell,
+  repairLigatures,
+  finishWeaponRows,
+  foldWords,
+  stripLlmWeaponFacts,
+  MAX_COUNTERPART_CANDIDATES,
+  MAX_EXOTICS_RESOLVED,
+  MAX_METADATA_NAMES,
 } from './extractorRules.js';
 
 const HEADER = '|   Roll (2d6) | Injury | Injury Effect | Quick Fix | Treatment |';
@@ -484,5 +500,220 @@ describe('parseFashionMatrix (#362, Core Rulebook p.103 / p.357 price table)', (
     expect(parseFashionMatrix([HEAD, SEP, `| Bohemian ${GANG.replace('50eb (Costly)', 'see p.12')}`].join('\n')).complete).toBe(false);
     expect(parseFashionMatrix([HEAD, SEP, `| Bohemian | 50eb (Costly) | 20eb (Everyday) |`].join('\n')).complete).toBe(false);
     expect(parseFashionMatrix('| Name | Cost |\n|---|---|\n| Kevlar | 50eb (Costly) |')).toEqual({ rows: [], complete: false });
+  });
+});
+
+// ── #475 weapon table cells (invented [EXAMPLE] values) ──────────────────────
+describe('#475 weapon cell parsers', () => {
+  it('repairLigatures joins Docling-split fi/fl and leaves prose unchanged', () => {
+    expect(repairLigatures('Autofi re')).toBe('Autofire');
+    expect(repairLigatures('Pocket Rif l e')).toBe('Pocket Rifle');
+    expect(repairLigatures('Pocket Rifl e')).toBe('Pocket Rifle');
+    for (const prose of ['of interest', 'half life', 'self lock', 'If I']) expect(repairLigatures(prose)).toBe(prose);
+  });
+
+  it('parseMagazineCell reads a count, a count with a kind, or N/A with a kind', () => {
+    expect(parseMagazineCell('9 (Pocket Pistol)')).toEqual({ magazine: 9, kind: 'Pocket Pistol' });
+    expect(parseMagazineCell('2')).toEqual({ magazine: 2 });
+    expect(parseMagazineCell('N/A (Arrow)')).toEqual({ kind: 'Arrow' });
+    expect(parseMagazineCell('na (Arrow)')).toEqual({ kind: 'Arrow' });
+    expect(parseMagazineCell('see text')).toEqual({});
+    expect(parseMagazineCell('12345')).toEqual({});
+  });
+
+  it('ammoTypeFromKind: pistol/rifle calibres are bullets, singular ammo kinds map, others none', () => {
+    expect(ammoTypeFromKind('Pocket Pistol')).toBe('bullet');
+    expect(ammoTypeFromKind('Pocket Rif l e')).toBe('bullet');
+    expect(ammoTypeFromKind('Slug')).toBe('slug');
+    expect(ammoTypeFromKind('Arrows')).toBe('arrow');
+    expect(ammoTypeFromKind('Rocket')).toBe('rocket');
+    expect(ammoTypeFromKind('Plasma')).toBeUndefined();
+    expect(ammoTypeFromKind('__proto__')).toBeUndefined();
+  });
+
+  it('ammoTypeFromKind: the last word of a kind, minus one trailing s, is tried after the whole kind', () => {
+    expect(ammoTypeFromKind('Shotgun Shell')).toBe('shell');
+    expect(ammoTypeFromKind('Shotgun Shells')).toBe('shell');
+    expect(ammoTypeFromKind('Heavy Slugs')).toBe('slug');
+    expect(ammoTypeFromKind('Shotgun Shel l s')).toBeUndefined(); // a split word is no ammo word
+    expect(ammoTypeFromKind('Plasma Cell')).toBeUndefined();
+    expect(ammoTypeFromKind('Shotgun Slugss')).toBeUndefined(); // only one trailing s is removed
+    expect(ammoTypeFromKind('x '.repeat(5000) + 'Shell')).toBeUndefined(); // capped before the split: the word is past the cap
+  });
+
+  it('skill, hands, conceal and melee class cells parse only their exact shapes', () => {
+    expect(parseWeaponSkillCell(' shoulder  arms ')).toBe('Shoulder Arms');
+    expect(parseWeaponSkillCell('Melee Weapon')).toBeUndefined();
+    expect(parseHandsCell('2')).toBe(2);
+    expect(parseHandsCell('Varies by type')).toBeUndefined();
+    expect(parseHandsCell('3')).toBeUndefined();
+    expect(parseConcealCell('YES')).toBe(true);
+    expect(parseConcealCell('no')).toBe(false);
+    expect(parseConcealCell('maybe')).toBeUndefined();
+    expect(parseMeleeClassCell('Very  Heavy Melee Weapon')).toBe('very_heavy');
+    expect(parseMeleeClassCell('Light Melee Weapons')).toBe('light');
+    expect(parseMeleeClassCell('[EXAMPLE] Heavy Pipe')).toBeUndefined();
+  });
+
+  it('parseAltFire strips the label, repairs ligatures and keeps autofire 2-10 only', () => {
+    expect(parseAltFire('Alt. Fire Modes & Special Features: Autofi re (4) • Suppressive Fire'))
+      .toEqual({ autofire: 4, suppressive_fire: true });
+    expect(parseAltFire('Shotgun Shell')).toEqual({ shotgun_shell: true });
+    expect(parseAltFire('Explosive')).toEqual({ explosive: true });
+    expect(parseAltFire('Alt. Fire Modes & Special Features: None')).toBeUndefined();
+    expect(parseAltFire('Autofire (11)')).toBeUndefined();
+    expect(parseAltFire('Autofire (1) • Explosive')).toEqual({ explosive: true });
+  });
+
+  it('ReDoS shapes give the expected results, and a 10 000-character cell is truncated before matching', () => {
+    expect(repairLigatures('f '.repeat(150))).toBe('f '.repeat(150));
+    expect(parseMagazineCell('('.repeat(300))).toEqual({});
+    expect(parseAltFire('autofire ('.repeat(30))).toBeUndefined();
+    expect(repairLigatures('a'.repeat(10_000))).toHaveLength(WEAPON_CELL_MAX_CHARS);
+    // the mode word sits past the cap, so it is never seen
+    expect(parseAltFire('x'.repeat(10_000) + ' Explosive')).toBeUndefined();
+    expect(parseHandsCell('1' + ' '.repeat(10_000))).toBe(1);
+    expect(parseConcealCell(' '.repeat(WEAPON_CELL_MAX_CHARS) + 'yes')).toBeUndefined();
+  });
+});
+
+describe('#475 mergeRepeatedWeaponRows', () => {
+  it('fills the first copy from later copies and keeps the later copies in place', () => {
+    const a = { name: 'Pocket Pistol', damage: '3d4', cost: 70 };
+    const b = { name: 'pocket pistol', damage: '9d9', alt_fire: { autofire: 4 } };
+    const other = { name: 'Scatter Tube', damage: '4d4' };
+    const out = mergeRepeatedWeaponRows([a, other, b]);
+    expect(out).toHaveLength(3);
+    expect(out[0]).toEqual({ name: 'Pocket Pistol', damage: '3d4', cost: 70, alt_fire: { autofire: 4 } });
+    expect(out[1]).toBe(other);
+    expect(out[2]).toBe(b);
+    expect(a).toEqual({ name: 'Pocket Pistol', damage: '3d4', cost: 70 });
+  });
+});
+
+// ── #475 Phase 3: LLM fact strip and exotic counterparts (invented rows) ──────
+describe('#475 stripLlmWeaponFacts', () => {
+  it('deletes alt_fire, ammo_type, melee_class and counterpart, keeps the rest, and returns a new object', () => {
+    const row = {
+      name: '[EXAMPLE] Pocket Pistol', type: 'ranged', damage: '3d4', alt_fire: { autofire: 3 }, ammo_type: 'rocket',
+      melee_class: 'light', counterpart: 'X', description: 'kept',
+    };
+    const out = stripLlmWeaponFacts(row);
+    expect(out).toEqual({ name: '[EXAMPLE] Pocket Pistol', type: 'ranged', damage: '3d4', description: 'kept' });
+    expect(row.alt_fire).toEqual({ autofire: 3 });
+    expect(stripLlmWeaponFacts('x')).toBe('x');
+  });
+});
+
+describe('#475 finishWeaponRows', () => {
+  const POCKET = { name: 'Pocket Pistol', type: 'ranged', damage: '3d4', skill: 'Handgun', rof: 2, magazine: 9, ammo_type: 'bullet', hands: 1, alt_fire: { autofire: 4 }, cost: 70, availability: 'costly' };
+  const HEAVY = { name: 'Heavy Pocket Pistol', type: 'ranged', damage: '4d4', skill: 'Handgun', rof: 1, cost: 100, availability: 'premium' };
+  const SCATTER = { name: 'Scatter Tube', type: 'ranged', damage: '4d4', skill: 'Shoulder Arms', rof: 1, cost: 400, availability: 'expensive' };
+  const exotic = (extra: Record<string, unknown>) => ({ name: '[EXAMPLE] Glow Repeater', type: 'exotic', cost: 500, availability: 'luxury', ...extra });
+  const finish = (row: Record<string, unknown>, cands: unknown[] = [POCKET, HEAVY, SCATTER]) => finishWeaponRows([row], cands);
+
+  it('foldWords: NFKC, lowercase, non-alphanumeric runs to one space, trimmed', () => {
+    expect(foldWords('  Ｈeavy--Pocket   Pistol! ')).toBe('heavy pocket pistol');
+    expect(foldWords('***')).toBe('');
+  });
+
+  it('fills an exotic from the named counterpart: damage, skill, rof; counterpart and average quality set', () => {
+    const r = finish(exotic({ damage: 'special', description: 'Works like a heavy pocket pistol but glows.' }));
+    expect(r.rows[0]).toMatchObject({ damage: '4d4', skill: 'Handgun', rof: 1, counterpart: 'Heavy Pocket Pistol', quality: 'average' });
+    expect(r.derivedFields).toEqual(expect.arrayContaining(['counterpart', 'quality']));
+    expect(r.unresolvedNames).toEqual([]);
+  });
+
+  it('leftmost, then longest, counterpart wins (A6); a plural mention counts', () => {
+    expect(finish(exotic({ description: 'Built like a pocket pistol, stocked like a scatter tube.' })).rows[0])
+      .toMatchObject({ counterpart: 'Pocket Pistol', damage: '3d4' });
+    expect(finish(exotic({ notes: 'Two scatter tubes welded together.' })).rows[0]).toMatchObject({ counterpart: 'Scatter Tube' });
+  });
+
+  it('own dice damage is kept and the rest inherited; own non-dice damage with a digit is kept, not filled, and listed (A5)', () => {
+    expect(finish(exotic({ damage: '5d4', description: 'A pocket pistol.' })).rows[0])
+      .toMatchObject({ damage: '5d4', skill: 'Handgun', rof: 2 });
+    const r = finish(exotic({ damage: '2d6+2', description: 'A pocket pistol.' }));
+    expect(r.rows[0]).toMatchObject({ damage: '2d6+2', skill: 'Handgun', counterpart: 'Pocket Pistol' });
+    expect(r.unresolvedNames).toEqual(['[EXAMPLE] Glow Repeater']);
+  });
+
+  it('a resolving hint wins over the text; the hint keys are removed', () => {
+    const r = finish(exotic({ counterpart_hint: 'pocket pistol', description: 'Unlike a scatter tube.' }));
+    expect(r.rows[0]).toMatchObject({ counterpart: 'Pocket Pistol', damage: '3d4' });
+    expect(Object.hasOwn(r.rows[0] as object, 'counterpart_hint')).toBe(false);
+    expect(finish(exotic({ counterpart_hint: 'Unknown Gun', description: 'Like a scatter tube.' })).rows[0])
+      .toMatchObject({ counterpart: 'Scatter Tube' });
+  });
+
+  it('no counterpart: nothing invented and the row is listed; deals_no_damage inherits no damage', () => {
+    const none = finish({ name: '[EXAMPLE] Spark Glove', type: 'exotic', cost: 50, availability: 'premium', damage: 'special', description: 'Holds tools.' });
+    expect(none.rows[0]).not.toHaveProperty('damage');
+    expect(none.rows[0]).not.toHaveProperty('skill');
+    expect(none.rows[0]).not.toHaveProperty('counterpart');
+    expect(none.unresolvedNames).toEqual(['[EXAMPLE] Spark Glove']);
+    const nd = finish(exotic({ deals_no_damage: true, description: 'Looks like a pocket pistol.' }));
+    expect(nd.rows[0]).not.toHaveProperty('damage');
+    expect(nd.rows[0]).not.toHaveProperty('deals_no_damage');
+    expect(nd.rows[0]).toMatchObject({ skill: 'Handgun', counterpart: 'Pocket Pistol' });
+    expect(nd.unresolvedNames).toEqual(['[EXAMPLE] Glow Repeater']);
+  });
+
+  it('never inherits alt_fire or quality; inherits ammo_type and hands', () => {
+    const r = finish(exotic({ description: 'A pocket pistol.' })).rows[0];
+    expect(r).toMatchObject({ ammo_type: 'bullet', hands: 1, magazine: 9, quality: 'average' });
+    expect(r).not.toHaveProperty('alt_fire');
+  });
+
+  it('quality as printed wins over the LLM; past the 4000-char cap it is average; ordinary rows get none', () => {
+    expect(finish(exotic({ quality: 'average', description: 'It is an Excellent Quality pocket pistol.' })).rows[0])
+      .toMatchObject({ quality: 'excellent' });
+    expect(finish(exotic({ notes: 'A Poor  Quality copy.' })).rows[0]).toMatchObject({ quality: 'poor' });
+    expect(finish(exotic({ quality: 'excellent', description: 'A pocket pistol.' })).rows[0]).toMatchObject({ quality: 'excellent' });
+    expect(finish(exotic({ description: 'x'.repeat(4000) + ' Excellent Quality' })).rows[0]).toMatchObject({ quality: 'average' });
+    const plain = finishWeaponRows([{ ...POCKET }], []).rows[0];
+    expect(plain).not.toHaveProperty('quality');
+    expect(plain).toEqual(POCKET);
+  });
+
+  it('an LLM quality on an ordinary row is dropped (AS6)', () => {
+    const r = finishWeaponRows([{ ...SCATTER, quality: 'excellent' }, { ...HEAVY, type: 'melee', quality: 'poor' }], []);
+    expect(r.rows[0]).not.toHaveProperty('quality');
+    expect(r.rows[1]).not.toHaveProperty('quality');
+    expect(r.rows[0]).toEqual(SCATTER);
+  });
+
+  it('a candidate failing the weapons guard lends nothing and is no key; the exotic is listed, not dropped', () => {
+    const bad = { ...POCKET, hands: 3 };
+    const r = finish(exotic({ description: 'A pocket pistol.' }), [bad]);
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]).not.toHaveProperty('counterpart');
+    expect(r.rows[0]).not.toHaveProperty('damage');
+    expect(r.unresolvedNames).toEqual(['[EXAMPLE] Glow Repeater']);
+    // the next valid key still resolves (a bad first copy does not shadow a later good one)
+    expect(finish(exotic({ description: 'A pocket pistol.' }), [bad, POCKET]).rows[0]).toMatchObject({ counterpart: 'Pocket Pistol', hands: 1 });
+  });
+
+  it('this run\'s rows are candidates before the caller\'s; first key wins', () => {
+    const local = { ...POCKET, damage: '2d4' };
+    const r = finishWeaponRows([local, exotic({ description: 'A pocket pistol.' })], [POCKET]);
+    expect(r.rows[1]).toMatchObject({ damage: '2d4' });
+  });
+
+  it('bounds: an empty folded name is no key; 500 candidates used; the 201st exotic is listed, not filled; 50 names', () => {
+    const blank = { ...POCKET, name: '!!!' };
+    expect(finish(exotic({ description: 'a ! b' }), [blank]).rows[0]).not.toHaveProperty('counterpart');
+    const cands = Array.from({ length: 600 }, (_, i) => ({ ...POCKET, name: `Gun ${i}` }));
+    expect(MAX_COUNTERPART_CANDIDATES).toBe(500);
+    expect(finish(exotic({ description: 'like gun 499' }), cands).rows[0]).toMatchObject({ counterpart: 'Gun 499' });
+    expect(finish(exotic({ description: 'like gun 500' }), cands).rows[0]).not.toHaveProperty('counterpart');
+    const many = Array.from({ length: MAX_EXOTICS_RESOLVED + 1 }, (_, i) => exotic({ name: `X${i}`, description: 'A pocket pistol.' }));
+    const r = finishWeaponRows(many, [POCKET]);
+    expect(r.rows[MAX_EXOTICS_RESOLVED - 1]).toMatchObject({ counterpart: 'Pocket Pistol' });
+    expect(r.rows[MAX_EXOTICS_RESOLVED]).not.toHaveProperty('counterpart');
+    expect(r.rows[MAX_EXOTICS_RESOLVED]).not.toHaveProperty('damage');
+    expect(r.unresolvedNames).toEqual([`X${MAX_EXOTICS_RESOLVED}`]);
+    const unresolved = finishWeaponRows(Array.from({ length: 60 }, (_, i) => exotic({ name: `N${i}` })), []);
+    expect(unresolved.unresolvedNames).toHaveLength(MAX_METADATA_NAMES);
   });
 });

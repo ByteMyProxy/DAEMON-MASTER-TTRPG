@@ -75,6 +75,8 @@ const EXTRACTION_CATEGORY_SCHEMA = {
     // #261 (programs): names only, bounded
     table_conflict_names:   { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 200 } },
     unverified_stats_names: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 200 } },
+    // #475 (weapons): admin-only, names only, bounded; never projected to the public routes
+    unresolved_counterpart_names: { type: 'array', maxItems: 50, items: { type: 'string', maxLength: 200 } },
   },
   required: ['count', 'status'],
 };

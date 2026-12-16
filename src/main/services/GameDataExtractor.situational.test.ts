@@ -70,7 +70,7 @@ function v5File(extra: Record<string, unknown> = {}) {
     meta[c] = { status: 'success', count: c === 'weapons' ? 1 : 0 };
     data[c] = [];
   }
-  data.weapons = [{ name: '[EXAMPLE] Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'everyday' }];
+  data.weapons = [{ name: '[EXAMPLE] Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, hands: 1, cost: 50, availability: 'everyday' }];
   return {
     sourcebook: slug, version: '1.0',
     extraction_metadata: { ...meta, extracted_at: '2026-01-01T00:00:00.000Z', normalization_version: 2, upgrade_version: 5 },
@@ -102,7 +102,7 @@ describe('GameDataExtractor situational-modifiers (#468)', () => {
     expect(CATALOG_CATEGORIES[12]).toBe(CAT);
     expect(VALID_CATEGORIES[VALID_CATEGORIES.length - 1]).toBe(CAT);
     expect([...VALID_CATEGORIES].sort()).toEqual([...CATALOG_CATEGORIES].sort());
-    expect(UPGRADE_VERSION).toBe(6);
+    expect(UPGRADE_VERSION).toBe(7);
   });
 
   it('a full extraction writes the table rows with 0 LLM calls for the category and its metadata entry', async () => {

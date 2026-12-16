@@ -21,8 +21,8 @@ import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
-  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, PROGRAM_TYPES, SKILL_CATEGORIES,
-  stripProtoKeys,
+  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES,
+  SKILL_CATEGORIES, stripProtoKeys,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
 import {
@@ -57,7 +57,22 @@ import {
   isPlainObject,
   parseCriticalInjuryTables,
   parseSituationalModifierTable,
+  ALT_FIRE_LABEL_RE,
+  ammoTypeFromKind,
+  mergeRepeatedWeaponRows,
+  parseAltFire,
+  parseConcealCell,
+  parseHandsCell,
+  parseMagazineCell,
+  parseMeleeClassCell,
+  parseWeaponSkillCell,
+  repairLigatures,
+  finishWeaponRows,
+  stripLlmWeaponFacts,
+  MAX_METADATA_NAMES,
+  MAX_METADATA_NAME_CHARS,
 } from './extractorRules.js';
+import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
 export type ValidCategory = CatalogCategory;
 
@@ -222,9 +237,8 @@ const NAMED_BLOCK_CATEGORIES: readonly ValidCategory[] = ['weapons', 'armor', 'c
 const PROGRAM_OWNED_BY_TABLE = 'program owned by its table row';
 /** #257: a complete fashion price table (#362) is the whole fashion category; gear-routed fashion rows are dropped. */
 const FASHION_OWNED_BY_TABLE = 'fashion owned by its price table';
-/** #261: cap and per-name length of the programs metadata name lists (sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA). */
-const MAX_METADATA_NAMES = 50;
-const MAX_METADATA_NAME_CHARS = 200;
+// #261: MAX_METADATA_NAMES / MAX_METADATA_NAME_CHARS (cap and per-name length of the metadata name lists,
+// sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA) live in extractorRules.ts (#475: finishWeaponRows lists names too).
 
 /** #261: split a program Class cell into the class and the "Icon:" text of a recovered row (both trimmed). */
 export function splitProgramClassCell(cell: string): { cls: string; icon: string } {
@@ -286,6 +300,21 @@ function collapseProgramTableRows(rows: unknown[], inBlock: readonly boolean[]):
  * and counted rather than kept with unverified numbers); its `class` replaces the LLM's; its `type` replaces the
  * LLM's only when it is a combat type, so an LLM `demon`/`hardware` is never overwritten by the table's 'utility'.
  */
+/**
+ * #475 A1: field-level table authority for weapons, applied to a matched row after the LLM-wins merge. The printed
+ * columns the table row parsed (rof, skill, magazine, ammo_type, hands, concealable, melee_class, alt_fire) replace the
+ * LLM's; `damage` only when the table cell is dice (a "see text" cell keeps the LLM's); `type` only with evidence: a
+ * parsed skill makes it ranged, a parsed melee class melee (otherwise an LLM `exotic` stays). The LLM keeps its prose.
+ */
+function weaponTableWins(merged: Record<string, unknown>, table: Record<string, unknown>): void {
+  for (const k of ['rof', 'skill', 'magazine', 'ammo_type', 'hands', 'concealable', 'melee_class', 'alt_fire']) {
+    if (Object.hasOwn(table, k)) merged[k] = table[k];
+  }
+  if (isWeaponDamageDice(table.damage)) merged.damage = table.damage;
+  if (Object.hasOwn(table, 'skill')) merged.type = 'ranged';
+  else if (Object.hasOwn(table, 'melee_class')) merged.type = 'melee';
+}
+
 function programTableWins(merged: Record<string, unknown>, table: Record<string, unknown>): void {
   // #257: a name that matched only once spaces were ignored keeps the table's spelling (the book's); other matches keep
   // the LLM name as before.
@@ -342,13 +371,33 @@ function buildTableItem(
       const headerStr = cols.join(' ');
       const isMelee = headerStr.includes('melee');
       const dmg = get('damage') || get('single shot');
-      const rofRaw = parseFloat(get('rof') || get('rate of fire') || '1');
       if (!dmg) return null;
+      // #475 (AS11, #252): ROF only from a printed 1-2 digit cell, never a default; a row without one is dropped and
+      // counted unless its LLM twin supplies it. Every other column is kept only when its cell parses.
+      const rofCell = (get('rof') || get('rate of fire')).trim();
+      // `get` takes the first header containing the keyword: "damage" contains "mag", so the magazine column is
+      // found by "magazine" or an exact "mag" header (critic C6).
+      const magIdx = cols.findIndex(c => c.includes('magazine') || c === 'mag');
+      const mag = parseMagazineCell(magIdx >= 0 && magIdx < cells.length ? cells[magIdx] : '');
+      const ammoType = mag.kind !== undefined ? ammoTypeFromKind(mag.kind) : undefined;
+      const skill = parseWeaponSkillCell(get('skill'));
+      const hands = isMelee ? undefined : parseHandsCell(get('hands'));
+      const concealable = parseConcealCell(get('conceal'));
+      const meleeClass = isMelee ? parseMeleeClassCell(name) : undefined;
+      // Pass 5 (normalizeDoclingMarkdown) appends the alt-fire line as an un-headed cell past the header width.
+      const altFire = cells.length > cols.length ? parseAltFire(cells[cols.length - 1] ?? '') : undefined;
       return {
         name,
         type: isMelee ? 'melee' : 'ranged',
         damage: dmg,
-        rof: isNaN(rofRaw) ? 1 : rofRaw,
+        ...(/^\d{1,2}$/.test(rofCell) ? { rof: Number(rofCell) } : {}),
+        ...(skill !== undefined ? { skill } : {}),
+        ...(mag.magazine !== undefined ? { magazine: mag.magazine } : {}),
+        ...(ammoType !== undefined ? { ammo_type: ammoType } : {}),
+        ...(hands !== undefined ? { hands } : {}),
+        ...(concealable !== undefined ? { concealable } : {}),
+        ...(meleeClass !== undefined ? { melee_class: meleeClass } : {}),
+        ...(altFire !== undefined ? { alt_fire: altFire } : {}),
         cost,
         availability: costToAvailability(cost),
       };
@@ -396,6 +445,18 @@ function buildTableItem(
   }
 }
 
+/** #475: the alt-fire text of a pipe row under a weapon row, else undefined. The row's first cell is empty or its
+ *  non-empty cells all hold one text, and that text (ligatures repaired) starts with the alt-fire label. */
+function altFireRowText(line: string): string | undefined {
+  if (!line.startsWith('|') || SEPARATOR_RE.test(line.trim())) return undefined;
+  const cells = line.slice(1, line.endsWith('|') ? -1 : undefined).split('|').map(c => c.trim());
+  const nonEmpty = cells.filter(c => c !== '');
+  if (nonEmpty.length === 0) return undefined;
+  if (cells[0] !== '' && nonEmpty.some(c => c !== nonEmpty[0])) return undefined;
+  const text = repairLigatures(nonEmpty[0]);
+  return ALT_FIRE_LABEL_RE.test(text) ? text : undefined;
+}
+
 function isRepeatedCellRow(line: string): { repeated: boolean; value: string } {
   if (!line.startsWith('|') || !line.endsWith('|')) return { repeated: false, value: '' };
   const cells = line.slice(1, -1).split('|').map((c) => c.trim());
@@ -431,7 +492,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 6;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers
+export const UPGRADE_VERSION = 7;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -900,14 +961,20 @@ const AVAILABILITY_ENUM = [
 // injection — any extra fields hallucinated or injected by crafted PDF content
 // are silently dropped rather than written to the expansion JSON catalog.
 
-const WEAPON_SCHEMA = {
+/** Exported for the schema/guard parity test (#475). */
+export const WEAPON_SCHEMA = {
   type: 'object',
-  required: ['name', 'type', 'damage', 'rof', 'cost', 'availability'],
+  required: ['name', 'type', 'cost', 'availability'],
+  // #475: damage/rof are required for melee/ranged rows only; an exotic with no printed or inherited value keeps none
+  // (#252, never an invented number). CATALOG_VALIDATORS.weapons mirrors this exactly.
+  if: { properties: { type: { const: 'exotic' } } },
+  then: {},
+  else: { required: ['damage', 'rof'] },
   properties: {
-    name: { type: 'string', maxLength: 200 },
+    name: { type: 'string', minLength: 1, maxLength: 200 },
     category: { type: 'string', maxLength: 100 },  // optional: retained when gear item is routed here
     type: { type: 'string', enum: ['melee', 'ranged', 'exotic'] },
-    damage: { type: 'string', maxLength: 50 },
+    damage: { type: 'string', minLength: 1, maxLength: 50 },
     rof: { type: 'number', minimum: 0 },
     magazine: { type: 'number', minimum: 0 },
     cost: { type: 'number', minimum: 0 },
@@ -917,6 +984,22 @@ const WEAPON_SCHEMA = {
     concealable: { type: 'boolean' },
     availability: { type: 'string', enum: AVAILABILITY_ENUM },
     quality: { type: 'string', enum: ['poor', 'average', 'excellent'] },
+    // #475 (Core PDF p.92-95, p.173, p.342-347): printed table columns, set by code only
+    hands: { type: 'integer', enum: [1, 2] },
+    melee_class: { type: 'string', enum: [...MELEE_CLASSES] },
+    ammo_type: { type: 'string', enum: [...AMMO_TYPES] },
+    alt_fire: {
+      type: 'object',
+      additionalProperties: false,
+      minProperties: 1,
+      properties: {
+        autofire: { type: 'integer', minimum: 2, maximum: 10 },
+        suppressive_fire: { const: true },
+        shotgun_shell: { const: true },
+        explosive: { const: true },
+      },
+    },
+    counterpart: { type: 'string', minLength: 1, maxLength: 200 },
     notes: { type: 'string', maxLength: 1000 },
     description: { type: 'string', maxLength: 2000 },
     flavorText: { type: 'string', maxLength: 2000 },
@@ -1444,10 +1527,13 @@ const VALIDATORS: Record<ValidCategory, ReturnType<typeof ajv.compile>> = {
 const LIFEPATH_GUARD_ERROR = '/ roll range or field out of bounds';
 /** Fixed validateItem error for a programs row that passes Ajv but fails the shared guard (#261 T1 #1). */
 const PROGRAMS_GUARD_ERROR = '/ program fields out of bounds';
+/** Fixed validateItem error for a weapons row that passes Ajv but fails the shared guard (#475). */
+export const WEAPONS_GUARD_ERROR = '/ weapon fields out of bounds';
 
-/** Ajv schema plus, for lifepath, programs and situational-modifiers, the shared catalog guard, so every written row also loads. */
+/** Ajv schema plus, for weapons, lifepath, programs and situational-modifiers, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
   if (!VALIDATORS[category](item)) return false;
+  if (category === 'weapons') return CATALOG_VALIDATORS.weapons(item);
   if (category === 'lifepath') return CATALOG_VALIDATORS.lifepath(item);
   if (category === 'situational-modifiers') return CATALOG_VALIDATORS['situational-modifiers'](item);
   if (category === 'programs') return CATALOG_VALIDATORS.programs(item);
@@ -1459,14 +1545,17 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   weapons: `interface Weapon {
   name: string;
   type: 'melee' | 'ranged' | 'exotic';
-  damage: string;        // e.g., "3d6" — use "special" for improvised/variable damage
-  rof: number;           // Rate of fire (use 1 for improvised/thrown weapons if not stated)
+  damage?: string;       // Damage dice exactly as printed (e.g., "3d6"); never a word. For an exotic, omit unless its own text prints dice
+  rof?: number;          // Rate of fire. For an exotic, omit unless its own text states it; 1 only for a non-exotic improvised weapon with no listed ROF
   magazine?: number;     // Ammo capacity (omit for melee/improvised)
   cost: number;          // Numeric Eurodollars (e.g., 100 from "100eb")
-  skill?: string;        // Governing skill — omit if not explicitly stated
-  concealable?: boolean; // Omit if not stated (improvised/large exotic weapons rarely list this)
+  skill?: string;        // Governing skill — only when the item's own text states it
+  concealable?: boolean; // Only when the item's own text states it
+  hands?: 1 | 2;         // Hands required — only when the item's own text states it
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
-  quality?: 'poor' | 'average' | 'excellent';
+  quality?: 'poor' | 'average' | 'excellent'; // Only when the item's own text states it
+  counterpart_hint?: string; // Exotic only: the ordinary weapon type its text says it works like, copied from the text
+  deals_no_damage?: true;    // Exotic only: its text says it deals no damage
   notes?: string;
   description?: string;
 }`,
@@ -2010,6 +2099,15 @@ export class GameDataExtractor {
     return names;
   }
 
+  /** #475 AS5: loaded catalog weapons that may be an exotic's counterpart: the same source's rows first, then Core's;
+   *  never a third source. [] without an injected GameDataService. finishWeaponRows filters and caps them. */
+  private weaponCandidates(sourceName: string): unknown[] {
+    if (!this.gameDataService) return [];
+    const all = this.gameDataService.getAll().weapons as unknown[];
+    const from = (src: string) => all.filter(w => isPlainObject(w) && w.source === src);
+    return sourceName === CORE_SLUG ? from(CORE_SLUG) : [...from(sourceName), ...from(CORE_SLUG)];
+  }
+
   /**
    * Extract game data items from a staged markdown sourcebook.
    *
@@ -2351,7 +2449,11 @@ export class GameDataExtractor {
         // #261: names of every parsed programs table row (valid or dropped). The table owns a program's stats, so a
         // gear row of that name is never routed in; computed once, on the first row routed to programs.
         let programTableKeys: Set<string> | undefined;
+        let routedCatalogCandidates: unknown[] | undefined; // #475: loaded catalog candidates, read once per routing pass
         const routedUnverified: string[] = [];
+        // #475 (A3, S4, C4): derived fields and unresolved counterpart names of the routed weapon rows that were kept
+        const routedWeaponFields: string[] = [];
+        const routedUnresolved: string[] = [];
         for (const item of catResults.gear.items) {
           // Exact label first, then its first segment (gearLabelTarget); a prototype-pollution label keeps the row in
           // gear. If no label match, field-presence inference acts as a second layer.
@@ -2398,6 +2500,7 @@ export class GameDataExtractor {
             // Armor needs `covers`, which the gear schema leaves optional: infer it from the row's name (#282).
             let candidate: unknown = item;
             let coversInferred = false;
+            let weaponFinish: ReturnType<typeof finishWeaponRows> | undefined;
             if (target === 'armor') {
               const normalized = normalizeRoutedArmor(item as Record<string, unknown>);
               if (normalized.dropReason) {
@@ -2427,6 +2530,13 @@ export class GameDataExtractor {
               }
               // #261: a routed combat program gets the same rule-derived slot_cost (PDF p.371) as an extracted one
               candidate = deriveFields('programs', [item]).items[0];
+            } else if (target === 'weapons') {
+              // #475 (A3): the same LLM fact strip and exotic resolution as an extracted weapon row; this run's
+              // weapons first, then the loaded catalog (same source, then Core).
+              routedCatalogCandidates ??= this.weaponCandidates(sourceName);
+              weaponFinish = finishWeaponRows([stripLlmWeaponFacts(item)],
+                [...(catResults.weapons?.items ?? []), ...routedCatalogCandidates]);
+              candidate = weaponFinish.rows[0];
             }
 
             // Ensure target bucket exists in catResults
@@ -2444,11 +2554,15 @@ export class GameDataExtractor {
               if (coversInferred) armorCoversInferred = true;
               // #261 LOW (A08): a routed program never matches a table row (dropped above), so its stats are LLM-only
               if (target === 'programs' && hasStats(candidate)) routedUnverified.push(itemName.slice(0, MAX_METADATA_NAME_CHARS));
+              if (weaponFinish) {
+                routedWeaponFields.push(...weaponFinish.derivedFields);
+                routedUnresolved.push(...weaponFinish.unresolvedNames);
+              }
             } else {
-              // Ajv errors, or the fixed guard text when only the shared guard failed (#261)
-              // (routing never targets lifepath, so programs is the only target with a guard)
+              // Ajv errors, or the fixed guard text when only the shared guard failed (#261, #475)
+              // (routing never targets lifepath, so programs and weapons are the targets with a guard)
               const ajvErrors = destValidate(candidate)
-                ? PROGRAMS_GUARD_ERROR
+                ? (target === 'weapons' ? WEAPONS_GUARD_ERROR : PROGRAMS_GUARD_ERROR)
                 : (destValidate.errors ?? []).map(e => `${e.instancePath || '(root)'} ${e.message}`).join('; ');
               routingDrops.push({ name: itemName, target, ajv_errors: ajvErrors.slice(0, 500), original_item: buildOriginalItem() });
               console.log(`[GameDataExtractor] Gear-routed item '${sanitizeLog(itemName)}' dropped: failed ${target} schema`);
@@ -2471,6 +2585,18 @@ export class GameDataExtractor {
           const listed = catResults.programs.metadata.unverified_stats_names ?? [];
           const merged = [...listed, ...routedUnverified].slice(0, MAX_METADATA_NAMES);
           catResults.programs.metadata = { ...catResults.programs.metadata, unverified_stats_names: merged };
+        }
+        // #475 (C4, S4): routed weapon derived fields are merged (deduped); unresolved names merged, then capped.
+        if ((routedWeaponFields.length > 0 || routedUnresolved.length > 0) && catResults.weapons) {
+          const meta = catResults.weapons.metadata;
+          const existing = meta.derived_fields ?? [];
+          const fields = [...existing, ...[...new Set(routedWeaponFields)].filter(f => !existing.includes(f))];
+          const names = [...(meta.unresolved_counterpart_names ?? []), ...routedUnresolved].slice(0, MAX_METADATA_NAMES);
+          catResults.weapons.metadata = {
+            ...meta,
+            ...(fields.length > 0 ? { derived_fields: fields } : {}),
+            ...(names.length > 0 ? { unresolved_counterpart_names: names } : {}),
+          };
         }
         // Zones set in code (not read from the source) are announced like the other derived fields (#282).
         if ((armorCoversInferred || routedSetArmor) && catResults.armor) {
@@ -2830,7 +2956,9 @@ export class GameDataExtractor {
           return idx >= 0 && idx < cells.length ? cells[idx] : '';
         };
 
-        const rawName = get('name') || get('vehicle') || get('weapon type') || get('melee weapon type') || get('armor type');
+        let rawName = get('name') || get('vehicle') || get('weapon type') || get('melee weapon type') || get('armor type');
+        // #475: re-join a Docling-split fi/fl ligature before the cost check, so the name meets its LLM twin.
+        if (category === 'weapons') rawName = repairLigatures(rawName);
         if (!rawName) continue;
 
         const parsedCost = parseCostEb(get('cost'));
@@ -2838,6 +2966,18 @@ export class GameDataExtractor {
 
         const item = buildTableItem(category, rawName, parsedCost, get, cols, cells);
         if (item) {
+          // #475: an "Alt. Fire Modes" row under a weapon row (text in the first cell, or every non-empty cell the same
+          // text) belongs to it: parse it when the row has no alt_fire yet, and consume it.
+          if (category === 'weapons' && isPlainObject(item) && j + 1 < lines.length) {
+            const altText = altFireRowText(lines[j + 1]);
+            if (altText !== undefined) {
+              if (item.alt_fire === undefined) {
+                const altFire = parseAltFire(altText);
+                if (altFire !== undefined) item.alt_fire = altFire;
+              }
+              j++;
+            }
+          }
           results.push(item);
           if (inBlock && blockLines) inBlock.push(blockLines[j]);
           // #261 security run-4, #357: bound how many table rows (and so NFKC name keys) one book can hold, per category.
@@ -3382,9 +3522,16 @@ export class GameDataExtractor {
         ? { keyFn: programKey, tableWins: programTableWins }
         : (PRECEDENCE_CATEGORIES as readonly string[]).includes(category)
           ? undefined
-          : { keyFn: meaningItemKey, dedupeTableRows: true, tableCost: true, armorTableRules: category === 'armor' };
+          : {
+            keyFn: meaningItemKey, dedupeTableRows: true, tableCost: true, armorTableRules: category === 'armor',
+            ...(category === 'weapons' ? { tableWins: weaponTableWins } : {}),
+          };
+    // #475 A7: a repeated weapon row's later copy (e.g. the one carrying the alt-fire line) fills the first copy.
+    if (category === 'weapons') tableItems = mergeRepeatedWeaponRows(tableItems);
+    // #475 A8/S1: alt_fire/ammo_type/melee_class/counterpart come only from the table (or an exotic's counterpart).
+    const llmRows = category === 'weapons' ? llmDeduplicated.map(stripLlmWeaponFacts) : llmDeduplicated;
     const { merged: deduplicated, tableOnlyCount, truncatedCount } =
-      this.mergeTableAndLlmItems(tableItems, llmDeduplicated, maxItemsPerCategory, mergeOptions);
+      this.mergeTableAndLlmItems(tableItems, llmRows, maxItemsPerCategory, mergeOptions);
 
     // Count items the LLM flagged as low-confidence before stripping the field.
     const lowConfidenceCount = deduplicated.filter(
@@ -3395,7 +3542,12 @@ export class GameDataExtractor {
     // Every path (table and LLM rows): stripProtoKeys -> stripConfidence -> deriveFields -> validateItems.
     const protoSafe = deduplicated.map(item => (isPlainObject(item) ? stripProtoKeys(item) : item));
     const stripped = this.stripConfidence(protoSafe);
-    const { items: derived, derivedFields } = deriveFields(category, stripped, x2Names);
+    const { items: derivedRows, derivedFields: ruleFields } = deriveFields(category, stripped, x2Names);
+    // #475: exotics take their counterpart's missing stats and their printed quality; the LLM hints are removed.
+    const weaponsFinish = category === 'weapons' ? finishWeaponRows(derivedRows, this.weaponCandidates(sourceName)) : undefined;
+    const derived = weaponsFinish?.rows ?? derivedRows;
+    const derivedFields = [...ruleFields, ...(weaponsFinish?.derivedFields ?? []).filter(f => !ruleFields.includes(f))];
+    const unresolvedCounterpartNames = weaponsFinish?.unresolvedNames ?? [];
 
     // Validate against category Ajv schema (additionalProperties: false).
     const { valid, dropped } = this.validateItems(category, derived);
@@ -3480,6 +3632,7 @@ export class GameDataExtractor {
       ...(derivedFields.length > 0 ? { derived_fields: derivedFields } : {}),
       ...(tableConflictNames.length > 0 ? { table_conflict_names: tableConflictNames } : {}),
       ...(unverifiedStatsNames.length > 0 ? { unverified_stats_names: unverifiedStatsNames } : {}),
+      ...(unresolvedCounterpartNames.length > 0 ? { unresolved_counterpart_names: unresolvedCounterpartNames } : {}),
     };
 
     return { metadata, items: valid, ...(fashionMatrix?.complete === true ? { tableOwned: true as const } : {}) };
@@ -3568,16 +3721,17 @@ Rules:
 - Include a "confidence" field (0.0–1.0) on each item indicating your extraction confidence
 - Return [] if no ${category} items are found in this text${NAMED_BLOCK_CATEGORIES.includes(category) ? `
 - Headings and stat blocks can be out of place in this text. If the text of a stat block itself names a different item than the heading above it (for example the block describes the AV-4 under another heading), do not output a row for that heading. Items that merely share numbers or prices are separate items: output each.` : ''}${category === 'weapons' ? `
-- Ranged weapon table rows have up to 9 columns after normalization:
-  Name | Skill | Damage | Magazine | ROF | Hands | Concealable | Cost | Alt-Fire Modes
-  The 9th column (alt-fire modes) is present only for weapons with special fire modes
-  (e.g. "Autofire (3) •Suppressive Fire"). Map this to the notes field.
-- Melee and exotic weapons appear in separate tables — they do NOT have the 9th column.
+- Ranged weapon table rows can carry an extra column with the alt-fire modes and special features. Keep that text
+  in notes only; alt fire, ammunition type, melee class and counterpart are set in code, never output them.
+- Melee and exotic weapons appear in separate tables.
 - Include ALL weapon types: standard, exotic, improvised, modified, and unique named weapons.
-  Improvised weapons (e.g. Molotov Cocktail) and modified firearms (e.g. rifle-to-pistol conversions)
-  count as weapons even if they lack a full stat block. Use type: "exotic" for anything
-  that does not fit "melee" or "ranged". For improvised weapons with no listed ROF, use rof: 1.
-  Omit skill and concealable if not explicitly stated in the text.` : ''}`;
+  Improvised weapons and modified firearms count as weapons even if they lack a full stat block.
+  Use type: "exotic" for anything that does not fit "melee" or "ranged".
+- An exotic with no stated ROF omits rof; rof: 1 is only for a non-exotic improvised weapon with no listed ROF.
+- An exotic omits damage unless its own text prints dice; never write a word as damage.
+- For an exotic whose text says it works like an ordinary weapon type, copy that type's name into counterpart_hint.
+  If its text says it deals no damage, set deals_no_damage: true.
+- Omit skill, hands, concealable and quality unless the item's own text states them.` : ''}`;
   }
 
   /**
@@ -3607,7 +3761,9 @@ Rules:
     }
     // T1-S1 / #261 T1 #1: the admin replace/approve paths must never write a row the loader would drop
     if (!passesSchema(category, item)) {
-      return { valid: false, errors: [category === 'programs' ? PROGRAMS_GUARD_ERROR : LIFEPATH_GUARD_ERROR] };
+      const guardError = category === 'weapons' ? WEAPONS_GUARD_ERROR
+        : category === 'programs' ? PROGRAMS_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
+      return { valid: false, errors: [guardError] };
     }
     return { valid: true, errors: [] };
   }

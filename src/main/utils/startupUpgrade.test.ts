@@ -139,6 +139,24 @@ describe('upgradeCategories (#358)', () => {
     expect(upgradeCategories(f, UPGRADE, CORE, { ignoreAttemptCap: true })).toEqual([]);
   });
 
+  it('(#475) weapons: a typed row with no table-column field, or non-dice damage, needs weapons only', () => {
+    const pistol = { name: 'Pocket Pistol', type: 'ranged', damage: '3d4', rof: 2, cost: 70, availability: 'costly' };
+    const v6 = (weapons: unknown[], meta: Record<string, unknown> = {}) => cleanFile({ upgrade_version: 6, ...meta }, { weapons });
+    // fires
+    expect(upgradeCategories(v6([pistol]), 7, CORE)).toEqual(['weapons']);
+    expect(upgradeCategories(v6([{ name: '[EXAMPLE] Glow Repeater', type: 'exotic', damage: 'special', cost: 500 }]), 7, CORE)).toEqual(['weapons']);
+    expect(upgradeCategories(v6([{ ...pistol, hands: 1 }, { ...pistol, name: 'Odd Gun', damage: '3d4+1' }]), 7, 'some-book')).toEqual(['weapons']);
+    // does not fire
+    expect(upgradeCategories(v6([pistol], { upgrade_version: 7 }), 7, CORE)).toEqual([]);
+    expect(upgradeCategories(v6([{ ...pistol, hands: 1 }]), 7, CORE)).toEqual([]);
+    expect(upgradeCategories(v6([pistol, { name: 'Club', type: 'melee', damage: '2d6', rof: 2, melee_class: 'medium' }]), 7, CORE)).toEqual([]);
+    expect(upgradeCategories(v6([{ name: '[EXAMPLE] Glow Repeater', type: 'exotic', damage: '2d6', cost: 500 }]), 7, CORE)).toEqual([]);
+    expect(upgradeCategories(v6([pistol], { upgrade_attempts: { version: 7, count: 3 } }), 7, CORE)).toEqual([]);
+    // own properties only
+    const inherited = Object.assign(Object.create({ hands: 1 }), pistol);
+    expect(upgradeCategories(v6([inherited]), 7, CORE)).toEqual(['weapons']);
+  });
+
   it('a clean unstamped file needs nothing; precedence categories may repeat a meaning key', () => {
     expect(upgradeCategories(cleanFile(), UPGRADE, CORE)).toEqual([]);
     // skills are a precedence category (#357 leaves them alone)

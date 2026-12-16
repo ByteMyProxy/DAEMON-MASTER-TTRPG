@@ -96,7 +96,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
   const handleAddWeapon = (w: Weapon) => {
     dispatch({
       type: 'ADD_WEAPON',
-      weapon: { name: w.name, type: w.type, damage: w.damage, ammo: w.magazine, equipped: true },
+      weapon: { name: w.name, type: w.type, damage: w.damage ?? '', ammo: w.magazine, equipped: true },
     });
   };
 
@@ -333,7 +333,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                         >
                           <WeaponTooltip item={w}>
                             <p className="cursor-help">
-                              DMG {w.damage} &middot; ROF {w.rof}
+                              DMG {w.damage ?? '—'} &middot; ROF {w.rof ?? '—'}
                               {w.magazine ? ` · Mag ${w.magazine}` : ''}
                               {' · '}{w.skill}
                             </p>
@@ -375,7 +375,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                         <span>{w.name}</span>
                       )}
                       <span className="text-xs text-text-muted">
-                        DMG {w.damage}{w.ammo ? ` · Ammo ${w.ammo}` : ''}
+                        DMG {w.damage || '—'}{w.ammo ? ` · Ammo ${w.ammo}` : ''}
                       </span>
                       {cat && (
                         <Badge variant="outline" className="text-xs text-neon-green border-neon-green/50">

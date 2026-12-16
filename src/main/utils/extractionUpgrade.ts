@@ -3,6 +3,11 @@ import { COMBAT_PROGRAM_TYPES } from '../../shared/data/catalogGuards.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
 import { CORE_FASHION_STYLES, COSTED_CATEGORIES, canonicalCyberarmDeckName, isBodyweightSuit } from '../services/extractorRules.js';
 
+/** #475: a stored weapon `damage` that is not plain dice (bounded, anchored). */
+const WEAPON_DICE_RE = /^\d{1,2}d\d{1,2}$/i;
+/** #475: table-column fields a file written before UPGRADE_VERSION 7 never holds. */
+const WEAPON_TABLE_FIELDS = ['hands', 'melee_class', 'ammo_type', 'alt_fire'] as const;
+
 /** #358: rows read per category when looking for a signal; bounds startup work on a hand-edited file. */
 export const UPGRADE_SCAN_MAX_ROWS = 2000;
 /** Epic #361 (C3): failed automatic upgrade runs allowed per UPGRADE_VERSION (`extraction_metadata.upgrade_attempts`). */
@@ -38,6 +43,10 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - `situational-modifiers` (Core Rulebook only) when the metadata has no own entry for it (#468, UPGRADE_VERSION 6;
  *   evidence-gated, and a complete table parse costs no LLM call). A supplement gets the entry on its next natural run
  *   (`success`/0 without the heading).
+ * - `weapons` when a row's own `damage` is a string that is not plain `NdM` dice (e.g. `special`), or when a row is
+ *   typed melee/ranged and no row has an own `hands`, `melee_class`, `ammo_type` or `alt_fire` (#475, UPGRADE_VERSION 7:
+ *   the table pass now keeps every printed column and exotics take their counterpart's stats). A weapons-only run has
+ *   no gear, so the #357 claims are unaffected.
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -89,6 +98,15 @@ export function upgradeCategories(
   }
 
   if (rows('armor').some(r => isRecord(r) && isBodyweightSuit(r) && own(r, 'is_set') !== true)) needs.add('armor');
+
+  const weapons = rows('weapons').filter(isRecord);
+  const nonDiceDamage = weapons.some(r => {
+    const d = own(r, 'damage');
+    return typeof d === 'string' && !WEAPON_DICE_RE.test(d);
+  });
+  const typed = weapons.some(r => own(r, 'type') === 'melee' || own(r, 'type') === 'ranged');
+  const hasNewField = weapons.some(r => WEAPON_TABLE_FIELDS.some(k => Object.hasOwn(r, k)));
+  if (nonDiceDamage || (typed && !hasNewField)) needs.add('weapons');
 
   const dedupCategories = COSTED_CATEGORIES.filter(c => !(PRECEDENCE_CATEGORIES as readonly string[]).includes(c));
   const hasDuplicate = dedupCategories.some(c => {

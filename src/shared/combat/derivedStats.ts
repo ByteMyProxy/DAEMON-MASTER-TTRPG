@@ -15,6 +15,7 @@ import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
 import type { AttackKind, WoundState } from './rules.js';
 import type { WornRowInput } from './armorSources.js';
 import { RANGED_WEAPON_SKILLS, SKILL_NAME_RE } from './combatants.js';
+import { MELEE_CLASSES } from '../data/catalogGuards.js';
 
 /** Armor penalties are integers -10..0 (the catalog guard range). */
 export const ARMOR_PENALTY_RANGE = Object.freeze([-10, 0] as const);
@@ -122,43 +123,59 @@ function readDamage(v: unknown): string | undefined {
   return n >= 1 && n <= 20 && sides >= 2 && sides <= 12 ? d : undefined;
 }
 
+/** #475: true when `v` is weapon damage dice by the readDamage rule (`NdM`, dice 1-20, sides 2-12). */
+export function isWeaponDamageDice(v: unknown): boolean {
+  return readDamage(v) !== undefined;
+}
+
 function readSkill(v: unknown): string | undefined {
   if (typeof v !== 'string' || v.length > 100) return undefined;
   const s = v.trim();
   return SKILL_NAME_RE.test(s) ? s : undefined;
 }
 
-function kindFrom(skill: string | undefined, type: unknown): WeaponRowFacts['kind'] {
+/** #475 (A9/S5): the skill's kind first; else melee for an exotic (or untyped) row with a melee class; else the type. */
+function kindFrom(skill: string | undefined, type: unknown, meleeClass: unknown): WeaponRowFacts['kind'] {
   if (skill !== undefined) {
     const lower = skill.toLowerCase();
     const ranged = RANGED_WEAPON_SKILLS.find(s => s.toLowerCase() === lower);
     if (ranged !== undefined) return 'ranged';
     if (lower === MELEE_WEAPON_SKILL) return 'melee';
   }
+  if ((type === 'exotic' || type === undefined) && (MELEE_CLASSES as readonly unknown[]).includes(meleeClass)) return 'melee';
   if (type === 'melee' || type === 'ranged') return type;
   return undefined;
 }
 
 /**
- * Facts of a weapon inventory row. Per field the live catalog row wins, then the row's own item_data key; quality
- * defaults to standard. A ranged skill is returned in its canonical spelling. `kind` comes from the skill (a ranged
- * Weapon Skill -> ranged, Melee Weapon -> melee), else from `type` melee/ranged; an exotic row without a skill has none.
+ * Facts of a weapon inventory row. Quality and damage: per field the live catalog row wins, then the row's own
+ * item_data key; quality defaults to standard. Skill, type and melee_class (the kind facts): the catalog row alone when
+ * one exists, else item_data (#475). A ranged skill is returned in its canonical spelling. `kind` comes from the skill (a ranged
+ * Weapon Skill -> ranged, Melee Weapon -> melee), else melee for an exotic or untyped row with a `melee_class` (#475;
+ * read from the catalog row when one exists, so item_data cannot change a catalog row's kind), else from `type`
+ * melee/ranged; an exotic row without a skill or class has none.
  */
 export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, unknown> | null): WeaponRowFacts {
   const data = asObject(itemData) ?? {};
   const cat: object | null = catalogItem;
+  // quality and damage: the catalog row wins per field, then item_data (#470).
   const pick = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined =>
     (cat ? read(ownValue(cat, key)) : undefined) ?? read(ownValue(data, key));
+  // skill, type and melee_class decide the kind: a live catalog row alone decides them (#475 security review), so a
+  // stale purchase-time item_data copy cannot change a catalog row's kind; item_data only without a catalog row.
+  const src: object = cat ?? data;
+  const pickKindFact = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined => read(ownValue(src, key));
 
   const quality = pick('quality', readQuality) ?? 'standard';
   const damage = pick('damage', readDamage);
-  const rawSkill = pick('skill', readSkill);
+  const rawSkill = pickKindFact('skill', readSkill);
   const canonRanged = rawSkill === undefined
     ? undefined
     : RANGED_WEAPON_SKILLS.find(s => s.toLowerCase() === rawSkill.toLowerCase());
   const skill = canonRanged ?? rawSkill;
-  const type = pick('type', (v) => (v === 'melee' || v === 'ranged' || v === 'exotic' ? v : undefined));
-  const kind = kindFrom(skill, type);
+  const type = pickKindFact('type', (v) => (v === 'melee' || v === 'ranged' || v === 'exotic' ? v : undefined));
+  const meleeClass = ownValue(src, 'melee_class');
+  const kind = kindFrom(skill, type, meleeClass);
 
   const out: WeaponRowFacts = { quality };
   if (damage !== undefined) out.damage = damage;

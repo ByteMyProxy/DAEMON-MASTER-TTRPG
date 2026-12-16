@@ -1,17 +1,33 @@
 import type { CyberpunkRole } from './character.js';
+import type { AMMO_TYPES, MELEE_CLASSES } from '../data/catalogGuards.js';
+
+export type MeleeClass = typeof MELEE_CLASSES[number];
+export type AmmoType = typeof AMMO_TYPES[number];
+
+/** Structured alt fire (#475): `autofire` is the multiplier (integer 2-10); flags are only ever true. */
+export interface WeaponAltFire {
+  autofire?: number;
+  suppressive_fire?: true;
+  shotgun_shell?: true;
+  explosive?: true;
+}
 
 export interface Weapon {
   name: string;
   type: 'melee' | 'ranged' | 'exotic';
-  damage: string;       // e.g., "3d6"
-  rof: number;          // Rate of fire
+  damage?: string;      // e.g., "3d6"; optional for an exotic only (#475: no invented number, #252)
+  rof?: number;         // Rate of fire; optional for an exotic only (#475)
   magazine?: number;    // Ammo capacity (undefined for melee)
   cost: number;
   skill?: string;       // Governing skill name (optional: extractor/table fallback may omit it)
   concealable?: boolean;
   availability: 'cheap' | 'everyday' | 'costly' | 'premium' | 'expensive' | 'very_expensive' | 'luxury' | 'super_luxury';
   quality?: 'poor' | 'average' | 'excellent'; // Weapon quality tier (default: 'average')
-  hands?: 1 | 2;        // Hands required (p.638 column; not yet in catalog data)
+  hands?: 1 | 2;        // Hands required (ranged table column, Core PDF p.95, p.342)
+  melee_class?: MeleeClass;   // Melee weight class (melee table, Core PDF p.92-93)
+  ammo_type?: AmmoType;       // From the magazine cell's ammunition kind (Core PDF p.344-347)
+  alt_fire?: WeaponAltFire;   // Alt. fire modes line (Core PDF p.95, p.173)
+  counterpart?: string;       // Exotic only: the ordinary row it resolved to (code-set, #475)
   notes?: string;
   description?: string;
   flavorText?: string;

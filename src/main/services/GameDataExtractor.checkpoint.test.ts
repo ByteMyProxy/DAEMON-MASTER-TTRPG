@@ -19,7 +19,7 @@ const VALID_UUID = '12345678-1234-4234-8234-123456789012';
 const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
 const STAGING = path.join(EXPANSIONS, 'staging');
 
-const WEAPON = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, cost: 50, availability: 'everyday' };
+const WEAPON = { name: 'Kept Pistol', type: 'ranged', damage: '2d6', rof: 2, hands: 1, cost: 50, availability: 'everyday' };
 const CYBERWARE = { name: 'Kept Chip', type: 'neuralware', humanity_loss: '0', cost: 100, description: 'Chip.', install: 'mall', availability: 'costly' };
 const PROGRAM = { name: 'Sword', type: 'attacker', cost: 100, availability: 'premium', stats: { atk: 3, def: 0, rez: 0 }, slot_cost: 1, effect: 'x' };
 

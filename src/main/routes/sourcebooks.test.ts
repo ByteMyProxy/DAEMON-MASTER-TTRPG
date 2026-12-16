@@ -937,6 +937,39 @@ describe('GET /api/sourcebooks/:id/items — #261 programs metadata name lists',
   });
 });
 
+// ── #475: weapons unresolved_counterpart_names are bounded by the metadata allowlist ─────────────
+describe('GET /api/sourcebooks/:id/items — #475 weapons unresolved_counterpart_names', () => {
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `[EXAMPLE] Oddity ${i}`);
+  const expansion = (weaponsMeta: Record<string, unknown>) => JSON.stringify({
+    extraction_metadata: {
+      weapons: { count: 1, status: 'success', ...weaponsMeta }, cyberware: { count: 0, status: 'success' },
+      gear: { count: 0, status: 'success' }, armor: { count: 0, status: 'success' },
+      fashion: { count: 0, status: 'success' }, extracted_at: '2026-12-16T00:00:00.000Z',
+    },
+    weapons: [{ name: '[EXAMPLE] Oddity 0', type: 'exotic', cost: 5, availability: 'cheap' }],
+    cyberware: [], gear: [], armor: [], fashion: [],
+  });
+
+  beforeEach(() => { vi.mocked(fs.stat).mockResolvedValue({ size: 1024 } as any); });
+
+  async function weaponsFor(meta: Record<string, unknown>) {
+    vi.mocked(fs.readFile).mockResolvedValue(expansion(meta) as any);
+    const res = await request(buildApp(buildServicesForItems('extraction_complete')))
+      .get(`/api/sourcebooks/${VALID_UUID_FOR_ITEMS}/items?category=weapons`);
+    expect(res.status).toBe(200);
+    return res.body.weapons as unknown[];
+  }
+
+  it('50 names (the extractor cap) pass, with derived_fields counterpart and quality', async () => {
+    expect(await weaponsFor({ unresolved_counterpart_names: names(50), derived_fields: ['counterpart', 'quality'] })).toHaveLength(1);
+  });
+
+  it('51 names, or one name over 200 chars, are rejected', async () => {
+    expect(await weaponsFor({ unresolved_counterpart_names: names(51) })).toEqual([]);
+    expect(await weaponsFor({ unresolved_counterpart_names: ['x'.repeat(201)] })).toEqual([]);
+  });
+});
+
 // ── #258 templates; #353: a 'template' row gets no pass-through ──────────
 describe('#258 templates', () => {
   it('GET /catalog?category=weapons drops a source "template" row like any disabled source (#353)', async () => {
