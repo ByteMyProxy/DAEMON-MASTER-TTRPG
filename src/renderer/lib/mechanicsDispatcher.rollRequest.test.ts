@@ -65,6 +65,30 @@ describe('PLAYER_ROLL parsing (#468)', () => {
     ]);
   });
 
+  // Epic #478 review: a server-built applied list adds provider terms (aimed, wound, quality) after the bounded
+  // request terms, so it is read under the applied bounds, not the request ones.
+  it('keeps 12 request terms plus a wound term (13 applied terms)', () => {
+    const request = Array.from({ length: 12 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
+    const wound = { source: 'wound', label: 'Seriously Wounded', value: -2 };
+    const b = parsePlayerRollFence(playerFence({ ...base, modifiers: [...request, wound] }));
+    expect(b!.modifiers).toHaveLength(13);
+    expect(b!.modifiers![12]).toEqual(wound);
+  });
+
+  it('keeps an applied list summing to -24 (request -20 plus a wound term)', () => {
+    const terms = [
+      { source: 'manual', label: '[EXAMPLE] A', value: -10 },
+      { source: 'manual', label: '[EXAMPLE] B', value: -10 },
+      { source: 'wound', label: 'Mortally Wounded', value: -4 },
+    ];
+    expect(parsePlayerRollFence(playerFence({ ...base, modifiers: terms }))!.modifiers).toEqual(terms);
+  });
+
+  it('drops all terms when the sum is outside the applied bounds', () => {
+    const terms = Array.from({ length: 4 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: -10 }));
+    expect(parsePlayerRollFence(playerFence({ ...base, modifiers: terms }))!.modifiers).toBeUndefined();
+  });
+
   it('an old fence without modifiers parses as before; a malformed list is removed', () => {
     expect(parsePlayerRollFence(playerFence(base))).toEqual(base);
     expect(parsePlayerRollFence(playerFence({ ...base, modifiers: 'x' }))).toEqual(base);

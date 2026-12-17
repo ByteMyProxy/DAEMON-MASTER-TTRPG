@@ -80,10 +80,28 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(prompt).not.toContain('<system>');
   });
 
-  it('13 terms are cut to 12', async () => {
-    const terms = Array.from({ length: 13 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
+  // Epic #478 review: a server-built applied list may hold 12 request terms plus provider terms.
+  it('12 request terms plus a wound term keep all 13 (applied bounds)', async () => {
+    const terms = Array.from({ length: 12 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
+    const { slice } = await send(roll([...terms, { source: 'wound', label: 'Seriously Wounded', value: -2 }]));
+    expect(slice.roll.modifiers).toHaveLength(13);
+    expect((slice.roll.modifiers as unknown as Record<string, unknown>[])[12]).toEqual({ source: 'gm', label: 'Seriously Wounded', value: -2 });
+  });
+
+  it('an applied list summing to -24 is kept', async () => {
+    const terms = [
+      { source: 'manual', label: '[EXAMPLE] A', value: -10 },
+      { source: 'manual', label: '[EXAMPLE] B', value: -10 },
+      { source: 'manual', label: '[EXAMPLE] C', value: -4 },
+    ];
     const { slice } = await send(roll(terms));
-    expect(slice.roll.modifiers).toHaveLength(12);
+    expect(slice.roll.modifiers).toEqual(terms);
+  });
+
+  it('terms beyond the applied count (15) are cut', async () => {
+    const terms = Array.from({ length: 20 }, (_, i) => ({ source: 'manual', label: `[EXAMPLE] T${i}`, value: 0 }));
+    const { slice } = await send(roll(terms));
+    expect(slice.roll.modifiers).toHaveLength(15);
   });
 
   it('an unknown source, an out-of-bounds or non-integer value, or extra keys are dropped term by term', async () => {
@@ -153,6 +171,8 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     // #472: a damage block is the raw roll of a Melee or Ranged Attack hit; the app applies armor and HP
     expect(prompt).toContain('raw damage rolled, before armor');
     expect(prompt).toContain('only for a Melee or Ranged Attack');
+    // epic #478 review: the attack kind travels with the hit (SP halving)
+    expect(prompt).toContain('"ranged", "melee" (a melee weapon), "brawling" or "martial_arts"');
     expect(prompt).not.toContain('"delta":-6');
     expect(prompt).not.toContain('"delta": -6');
   });
@@ -161,6 +181,7 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     const persona = readFileSync(join(process.cwd(), '.claude/agents/gm-narrator.md'), 'utf8');
     expect(persona).toContain('raw damage rolled, before armor');
     expect(persona).toContain('only for a Melee or Ranged Attack');
+    expect(persona).toContain('`ranged`, `melee` (a melee weapon), `brawling` or `martial_arts`');
     expect(persona).not.toContain('"delta": -6');
     expect(persona).not.toContain('"delta":-6');
   });

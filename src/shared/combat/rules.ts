@@ -24,6 +24,9 @@ export const ATTACK_KINDS: readonly AttackKind[] = ['ranged', 'melee', 'martial_
  */
 export const AIMED_SHOT_MODIFIER = -8;
 
+/** Excellent Quality weapon (Core Rulebook PDF p.343): +1 to the attack check. Applied by the #470 `quality` provider. */
+export const EXCELLENT_QUALITY_MODIFIER = 1;
+
 export type TreatmentOption = { skill: HealSkill; dv: number };
 
 const MAX_TREATMENT_TEXT = 500;

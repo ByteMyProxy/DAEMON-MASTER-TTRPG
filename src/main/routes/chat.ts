@@ -165,12 +165,13 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
           ...(r['explodingD10'] !== undefined && { explodingD10: r['explodingD10'] }),
           ...(r['penaltyD10'] !== undefined && { penaltyD10: r['penaltyD10'] }),
         };
-        // #468 (S1): named terms rebuilt entry by entry (<= 12; LABEL_RE, integer -10..10, a known source); a bad
-        // entry is dropped, never the roll. `expression` stays numeric (labels never enter it).
+        // #468 (S1): named terms rebuilt entry by entry (<= MODIFIER_LIMITS.appliedCount, since a server-built applied
+        // list adds provider terms to the 12 request terms; LABEL_RE, integer -10..10, a known source); a bad entry is
+        // dropped, never the roll. `expression` stays numeric (labels never enter it).
         const rawTerms = Object.hasOwn(r, 'modifiers') ? r['modifiers'] : undefined;
         if (Array.isArray(rawTerms)) {
           const terms: { source: string; label: string; value: number }[] = [];
-          for (const t of rawTerms.slice(0, MODIFIER_LIMITS.count)) {
+          for (const t of rawTerms.slice(0, MODIFIER_LIMITS.appliedCount)) {
             if (typeof t !== 'object' || t === null || Array.isArray(t)) continue;
             const e = t as Record<string, unknown>;
             const label = Object.hasOwn(e, 'label') ? e['label'] : undefined;

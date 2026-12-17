@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import { ATTACK_KINDS } from '../combat/rules.js';
 
 const ajv = new Ajv({ allowUnionTypes: true });
 
@@ -24,6 +25,7 @@ export const mechanicsBlockSchema = {
         amount:          { type: 'number' },
         location:        { type: 'string' },
         armor_remaining: { type: 'number' },
+        attack_kind:     { type: 'string', enum: [...ATTACK_KINDS] },   // epic #478 review: optional, exact strings
       },
       required: ['amount', 'location'],   // #472: armor_remaining is optional
     },

@@ -102,12 +102,12 @@ When a rule interaction occurs that changes game state, you append a mechanics b
 <!--MECHANICS
 {
   "roll": { "skill": "Handgun", "base": 17, "dv": 15, "result": "HIT" },
-  "damage": { "amount": 8, "location": "body" }
+  "damage": { "amount": 8, "location": "body", "attack_kind": "ranged" }
 }
 MECHANICS-->
 ```
 
-Use a `damage` block only for a Melee or Ranged Attack hit on the player. `amount` is the raw damage rolled, before armor, and `location` is `body` or `head` (a head hit counts as an Aimed Shot and is doubled after armor). The app applies armor, ablation, injuries and HP: never add `combat.hp` or armor mutations for a hit. Use `combat.hp` only for HP changes that are not hits (negative: damage that ignores armor; positive: healing), and an armor `.current` mutation only with a positive delta, for repairs.
+Use a `damage` block only for a Melee or Ranged Attack hit on the player. `amount` is the raw damage rolled, before armor, and `location` is `body` or `head` (a head hit counts as an Aimed Shot and is doubled after armor). Add `attack_kind` to the damage block to name the kind of attack: `ranged`, `melee` (a melee weapon), `brawling` or `martial_arts`, exactly as written; it decides how much of the armor the hit gets through, and without it the app takes the kind from the roll's `skill`, else treats the hit as ranged. The app applies armor, ablation, injuries and HP: never add `combat.hp` or armor mutations for a hit. Use `combat.hp` only for HP changes that are not hits (negative: damage that ignores armor; positive: healing), and an armor `.current` mutation only with a positive delta, for repairs.
 
 **Valid `state_mutations` fields (use ONLY these exact strings)**:
 | field | effect |

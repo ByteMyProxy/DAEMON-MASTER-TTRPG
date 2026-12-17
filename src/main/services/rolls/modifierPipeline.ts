@@ -19,7 +19,7 @@ import {
   sumModifiers,
 } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
-import { AIMED_SHOT_MODIFIER, WOUND_ACTION_PENALTY } from '../../../shared/combat/rules.js';
+import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY } from '../../../shared/combat/rules.js';
 import type { AttackKind, WoundState } from '../../../shared/combat/rules.js';
 import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
 import type { CombatantView } from '../../../shared/types/combat.js';
@@ -57,7 +57,7 @@ export const woundProvider: ModifierProvider = (ctx) => {
 
 /** Excellent Quality weapon (#470, Core Rulebook PDF p.343): +1 to the attack check. Poor quality jams, no term. */
 export const qualityProvider: ModifierProvider = (ctx) =>
-  ctx.weaponQuality === 'excellent' ? [{ source: 'quality', label: 'Excellent Quality', value: 1 }] : [];
+  ctx.weaponQuality === 'excellent' ? [{ source: 'quality', label: 'Excellent Quality', value: EXCELLENT_QUALITY_MODIFIER }] : [];
 
 export const MODIFIER_PROVIDERS: ModifierRegistry = Object.freeze({
   attack: Object.freeze([aimedShotProvider, woundProvider, qualityProvider]),

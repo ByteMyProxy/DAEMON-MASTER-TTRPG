@@ -6,6 +6,7 @@
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { dedupNameKey } from '../types/gamedata.js';
 import type { SituationalModifier } from '../types/gamedata.js';
+import { AIMED_SHOT_MODIFIER, EXCELLENT_QUALITY_MODIFIER, WOUND_ACTION_PENALTY } from '../combat/rules.js';
 
 export type ModifierSource = 'situational' | 'manual' | 'gm' | 'aimed' | 'program' | 'wound' | 'quality';
 
@@ -23,11 +24,27 @@ export interface RollModifier {
  */
 export const ROLL_MODIFIER_SOURCES: readonly ModifierSource[] = Object.freeze(['situational', 'manual', 'gm', 'aimed', 'program', 'wound', 'quality']);
 
+const REQUEST_COUNT = 12;
+const REQUEST_SUM = Object.freeze([-20, 20] as const);
+
+/**
+ * Server provider sources (#470): at most one term each per pool, added after the request terms are bounded, so a
+ * server-built applied list (`applied_modifiers`, a PLAYER_ROLL fence, a chat roll context) is read under the applied
+ * bounds below: the request bounds widened by these terms' extremes (aimed -8 + Mortally Wounded -4; Excellent +1).
+ */
+const PROVIDER_TERM_SOURCES: readonly ModifierSource[] = Object.freeze(['aimed', 'wound', 'quality']);
+const PROVIDER_MIN = AIMED_SHOT_MODIFIER + Math.min(WOUND_ACTION_PENALTY.serious, WOUND_ACTION_PENALTY.mortal);
+const PROVIDER_MAX = EXCELLENT_QUALITY_MODIFIER;
+
 export const MODIFIER_LIMITS = Object.freeze({
-  count: 12,
+  count: REQUEST_COUNT,
   value: Object.freeze([-10, 10] as const),
-  sum: Object.freeze([-20, 20] as const),
+  sum: REQUEST_SUM,
   label: 60,
+  /** Applied (server-built) lists: request count + one term per provider source. */
+  appliedCount: REQUEST_COUNT + PROVIDER_TERM_SOURCES.length,
+  /** Applied (server-built) lists: request sum widened by the provider extremes. */
+  appliedSum: Object.freeze([REQUEST_SUM[0] + PROVIDER_MIN, REQUEST_SUM[1] + PROVIDER_MAX] as const),
 });
 
 export const MODIFIER_ERRORS = Object.freeze({

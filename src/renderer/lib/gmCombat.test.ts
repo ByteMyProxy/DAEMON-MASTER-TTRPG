@@ -21,8 +21,43 @@ describe('planGmCombat (#472)', () => {
       damage: { amount: 8, location: 'Torso', armor_remaining: 4 },
       state_mutations: [hp(-6), { field: 'combat.armorBody.current', delta: -2 }],
     });
-    expect(calls).toEqual([{ path: '/api/game/damage', body: { amount: 8, location: 'body' } }]);
+    expect(calls).toEqual([{ path: '/api/game/damage', body: { amount: 8, location: 'body', attack_kind: 'ranged' } }]);
     expect(results).toEqual([note(GM_COMBAT_NOTES.DELTA_IGNORED)]);
+  });
+
+  // Epic #478 review: the attack kind decides SP halving on the server, so it is always sent with a GM hit.
+  it('passes a valid attack_kind through', () => {
+    for (const kind of ['ranged', 'melee', 'martial_arts', 'brawling'] as const) {
+      const { calls } = planGmCombat({ damage: { amount: 6, location: 'body', attack_kind: kind } });
+      expect(calls).toEqual([{ path: '/api/game/damage', body: { amount: 6, location: 'body', attack_kind: kind } }]);
+    }
+  });
+
+  it('without attack_kind derives it from roll.skill (Melee Weapon, Brawling, Martial Arts), else ranged', () => {
+    const kindFor = (skill: string) => planGmCombat({
+      roll: { skill, base: 14, dv: 13, result: 'HIT' }, damage: { amount: 6, location: 'body' },
+    }).calls[0]?.body.attack_kind;
+    expect(kindFor('Melee Weapon')).toBe('melee');
+    expect(kindFor(' melee weapon ')).toBe('melee');
+    expect(kindFor('Brawling')).toBe('brawling');
+    expect(kindFor('Martial Arts')).toBe('martial_arts');
+    expect(kindFor('Martial Arts ([EXAMPLE] Style)')).toBe('martial_arts');
+    expect(kindFor('Handgun')).toBe('ranged');
+    expect(planGmCombat({ damage: { amount: 6, location: 'body' } }).calls[0]?.body.attack_kind).toBe('ranged');
+  });
+
+  it('an invalid attack_kind is dropped and the fallback applies; an explicit kind wins over roll.skill', () => {
+    const bad = (attack_kind: unknown, skill?: string) => planGmCombat({
+      ...(skill !== undefined && { roll: { skill, base: 14, dv: 13, result: 'HIT' as const } }),
+      damage: { amount: 6, location: 'body', attack_kind } as unknown as MechanicsBlock['damage'],
+    }).calls[0]?.body.attack_kind;
+    expect(bad('Melee')).toBe('ranged');
+    expect(bad('MELEE')).toBe('ranged');
+    expect(bad('sword', 'Melee Weapon')).toBe('melee');
+    expect(planGmCombat({
+      roll: { skill: 'Melee Weapon', base: 14, dv: 13, result: 'HIT' },
+      damage: { amount: 6, location: 'body', attack_kind: 'brawling' },
+    }).calls[0]?.body.attack_kind).toBe('brawling');
   });
 
   it('damage on a MISS makes no call; HIT and CRITICAL make one', () => {
@@ -163,6 +198,12 @@ describe('isValidMechanicsBlock armor_remaining (#472)', () => {
     expect(isValidMechanicsBlock({ damage: { amount: 8, location: 'body' } })).toBe(true);
     expect(isValidMechanicsBlock({ damage: { amount: 8, location: 'body', armor_remaining: 4 } })).toBe(true);
     expect(isValidMechanicsBlock({ damage: { amount: 8, location: 'body', armor_remaining: 'x' } })).toBe(false);
+  });
+
+  it('accepts a string attack_kind (unknown ones are dropped by planGmCombat) and rejects a non-string', () => {
+    expect(isValidMechanicsBlock({ damage: { amount: 8, location: 'body', attack_kind: 'melee' } })).toBe(true);
+    expect(isValidMechanicsBlock({ damage: { amount: 8, location: 'body', attack_kind: 'sword' } } as unknown as MechanicsBlock)).toBe(true);
+    expect(isValidMechanicsBlock({ damage: { amount: 8, location: 'body', attack_kind: 3 } })).toBe(false);
   });
 
   it('rejects dangerous keys anywhere in the block', () => {

@@ -1,4 +1,5 @@
 import type { RollModifier } from '../dice/modifiers.js';
+import type { AttackKind } from '../combat/rules.js';
 
 export interface ChatMessage {
   id: string;
@@ -32,8 +33,11 @@ export interface StateMutation { field: string; value?: string | number | boolea
 
 export interface MechanicsBlock {
   roll?: { skill: string; base: number; dv: number; result: 'HIT' | 'MISS' | 'CRITICAL' };
-  /** #472: `amount` is the raw damage before armor; the server applies SP. `armor_remaining` is optional (display). */
-  damage?: { amount: number; location: string; armor_remaining?: number };
+  /**
+   * #472: `amount` is the raw damage before armor; the server applies SP. `armor_remaining` is optional (display).
+   * `attack_kind` (epic #478 review) is optional; planGmCombat derives it from `roll.skill` when absent or unknown.
+   */
+  damage?: { amount: number; location: string; armor_remaining?: number; attack_kind?: AttackKind };
   state_mutations?: StateMutation[];
 }
 
