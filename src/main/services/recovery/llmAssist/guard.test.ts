@@ -382,6 +382,62 @@ describe('#397 security fix: check 10 rule (f), no header line overlaps another 
   });
 });
 
+describe('#397 live check: a spanning note row (prompt rule: own row, first cell) is exempt from column binding', () => {
+  // [EXAMPLE] geometry of the p.342/p.371 shape: an entry row, then a full-width effect line under it.
+  const D3 = '| --- | --- | --- |';
+  const hdr = [pl(0, 0, 8, 'Name', { w: 20 }), pl(1, 60, 8, 'Stat', { w: 10 }), pl(2, 100, 8, 'Effect', { w: 30 })];
+  const entry = [pl(3, 0, 20, 'Zed', { w: 20 }), pl(4, 60, 20, '4', { w: 5 }), pl(5, 100, 20, 'Bites', { w: 30 })];
+  const note = pl(6, 40, 30, 'Icon: a green snake', { w: 80 });
+
+  it('a spanning line alone in the first cell of its own row -> ok', () => {
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| Icon: a green snake | | |']), [...hdr, ...entry, note]))
+      .toEqual({ ok: true, header: ['Name', 'Stat', 'Effect'], rows: [['Zed', '4', 'Bites'], ['Icon: a green snake', '', '']], captions: [] });
+  });
+
+  it('a wrapped spanning note (continuation at the same x) -> ok', () => {
+    const cont = pl(7, 40, 38, 'and a red tail', { w: 30 });
+    const r = guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| Icon: a green snake and a red tail | | |']), [...hdr, ...entry, note, cont]);
+    expect(r.ok).toBe(true);
+  });
+
+  it('a lone value under one column moved into the first cell of its own row -> cell_order', () => {
+    const lone = pl(6, 100, 30, 'x2', { w: 10 });
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| x2 | | |']), [...hdr, ...entry, lone]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('a spanning note that also absorbs a value from another column -> cell_order', () => {
+    const val = pl(7, 60, 30, '7', { w: 5 });
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| Icon: a green snake 7 | | |']), [...hdr, ...entry, note, val]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  // run-7: a note left-aligned with a later column (x60 = Stat) must not absorb that column's value printed below it.
+  const note60 = pl(6, 60, 30, 'Icon: a green snake', { w: 80 });
+  it('run-7: a note at a later column x absorbing the next entry value -> cell_order', () => {
+    const next = [pl(7, 0, 41, 'Ann', { w: 20 }), pl(8, 60, 40, '6', { w: 5 }), pl(9, 100, 41, 'Claws', { w: 30 })];
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| Icon: a green snake 6 | | |', '| Ann | | Claws |']), [...hdr, ...entry, note60, ...next]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('run-7: the same absorb with a nameless continuation row -> cell_order', () => {
+    const next = [pl(8, 60, 40, '6', { w: 5 }), pl(9, 100, 41, 'Claws', { w: 30 })];
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| Icon: a green snake 6 | | |', '| | | Claws |']), [...hdr, ...entry, note60, ...next]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('run-7: the same absorb of a lone last-row value -> cell_order', () => {
+    const last = pl(8, 60, 40, '+2', { w: 8 });
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| Icon: a green snake +2 | | |']), [...hdr, ...entry, note60, last]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('a spanning line placed in a later column (not the first cell) is not exempt -> cell_order', () => {
+    expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| | | Icon: a green snake |']), [...hdr, ...entry, note]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+});
+
 describe('#397 hardening: matchCell recursion depth', () => {
   it('a cell deep enough to overflow the stack fails closed as cell_not_whole_lines', () => {
     const n = 30_000;

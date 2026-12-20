@@ -383,7 +383,29 @@ function readingOrderOk(input: PromptLine[], sources: number[][][]): boolean {
     after[c] = acc;
     acc = Math.min(acc, hMin[c]);
   }
+  // #397 live check: a spanning note row (prompt rule: "a line that spans several columns under an entry goes into
+  // its own row, in the first cell") binds to no column, so (d)/(e)/(e2) skip it. Only when the first cell is the
+  // row's only filled cell, its first source overlaps 2+ header lines of different columns, and every other source
+  // starts at that source's x (a wrapped continuation), or, when the note starts inside a later column's header span,
+  // every source spans 2+ columns itself (run-7). Row bands (check 9) still pin it to its own visual line.
+  const headerLines = header.map((cell) => flat(cell).map((i) => input[i]));
+  const spansColumns = (l: PromptLine): boolean =>
+    headerLines.filter((hs) => hs.some((h) => l.x < h.x + h.w && h.x < l.x + l.w)).length >= 2;
+  const spanningNoteRow = (row: number[][]): boolean => {
+    if (row.slice(1).some((cell) => flat(cell).length > 0)) return false;
+    const src = flat(row[0] ?? []);
+    if (src.length === 0) return false;
+    const first = input[src[0]];
+    if (!spansColumns(first)) return false;
+    // run-7: a note starting inside a later column's header span could absorb that column's value printed below it
+    // at the same x, so there every line must span 2+ columns itself; a note starting in column 0 or a gutter keeps
+    // the same-x wrapped-continuation rule.
+    const inLaterColumn = headerLines.slice(1).some((hs) => hs.length > 0 &&
+      first.x >= Math.min(...hs.map((h) => h.x)) && first.x <= Math.max(...hs.map((h) => h.x + h.w)));
+    return inLaterColumn ? src.every((i) => spansColumns(input[i])) : src.every((i) => input[i].x === first.x);
+  };
   for (const row of sources.slice(1)) {
+    if (spanningNoteRow(row)) continue;
     for (let c = 0; c < row.length; c++) {
       const xs = flat(row[c]).map((i) => input[i].x);
       if (xs.length === 0) continue;
@@ -399,6 +421,7 @@ function readingOrderOk(input: PromptLine[], sources: number[][][]): boolean {
   const span = header.map((cell) => spanOf(flat(cell).map((i) => input[i])));
   const ownSpan = header.map((cell) => spanOf(lowestVisualLine(flat(cell).map((i) => input[i]))));
   for (const row of sources.slice(1)) {
+    if (spanningNoteRow(row)) continue;
     for (let c = 0; c < row.length; c++) {
       const sp = ownSpan[c];
       if (!sp) continue;
