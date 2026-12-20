@@ -280,9 +280,13 @@ function findPageMarkers(fullText: string): Array<{ pos: number; page: number }>
   return markers;
 }
 
+/** #397: the label of an accepted LLM answer (`labelLineLlm`); fixed and anchored. */
+const LLM_BLOCK_LABEL_RE = /^\[Recovered table, PDF p\.\d+, LLM-assisted, verified\]$/;
+
 /**
  * Split a recovered block's inner lines into chunks of at most `RECOVERED_BLOCK_MAX_CHARS` where possible. The first
- * line is the label; when lines 2-3 are a table header and separator row they are the header. Every part repeats the
+ * line is the label; when lines 2-3 are a table header and separator row they are the header (#397: after up to 2
+ * caption lines when the label is the LLM-assisted one; the captions repeat with it). Every part repeats the
  * label and the header while they fit in `BLOCK_PREFIX_MAX_CHARS` (#457), else the label alone, else nothing; a single
  * row longer than the remaining room is cut by characters. A part is never blank and never starts with a blank line.
  */
@@ -305,11 +309,21 @@ function splitBlock(innerText: string): string[] {
   const whole = changes ? lines.join('\n') : innerText;
   if (whole.length <= RECOVERED_BLOCK_MAX_CHARS) return whole.trim().length === 0 ? [] : [whole];
 
-  const hasHeader = lines.length >= 3 && lines[1].startsWith('|') && isSeparatorRow(lines[2]);
+  // #397 (A8e): an LLM-assisted block may carry up to 2 caption lines between the label and the table header; they are
+  // part of the repeated prefix. Any other label: k = 0, today's path.
+  let k = 0;
+  if (LLM_BLOCK_LABEL_RE.test(lines[0])) {
+    while (k < 2 && 1 + k < lines.length && !lines[1 + k].startsWith('|')) k++;
+  }
+  const hasHeader = lines.length >= 3 + k && lines[1 + k].startsWith('|') && isSeparatorRow(lines[2 + k]);
   // #457: an unbounded prefix left room 1 (output grew as body x prefix / room). Over the cap repeat the label only; a label
   // over the cap, or a blank one, is not repeated (a blank label line is dropped).
-  let prefixCount = hasHeader ? 3 : 1;
-  if (prefixCount === 3 && lines[0].length + lines[1].length + lines[2].length + 2 > BLOCK_PREFIX_MAX_CHARS) prefixCount = 1;
+  let prefixCount = hasHeader ? 3 + k : 1;
+  if (prefixCount > 1) {
+    let prefixLen = prefixCount - 1;
+    for (let i = 0; i < prefixCount; i++) prefixLen += lines[i].length;
+    if (prefixLen > BLOCK_PREFIX_MAX_CHARS) prefixCount = 1;
+  }
   if (prefixCount === 1 && lines[0].length > BLOCK_PREFIX_MAX_CHARS) prefixCount = 0;
   const blankLabel = lines[0].trim().length === 0;
   if (blankLabel) prefixCount = 0;

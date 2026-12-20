@@ -26,9 +26,9 @@ import { isGameDataFinished, isImportActive } from '../src/shared/types/rag.js';
 import { LLM_ASSIST_MIN_LINES } from '../src/main/services/recovery/caps.js';
 import { parseAssistCap, utcDay, DEFAULT_MAX_ASKS_PER_DAY, DEFAULT_MAX_ASKS_PER_DOC } from '../src/main/services/recovery/llmAssist/budget.js';
 import {
-  applicableAnswerWhere, ASKABLE_WHERE, askableParams, isLlmClass, parseRegion,
+  applicableAnswerWhere, ASKABLE_WHERE, askableParams, isLlmClass, KEPT_MISMATCH_WHERE, keptMismatchParams, parseRegion,
 } from '../src/main/services/recovery/llmAssist/eligibility.js';
-import { PROMPT_VERSION, promptLines } from '../src/main/services/recovery/llmAssist/prompt.js';
+import { askLineCount, PROMPT_VERSION, promptLines } from '../src/main/services/recovery/llmAssist/prompt.js';
 import { CLI_MODEL } from '../src/main/services/llm/LLMClient.js';
 import { confinedPath } from '../src/main/services/sourcebooks/dirs.js';
 import { OUTAGE_ERROR, OUTAGE_KEPT_MESSAGE } from '../src/main/utils/expansionMetadata.js';
@@ -77,14 +77,15 @@ export interface AskableCandidate { id: string; page: number; lines_json: string
 
 /**
  * Rows that match `ASKABLE_WHERE` split into the ones the queue really asks (lines parse and give at least
- * `LLM_ASSIST_MIN_LINES` prompt lines) and the never-askable rest (the queue skips them forever without an answer).
+ * `LLM_ASSIST_MIN_LINES` distinct encoded lines, `askLineCount`, #397) and the never-askable rest (the queue skips
+ * them forever without an answer).
  */
 export function classifyAskable(rows: AskableCandidate[]): { askable: number; neverAskable: { page: number }[] } {
   let askable = 0;
   const neverAskable: { page: number }[] = [];
   for (const r of rows) {
     const region = parseRegion(r);
-    if (region && promptLines(region.lines, region.bbox).length >= LLM_ASSIST_MIN_LINES) askable++;
+    if (region && askLineCount(promptLines(region.lines, region.bbox)) >= LLM_ASSIST_MIN_LINES) askable++;
     else neverAskable.push({ page: r.page });
   }
   return { askable, neverAskable };
@@ -320,6 +321,8 @@ export interface PendingState {
   askable: number;
   unapplied: number;
   neverAskable: { page: number }[];
+  /** #397 (A8a): regions skipped for `kept_hash != content_hash` with no accepted answer (a note, never a failure). */
+  hashMismatch: { page: number }[];
   capExhausted: boolean;
   timedOut: boolean;
   cliUnavailable: boolean;
@@ -412,6 +415,10 @@ export function evaluateRun(input: EvaluateInput): Verdict {
     : [];
   if (input.pending.neverAskable.length > 0) {
     notes.push(`never-askable region(s) on page(s) ${pageList(input.pending.neverAskable.map((r) => r.page))}`);
+  }
+  // #397 (A8a): such a region already fails the image rule unless allowlisted, so it is only noted here.
+  if (input.pending.hashMismatch.length > 0) {
+    notes.push(`kept-hash mismatch region(s) on page(s) ${pageList(input.pending.hashMismatch.map((r) => r.page))} (never asked, #332 A11)`);
   }
 
   const failures = [...hard, ...imageFailures];
@@ -804,13 +811,20 @@ async function importSettled(): Promise<boolean> {
   return st.stage === undefined && (isGameDataFinished(gds) || gds === 'error' || st.status === 'error');
 }
 
-async function pendingCounts(docId: string): Promise<{ askable: number; unapplied: number; neverAskable: { page: number }[]; capExhausted: boolean; dayAsks: number }> {
+async function pendingCounts(docId: string): Promise<{
+  askable: number; unapplied: number; neverAskable: { page: number }[]; hashMismatch: { page: number }[]; capExhausted: boolean; dayAsks: number;
+}> {
   const candidates = await sql<AskableCandidate>(
     'askable regions',
     `SELECT r.id, r.page, r.lines_json, r.bbox_json FROM document_picture_regions r WHERE ${ASKABLE_WHERE} AND r.document_id = ?`,
     [...askableParams(PROMPT_VERSION, CLI_MODEL), docId],
   );
   const { askable, neverAskable } = classifyAskable(candidates);
+  const hashMismatch = await sql<{ page: number }>(
+    'kept-hash mismatch regions',
+    `SELECT r.page FROM document_picture_regions r WHERE ${KEPT_MISMATCH_WHERE} AND r.document_id = ?`,
+    [...keptMismatchParams(), docId],
+  );
   const [{ n: unapplied }] = await sql<{ n: number }>(
     'unapplied regions',
     `SELECT COUNT(*) AS n FROM document_picture_regions r WHERE ${applicableAnswerWhere('r', { unapplied: true })} AND r.document_id = ?`,
@@ -824,7 +838,7 @@ async function pendingCounts(docId: string): Promise<{ askable: number; unapplie
   const dayAsks = day[0]?.asks ?? 0;
   const docAsks = doc[0]?.asks ?? 0;
   const capExhausted = perDoc === 0 || perDay === 0 || docAsks >= perDoc || dayAsks >= perDay;
-  return { askable, unapplied, neverAskable, capExhausted, dayAsks };
+  return { askable, unapplied, neverAskable, hashMismatch, capExhausted, dayAsks };
 }
 
 async function mapCounts(docId: string): Promise<string> {
@@ -1137,7 +1151,7 @@ async function gather(docId: string, opts: { regionBaseline: number | null; pend
   const regions = await sql<RegionRow>('regions', 'SELECT page, class, outcome FROM document_picture_regions WHERE document_id = ?', [docId]);
   const counts = await pendingCounts(docId);
   const pending: PendingState = opts.pending ?? {
-    askable: counts.askable, unapplied: counts.unapplied, neverAskable: counts.neverAskable,
+    askable: counts.askable, unapplied: counts.unapplied, neverAskable: counts.neverAskable, hashMismatch: counts.hashMismatch,
     capExhausted: counts.capExhausted, timedOut: false, cliUnavailable: recovery.llm_queue === 'cli_unavailable',
   };
   const metadata = isRec(status.extraction_metadata) ? (status.extraction_metadata as Record<string, Rec>) : null;
@@ -1171,6 +1185,7 @@ async function gather(docId: string, opts: { regionBaseline: number | null; pend
     region_total: regions.length,
     region_baseline: opts.regionBaseline,
     never_askable_pages: [...new Set(pending.neverAskable.map((r) => r.page))].sort((a, b) => a - b),
+    hash_mismatch_pages: [...new Set(pending.hashMismatch.map((r) => r.page))].sort((a, b) => a - b),
     llm_queue: typeof recovery.llm_queue === 'string' ? recovery.llm_queue : null,
     day_asks: counts.dayAsks,
     self_test: recovery.self_test ?? null,
@@ -1398,7 +1413,10 @@ async function cmdRun(): Promise<number> {
           checkAbort();
           const rec = await polled(() => getJson(`/api/sourcebooks/${newId}/recovery`));
           const p = await polled(() => pendingCounts(newId));
-          pending = { askable: p.askable, unapplied: p.unapplied, neverAskable: p.neverAskable, capExhausted: p.capExhausted, timedOut: false, cliUnavailable: false };
+          pending = {
+            askable: p.askable, unapplied: p.unapplied, neverAskable: p.neverAskable, hashMismatch: p.hashMismatch,
+            capExhausted: p.capExhausted, timedOut: false, cliUnavailable: false,
+          };
           if (rec.llm_queue === 'cli_unavailable') { pending.cliUnavailable = true; break; }
           const n = p.askable + p.unapplied;
           zeroPolls = n === 0 ? zeroPolls + 1 : 0;

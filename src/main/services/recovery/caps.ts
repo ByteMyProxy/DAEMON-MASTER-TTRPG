@@ -181,8 +181,17 @@ export const LLM_ASSIST_PROMPT_MAX_BYTES = 32 * 1024;
 export const LLM_ASSIST_ANSWER_MAX_CHARS = 65_536;
 /** UTF-8 bytes of the overlay one compose request carries (and the parent holds). */
 export const LLM_ASSIST_OVERLAY_MAX_BYTES = 8 * MiB;
-/** Visible lines a region needs to be asked. */
+/** Visible lines a region needs to be asked (#397: distinct encoded lines, never segments; `askLineCount`). */
 export const LLM_ASSIST_MIN_LINES = 2;
+/** #397: most gap segments one prompt line may split into; more -> the line stays whole. */
+export const LLM_ASSIST_SEGMENTS_MAX = 16;
+/** #397: a line splits where `DEN * gap > NUM * size` between consecutive non-blank glyphs (gap > 0.8 x size). */
+export const LLM_ASSIST_SEGMENT_GAP_NUM = 8;
+export const LLM_ASSIST_SEGMENT_GAP_DEN = 10;
+/** #397: unused whole lines above the table the guard keeps as captions, at most. */
+export const LLM_ASSIST_CAPTION_LINES_MAX = 2;
+/** #397: a caption's bottom (`y + h`) must be more than this many points above every non-rotated used line. */
+export const LLM_ASSIST_CAPTION_MARGIN_PT = 1;
 /** Fallback poll and paused re-poll interval. */
 export const LLM_ASSIST_POLL_MS = 600_000;
 /** Quiet time after the last GM chat request before the queue asks again. */

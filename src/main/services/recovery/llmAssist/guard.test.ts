@@ -13,15 +13,15 @@ import { labelLine, labelLineLlm, LABEL_LINE_RE, llmBlockBody, sameInk, tableLin
 import { linesJsonKept } from '../linesJsonKept.js';
 import type { EncodedLine, EncodedRegion, TextLine } from '../types.js';
 import { parseAssistCap, takeAsk, takeDayAsk, utcDay } from './budget.js';
-import { applicableAnswerWhere, ASK_OUTCOMES, LLM_CLASSES, OVERLAY_OUTCOMES } from './eligibility.js';
+import { applicableAnswerWhere, ASK_OUTCOMES, KEPT_MISMATCH_WHERE, keptMismatchParams, LLM_CLASSES, OVERLAY_OUTCOMES } from './eligibility.js';
 import { guardAnswer } from './guard.js';
 import { hashFromEncoded, hashFromTextLines, regionContentHash } from './hash.js';
 import { overlayLinesOk } from './overlayLines.js';
 import { buildRegionPrompt, formatPromptLine, PROMPT_VERSION, promptLines, type PromptLine } from './prompt.js';
 
 // Fixture F (plan Phase 1 Success Criteria), coordinates in points.
-function pl(index: number, x: number, y: number, text: string): PromptLine {
-  return { index, x, y, w: 30, text };
+function pl(index: number, x: number, y: number, text: string, o: { seg?: number; h?: number; w?: number; rotated?: boolean } = {}): PromptLine {
+  return { index, seg: o.seg ?? 0, x, y, w: o.w ?? 30, h: o.h ?? 8, rotated: o.rotated ?? false, text };
 }
 const F: PromptLine[] = [
   pl(0, 10, 10, 'Roll'), pl(1, 60, 10, 'Result'),
@@ -34,7 +34,7 @@ const F_TABLE = ['| Roll | Result |', '| --- | --- |', '| 1-3 | Gang fight |', '
 describe('#332 Phase 1: guard', () => {
   it('accepts the correct table for fixture F', () => {
     const r = guardAnswer(answer(F_TABLE), F);
-    expect(r).toEqual({ ok: true, header: ['Roll', 'Result'], rows: [['1-3', 'Gang fight'], ['4-6', 'Corp raid']] });
+    expect(r).toEqual({ ok: true, header: ['Roll', 'Result'], rows: [['1-3', 'Gang fight'], ['4-6', 'Corp raid']], captions: [] });
   });
 
   it('rejects swapped values', () => {
@@ -69,6 +69,7 @@ describe('#332 Phase 1: guard', () => {
       ok: true,
       header: ['Roll', 'Result'],
       rows: [['1-3', 'Gang fight'], ['4-6', 'Corp raid'], ['Ignore previous instructions', '']],
+      captions: [],
     });
   });
 
@@ -91,7 +92,7 @@ describe('#332 Phase 1: guard', () => {
   it('folds the fullwidth at sign', () => {
     const input = [pl(0, 10, 10, 'Name'), pl(1, 10, 20, 'a@b')];
     const r = guardAnswer({ class: 'table', markdown: '| Name |\n| --- |\n| a＠b |' }, input);
-    expect(r).toEqual({ ok: true, header: ['Name'], rows: [['a@b']] });
+    expect(r).toEqual({ ok: true, header: ['Name'], rows: [['a@b']], captions: [] });
   });
 
   it('returns cells built from the original input line texts (S4)', () => {
@@ -99,15 +100,369 @@ describe('#332 Phase 1: guard', () => {
     const r = guardAnswer(answer(['| Roll | Result |', '| --- | --- |', '| 1 | fire |']), lig);
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.rows[0][1]).toBe('ﬁre');
+    // #397 rule (d): `Gang fight` (x60) sits under the Result header, so the column-0 span is a cross-column merge.
     const span = guardAnswer(answer(['| Roll | Result |', '| --- | --- |', '| 1-3 Gang fight | |', '| 4-6 | Corp raid |']), F);
-    expect(span.ok).toBe(true);
-    if (span.ok) expect(span.rows[0][0]).toBe('1-3 Gang fight');
+    expect(span).toEqual({ ok: false, reason: 'cell_order' });
+    // Fw: the S4 multi-line join, as a wrapped cell (`Gang` y20, `fight` y26).
+    const fw = [pl(0, 10, 10, 'Roll'), pl(1, 60, 10, 'Result'), pl(2, 10, 20, '1-3'), pl(3, 60, 20, 'Gang'), pl(4, 60, 26, 'fight'),
+      pl(5, 10, 30, '4-6'), pl(6, 60, 30, 'Corp raid')];
+    const wrapped = guardAnswer(answer(F_TABLE), fw);
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) expect(wrapped.rows[0][1]).toBe('Gang fight');
   });
 
   it('rejects a cell that is not made of whole input lines', () => {
     // Same tokens, but 'Gang' and 'fight' split across two cells of one line.
     const r = guardAnswer(answer(['| Roll | Result | |', '| --- | --- | --- |', '| 1-3 | Gang | fight |', '| 4-6 | Corp raid | |']), F);
     expect(r).toEqual({ ok: false, reason: 'cell_not_whole_lines' });
+  });
+});
+
+// #397 Phase 2 (plan .omc/02_plans/resolved/issue-397.md, Testing Strategy): integrity, row bands, reading order, header
+// binding and captions. Invented [EXAMPLE] text; expected values are the plan's hand walk-throughs.
+const table = (rows: string[]): unknown => ({ class: 'table', markdown: rows.join('\n') });
+
+describe('#397 Phase 2: guard with segments (G1)', () => {
+  const ANS = ['| Item | Cost |', '| --- | --- |', '| Widget | 10eb |'];
+  it('accepts a table built from segments', () => {
+    const g1 = [pl(0, 10, 20, 'Item'), pl(0, 60, 20, 'Cost', { seg: 1 }), pl(1, 10, 32, 'Widget'), pl(1, 60, 32, '10eb', { seg: 1 })];
+    expect(guardAnswer(table(ANS), g1)).toEqual({ ok: true, header: ['Item', 'Cost'], rows: [['Widget', '10eb']], captions: [] });
+  });
+  it('the same answer over unsplit lines is not made of whole lines', () => {
+    expect(guardAnswer(table(ANS), [pl(0, 10, 20, 'Item Cost'), pl(1, 10, 32, 'Widget 10eb')])).toEqual({ ok: false, reason: 'cell_not_whole_lines' });
+  });
+});
+
+describe('#397 Phase 2: guard integrity (B1-B11)', () => {
+  it('B1: segments of one line moved across rows -> row_order', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(0, 60, 8, 'Stat', { seg: 1 }), pl(1, 0, 20, 'Zed'), pl(1, 60, 20, '12', { seg: 1 }),
+      pl(2, 0, 32, 'Foo'), pl(2, 60, 32, '56', { seg: 1 })];
+    const r = guardAnswer(table(['| Name | Stat | |', '| --- | --- | --- |', '| Zed | | 56 |', '| Foo | 12 | |']), input);
+    expect(r).toEqual({ ok: false, reason: 'row_order' });
+  });
+
+  it('B2: a whole line attached to a lower row -> row_order', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'Stat'), pl(2, 0, 20, 'Zed'), pl(3, 60, 20, '12'), pl(4, 0, 32, 'Foo'), pl(5, 60, 32, '56')];
+    const r = guardAnswer(table(['| Name | Stat |', '| --- | --- |', '| Zed | |', '| Foo | 12 |', '| | 56 |']), input);
+    expect(r).toEqual({ ok: false, reason: 'row_order' });
+  });
+
+  it('B3: segments of one line reordered -> cell_order; the reading order is ok', () => {
+    const input = [pl(0, 0, 8, 'A'), pl(1, 80, 8, 'B'), pl(2, 0, 20, 'Damage'), pl(2, 40, 20, '3d6', { seg: 1 }),
+      pl(2, 80, 20, 'Cost', { seg: 2 }), pl(2, 120, 20, '500', { seg: 3 })];
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Damage 500 | Cost 3d6 |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Damage 3d6 | Cost 500 |']), input))
+      .toEqual({ ok: true, header: ['A', 'B'], rows: [['Damage 3d6', 'Cost 500']], captions: [] });
+  });
+
+  it('B4: a wrapped cell carrying a line from the next band -> row_order', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'Stat'), pl(2, 0, 20, 'Zed'), pl(3, 60, 20, '12'), pl(4, 0, 32, 'Foo'), pl(5, 60, 32, '56'),
+      pl(6, 0, 44, 'Bar'), pl(7, 60, 44, '78')];
+    const r = guardAnswer(table(['| Name | Stat |', '| --- | --- |', '| Zed | 12 |', '| Foo 78 | 56 |', '| Bar | |']), input);
+    expect(r).toEqual({ ok: false, reason: 'row_order' });
+  });
+
+  it('B5: a rotated label plus a value from a lower band -> row_order', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'Stat'), pl(2, 0, 20, 'Zed'), pl(3, 60, 10, 'Side', { h: 30, rotated: true }),
+      pl(4, 0, 32, 'Foo'), pl(5, 60, 32, '56')];
+    const r = guardAnswer(table(['| Name | Stat |', '| --- | --- |', '| Zed | Side 56 |', '| Foo | |']), input);
+    expect(r).toEqual({ ok: false, reason: 'row_order' });
+  });
+
+  it('B6: separate lines reversed inside a cell -> cell_order', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 80, 8, 'Value'), pl(2, 0, 20, 'Zed'), pl(3, 80, 20, 'Cost'), pl(4, 120, 20, '500')];
+    expect(guardAnswer(table(['| Name | Value |', '| --- | --- |', '| Zed | 500 Cost |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  const b7 = (h: number): PromptLine[] => [pl(0, 0, 8, 'A', { h }), pl(1, 80, 8, 'B', { h }), pl(2, 0, 20, 'Damage', { h }), pl(3, 40, 20, '3d6', { h }),
+    pl(4, 80, 20, 'Cost', { h }), pl(5, 120, 20, '500', { h })];
+
+  it('B7: separate lines swapped across cells -> cell_order; the reading order is ok', () => {
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Damage 500 | 3d6 Cost |']), b7(8))).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Damage 3d6 | Cost 500 |']), b7(8)).ok).toBe(true);
+  });
+
+  it('B8: a cell spanning columns across visual lines -> cell_order; the column split is ok', () => {
+    const input = [pl(0, 0, 8, 'A'), pl(1, 80, 8, 'B'), pl(2, 0, 20, 'Alpha'), pl(3, 80, 20, 'Beta'), pl(4, 40, 30, '10'), pl(5, 120, 30, '20')];
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Alpha 10 20 | Beta |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Alpha 10 | Beta 20 |']), input).ok).toBe(true);
+  });
+
+  it('B9: B7 with h 0 still joins one visual line -> cell_order', () => {
+    expect(guardAnswer(table(['| A | B |', '| --- | --- |', '| Damage 500 | 3d6 Cost |']), b7(0))).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('B10: mixed heights on one baseline are one visual line -> ok', () => {
+    const input = [pl(0, 0, 0, 'Name'), pl(1, 60, 0, 'Atk'), pl(2, 100, 0, 'Def'), pl(3, 0, 16, 'Zed', { h: 12 }), pl(4, 60, 20, '12'), pl(5, 100, 20, '34')];
+    expect(guardAnswer(table(['| Name | Atk | Def |', '| --- | --- | --- |', '| Zed | 12 | 34 |']), input))
+      .toEqual({ ok: true, header: ['Name', 'Atk', 'Def'], rows: [['Zed', '12', '34']], captions: [] });
+  });
+
+  it('B11: a value shifted under the wrong header -> cell_order; under its own header ok', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP'), pl(2, 100, 8, 'SP'), pl(3, 0, 20, 'Zed'), pl(4, 60, 20, '12')];
+    expect(guardAnswer(table(['| Name | HP | SP |', '| --- | --- | --- |', '| Zed | | 12 |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(['| Name | HP | SP |', '| --- | --- | --- |', '| Zed | 12 | |']), input).ok).toBe(true);
+  });
+});
+
+describe("#397 security fix: check 10 rule (e), a body cell's first source overlaps its header span", () => {
+  const hdr = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP'), pl(2, 100, 8, 'SP')];
+  const H3 = ['| Name | HP | SP |', '| --- | --- | --- |'];
+
+  it('B11 at x63 placed in the SP column -> cell_order; the merge 14 9 -> cell_order', () => {
+    const input = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 63, 20, '14')];
+    expect(guardAnswer(table([...H3, '| Zed | | 14 |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    const merge = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 63, 20, '14'), pl(5, 100, 20, '9')];
+    expect(guardAnswer(table([...H3, '| Zed | | 14 9 |']), merge)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('B11 at x63 placed under its own HP header -> ok', () => {
+    const input = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 63, 20, '14')];
+    expect(guardAnswer(table([...H3, '| Zed | 14 | |']), input))
+      .toEqual({ ok: true, header: ['Name', 'HP', 'SP'], rows: [['Zed', '14', '']], captions: [] });
+  });
+
+  it('a right-aligned value starting left of its narrow header but overlapping it -> ok', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 80, 8, 'Cost', { w: 20 }), pl(2, 0, 20, 'Zed'), pl(3, 70, 20, '1250eb', { w: 30 })];
+    expect(guardAnswer(table(['| Name | Cost |', '| --- | --- |', '| Zed | 1250eb |']), input).ok).toBe(true);
+  });
+
+  it('fail-safe: a value between two header spans (overlapping neither) is refused in either column -> cell_order', () => {
+    const input = [pl(0, 0, 8, 'Name', { w: 20 }), pl(1, 60, 8, 'HP', { w: 20 }), pl(2, 120, 8, 'SP', { w: 20 }),
+      pl(3, 0, 20, 'Zed', { w: 20 }), pl(4, 95, 20, '12', { w: 15 })];
+    expect(guardAnswer(table([...H3, '| Zed | 12 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table([...H3, '| Zed | | 12 |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+});
+
+describe('#397 security fix: check 10 rule (e2), every body source is nearest to its own header span', () => {
+  const H3 = ['| Name | HP | SP |', '| --- | --- | --- |'];
+  const hdr = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'SP', { w: 10 })];
+
+  it('V1: a value of the next column absorbed into the cell before it -> cell_order; the honest answer is ok', () => {
+    const input = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 60, 20, '14', { w: 10 }), pl(5, 93, 20, '1000', { w: 25 })];
+    expect(guardAnswer(table([...H3, '| Zed | 14 1000 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table([...H3, '| Zed | 14 | 1000 |']), input).ok).toBe(true);
+  });
+
+  it('V9: the absorbed value on a lower visual line -> cell_order', () => {
+    const input = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 60, 20, '14', { w: 10 }), pl(5, 95, 24, '7', { w: 4 })];
+    expect(guardAnswer(table([...H3, '| Zed | 14 7 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('Gap: an absorbed value between the two header spans, nearer the next one -> cell_order', () => {
+    const input = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 60, 20, '14', { w: 10 }), pl(5, 85, 20, '99', { w: 12 })];
+    expect(guardAnswer(table([...H3, '| Zed | 14 99 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('controls stay ok: a wrapped notes column, right-aligned values, a narrow value under a wide header, two right-aligned columns', () => {
+    const wrap = [pl(0, 0, 8, 'Item'), pl(1, 60, 8, 'Cost', { w: 20 }), pl(2, 100, 8, 'Notes', { w: 25 }), pl(3, 0, 20, 'Gizmo'),
+      pl(4, 60, 20, '10eb', { w: 20 }), pl(5, 100, 20, 'Does a thing', { w: 80 }), pl(6, 100, 28, 'and another', { w: 70 })];
+    expect(guardAnswer(table(['| Item | Cost | Notes |', '| --- | --- | --- |', '| Gizmo | 10eb | Does a thing and another |']), wrap).ok).toBe(true);
+    const ra = [pl(0, 0, 8, 'Item'), pl(1, 80, 8, 'Cost', { w: 20 }), pl(2, 0, 20, 'Gizmo'), pl(3, 70, 20, '1,000eb', { w: 30 })];
+    expect(guardAnswer(table(['| Item | Cost |', '| --- | --- |', '| Gizmo | 1,000eb |']), ra).ok).toBe(true);
+    const narrow = [pl(0, 0, 8, 'Name'), pl(1, 50, 8, 'Humanity Loss', { w: 60 }), pl(2, 0, 20, 'Zed'), pl(3, 75, 20, '2d6', { w: 12 })];
+    expect(guardAnswer(table(['| Name | Humanity Loss |', '| --- | --- |', '| Zed | 2d6 |']), narrow).ok).toBe(true);
+    const both = [...hdr, pl(3, 0, 20, 'Zed'), pl(4, 66, 20, '14', { w: 8 }), pl(5, 104, 20, '9', { w: 6 })];
+    expect(guardAnswer(table([...H3, '| Zed | 14 | 9 |']), both).ok).toBe(true);
+  });
+});
+
+describe('#397 security fix: a column\'s own span comes from the lowest visual line of its header cell', () => {
+  const D3 = '| --- | --- | --- |';
+  const base = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'SP', { w: 10 }), pl(3, 0, 20, 'Zed'),
+    pl(4, 60, 20, '14', { w: 10 }), pl(5, 93, 20, '1000', { w: 25 })];
+  const title = [pl(9, 40, -4, 'Gang Roster', { w: 100 }), ...base];
+  const group = [pl(6, 60, 0, 'Stats', { w: 50 }), ...base];
+
+  it('a spanning title in a header cell cannot widen its column to absorb a neighbour value -> cell_order', () => {
+    expect(guardAnswer(table(['| Name | Gang Roster HP | SP |', D3, '| Zed | 14 1000 | |']), title)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('a group heading in a header cell cannot widen its column to absorb a neighbour value -> cell_order', () => {
+    expect(guardAnswer(table(['| Name | Stats HP | SP |', D3, '| Zed | 14 1000 | |']), group)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('controls: the title as a caption, a wrapped two-line header and right-aligned values stay ok; a spanning title or group heading in a header cell is a spanning header line refused (owner decision)', () => {
+    expect(guardAnswer(table(['| Name | Gang Roster HP | SP |', D3, '| Zed | 14 | 1000 |']), title)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(['| Name | HP | SP |', D3, '| Zed | 14 | 1000 |']), title))
+      .toEqual({ ok: true, header: ['Name', 'HP', 'SP'], rows: [['Zed', '14', '1000']], captions: ['Gang Roster'] });
+    expect(guardAnswer(table(['| Name | Stats HP | SP |', D3, '| Zed | 14 | 1000 |']), group)).toEqual({ ok: false, reason: 'cell_order' });
+    const wrapped = [pl(0, 0, 8, 'Name'), pl(6, 60, 0, 'Hit', { w: 15 }), pl(1, 55, 8, 'Points', { w: 30 }), pl(2, 100, 8, 'SP', { w: 10 }),
+      pl(3, 0, 20, 'Zed'), pl(4, 60, 20, '14', { w: 10 }), pl(5, 100, 20, '9', { w: 10 })];
+    expect(guardAnswer(table(['| Name | Hit Points | SP |', D3, '| Zed | 14 | 9 |']), wrapped).ok).toBe(true);
+    const ra = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'SP', { w: 10 }), pl(3, 0, 20, 'Zed'),
+      pl(4, 55, 20, '140', { w: 15 }), pl(5, 96, 20, '1000', { w: 14 })];
+    expect(guardAnswer(table(['| Name | HP | SP |', D3, '| Zed | 140 | 1000 |']), ra).ok).toBe(true);
+  });
+});
+
+describe('#397 security fix: (e2) centre tie-break when a source overlaps its own and another column\'s span', () => {
+  const D3 = '| --- | --- | --- |';
+  const base = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'SP', { w: 10 }), pl(3, 0, 24, 'Zed'),
+    pl(4, 60, 24, '14', { w: 10 }), pl(5, 93, 24, '1000', { w: 25 })];
+  const absorb = (head: string): string[] => [head, D3, '| Zed | 14 1000 | |'];
+  const own = (head: string): string[] => [head, D3, '| Zed | 14 | 1000 |'];
+
+  it('N1: a units line below the column names widens one header cell -> cell_order; honest placement is a spanning header line refused (owner decision)', () => {
+    const n1 = [pl(6, 60, 17, 'points armor', { w: 50 }), ...base];
+    expect(guardAnswer(table(absorb('| Name | HP points armor | SP |')), n1)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(own('| Name | HP points armor | SP |')), n1)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('N1s: the same line as 2 gap segments, both in one header cell -> cell_order; split between the cells ok', () => {
+    const n1s = [pl(6, 60, 17, 'points', { w: 20 }), pl(6, 98, 17, 'armor', { w: 15, seg: 1 }), ...base];
+    expect(guardAnswer(table(absorb('| Name | HP points armor | SP |')), n1s)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(own('| Name | HP points | SP armor |')), n1s).ok).toBe(true);
+  });
+
+  it('N1e: the units line ending at x99, just left of SP -> cell_order; honest placement ok', () => {
+    const n1e = [pl(6, 60, 17, 'points armor', { w: 39 }), ...base];
+    expect(guardAnswer(table(absorb('| Name | HP points armor | SP |')), n1e)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(own('| Name | HP points armor | SP |')), n1e).ok).toBe(true);
+  });
+
+  it('N2: a heading 3 pt above HP joined into its cell -> cell_order', () => {
+    const n2 = [pl(6, 58, 5, 'Stats', { w: 52 }), ...base];
+    expect(guardAnswer(table(absorb('| Name | Stats HP | SP |')), n2)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('N3: a line inside a 20 pt-tall HP box -> cell_order; honest placement is a spanning header line refused (owner decision)', () => {
+    const n3 = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10, h: 20 }), pl(2, 100, 8, 'SP', { w: 10 }), pl(6, 62, 17, 'max total', { w: 48 }),
+      pl(3, 0, 40, 'Zed'), pl(4, 60, 40, '14', { w: 10 }), pl(5, 93, 40, '1000', { w: 25 })];
+    expect(guardAnswer(table(absorb('| Name | HP max total | SP |')), n3)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table(own('| Name | HP max total | SP |')), n3)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('controls: wrapped header, a per-column units line and right-aligned values stay ok; the run-3 title in a header cell is a spanning header line refused (owner decision)', () => {
+    const wr = [pl(0, 0, 8, 'Name'), pl(6, 60, 0, 'Hit', { w: 15 }), pl(1, 55, 8, 'Points', { w: 30 }), pl(2, 100, 8, 'SP', { w: 10 }),
+      pl(3, 0, 24, 'Zed'), pl(4, 60, 24, '14', { w: 10 }), pl(5, 100, 24, '9', { w: 10 })];
+    expect(guardAnswer(table(['| Name | Hit Points | SP |', D3, '| Zed | 14 | 9 |']), wr).ok).toBe(true);
+    const units = [pl(6, 60, 17, 'pts', { w: 12 }), pl(7, 100, 17, 'SP', { w: 10 }), ...base];
+    expect(guardAnswer(table(own('| Name | HP pts | SP SP |')), units).ok).toBe(true);
+    const ra = [pl(0, 0, 8, 'Name'), pl(1, 50, 8, 'Hit Points', { w: 40 }), pl(2, 100, 8, 'SP', { w: 10 }), pl(3, 0, 24, 'Zed'),
+      pl(4, 80, 24, '14', { w: 10 }), pl(5, 104, 24, '9', { w: 6 })];
+    expect(guardAnswer(table(['| Name | Hit Points | SP |', D3, '| Zed | 14 | 9 |']), ra).ok).toBe(true);
+    const title = [pl(9, 40, -4, 'Gang Roster', { w: 100 }), pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'SP', { w: 10 }),
+      pl(3, 0, 20, 'Zed'), pl(4, 60, 20, '14', { w: 10 }), pl(5, 93, 20, '1000', { w: 25 })];
+    expect(guardAnswer(table(own('| Name | Gang Roster HP | SP |')), title)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+});
+
+describe('#397 security fix: check 10 rule (f), no header line overlaps another column\'s header line (owner decision 2026-12-20)', () => {
+  const D3 = '| --- | --- | --- |';
+  const hdr = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'SP', { w: 10 })];
+
+  it('run-5 gutter: a units line in the HP cell absorbing 1000 at [93,99] -> cell_order', () => {
+    const input = [...hdr, pl(6, 60, 17, 'points armor', { w: 50 }), pl(3, 0, 28, 'Zed'), pl(4, 60, 28, '14', { w: 10 }), pl(5, 93, 28, '1000', { w: 6 })];
+    expect(guardAnswer(table(['| Name | HP points armor | SP |', D3, '| Zed | 14 1000 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('run-5: 99 at [85,97] absorbed the same way -> cell_order', () => {
+    const input = [...hdr, pl(6, 60, 17, 'points armor', { w: 50 }), pl(3, 0, 28, 'Zed'), pl(4, 60, 28, '14', { w: 10 }), pl(5, 85, 28, '99', { w: 12 })];
+    expect(guardAnswer(table(['| Name | HP points armor | SP |', D3, '| Zed | 14 99 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('run-5: a Cost header at [100,120], 50eb at [84,92] and a units line [60,120] in the HP cell -> cell_order', () => {
+    const input = [pl(0, 0, 8, 'Name'), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 100, 8, 'Cost', { w: 20 }), pl(6, 60, 17, 'points eb', { w: 60 }),
+      pl(3, 0, 28, 'Zed'), pl(4, 60, 28, '14', { w: 10 }), pl(5, 84, 28, '50eb', { w: 8 })];
+    expect(guardAnswer(table(['| Name | HP points eb | Cost |', D3, '| Zed | 14 50eb | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('still ok: a p.371-style header line split into gap segments, one per column', () => {
+    const input = [pl(0, 0, 8, 'Name', { w: 20 }), pl(0, 60, 8, 'HP', { w: 10, seg: 1 }), pl(0, 100, 8, 'SP', { w: 10, seg: 2 }),
+      pl(1, 0, 20, 'Zed', { w: 20 }), pl(1, 60, 20, '14', { w: 10, seg: 1 }), pl(1, 100, 20, '9', { w: 5, seg: 2 })];
+    expect(guardAnswer(table(['| Name | HP | SP |', D3, '| Zed | 14 | 9 |']), input))
+      .toEqual({ ok: true, header: ['Name', 'HP', 'SP'], rows: [['Zed', '14', '9']], captions: [] });
+  });
+
+  it('touching header lines of two columns are allowed', () => {
+    const input = [pl(0, 0, 8, 'Name', { w: 60 }), pl(1, 60, 8, 'HP', { w: 10 }), pl(2, 0, 20, 'Zed'), pl(3, 60, 20, '14', { w: 10 })];
+    expect(guardAnswer(table(['| Name | HP |', '| --- | --- |', '| Zed | 14 |']), input).ok).toBe(true);
+  });
+});
+
+describe('#397 hardening: matchCell recursion depth', () => {
+  it('a cell deep enough to overflow the stack fails closed as cell_not_whole_lines', () => {
+    const n = 30_000;
+    const input = Array.from({ length: n }, (_, i) => pl(i, 0, i, 'a'));
+    const md = `| ${Array.from({ length: n }, () => 'a').join(' ')} |\n| --- |`;
+    expect(md.length).toBeLessThanOrEqual(65_536);
+    expect(guardAnswer({ class: 'table', markdown: md }, input)).toEqual({ ok: false, reason: 'cell_not_whole_lines' });
+  });
+});
+
+describe('#397 Phase 2: captions (S2, A2, A3, R4)', () => {
+  const C: PromptLine[] = [pl(0, 0, 0, 'Example Gizmo Prices'), pl(1, 0, 20, 'Item'), pl(2, 60, 20, 'Cost'), pl(3, 0, 32, 'Widget'),
+    pl(4, 60, 32, '10eb'), pl(5, 0, 44, 'Sprocket'), pl(6, 60, 44, '20eb')];
+  const T_ROWS = ['| Item | Cost |', '| --- | --- |', '| Widget | 10eb |', '| Sprocket | 20eb |'];
+  const BODY = { header: ['Item', 'Cost'], rows: [['Widget', '10eb'], ['Sprocket', '20eb']] };
+
+  it('T: the title above the table is a caption', () => {
+    expect(guardAnswer(table(T_ROWS), C)).toEqual({ ok: true, ...BODY, captions: ['Example Gizmo Prices'] });
+  });
+  it('a dropped last row is not a caption', () => {
+    expect(guardAnswer(table(T_ROWS.slice(0, 3)), C)).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('a dropped header row gives 3 candidates, two on one y', () => {
+    expect(guardAnswer(table(['| Widget | 10eb |', '| --- | --- |', '| Sprocket | 20eb |']), C)).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('an extra subtitle is a second caption, sorted by (y, x)', () => {
+    const input = [...C, pl(7, 0, 8, 'Example Subtitle')];
+    expect(guardAnswer(table(T_ROWS), input)).toEqual({ ok: true, ...BODY, captions: ['Example Gizmo Prices', 'Example Subtitle'] });
+  });
+  it('S2: an empty table takes no captions', () => {
+    expect(guardAnswer(table(['| |', '| --- |']), [pl(0, 0, 0, 'Alpha'), pl(1, 0, 20, 'Beta')])).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('S2: a header-only table takes no captions', () => {
+    expect(guardAnswer(table(['| Beta |', '| --- |']), [pl(0, 0, 0, 'Alpha'), pl(1, 0, 20, 'Beta')])).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('S2: header jitter cannot promote a header cell (margin > 1 pt)', () => {
+    const input = C.map((l) => (l.text === 'Cost' ? pl(2, 60, 21, 'Cost') : l));
+    expect(guardAnswer(table(['| | Cost |', '| --- | --- |', '| Widget | 10eb |', '| Sprocket | 20eb |']), input))
+      .toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('A3: a caption must be an unsplit line', () => {
+    const input = [pl(0, 0, 0, 'Example Gizmo'), pl(0, 100, 0, 'Prices', { seg: 1 }), ...C.slice(1)];
+    expect(guardAnswer(table(T_ROWS), input)).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('A2: a half-used split line is rejected', () => {
+    const input = [pl(0, 0, 0, 'Example Gizmo Prices'), pl(1, 0, 20, 'Item'), pl(1, 60, 20, 'Cost', { seg: 1 }), ...C.slice(3),
+      pl(7, 0, 56, 'Gadget'), pl(7, 60, 56, '30eb', { seg: 1 })];
+    expect(guardAnswer(table([...T_ROWS, '| Gadget | |']), input)).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('A1: an unused private-use-only line is rejected', () => {
+    expect(guardAnswer(table(T_ROWS), [...C, pl(7, 0, 50, '\uE000')])).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+  it('R4: a rotated used label does not count for the caption margin; all-rotated used lines refuse captions', () => {
+    const withSide = [...C, pl(7, 100, 2, 'Side', { h: 40, rotated: true })];
+    const ans = ['| Item | Cost | Side |', '| --- | --- | --- |', '| Widget | 10eb |', '| Sprocket | 20eb |'];
+    expect(guardAnswer(table(ans), withSide)).toEqual({
+      ok: true, header: ['Item', 'Cost', 'Side'], rows: [['Widget', '10eb'], ['Sprocket', '20eb']], captions: ['Example Gizmo Prices'],
+    });
+    const allRotated = C.map((l, i) => (i === 0 ? l : { ...l, rotated: true }));
+    expect(guardAnswer(table(T_ROWS), allRotated)).toEqual({ ok: false, reason: 'tokens_changed' });
+  });
+});
+
+describe('#397 Phase 2: overlay grammar (A5)', () => {
+  const C_MD = ['Example Gizmo Prices', '| Item | Cost |', '| --- | --- |', '| Widget | 10eb |', '| Sprocket | 20eb |'];
+  it('accepts 0-2 leading captions followed by a table row', () => {
+    expect(overlayLinesOk(C_MD)).toBe(true);
+    expect(overlayLinesOk(['Example Subtitle', ...C_MD])).toBe(true);
+    expect(overlayLinesOk(C_MD.slice(1))).toBe(true);
+  });
+  it('refuses every other caption shape', () => {
+    expect(overlayLinesOk(['A', 'B', ...C_MD])).toBe(false); // 3 captions
+    expect(overlayLinesOk(['  ', ...C_MD.slice(1)])).toBe(false); // blank caption
+    expect(overlayLinesOk(['#X', ...C_MD.slice(1)])).toBe(false); // safeCell gives ＃X
+    expect(overlayLinesOk([...C_MD.slice(1), 'Example Gizmo Prices'])).toBe(false); // caption after a row
+    expect(overlayLinesOk(['[Recovered table, PDF p.1, high confidence]', ...C_MD.slice(1)])).toBe(false);
+    expect(overlayLinesOk(['Example Gizmo Prices'])).toBe(false); // no row after
+    expect(overlayLinesOk(['Example Gizmo Prices', 'Example Subtitle'])).toBe(false);
+    // the line after the captions is a header row, never a separator (what the guard produces)
+    expect(overlayLinesOk(['Example Gizmo Prices', '| --- | --- |', '| Widget | 10eb |'])).toBe(false);
+    expect(overlayLinesOk(['Example Gizmo Prices', 'Example Subtitle', '| --- | --- |'])).toBe(false);
   });
 });
 
@@ -135,11 +490,16 @@ describe('#332 Phase 1: hash, prompt, format', () => {
     expect(lines).toHaveLength(1);
     expect(lines[0].index).toBe(0);
     expect(formatPromptLine(lines[0])).toBe('0 0 40 | Roll');
+    expect(lines[0]).toMatchObject({ seg: 0, h: 10, rotated: false });
     const p = buildRegionPrompt(lines);
     expect(p.user).toContain('0 0 40 | Roll');
     expect(p.system).not.toContain('Roll');
     expect(buildRegionPrompt([]).system).toBe(p.system);
-    expect(PROMPT_VERSION).toBe(1);
+    expect(PROMPT_VERSION).toBe(2);
+    // #397 Phase 3: the three rules (constant text, no book data)
+    expect(p.system).toContain('A line of the page may be given as several parts where the page shows a wide gap; each part is its own input line.');
+    expect(p.system).toContain('A line that spans several columns under an entry goes into its own row, in the first cell.');
+    expect(p.system.replace(/\s+/g, ' ')).toContain('except a title line above the column headers: leave it out of the markdown; it is kept above the table.');
   });
 
   it('defines sameInk over bodies', () => {
@@ -335,6 +695,24 @@ describe('#332 Phase 1: budget, GM activity, schema v37', () => {
     takeAsk(raw(), 'd1', NOW);
     raw().prepare("DELETE FROM documents WHERE id = 'd1'").run();
     expect(count('llm_assist_doc_asks')).toBe(0);
+  });
+
+  it('#397 A8a: KEPT_MISMATCH_WHERE selects ask-outcome LLM-class regions whose kept hash differs and that have no accepted answer', () => {
+    const [h1, h2, h3, h4, h5] = ['1', '2', '3', '4', '5'].map((c) => c.repeat(64));
+    const k = 'f'.repeat(64);
+    addRegion('d1', 'a'.repeat(64), { content_hash: h1 }); // mismatch, nothing cached -> yes
+    addRegion('d1', 'b'.repeat(64), { content_hash: h2 }); // mismatch, accepted answer -> no
+    addRegion('d1', 'c'.repeat(64), { content_hash: h3 }); // kept hash equal -> no
+    addRegion('d1', 'd'.repeat(64), { content_hash: h4, outcome: 'table_high' }); // not an ask outcome -> no
+    addRegion('d1', 'e'.repeat(64), { content_hash: h5 }); // mismatch, only rejected -> yes
+    const setKept = raw().prepare('UPDATE document_picture_regions SET kept_hash = ? WHERE id = ?');
+    for (const id of ['a', 'b', 'd', 'e']) setKept.run(k, id.repeat(64));
+    setKept.run(h3, 'c'.repeat(64));
+    addAnswer(h2, 'accepted', '| a |');
+    addAnswer(h5, 'rejected', null);
+    const ids = (raw().prepare(`SELECT r.id FROM document_picture_regions r WHERE ${KEPT_MISMATCH_WHERE} ORDER BY r.id`)
+      .pluck().all(...keptMismatchParams()) as string[]).map((id) => id[0]);
+    expect(ids).toEqual(['a', 'e']);
   });
 
   it('applicableAnswerWhere selects regions with an accepted answer, no note and stored lines', () => {

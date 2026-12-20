@@ -25,15 +25,18 @@ import {
   LLM_ASSIST_PROMPT_MAX_BYTES,
   LLM_ASSIST_RETRY_MS,
 } from '../caps.js';
-import { tableLines } from '../format.js';
+import { safeCell, tableLines } from '../format.js';
 import { assistCaps, takeAsk, takeDayAsk, utcDay } from './budget.js';
 import { backfillContentHashes, sweepOrphanAnswers } from './cache.js';
 import { sweepOrphanOcr } from '../ocr/ocrStore.js';
 import { applicableAnswerWhere, ASKABLE_WHERE, askableParams, parseRegion } from './eligibility.js';
 import { guardAnswer } from './guard.js';
 import { patchRepairSet, replayPatchJournal } from './journal.js';
-import { buildRegionPrompt, PROBE_PROMPT, PROMPT_VERSION, promptLines } from './prompt.js';
+import { askLineCount, buildRegionPrompt, PROBE_PROMPT, PROMPT_VERSION, promptLines } from './prompt.js';
+import { reopenCaptionAnswers } from './overlay.js';
 import { applyAcceptedAnswers, docLive, type ApplyResult, type ReplaceDeps } from './replace.js';
+
+export { reopenCaptionAnswers } from './overlay.js';
 
 export type RegionAssistStatus = 'idle' | 'running' | 'paused' | 'budget' | 'cli_unavailable';
 
@@ -373,7 +376,7 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     const region = parseRegion(readRegion.get(doc.id, r.id) as { lines_json: string | null; bbox_json: string } | undefined);
     if (!region) continue;
     const lines = promptLines(region.lines, region.bbox);
-    if (lines.length < LLM_ASSIST_MIN_LINES) continue;
+    if (askLineCount(lines) < LLM_ASSIST_MIN_LINES) continue;
     const prompt = buildRegionPrompt(lines);
     if (!docLive(database, doc.id, doc.name)) return 'drop';
     if (Buffer.byteLength(prompt.system) + Buffer.byteLength(prompt.user) > LLM_ASSIST_PROMPT_MAX_BYTES) {
@@ -436,7 +439,8 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     flushHeld(database);
     if (!docLive(database, doc.id, doc.name)) return 'drop';
     const g = guardAnswer(parsed, lines);
-    const markdown = g.ok ? tableLines(g.header, g.rows).join('\n') : null;
+    // #397: the captions (whole original lines, `safeCell`) go above the table.
+    const markdown = g.ok ? [...g.captions.map(safeCell), ...tableLines(g.header, g.rows)].join('\n') : null;
     if (g.ok && markdown !== null && markdown.length <= LLM_ASSIST_ANSWER_MAX_CHARS) insertAnswer(database, r.contentHash, 'accepted', markdown, null);
     else insertAnswer(database, r.contentHash, 'rejected', null, g.ok ? 'too_large' : g.reason);
   }
@@ -682,8 +686,8 @@ async function pollCycle(myGen: number): Promise<void> {
 /**
  * Startup Phase L (after Phase M), in the F8 order: (1) content-hash backfill for every global doc; (2) the repair
  * set, computed before any replay; (3) the journal replay (Chroma healthy only, R7); (4) force rebuilds of the repair
- * set; (5) the orphan-answer sweep; (6) cached answers applied one doc at a time (classification detached, never
- * awaited: REQUIRED item 1); (7) the gate opens, `failed/cli_error` rows are re-opened (#416, once per process),
+ * set; (5) the orphan-answer sweep, then (#397) caption answers re-opened (`reopenCaptionAnswers`); (6) cached
+ * answers applied one doc at a time (classification detached, never awaited: REQUIRED item 1); (7) the gate opens, `failed/cli_error` rows are re-opened (#416, once per process),
  * every doc with an askable region and per-doc budget left is scheduled, and the fallback poll is armed (REQUIRED item 3). No-op unless configured; never throws.
  */
 export async function runPhaseL(): Promise<void> {
@@ -705,6 +709,8 @@ export async function runPhaseL(): Promise<void> {
     await runForceRebuilds(c.startupDeps, repair, new Map());
     sweepOrphanAnswers(database);
     sweepOrphanOcr(database, c.startupDeps.pdfStore);
+    // #397 (R1): before the apply loop, so a re-opened caption answer is applied in this pass.
+    reopenCaptionAnswers(database);
     for (const id of applicableDocs(database)) {
       if (myGen !== gen) return;
       await apply(id);

@@ -112,6 +112,33 @@ export function selectOverlayRows(db: Database.Database, src: OverlaySource, opt
   return selectWithinBudget(ok, opts.maxBytes);
 }
 
+/**
+ * #397 (A8b, R1, R2): clears `llm_note = 'inapplicable'` of the regions whose newest accepted answer starts with a
+ * caption line (not `| `) and now passes `overlayLinesOk` (kept hash equal to the content hash only: a mismatched
+ * region would be marked again every boot), so a build that understands captions re-applies answers an
+ * older build marked. Other notes and answers are untouched. One SELECT, one `overlayLinesOk` pass per row, no LLM;
+ * a region marked for another reason is marked again by the apply pass that follows (bounded per-boot churn).
+ * Returns the regions re-opened.
+ */
+export function reopenCaptionAnswers(db: Database.Database): number {
+  const rows = db.prepare(
+    `SELECT documentId, regionId, contentHash, markdown FROM (
+       SELECT r.document_id AS documentId, r.id AS regionId, r.content_hash AS contentHash, ${NEWEST_ACCEPTED} AS markdown
+         FROM document_picture_regions r
+        WHERE r.llm_note = 'inapplicable' AND r.lines_json IS NOT NULL AND r.content_hash IS NOT NULL
+          AND r.kept_hash = r.content_hash)
+      WHERE markdown IS NOT NULL AND substr(markdown, 1, 2) <> '| '`,
+  ).all() as Array<{ documentId: string; regionId: string; contentHash: string; markdown: string }>;
+  const clear = db.prepare(
+    "UPDATE document_picture_regions SET llm_note = NULL WHERE document_id = ? AND id = ? AND content_hash = ? AND llm_note = 'inapplicable'",
+  );
+  let n = 0;
+  for (const r of rows) {
+    if (overlayLinesOk(r.markdown.split('\n'))) n += clear.run(r.documentId, r.regionId, r.contentHash).changes;
+  }
+  return n;
+}
+
 function toEntries(rows: OverlayRow[]): ComposeOverlayEntry[] {
   return rows.map((r) => ({ regionId: r.regionId, contentHash: r.contentHash, lines: r.markdown.split('\n') }));
 }
