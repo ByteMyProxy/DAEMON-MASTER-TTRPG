@@ -658,3 +658,35 @@ describe('#335 OCR overlay in the compose child (A1 shared budget)', () => {
     expect(sanitiseOcrOverlay([{ regionId: RID, lines: Array(200).fill('a') }], DEFAULT_COMPOSE_LIMITS, 0).entries.size).toBe(1);
   });
 });
+
+// #397 (plan .omc/02_plans/resolved/issue-397.md Testing Strategy, Compose): a segment-built answer and a caption
+// answer substitute under the unchanged conservation rule. Invented [EXAMPLE] text only.
+describe('#397: compose with segment and caption answers', () => {
+  /** One text-layer line whose parts sit at the given x (points): a wide gap between them, as on a split line. */
+  function gapLine(parts: Array<[string, number]>, baseline: number): TextLine {
+    const pieces = parts.map(([t, x]) => line(t, x, baseline));
+    const chars = pieces.flatMap((p) => p.chars!);
+    const last = pieces[pieces.length - 1];
+    return { ...pieces[0], bbox: [pieces[0].bbox[0], pieces[0].bbox[1], last.bbox[2], last.bbox[3]], text: parts.map(([t]) => t).join(' '), chars };
+  }
+
+  it('a G1 answer over the kept split lines conserves and substitutes', () => {
+    const g = region('g1', 3, [gapLine([['Item', 60], ['Cost', 110]], 110), gapLine([['Widget', 60], ['10eb', 110]], 120),
+      gapLine([['Gadget', 60], ['20eb', 110]], 130)]);
+    const plain = composeWith([g]).regions[0];
+    expect(['table', 'composite', 'unknown']).toContain(plain.cls);
+    expect(['lines_low', 'table_medium']).toContain(plain.outcome);
+    const out = composeWith([g], entryFor(g, tableLines(['Item', 'Cost'], [['Widget', '10eb'], ['Gadget', '20eb']])));
+    expect(out.regions[0].outcome).toBe('table_llm');
+  });
+
+  it('a C answer (caption above the table) over C\'s lines substitutes; no overlay is byte-identical', () => {
+    const c = region('c', 3, [line('Example Gizmo Prices', 60, 100), line('Item', 60, 120), line('Cost', 110, 120),
+      line('Widget', 60, 130), line('10eb', 110, 130), line('Sprocket', 60, 140), line('20eb', 110, 140)]);
+    const cMd = ['Example Gizmo Prices', ...tableLines(['Item', 'Cost'], [['Widget', '10eb'], ['Sprocket', '20eb']])];
+    const out = composeWith([c], entryFor(c, cMd));
+    expect(out.regions[0].outcome).toBe('table_llm');
+    expect(out.md).toContain(`${LLM_LABEL_P3}\n${cMd.join('\n')}\n`);
+    expect(composeWith([c], new Map()).md).toBe(composeWith([c]).md);
+  });
+});

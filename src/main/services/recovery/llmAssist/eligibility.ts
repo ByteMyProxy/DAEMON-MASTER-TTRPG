@@ -50,6 +50,18 @@ export const ASKABLE_WHERE =
 export const askableParams = (promptVersion: number, model: string): unknown[] =>
   [...LLM_CLASSES, ...ASK_OUTCOMES, promptVersion, model];
 
+/**
+ * #397 (A8a): a region the queue never asks because its kept lines differ from its stored lines (A11), over alias
+ * `r`: stored lines, LLM class, ask outcome, `kept_hash` set and different, and no accepted answer for its hash (so
+ * the release gate's "never asked" note is literally true). Bind `keptMismatchParams()`.
+ */
+export const KEPT_MISMATCH_WHERE =
+  `r.lines_json IS NOT NULL AND r.content_hash IS NOT NULL
+   AND r.class IN (${IN(LLM_CLASSES.length)}) AND r.outcome IN (${IN(ASK_OUTCOMES.length)})
+   AND r.kept_hash IS NOT NULL AND r.kept_hash <> r.content_hash
+   AND NOT EXISTS (SELECT 1 FROM region_llm_answers x WHERE x.content_hash = r.content_hash AND x.status = 'accepted')`;
+export const keptMismatchParams = (): unknown[] => [...LLM_CLASSES, ...ASK_OUTCOMES];
+
 /** A region row's stored lines and bbox, or null when either does not parse to the expected shape. */
 export function parseRegion(json: { lines_json: string | null; bbox_json: string } | undefined): { lines: EncodedLine[]; bbox: Bbox } | null {
   if (!json || typeof json.lines_json !== 'string') return null;

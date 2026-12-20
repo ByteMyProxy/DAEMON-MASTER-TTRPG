@@ -4,7 +4,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import {
-  askableParams, ASKABLE_WHERE,
+  askableParams, ASKABLE_WHERE, KEPT_MISMATCH_WHERE, keptMismatchParams,
 } from '../services/recovery/llmAssist/eligibility.js';
 import { cliEnv, cliSettings } from '../services/llm/LLMClient.js';
 import { CATALOG_CATEGORIES, type CatalogCategory } from '../../shared/types/gamedata.js';
@@ -58,7 +58,7 @@ function goodInput(): EvaluateInput {
     ],
     recovery: { recovery: 'ok', compose: 'ok', current: true, partial_reasons: [] },
     regionBaseline: 4,
-    pending: { askable: 0, unapplied: 0, neverAskable: [], capExhausted: false, timedOut: false, cliUnavailable: false },
+    pending: { askable: 0, unapplied: 0, neverAskable: [], hashMismatch: [], capExhausted: false, timedOut: false, cliUnavailable: false },
     cliProbeAfter: true,
     targets,
     allowlist: [],
@@ -131,6 +131,17 @@ describe('release gate: shared askable predicate', () => {
     ]);
     expect(out.askable).toBe(1);
     expect(out.neverAskable).toEqual([{ page: 7 }]);
+  });
+
+  it('#397 S3: a split line counts once (S1 alone never askable; S1 + a second line askable)', () => {
+    const ch = (c: string, x0: number, x1: number): unknown[] => [c, x0, x1, 0, 100, 0];
+    const s1 = [0, 0, 0, 100, 200, 840, 300, 'Zed 12 34',
+      [ch('Z', 100, 160), ch('e', 160, 220), ch('d', 220, 280), ch('1', 600, 650), ch('2', 650, 700), ch('3', 740, 790), ch('4', 790, 840)]];
+    const out = classifyAskable([
+      { id: 'a', page: 7, lines_json: JSON.stringify([s1]), bbox_json: JSON.stringify([0, 0, 2000, 1000]) },
+      { id: 'b', page: 8, lines_json: JSON.stringify([s1, line('Foo', 400)]), bbox_json: JSON.stringify([0, 0, 2000, 1000]) },
+    ]);
+    expect(out).toEqual({ askable: 1, neverAskable: [{ page: 7 }] });
   });
 
   it('an unparsable lines_json row is never askable', () => {
@@ -523,6 +534,25 @@ describe('release gate: evaluateRun', () => {
     input.regions = [...input.regions, { page: 40, class: 'unknown', outcome: 'lines_low' }];
     input.regionBaseline = 5;
     expect(evaluateRun(input).verdict).toBe('fail');
+  });
+
+  it('#397 A8a: a kept-hash mismatch is a note, never a failure (its image-rule failure is not counted twice)', () => {
+    const input = goodInput();
+    input.regions = [...input.regions, { page: 59, class: 'table', outcome: 'lines_low' }];
+    input.regionBaseline = 5;
+    const base = evaluateRun(input);
+    const v = evaluateRun({ ...input, pending: { ...input.pending, hashMismatch: [{ page: 59 }] } });
+    expect(v.notes).toContain('kept-hash mismatch region(s) on page(s) 59 (never asked, #332 A11)');
+    expect(v.verdict).toBe(base.verdict);
+    expect(v.failures).toEqual(base.failures);
+    expect(base.notes.some((n) => n.startsWith('kept-hash mismatch'))).toBe(false);
+    const allowed = evaluateRun({ ...input, allowlist: [{ page: 59, reason: 'lifepath' }], pending: { ...input.pending, hashMismatch: [{ page: 59 }] } });
+    expect(allowed.verdict).toBe('pass');
+    expect(allowed.notes).toContain('kept-hash mismatch region(s) on page(s) 59 (never asked, #332 A11)');
+  });
+
+  it('#397: KEPT_MISMATCH_WHERE placeholder count equals the params length', () => {
+    expect((KEPT_MISMATCH_WHERE.match(/\?/g) ?? []).length).toBe(keptMismatchParams().length);
   });
 
   it('an unknown region with no text layer is listed, not failed; a table with no text still fails', () => {

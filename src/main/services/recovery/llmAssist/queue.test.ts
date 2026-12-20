@@ -79,6 +79,7 @@ import {
   _whenRegionAssistIdleForTests,
   configureRegionAssist,
   regionAssistStatus,
+  reopenCaptionAnswers,
   reopenOutageFailures,
   runPhaseL,
   scheduleRegionAssist,
@@ -237,8 +238,8 @@ const dayAsksTotal = (e: Env): number =>
   (q(e).prepare('SELECT COALESCE(SUM(asks), 0) FROM llm_assist_day_asks').pluck().get() as number);
 
 /** A real book: compose output on disk, sidecar, staging, region rows, chunks (as replace.test.ts). */
-function buildBook(e: Env, o: { r2?: boolean } = {}): Book {
-  const r = regionRec('R', 3, rLines());
+function buildBook(e: Env, o: { r2?: boolean; lines?: TextLine[] } = {}): Book {
+  const r = regionRec('R', 3, o.lines ?? rLines());
   const r2 = o.r2 ? regionRec('R2', 4, r2Lines()) : null;
   const regions = r2 ? [r, r2] : [r];
   const tok = (page: number): string[] => regions.filter((x) => x.page === page).flatMap((x) => [picToken(x.id), '']);
@@ -263,7 +264,7 @@ async function indexBook(e: Env, b: Book): Promise<void> {
   q(e).prepare("UPDATE documents SET status = 'ready' WHERE id = ?").run(DOC);
 }
 
-async function realBook(e: Env, o: { r2?: boolean; answer?: boolean } = {}): Promise<Book> {
+async function realBook(e: Env, o: { r2?: boolean; answer?: boolean; lines?: TextLine[] } = {}): Promise<Book> {
   const b = buildBook(e, o);
   await indexBook(e, b);
   if (o.answer !== false) insertAnswerRow(e, hashFromTextLines(b.r.lines), R_TABLE);
@@ -493,7 +494,7 @@ describe('#332 Phase 4: queue, spend control, lifecycle, Phase L', () => {
     insertDoc(e, DOC, NAME, { sha: 'c'.repeat(64) });
     const ids = insertRegions(e, DOC, STANDARD);
     const old = contentHashOf(e, DOC, ids.a1);
-    // An older key: the same prompt version under another model (prompt_version >= 1 and the current one is 1).
+    // An older key: the current prompt version under another model.
     insertAnswerRow(e, old, F_TABLE, { model: 'claude-older' });
     const llm = llmMock([answer(F_TABLE)]);
     setup(e, llm);
@@ -1469,7 +1470,7 @@ describe('#416: the queue recovers after a CLI outage', () => {
     insertRow(e, h('b'), 'failed', 'not_json');
     insertRow(e, h('c'), 'rejected', 'row_order');
     insertRow(e, h('d'), 'accepted', null);
-    // An older key (prompt_version >= 1 is the schema floor and the current version is 1, so another model).
+    // An older key: the current prompt version under another model.
     insertRow(e, h('d'), 'failed', 'cli_error', 'claude-older');
     const llm = llmMock([answer(F_TABLE)]);
     setup(e, llm);
@@ -1692,5 +1693,171 @@ describe('#436: held regions, attempts across recovery, classification during an
     expect(_pendingClassificationsForTests()).toHaveLength(0);
     expect(classifyLlm.complete).not.toHaveBeenCalled();
     expect(dayAsksTotal(e)).toBe(dayBefore); // day asks are the probes' only (none yet)
+  });
+});
+
+// #397 (plan .omc/02_plans/resolved/issue-397.md Phases 1-2, S3, A8b, R1, R2): askability counts encoded lines, the
+// stored markdown carries the captions, and Phase L re-opens caption answers an older build marked inapplicable.
+// Invented [EXAMPLE] text only.
+describe('#397: segments, captions and the caption roll-forward', () => {
+  /** One horizontal line `Zed 12 34` with a wide gap before `12` (S1 shape, in points). */
+  function splitLine(x: number, baseline: number): TextLine {
+    const size = 10;
+    const glyphs: Array<[string, number]> = [['Z', x], ['e', x + 6], ['d', x + 12], ['1', x + 50], ['2', x + 55], ['3', x + 64], ['4', x + 69]];
+    return {
+      seq: seq++, dir: 0, hidden: 0,
+      bbox: [T(x), T(baseline - 0.8 * size), T(x + 74), T(baseline + 0.2 * size)],
+      text: 'Zed 12 34',
+      chars: glyphs.map(([c, gx]) => ({ c, x0: T(gx), x1: T(gx + 5), baseline: T(baseline), size: T(size), flags: 0 })),
+    };
+  }
+  /** Fixture C in points: the title line, then a 2 x 3 table 10 pt apart (like F, rendered as lines). */
+  function cLines(): TextLine[] {
+    return [line('Example Gizmo Prices', 60, 100), line('Item', 60, 120), line('Cost', 110, 120),
+      line('Widget', 60, 130), line('10eb', 110, 130), line('Sprocket', 60, 140), line('20eb', 110, 140)];
+  }
+  const C_TABLE = ['| Item | Cost |', '| --- | --- |', '| Widget | 10eb |', '| Sprocket | 20eb |'];
+  const C_MD = ['Example Gizmo Prices', ...C_TABLE].join('\n');
+  const noteOf = (e: Env, id: string): string | null => regionRow(e, DOC, id).llm_note;
+  const setInapplicable = (e: Env, id: string): void => {
+    q(e).prepare("UPDATE document_picture_regions SET llm_note = 'inapplicable' WHERE document_id = ? AND id = ?").run(DOC, id);
+  };
+
+  it('S3: a single split line is never asked; with a second line the region is asked', async () => {
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    insertRegions(e, DOC, [{ key: 'one', cls: 'table', outcome: 'lines_low', lines: [splitLine(60, 110)] }]);
+    let llm = llmMock([answer(F_TABLE)]);
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(llm.complete).not.toHaveBeenCalled();
+    expect(answers(e)).toEqual([]);
+
+    _resetRegionAssistForTests();
+    const e2 = makeEnv();
+    insertDoc(e2, DOC, NAME);
+    insertRegions(e2, DOC, [{ key: 'two', cls: 'table', outcome: 'lines_low', lines: [splitLine(60, 110), line('Foo', 60, 130)] }]);
+    llm = llmMock([answer(F_TABLE)]);
+    setup(e2, llm);
+    await runPhaseL();
+    await settle();
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores the captions (safeCell) above the table', async () => {
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    const ids = insertRegions(e, DOC, [{ key: 'c', cls: 'table', outcome: 'lines_low', lines: cLines() }]);
+    setup(e, llmMock([answer(C_TABLE.join('\n'))]));
+    await runPhaseL();
+    await settle();
+    expect(answers(e)).toEqual([{ content_hash: contentHashOf(e, DOC, ids.c), status: 'accepted', reason: null,
+      markdown: 'Example Gizmo Prices\n| Item | Cost |\n| --- | --- |\n| Widget | 10eb |\n| Sprocket | 20eb |' }]);
+  });
+
+  it('A8b/R1: Phase L re-opens an inapplicable caption answer and applies it in the same pass', async () => {
+    const e = makeEnv();
+    const b = await realBook(e, { lines: cLines(), answer: false });
+    expect(regionRow(e, DOC, b.r.id).outcome).toMatch(/^(lines_low|table_medium)$/);
+    insertAnswerRow(e, hashFromTextLines(b.r.lines), C_MD);
+    setInapplicable(e, b.r.id);
+    const llm = llmMock([answer(C_TABLE.join('\n'))]);
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(noteOf(e, b.r.id)).toBeNull();
+    expect(regionRow(e, DOC, b.r.id).outcome).toBe('table_llm');
+    expect(fs.readFileSync(swapPaths(e.dirs, NAME).md.final, 'utf8')).toContain(`${LABEL_P3}\n${C_MD}\n`);
+    expect(llm.complete).not.toHaveBeenCalled();
+  });
+
+  it('A8b: a v1 table answer and a bad caption stay inapplicable', async () => {
+    let e = makeEnv();
+    let b = await realBook(e);
+    setInapplicable(e, b.r.id);
+    setup(e, llmMock([answer(R_TABLE)]));
+    expect(reopenCaptionAnswers(q(e))).toBe(0);
+    await runPhaseL();
+    await settle();
+    expect(noteOf(e, b.r.id)).toBe('inapplicable');
+    expect(regionRow(e, DOC, b.r.id).outcome).toBe('lines_low');
+
+    _resetRegionAssistForTests();
+    indexingSlot._reset();
+    e = makeEnv();
+    b = await realBook(e, { lines: cLines(), answer: false });
+    insertAnswerRow(e, hashFromTextLines(b.r.lines), ['#X', ...C_TABLE].join('\n'));
+    setInapplicable(e, b.r.id);
+    setup(e, llmMock([answer(C_TABLE.join('\n'))]));
+    expect(reopenCaptionAnswers(q(e))).toBe(0);
+    await runPhaseL();
+    await settle();
+    expect(noteOf(e, b.r.id)).toBe('inapplicable');
+  });
+
+  it('a caption answer of a region whose kept hash differs is not re-opened', async () => {
+    const e = makeEnv();
+    const b = await realBook(e, { lines: cLines(), answer: false });
+    insertAnswerRow(e, hashFromTextLines(b.r.lines), C_MD);
+    setInapplicable(e, b.r.id);
+    q(e).prepare('UPDATE document_picture_regions SET kept_hash = ? WHERE document_id = ? AND id = ?').run('f'.repeat(64), DOC, b.r.id);
+    expect(reopenCaptionAnswers(q(e))).toBe(0);
+    expect(noteOf(e, b.r.id)).toBe('inapplicable');
+  });
+
+  it('R2: a re-opened caption answer whose ink does not match the block ends inapplicable again after one pass', async () => {
+    const e = makeEnv();
+    const b = await realBook(e, { lines: cLines(), answer: false });
+    insertAnswerRow(e, hashFromTextLines(b.r.lines), ['Example Gizmo Pricesx', ...C_TABLE].join('\n'));
+    setInapplicable(e, b.r.id);
+    setup(e, llmMock([answer(C_TABLE.join('\n'))]));
+    expect(reopenCaptionAnswers(q(e))).toBe(1);
+    expect(noteOf(e, b.r.id)).toBeNull();
+    setInapplicable(e, b.r.id);
+    await runPhaseL();
+    await settle();
+    expect(noteOf(e, b.r.id)).toBe('inapplicable');
+    expect(regionRow(e, DOC, b.r.id).outcome).not.toBe('table_llm');
+  });
+});
+
+// #397 Phase 3 (plan .omc/02_plans/resolved/issue-397.md, Phase 3 success criteria): PROMPT_VERSION 2 re-asks the
+// rejected and failed v1 regions once; an accepted v1 answer is never re-asked and keeps applying.
+describe('#397 Phase 3: the v2 re-ask', () => {
+  it('asks exactly the 2 non-accepted v1 hashes once; the accepted v1 answer is untouched; a second pass asks nothing', async () => {
+    expect(PROMPT_VERSION).toBe(2);
+    const e = makeEnv();
+    const sha = 'c'.repeat(64);
+    insertDoc(e, DOC, NAME, { sha });
+    const ids = insertRegions(e, DOC, [
+      { key: 'rej', cls: 'table', outcome: 'lines_low' },
+      { key: 'fail', cls: 'table', outcome: 'lines_low' },
+      { key: 'acc', cls: 'table', outcome: 'lines_low' },
+    ]);
+    const h = (k: string): string => contentHashOf(e, DOC, ids[k]);
+    const seed = q(e).prepare(
+      "INSERT INTO region_llm_answers (content_hash, prompt_version, model, status, markdown, reason, created_at) VALUES (?, 1, ?, ?, ?, ?, '2026-11-25T00:00:00.000Z')",
+    );
+    seed.run(h('rej'), CLI_MODEL, 'rejected', null, 'cell_order');
+    seed.run(h('fail'), CLI_MODEL, 'failed', null, 'cli_error');
+    seed.run(h('acc'), CLI_MODEL, 'accepted', F_SWAPPED, null);
+    const llm = llmMock([answer(F_TABLE)]);
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(docAsks(e, DOC)).toBe(2);
+    const v2 = q(e).prepare("SELECT content_hash FROM region_llm_answers WHERE prompt_version = 2 AND status = 'accepted' ORDER BY content_hash").pluck().all();
+    expect(v2).toEqual([h('rej'), h('fail')].sort());
+    expect(q(e).prepare('SELECT prompt_version, status, markdown FROM region_llm_answers WHERE content_hash = ?').all(h('acc')))
+      .toEqual([{ prompt_version: 1, status: 'accepted', markdown: F_SWAPPED }]);
+    const acc = overlayRows(q(e), { pdfSha: sha }).find((r) => r.regionId === ids.acc);
+    expect(acc?.markdown).toBe(F_SWAPPED);
+
+    await runPhaseL();
+    await settle();
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(docAsks(e, DOC)).toBe(2);
   });
 });

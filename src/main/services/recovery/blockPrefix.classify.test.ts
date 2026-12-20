@@ -112,3 +112,42 @@ describe('recovered wide tables are chunked with a bounded prefix (#457)', () =>
     });
   });
 });
+
+// #397 (plan .omc/02_plans/resolved/issue-397.md Phase 2, A8e): an LLM-assisted block with caption lines above its
+// table repeats label + captions + header + separator in every part. Invented [EXAMPLE] text only.
+describe('#397: chunk prefix with caption lines (LLM label only)', () => {
+  const LLM = '[Recovered table, PDF p.3, LLM-assisted, verified]';
+  const ROWS = Array.from({ length: 80 }, (_, i) => `| Widget ${String(i).padStart(2, '0')} | ${i}0eb |`);
+  const prefixOf = (label: string, caption: string): string[] => [label, caption, '| Item | Cost |', '| --- | --- |'];
+
+  it('repeats label, caption, header and separator in every part; no row is lost', () => {
+    const prefix = prefixOf(LLM, 'Example Gizmo Prices');
+    const inner = [...prefix, ...ROWS].join('\n');
+    expect(inner.length).toBeGreaterThan(1200);
+    const ps = blockParts(inner);
+    expect(ps.length).toBeGreaterThan(1);
+    const head = prefix.join('\n') + '\n';
+    for (const p of ps) expect(p.startsWith(head)).toBe(true);
+    expect(ps.map((p) => p.slice(head.length)).join('\n')).toBe(ROWS.join('\n'));
+  });
+
+  it('two captions count toward the prefix; a prefix over 250 chars repeats the label only', () => {
+    const two = [LLM, 'Example Gizmo Prices', 'Example Subtitle', '| Item | Cost |', '| --- | --- |'];
+    const ps2 = blockParts([...two, ...ROWS].join('\n'));
+    for (const p of ps2) expect(p.startsWith(two.join('\n') + '\n')).toBe(true);
+    const long = prefixOf(LLM, 'Example '.repeat(25).trim());
+    expect(long.join('\n').length).toBeGreaterThan(250);
+    const ps = blockParts([...long, ...ROWS].join('\n'));
+    expect(ps.length).toBeGreaterThan(1);
+    for (const p of ps) expect(p.startsWith(LLM + '\n')).toBe(true);
+    expect(ps[1].startsWith(LLM + '\n| Widget')).toBe(true);
+  });
+
+  it('another label keeps the label-only prefix when line 2 is not a table row', () => {
+    const other = '[Recovered table, PDF p.3, medium confidence]';
+    const ps = blockParts([...prefixOf(other, 'Example Gizmo Prices'), ...ROWS].join('\n'));
+    expect(ps.length).toBeGreaterThan(1);
+    for (const p of ps) expect(p.startsWith(other + '\n')).toBe(true);
+    expect(ps[1].startsWith(other + '\n| Widget')).toBe(true);
+  });
+});
