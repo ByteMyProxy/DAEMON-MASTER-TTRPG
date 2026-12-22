@@ -496,7 +496,7 @@ interface SupportActionsPanelProps {
   fetchStatus: (campaignId: string) => Promise<void>;
 }
 
-function SupportActionsPanel({ campaignId, characterName, status, setLastResult, fetchStatus }: SupportActionsPanelProps) {
+export function SupportActionsPanel({ campaignId, characterName, status, setLastResult, fetchStatus }: SupportActionsPanelProps) {
   const [damageAmt, setDamageAmt] = useState('');
   const [damageLocation, setDamageLocation] = useState<DamageTarget>('body');
   const [damageKind, setDamageKind] = useState<AttackKind>('ranged');
@@ -577,6 +577,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
 
   const [dsLoading, setDsLoading] = useState(false);
   const [dsResult, setDsResult] = useState<DeathSaveResult | null>(null);
+  const [dsError, setDsError] = useState<string | null>(null);
 
   const handleDamage = async () => {
     const trimmed = damageAmt.trim();
@@ -767,6 +768,8 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
   };
 
   const handleDeathSave = async () => {
+    setDsError(null);
+    setDsResult(null);
     setDsLoading(true);
     try {
       const result = await apiClient.post<DeathSaveResult>('/api/game/death-save', {
@@ -778,8 +781,8 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
         `Death Save: rolled ${result.roll}, must roll under ${result.target} — ${result.survived ? 'SURVIVED' : 'FAILED'}`,
       );
       await fetchStatus(campaignId);
-    } catch {
-      // keep panel open on error
+    } catch (err) {
+      setDsError(err instanceof Error ? err.message : 'Failed');
     } finally {
       setDsLoading(false);
     }
@@ -798,6 +801,7 @@ function SupportActionsPanel({ campaignId, characterName, status, setLastResult,
             <Button variant="destructive" onClick={handleDeathSave} disabled={dsLoading}>
               {dsLoading ? 'Rolling…' : 'Roll Death Save'}
             </Button>
+            {dsError && <p className="text-danger text-sm" role="alert">{dsError}</p>}
             {dsResult && (
               <p className={`text-sm ${dsResult.survived ? 'text-neon-green' : 'text-danger'}`} aria-live="polite">
                 Rolled {dsResult.roll}, must roll under {dsResult.target} —{' '}

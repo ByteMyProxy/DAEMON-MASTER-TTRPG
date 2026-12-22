@@ -46,6 +46,7 @@ import { sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import {
+  ACTION_STAT_ERRORS,
   parseTreatmentOptions,
   woundState,
   stabilizationDv,
@@ -431,6 +432,13 @@ export class CombatService {
     const stats = state.character?.stats;
     const v = stats && typeof stats === 'object' ? ownValue(stats, stat) : undefined;
     return isIntIn(v, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? v : null;
+  }
+
+  /** #650: the TECH of an action: another person's as given, else the character's own; missing -> 409. */
+  private actionTech(state: WorldState, actorTech: number | undefined): number {
+    const tech = actorTech ?? this.playerStat(state, 'TECH');
+    if (tech === null) throw new ConflictError(ACTION_STAT_ERRORS.TECH_MISSING);
+    return tech;
   }
 
   private static statOrThrow(v: number | null | undefined): number {
@@ -1096,7 +1104,7 @@ export class CombatService {
         if (!option) throw new ValidationError('Skill is not an option for this injury');
         if (kind === 'quick_fix' && injury.quick_fixed) throw new ValidationError('Injury already has a Quick Fix');
 
-        const tech = actorTech ?? state.character.stats?.TECH ?? 5;
+        const tech = this.actionTech(state, actorTech);
         // #470: a self-performed Quick Fix takes the patient's wound term (Treatment always has a treater)
         const hpNow = this.getCharacterHp(state);
         const terms = actorTech === undefined
@@ -1167,8 +1175,12 @@ export class CombatService {
           delete character.stabilized;
           reopened = true;
         } else if (character.stabilized === true) {
-          const body = clampInt(character.stats?.BODY, 0, 100);
-          const rate = body * (hasEnhancedAntibodies(character) ? 2 : 1);
+          let rate = 0;
+          if (hpBefore < hp.max) {
+            const body = this.playerStat(state, 'BODY');
+            if (body === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING); // #650
+            rate = body * (hasEnhancedAntibodies(character) ? 2 : 1);
+          }
           hpAfter = safeNumber(Math.max(hpBefore, Math.min(hp.max, hpBefore + rate)));
           if (hpAfter !== hpBefore) {
             if (!character.hp) character.hp = { current: 40, max: 40 };
@@ -1220,7 +1232,7 @@ export class CombatService {
         if (ws === 'full') throw new ValidationError('Not wounded');
         const dv = stabilizationDv[ws];
 
-        const tech = opts.actorTech ?? character.stats?.TECH ?? 5;
+        const tech = this.actionTech(state, opts.actorTech);
         // #470: self-stabilization (no treater TECH) takes the patient's wound term
         const terms = opts.actorTech === undefined ? buildAppliedModifiers('skill_check', { wound: ws }, []) : [];
         const modifier = sumModifiers(terms);
@@ -1343,7 +1355,11 @@ export class CombatService {
         if (typeof hp !== 'number' || hp > 0) throw new ValidationError('Death save requires 0 HP');
 
         // d10 + penalty must be under BODY; a natural 10 always fails; every save adds +1 to the running penalty
-        const threshold = state.character.stats?.BODY || state.character.death_save || 0;
+        // #650: BODY, else a stored death_save (a legacy value can exceed BODY); neither -> 409, never an automatic failure
+        const stored = state.character.death_save;
+        const threshold = this.playerStat(state, 'BODY')
+          ?? (isIntIn(stored, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? stored : null);
+        if (threshold === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING);
         const penalty = this.getDeathSavePenalty(state);
         const roll = rollD10(rng);
         const survived = roll !== 10 && roll + penalty < threshold;

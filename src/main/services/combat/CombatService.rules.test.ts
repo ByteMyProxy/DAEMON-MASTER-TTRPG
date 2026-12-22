@@ -10,7 +10,7 @@ import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import { writeJsonAtomic, readJson } from '../../utils/json.js';
-import { ValidationError, NotFoundError } from '../../../shared/errors.js';
+import { ConflictError, ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter, ActiveCriticalInjury } from '../../../shared/types/character.js';
@@ -480,5 +480,73 @@ describe('rest natural healing', () => {
     const fail = await setup({ hp: { current: 30, max: 40 } });
     await service.stabilize(fail, { skill: 'First Aid', skillLevel: 2, actorTech: 5 }, seq([2]));
     expect((await character(fail)).stabilized).toBeUndefined();
+  });
+});
+
+// ── #650 a missing STAT refuses the action, never a default (#252) ───────────
+describe('missing TECH or BODY (#650)', () => {
+  const NO_TECH = 'Your character has no usable TECH STAT for this action';
+  const NO_BODY = 'Your character has no usable BODY STAT for this action';
+  const noRoll: RngFn = () => { throw new Error('rolled'); };
+  /** Stored stats with one STAT removed (undefined) or replaced by an unusable value. */
+  const statsWith = (stat: 'TECH' | 'BODY', value: unknown) =>
+    ({ stats: { ...withStats({}).stats, [stat]: value } as unknown as CyberpunkCharacter['stats'] });
+
+  /** The action is refused with a 409 and this text, without a roll and without a write. */
+  async function refused(id: string, action: () => Promise<unknown>, text: string) {
+    const before = fs.readFileSync(wsPath(id), 'utf8');
+    const err = await action().then(() => null, (e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as Error).message).toBe(text);
+    expect(fs.readFileSync(wsPath(id), 'utf8')).toBe(before);
+  }
+
+  describe.each([['absent', undefined], ['null', null], ['text', '7'], ['zero', 0], ['a fraction', 2.5], ['over 20', 21]])('TECH %s', (_label, value) => {
+    it('refuses a self-stabilization', async () => {
+      const id = await setup({ ...statsWith('TECH', value), hp: { current: 10, max: 40 } });
+      await refused(id, () => service.stabilize(id, { skill: 'First Aid', skillLevel: 4 }, noRoll), NO_TECH);
+    });
+
+    it('refuses a self-performed Quick Fix', async () => {
+      const id = await setup({ ...statsWith('TECH', value), critical_injuries: [injury('ribs')] });
+      await refused(id, () => service.treatInjury(
+        id, { injuryName: RIBS.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 4 }, noRoll), NO_TECH);
+    });
+  });
+
+  it("another person's TECH still works for a character without one", async () => {
+    const id = await setup({ ...statsWith('TECH', undefined), hp: { current: 39, max: 40 }, critical_injuries: [injury('ribs')] });
+    // TECH 6 + First Aid 2 + d10 5 = 13; TECH 6 + Paramedic 4 + d10 4 = 14
+    expect(await service.stabilize(id, { skill: 'First Aid', skillLevel: 2, actorTech: 6 }, seq([5]))).toMatchObject({ roll: 13 });
+    expect(await service.treatInjury(
+      id, { injuryName: RIBS.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 4, actorTech: 6 }, seq([4]),
+    )).toMatchObject({ roll: 14 });
+  });
+
+  it('refuses a Death Save without BODY and without a stored death_save; the running penalty does not grow', async () => {
+    const id = await setup({ ...statsWith('BODY', undefined), death_save: 0, death_save_penalty: 2, hp: { current: 0, max: 40 } });
+    await refused(id, () => service.deathSave(id, noRoll), NO_BODY);
+  });
+
+  it('a Death Save without BODY uses a stored death_save of 6', async () => {
+    const id = await setup({ ...statsWith('BODY', undefined), death_save: 6, hp: { current: 0, max: 40 } });
+    expect(await service.deathSave(id, seq([5]))).toEqual({ roll: 5, target: 6, survived: true });
+  });
+
+  it('refuses a healing rest without BODY and keeps the Quick Fix', async () => {
+    const id = await setup({
+      ...statsWith('BODY', undefined), hp: { current: 20, max: 40 }, stabilized: true, critical_injuries: [injury('ribs', { quick_fixed: true })],
+    });
+    await refused(id, () => service.rest(id), NO_BODY);
+  });
+
+  it('a rest that heals nothing by rule needs no BODY: pushed, not stabilized, or at full HP', async () => {
+    const noBody = statsWith('BODY', undefined);
+    const pushed = await setup({ ...noBody, hp: { current: 20, max: 40 }, stabilized: true });
+    expect(await service.rest(pushed, { pushed: true })).toMatchObject({ healed: 0, reopened: true });
+    const open = await setup({ ...noBody, hp: { current: 20, max: 40 } });
+    expect(await service.rest(open)).toMatchObject({ healed: 0, hp_after: 20 });
+    const full = await setup({ ...noBody, stabilized: true });
+    expect(await service.rest(full)).toMatchObject({ healed: 0, hp_after: 40 });
   });
 });

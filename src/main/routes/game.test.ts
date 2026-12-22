@@ -1133,3 +1133,33 @@ describe('Game API - character endpoints', () => {
     expect(res.headers['cache-control']).toBe('no-store');
   });
 });
+
+describe('Game API - an action without its STAT is refused (#650)', () => {
+  it('answers 409 with fixed text on all four routes', async () => {
+    const created = await request(app).post('/api/campaigns').send({ name: 'No STATs', tone: 'gritty' });
+    const id = created.body.id as string;
+    const post = (route: string, body: Record<string, unknown> = {}) =>
+      request(app).post(`/api/game/${route}`).send({ campaign_id: id, ...body });
+    const noTech = { error: 'Your character has no usable TECH STAT for this action' };
+    const noBody = { error: 'Your character has no usable BODY STAT for this action' };
+
+    await setupCharacter(id, {
+      stats: { REF: 6 }, hp: { current: 20, max: 40 }, stabilized: true,
+      critical_injuries: [{ name: INJURY.name, effect: 'e', body_part: 'body', treated: false }],
+    });
+    const answers = [
+      [await post('stabilize', { skill: 'First Aid', skill_level: 4 }), noTech],
+      [await post('treat-injury', { injury_name: INJURY.name, body_part: 'body', kind: 'quick_fix', skill: 'Paramedic', skill_level: 4 }), noTech],
+      [await post('rest'), noBody],
+    ] as const;
+    for (const [res, body] of answers) {
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(body);
+    }
+
+    await setupCharacter(id, { stats: { REF: 6 }, hp: { current: 0, max: 40 } });
+    const save = await post('death-save');
+    expect(save.status).toBe(409);
+    expect(save.body).toEqual(noBody);
+  });
+});
