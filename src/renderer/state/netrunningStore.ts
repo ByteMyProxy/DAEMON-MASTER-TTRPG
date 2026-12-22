@@ -4,8 +4,9 @@ import { useGMContextStore } from '@/state/gmContextStore';
 import { useDiceStore } from '@/state/diceStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
-import { rollRawDice, rollSkillCheck } from '@/lib/diceClient';
-import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
+import { requestInterfaceRoll } from '@/state/interfaceRollStore';
+import { rollRawDice } from '@/lib/diceClient';
+import type { ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
 import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
@@ -32,7 +33,8 @@ interface NetrunningState {
   moveFloor: (campaignId: string, direction: 'up' | 'down') => Promise<void>;
   navigateToFloor: (campaignId: string, targetIndex: number) => Promise<void>;
   endTurn: (campaignId: string) => Promise<void>;
-  resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<void>;
+  /** False when the server refused the check or the dive could not be re-read. */
+  resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<boolean>;
   resolveICECombat: (campaignId: string, action: 'attack' | 'defend' | 'slide', rollBlock: PlayerRollBlock, programName?: string) => Promise<void>;
   resolveInitiative: (campaignId: string, rollBlock: PlayerRollBlock) => Promise<void>;
   rezzProgram: (campaignId: string, programName: string) => Promise<void>;
@@ -68,6 +70,22 @@ function syncGMContext(state: NetrunState | null): void {
  */
 function refreshPlayerHp(campaignId: string): void {
   void useCombatStore.getState().fetchStatus(campaignId);
+}
+
+/** True once the player has switched to a campaign other than the one a request was for. */
+function isOtherCampaign(campaignId: string): boolean {
+  const active = useCampaignStore.getState().activeCampaign?.id;
+  return active !== undefined && active !== campaignId;
+}
+
+/** Shows a dive the server returned; an answer for a campaign the player has left changes nothing (#652). */
+function applyDive(campaignId: string, state: NetrunState | null, extra: Partial<NetrunningState> = {}): void {
+  if (isOtherCampaign(campaignId)) {
+    useNetrunningStore.setState({ loading: false });
+    return;
+  }
+  useNetrunningStore.setState({ state, loading: false, ...extra });
+  syncGMContext(state);
 }
 
 export const useNetrunningStore = create<NetrunningState>((set) => ({
@@ -136,8 +154,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const data = await apiClient.get<{ state: NetrunState | null }>(
         `/api/netrunning/status/${campaignId}`
       );
-      set({ state: data.state, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -150,8 +167,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/jack-in/${campaignId}`,
         { architectureId, interfaceRank, ...(deckName ? { deckName } : {}) }
       );
-      set({ state: data.netrun_state, loading: false, generatedFloors: null });
-      syncGMContext(data.netrun_state);
+      applyDive(campaignId, data.netrun_state, { generatedFloors: null });
       refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), iceDataMissing: isIceDataMissingError(err), loading: false });
@@ -165,8 +181,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/move/${campaignId}`,
         { direction }
       );
-      set({ state: data.state, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -179,8 +194,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/navigate/${campaignId}`,
         { targetIndex }
       );
-      set({ state: data.state, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -193,8 +207,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/jack-out/${campaignId}`,
         { safe }
       );
-      set({ state: data.netrun_state, loading: false });
-      syncGMContext(data.netrun_state);
+      applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), loading: false });
@@ -208,8 +221,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/turn/end/${campaignId}`,
         {}
       );
-      set({ state: data.netrun_state, loading: false });
-      syncGMContext(data.netrun_state);
+      applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), loading: false });
@@ -227,10 +239,11 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const data = await apiClient.get<{ state: NetrunState | null }>(
         `/api/netrunning/status/${campaignId}`
       );
-      set({ state: data.state, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state);
+      return true;
     } catch (err) {
       set({ error: String(err), loading: false });
+      return false;
     }
   },
 
@@ -251,8 +264,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const data = await apiClient.get<{ state: NetrunState | null }>(
         `/api/netrunning/status/${campaignId}`
       );
-      set({ state: data.state, lastRoll, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state, { lastRoll });
       refreshPlayerHp(campaignId);
     } catch (err) {
       set({ error: String(err), loading: false });
@@ -274,8 +286,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       const data = await apiClient.get<{ state: NetrunState | null }>(
         `/api/netrunning/status/${campaignId}`
       );
-      set({ state: data.state, lastRoll, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state, { lastRoll });
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -288,8 +299,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/rezz-program/${campaignId}`,
         { programName }
       );
-      set({ state: data.netrun_state, loading: false });
-      syncGMContext(data.netrun_state);
+      applyDive(campaignId, data.netrun_state);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -302,8 +312,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/extinguish-fire/${campaignId}`,
         {}
       );
-      set({ state: data.state, loading: false });
-      syncGMContext(data.state);
+      applyDive(campaignId, data.state);
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -352,6 +361,38 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 }));
+
+/** Post one ICE fence (#652). A refusal is logged as fixed text and answers false, so the GM's other fences still run. */
+async function postIceFence(action: 'ice_combat' | 'ice_initiative', url: string, body: unknown): Promise<boolean> {
+  try {
+    await apiClient.post(url, body);
+    return true;
+  } catch {
+    console.warn(`[netrunning] ${action} refused`);
+    return false;
+  }
+}
+
+/**
+ * ICE acts first: put the player's Defend check in the chat box, rolled on the server (#652). Set only while the
+ * campaign, the dive and that ICE are still active and no newer roll waits there. It does not take the panels' lock.
+ */
+async function injectDefendRoll(campaignId: string, ice: ICENode, rank: number): Promise<void> {
+  const before = useDiceStore.getState().pendingRoll;
+  let block: PlayerRollBlock;
+  try {
+    block = await requestInterfaceRoll(campaignId, { label: `Defend vs ${ice.name}`, rank });
+  } catch {
+    console.warn('[netrunning] automatic Defend roll failed');
+    return;
+  }
+  const dive = useNetrunningStore.getState().state;
+  const same = (i: ICENode) => i.status === 'active' && (ice.id !== undefined ? i.id === ice.id : i.name === ice.name);
+  if (useCampaignStore.getState().activeCampaign?.id !== campaignId
+    || !dive?.active || !dive.floors[dive.current_floor]?.ice.some(same)
+    || useDiceStore.getState().pendingRoll !== before) return;
+  useDiceStore.getState().setPendingRoll(block);
+}
 
 /**
  * Dispatches a NETRUN_ACTION fence action to the store.
@@ -497,11 +538,11 @@ export async function dispatchNetrunAction(
       const programName = typeof parsed.payload?.program_name === 'string'
         ? parsed.payload.program_name as string
         : undefined;
-      await apiClient.post(
-        `/api/netrunning/ice-action/${campaignId}`,
-        { action, playerRoll, ...(programName ? { programName } : {}) }
+      const resolved = await postIceFence(
+        'ice_combat', `/api/netrunning/ice-action/${campaignId}`, { action, playerRoll, ...(programName ? { programName } : {}) },
       );
       await store.fetchState(campaignId);
+      if (!resolved || isOtherCampaign(campaignId)) break;
       // After an attack resolves, check if it was a HIT and auto-inject the damage chip
       // so the player doesn't need a second GM turn to get the damage roll prompt.
       if (action === 'attack') {
@@ -525,8 +566,9 @@ export async function dispatchNetrunAction(
     }
     case 'ice_initiative': {
       const playerRoll = parsed.payload?.player_roll as number;
-      await apiClient.post(`/api/netrunning/initiative/${campaignId}`, { playerRoll });
+      const resolved = await postIceFence('ice_initiative', `/api/netrunning/initiative/${campaignId}`, { playerRoll });
       await store.fetchState(campaignId);
+      if (!resolved || isOtherCampaign(campaignId)) break;
       // After initiative resolves, check if ICE acts first and auto-inject a defend roll chip
       const updatedState = useNetrunningStore.getState().state;
       const lastLog = updatedState?.encounter_log?.slice(-1)[0] ?? '';
@@ -535,12 +577,7 @@ export async function dispatchNetrunAction(
         const activeIce = updatedState?.floors[currentFloorIndex]?.ice.find(
           (ice) => ice.status === 'active'
         );
-        if (activeIce) {
-          const interfaceRank = updatedState?.interface_rank ?? 1;
-          useDiceStore.getState().setPendingRoll(
-            rollSkillCheck(`Defend vs ${activeIce.name}`, interfaceRank, 0, [])
-          );
-        }
+        if (activeIce) await injectDefendRoll(campaignId, activeIce, updatedState?.interface_rank ?? 1);
       }
       break;
     }
@@ -548,9 +585,9 @@ export async function dispatchNetrunAction(
       const ability = parsed.payload?.ability as string;
       const playerRoll = parsed.payload?.player_roll as number;
       const targetRoll = parsed.payload?.target_roll as number;
-      await store.resolveAbility(campaignId, ability, playerRoll, targetRoll);
+      const resolved = await store.resolveAbility(campaignId, ability, playerRoll, targetRoll);
       // Zap: on success inject a 1d6 REZ damage chip so the player can roll damage immediately
-      if (ability === 'zap') {
+      if (resolved && !isOtherCampaign(campaignId) && ability === 'zap') {
         const updatedState = useNetrunningStore.getState().state;
         const lastLog = updatedState?.encounter_log?.slice(-1)[0] ?? '';
         if (lastLog.includes('ZAP') && lastLog.includes('SUCCESS')) {

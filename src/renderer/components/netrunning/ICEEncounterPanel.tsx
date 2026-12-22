@@ -4,9 +4,8 @@ import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import { activeSpeedBonus } from './speedBonus'
 import type { PlayerRollBlock } from '@shared/types/chat'
 import { RollFeedback } from './RollFeedback'
-import { programModifiers, rollSkillCheck } from '@/lib/diceClient'
 import { useNetrunningStore } from '@/state/netrunningStore'
-import { useDiceStore } from '@/state/diceStore'
+import { useInterfaceRollStore } from '@/state/interfaceRollStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
   const pct = max > 0 ? (current / max) * 100 : 0
@@ -52,7 +51,9 @@ function classifyIce(type: string): string {
 
 export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, lastRoll }: ICEEncounterPanelProps) {
   const { state } = useNetrunningStore()
-  const setPendingRoll = useDiceStore((s) => s.setPendingRoll)
+  const roll = useInterfaceRollStore((s) => s.roll)
+  const busy = useInterfaceRollStore((s) => s.busy)
+  const error = useInterfaceRollStore((s) => (s.errorFor === 'ice' ? s.error : null))
   const [showAttackerPicker, setShowAttackerPicker] = useState(false)
 
   const availableAttackers = (state?.programs ?? []).filter(
@@ -63,13 +64,11 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
     setShowAttackerPicker(false)
     const atkBonus = program?.rez_cost ?? 0
     const programSuffix = program ? ` [${program.name}]` : ''
-    const rollBlock = rollSkillCheck(
-      `Attack vs ${ice?.name ?? 'ICE'} DEF${programSuffix}`,
-      interfaceRank,
-      0,
-      programModifiers(program?.name, atkBonus)
-    )
-    setPendingRoll(rollBlock)
+    void roll('ice', {
+      label: `Attack vs ${ice?.name ?? 'ICE'} DEF${programSuffix}`,
+      rank: interfaceRank,
+      program: { name: program?.name, bonus: atkBonus },
+    })
   }
 
   function handleAttackClick() {
@@ -85,8 +84,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
       defend: `Defend vs ${ice?.name ?? 'ICE'} ATK`,
       slide: `Slide vs ${ice?.name ?? 'ICE'} PER`,
     }
-    const rollBlock = rollSkillCheck(labels[action], interfaceRank, 0, [])
-    setPendingRoll(rollBlock)
+    void roll('ice', { label: labels[action], rank: interfaceRank })
     // Slide is now GM-driven (same pipeline as Attack/Defend):
     // player sends the roll card to the GM, GM emits the ice_combat fence, backend resolves.
   }
@@ -98,8 +96,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
     const label = speedBonus > 0
       ? `Initiative vs ${ice?.name ?? 'ICE'} SPD [+${speedBonus} Speedy Gonzalvez]`
       : `Initiative vs ${ice?.name ?? 'ICE'}`
-    const rollBlock = rollSkillCheck(label, interfaceRank, 0, programModifiers('Speedy Gonzalvez', speedBonus))
-    setPendingRoll(rollBlock)
+    void roll('ice', { label, rank: interfaceRank, program: { name: 'Speedy Gonzalvez', bonus: speedBonus } })
   }
 
   return (
@@ -183,7 +180,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                 <div className="grid grid-cols-2 gap-1.5 mb-1.5">
                   <button
                     onClick={handleInitiative}
-                    className="py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00FF94]/50 text-[#00FF94] rounded-sm hover:bg-[#00FF94]/10 transition-colors font-['Rajdhani',sans-serif]"
+                    disabled={busy}
+                    className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00FF94]/50 text-[#00FF94] rounded-sm hover:bg-[#00FF94]/10 transition-colors font-['Rajdhani',sans-serif]"
                   >
                     <div>Initiative</div>
                     <div className="text-[9px] text-[#00FF94]/60 font-normal">Interface vs SPD+d10</div>
@@ -197,7 +195,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                         <button
                           key={p.name}
                           onClick={() => executeAttack(p)}
-                          className="py-1 px-1.5 text-[10px] text-left font-semibold tracking-[0.08em] border border-[#FF2040]/40 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/10 transition-colors font-['Rajdhani',sans-serif] flex justify-between items-center"
+                          disabled={busy}
+                          className="disabled:opacity-50 py-1 px-1.5 text-[10px] text-left font-semibold tracking-[0.08em] border border-[#FF2040]/40 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/10 transition-colors font-['Rajdhani',sans-serif] flex justify-between items-center"
                         >
                           <span>{p.name}</span>
                           <span className="text-[9px] text-[#FF2040]/50">ATK +{p.rez_cost ?? 0}</span>
@@ -205,7 +204,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                       ))}
                       <button
                         onClick={() => executeAttack(null)}
-                        className="text-[9px] text-[#4A7A9A] hover:text-[#8BBFD4] transition-colors font-['Rajdhani',sans-serif] text-left pt-0.5"
+                        disabled={busy}
+                        className="disabled:opacity-50 text-[9px] text-[#4A7A9A] hover:text-[#8BBFD4] transition-colors font-['Rajdhani',sans-serif] text-left pt-0.5"
                       >
                         No program
                       </button>
@@ -213,7 +213,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                   ) : (
                     <button
                       onClick={handleAttackClick}
-                      className="py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/10 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/20 transition-colors font-['Rajdhani',sans-serif]"
+                      disabled={busy}
+                      className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/10 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/20 transition-colors font-['Rajdhani',sans-serif]"
                     >
                       <div>Attack</div>
                       <div className="text-[9px] text-[#FF2040]/60 font-normal">
@@ -225,13 +226,14 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                   )}
                   <button
                     onClick={() => handleCombatAction('defend')}
-                    className="py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors font-['Rajdhani',sans-serif]"
+                    disabled={busy}
+                    className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors font-['Rajdhani',sans-serif]"
                   >
                     <div>Defend</div>
                     <div className="text-[9px] text-[#00BFFF]/60 font-normal">Interface vs ATK+d10</div>
                   </button>
                   <button
-                    disabled={slideBlocked}
+                    disabled={slideBlocked || busy}
                     onClick={() => !slideBlocked && handleCombatAction('slide')}
                     className={`py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] ${
                       slideBlocked
@@ -253,6 +255,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
               </div>
             )
           })()}
+
+          {error && <div role="alert" className="mb-2 text-[11px] text-[#FF2040]">{error}</div>}
 
           {/* Roll feedback */}
           <RollFeedback block={lastRoll} />

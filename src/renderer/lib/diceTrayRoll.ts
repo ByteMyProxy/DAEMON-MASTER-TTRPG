@@ -3,8 +3,8 @@
  *
  * With an active campaign and a picked skill that names a STAT, the body carries `campaign_id` and `stat_name` (never
  * `stat`): the server reads that STAT itself, adds the character's wound term and applies the worn-armor penalty
- * (REF/DEX/MOVE) or Humanity (EMP). Otherwise (no campaign, or no STAT key such as a role ability) the body is the old
- * free roll with the typed `stat`: the server refuses a campaign roll without `stat_name`.
+ * (REF/DEX/MOVE) or Humanity (EMP). Otherwise (no campaign, or no STAT key) the body is the old free roll with the
+ * typed `stat`: the server refuses a campaign roll without `stat_name`. A role ability uses `roleRollBody` (#652).
  */
 import { CPR_STATS } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
@@ -16,7 +16,7 @@ import { linkedStat, statDisplay } from './statDisplay';
 
 export interface DiceTrayRollInput {
   campaignId: string | null | undefined;
-  /** The picked skill's STAT key; anything outside CPR_STATS (e.g. a role ability) sends the typed `stat` as a free roll. */
+  /** The picked skill's STAT key; anything outside CPR_STATS sends the typed `stat` as a free roll. */
   statName: string | null | undefined;
   stat: number;
   skill: number;
@@ -44,6 +44,17 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
     body.stat = i.stat;
   }
   body.skill = i.skill;
+  if (validDv(i.dv)) body.dv = i.dv;
+  if (i.terms.length > 0) body.modifiers = [...i.terms];
+  return body;
+}
+
+/** #652: a role-ability check, 1d10 + rank and no STAT; with a campaign the server adds the wound term. */
+export function roleRollBody(i: {
+  campaignId: string | null | undefined; rank: number; dv?: number; terms: readonly RequestTerm[];
+}): Record<string, unknown> {
+  const body: Record<string, unknown> = { role_ability: true, skill: i.rank };
+  if (i.campaignId) body.campaign_id = i.campaignId;
   if (validDv(i.dv)) body.dv = i.dv;
   if (i.terms.length > 0) body.modifiers = [...i.terms];
   return body;

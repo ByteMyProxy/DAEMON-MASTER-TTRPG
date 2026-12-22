@@ -39,10 +39,10 @@ import type { NpcMentionFencePayload } from '@/lib/mechanicsDispatcher';
 import { dispatchCommittedMessage, dispatchedMessageIds } from '@/lib/chatDispatch';
 import { applyGmCombat, GM_COMBAT_ERRORS } from '@/lib/gmCombat';
 import type { GmCombatOutcome } from '@/lib/gmCombat';
-import { rollPercentileBlock, rollRawDice, rollSkillCheck, serializePlayerRoll } from '@/lib/diceClient';
-import { planRollNow, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
+import { rollPercentileBlock, rollRawDice, serializePlayerRoll } from '@/lib/diceClient';
+import { planRollNow, rollNowBody, shouldApplyRollAnswer, gmStatNote, ROLL_NOW_ERRORS } from '@/lib/rollNow';
 import type { RollNowPlan } from '@/lib/rollNow';
-import { diceTrayRollBody, playerRollFromServer } from '@/lib/diceTrayRoll';
+import { playerRollFromServer } from '@/lib/diceTrayRoll';
 import type { ServerRollResponse } from '@/lib/diceTrayRoll';
 import { ApiError } from '@/lib/api';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -773,7 +773,7 @@ export function ChatPanel() {
   }, [messages, streamingContent]);
 
   // Called when player clicks "Roll Now" on a GM roll request
-  // #471: Roll Now plans with the skill catalog (linked STAT); campaign skill checks roll on the server.
+  // #471: Roll Now plans with the skill catalog (linked STAT); skill and role-ability checks roll on the server.
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const [rollNowBusy, setRollNowBusy] = useState(false);
@@ -795,11 +795,10 @@ export function ChatPanel() {
       dv !== undefined ? { ...block, dv, hit: checkAgainstDV(block.total, dv) } : block;
 
     let plan: RollNowPlan = planRollNow(request, useCharacterStore.getState().activeCharacter, skillCatalogMap);
-    const needsServer = plan.kind === 'server'
+    const needsServer = plan.kind === 'server' || plan.kind === 'role'
       || (plan.kind === 'refused' && plan.error === ROLL_NOW_ERRORS.NO_CHARACTER);
     if (!needsServer) {
       if (plan.kind === 'refused') setRollNowNote(plan.error);
-      else if (plan.kind === 'role') setPendingRoll(rollSkillCheck(plan.label, 0, plan.rank, plan.modifiers, plan.dv));
       else if (plan.kind === 'percentile') setPendingRoll(withDv(rollPercentileBlock(plan.label), plan.dv));
       else if (plan.kind === 'raw') setPendingRoll(withDv(rollRawDice(plan.label, plan.count, plan.sides), plan.dv));
       return;
@@ -820,24 +819,13 @@ export function ChatPanel() {
           setRollNowNote(plan.error);
           return;
         }
-        if (plan.kind === 'role') {
-          setPendingRoll(rollSkillCheck(plan.label, 0, plan.rank, plan.modifiers, plan.dv));
-          return;
-        }
       }
-      if (plan.kind !== 'server') return; // dice plans never need a character
-      const body = diceTrayRollBody({
-        campaignId,
-        statName: plan.statName,
-        stat: 0,
-        skill: plan.skillLevel,
-        dv: plan.dv,
-        terms: plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value })),
-      });
-      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', body);
+      if (plan.kind !== 'server' && plan.kind !== 'role') return; // dice plans never need a character
+      const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', rollNowBody(plan, campaignId));
       if (!stillCurrent()) return;
-      setPendingRoll(playerRollFromServer(resp, plan.label, plan.skillLevel, plan.dv).block);
-      if (plan.gmStatIgnored !== undefined) setRollNowNote(gmStatNote(plan.gmStatIgnored, plan.statName));
+      const level = plan.kind === 'role' ? plan.rank : plan.skillLevel;
+      setPendingRoll(playerRollFromServer(resp, plan.label, level, plan.dv).block);
+      if (plan.kind === 'server' && plan.gmStatIgnored !== undefined) setRollNowNote(gmStatNote(plan.gmStatIgnored, plan.statName));
     } catch (err) {
       if (stillCurrent()) setRollNowNote(err instanceof ApiError ? err.message : ROLL_NOW_ERRORS.FAILED);
     } finally {

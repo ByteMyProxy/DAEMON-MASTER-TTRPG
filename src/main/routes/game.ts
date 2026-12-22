@@ -3,7 +3,7 @@ import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import { validateRequestModifiers, resolveSituational, ModifierError, MODIFIER_ERRORS } from '../../shared/dice/modifiers.js';
-import type { RollModifier } from '../../shared/dice/modifiers.js';
+import type { RollModifier, ValidateRequestOptions } from '../../shared/dice/modifiers.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../services/rolls/modifierPipeline.js';
 import { ATTACK_KINDS, HEAL_SKILLS, STABILIZE_SKILLS, TREATMENT_KINDS } from '../../shared/combat/rules.js';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '../../shared/combat/rules.js';
@@ -134,7 +134,7 @@ function validateOneOf<T extends string>(value: unknown, allowed: readonly T[], 
 function parseModifiers(
   body: Record<string, unknown>,
   svc: ServiceRequest['services'],
-  opts: { allowGm?: boolean } = {},
+  opts: ValidateRequestOptions = {},
 ): RollModifier[] {
   try {
     const terms = validateRequestModifiers(Object.hasOwn(body, 'modifiers') ? body.modifiers : undefined, opts);
@@ -151,6 +151,8 @@ function parseModifiers(
 // `stat_name` is one of CPR_STATS; with them the server adds the wound term, reads the STAT itself (a client `stat` is
 // ignored) and applies the armor penalty / Humanity; without `campaign_id` the roll is the old free roll.
 // #471: `dv` is optional (absent -> no `success` in the answer) and `gm` terms are accepted here only (`allowGm`).
+// #652: `role_ability: true` is a role-ability check (Interface, Charismatic Impact, ...): 1d10 + rank (`skill`), no
+// STAT, `program` terms accepted; with a campaign the server adds the wound term.
 router.post('/roll', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const svc = (req as ServiceRequest).services;
@@ -159,22 +161,25 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     if (Object.hasOwn(body, 'modifier')) throw new ValidationError(MODIFIER_ERRORS.LEGACY);
     const hasCampaign = Object.hasOwn(body, 'campaign_id');
     const hasStatName = Object.hasOwn(body, 'stat_name');
+    const roleAbility = Object.hasOwn(body, 'role_ability');
+    if (roleAbility && body.role_ability !== true) throw new ValidationError('role_ability must be true');
+    if (roleAbility && (hasStatName || Object.hasOwn(body, 'stat'))) throw new ValidationError('role_ability takes no STAT');
     if (hasStatName && !hasCampaign) throw new ValidationError('stat_name requires campaign_id');
     // A client `stat` never pairs with the server-derived terms (wound) of a campaign roll
-    if (hasCampaign && !hasStatName) throw new ValidationError('stat_name is required with campaign_id');
+    if (hasCampaign && !hasStatName && !roleAbility) throw new ValidationError('stat_name is required with campaign_id');
     const statName: CprStat | undefined = hasStatName
       ? validateOneOf(body.stat_name, CPR_STATS, 'stat_name must be one of: INT, REF, DEX, TECH, COOL, WILL, LUCK, MOVE, BODY, EMP')
       : undefined;
     const campaignId = hasCampaign ? validateCampaignId(body.campaign_id) : undefined;
 
-    const validStat = statName === undefined ? validateStat(stat, 'stat') : undefined;
+    const validStat = roleAbility ? 0 : statName === undefined ? validateStat(stat, 'stat') : undefined;
     const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = Object.hasOwn(body, 'dv') ? validatePositiveNumber(dv, 'dv') : undefined;
-    const resolved = parseModifiers(body, svc, { allowGm: true });
+    const resolved = parseModifiers(body, svc, { allowGm: true, allowProgram: roleAbility });
 
     if (campaignId !== undefined) {
       res.json(await svc.combatService.characterRoll(campaignId, {
-        statName, skill: validSkill, dv: validDv, terms: resolved,
+        ...(statName !== undefined ? { statName } : { roleAbility: true }), skill: validSkill, dv: validDv, terms: resolved,
       }));
       return;
     }

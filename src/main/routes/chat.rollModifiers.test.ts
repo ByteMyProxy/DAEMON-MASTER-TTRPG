@@ -162,6 +162,8 @@ describe('Chat API roll-context modifiers (#468, S1)', () => {
     expect(prompt).toContain('integer from -10 to 10');
     expect(prompt).toContain('their sum must stay between -20 and 20');
     expect(prompt).toContain('never invent a modifier or its value');
+    // #652: the server adds the wound term to every check
+    expect(prompt).toContain('The app adds the penalty of a wounded character itself: never put it in "modifiers".');
     expect(prompt).toContain('situational modifier table in the retrieved sourcebook chunks');
     expect(prompt).toContain('The "total" already includes its modifiers; do not apply them again.');
     // #471 Assumption 13: supported dice, Death Save and Initiative requests

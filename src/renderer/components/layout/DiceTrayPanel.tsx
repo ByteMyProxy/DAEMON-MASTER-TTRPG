@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { rollPercentileBlock, rollRawDice, rollSkillCheck } from '@/lib/diceClient';
+import { rollPercentileBlock, rollRawDice } from '@/lib/diceClient';
 import { useDiceStore } from '@/state/diceStore';
 import { useChatStore } from '@/state/chatStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -10,16 +10,16 @@ import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CharacterSkill, CyberpunkRole } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { formatModifiers } from '@shared/dice/modifiers';
-import { getSituationalModifiers, getSkills } from '@shared/data/GameDataLoader';
+import { getSkills } from '@shared/data/GameDataLoader';
 import { buildSkillCatalogMap } from '@shared/rules/improvement';
 import { CPR_STATS } from '@shared/combat/combatants';
 import { useCatalogStore } from '@/state/catalogStore';
 import { linkedStat, statDisplay, statDisplayText } from '@/lib/statDisplay';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
-import { EMPTY_PICKER, buildRequestTerms, previewTerms } from '@/lib/modifierForm';
+import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import {
-  ROLE_STAT_SENTINEL, diceTrayFill, diceTrayRollBody, playerRollFromServer, validDv,
+  ROLE_STAT_SENTINEL, diceTrayFill, diceTrayRollBody, playerRollFromServer, roleRollBody, validDv,
 } from '@/lib/diceTrayRoll';
 import type { ServerRollResponse } from '@/lib/diceTrayRoll';
 import { ApiError } from '@/lib/api';
@@ -107,24 +107,18 @@ export function DiceTrayPanel() {
 
       const rollLabel = label.trim() || 'Skill Check';
 
-      if (statName === ROLE_STAT_SENTINEL) {
-        // #471: a role ability rolls in the client (1d10 + Rank, crits, no wound term; server path #652)
-        const preview = previewTerms(built.terms, getSituationalModifiers());
-        if (!preview.ok) { setError(preview.error); return; }
-        const roleRoll = rollSkillCheck(rollLabel, 0, skillN, preview.terms, dvN);
-        setLastRoll(roleRoll);
-        addToHistory(roleRoll);
-        return;
-      }
-
-      // #471: every other check rolls on the server; a campaign check names its STAT (wound term, armor, Humanity)
+      // #471: every check rolls on the server; a campaign check names its STAT (wound term, armor, Humanity).
+      // #652: a role ability is 1d10 + rank with no STAT; the campaign still adds the wound term.
+      const isRole = statName === ROLE_STAT_SENTINEL;
       const serverStat = !!activeCampaign?.id && CPR_STATS.some((s) => s === statName);
-      if (!serverStat && (isNaN(statN) || statN < 0 || statN > 10)) { setError('Stat must be 1–10'); return; }
+      if (!isRole && !serverStat && (isNaN(statN) || statN < 0 || statN > 10)) { setError('Stat must be 1–10'); return; }
       setLoading(true);
       try {
-        const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', diceTrayRollBody({
-          campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
-        }));
+        const resp = await apiClient.post<ServerRollResponse>('/api/game/roll', isRole
+          ? roleRollBody({ campaignId: activeCampaign?.id, rank: skillN, dv: dvN, terms: built.terms })
+          : diceTrayRollBody({
+            campaignId: activeCampaign?.id, statName, stat: statN, skill: skillN, dv: dvN, terms: built.terms,
+          }));
         // #470: the chat block shows the STAT the server rolled (armor penalty / Humanity applied), never the typed one
         const { block, baseStat } = playerRollFromServer(resp, rollLabel, skillN, dvN);
         setLastBaseStat(baseStat ?? null);

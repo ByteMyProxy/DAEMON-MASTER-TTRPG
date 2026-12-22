@@ -1,8 +1,10 @@
-import { rollPool, rollD10, rollDice, rollPercentile, checkAgainstDV } from '@shared/dice/index.js';
+import { rollD10, rollDice, rollPercentile } from '@shared/dice/index.js';
 import type { RngFn } from '@shared/dice/index.js';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
-import { cleanModifierLabel, sumModifiers } from '@shared/dice/modifiers.js';
-import type { RollModifier } from '@shared/dice/modifiers.js';
+import { MODIFIER_LIMITS, cleanModifierLabel } from '@shared/dice/modifiers.js';
+import type { RequestTerm } from '@shared/dice/modifiers.js';
+
+type ProgramTerm = Extract<RequestTerm, { source: 'program' }>;
 
 function cryptoRng(min: number, max: number): number {
   const range = max - min + 1;
@@ -17,50 +19,19 @@ function cryptoRng(min: number, max: number): number {
 }
 
 /**
- * A skill check rolled in the client. `modifiers` are named terms (#468): their sum enters the pool and `modifier`;
- * the terms ride along for display. The expression stays numeric (labels never enter it, S1).
+ * A netrunning program or booster bonus as named `program` terms for a role-ability `/roll` (#468, #652). A zero or
+ * non-finite bonus gives none; a bonus over 10 is split, since the server takes at most 10 per term.
  */
-export function rollSkillCheck(
-  label: string,
-  stat: number,
-  skill: number,
-  modifiers: readonly RollModifier[],
-  dv?: number,
-  rng: RngFn = cryptoRng,
-): PlayerRollBlock {
-  const modifier = sumModifiers(modifiers);
-  const result = rollPool(stat, skill, modifier, rng);
-  const extraPart = result.explodingD10 !== undefined
-    ? `+crit(${result.explodingD10}) `
-    : result.penaltyD10 !== undefined
-    ? `-fumble(${result.penaltyD10}) `
-    : '';
-  return {
-    label,
-    expression: `1d10(${result.d10Roll}) ${extraPart}+ stat(${stat}) + skill(${skill}) + mod(${modifier})`,
-    d10: result.d10Roll,
-    stat,
-    skill,
-    modifier,
-    modifiers: modifiers.map(t => ({ source: t.source, label: t.label, value: t.value })),
-    total: result.total,
-    dv,
-    hit: dv !== undefined ? checkAgainstDV(result.total, dv) : undefined,
-    crit: result.critical,
-    fumble: result.fumble,
-    explodingD10: result.explodingD10,
-    penaltyD10: result.penaltyD10,
-  };
-}
-
-/**
- * A netrunning program or booster bonus as one named `program` term (#468; client-assigned, display only on the
- * server side). A zero or non-finite bonus gives no term. The number is never clamped (a bonus over 10 still counts
- * in the total; the chat roll-context sanitizer drops such a term from the GM context).
- */
-export function programModifiers(name: unknown, value: number): RollModifier[] {
-  if (!Number.isFinite(value) || value === 0) return [];
-  return [{ source: 'program', label: cleanModifierLabel(name) ?? 'Program', value }];
+export function programModifiers(name: unknown, value: number): ProgramTerm[] {
+  const label = cleanModifierLabel(name) ?? 'Program';
+  const [min, max] = MODIFIER_LIMITS.value;
+  const out: ProgramTerm[] = [];
+  for (let left = Number.isFinite(value) ? value : 0; left !== 0 && out.length < MODIFIER_LIMITS.count;) {
+    const part = Math.min(max, Math.max(min, left));
+    out.push({ source: 'program', label, value: part });
+    left -= part;
+  }
+  return out;
 }
 
 export function rollFreeD10(): { value: number; crit: boolean; fumble: boolean } {

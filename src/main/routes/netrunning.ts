@@ -28,6 +28,17 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   }
 
+  // #652: invented bounds for a player-reported total. A check can fall below 0 (fumble, wound term, penalties).
+  const CHECK_TOTAL: readonly [number, number] = [-40, 60];
+  const DAMAGE_TOTAL: readonly [number, number] = [1, 100];
+
+  function validateTotal(value: unknown, name: 'playerRoll' | 'targetRoll', [min, max]: readonly [number, number]): number {
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
+      throw new ValidationError(`${name} must be a whole number between ${min} and ${max}`);
+    }
+    return value;
+  }
+
   function validateDifficulty(difficulty: unknown): asserts difficulty is number {
     if (typeof difficulty !== 'number' || difficulty < 1 || difficulty > 10 || !Number.isInteger(difficulty)) {
       throw new ValidationError('Difficulty must be an integer between 1 and 10');
@@ -142,9 +153,10 @@ export function createNetrunningRouter(service: NetrunningService): Router {
         validateString(programName, 'Program name', 100);
       }
 
-      const validatedPlayerRoll = (typeof playerRoll === 'number' && Number.isFinite(playerRoll) && playerRoll >= 1 && playerRoll <= 30)
-        ? playerRoll
-        : undefined;
+      // Absent: the server rolls. Present but invalid: refused, never re-rolled.
+      const validatedPlayerRoll = playerRoll === undefined
+        ? undefined
+        : validateTotal(playerRoll, 'playerRoll', action === 'damage' ? DAMAGE_TOTAL : CHECK_TOTAL);
 
       // deepcode ignore PT: campaignId is UUID-validated (line 107), action enum-validated, programName string-validated; validatePath() enforces directory containment
       const result = await service.resolveICEEncounter(campaignId, action, programName, validatedPlayerRoll);
@@ -160,10 +172,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
-      const { playerRoll } = req.body;
-      if (typeof playerRoll !== 'number' || !Number.isFinite(playerRoll) || playerRoll < 1 || playerRoll > 30) {
-        return res.status(400).json({ error: 'playerRoll must be a number between 1 and 30' });
-      }
+      const playerRoll = validateTotal(req.body.playerRoll, 'playerRoll', CHECK_TOTAL);
 
       const result = await service.resolveInitiative(campaignId, playerRoll);
       res.json({ result });
@@ -399,10 +408,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
       if (!VALID_ABILITIES.includes(ability as typeof VALID_ABILITIES[number])) {
         return res.status(400).json({ error: 'Invalid ability' });
       }
-      const { playerRoll, targetRoll } = req.body as { playerRoll?: unknown; targetRoll?: unknown };
-      if (typeof playerRoll !== 'number' || typeof targetRoll !== 'number') {
-        return res.status(400).json({ error: 'playerRoll and targetRoll must be numbers' });
-      }
+      const playerRoll = validateTotal(req.body.playerRoll, 'playerRoll', CHECK_TOTAL);
+      const targetRoll = validateTotal(req.body.targetRoll, 'targetRoll', CHECK_TOTAL);
       const result = await service.resolveInterfaceAbility(campaignId, ability, playerRoll, targetRoll);
       res.json(result);
     } catch (error) {

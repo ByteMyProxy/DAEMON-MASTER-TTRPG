@@ -140,6 +140,47 @@ describe('POST /api/game/roll with a campaign (#470)', () => {
   });
 });
 
+describe('POST /api/game/roll role_ability (#652)', () => {
+  const PROGRAM = { source: 'program', label: '[EXAMPLE] Booster', value: 2 };
+
+  it('a campaign role roll needs no stat_name and takes the wound term; a program term is accepted', async () => {
+    const { campaignId } = await campaign();
+    const res = await request(app).post('/api/game/roll')
+      .send({ campaign_id: campaignId, role_ability: true, skill: 6, modifiers: [PROGRAM] });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ stat: 0, skill: 6, modifier: 0 });
+    expect(res.body.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }, PROGRAM]);
+  });
+
+  it('without a campaign it is a free roll with STAT 0 and no wound term', async () => {
+    const res = await request(app).post('/api/game/roll').send({ role_ability: true, skill: 6 });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ stat: 0, skill: 6, applied_modifiers: [] });
+  });
+
+  it('bad bodies are 400 with fixed text and reach no service', async () => {
+    const roll = vi.spyOn(combatService, 'characterRoll');
+    const campaign_id = uuidv4();
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ role_ability: false, skill: 6 }, 'role_ability must be true'],
+      [{ role_ability: 'interface', skill: 6 }, 'role_ability must be true'],
+      [{ role_ability: null, skill: 6 }, 'role_ability must be true'],
+      [{ role_ability: true, campaign_id, stat: 6, skill: 6 }, 'role_ability takes no STAT'],
+      [{ role_ability: true, campaign_id, stat_name: 'INT', skill: 6 }, 'role_ability takes no STAT'],
+      [{ role_ability: true, campaign_id, skill: 11 }, 'skill must be an integer between 0 and 10'],
+      [{ role_ability: true, campaign_id, skill: 6, modifiers: [{ source: 'wound', label: 'x', value: 1 }] }, 'Invalid modifiers'],
+      [{ role_ability: true, campaign_id, skill: 6, modifiers: [{ ...PROGRAM, value: 11 }] }, 'Invalid modifiers'],
+      [{ campaign_id, stat_name: 'REF', skill: 6, modifiers: [PROGRAM] }, 'Invalid modifiers'],
+    ];
+    for (const [body, error] of cases) {
+      const res = await request(app).post('/api/game/roll').send(body);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error });
+    }
+    expect(roll).not.toHaveBeenCalled();
+  });
+});
+
 describe('POST /api/game/attack with an inventory weapon (#470)', () => {
   it('refusals: missing id, unarmed with an id, a foreign row, a server-derived modifier source', async () => {
     const { campaignId, characterId } = await campaign();
@@ -162,10 +203,12 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     expect(notMine.status).toBe(404);
     expect(notMine.body).toEqual({ error: 'Inventory item not found' });
 
-    const derived = await request(app).post('/api/game/attack')
-      .send({ ...base, weapon_inventory_id: pistol, modifiers: [{ source: 'quality', label: 'Excellent Quality', value: 1 }] });
-    expect(derived.status).toBe(400);
-    expect(derived.body).toEqual({ error: 'Invalid modifiers' });
+    for (const source of ['quality', 'program']) {
+      const refused = await request(app).post('/api/game/attack')
+        .send({ ...base, weapon_inventory_id: pistol, modifiers: [{ source, label: '[EXAMPLE] Bonus', value: 1 }] });
+      expect(refused.status).toBe(400);
+      expect(refused.body).toEqual({ error: 'Invalid modifiers' });
+    }
 
     const melee = await request(app).post('/api/game/attack').send({ ...base, weapon_inventory_id: pistol, attack_kind: 'melee' });
     expect(melee.status).toBe(400);
