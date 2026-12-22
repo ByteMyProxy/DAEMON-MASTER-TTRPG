@@ -161,17 +161,15 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
 }
 
 /**
- * Money to save. Edit mode (#344, `spentAtLoad` and a saved money are finite numbers): the saved money moved by the
- * change in equipment spend since load (an added item costs its price, a removed one is refunded at the price it was
- * counted at load), clamped to [0, MAX_CHARACTER_MONEY]; unpriced items count 0 both times, so they never change it.
+ * Money to save. Edit mode (#658) with a finite saved money: that money, clamped to [0, MAX_CHARACTER_MONEY]; an edit
+ * never buys or sells, and the server keeps its own value anyway.
  * Create mode (or an edited character without saved money): `2550 - spent`; when some selections are unpriced (counted
  * as 0) it is capped at the money already in state, so an unpriced cost is never refunded (#251).
  */
 export function startingMoney(state: WizardState, budget: EquipmentBudget): number {
   const saved = state.character.money;
-  if (typeof state.spentAtLoad === 'number' && Number.isFinite(state.spentAtLoad)
-    && typeof saved === 'number' && Number.isFinite(saved)) {
-    return Math.min(MAX_CHARACTER_MONEY, Math.max(0, saved - (budget.spent - state.spentAtLoad)));
+  if (state.editing && typeof saved === 'number' && Number.isFinite(saved)) {
+    return Math.min(MAX_CHARACTER_MONEY, Math.max(0, saved));
   }
   const remaining = Math.max(0, EQUIPMENT_BUDGET - budget.spent);
   if (budget.unpriced === 0) return remaining;
@@ -293,16 +291,18 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     }
   }
 
+  // #658: the checks below are about purchases, which edit mode cannot change.
+  if (state.editing) return warnings;
+
   // g) Equipment budget (computed from selected items). #473: a hard limit at creation (the server refuses the build,
-  // p.105/p.106), so an error that blocks Finish in create mode; edit mode (`spentAtLoad` set) stays advisory.
+  // p.105/p.106), so an error that blocks Finish.
   const budget = computeEquipmentBudget(state);
-  const budgetSeverity: ComplianceWarning['severity'] = state.spentAtLoad === undefined ? 'error' : 'warning';
   if (budget.spent > EQUIPMENT_BUDGET) {
     const excess = budget.spent - EQUIPMENT_BUDGET;
     warnings.push({
       field: 'equipmentBudget',
       message: `Equipment budget exceeded by ${excess}eb`,
-      severity: budgetSeverity,
+      severity: 'error',
     });
   }
 
@@ -312,22 +312,21 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     warnings.push({
       field: 'fashionBudget',
       message: `Fashion budget exceeded by ${excess}eb (unspent fashion eb are lost)`,
-      severity: budgetSeverity,
+      severity: 'error',
     });
   }
 
-  // h2) A shield the catalog lacks: the server refuses that create (UNKNOWN_SHIELD_ERROR, 400), so it blocks Finish in
-  // create mode; edit mode stays advisory like the budget rule.
+  // h2) A shield the catalog lacks: the server refuses that create (UNKNOWN_SHIELD_ERROR, 400), so it blocks Finish.
   const shieldName = state.armorSelections?.shield;
   if (shieldName && !snapshotCreationLookup()(`armor:${shieldName}`)) {
-    warnings.push({ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: budgetSeverity });
+    warnings.push({ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: 'error' });
   }
 
   // h3) #477: unmet cyberware prerequisites (STAT minimums, other cyberware), a natural limb with more than one piece,
-  // and a cyberlimb whose options cost more than its slots. Fixed text, one entry per problem; create mode blocks.
+  // and a cyberlimb whose options cost more than its slots. Fixed text, one entry per problem.
   const prereqProblems = cyberwarePrereqProblems(state, complianceCyberwareLookup());
   for (let i = 0; i < prereqProblems; i += 1) {
-    warnings.push({ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: budgetSeverity });
+    warnings.push({ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: 'error' });
   }
 
   // i) Selections the current catalog does not list (count only: names are catalog/user text).

@@ -19,6 +19,7 @@ import { StepArmor } from './StepArmor';
 import { StepCyberware } from './StepCyberware';
 import { StepReview } from './StepReview';
 import { SourcebookFilter } from './SourcebookFilter';
+import { PurchasedItems } from './PurchasedItems';
 import { buildCharacter } from './buildCharacter';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -132,8 +133,12 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
   const warningCount = warnings.filter((w) => w.severity === 'warning').length + errorCount;
 
   const stepProps: StepProps = { state, dispatch, warnings };
+  const isPurchaseStep = state.step === 3 || state.step === 4 || state.step === 5;
 
   const renderStep = () => {
+    if (state.editing && (state.step === 3 || state.step === 4 || state.step === 5)) {
+      return <PurchasedItems state={state} step={state.step} />;
+    }
     switch (state.step) {
       case 0: return <StepBasics {...stepProps} />;
       case 1: return <StepStats {...stepProps} />;
@@ -164,7 +169,7 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
               Randomize {STEP_LABELS[state.step]}
             </Button>
           )}
-          {state.step < STEP_COUNT - 1 && (
+          {state.step < STEP_COUNT - 1 && !(state.editing && isPurchaseStep) && (
             <Button variant="outline" size="sm" onClick={handleClearStep}>
               <RotateCcw className="w-4 h-4 mr-1" />
               Clear {STEP_LABELS[state.step]}
@@ -199,7 +204,7 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
 
       {/* Step content */}
       <div className="min-h-[300px]">
-        {[3, 4, 5].includes(state.step) && (
+        {isPurchaseStep && !state.editing && (
           <SourcebookFilter state={state} dispatch={dispatch} />
         )}
         {renderStep()}

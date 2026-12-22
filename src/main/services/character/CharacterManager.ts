@@ -1,18 +1,25 @@
 import { v4 as uuidv4 } from 'uuid';
 import { DatabaseService } from '../database/sqlite.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
-import { validateCharacterData, formatValidationErrors, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
+import { validateCharacterData, formatValidationErrors, MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
+
+/** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
+const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
+/** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
+const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
 function normalizeArmorShape(data: Record<string, unknown>): void {
   const armor = data.armor;
   if (!armor || typeof armor !== 'object') return;
   // Flat legacy shape: { head?: number, body?: number } — no head_sp key
   if (!('head_sp' in (armor as object))) {
-    const flat = armor as { head?: number; body?: number };
+    const flat = armor as { head?: number; body?: number } & Record<string, unknown>;
+    const names = ['name', 'head_name', 'body_name', 'shield_name'].filter((key) => typeof flat[key] === 'string');
     data.armor = {
+      ...Object.fromEntries(names.map((key) => [key, flat[key]])),
       head_sp: { current: flat.head ?? 0, max: flat.head ?? 0 },
       body_sp: { current: flat.body ?? 0, max: flat.body ?? 0 },
     };
@@ -148,12 +155,27 @@ export class CharacterManager {
     } else {
       delete input.data.money;
     }
+    // #658: purchases are server-authoritative as well. The stored fields replace the client's; a field that is not
+    // stored is dropped. Buying and selling go through the Market, which moves the inventory and the money together.
+    const next = input.data as unknown as Record<string, unknown>;
+    const stored = existing.data as unknown as Record<string, unknown>;
+    normalizeArmorShape(stored);
+    for (const field of PURCHASE_FIELDS) {
+      if (Object.hasOwn(stored, field)) next[field] = stored[field];
+      else delete next[field];
+    }
+    for (const field of KEPT_FIELDS) {
+      if (!Object.hasOwn(next, field) && Object.hasOwn(stored, field)) next[field] = stored[field];
+    }
+    // The merge is no longer bounded by the request body limit.
+    const json = JSON.stringify(input.data);
+    if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
 
     const now = new Date().toISOString();
     const stmt = this.db.getDatabase().prepare(`
       UPDATE characters SET name = ?, role = ?, data = ?, updated_at = ? WHERE id = ? AND campaign_id IS NULL
     `);
-    const result = stmt.run(input.data.name, input.data.role, JSON.stringify(input.data), now, id);
+    const result = stmt.run(input.data.name, input.data.role, json, now, id);
     if (result.changes === 0) throw new NotFoundError('Character');
 
     return { id, name: input.data.name, role: input.data.role, origin: existing.origin, created_at: existing.created_at, updated_at: now, data: input.data };

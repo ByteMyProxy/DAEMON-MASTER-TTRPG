@@ -21,19 +21,21 @@ import type {
   CharacterArmor,
 } from '@shared/types/character';
 
-function SectionHeader({ title, onEdit }: { title: string; onEdit: () => void }) {
+function SectionHeader({ title, onEdit }: { title: string; onEdit?: () => void }) {
   return (
     <div className="flex items-center justify-between border-b border-border pb-1 mb-2">
       <h3 className="text-sm font-semibold text-neon-cyan uppercase tracking-wider">{title}</h3>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onEdit}
-        className="h-6 px-2 text-xs text-text-muted hover:text-neon-cyan"
-      >
-        <Pencil className="w-3 h-3 mr-1" />
-        Edit
-      </Button>
+      {onEdit && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onEdit}
+          className="h-6 px-2 text-xs text-text-muted hover:text-neon-cyan"
+        >
+          <Pencil className="w-3 h-3 mr-1" />
+          Edit
+        </Button>
+      )}
     </div>
   );
 }
@@ -60,6 +62,8 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
       : null;
 
   const goToStep = (step: number) => dispatch({ type: 'SET_STEP', step });
+  // #658: purchases are read-only when editing, so their sections have no Edit button.
+  const editPurchases = (step: number) => (state.editing ? undefined : () => goToStep(step));
 
   // Humanity & effective EMP (CPR rule: current EMP = floor(currentHumanity / 10))
   const cyberwareCost = cyberware.reduce((sum, c) => sum + (c.humanity_cost ?? 0), 0);
@@ -200,7 +204,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
 
       {/* Weapons & Gear */}
       <div>
-        <SectionHeader title="Weapons & Gear" onEdit={() => goToStep(3)} />
+        <SectionHeader title="Weapons & Gear" onEdit={editPurchases(3)} />
         {weapons.length > 0 ? (
           <div className="space-y-1 mb-3">
             {weapons.map((w, i) => (
@@ -249,7 +253,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
 
       {/* Armor */}
       <div>
-        <SectionHeader title="Armor" onEdit={() => goToStep(4)} />
+        <SectionHeader title="Armor" onEdit={editPurchases(4)} />
         {armorData ? (
           <div className="grid grid-cols-2 gap-2 text-sm">
             <div className="bg-surface rounded-none px-3 py-1.5">
@@ -295,7 +299,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
       <div>
         <SectionHeader
           title={`Cyberware (${cyberware.length})`}
-          onEdit={() => goToStep(5)}
+          onEdit={editPurchases(5)}
         />
         {cyberware.length > 0 ? (
           <div className="space-y-1">
@@ -334,30 +338,32 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
         </div>
       )}
 
-      {/* Budget Summary */}
-      <div>
-        <h3 className="text-sm font-semibold text-neon-cyan uppercase tracking-wider border-b border-border pb-1 mb-2">
-          Budget Summary
-        </h3>
-        <div className="space-y-2">
-          <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
-          <BudgetTracker
-            label="Fashion Budget"
-            budget={FASHION_BUDGET}
-            spent={budget.fashionSpent}
-          />
-          <div className="text-sm">
-            <span className="text-text-muted">{typeof state.spentAtLoad === 'number' && Number.isFinite(state.character.money) ? 'Money:' : 'Starting Money:'}</span>{' '}
-            <span className="font-medium text-neon-green">{moneyRemaining}eb</span>
-          </div>
-          {fashionRemaining > 0 && (
-            <div className="text-sm text-warning flex items-center gap-1">
-              <AlertTriangle className="w-3 h-3" />
-              You'll lose {fashionRemaining}eb of unspent fashion budget
+      {/* Budget Summary: creation only (#658: the saved money is not the live balance) */}
+      {!state.editing && (
+        <div>
+          <h3 className="text-sm font-semibold text-neon-cyan uppercase tracking-wider border-b border-border pb-1 mb-2">
+            Budget Summary
+          </h3>
+          <div className="space-y-2">
+            <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
+            <BudgetTracker
+              label="Fashion Budget"
+              budget={FASHION_BUDGET}
+              spent={budget.fashionSpent}
+            />
+            <div className="text-sm">
+              <span className="text-text-muted">Starting Money:</span>{' '}
+              <span className="font-medium text-neon-green">{moneyRemaining}eb</span>
             </div>
-          )}
+            {fashionRemaining > 0 && (
+              <div className="text-sm text-warning flex items-center gap-1">
+                <AlertTriangle className="w-3 h-3" />
+                You'll lose {fashionRemaining}eb of unspent fashion budget
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

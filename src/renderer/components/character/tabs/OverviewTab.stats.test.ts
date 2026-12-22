@@ -112,7 +112,7 @@ describe('Overview STAT grid (#653)', () => {
     get.mockRejectedValue(new Error('boom [EXAMPLE] detail'));
     await render(sheet(), CHAR_A);
     expect(cell('REF')).toBe('8');
-    expect(log.mock.calls).toEqual([['[overview] inventory request failed']]);
+    expect(log.mock.calls).toEqual([['[inventory] rows request failed']]);
   });
 
   it('a late answer for the previous character is ignored', async () => {

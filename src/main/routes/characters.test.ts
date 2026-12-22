@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYNTHETIC_CORE, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -254,6 +254,32 @@ describe('Character Library API - server-priced creation (#473)', () => {
     expect(put.body.data.money).toBe(2380);
     const read = await request(app).get(`/api/characters/${created.body.id}`);
     expect(read.body.data.money).toBe(2380);
+  });
+
+  it('#658: PUT cannot add or remove purchases; the assigned campaign gets the original ones', async () => {
+    const DECK = { name: SYN_PROGRAM_CYBERDECK.name, cost: 0, category: 'Program' };
+    const LADDER = { name: 'Fold Ladder', cost: 0, category: 'Tools' };
+    const created = await request(app).post('/api/characters').send({ data: { ...validCharacter, name: 'Editor', gear: [LADDER] } });
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+    const items = (charId: string) => db.getDatabase()
+      .prepare('SELECT item_key, quantity FROM character_inventory WHERE character_id = ? ORDER BY item_key').all(charId);
+    const before = items(id);
+    expect(before).toEqual([{ item_key: 'gear:Fold Ladder', quantity: 1 }]);
+
+    const put = await request(app).put(`/api/characters/${id}`).send({ data: { ...created.body.data, name: 'Edited', gear: [DECK] } });
+    expect(put.status).toBe(200);
+    const read = await request(app).get(`/api/characters/${id}`);
+    expect(read.body.data).toMatchObject({ name: 'Edited', gear: [LADDER] });
+    expect(items(id)).toEqual(before);
+
+    const campaign = await request(app).post('/api/campaigns').send({ name: '[EXAMPLE] Edit Run', tone: 'gritty' });
+    const campaignId = campaign.body.id as string;
+    expect((await request(app).post(`/api/characters/${id}/assign/${campaignId}`)).status).toBeLessThan(300);
+    const state = JSON.parse(fs.readFileSync(path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json'), 'utf8'));
+    expect(state.character.gear).toEqual([LADDER]);
+    const clone = db.getDatabase().prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string };
+    expect(items(clone.id)).toEqual(before);
   });
 
   it.each([

@@ -1,6 +1,6 @@
 // Issue #252 Phase 2.
 import { describe, it, expect } from 'vitest';
-import { classifyDeckRow, deckSlots, effectiveDeckLoadout, programView, showCyberdeckTab, unknownProgramGearCount } from './deckView';
+import { classifyDeckRow, deckSlots, effectiveDeckLoadout, ownedDecks, programView, showCyberdeckTab, unknownProgramGearCount } from './deckView';
 import type { NetrunnerProgram } from '@shared/types/gamedata';
 import type { CyberpunkCharacter } from '@shared/types/character';
 
@@ -123,5 +123,37 @@ describe('effectiveDeckLoadout (#473)', () => {
   });
   it('an unequipped deck among two: nothing, even when the other deck has an entry', () => {
     expect(effectiveDeckLoadout([{ deck: 'Other', programs: ['B'] }], 'Zetatech Deck', false, 2, rows, lookup)).toEqual([]);
+  });
+});
+
+describe('decks owned now (#658)', () => {
+  const NEW: NetrunnerProgram = { name: 'New Deck', type: 'cyberdeck', cost: 100, slots: 7 };
+  const lookup = (n: string) => (n === 'Zetatech Deck' ? ZETATECH : n === 'New Deck' ? NEW : undefined);
+  const deckRow = (name: string, equipped = 0) => ({ ...row(name, 'programs'), item_key: `programs:${name}`, equipped });
+  const created = char('Solo', [{ name: 'Zetatech Deck', cost: 0, category: 'Tools' }]);
+
+  it('the tab follows the inventory rows when there are any to read', () => {
+    expect(showCyberdeckTab(char('Solo', []), lookup, [deckRow('New Deck')])).toBe(true);
+    expect(showCyberdeckTab(created, lookup, [])).toBe(false);
+    expect(showCyberdeckTab(created, lookup, [row('Zetatech Deck', 'gear')])).toBe(false);
+    expect(showCyberdeckTab(char('Netrunner', []), lookup, [])).toBe(true);
+  });
+  it('without rows the creation gear decides', () => {
+    expect(showCyberdeckTab(created, lookup)).toBe(true);
+  });
+  it('ownedDecks: the bought deck, not the sold one', () => {
+    expect(ownedDecks([deckRow('New Deck')], created.gear, lookup)).toEqual(['New Deck']);
+  });
+  it('ownedDecks: equipped first, a repeated name once', () => {
+    expect(ownedDecks([deckRow('New Deck'), deckRow('Zetatech Deck', 1), deckRow('New Deck')], [], lookup)).toEqual(['Zetatech Deck', 'New Deck']);
+  });
+  it('ownedDecks: a deck the catalog lacks is not offered (jack-in would load nothing), even when equipped', () => {
+    const lost = { ...deckRow('Lost Deck', 1), item_data: '{"type":"cyberdeck"}' };
+    expect(ownedDecks([lost, deckRow('New Deck')], [], lookup)).toEqual(['New Deck']);
+  });
+  it('ownedDecks: [] while the rows are not there; the gear without a character id', () => {
+    expect(ownedDecks([], created.gear, lookup)).toEqual([]);
+    expect(ownedDecks(undefined, ['Zetatech Deck', ...(created.gear ?? []), 'Rope'], lookup)).toEqual(['Zetatech Deck']);
+    expect(ownedDecks(undefined, undefined, lookup)).toEqual([]);
   });
 });

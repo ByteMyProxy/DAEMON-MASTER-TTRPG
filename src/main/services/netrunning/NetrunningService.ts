@@ -1477,13 +1477,14 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * #473: jack-in programs from the inventory when the world-state has no loadout entry for the deck. The deck row is
-   * `deckName`, else the single equipped deck row, else the single deck row owned; it must be a `programs` row whose key
-   * resolves to a catalog cyberdeck, and equipped when more than one deck is owned (A4: a Market-bought single deck
-   * stays usable). Programs are the equipped `programs` rows whose key resolves to a non-deck, non-template program
-   * (S2: a gear or weapon row named like a program is never loaded). No usable deck -> [].
+   * #473, #658: the deck a character jacks in with, and its programs when the world-state has no loadout entry for that
+   * deck. The deck row is `deckName`, else the single equipped deck row, else the single deck row owned; it must be a
+   * `programs` row whose key resolves to a catalog cyberdeck. `deck` is null when there is none (a sold deck's loadout
+   * entry is then never used). `programs` are the equipped `programs` rows whose key resolves to a non-deck,
+   * non-template program (S2: a gear or weapon row named like a program is never loaded); [] without a deck, and when
+   * more than one deck is owned and this one is not equipped (A4: a Market-bought single deck stays usable).
    */
-  private inventoryDeckPrograms(characterId: string, deckName?: string): string[] {
+  private inventoryDeck(characterId: string, deckName?: string): { deck: string | null; programs: string[] } {
     const rows = this.db.getDatabase()
       // Installed cyberware is equipped = 1 too (#288): only programs rows are read.
       .prepare("SELECT item_key, item_name, equipped FROM character_inventory WHERE character_id = ? AND item_category = 'programs' ORDER BY acquired_at, id")
@@ -1491,9 +1492,10 @@ Return ONLY the JSON array, no markdown fences.`;
     const decks = rows.filter(r => this.programRowOf(r.item_key)?.type === 'cyberdeck');
     const equippedDecks = decks.filter(r => r.equipped === 1);
     const deck = deckName !== undefined
-      ? decks.find(r => r.item_name === deckName)
+      ? equippedDecks.find(r => r.item_name === deckName) ?? decks.find(r => r.item_name === deckName)
       : equippedDecks.length === 1 ? equippedDecks[0] : decks.length === 1 ? decks[0] : undefined;
-    if (!deck || (decks.length > 1 && deck.equipped !== 1)) return [];
+    if (!deck) return { deck: null, programs: [] };
+    if (decks.length > 1 && deck.equipped !== 1) return { deck: deck.item_name, programs: [] };
     const names: string[] = [];
     for (const r of rows) {
       if (r.equipped !== 1) continue;
@@ -1501,7 +1503,7 @@ Return ONLY the JSON array, no markdown fences.`;
       // The catalog spelling, so derivePrograms' exact-name lookup finds the row the key resolved to.
       if (e && e.type !== 'cyberdeck' && e.source !== 'template' && typeof e.name === 'string') names.push(e.name);
     }
-    return names;
+    return { deck: deck.item_name, programs: names };
   }
 
   deriveNetActions(interfaceRank: number): number {
@@ -1519,37 +1521,27 @@ Return ONLY the JSON array, no markdown fences.`;
     const wsPath = this.getWorldStatePath(campaignId);
     let updatedState: NetrunState | undefined;
 
-    // Pre-read world-state to resolve equipped programs from inventory DB when no deck loadout exists.
-    // This is done outside updateJson because updateJson callbacks must be synchronous.
-    const preState = await readJson<WorldState>(wsPath, DEFAULT_WORLD_STATE, this.dataDir);
-    const preLoadout = preState?.cyberdeck_loadout ?? [];
-    const preDeckEntry = deckName
-      ? preLoadout.find((d) => d.deck === deckName)
-      : preLoadout.length === 1 ? preLoadout[0] : null;
-
-    let inventoryFallbackNames: string[] | null = null;
-    if (!preDeckEntry) {
-      const campCharRow = this.db.getDatabase()
-        .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-        .get(campaignId) as { id: string } | undefined;
-      const charId = campCharRow?.id;
-      if (charId) inventoryFallbackNames = this.inventoryDeckPrograms(charId, deckName);
-    }
+    // #658: with a campaign character row the inventory decides which deck is owned; null without one (legacy campaign).
+    const campCharRow = this.db.getDatabase()
+      .prepare('SELECT id FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string } | undefined;
+    const owned = campCharRow ? this.inventoryDeck(campCharRow.id, deckName || undefined) : null;
 
     await updateJson<WorldState>(
       wsPath,
       (state) => {
         const netActions = this.deriveNetActions(interfaceRank);
-        // Resolve program list: prefer explicit deck loadout, then inventory DB fallback
+        // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.
         const loadout = state.cyberdeck_loadout ?? [];
-        const deckEntry = deckName
-          ? loadout.find((d) => d.deck === deckName)
-          : loadout.length === 1 ? loadout[0] : null;
+        const wantedDeck = owned ? owned.deck : deckName;
+        const deckEntry = wantedDeck
+          ? loadout.find((d) => d.deck === wantedDeck)
+          : !owned && loadout.length === 1 ? loadout[0] : null;
         let programNames: string[];
         if (deckEntry) {
           programNames = deckEntry.programs;
-        } else if (inventoryFallbackNames !== null) {
-          programNames = inventoryFallbackNames;
+        } else if (owned) {
+          programNames = owned.programs;
         } else {
           programNames = (state.character?.gear ?? []).map(g => typeof g === 'string' ? g : g.name);
         }

@@ -178,4 +178,41 @@ describe('jack-in fallback deck rule (A4)', () => {
     expect(await programNames(campaignId)).toEqual(['Spikefork']);
     expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Spikefork']);
   });
+
+  // #658: updateLoadout never removes a sold deck's entry, so the inventory decides which entry may be used.
+  describe('a loadout entry of a deck that was sold', () => {
+    const soldDeck = async () => {
+      const { campaignId, charId } = await createAndAssign(makeChar({ gear: [program(SYN_PROGRAM_CYBERDECK.name), program('Glimmerscan')] }));
+      await updateJson<WorldState>(
+        path.join(root, 'campaigns', campaignId, 'world-state.json'),
+        (state) => ({ ...state, cyberdeck_loadout: [{ deck: SYN_PROGRAM_CYBERDECK.name, programs: ['Spikefork'] }] }),
+        {} as WorldState,
+        root,
+      );
+      db.getDatabase().prepare('DELETE FROM character_inventory WHERE character_id = ? AND item_name = ?').run(charId, SYN_PROGRAM_CYBERDECK.name);
+      return { campaignId, charId };
+    };
+
+    it('is not used, unnamed or named', async () => {
+      const { campaignId } = await soldDeck();
+      expect(await programNames(campaignId)).toEqual([]);
+      expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual([]);
+    });
+
+    it('a newly bought deck runs the equipped programs instead', async () => {
+      const { campaignId, charId } = await soldDeck();
+      insertRow(charId, 'programs', SPARE_DECK.name, 0);
+      expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
+      expect(await programNames(campaignId, SPARE_DECK.name)).toEqual(['Glimmerscan']);
+      expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual([]);
+    });
+  });
+
+  it('two copies of one deck, the later one equipped: the equipped copy is used (#658)', async () => {
+    const { campaignId, charId } = await createAndAssign(makeChar());
+    insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
+    insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 1);
+    insertRow(charId, 'programs', 'Glimmerscan', 1);
+    expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Glimmerscan']);
+  });
 });

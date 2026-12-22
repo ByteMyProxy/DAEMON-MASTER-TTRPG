@@ -175,10 +175,9 @@ describe('a shield the catalog lacks blocks Finish in create mode only (#473)', 
     expect(blocking).toEqual([{ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: 'error' }]);
   });
 
-  it('edit mode: the same shield is a warning and does not block', () => {
-    const warnings = checkCompliance(makeState({ armorSelections: { shield: '[EXAMPLE] Nowhere Board' }, spentAtLoad: 0 }));
-    expect(warnings.filter(w => w.field === 'shield')).toEqual([{ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: 'warning' }]);
-    expect(blockingErrors(warnings)).toEqual([]);
+  it('edit mode: the same shield raises nothing (#658)', () => {
+    const warnings = checkCompliance(makeState({ armorSelections: { shield: '[EXAMPLE] Nowhere Board' }, editing: true }));
+    expect(warnings.filter(w => w.field === 'shield' || w.field === 'catalogPricing')).toEqual([]);
   });
 
   it('a catalog shield (any case) or no shield raises nothing', () => {
@@ -210,10 +209,8 @@ describe('budget overruns block Finish in create mode only (#473)', () => {
     expect(blockingErrors(checkCompliance(state))).toHaveLength(1);
   });
 
-  it('the same state in edit mode: a warning, nothing blocks', () => {
-    const state = over({ spentAtLoad: 0 });
-    expect(budgetWarnings(state).map(w => w.severity)).toEqual(['warning']);
-    expect(blockingErrors(checkCompliance(state))).toHaveLength(0);
+  it('the same state in edit mode: no budget warning (#658)', () => {
+    expect(budgetWarnings(over({ editing: true, fashionItems: [{ name: COAT.name, cost: 0 }] }))).toEqual([]);
   });
 
   it('fashion 810 in create mode: a fashionBudget error', () => {
@@ -583,14 +580,12 @@ describe('checkCompliance — cyberware prerequisites (#477)', () => {
   beforeEach(() => { setCatalogSnapshot({ cyberware: ROWS }); });
   afterEach(() => { setCatalogSnapshot({}); });
 
-  it('a frame with BODY 7 is one blocking error in create mode and a warning in edit mode', () => {
+  it('a frame with BODY 7 is one blocking error in create mode and nothing in edit mode', () => {
     const cyberware = [cw(KIT.name), cw(KIT.name), cw(FRAME.name)];
     const created = checkCompliance(build(cyberware, { BODY: 7 }));
     expect(prereq(created)).toEqual([{ field: 'cyberware', message: CYBERWARE_PREREQ_ERROR, severity: 'error' }]);
     expect(blockingErrors(created)).toHaveLength(1);
-    const edited = checkCompliance(build(cyberware, { BODY: 7 }, { spentAtLoad: 0 }));
-    expect(prereq(edited).map((w) => w.severity)).toEqual(['warning']);
-    expect(blockingErrors(edited)).toHaveLength(0);
+    expect(prereq(checkCompliance(build(cyberware, { BODY: 7 }, { editing: true })))).toHaveLength(0);
     expect(prereq(checkCompliance(build(cyberware, { BODY: 8 })))).toHaveLength(0);
   });
 
@@ -601,14 +596,14 @@ describe('checkCompliance — cyberware prerequisites (#477)', () => {
     expect(prereq(checkCompliance(build(split)))).toHaveLength(0);
   });
 
-  it('re-keyed options costing 5 in a Cyberarm: error in create mode, warning in edit mode; the memo follows a new snapshot', () => {
+  it('re-keyed options costing 5 in a Cyberarm: error in create mode, nothing in edit mode; the memo follows a new snapshot', () => {
     const cyberware = [
       cw('Cyberarm', { location: 'left' }),
       cw(SPURS.name, { installed_in: 'Cyberarm:left' }),
       cw(CLAW.name, { installed_in: 'Cyberarm:left' }),
     ];
     expect(prereq(checkCompliance(build(cyberware))).map((w) => w.severity)).toEqual(['error']);
-    expect(prereq(checkCompliance(build(cyberware, {}, { spentAtLoad: 0 }))).map((w) => w.severity)).toEqual(['warning']);
+    expect(prereq(checkCompliance(build(cyberware, {}, { editing: true })))).toHaveLength(0);
     // A second hydrate where the claw costs 2 (total 4): the lookup is rebuilt and the overflow is gone.
     setCatalogSnapshot({ cyberware: [ARM, KIT, FRAME, SPURS, { ...CLAW, slot_cost: 2 }] });
     expect(prereq(checkCompliance(build(cyberware)))).toHaveLength(0);
