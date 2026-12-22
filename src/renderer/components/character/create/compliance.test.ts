@@ -4,7 +4,7 @@ import {
 } from './compliance';
 import {
   SYNTHETIC_CORE, SYN_BODY_ARMOR, SYN_CYBER_FOUNDATION, SYN_FASHION, SYN_GEAR, SYN_GEAR_2, SYN_HEAD_ARMOR,
-  SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_WEAPON_PISTOL,
+  SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_VEHICLE, SYN_WEAPON_PISTOL,
 } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { WizardState } from './wizardState';
 import { initialWizardState } from './wizardState';
@@ -160,6 +160,56 @@ describe('computeEquipmentBudget uses the server seed rules (#473)', () => {
   });
 });
 
+describe('a vehicle name is priced like the server prices it (#669)', () => {
+  const BIKE = { ...SYN_VEHICLE, name: '[EXAMPLE] Scrap Bike', cost: 900 };
+  const YACHT = { ...SYN_VEHICLE, name: '[EXAMPLE] Yacht', cost: 90000 };
+  const BARGE = { ...SYN_VEHICLE, name: '[EXAMPLE] Barge Cabin', cost: 100, per_room: true };
+  const LODGE = { ...SYN_VEHICLE, name: '[EXAMPLE] Lodge Van', cost: 100, description: 'Priced per room.' };
+  const DOUBLE = { ...SYN_VEHICLE, name: SYN_GEAR.name, cost: 700 };
+  const vehicles = [BIKE, YACHT, BARGE, LODGE, DOUBLE];
+  const entry = (name: string) => ({ name, cost: 1, category: 'Tools' });
+  /** `getItemByKey` over the same rows, as the server resolves them. */
+  const serverLookup: CreationLookup = (key) => {
+    const [category, name] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1).toLowerCase()];
+    const rows = ({ ...SYN_SNAPSHOT, vehicles } as Record<string, readonly { name: string }[]>)[category] ?? [];
+    const item = rows.find(r => r.name.toLowerCase() === name);
+    return item ? { item: item as unknown as Record<string, unknown>, catalogCategory: category } : undefined;
+  };
+  beforeEach(() => { setCatalogSnapshot({ ...SYN_SNAPSHOT, vehicles }); });
+  afterEach(() => { setCatalogSnapshot({}); });
+
+  it.each([BIKE.name, SYN_GEAR.name, '[EXAMPLE] Nothing'])('%s costs what the server charges', (name) => {
+    const gear = [entry(name)];
+    const server = creationTotals(resolveCreationPurchases({ gear } as unknown as CyberpunkCharacter, serverLookup)).equipment;
+    expect(computeEquipmentBudget(withGear(gear)).spent).toBe(server);
+  });
+
+  it('the prices are 900 for the vehicle, the gear price for a name in both lists', () => {
+    expect(computeEquipmentBudget(withGear([entry(BIKE.name)]))).toEqual({ spent: 900, fashionSpent: 0, unpriced: 0 });
+    expect(computeEquipmentBudget(withGear([entry(SYN_GEAR.name)])).spent).toBe(SYN_GEAR.cost);
+  });
+
+  it('a vehicle over the budget blocks Finish', () => {
+    expect(blockingErrors(checkCompliance(withGear([entry(YACHT.name)]))).map(w => w.field)).toEqual(['equipmentBudget']);
+  });
+
+  it.each([BARGE.name, LODGE.name])('%s never throws, is not counted and blocks Finish with the server text', (name) => {
+    const state = withGear([entry(name)]);
+    expect(computeEquipmentBudget(state)).toEqual({ spent: 0, fashionSpent: 0, unpriced: 0, perRoom: true });
+    const warnings = checkCompliance(state);
+    expect(blockingErrors(warnings)).toEqual([{ field: 'vehiclePurchase', message: VEHICLE_ERRORS.PER_ROOM, severity: 'error' }]);
+    expect(warnings.some(w => w.field === 'catalogPricing')).toBe(false);
+  });
+
+  it('a name nothing lists stays unpriced next to a per-room vehicle', () => {
+    expect(computeEquipmentBudget(withGear([entry(BARGE.name), entry('[EXAMPLE] Nothing')])).unpriced).toBe(1);
+  });
+
+  it('edit mode has no vehicle warning', () => {
+    expect(checkCompliance({ ...withGear([entry(BARGE.name)]), editing: true }).some(w => w.field === 'vehiclePurchase')).toBe(false);
+  });
+});
+
 describe('a shield the catalog lacks blocks Finish in create mode only (#473)', () => {
   beforeEach(() => {
     setCatalogSnapshot(SYN_SNAPSHOT);
@@ -295,7 +345,7 @@ describe('buildCharacter — gear and fashion', () => {
 import { checkCompliance, skillCreationCost, SKILL_POINTS_TOTAL } from './compliance';
 import { nextSkillLevel, CULTURAL_LANGUAGE, BASIC_SKILLS } from './wizardState';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import type { CharacterSkill } from '@shared/types/character';
+import type { CharacterSkill, CyberpunkCharacter } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
 
 // Synthetic catalog (names/stats/multipliers only); Autofire and Martial Arts are (x2).
@@ -434,7 +484,8 @@ import {
   SYN_FASHION_2, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER, writeSyntheticCore, SYN_AMMO, SYN_AMMO_MIXED,
   SYN_AMMO_OVERRIDE, SYN_ATTACHMENT,
 } from '@shared/data/__fixtures__/syntheticCatalog';
-import { resolveCreationPurchases, creationTotals, UNKNOWN_SHIELD_ERROR } from '@shared/data/creationPurchases';
+import { resolveCreationPurchases, creationTotals, UNKNOWN_SHIELD_ERROR, type CreationLookup } from '@shared/data/creationPurchases';
+import { VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { wizardReducer } from './wizardState';
 
 describe('buildCharacter -> CharacterManager.create', () => {

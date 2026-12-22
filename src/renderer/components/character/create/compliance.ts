@@ -5,13 +5,14 @@ import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET } from '@shared/schemas/moneyLimits';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import {
-  getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments,
+  getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles,
 } from '@shared/data/GameDataLoader';
 import {
   resolveCreationPurchases, creationTotals, creationQty, UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
   CREATION_ATTACHMENT_CATEGORY, type CreationLookup,
 } from '@shared/data/creationPurchases';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
+import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { cachedCyberwareLookup, type CyberwareLookup } from '@shared/data/cyberwareInstall';
 import { CYBERWARE_PREREQ_ERROR, cyberwarePrereqProblems } from './cyberwareLimbs';
 
@@ -59,6 +60,8 @@ export interface EquipmentBudget {
   fashionSpent: number;
   /** Selections the current catalog does not list: their cost is not counted (the server stores them unpriced). */
   unpriced: number;
+  /** #669: a selection is a vehicle priced per room. It is not counted; the server refuses the create. */
+  perRoom?: true;
 }
 
 /**
@@ -113,7 +116,7 @@ export function creationPurchasePayload(
 
 /**
  * #473: `getItemByKey` over the hydrated snapshot: `<category>:<name>`, purchasable categories only, canonical name
- * (NFKC, trim, lowercase), first row wins. The loader holds no vehicles, so a vehicle-only name stays unresolved here.
+ * (NFKC, trim, lowercase), first row wins.
  */
 export function snapshotCreationLookup(): CreationLookup {
   const lists = new Map<string, readonly Record<string, unknown>[]>([
@@ -125,6 +128,7 @@ export function snapshotCreationLookup(): CreationLookup {
     ['programs', getNetrunnerPrograms() as unknown as Record<string, unknown>[]],
     ['ammunition', getAmmunition() as unknown as Record<string, unknown>[]],
     ['weapon-attachments', getWeaponAttachments() as unknown as Record<string, unknown>[]],
+    ['vehicles', getVehicles() as unknown as Record<string, unknown>[]],
   ]);
   return (key) => {
     const colon = key.indexOf(':');
@@ -143,10 +147,18 @@ export function snapshotCreationLookup(): CreationLookup {
  * the snapshot, on the payload `buildCharacter` sends, so the wizard's money equals the seeded balance. Client costs
  * are never read. A selection the catalog lacks counts toward `unpriced` and spends 0; a shield the catalog lacks
  * (the server refuses the create) is counted unpriced too. Rows the server skips (a shield in a head/body slot, an
- * armor row with no wearable slot, an oversize row) are neither charged nor counted.
+ * armor row with no wearable slot, an oversize row) are neither charged nor counted. #669: `resolveCreationPurchases`
+ * throws on a per-room vehicle, so the lookup hides that row here (a render must not throw) and `perRoom` reports it.
  */
 export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
-  const lookup = snapshotCreationLookup();
+  const snapshotLookup = snapshotCreationLookup();
+  const perRoomNames = new Set<string>();
+  const lookup: CreationLookup = (key) => {
+    const hit = snapshotLookup(key);
+    if (!hit || !isPerRoomVehicle(hit)) return hit;
+    perRoomNames.add(canonicalCyberwareName(key.slice(key.indexOf(':') + 1)));
+    return undefined;
+  };
   const payload = creationPurchasePayload(state);
   let unpriced = 0;
   const shieldName = payload.armor?.shield_name;
@@ -155,9 +167,14 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
     unpriced += 1;
   }
   const purchases = resolveCreationPurchases(payload as CyberpunkCharacter, lookup);
-  for (const p of purchases) if (p.catalogItem === null) unpriced += 1;
+  for (const p of purchases) {
+    if (p.catalogItem === null && !perRoomNames.has(canonicalCyberwareName(p.name))) unpriced += 1;
+  }
   const totals = creationTotals(purchases);
-  return { spent: totals.equipment, fashionSpent: totals.fashion, unpriced };
+  return {
+    spent: totals.equipment, fashionSpent: totals.fashion, unpriced,
+    ...(perRoomNames.size > 0 ? { perRoom: true as const } : {}),
+  };
 }
 
 /**
@@ -321,6 +338,9 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   if (shieldName && !snapshotCreationLookup()(`armor:${shieldName}`)) {
     warnings.push({ field: 'shield', message: UNKNOWN_SHIELD_ERROR, severity: 'error' });
   }
+
+  // h2b) #669: a vehicle priced per room: the server refuses that create with the same text.
+  if (budget.perRoom) warnings.push({ field: 'vehiclePurchase', message: VEHICLE_ERRORS.PER_ROOM, severity: 'error' });
 
   // h3) #477: unmet cyberware prerequisites (STAT minimums, other cyberware), a natural limb with more than one piece,
   // and a cyberlimb whose options cost more than its slots. Fixed text, one entry per problem.

@@ -120,6 +120,13 @@ describe('seedFromCreation via CharacterManager.create (#473)', () => {
     expect(['characters', 'character_money', 'character_inventory', 'character_transactions'].map(count)).toEqual(before);
   });
 
+  it('#669: a vehicle named by a gear entry is charged at its catalog price', async () => {
+    expect(SYN_VEHICLE.cost).toBeLessThanOrEqual(2550);
+    const c = await cm.create({ data: makeChar({ gear: [tool(SYN_VEHICLE.name)] }) });
+    expect(inv.getInventory(c.id)[0]).toMatchObject({ item_category: 'vehicles', purchase_price: SYN_VEHICLE.cost });
+    expect(inv.getBalance(c.id)).toBe(2550 - SYN_VEHICLE.cost);
+  });
+
   it('S1: a fashion spend over 800 is refused the same way', async () => {
     const before = count('characters');
     await expect(cm.create({ data: makeChar({ fashion: [{ name: PRICEY_COAT.name, cost: 0 }] }) }))

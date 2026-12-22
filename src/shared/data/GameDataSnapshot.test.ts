@@ -82,10 +82,11 @@ describe('GameDataLoader snapshot API (#250 phase 3)', () => {
     expect(L.getSkills()).toEqual([]);
   });
 
-  it('accepts vehicles and ignores them: all 10 list accessors return []', async () => {
+  it('stores vehicles (#669): getVehicles returns them, the other 10 list accessors return []; an invalid one is dropped and counted', async () => {
     const L = await freshLoader();
     silenceWarn();
-    expect(() => L.setCatalogSnapshot({ vehicles: [vehicle] })).not.toThrow();
+    expect(L.setCatalogSnapshot({ vehicles: [vehicle, { ...vehicle, cost: -1 }] }).dropped.vehicles).toBe(1);
+    expect(L.getVehicles()).toEqual([vehicle]);
     const lists = [
       L.getWeapons(), L.getArmor(), L.getCyberware(), L.getCriticalInjuries(), L.getSkills(),
       L.getNetrunnerPrograms(), L.getGear(), L.getFashion(), L.getAmmunition(), L.getWeaponAttachments(),
@@ -241,7 +242,7 @@ describe('GameDataLoader static import removal (#250 phase 5)', () => {
     expect(source.match(/from\s+['"]\.\/cyberpunk-red\/[^'"]*\.json['"]/g) ?? []).toEqual([]);
   });
 
-  it('snapshot starts empty: all 10 list accessors return [] (vehicles accepted and ignored) before any hydration', async () => {
+  it('snapshot starts empty: every list accessor returns [] before any hydration, and vehicles fill only getVehicles', async () => {
     const L = await freshLoader();
     silenceWarn();
     const lists = () => [
@@ -250,7 +251,9 @@ describe('GameDataLoader static import removal (#250 phase 5)', () => {
     ];
     expect(L.getCatalogReport().hydrated).toBe(false);
     for (const list of lists()) expect(list).toEqual([]);
+    expect(L.getVehicles()).toEqual([]);
     L.setCatalogSnapshot({ vehicles: [vehicle] });
     for (const list of lists()) expect(list).toEqual([]);
+    expect(L.getVehicles()).toHaveLength(1);
   });
 });
