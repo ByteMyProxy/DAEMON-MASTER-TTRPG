@@ -803,7 +803,8 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
   //
   // Trailing noise: spaced chars on ## lines only — ## Weapons w e a p o n s → ## Weapons
   {
-    const DROP_CAP_A = /^(## )([A-Z]) ([A-Z]{2,}.*)$/;      // ## V EHICLE COMBAT
+    // SEC: exactly two capitals, then `.*`: with `{2,}` a line holding \r or U+2028 rescanned its capitals (CWE-1333).
+    const DROP_CAP_A = /^(## )([A-Z]) ([A-Z]{2}.*)$/;       // ## V EHICLE COMBAT
     const DROP_CAP_B = /^(## )([A-Z]) ([a-z].*)$/;           // ## W eapons
     const HEADING_LOWER_START = /^(## )([a-z].*)$/;           // ## he Three Methods (Sub-B target)
     // SEC: matches only from the start of a spaced run; without the lookbehind every space of the run restarts it.
@@ -1995,7 +1996,7 @@ const GEAR_LABEL_PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constr
 function gearLabelTarget(item: unknown): { proto: boolean; target: ValidCategory | undefined } {
   const raw = isPlainObject(item) && typeof item.category === 'string' ? item.category : '';
   const key = raw.trim().toLowerCase();
-  const fallbackKey = key.split(/\s*[-\/]\s*/)[0].trim();
+  const fallbackKey = key.split(/[-\/]/)[0].trim();
   if (GEAR_LABEL_PROTO_KEYS.has(key) || GEAR_LABEL_PROTO_KEYS.has(fallbackKey)) return { proto: true, target: undefined };
   return { proto: false, target: GEAR_ROUTING_MAP[key] ?? GEAR_ROUTING_MAP[fallbackKey] };
 }
@@ -3111,6 +3112,10 @@ export class GameDataExtractor {
       return DEMON_HEADER.every(h => headerCells.includes(h)) ? 'demon' : undefined;
     };
 
+    // A header row of this category with its separator below it: that row opens a table of its own.
+    const startsTable = (k: number): boolean =>
+      k + 1 < lines.length && SEPARATOR_RE.test(lines[k + 1].trim()) && matchHeader(lines[k]) !== undefined;
+
     const knownServices: ReadonlySet<string> = new Set(services?.keys());
     let underServices = false;
     for (let i = 0; i < lines.length; i++) {
@@ -3134,13 +3139,13 @@ export class GameDataExtractor {
       const servicesTable = services !== undefined && (underServices || cols.some(hasServicesWord));
       const colIndex = new Map<string, number>(); // keyword -> column, looked up once per table
 
-      // Parse data rows until blank line, non-table line or the next matching header (the outer loop reads that one, so
-      // every row is read for one header only: linear, CWE-407).
-      for (let j = sepIndex + 1; j < lines.length; j++) {
+      // Parse data rows until blank line, non-table line or the next matching header.
+      let j = sepIndex + 1;
+      for (; j < lines.length; j++) {
         const row = lines[j];
         if (!row.startsWith('|')) break;
         if (SEPARATOR_RE.test(row.trim())) continue;
-        if (j + 1 < lines.length && SEPARATOR_RE.test(lines[j + 1].trim()) && matchHeader(row) !== undefined) break;
+        if (startsTable(j)) break;
 
         const cells = row.split('|').map(c => c.trim());
         const get = (keyword: string): string => {
@@ -3183,8 +3188,8 @@ export class GameDataExtractor {
         const item = buildTableItem(category, rawName, parsedCost, get, cols, cells, headerKind);
         if (item) {
           // #475: an "Alt. Fire Modes" row under a weapon row (text in the first cell, or every non-empty cell the same
-          // text) belongs to it: parse it when the row has no alt_fire yet, and consume it.
-          if (category === 'weapons' && isPlainObject(item) && j + 1 < lines.length) {
+          // text) belongs to it: parse it when the row has no alt_fire yet, and consume it. Never a row that opens a table.
+          if (category === 'weapons' && isPlainObject(item) && j + 1 < lines.length && !startsTable(j + 1)) {
             const altText = altFireRowText(lines[j + 1]);
             if (altText !== undefined) {
               if (item.alt_fire === undefined) {
@@ -3200,6 +3205,8 @@ export class GameDataExtractor {
           if (results.length >= MAX_TABLE_ROWS_PER_CATEGORY) return results;
         }
       }
+      // Go on at the line that ended this table: every line is read for one header only (linear, CWE-407).
+      i = j - 1;
     }
 
     return results;

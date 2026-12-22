@@ -208,6 +208,24 @@ describe('a table header wider than any real table (epic #675 audit)', () => {
     expect(performance.now() - started).toBeLessThan(600);
   });
 
+  // A header row worded like an "Alt. Fire Modes" row was taken as part of the weapon above it, so the table went on
+  // and the same rows were read again under every such header.
+  const altHeader = `|| alt fire modes name cost ${'mele '.repeat(380)}|damage|rof|\n|---|---|---|---|`;
+  it('weapons: a header worded like an alt-fire row opens its own table, so rows are read once', () => {
+    const md = ['', altHeader, ...Array.from({ length: 61 }, () => `||9eb|1d6|1|\n${altHeader}`),
+      ...Array.from({ length: 32_000 }, () => '||9eb|'), ''].join('\n');
+    const started = performance.now();
+    pass(md, 'weapons');
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('weapons: each row under such headers is listed once', () => {
+    const head = '|| Alt Fire Modes Name | Damage | ROF | Cost |\n|---|---|---|---|---|';
+    const row = (name: string) => `|| ${name} | 1d6 | 1 | 50eb |`;
+    const md = ['', head, row('Probe One'), head, row('Probe Two'), head, row('Probe Three'), ''].join('\n');
+    expect(names(pass(md, 'weapons').rows)).toEqual(['Probe One', 'Probe Two', 'Probe Three']);
+  });
+
   it('padding does not count: a header padded with spaces is still read', () => {
     const md = [`| Item | Description${' '.repeat(5000)}| Cost |`, '|---|---|---|', PROBE, ''].join('\n');
     expect(names(pass(md).rows)).toEqual(['Widget Probe']);

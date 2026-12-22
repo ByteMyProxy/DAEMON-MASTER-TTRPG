@@ -19,6 +19,8 @@ describe('normalizeDoclingMarkdown cost', () => {
     ['a spaced-letter run that does not end a heading', `## Weapons ${'a '.repeat(N / 2)}X`],
     ['a whitespace run inside a data row', `|a${' '.repeat(2 * N)}b|c|\n${REPEATED}`],
     ['a run of capitals', `${'A'.repeat(2 * N)}!`],
+    ['a drop-cap heading of capitals before a CR', `## V ${'A'.repeat(2 * N)}\r`],
+    ['a drop-cap heading of capitals before U+2028', `## V ${'A'.repeat(2 * N)}\u2028x`],
     ['many prices before a whitespace run in a cell', `|a|${'1eb'.repeat(66)}${' '.repeat(4 * N)}x|`],
   ])('%s is linear', (_name, md) => {
     const started = performance.now();
