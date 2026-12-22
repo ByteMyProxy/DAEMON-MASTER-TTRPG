@@ -16,7 +16,9 @@ export function overlayEntryBytes(lines: readonly string[]): number {
 
 /**
  * The OCR branch applies only to a region of class `unknown` with outcome `no_text` and no error (no text-layer line
- * kept) and an entry with at least one line. An `art` region with kept lines never takes it (D6).
+ * kept) and an entry with at least one line. An `art` region with kept lines never takes it (D6). The release gate's
+ * image-table rule (`scripts/release-gate.ts` evaluateRun) exempts `unknown` + `text_ocr` because only this branch
+ * writes it; widening this condition widens that exemption too.
  */
 export function ocrOverlayApplies(
   region: { cls: string; outcome: string; error: string | null },

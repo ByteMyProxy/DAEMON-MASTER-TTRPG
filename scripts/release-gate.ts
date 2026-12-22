@@ -408,8 +408,13 @@ export function evaluateRun(input: EvaluateInput): Verdict {
   if (noTextPictures.length > 0) {
     notes.push(`${noTextPictures.length} unknown region(s) with no text layer on page(s) ${pageList(noTextPictures.map((r) => r.page))}`);
   }
+  // #335: OCR fills such a region's text (outcome `text_ocr`, never a table); it stays a picture for this rule.
+  const ocrPictures = input.regions.filter((r) => r.class === 'unknown' && r.outcome === 'text_ocr');
+  if (ocrPictures.length > 0) {
+    notes.push(`${ocrPictures.length} unknown region(s) with OCR text on page(s) ${pageList(ocrPictures.map((r) => r.page))}`);
+  }
   const image = input.regions.filter((r) => isLlmClass(r.class) && !IMAGE_PASS_OUTCOMES.has(r.outcome) && !allowed.has(r.page)
-    && !(r.class === 'unknown' && r.outcome === 'no_text'));
+    && !(r.class === 'unknown' && (r.outcome === 'no_text' || r.outcome === 'text_ocr')));
   const imageFailures = image.length > 0
     ? [`image-table rule: ${image.length} region(s) not rebuilt on page(s) ${pageList(image.map((r) => r.page))}`]
     : [];

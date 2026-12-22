@@ -227,9 +227,17 @@ describe("#397 security fix: check 10 rule (e), a body cell's first source overl
     expect(guardAnswer(table(['| Name | Cost |', '| --- | --- |', '| Zed | 1250eb |']), input).ok).toBe(true);
   });
 
-  it('fail-safe: a value between two header spans (overlapping neither) is refused in either column -> cell_order', () => {
+  it('a gutter value (overlapping neither span) binds only to the strictly nearer header (wiped-run check)', () => {
+    // 15 from HP, 10 from SP: SP is the only column it may bind to
     const input = [pl(0, 0, 8, 'Name', { w: 20 }), pl(1, 60, 8, 'HP', { w: 20 }), pl(2, 120, 8, 'SP', { w: 20 }),
       pl(3, 0, 20, 'Zed', { w: 20 }), pl(4, 95, 20, '12', { w: 15 })];
+    expect(guardAnswer(table([...H3, '| Zed | 12 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
+    expect(guardAnswer(table([...H3, '| Zed | | 12 |']), input).ok).toBe(true);
+  });
+
+  it('fail-safe: a gutter value equally far from two header spans is refused in either column -> cell_order', () => {
+    const input = [pl(0, 0, 8, 'Name', { w: 20 }), pl(1, 60, 8, 'HP', { w: 20 }), pl(2, 120, 8, 'SP', { w: 20 }),
+      pl(3, 0, 20, 'Zed', { w: 20 }), pl(4, 92, 20, '12', { w: 16 })];
     expect(guardAnswer(table([...H3, '| Zed | 12 | |']), input)).toEqual({ ok: false, reason: 'cell_order' });
     expect(guardAnswer(table([...H3, '| Zed | | 12 |']), input)).toEqual({ ok: false, reason: 'cell_order' });
   });
@@ -434,6 +442,54 @@ describe('#397 live check: a spanning note row (prompt rule: own row, first cell
 
   it('a spanning line placed in a later column (not the first cell) is not exempt -> cell_order', () => {
     expect(guardAnswer(table(['| Name | Stat | Effect |', D3, '| Zed | 4 | Bites |', '| | | Icon: a green snake |']), [...hdr, ...entry, note]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+});
+
+describe('#397 wiped-run check: rule (e) binds a value that misses its header but is strictly nearest to it', () => {
+  // [EXAMPLE] geometry of the p.89/p.90 shape: centred headers, body values set to one side of their header, so a
+  // short value can miss its header's span by several points.
+  const D3 = '| --- | --- | --- |';
+  const hdr = [pl(0, 37, 8, 'Alpha', { w: 24 }), pl(1, 129, 8, 'Beta', { w: 24 }), pl(2, 222, 8, 'Gamma', { w: 24 })];
+  const mid = pl(4, 129, 20, '20', { w: 10 });
+  const last = pl(5, 222, 20, '30', { w: 10 });
+
+  it('a first-column value ending 1 pt left of its header -> ok', () => {
+    const first = pl(3, 9, 20, '10', { w: 27 });
+    expect(guardAnswer(table(['| Alpha | Beta | Gamma |', D3, '| 10 | 20 | 30 |']), [...hdr, first, mid, last]))
+      .toEqual({ ok: true, header: ['Alpha', 'Beta', 'Gamma'], rows: [['10', '20', '30']], captions: [] });
+  });
+
+  it('a last-column value ending 2 pt left of its header -> ok', () => {
+    const first = pl(3, 37, 20, '10', { w: 10 });
+    const lastShort = pl(5, 193, 20, '30', { w: 27 });
+    expect(guardAnswer(table(['| Alpha | Beta | Gamma |', D3, '| 10 | 20 | 30 |']), [...hdr, first, mid, lastShort]).ok).toBe(true);
+  });
+
+  it('a short first-column value well left of its header, still nearest to it -> ok', () => {
+    const first = pl(3, 9, 20, '1', { w: 6 });
+    expect(guardAnswer(table(['| Alpha | Beta | Gamma |', D3, '| 1 | 20 | 30 |']), [...hdr, first, mid, last]).ok).toBe(true);
+  });
+
+  it('a value inside a neighbour header span moved under the next header (run-1 shift) -> cell_order', () => {
+    const first = pl(3, 37, 20, '10', { w: 10 });
+    expect(guardAnswer(table(['| Alpha | Beta | Gamma |', D3, '| 10 | | 20 30 |']), [...hdr, first, mid, last]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('a value nearer a neighbouring header than its own -> cell_order', () => {
+    const first = pl(3, 37, 20, '10', { w: 10 });
+    const stray = pl(4, 100, 20, '20', { w: 10 }); // gap 39 to Alpha, 19 to Beta, bound under Gamma
+    expect(guardAnswer(table(['| Alpha | Beta | Gamma |', D3, '| 10 | | 20 30 |']), [...hdr, first, stray, last]))
+      .toEqual({ ok: false, reason: 'cell_order' });
+  });
+
+  it('a value equidistant from two headers binds to neither (ties refused) -> cell_order', () => {
+    // headers 2 pt apart: a value in that gutter, 1 pt from each
+    const tight = [pl(0, 0, 8, 'Alpha', { w: 20 }), pl(1, 22, 8, 'Beta', { w: 20 })];
+    const a = pl(2, 0, 20, '10', { w: 10 });
+    const b = pl(3, 21, 20, '20', { w: 0 });
+    expect(guardAnswer(table(['| Alpha | Beta |', '| --- | --- |', '| 10 | 20 |']), [...tight, a, b]))
       .toEqual({ ok: false, reason: 'cell_order' });
   });
 });

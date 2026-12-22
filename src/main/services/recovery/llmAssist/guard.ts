@@ -420,6 +420,13 @@ function readingOrderOk(input: PromptLine[], sources: number[][][]): boolean {
   // full spans: a column as a competitor in (e2); own spans: the lowest visual line of the header cell only
   const span = header.map((cell) => spanOf(flat(cell).map((i) => input[i])));
   const ownSpan = header.map((cell) => spanOf(lowestVisualLine(flat(cell).map((i) => input[i]))));
+  // wiped-run check: a first line that misses its own span still binds when it is strictly nearer its own span than
+  // any other column's full span (side-aligned values under a centred header). A tie, or any line overlapping another
+  // column, stays refused, so the run-1 shift (a value inside a neighbour's span) is still caught.
+  const strictlyNearest = (l: PromptLine, c: number, own: { lo: number; hi: number }): boolean => {
+    const gap = spanGap(l, own);
+    return span.every((o, k) => k === c || o === null || spanGap(l, o) > gap);
+  };
   for (const row of sources.slice(1)) {
     if (spanningNoteRow(row)) continue;
     for (let c = 0; c < row.length; c++) {
@@ -430,7 +437,7 @@ function readingOrderOk(input: PromptLine[], sources: number[][][]): boolean {
         const l = input[i];
         if (first === null || l.x < first.x || (l.x === first.x && l.y < first.y)) first = l;
       }
-      if (first !== null && !(first.x <= sp.hi && first.x + first.w >= sp.lo)) return false;
+      if (first !== null && !(first.x <= sp.hi && first.x + first.w >= sp.lo) && !strictlyNearest(first, c, sp)) return false;
       // (e2) every non-rotated source is at least as near (horizontal gap, 0 when overlapping) to its own header
       // span as to any other column's span; ties pass. O(columns) per source.
       for (const i of flat(row[c])) {
