@@ -5,7 +5,7 @@
  * 1. A `/death save/i` label is always a raw 1d10: no crits, no modifiers (FAQ p.2), whatever else it carries.
  * 2. Dice: `1d100` is a percentile roll; d6, or more than one d10, is a raw roll (modifiers ignored); any other
  *    dice are refused. Only a single d10 that names a STAT or a skill continues as a check.
- * 3. Role ability (Object.hasOwn on ROLE_ABILITIES, rank integer 0-10): client-side check (server path: #652).
+ * 3. Role ability (Object.hasOwn on ROLE_ABILITIES, rank integer 0-10): a server check with the rank and no STAT (#652).
  * 4. Skill: the skill's linked STAT (catalog row, then sheet entry, Core PDF p.82) wins over a GM-named STAT; a
  *    skill with no usable linked STAT, or an unknown skill, uses the GM STAT at the sheet level (else 0); with no
  *    GM STAT it is refused. A STAT-only request is a STAT check at level 0. Server checks go to POST /api/game/roll.
@@ -19,7 +19,7 @@ import type { SkillCatalogMap } from '@shared/rules/improvement';
 import { CPR_STATS } from '@shared/combat/combatants';
 import type { CprStat } from '@shared/combat/combatants';
 import { linkedStat } from './statDisplay';
-import { validDv } from './diceTrayRoll';
+import { diceTrayRollBody, roleRollBody, validDv } from './diceTrayRoll';
 
 /** Fixed texts only (S6): never LLM text, never `err.message` of a non-ApiError. */
 export const ROLL_NOW_ERRORS = {
@@ -114,6 +114,14 @@ export function planRollNow(
   }
   if (gmStat !== undefined) return withDv({ kind: 'server' as const, label, statName: gmStat, skillLevel, modifiers });
   return { kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL };
+}
+
+/** The `POST /api/game/roll` body of a planned check. */
+export function rollNowBody(plan: Extract<RollNowPlan, { kind: 'server' | 'role' }>, campaignId: string): Record<string, unknown> {
+  const terms = plan.modifiers.map((t) => ({ source: 'gm' as const, label: t.label, value: t.value }));
+  return plan.kind === 'role'
+    ? roleRollBody({ campaignId, rank: plan.rank, dv: plan.dv, terms })
+    : diceTrayRollBody({ campaignId, statName: plan.statName, stat: 0, skill: plan.skillLevel, dv: plan.dv, terms });
 }
 
 /** Apply an async Roll Now answer only for the same non-empty campaign while the panel is still mounted. */

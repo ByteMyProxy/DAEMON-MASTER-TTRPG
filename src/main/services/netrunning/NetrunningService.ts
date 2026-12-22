@@ -18,6 +18,7 @@ import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
 import { rollPool, rollD10, rollD6, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
+import { sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
 import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { getDataDir } from '../../utils/dataDir.js';
@@ -846,6 +847,15 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
+   * The server's own Interface Check, used when the caller sent no total (#652): 1d10 + the role rank (less an INT
+   * penalty, minimum 0) + the character's wound term (FAQ p.2).
+   */
+  private interfaceRoll(state: WorldState, netrun: NetrunState, rng?: RngFn): number {
+    const rank = Math.max(0, netrun.interface_rank - this.getInterfacePenalty(netrun.status_effects));
+    return rollPool(0, rank, sumModifiers(this.combatService.woundTerms(state)), rng).total;
+  }
+
+  /**
    * Applies the correct hit effect for each ICE type (RAG/PDF-verified).
    * Returns brain damage after Armor interception, new status effects, updated programs,
    * log lines describing the effects, and a forceJackOut flag (Giant only).
@@ -1043,9 +1053,8 @@ Return ONLY the JSON array, no markdown fences.`;
             .filter((e) => e.type === 'slide_penalty')
             .reduce((sum, e) => sum + e.value, 0);
           const intPenalty = this.getInterfacePenalty(netrun.status_effects);
-          const effectiveSkill = Math.max(0, netrun.interface_skill - intPenalty);
-          const baseTotal = playerRoll ?? rollPool(0, effectiveSkill, 0, rng).total;
-          const playerTotal = Math.max(0, baseTotal - slidePenalty);
+          const baseTotal = playerRoll ?? this.interfaceRoll(state, netrun, rng);
+          const playerTotal = baseTotal - slidePenalty;
           const icePerRoll = activeIce.per + rollD10(rng);
           // Slide: the Netrunner acts and the ICE defends, so a tie fails (Defender wins ties)
           const success = playerTotal > icePerRoll;
@@ -1133,9 +1142,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const iceStat = action === 'attack' ? activeIce.def : activeIce.atk;
         const iceStatName = action === 'attack' ? 'DEF' : 'ATK';
         const iceRoll = iceStat + rollD10(rng);
-        const intPenalty = this.getInterfacePenalty(netrun.status_effects);
-        const effectiveSkill = Math.max(0, netrun.interface_skill - intPenalty);
-        const playerTotal = playerRoll ?? rollPool(0, effectiveSkill, 0, rng).total;
+        const playerTotal = playerRoll ?? this.interfaceRoll(state, netrun, rng);
         // Defender wins ties: on `attack` the ICE defends (tie fails); on `defend` the Netrunner
         // is the Defender (tie succeeds).
         const success = action === 'attack' ? playerTotal > iceRoll : playerTotal >= iceRoll;

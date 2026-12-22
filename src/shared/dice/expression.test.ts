@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { ROLL_EXPRESSION_RE } from './expression.js';
 import type { RngFn } from './index.js';
-import { rollPercentileBlock, rollRawDice, rollSkillCheck } from '@/lib/diceClient';
+import { rollPercentileBlock, rollRawDice } from '@/lib/diceClient';
 import { playerRollFromServer } from '@/lib/diceTrayRoll';
 
 function seq(values: number[]): RngFn {
@@ -50,10 +50,6 @@ describe('ROLL_EXPRESSION_RE (#471)', () => {
 
   it('every emitter output matches the grammar', () => {
     const outputs = [
-      rollSkillCheck('[EXAMPLE] Spot', 6, 5, [], undefined, seq([7])).expression,
-      rollSkillCheck('[EXAMPLE] Spot', 8, 4, [], 15, seq([10, 4])).expression,
-      rollSkillCheck('[EXAMPLE] Spot', 8, 4, [], 15, seq([1, 6])).expression,
-      rollSkillCheck('[EXAMPLE] Spot', 6, 5, [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }], undefined, seq([7])).expression,
       rollRawDice('[EXAMPLE] Table', 1, 10, seq([10])).expression,
       rollRawDice('[EXAMPLE] Table', 10, 10, seq([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])).expression,
       rollRawDice('[EXAMPLE] Damage', 3, 6, seq([1, 2, 3])).expression,
@@ -65,9 +61,10 @@ describe('ROLL_EXPRESSION_RE (#471)', () => {
       playerRollFromServer({ d10Roll: 10, explodingD10: 4, total: 26, critical: true, fumble: false, stat: 8, modifier: 0 }, '[EXAMPLE] Shoot', 4).block.expression,
       playerRollFromServer({ d10Roll: 1, penaltyD10: 6, total: 7, critical: false, fumble: true, stat: 8, modifier: 0 }, '[EXAMPLE] Shoot', 4).block.expression,
       playerRollFromServer({ d10Roll: 6, total: 15, critical: false, fumble: false, stat: 8, modifier: -3 }, '[EXAMPLE] Shoot', 4, 13).block.expression,
+      playerRollFromServer({ d10Roll: 5, total: 7, critical: false, fumble: false, stat: 0, modifier: -4 }, '[EXAMPLE] Role ability', 6).block.expression,
     ];
     for (const e of outputs) ok(e);
     // count 25 clamps to 20 dice
-    expect(outputs[9].startsWith('20d6(')).toBe(true);
+    expect(outputs[5].startsWith('20d6(')).toBe(true);
   });
 });

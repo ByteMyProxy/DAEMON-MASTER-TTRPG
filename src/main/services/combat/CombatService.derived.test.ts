@@ -220,12 +220,12 @@ describe('wound terms (#470)', () => {
 });
 
 describe('armor penalty (#470)', () => {
-  it('REF roll: only the worst penalty (-4), once; a client stat is ignored', async () => {
+  it('REF roll: only the worst penalty (-4), once', async () => {
     const campaignId = await setup({ REF: 8 });
     const c = link(campaignId);
     armorRow(c, HEAVY_VEST, 'body');
     armorRow(c, STEEL_HELM, 'head');
-    const r = await service.characterRoll(campaignId, { statName: 'REF', stat: 20, skill: 3, dv: 10, terms: [] }, seq([5]));
+    const r = await service.characterRoll(campaignId, { statName: 'REF', skill: 3, dv: 10, terms: [] }, seq([5]));
     expect(r).toMatchObject({ stat: 4, base_stat: 8, armor_penalty: -4, stat_name: 'REF', total: 12, success: true });
     expect(r.applied_modifiers).toEqual([]);
   });
@@ -512,5 +512,46 @@ describe('combat-status (#470)', () => {
     }]);
     const legacy = await service.getStatus(await setup());
     expect(legacy).toMatchObject({ armor_penalty: 0, wound_state: 'full', wound_penalty: 0, weapons: [] });
+  });
+});
+
+describe('role-ability rolls (#652)', () => {
+  const role = (campaignId: string, dice: number[]) =>
+    service.characterRoll(campaignId, { roleAbility: true, skill: 6, terms: [] }, seq(dice));
+
+  it.each([
+    ['unwounded', 40, 11, []],
+    ['Seriously Wounded', 10, 9, [{ source: 'wound', label: 'Seriously Wounded', value: -2 }]],
+    ['Mortally Wounded', 0, 7, [{ source: 'wound', label: 'Mortally Wounded', value: -4 }]],
+  ])('rank 6, d10 5, %s: rank + d10 + wound, no STAT', async (_name, current, total, terms) => {
+    const id = await setup({}, [], { current, max: 40 });
+    const r = await role(id, [5]);
+    expect(r).toMatchObject({ stat: 0, skill: 6, total, applied_modifiers: terms });
+    expect(Object.hasOwn(r, 'stat_name')).toBe(false);
+    expect(Object.hasOwn(r, 'success')).toBe(false);
+  });
+
+  it('a check has criticals (FAQ p.2): 10 then 4 gives 20, 1 then 3 gives 4', async () => {
+    const id = await setup();
+    expect(await role(id, [10, 4])).toMatchObject({ total: 20, critical: true });
+    expect(await role(id, [1, 3])).toMatchObject({ total: 4, fumble: true });
+  });
+
+  it('request terms follow the wound term; a DV gives success', async () => {
+    const id = await setup({}, [], { current: 10, max: 40 });
+    const program = { source: 'program' as const, label: '[EXAMPLE] Booster', value: 2 };
+    const r = await service.characterRoll(id, { roleAbility: true, skill: 6, dv: 10, terms: [program] }, seq([5]));
+    expect(r).toMatchObject({ total: 11, modifier: 0, success: true });
+    expect(r.applied_modifiers.map(t => t.source)).toEqual(['wound', 'program']);
+  });
+
+  it('no world-state character: a role roll has no wound term; a STAT roll is still refused', async () => {
+    const id = await setup();
+    const ws = JSON.parse(fs.readFileSync(wsPath(id), 'utf-8')) as WorldState;
+    delete ws.character;
+    await writeJsonAtomic(wsPath(id), ws, dir);
+    expect(await role(id, [5])).toMatchObject({ total: 11, applied_modifiers: [] });
+    expect((await rejection(service.characterRoll(id, { statName: 'REF', skill: 6, terms: [] }))).message)
+      .toBe(ENCOUNTER_ERRORS.NO_CHARACTER);
   });
 });

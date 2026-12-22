@@ -1,9 +1,9 @@
 // #471 Phase 4 (plan .omc/02_plans/resolved/issue-471.md): Roll Now planning. Invented [EXAMPLE] data only.
 import { describe, it, expect } from 'vitest';
-import { planRollNow, shouldApplyRollAnswer, ROLL_NOW_ERRORS, gmStatNote } from './rollNow';
+import { planRollNow, rollNowBody, shouldApplyRollAnswer, ROLL_NOW_ERRORS, gmStatNote } from './rollNow';
 import type { RollNowCharacter } from './rollNow';
 import { parseRollRequestFence } from './mechanicsDispatcher';
-import { rollRawDice, rollSkillCheck } from './diceClient';
+import { rollRawDice } from './diceClient';
 import { diceTrayRollBody, playerRollFromServer } from './diceTrayRoll';
 import { buildSkillCatalogMap } from '@shared/rules/improvement';
 import type { RngFn } from '@shared/dice/index.js';
@@ -64,8 +64,6 @@ describe('planRollNow (#471)', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Spot","skill":"Perception"}'), CHAR, MAP);
     expect(plan).toMatchObject({ kind: 'server', statName: 'INT', skillLevel: 5 });
     expect(plan).not.toHaveProperty('gmStatIgnored');
-    // server pool INT 6 + 5 + d10 7 = 18 (the server reads the STAT; shown here through the client pool)
-    expect(rollSkillCheck('x', 6, 5, [], undefined, seq([7])).total).toBe(18);
   });
 
   it('EMP skill plans EMP; the server answer for Humanity 44 shows stat 4, base 8', () => {
@@ -117,12 +115,14 @@ describe('planRollNow (#471)', () => {
       .toMatchObject({ kind: 'role', rank: 4 });
   });
 
-  it('role ability: client check with crits; bad rank or role is not a role ability', () => {
+  it('role ability: a server check with the rank and no STAT (#652); bad rank or role is not a role ability', () => {
     const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"combat sense"}'), CHAR, MAP);
     expect(plan).toEqual({ kind: 'role', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
-    const block = rollSkillCheck('[EXAMPLE] Sense', 0, 4, [], undefined, seq([10, 3]));
-    expect(block.total).toBe(17);
-    expect(block.crit).toBe(true);
+    if (plan.kind !== 'role') throw new Error('expected role');
+    expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, skill: 4, campaign_id: 'c1' });
+    const smoke = { source: 'gm' as const, label: '[EXAMPLE] Smoke', value: -2 };
+    expect(rollNowBody({ ...plan, dv: 13, modifiers: [smoke] }, 'c1'))
+      .toEqual({ role_ability: true, skill: 4, campaign_id: 'c1', dv: 13, modifiers: [smoke] });
     for (const bad of [{ role_ability_rank: 11 }, { role_ability_rank: 2.5 }, { role: '__proto__' }]) {
       const c = { ...CHAR, ...bad } as RollNowCharacter;
       expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), c, MAP))

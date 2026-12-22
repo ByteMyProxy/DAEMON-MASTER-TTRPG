@@ -42,7 +42,7 @@ import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../rolls/modifierPipeline.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
-import { sumModifiers } from '../../../shared/dice/modifiers.js';
+import { combineTerms, sumModifiers } from '../../../shared/dice/modifiers.js';
 import type { RollModifier } from '../../../shared/dice/modifiers.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import {
@@ -1559,26 +1559,36 @@ export class CombatService {
   }
 
   /**
-   * POST /api/game/roll with a campaign (#470 Assumption 4). The world-state character is required (400). With
-   * `statName` the STAT is read here (integer 1-20, else 409 COMBATANT_STAT_MISSING; a client `stat` is ignored) and
-   * made effective (REF/DEX/MOVE worst armor penalty, MOVE mortal wound, EMP from Humanity); otherwise the client
-   * `stat` is used as sent. Either way the `skill_check` providers add the wound term.
+   * The character's wound term for a check (#470), [] without a world-state character (#652: a dive can run without
+   * one). Synchronous: NetrunningService calls it inside its `updateJson` updater.
+   */
+  woundTerms(state: WorldState): RollModifier[] {
+    if (!state.character) return [];
+    const hp = this.getCharacterHp(state);
+    return buildAppliedModifiers('skill_check', { wound: woundState(hp.current, hp.max) }, []);
+  }
+
+  /**
+   * POST /api/game/roll with a campaign (#470 Assumption 4). With `statName` the world-state character is required
+   * (400), the STAT is read here (integer 1-20, else 409 COMBATANT_STAT_MISSING) and made effective (REF/DEX/MOVE
+   * worst armor penalty, MOVE mortal wound, EMP from Humanity). With `roleAbility` (#652) `skill` is the rank and no
+   * STAT applies. Either way the `skill_check` providers add the wound term.
    */
   async characterRoll(
     campaignId: string,
-    opts: { statName?: CprStat; stat?: number; skill: number; dv?: number; terms: readonly RollModifier[] },
+    opts: ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true })
+      & { skill: number; dv?: number; terms: readonly RollModifier[] },
     rng?: RngFn,
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
+    if (opts.roleAbility) {
+      return resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(state), ...opts.terms]), opts.dv, rng);
+    }
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);
     const wound = woundState(hp.current, hp.max);
     const applied = buildAppliedModifiers('skill_check', { wound }, opts.terms);
-    if (opts.statName === undefined) {
-      if (opts.stat === undefined) throw new ValidationError('stat must be a number between 1 and 10');
-      return resolveSkillRoll(opts.stat, opts.skill, applied, opts.dv, rng);
-    }
     const baseStat = CombatService.statOrThrow(this.playerStat(state, opts.statName));
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;

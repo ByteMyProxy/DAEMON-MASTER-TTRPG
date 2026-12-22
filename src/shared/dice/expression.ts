@@ -2,7 +2,7 @@
  * The one roll-expression grammar (#471). A roll context sent with a chat message carries its expression into the
  * GM prompt, so only the exact shapes the app emits are accepted, as an anchored token grammar with bounded digits
  * and no overlapping nested quantifiers (linear matching, CWE-1333):
- * - skill check (`rollSkillCheck`, `playerRollFromServer`):
+ * - skill check (`playerRollFromServer`):
  *   `1d10(d) [+crit(x) |-fumble(x) ]+ stat(s) + skill(k) + mod(m)`
  * - raw dice (`rollRawDice`, 1-20 d6 or d10): `NdS(a+b+...) = T`
  * - percentile (`rollPercentileBlock`): `1d100(tens T ones O) = N`

@@ -1,6 +1,6 @@
 // #470 (plan A7): the Dice Tray /roll body and the STAT the chat roll block shows.
 import { describe, it, expect } from 'vitest';
-import { diceTrayChatStat, diceTrayFill, diceTrayRollBody, playerRollFromServer, validDv } from './diceTrayRoll';
+import { diceTrayChatStat, diceTrayFill, diceTrayRollBody, playerRollFromServer, roleRollBody, validDv } from './diceTrayRoll';
 import { buildSkillCatalogMap } from '@shared/rules/improvement';
 import { ROLL_EXPRESSION_RE } from '@shared/dice/expression';
 
@@ -11,7 +11,7 @@ describe('diceTrayRollBody (#470)', () => {
     expect(diceTrayRollBody({ ...base, campaignId: 'c1', statName: 'REF' })).toEqual({ campaign_id: 'c1', stat_name: 'REF', skill: 4, dv: 15 });
   });
 
-  it('active campaign without a STAT key (role ability): the free roll, never campaign_id with a bare stat', () => {
+  it('active campaign without a STAT key: the free roll, never campaign_id with a bare stat', () => {
     expect(diceTrayRollBody({ ...base, campaignId: 'c1', statName: '_role' })).toEqual({ stat: 8, skill: 4, dv: 15 });
     expect(diceTrayRollBody({ ...base, campaignId: 'c1', statName: undefined })).toEqual({ stat: 8, skill: 4, dv: 15 });
   });
@@ -84,5 +84,22 @@ describe('#471: optional DV, server roll block, free-roll fill', () => {
     expect(diceTrayFill({ name: 'Handgun', level: 4, stat: 'COOL' }, char, map)).toEqual({ stat: '7', statName: 'REF', skill: '4' });
     expect(diceTrayFill({ name: 'Combat Sense', level: 4, stat: '_role' }, char, map)).toEqual({ stat: '0', statName: '_role', skill: '4' });
     expect(diceTrayFill({ name: '[EXAMPLE] Odd', level: 2, stat: '' }, char, map)).toEqual({ stat: '0', statName: '', skill: '2' });
+  });
+});
+
+describe('roleRollBody (#652)', () => {
+  const terms = [{ source: 'manual' as const, label: '[EXAMPLE] Help', value: 1 }];
+
+  it('rank only, never a STAT; campaign, DV and terms when present', () => {
+    expect(roleRollBody({ campaignId: null, rank: 4, terms: [] })).toEqual({ role_ability: true, skill: 4 });
+    expect(roleRollBody({ campaignId: 'c1', rank: 4, dv: 13, terms }))
+      .toEqual({ role_ability: true, skill: 4, campaign_id: 'c1', dv: 13, modifiers: terms });
+    expect(Object.hasOwn(roleRollBody({ campaignId: 'c1', rank: 4, dv: 0, terms: [] }), 'dv')).toBe(false);
+  });
+
+  it('the answer reads stat(0) + skill(rank); a total equal to the DV fails as the server says', () => {
+    const resp = { d10Roll: 5, total: 9, critical: false, fumble: false, success: false, stat: 0, modifier: 0, applied_modifiers: [] };
+    const { block } = playerRollFromServer(resp, '[EXAMPLE] Sense', 4, 9);
+    expect(block).toMatchObject({ total: 9, hit: false, expression: '1d10(5) + stat(0) + skill(4) + mod(0)' });
   });
 });

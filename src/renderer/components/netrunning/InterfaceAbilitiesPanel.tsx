@@ -1,6 +1,5 @@
 import { motion } from 'framer-motion'
-import { programModifiers, rollSkillCheck } from '@/lib/diceClient'
-import { useDiceStore } from '@/state/diceStore'
+import { useInterfaceRollStore } from '@/state/interfaceRollStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
@@ -34,7 +33,9 @@ interface InterfaceAbilitiesPanelProps {
 }
 
 export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPanelProps) {
-  const setPendingRoll = useDiceStore((s) => s.setPendingRoll)
+  const roll = useInterfaceRollStore((s) => s.roll)
+  const busy = useInterfaceRollStore((s) => s.busy)
+  const error = useInterfaceRollStore((s) => (s.errorFor === 'abilities' ? s.error : null))
   const programs = useNetrunningStore((s) => s.state?.programs ?? [])
 
   // Collect +2 bonuses from each rezzed Booster program
@@ -52,8 +53,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
     const label = bonus > 0
       ? `${abilityName} — Interface [+${bonus} ${boosterName}]`
       : `${abilityName} — Interface`
-    const rollBlock = rollSkillCheck(label, interfaceRank, 0, programModifiers(boosterName, bonus))
-    setPendingRoll(rollBlock)
+    void roll('abilities', { label, rank: interfaceRank, program: { name: boosterName, bonus } })
   }
 
   return (
@@ -71,10 +71,11 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
             <motion.button
               key={ability.name}
               onClick={() => handleAbility(ability.name)}
+              disabled={busy}
               initial={{ opacity: 0, x: -4 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.2, delay: i * 0.03 }}
-              className="flex items-center gap-2 px-2 py-1 rounded-sm text-left hover:bg-[#152233]/50 transition-colors group w-full"
+              className="flex items-center gap-2 px-2 py-1 rounded-sm text-left hover:bg-[#152233]/50 transition-colors group w-full disabled:opacity-50"
             >
               {/* Name */}
               <span className="font-['Rajdhani',sans-serif] text-xs font-semibold text-[#D4EEF8] tracking-[0.05em] w-[70px] shrink-0 group-hover:text-[#00BFFF] transition-colors">
@@ -112,6 +113,7 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
             </motion.button>
           )
         })}
+        {error && <div role="alert" className="px-2 py-1 text-[11px] text-[#FF2040]">{error}</div>}
       </div>
     </motion.div>
   )

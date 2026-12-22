@@ -1,6 +1,6 @@
 // #468 Phase 5 (plan .omc/02_plans/resolved/issue-468.md): ModifierPicker form helpers. Invented [EXAMPLE] rows only.
 import { describe, it, expect } from 'vitest';
-import { buildRequestTerms, previewTerms, situationalOptions, MANUAL_DEFAULT_LABEL } from './modifierForm';
+import { buildRequestTerms, situationalOptions, MANUAL_DEFAULT_LABEL } from './modifierForm';
 
 const ROWS = [
   { name: '[EXAMPLE] Fog', value: -2 },
@@ -29,14 +29,6 @@ describe('modifier form helpers (#468)', () => {
     expect(buildRequestTerms([], { label: '[EXAMPLE] Cover', value: '2.5' })).toEqual({ ok: false, error: 'Invalid modifiers' });
     const many = Array.from({ length: 13 }, (_, i) => `[EXAMPLE] C${i}`);
     expect(buildRequestTerms(many, { label: '', value: '' })).toEqual({ ok: false, error: 'Invalid modifiers' });
-  });
-
-  it('previewTerms resolves catalog values; an unknown name is the fixed error text', () => {
-    expect(previewTerms([{ source: 'situational', name: '[example] rain' }, { source: 'manual', label: 'm', value: 1 }], ROWS)).toEqual({
-      ok: true,
-      terms: [{ source: 'situational', label: '[EXAMPLE] Rain', value: -1 }, { source: 'manual', label: 'm', value: 1 }],
-    });
-    expect(previewTerms([{ source: 'situational', name: '[EXAMPLE] Snow' }], ROWS)).toEqual({ ok: false, error: 'Unknown situational modifier' });
   });
 
   it('an empty situational category yields no picker rows (CatalogNotice shown)', () => {

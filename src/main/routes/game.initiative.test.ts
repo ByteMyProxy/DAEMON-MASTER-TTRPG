@@ -236,9 +236,11 @@ describe('Initiative routes (#469)', () => {
 
     const cId2 = await campaign();
     await start(cId2);
-    const bad = await roll(cId2, { modifiers: [{ source: 'gm', label: '[EXAMPLE] Smoke', value: -2 }] });
-    expect(bad.status).toBe(400);
-    expect(bad.body).toEqual({ error: 'Invalid modifiers' });
+    for (const source of ['gm', 'program']) {
+      const bad = await roll(cId2, { modifiers: [{ source, label: '[EXAMPLE] Smoke', value: -2 }] });
+      expect(bad.status).toBe(400);
+      expect(bad.body).toEqual({ error: 'Invalid modifiers' });
+    }
   });
 
   it('initiativeRef and the player STAT reader share the REF rule', () => {

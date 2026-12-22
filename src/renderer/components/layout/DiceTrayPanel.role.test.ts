@@ -1,0 +1,49 @@
+// @vitest-environment jsdom
+// #652: a role ability picked in the Dice Tray rolls on the server (wound term). Invented [EXAMPLE] data.
+import { describe, it, expect, vi, afterEach } from 'vitest';
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return { ...actual, apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() } };
+});
+
+import { createElement, act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { apiClient } from '@/lib/api';
+import { DiceTrayPanel } from './DiceTrayPanel';
+import { useCampaignStore } from '@/state/campaignStore';
+import { useCharacterStore } from '@/state/characterStore';
+import { useDiceStore } from '@/state/diceStore';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const api = apiClient as unknown as { post: ReturnType<typeof vi.fn> };
+const CAMPAIGN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
+afterEach(() => { document.body.replaceChildren(); });
+
+describe('Dice Tray role ability (#652)', () => {
+  it('posts role_ability with the rank and records the server block', async () => {
+    useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as never });
+    useCharacterStore.setState({ activeCharacter: { role: 'Solo', role_ability_rank: 4, stats: {}, skills: [] } as never });
+    api.post.mockResolvedValue({
+      d10Roll: 5, total: 5, critical: false, fumble: false, stat: 0, skill: 4, modifier: -4,
+      applied_modifiers: [{ source: 'wound', label: 'Mortally Wounded', value: -4 }],
+    });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => { root.render(createElement(DiceTrayPanel)); });
+    act(() => { container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
+    const select = [...container.querySelectorAll('select')].find((s) => s.textContent!.includes('Combat'))!;
+    act(() => {
+      select.value = [...select.options].find((o) => o.textContent!.includes('Combat'))!.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      [...container.querySelectorAll('button')].filter((b) => /roll/i.test(b.textContent!)).at(-1)!.click();
+    });
+    expect(api.post).toHaveBeenCalledWith('/api/game/roll', { role_ability: true, skill: 4, campaign_id: CAMPAIGN });
+    expect(useDiceStore.getState().sessionHistory.at(-1)).toMatchObject({ total: 5, stat: 0, skill: 4, modifier: -4 });
+    act(() => { root.unmount(); });
+  });
+});

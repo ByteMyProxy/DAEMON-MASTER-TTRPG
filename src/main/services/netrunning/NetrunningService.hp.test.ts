@@ -236,3 +236,50 @@ describe('cyberdeck fire and pursuers are saved HP (#472)', () => {
     expect(after.netrun_state.brain_damage).toBe(1000);
   });
 });
+
+describe('Interface rolls made by the server (#652)', () => {
+  /** A dive at Interface rank 6 with a different stale interface_skill, at the given HP. */
+  async function ranked(current: number): Promise<string> {
+    const id = await dive('hellhound', { hp: { current, max: 40 } });
+    const ws = read(id);
+    ws.netrun_state.interface_rank = 6;
+    ws.netrun_state.interface_skill = 2;
+    write(id, ws);
+    return id;
+  }
+
+  it.each([['unwounded', 40, 11], ['Seriously Wounded', 10, 9], ['Mortally Wounded', 0, 7]])(
+    'attack and slide without a client total, %s: rank 6 + d10 5 + wound', async (_name, hp, total) => {
+      const attack = await service.resolveICEEncounter(await ranked(hp), 'attack', undefined, undefined, seq([1, 5]));
+      expect(attack.playerTotal).toBe(total);
+      const slide = await service.resolveICEEncounter(await ranked(hp), 'slide', undefined, undefined, seq([5, 1]));
+      expect(slide.playerTotal).toBe(total);
+    });
+
+  it('no campaign character: no wound term', async () => {
+    const id = await ranked(0);
+    const ws = read(id);
+    ws.character = null;
+    write(id, ws);
+    const r = await service.resolveICEEncounter(id, 'attack', undefined, undefined, seq([1, 5]));
+    expect(r.playerTotal).toBe(11);
+  });
+
+  it('player damage is applied as reported, over 30 too', async () => {
+    const id = await ranked(40);
+    const rez = () => read(id).netrun_state.floors[0].ice[0].rez.current as number;
+    const full = rez();
+    await service.resolveICEEncounter(id, 'damage', undefined, full - 1);
+    expect(rez()).toBe(1);
+    const big = await service.resolveICEEncounter(id, 'damage', undefined, 45);
+    expect(big).toMatchObject({ damage: 45, ice_status: 'derezzed' });
+    expect(rez()).toBe(0);
+  });
+
+  it('a slide total below 0 is logged as rolled', async () => {
+    const id = await ranked(40);
+    const r = await service.resolveICEEncounter(id, 'slide', undefined, -3, seq([1]));
+    expect(r.playerTotal).toBe(-3);
+    expect(read(id).netrun_state.encounter_log.at(-1)).toContain('SLIDE: Rolled -3');
+  });
+});

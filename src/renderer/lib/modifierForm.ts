@@ -1,16 +1,14 @@
 /**
  * ModifierPicker form helpers (#468; pure). The picker holds catalog condition names plus one manual label/value
- * pair; these turn that state into the request list the server validates (the same `validateRequestModifiers`), and
- * resolve a client-side preview against the hydrated catalog rows. Error texts are the fixed MODIFIER_ERRORS only.
+ * pair; these turn that state into the request list the server validates (the same `validateRequestModifiers`). Error texts are the fixed MODIFIER_ERRORS only.
  */
 import {
   MODIFIER_ERRORS,
   ModifierError,
   cleanModifierLabel,
-  resolveSituational,
   validateRequestModifiers,
 } from '@shared/dice/modifiers';
-import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
+import type { RequestTerm } from '@shared/dice/modifiers';
 import { dedupNameKey } from '@shared/types/gamedata';
 import type { SituationalModifier } from '@shared/types/gamedata';
 
@@ -29,7 +27,7 @@ export const EMPTY_PICKER: ModifierPickerState = Object.freeze({ selected: [], m
 /** Label used when the player types a manual value without a label (fixed text). */
 export const MANUAL_DEFAULT_LABEL = 'Modifier';
 
-export type TermsResult<T> = { ok: true; terms: T[] } | { ok: false; error: string };
+export type TermsResult = { ok: true; terms: RequestTerm[] } | { ok: false; error: string };
 
 const MANUAL_VALUE_RE = /^[+-]?\d{1,3}$/;
 
@@ -41,7 +39,7 @@ function errorText(err: unknown): string {
  * Selected condition names plus the manual pair -> the request list (validated). A blank manual pair is skipped; a
  * value without a label takes MANUAL_DEFAULT_LABEL; a label without a value, or a value that is not an integer, fails.
  */
-export function buildRequestTerms(selectedNames: readonly string[], manual: ManualTermInput): TermsResult<RequestTerm> {
+export function buildRequestTerms(selectedNames: readonly string[], manual: ManualTermInput): TermsResult {
   const raw: unknown[] = selectedNames.map(name => ({ source: 'situational', name }));
   const label = manual.label.trim();
   const value = manual.value.trim();
@@ -54,15 +52,6 @@ export function buildRequestTerms(selectedNames: readonly string[], manual: Manu
   }
   try {
     return { ok: true, terms: validateRequestModifiers(raw) };
-  } catch (err) {
-    return { ok: false, error: errorText(err) };
-  }
-}
-
-/** Client-side preview (and the no-DV client roll): situational values from the hydrated catalog rows. */
-export function previewTerms(terms: readonly RequestTerm[], rows: readonly SituationalModifier[]): TermsResult<RollModifier> {
-  try {
-    return { ok: true, terms: resolveSituational(terms, rows) };
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }
