@@ -24,7 +24,7 @@ import {
 } from '../../../shared/combat/armorSources.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
-import { weaponRowFacts, wornArmorPenalty, worstArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
+import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
 import { defaultRng, type RngFn } from '../../../shared/dice/index.js';
 import {
@@ -1024,15 +1024,10 @@ export class InventoryService {
    */
   getArmorPenalty(characterId: string): number {
     const rows = this.db.getDatabase()
-      .prepare(`SELECT item_key, item_category, item_data, slot FROM character_inventory
+      .prepare(`SELECT item_key, item_category, item_data, equipped FROM character_inventory
                 WHERE character_id = ? AND equipped = 1 AND item_category = 'armor'`)
-      .all(characterId) as Array<Pick<InventoryItem, 'item_key' | 'item_category' | 'item_data' | 'slot'>>;
-    const penalties: number[] = [];
-    for (const row of rows) {
-      if (shieldRowHp(row)) continue;
-      penalties.push(wornArmorPenalty(this.wornInput(row)));
-    }
-    return worstArmorPenalty(penalties);
+      .all(characterId) as Array<Pick<InventoryItem, 'item_key' | 'item_category' | 'item_data' | 'equipped'>>;
+    return inventoryArmorPenalty(rows, (key) => this.gameDataService.getItemByKey(key));
   }
 
   // ── Inventory weapons (#470) ───────────────────────────────────────────────

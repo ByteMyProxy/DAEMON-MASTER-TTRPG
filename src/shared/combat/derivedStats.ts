@@ -8,7 +8,7 @@
  * - EMP is lowered by Humanity (`loweredEmp`, never above the base) when the character has a Humanity value.
  * - Weapon facts of an inventory row: the live catalog row first, then the row's own item_data keys.
  */
-import { isShield } from '../data/shields.js';
+import { isShield, shieldRowHp } from '../data/shields.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { loweredEmp } from '../rules/humanity.js';
 import { MORTAL_MOVE_MIN, MORTAL_MOVE_PENALTY } from './rules.js';
@@ -47,6 +47,33 @@ export function worstArmorPenalty(penalties: readonly number[]): number {
     if (v < worst) worst = v;
   }
   return worst;
+}
+
+/** The inventory row fields the armor penalty reads. */
+export interface ArmorPenaltyRow {
+  item_key: string;
+  item_category: string;
+  item_data: string;
+  equipped: number;
+}
+
+/**
+ * The worst worn-armor penalty of an inventory (#470, #653), one rule for the server and the character sheet: the
+ * lowest penalty among equipped armor rows, shields skipped. A catalog row counts only when it is an armor row,
+ * whatever category the stored key names (#474).
+ */
+export function inventoryArmorPenalty(
+  rows: readonly ArmorPenaltyRow[],
+  lookup: (key: string) => { item: Record<string, unknown>; catalogCategory: string } | undefined,
+): number {
+  const penalties: number[] = [];
+  for (const row of rows) {
+    if (row.equipped !== 1 || row.item_category !== 'armor' || shieldRowHp(row)) continue;
+    const hit = lookup(row.item_key);
+    const catalogItem = hit?.catalogCategory === 'armor' ? hit.item : null;
+    penalties.push(wornArmorPenalty({ itemData: row.item_data, slot: null, catalogItem }));
+  }
+  return worstArmorPenalty(penalties);
 }
 
 export interface EffectiveStatContext {

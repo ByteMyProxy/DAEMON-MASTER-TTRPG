@@ -32,6 +32,9 @@ const STEEL_HELM = {
   name: '[EXAMPLE] Steel Helm', sp: 12, penalty: -4, covers: ['head'], cost: 500, availability: 'expensive',
   description: '[EXAMPLE] invented armor.',
 };
+const LEAD_BOX = {
+  name: '[EXAMPLE] Lead Box', cost: 20, availability: 'cheap', category: 'tool', penalty: -9, description: '[EXAMPLE] invented gear.',
+};
 const SKIN = {
   name: '[EXAMPLE] Skin Mesh', type: 'internal', humanity_loss: '2', cost: 500, install: 'clinic',
   description: '[EXAMPLE] Woven armor under the skin at SP7.',
@@ -48,6 +51,7 @@ beforeEach(() => {
     weapons: [...SYNTHETIC_CORE.weapons, JUNK_PISTOL, FINE_RIFLE, JUNK_KNIFE],
     armor: [...SYNTHETIC_CORE.armor, HEAVY_VEST, STEEL_HELM],
     cyberware: [...SYNTHETIC_CORE.cyberware, SKIN],
+    gear: [...SYNTHETIC_CORE.gear, LEAD_BOX],
   });
   db = new DatabaseService(path.join(TEST_DIR, 'test.sqlite'));
   const gameDataService = new GameDataService(undefined, { expansionsDir });
@@ -119,6 +123,12 @@ describe('getArmorPenalty (#470)', () => {
     expect(svc.getArmorPenalty(c)).toBe(0);
     insertRow(c, { category: 'cyberware', key: `cyberware:${SKIN.name}`, name: SKIN.name, data: { ...SKIN, penalty: -3 }, equipped: 1 });
     expect(svc.getArmorPenalty(c)).toBe(0);
+  });
+
+  it("a stored key naming another category's row gives no catalog penalty (#653)", () => {
+    const c = insertCharacter();
+    insertRow(c, { category: 'armor', key: `gear:${LEAD_BOX.name}`, name: '[EXAMPLE] Odd Plate', data: { sp: 5, penalty: -1 }, equipped: 1, slot: 'body' });
+    expect(svc.getArmorPenalty(c)).toBe(-1);
   });
 
   it('a worn source carries its penalty', () => {
