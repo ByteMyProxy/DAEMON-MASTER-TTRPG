@@ -8,11 +8,13 @@ import {
 } from '@shared/combat/rules';
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
-import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS } from '@shared/combat/combatants';
+import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
+import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
+import type { WeaponQuality } from '@shared/combat/derivedStats';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import type { CriticalInjuryRecord } from '@shared/types/gamedata';
 import type {
-  ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus,
+  ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 
 // Moved to the shared combatant rules (#272); re-exported for the page and its tests.
@@ -295,7 +297,7 @@ export function weaponChoices(status: Pick<CombatStatus, 'inventory_character_id
   return (status.weapons ?? []).filter((w) => w.equipped);
 }
 
-const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], string>> = {
+export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], string>> = {
   poor: 'Poor', standard: 'Standard', excellent: 'Excellent',
 };
 
@@ -327,6 +329,25 @@ export function effectiveStatLine(
   }
   const label = status.wound_state === 'serious' ? 'Seriously Wounded' : status.wound_state === 'mortal' ? 'Mortally Wounded' : null;
   if (label !== null && status.wound_penalty !== 0) parts.push(`${label} ${status.wound_penalty} to Actions`);
+  return parts.join(' · ');
+}
+
+/** #649: an NPC attacker's weapon for an attack kind; null for the player and for unarmed attacks. */
+export function npcWeaponFor(c: CombatantView | undefined, kind: AttackKind): NpcWeapons[NpcWeaponKind] | null {
+  return c?.weapons && (kind === 'ranged' || kind === 'melee') ? c.weapons[kind] : null;
+}
+
+/** #649: what the server will apply to an NPC's attack, e.g. `REF 4 (6, armor -2) · Poor weapon · Jammed`; '' for nothing. */
+export function npcAttackLine(c: CombatantView, kind: AttackKind): string {
+  const parts: string[] = [];
+  const stat = attackStatName(kind);
+  const base = c.stats[stat];
+  if (base !== undefined && c.armor_penalty !== 0) {
+    parts.push(`${stat} ${effectiveStat(stat, base, { armorPenalty: c.armor_penalty })} (${base}, armor ${c.armor_penalty})`);
+  }
+  const weapon = npcWeaponFor(c, kind);
+  if (weapon && weapon.quality !== 'standard') parts.push(`${QUALITY_LABELS[weapon.quality]} weapon`);
+  if (weapon?.jammed) parts.push('Jammed');
   return parts.join(' · ');
 }
 
@@ -370,6 +391,11 @@ export interface NpcDialogFields {
   /** '' = no weapon skill. */
   weaponSkill: string;
   weaponSkillLevel: string;
+  /** #649: '' = none; a signed whole number -10..0. */
+  armorPenalty: string;
+  /** #649: '' = standard. */
+  rangedQuality: string;
+  meleeQuality: string;
 }
 
 export interface NpcDialogInput {
@@ -378,6 +404,8 @@ export interface NpcDialogInput {
   stats: Record<string, number>;
   skills: Record<string, number>;
   armor: { head: { current: number; max: number }; body: { current: number; max: number } };
+  armor_penalty?: number;
+  weapon_quality?: Partial<Record<NpcWeaponKind, WeaponQuality>>;
 }
 
 export type NpcDialogResult = { ok: true; input: NpcDialogInput } | { ok: false; error: string };
@@ -432,13 +460,27 @@ export function parseNpcDialog(f: NpcDialogFields): NpcDialogResult {
     if (v === null) return { ok: false, error: rangeError('Weapon skill level', COMBATANT_LIMITS.skill) };
     skills[f.weaponSkill] = v;
   }
-  return {
-    ok: true,
-    input: {
-      name, hp_max: hp, stats, skills,
-      armor: { head: { current: headSp, max: headSp }, body: { current: bodySp, max: bodySp } },
-    },
+  const input: NpcDialogInput = {
+    name, hp_max: hp, stats, skills,
+    armor: { head: { current: headSp, max: headSp }, body: { current: bodySp, max: bodySp } },
   };
+
+  // #649: only what differs from the defaults (0, standard) is sent
+  const penaltyText = f.armorPenalty.trim();
+  if (penaltyText !== '') {
+    const penalty = /^-?\d{1,2}$/.test(penaltyText) ? Number(penaltyText) : NaN;
+    if (!(penalty >= ARMOR_PENALTY_RANGE[0] && penalty <= ARMOR_PENALTY_RANGE[1])) {
+      return { ok: false, error: rangeError('Armor penalty', ARMOR_PENALTY_RANGE) };
+    }
+    if (penalty !== 0) input.armor_penalty = penalty;
+  }
+  for (const [kind, text] of [['ranged', f.rangedQuality], ['melee', f.meleeQuality]] as const) {
+    if (text === '') continue;
+    const quality = WEAPON_QUALITIES.find((q) => q === text);
+    if (quality === undefined) return { ok: false, error: 'Choose a weapon quality from the list' };
+    if (quality !== 'standard') input.weapon_quality = { ...input.weapon_quality, [kind]: quality };
+  }
+  return { ok: true, input };
 }
 
 /** Why Roll Initiative is disabled (fixed text), or null when it can be pressed (#469, A12). */

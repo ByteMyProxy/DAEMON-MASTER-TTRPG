@@ -241,3 +241,23 @@ describe('combatStore server calls', () => {
     expect(s.combatants.map((c) => c.id)).toEqual(['A']);
   });
 });
+
+describe('clearNpcJam (#649)', () => {
+  const NPC = '44444444-4444-4444-8444-444444444444';
+  beforeEach(reset);
+
+  it('posts the kind and re-reads the encounter', async () => {
+    const view = viewOf([row(NPC, '[EXAMPLE] Ganger')]);
+    api.post.mockResolvedValueOnce({ combatant: view.combatants[1], was_jammed: true });
+    api.get.mockResolvedValueOnce({ encounter: view });
+    await useCombatStore.getState().clearNpcJam(CAMPAIGN, NPC, 'ranged');
+    expect(api.post).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/${NPC}/clear-jam`, { attack_kind: 'ranged' });
+    expect(useCombatStore.getState().encounter).toEqual(view);
+  });
+
+  it('rethrows a refusal so the Attack form shows it', async () => {
+    api.post.mockRejectedValueOnce(new ApiError(404, 'Combatant not found'));
+    api.get.mockResolvedValueOnce({ encounter: null });
+    await expect(useCombatStore.getState().clearNpcJam(CAMPAIGN, NPC, 'ranged')).rejects.toThrow('Combatant not found');
+  });
+});

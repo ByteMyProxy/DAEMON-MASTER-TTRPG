@@ -27,6 +27,7 @@ import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
 import type { ModifierPickerState } from '@/lib/modifierForm';
 import { ATTACK_KINDS, STABILIZE_SKILLS, brawlingDamageDice, martialArtsDamageDice } from '@shared/combat/rules';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackSkillLevel, skillLookupFromMap } from '@shared/combat/combatants';
+import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
 import type { AttackKind, HealSkill, StabilizeSkill, TreatmentKind } from '@shared/combat/rules';
 import type {
   CombatResult, CombatStatus, EncounterView, HealResult, RepairResult, DeathSaveResult, TreatInjuryResult, RestResult,
@@ -36,10 +37,10 @@ import { formatRepairHint } from '@shared/data/shieldRepair';
 import { TWO_HANDED_WARNING } from '@shared/data/shields';
 import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
 import {
-  ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, armorSourceLabel, attackBody, attackKindOptions,
+  ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
   attackStatName, bodyDamageDice, defaultTarget, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
   getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, parseNpcDialog, parseRepairAmount, poolBreakdown,
-  rollInitiativeBlocker,
+  npcAttackLine, npcWeaponFor, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
@@ -88,7 +89,8 @@ interface AttackFormProps {
   status: CombatStatus | null;
 }
 
-function AttackForm({ campaignId, character, encounter, setLastResult, onAttacked, status }: AttackFormProps) {
+/** Exported for its component test. */
+export function AttackForm({ campaignId, character, encounter, setLastResult, onAttacked, status }: AttackFormProps) {
   // #470: with an inventory character the weapons are its equipped inventory rows (keyed by inventory id); null =
   // no inventory character, so the legacy world-state list (keyed by name) applies. Until the status loads: none.
   const invChoices = useMemo(() => (status ? weaponChoices(status) : []), [status]);
@@ -113,6 +115,7 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLocalResult] = useState<CombatResult | null>(null);
+  const clearNpcJam = useCombatStore((s) => s.clearNpcJam);
 
   // Attacker and target: non-defeated encounter rows; the attacker defaults to the player, the target per defaultTarget
   const live = (encounter?.combatants ?? []).filter((c) => !c.defeated);
@@ -171,10 +174,11 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   // Shown only: the server reads the attacker's STAT and skill itself (a missing STAT is refused, never defaulted)
   const level = attackSkillLevel(activeKind, weaponSkill || undefined, attackerSkills);
   const statName = attackStatName(activeKind);
-  // #470: the player's STAT as the server will use it (worst armor penalty applied)
+  // #470/#649: the STAT as the server will use it (worst armor penalty applied)
+  const npcBaseStat = attacker?.stats[statName];
   const statValue = isPlayerAttacker && status?.effective_stats
     ? status.effective_stats[statName] ?? undefined
-    : attacker?.stats[statName];
+    : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty }) : undefined;
   const rowDamageMissing = invWeapon !== undefined && invWeapon.damage === undefined;
   const damage = isPlayerAttacker && !usesBody
     ? invWeapon ? invWeapon.damage ?? damageText.trim() : weapon?.damage ?? ''
@@ -183,8 +187,11 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
   const canDodge = activeKind === 'ranged' && target?.can_dodge === true;
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
-  const jammed = isPlayerAttacker && !usesBody && invWeapon?.jammed === true;
-  const derivedLine = isPlayerAttacker && status ? effectiveStatLine(status, character.stats ?? {}) : '';
+  // One jam path for both attackers: the player's inventory row or the NPC's weapon of this kind (#649)
+  const jammed = isPlayerAttacker ? !usesBody && invWeapon?.jammed === true : npcWeaponFor(attacker, activeKind)?.jammed === true;
+  const derivedLine = !isPlayerAttacker
+    ? attacker ? npcAttackLine(attacker, activeKind) : ''
+    : status ? effectiveStatLine(status, character.stats ?? {}) : '';
 
   if (!encounter) {
     return (
@@ -199,12 +206,16 @@ function AttackForm({ campaignId, character, encounter, setLastResult, onAttacke
 
   // #470: clearing a jam is an Action with no check (Core Rulebook PDF p.343)
   const handleClearJam = async () => {
-    if (!invWeapon) return;
+    if (!attacker || !jammed) return;
     setError(null);
     setLoading(true);
     try {
-      await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id });
-      await onAttacked();
+      if (invWeapon) {
+        await apiClient.post<ClearJamResult>('/api/game/clear-jam', { campaign_id: campaignId, inventory_id: invWeapon.inventory_id });
+        await onAttacked();
+      } else if (activeKind === 'ranged' || activeKind === 'melee') {
+        await clearNpcJam(campaignId, attacker.id, activeKind);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Clear jam failed');
     } finally {
@@ -1151,7 +1162,7 @@ interface InitiativeTrackerProps {
 
 const EMPTY_NPC_DIALOG: NpcDialogFields = {
   name: '', hp: '', headSp: '0', bodySp: '0', ref: '', dex: '', body: '', evasion: '',
-  weaponSkill: '', weaponSkillLevel: '',
+  weaponSkill: '', weaponSkillLevel: '', armorPenalty: '', rangedQuality: '', meleeQuality: '',
 };
 
 const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; label: string; placeholder: string }> = [
@@ -1162,6 +1173,16 @@ const NPC_DIALOG_NUMBER_FIELDS: ReadonlyArray<{ key: keyof NpcDialogFields; labe
   { key: 'dex', label: 'DEX (1–20, blank = unknown)', placeholder: '6' },
   { key: 'body', label: 'BODY (1–20, blank = unknown)', placeholder: '6' },
   { key: 'evasion', label: 'Evasion (0–10, blank = none)', placeholder: '4' },
+  {
+    key: 'armorPenalty',
+    label: `Armor penalty (${ARMOR_PENALTY_RANGE[0]} to ${ARMOR_PENALTY_RANGE[1]}; only if REF/DEX above are not already lowered)`,
+    placeholder: '0',
+  },
+];
+
+const NPC_DIALOG_QUALITY_FIELDS: ReadonlyArray<{ key: 'rangedQuality' | 'meleeQuality'; label: string }> = [
+  { key: 'rangedQuality', label: 'Ranged weapon quality' },
+  { key: 'meleeQuality', label: 'Melee weapon quality' },
 ];
 
 function InitiativeTracker({
@@ -1236,7 +1257,7 @@ function InitiativeTracker({
           <DialogTrigger asChild>
             <Button size="sm" variant="outline" disabled={!campaignId}>+ Add NPC</Button>
           </DialogTrigger>
-          <DialogContent>
+          <DialogContent className="max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Add NPC Combatant</DialogTitle>
             </DialogHeader>
@@ -1282,6 +1303,21 @@ function InitiativeTracker({
                     placeholder="4"
                   />
                 </div>
+                {NPC_DIALOG_QUALITY_FIELDS.map(({ key, label }) => (
+                  <div key={key}>
+                    <label className="text-sm text-muted-foreground" id={`npc-${key}-label`}>{label}</label>
+                    <Select value={fields[key] || 'standard'} onValueChange={(v) => setField(key, v)}>
+                      <SelectTrigger aria-labelledby={`npc-${key}-label`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {WEAPON_QUALITIES.map((q) => (
+                          <SelectItem key={q} value={q}>{QUALITY_LABELS[q]}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
               </div>
               {dialogError && <p className="text-danger text-sm" role="alert">{dialogError}</p>}
             </div>

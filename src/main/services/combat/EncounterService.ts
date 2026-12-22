@@ -27,6 +27,8 @@ import {
 } from '../../../shared/combat/combatants.js';
 import { initiativeRef, nextInQueue, queueOrder, settleInitiativeTies } from '../../../shared/combat/rules.js';
 import type { QueueEntry } from '../../../shared/combat/rules.js';
+import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '../../../shared/combat/derivedStats.js';
+import type { WeaponQuality } from '../../../shared/combat/derivedStats.js';
 import { defaultRng, rollPool } from '../../../shared/dice/index.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers } from '../../../shared/dice/modifiers.js';
@@ -35,7 +37,7 @@ import { MODIFIER_PROVIDERS, buildAppliedModifiers, checkedProviderTerm } from '
 import type { ModifierRegistry } from '../rolls/modifierPipeline.js';
 import { validateNewCombatant, validatePatchCombatant } from '../../../shared/schemas/encounter.js';
 import type { CombatantInput } from '../../../shared/schemas/encounter.js';
-import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll } from '../../../shared/types/combat.js';
+import type { CombatantArmor, CombatantView, EncounterView, InitiativeRoll, NpcWeaponKind, NpcWeapons } from '../../../shared/types/combat.js';
 import type { ActiveCriticalInjury } from '../../../shared/types/character.js';
 
 /** Ended encounters kept per campaign; older ones are deleted (cascade) when a new encounter starts. */
@@ -61,6 +63,8 @@ interface CombatantRow {
   sort: number;
   initiative: unknown;
   initiative_roll: unknown;
+  weapons: unknown;
+  armor_penalty: unknown;
 }
 
 /** The active encounter's turn state as stored (`active` raw, possibly naming no row). */
@@ -117,6 +121,40 @@ function readSp(raw: unknown): { current: number; max: number } {
 function readArmor(json: unknown): CombatantArmor {
   const o = parseJsonObject(json);
   return { head: readSp(ownValue(o, 'head')), body: readSp(ownValue(o, 'body')) };
+}
+
+const WEAPON_KINDS: readonly NpcWeaponKind[] = ['ranged', 'melee'];
+
+/** #649: stored weapons re-checked per kind: an unknown quality reads as standard; only a Poor weapon can be jammed. */
+function readWeapons(json: unknown): NpcWeapons {
+  const o = parseJsonObject(json);
+  const read = (kind: NpcWeaponKind): NpcWeapons[NpcWeaponKind] => {
+    const raw = ownValue(o, kind);
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { quality: 'standard', jammed: false };
+    const stored = ownValue(raw, 'quality');
+    const quality = WEAPON_QUALITIES.find((q) => q === stored) ?? 'standard';
+    return { quality, jammed: quality === 'poor' && ownValue(raw, 'jammed') === true };
+  };
+  return { ranged: read('ranged'), melee: read('melee') };
+}
+
+/** Weapons after an input: a given kind takes its quality, and a changed quality (another weapon) clears that jam. */
+function mergeWeapons(stored: NpcWeapons, input: Partial<Record<NpcWeaponKind, WeaponQuality>> | undefined): NpcWeapons {
+  const out: NpcWeapons = { ranged: { ...stored.ranged }, melee: { ...stored.melee } };
+  for (const kind of WEAPON_KINDS) {
+    const quality = input?.[kind];
+    if (quality !== undefined && quality !== out[kind].quality) out[kind] = { quality, jammed: false };
+  }
+  return out;
+}
+
+/** #649: stored penalty, an integer -10..0; anything else reads as 0. */
+const readArmorPenalty = (v: unknown): number => isIntIn(v, ARMOR_PENALTY_RANGE[0], ARMOR_PENALTY_RANGE[1]) ? v : 0;
+
+/** #649: an NPC's Initiative REF after its armor penalty, or null without a usable REF (never a default). */
+function npcRef(view: Pick<CombatantView, 'stats' | 'armor_penalty'>): number | null {
+  const ref = initiativeRef(view.stats);
+  return ref === null ? null : effectiveStat('REF', ref, { armorPenalty: view.armor_penalty });
 }
 
 /** Stored injuries: objects only (as CombatService.getInjuries), at most 22. */
@@ -192,6 +230,7 @@ function recordJson(record: InitiativeRoll): string {
 function toView(row: CombatantRow): CombatantView {
   const stats = cleanCombatantStats(parseJsonObject(row.stats));
   const ref = stats.REF;
+  const armorPenalty = readArmorPenalty(row.armor_penalty);
   return {
     id: row.id,
     kind: row.kind === 'player' ? 'player' : 'npc',
@@ -205,7 +244,9 @@ function toView(row: CombatantRow): CombatantView {
     critical_injuries: readInjuries(row.critical_injuries),
     death_save_penalty: clampInt(row.death_save_penalty, 0, MAX_RUNNING_PENALTY),
     defeated: row.defeated === 1,
-    can_dodge: ref !== undefined && ref >= DODGE_MIN_REF,
+    armor_penalty: armorPenalty,
+    weapons: row.kind === 'player' ? null : readWeapons(row.weapons),
+    can_dodge: ref !== undefined && effectiveStat('REF', ref, { armorPenalty }) >= DODGE_MIN_REF,
     initiative: isInitiativeValue(row.initiative) ? row.initiative : null,
     initiative_roll: readInitiativeRoll(row.initiative_roll),
   };
@@ -247,7 +288,7 @@ function mergeArmor(stored: CombatantArmor, input: CombatantInput['armor']): Com
 }
 
 const COMBATANT_COLUMNS = `c.id, c.encounter_id, c.kind, c.name, c.npc_id, c.stats, c.skills, c.hp_current, c.hp_max, c.armor,
-  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll`;
+  c.critical_injuries, c.death_save_penalty, c.defeated, c.sort, c.initiative, c.initiative_roll, c.weapons, c.armor_penalty`;
 
 /** Player Initiative input for `rollInitiative`: REF read before the transaction (null = read and absent; S3). */
 export interface InitiativeInput {
@@ -409,19 +450,20 @@ export class EncounterService {
         .get(encId) as { n: number; top: number | null };
       if (n >= COMBATANT_LIMITS.combatants) throw new ConflictError(ENCOUNTER_ERRORS.ENCOUNTER_FULL);
       this.db.prepare(`INSERT INTO encounter_combatants (id, encounter_id, kind, name, npc_id, stats, skills, hp_current, hp_max,
-        armor, critical_injuries, death_save_penalty, defeated, sort, created_at)
-        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?)`).run(
+        armor, critical_injuries, death_save_penalty, defeated, sort, created_at, weapons, armor_penalty)
+        VALUES (?, ?, 'npc', ?, ?, ?, ?, ?, ?, ?, '[]', 0, 0, ?, ?, ?, ?)`).run(
         id, encId, name, input.npc_id ?? null, mapJson(input.stats), mapJson(input.skills), hpCurrent, hpMax,
-        JSON.stringify(armor), (top ?? 0) + 1, now());
+        JSON.stringify(armor), (top ?? 0) + 1, now(), JSON.stringify(mergeWeapons(readWeapons(null), input.weapon_quality)),
+        input.armor_penalty ?? 0);
       const state = this.requireTurnState(campaignId);
       if (state.round !== null) {
-        const ref = initiativeRef(input.stats);
+        const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
+        const ref = npcRef(toView(row));
         if (ref !== null) {
-          const row = this.combatantRow(campaignId, encId, id) as CombatantRow;
-          this.rollOne(state, row, ref, [], rng, registry);
+          this.rollOne(state, row, ref, [], rng, registry, readArmorPenalty(row.armor_penalty));
           this.settleAndWrite(state, (cid) => {
             const v = this.views(state).find((x) => x.id === cid);
-            return v !== undefined && v.kind === 'npc' ? initiativeRef(v.stats) : null;
+            return v !== undefined && v.kind === 'npc' ? npcRef(v) : null;
           }, rng);
         }
         this.ensureActive(state);
@@ -468,6 +510,10 @@ export class EncounterService {
       if (input.armor !== undefined) {
         set.push('armor = ?'); values.push(JSON.stringify(mergeArmor(readArmor(row.armor), input.armor)));
       }
+      if (input.weapon_quality !== undefined) {
+        set.push('weapons = ?'); values.push(JSON.stringify(mergeWeapons(readWeapons(row.weapons), input.weapon_quality)));
+      }
+      if (input.armor_penalty !== undefined) { set.push('armor_penalty = ?'); values.push(input.armor_penalty); }
       if (input.defeated !== undefined) { set.push('defeated = ?'); values.push(input.defeated ? 1 : 0); }
       this.db.prepare(`UPDATE encounter_combatants SET ${set.join(', ')} WHERE id = ? AND encounter_id = ? AND kind = 'npc'`)
         .run(...values, row.id, row.encounter_id);
@@ -475,6 +521,34 @@ export class EncounterService {
       return row.encounter_id;
     })();
     return this.getCombatant(campaignId, encounterId, id);
+  }
+
+  /**
+   * #649: store a jam of the NPC's weapon of this kind (Poor weapon, natural 1; Core PDF p.343). Synchronous: called
+   * inside the attack's atomic unit, on a row that unit has just re-read.
+   */
+  markNpcJammed(campaignId: string, encounterId: string, id: string, kind: NpcWeaponKind): void {
+    const row = this.combatantRow(campaignId, encounterId, id);
+    if (!row) throw new NotFoundError('Combatant');
+    this.writeJam(row, kind, true);
+  }
+
+  /** #649: clear the jam of an NPC's weapon (an Action, no check; the turn is not advanced). Player row -> 409. */
+  clearNpcJam(campaignId: string, id: string, kind: NpcWeaponKind): { combatant: CombatantView; was_jammed: boolean } {
+    return this.db.transaction(() => {
+      const row = this.requireCombatantRow(campaignId, id);
+      if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+      const wasJammed = readWeapons(row.weapons)[kind].jammed;
+      if (wasJammed) this.writeJam(row, kind, false);
+      return { combatant: this.getCombatant(campaignId, row.encounter_id, row.id), was_jammed: wasJammed };
+    })();
+  }
+
+  private writeJam(row: CombatantRow, kind: NpcWeaponKind, jammed: boolean): void {
+    const weapons = readWeapons(row.weapons);
+    weapons[kind].jammed = jammed;
+    this.db.prepare("UPDATE encounter_combatants SET weapons = ? WHERE id = ? AND encounter_id = ? AND kind = 'npc'")
+      .run(JSON.stringify(weapons), row.id, row.encounter_id);
   }
 
   /** Remove an NPC combatant of the active encounter; the player row cannot be removed (409 PLAYER_LOCKED). */
@@ -492,7 +566,7 @@ export class EncounterService {
   /**
    * Roll Initiative for every row not yet rolled (REF + 1d10 + the `initiative` terms, Core PDF p.127-128; criticals
    * per FAQ p.2 through `rollPool`). The player rolls with `input.playerRef` and the request terms; NPCs with their row
-   * REF and provider terms only. Any row to roll without REF -> 409 INITIATIVE_REF_MISSING before any write (never a
+   * REF (after the row's armor penalty, #649) and provider terms only. Any row to roll without REF -> 409 INITIATIVE_REF_MISSING before any write (never a
    * default). Ties are settled (`settleAndWrite`); the first roll sets round 1; then `ensureActive`.
    */
   rollInitiative(
@@ -504,16 +578,16 @@ export class EncounterService {
       const rows = this.db.prepare(`SELECT ${COMBATANT_COLUMNS} FROM encounter_combatants c
         JOIN encounters e ON e.id = c.encounter_id AND e.campaign_id = ? AND e.status = 'active'
         WHERE c.encounter_id = ? AND c.initiative IS NULL ORDER BY c.sort, c.id`).all(campaignId, state.id) as CombatantRow[];
-      const refs = rows.map((row) => row.kind === 'player' ? input.playerRef : initiativeRef(cleanCombatantStats(parseJsonObject(row.stats))));
+      const refs = rows.map((row) => row.kind === 'player' ? input.playerRef : npcRef(toView(row)));
       if (refs.some((r) => r === null)) throw new ConflictError(TURN_ERRORS.INITIATIVE_REF_MISSING);
       rows.forEach((row, i) => this.rollOne(
         state, row, refs[i] as number, row.kind === 'player' ? input.playerTerms : [], rng, registry,
-        row.kind === 'player' ? input.playerArmorPenalty : undefined,
+        row.kind === 'player' ? input.playerArmorPenalty : readArmorPenalty(row.armor_penalty),
       ));
       this.settleAndWrite(state, (id) => {
         const v = this.views(state).find((x) => x.id === id);
         if (v === undefined) return null;
-        return v.kind === 'player' ? input.playerRef : initiativeRef(v.stats);
+        return v.kind === 'player' ? input.playerRef : npcRef(v);
       }, rng);
       if (state.round === null) this.writeTurn(state, state.active, 1);
       this.ensureActive(state);

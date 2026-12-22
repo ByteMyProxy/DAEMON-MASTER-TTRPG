@@ -1,6 +1,7 @@
 import type { ActiveCriticalInjury } from './character.js';
 import type { AttackKind, HealSkill, TreatmentKind, WoundState } from '../combat/rules.js';
 import type { CprStat, DefenseMode } from '../combat/combatants.js';
+import type { WeaponQuality } from '../combat/derivedStats.js';
 import type { RollModifier } from '../dice/modifiers.js';
 
 export interface AttackResolution {
@@ -18,7 +19,7 @@ export interface AttackResolution {
   explodingD10?: number;
   penaltyD10?: number;
   weapon_jammed?: boolean;
-  /** #470: the worst worn-armor penalty already applied to the player attacker's STAT (absent for an NPC). */
+  /** #470: the worst worn-armor penalty already applied to the attacker's STAT (#649: for an NPC only when non-zero). */
   armor_penalty?: number;
 }
 
@@ -94,6 +95,10 @@ export interface CombatantArmor {
   body: { current: number; max: number };
 }
 
+/** #649: an NPC's weapon per armed attack kind. Only a Poor weapon can be jammed (Core PDF p.343). */
+export type NpcWeaponKind = Extract<AttackKind, 'ranged' | 'melee'>;
+export type NpcWeapons = Record<NpcWeaponKind, { quality: WeaponQuality; jammed: boolean }>;
+
 /** One encounter combatant as the client sees it. The player row resolves live from the world-state character. */
 export interface CombatantView {
   id: string;
@@ -110,7 +115,11 @@ export interface CombatantView {
   critical_injuries: ActiveCriticalInjury[];
   death_save_penalty: number;
   defeated: boolean;
-  /** REF >= 8 (FAQ p.13): the combatant may dodge ranged attacks. */
+  /** The worst worn-armor penalty (-10..0): the player's from the inventory, an NPC's as entered (#649). `stats` are unlowered. */
+  armor_penalty: number;
+  /** #649: NPC weapon quality and jam; null for the player, whose weapons are inventory rows. */
+  weapons: NpcWeapons | null;
+  /** REF >= 8 after the armor penalty (FAQ p.13): the combatant may dodge ranged attacks. */
   can_dodge: boolean;
   /** Initiative total (#469); null until rolled. Tie-breaks never change it. */
   initiative: number | null;

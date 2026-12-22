@@ -295,6 +295,22 @@ router.delete('/encounter/:campaignId/combatants/:combatantId', async (req: Requ
   } catch (error) { next(error); }
 });
 
+// #649: clear the jam of an NPC's ranged or melee weapon (an Action, no check). Body: exactly `attack_kind`.
+router.post('/encounter/:campaignId/combatants/:combatantId/clear-jam', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const raw: unknown = req.body;
+    const body = (raw !== null && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const kind = Object.hasOwn(body, 'attack_kind') ? body.attack_kind : undefined;
+    if ((kind !== 'ranged' && kind !== 'melee') || Object.keys(body).length !== 1) {
+      throw new ValidationError('attack_kind must be ranged or melee');
+    }
+    res.json(svc.encounterService.clearNpcJam(campaignId, combatantId, kind));
+  } catch (error) { next(error); }
+});
+
 // #469: roll Initiative for every unrolled row; `modifiers` (#468) apply to the player's roll only.
 router.post('/encounter/:campaignId/initiative', async (req: Request, res: Response, next: NextFunction) => {
   try {
