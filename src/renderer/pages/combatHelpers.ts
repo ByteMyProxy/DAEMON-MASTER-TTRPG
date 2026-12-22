@@ -9,10 +9,10 @@ import {
 import type { AttackKind, TreatmentKind, TreatmentOption } from '@shared/combat/rules';
 import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import { COMBATANT_LIMITS, RANGED_WEAPON_SKILLS, attackStatName } from '@shared/combat/combatants';
-import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat } from '@shared/combat/derivedStats';
+import { ARMOR_PENALTY_RANGE, WEAPON_QUALITIES, effectiveStat, weaponRowFacts } from '@shared/combat/derivedStats';
 import type { WeaponQuality } from '@shared/combat/derivedStats';
 import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
-import type { CriticalInjuryRecord } from '@shared/types/gamedata';
+import type { CriticalInjuryRecord, Weapon } from '@shared/types/gamedata';
 import type {
   ArmorSpChange, CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
@@ -297,13 +297,43 @@ export function weaponChoices(status: Pick<CombatStatus, 'inventory_character_id
   return (status.weapons ?? []).filter((w) => w.equipped);
 }
 
+/** #663: what the Attack form needs of a world-state weapon (a campaign without an inventory character). */
+export interface LegacyWeaponFacts {
+  damage?: string;
+  damage_missing?: true;
+  skill?: string;
+  type?: CharacterWeapon['type'];
+}
+
+/**
+ * #663: a world-state weapon read by the rule of an inventory row (`weaponRowFacts`): its catalog row alone decides when
+ * one exists, else the stored weapon. `type` is the derived kind when there is one (a melee-class exotic is melee).
+ */
+export function legacyWeaponFacts(weapon: CharacterWeapon, catalogRow: Weapon | undefined): LegacyWeaponFacts {
+  const facts = weaponRowFacts(weapon, catalogRow ? { ...catalogRow } : null);
+  const out: LegacyWeaponFacts = { type: facts.kind ?? catalogRow?.type ?? weapon.type };
+  if (facts.damage !== undefined) out.damage = facts.damage;
+  if (facts.damage_missing) out.damage_missing = true;
+  if (facts.skill !== undefined) out.skill = facts.skill;
+  return out;
+}
+
 export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], string>> = {
   poor: 'Poor', standard: 'Standard', excellent: 'Excellent',
 };
 
+function nameWithDamage(name: string, damage: string | undefined): string {
+  return damage ? `${name} (${damage})` : name;
+}
+
+/** One world-state weapon as a picker label (#663): name, damage, missing damage. */
+export function legacyWeaponLabel(name: string, facts: LegacyWeaponFacts): string {
+  return `${nameWithDamage(name, facts.damage)}${facts.damage_missing ? ' · No damage' : ''}`;
+}
+
 /** One inventory weapon as a picker label: name, damage, a non-standard quality, missing damage (#662) and the jam. */
 export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
-  const parts = [`${w.name}${w.damage ? ` (${w.damage})` : ''}`];
+  const parts = [nameWithDamage(w.name, w.damage)];
   if (w.quality !== 'standard') parts.push(QUALITY_LABELS[w.quality]);
   if (w.damage_missing) parts.push('No damage');
   if (w.jammed) parts.push('Jammed');

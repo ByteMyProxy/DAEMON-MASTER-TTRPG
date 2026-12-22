@@ -39,7 +39,7 @@ import type { CharacterWeapon, CyberpunkCharacter } from '@shared/types/characte
 import {
   ATTACK_KIND_LABELS, MAX_REPAIR_AMOUNT, NPC_DIALOG_SKILLS, QUALITY_LABELS, armorSourceLabel, attackBody, attackKindOptions,
   attackStatName, bodyDamageDice, defaultTarget, defenseLogText, effectiveStatLine, formatArmorRecovered, formatTreatmentOptions,
-  getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, parseNpcDialog, parseRepairAmount, poolBreakdown,
+  getWoundBadge, hasActiveCrackedSkull, injuryKey, injuryStatus, legacyWeaponFacts, legacyWeaponLabel, parseNpcDialog, parseRepairAmount, poolBreakdown,
   npcAttackLine, npcWeaponFor, rollInitiativeBlocker,
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
@@ -129,8 +129,18 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     () => (invChoices === null ? (character.weapons ?? []).filter(isCharacterWeapon).filter((w) => w.equipped) : []),
     [invChoices, character.weapons],
   );
+  // #663: a world-state weapon is read by the same rule as an inventory row, on the catalog row of its name
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const legacyChoices = useMemo(() => {
+    const catalog = equipped.length > 0 ? getWeapons() : [];
+    return equipped.map((weapon) => {
+      const row = catalog.find((w) => w.name === weapon.name);
+      return { name: weapon.name, listed: row !== undefined, facts: legacyWeaponFacts(weapon, row) };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+  }, [equipped, catalogVersion]);
   const weaponOptions = invChoices === null
-    ? equipped.map((w) => ({ key: w.name, label: `${w.name} (${w.damage})` }))
+    ? legacyChoices.map((w) => ({ key: w.name, label: legacyWeaponLabel(w.name, w.facts) }))
     : invChoices.map((w) => ({ key: w.inventory_id, label: weaponChoiceLabel(w) }));
   const [selectedWeapon, setSelectedWeapon] = useState('');
   const [attackerId, setAttackerId] = useState('');
@@ -160,18 +170,12 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   // The selection follows the list (first option when the stored key is gone, e.g. a jam split or an unequip)
   const selectedKey = weaponOptions.some((o) => o.key === selectedWeapon) ? selectedWeapon : weaponOptions[0]?.key ?? '';
   const invWeapon = isPlayerAttacker && invChoices !== null ? invChoices.find((w) => w.inventory_id === selectedKey) : undefined;
-  const weapon = isPlayerAttacker && invChoices === null ? equipped.find((w) => w.name === selectedKey) : undefined;
-  const hasWeapon = invWeapon !== undefined || weapon !== undefined;
-  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
-  const legacyMode = invChoices === null;
-  const catalogMatch = useMemo(
-    () => (legacyMode ? getWeapons().find((w) => w.name === selectedKey) : undefined),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-    [selectedKey, catalogVersion, legacyMode],
-  );
-  // Inventory rows carry their own facts (catalog row first, server-side); legacy weapons read the catalog by name
-  const weaponSkillFact = invWeapon ? invWeapon.skill : catalogMatch?.skill;
-  const weaponTypeFact = invWeapon ? invWeapon.kind : catalogMatch?.type ?? weapon?.type;
+  const legacyWeapon = isPlayerAttacker && invChoices === null ? legacyChoices.find((w) => w.name === selectedKey) : undefined;
+  // One shape for both: an inventory row carries the server's facts, a world-state weapon the ones read above
+  const weaponFacts = invWeapon ?? legacyWeapon?.facts;
+  const hasWeapon = weaponFacts !== undefined;
+  const weaponSkillFact = weaponFacts?.skill;
+  const weaponTypeFact = invWeapon ? invWeapon.kind : legacyWeapon?.facts.type;
   const maLevel = attackSkillLevel('martial_arts', undefined, attackerSkills);
   // Player: the weapon decides (its skill, else its type). NPC: every kind, Martial Arts only with the skill.
   const kindOptions: AttackKind[] = isPlayerAttacker
@@ -195,8 +199,8 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
 
   // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
   const resolvedWeaponSkill = !isPlayerAttacker || usesBody ? null : weaponAttackSkill(activeKind, weaponSkillFact);
-  // #662: the catalog lists the weapon without damage dice; the server refuses the attack, so nothing is asked for it
-  const noDamage = isPlayerAttacker && !usesBody && invWeapon?.damage_missing === true;
+  // #662: the catalog lists the weapon without damage dice, so it cannot attack and nothing is asked for it
+  const noDamage = isPlayerAttacker && !usesBody && weaponFacts?.damage_missing === true;
   const needsSkillChoice = !noDamage && activeKind === 'ranged'
     && (isPlayerAttacker ? hasWeapon && resolvedWeaponSkill === null : true);
   const weaponSkill = resolvedWeaponSkill ?? chosenSkill;
@@ -213,11 +217,11 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
     ? status.effective_stats[statName] ?? undefined
     : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty }) : undefined;
   // Not in the catalog and no stored damage: the player types it
-  const rowDamageMissing = invWeapon !== undefined && invWeapon.damage === undefined && !noDamage;
+  const rowDamageMissing = weaponFacts !== undefined && weaponFacts.damage === undefined && !noDamage;
   const damage = isPlayerAttacker && !usesBody
-    ? invWeapon ? invWeapon.damage ?? (noDamage ? '' : damageText.trim()) : weapon?.damage ?? ''
+    ? weaponFacts?.damage ?? (rowDamageMissing ? damageText.trim() : '')
     : damageText.trim();
-  const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? weapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
+  const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? legacyWeapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
   const canDodge = activeKind === 'ranged' && target?.can_dodge === true;
   const missingWeapon = isPlayerAttacker && !usesBody && !hasWeapon;
@@ -439,7 +443,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </label>
         )}
         {isPlayerAttacker && needsSkillChoice && (
-          <p className="text-xs text-warning" role="status">{weaponSkillNotice(catalogMatch !== undefined)}</p>
+          <p className="text-xs text-warning" role="status">{weaponSkillNotice(legacyWeapon?.listed === true)}</p>
         )}
         {location === 'head' && (
           <p className="text-xs text-muted-foreground">
