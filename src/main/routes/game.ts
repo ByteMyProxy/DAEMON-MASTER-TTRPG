@@ -316,6 +316,29 @@ router.post('/encounter/:campaignId/combatants/:combatantId/clear-jam', async (r
   } catch (error) { next(error); }
 });
 
+const NPC_DAMAGE_KEYS: ReadonlySet<string> = new Set(['amount', 'location', 'attack_kind']);
+
+// #655: GM-entered damage on an NPC, with the `/damage` body rules and texts (a location = an attack hit, none =
+// direct damage), written through the shared hit function. Any other key -> 400.
+router.post('/encounter/:campaignId/combatants/:combatantId/damage', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
+    const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
+    const raw: unknown = req.body;
+    const body = (raw !== null && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    if (Object.keys(body).some((k) => !NPC_DAMAGE_KEYS.has(k))) throw new ValidationError('Invalid damage request');
+    const own = (k: string): unknown => (Object.hasOwn(body, k) ? body[k] : undefined);
+    const amount = validateIntIn(own('amount'), 0, 1000, DAMAGE_ROUTE_ERRORS.AMOUNT);
+    const location = validateOptionalLocation(own('location'));
+    const kind = own('attack_kind');
+    const attackKind: AttackKind | undefined = kind === undefined
+      ? undefined
+      : validateOneOf(kind, ATTACK_KINDS, DAMAGE_ROUTE_ERRORS.ATTACK_KIND);
+    res.json(await svc.combatService.applyNpcDamage(campaignId, combatantId, amount, location, attackKind));
+  } catch (error) { next(error); }
+});
+
 // #469: roll Initiative for every unrolled row; `modifiers` (#468) apply to the player's roll only.
 router.post('/encounter/:campaignId/initiative', async (req: Request, res: Response, next: NextFunction) => {
   try {

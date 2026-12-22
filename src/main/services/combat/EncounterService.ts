@@ -783,4 +783,18 @@ export class EncounterService {
       return result;
     })();
   }
+
+  /**
+   * `withNpcTarget` for an NPC of the campaign's active encounter named by its id alone (#655). One transaction: no
+   * active encounter or a foreign id -> 404 Combatant, the player row -> 409 PLAYER_LOCKED.
+   */
+  withActiveNpc<T>(
+    campaignId: string, combatantId: string, fn: (target: CombatantView) => { result: T; update?: NpcHitUpdate },
+  ): T {
+    return this.db.transaction((): T => {
+      const row = this.requireCombatantRow(campaignId, combatantId);
+      if (row.kind === 'player') throw new ConflictError(ENCOUNTER_ERRORS.PLAYER_LOCKED);
+      return this.withNpcTarget(campaignId, row.encounter_id, row.id, fn);
+    })();
+  }
 }

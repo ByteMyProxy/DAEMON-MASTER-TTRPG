@@ -1,4 +1,4 @@
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>();
@@ -10,6 +10,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 import { ApiError, apiClient } from '@/lib/api';
 import { useCombatStore, npcCombatantsFromView, queueRows } from './combatStore';
+import { useCampaignStore } from './campaignStore';
+import type { Campaign } from '@shared/types/campaign';
 import type { CombatantView, EncounterView } from '@shared/types/combat';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
@@ -173,15 +175,64 @@ describe('combatStore server calls', () => {
     expect(useCombatStore.getState().error).toBe('Internal server error');
   });
 
-  it('damageNpc sends PATCH {hp_current: 0} and the row stays not defeated', async () => {
-    useCombatStore.getState().applyEncounter(viewOf([row('N', 'Goon', { hp: { current: 1, max: 20 } })]));
-    api.patch.mockResolvedValue({ combatant: row('N', 'Goon', { hp: { current: 0, max: 20 } }) });
-    api.get.mockResolvedValue({ encounter: viewOf([row('N', 'Goon', { hp: { current: 0, max: 20 } })]) });
-    await useCombatStore.getState().damageNpc(CAMPAIGN, 'N', 5);
-    expect(api.patch).toHaveBeenCalledWith(`/api/game/encounter/${CAMPAIGN}/combatants/N`, { hp_current: 0 });
-    const npc = useCombatStore.getState().combatants[0];
-    expect(npc.hp.current).toBe(0);
-    expect(npc.defeated).toBe(false);
+  describe('damageNpc (#655)', () => {
+    const result = {
+      attack: { hit: true, rollResult: 0, dv: 0, critical: false }, hp_before: 20, hp_after: 16, death_save_required: false,
+    };
+    afterEach(() => { useCampaignStore.setState({ activeCampaign: null }); });
+
+    it('posts the hit to the damage route, returns the result, re-reads and never PATCHes', async () => {
+      useCombatStore.getState().applyEncounter(viewOf([row('N', 'Goon')]));
+      api.post.mockResolvedValue(result);
+      api.get.mockResolvedValue({ encounter: viewOf([row('N', 'Goon', { hp: { current: 16, max: 20 } })]) });
+      const answer = await useCombatStore.getState().damageNpc(CAMPAIGN, 'N', { amount: 15, target: 'head', attackKind: 'melee' });
+      expect(answer).toEqual(result);
+      expect(api.post).toHaveBeenCalledWith(
+        `/api/game/encounter/${CAMPAIGN}/combatants/N/damage`, { amount: 15, location: 'head', attack_kind: 'melee' },
+      );
+      expect(api.patch).not.toHaveBeenCalled();
+      expect(useCombatStore.getState().combatants[0].hp.current).toBe(16);
+    });
+
+    it('Direct sends the amount only', async () => {
+      api.post.mockResolvedValue(result);
+      api.get.mockResolvedValue({ encounter: viewOf([]) });
+      await useCombatStore.getState().damageNpc(CAMPAIGN, 'N', { amount: 4, target: 'direct', attackKind: 'melee' });
+      expect(api.post.mock.calls[0][1]).toEqual({ amount: 4 });
+    });
+
+    it('a refusal rejects with the server text and still re-reads', async () => {
+      api.post.mockRejectedValue(new ApiError(409, 'Combatant is defeated'));
+      api.get.mockResolvedValue({ encounter: viewOf([row('N', 'Goon', { defeated: true })]) });
+      await expect(useCombatStore.getState().damageNpc(CAMPAIGN, 'N', { amount: 4, target: 'body', attackKind: 'ranged' }))
+        .rejects.toThrow('Combatant is defeated');
+      expect(useCombatStore.getState().combatants[0].defeated).toBe(true);
+    });
+
+    it('does not re-read when another campaign became active during the request', async () => {
+      useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as Campaign });
+      api.post.mockImplementation(async () => {
+        useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+        return result;
+      });
+      await useCombatStore.getState().damageNpc(CAMPAIGN, 'N', { amount: 4, target: 'body', attackKind: 'ranged' });
+      expect(api.get).not.toHaveBeenCalled();
+    });
+
+    it('an encounter answer (or failure) for a campaign that is no longer active is dropped', async () => {
+      const shown = viewOf([row('B', 'Shown')]);
+      useCombatStore.getState().applyEncounter(shown);
+      const leave = () => useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+      useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as Campaign });
+      api.get.mockImplementationOnce(async () => { leave(); return { encounter: viewOf([row('N', 'Late')]) }; });
+      await useCombatStore.getState().fetchEncounter(CAMPAIGN);
+      expect(useCombatStore.getState().encounter).toBe(shown);
+
+      useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as Campaign });
+      api.get.mockImplementationOnce(async () => { leave(); throw new ApiError(500, 'Internal server error'); });
+      await useCombatStore.getState().fetchEncounter(CAMPAIGN);
+      expect(useCombatStore.getState().error).toBeNull();
+    });
   });
 
   it('healNpc clamps the PATCH to max HP', async () => {

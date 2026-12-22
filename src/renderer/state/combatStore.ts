@@ -6,7 +6,11 @@ import type {
 } from '@shared/types/combat';
 import { initiativeRef } from '@shared/combat/rules';
 import { TURN_ERRORS } from '@shared/combat/combatants';
+import type { AttackKind } from '@shared/combat/rules';
 import type { RequestTerm } from '@shared/dice/modifiers';
+import { npcDamageBody } from '@/lib/damageText';
+import type { DamageTarget } from '@/lib/damageText';
+import { useCampaignStore } from './campaignStore';
 
 export type CombatActionResult =
   | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult
@@ -40,6 +44,19 @@ export interface NewNpcInput {
 export interface CombatantPatch {
   hp_current?: number;
   defeated?: boolean;
+}
+
+/** False once another campaign is active: an answer for `campaignId` must then change nothing on screen. */
+function stillActive(campaignId: string): boolean {
+  const active = useCampaignStore.getState().activeCampaign?.id;
+  return active === undefined || active === campaignId;
+}
+
+/** One GM-entered hit on an NPC (#655); `attackKind` is not sent for direct damage. */
+export interface NpcDamageInput {
+  amount: number;
+  target: DamageTarget;
+  attackKind: AttackKind;
 }
 
 /** NPC rows of an encounter view mapped onto the tracker shape (the player row stays outside). */
@@ -134,8 +151,12 @@ interface CombatState {
   removeNpc: (campaignId: string, id: string) => Promise<void>;
   /** #649: clear the jam of an NPC's weapon, then re-read the encounter. Rejects on a refusal (the caller shows it). */
   clearNpcJam: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
-  /** PATCH `hp_current` clamped to 0..max; never sets `defeated` (the GM toggles it). */
-  damageNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
+  /**
+   * #655: a GM-entered hit on an NPC through the server's hit function (SP, ablation, injuries), then a re-read of the
+   * encounter (skipped when another campaign became active meanwhile). Rejects on a refusal (the caller shows it).
+   */
+  damageNpc: (campaignId: string, id: string, hit: NpcDamageInput) => Promise<CombatResult>;
+  /** PATCH `hp_current` up by `amount`, clamped to max. */
   healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   /**
    * End the active turn: compare-and-swap on the stored view's active id and version. A 409 TURN_CHANGED (another
@@ -179,9 +200,9 @@ export const useCombatStore = create<CombatState>((set, get) => ({
   fetchEncounter: async (campaignId) => {
     try {
       const { encounter } = await apiClient.get<{ encounter: EncounterView | null }>(encounterPath(campaignId));
-      get().applyEncounter(encounter);
+      if (stillActive(campaignId)) get().applyEncounter(encounter);
     } catch (err) {
-      set({ error: errorText(err, 'Failed to load the encounter') });
+      if (stillActive(campaignId)) set({ error: errorText(err, 'Failed to load the encounter') });
     }
   },
 
@@ -258,10 +279,14 @@ export const useCombatStore = create<CombatState>((set, get) => ({
     }
   },
 
-  damageNpc: async (campaignId, id, amount) => {
-    const c = get().combatants.find((n) => n.id === id);
-    if (!c) return;
-    await get().patchCombatant(campaignId, id, { hp_current: Math.max(0, Math.min(c.hp.max, c.hp.current - amount)) });
+  damageNpc: async (campaignId, id, hit) => {
+    try {
+      return await apiClient.post<CombatResult>(
+        `${combatantPath(campaignId, id)}/damage`, npcDamageBody(hit.amount, hit.target, hit.attackKind),
+      );
+    } finally {
+      if (stillActive(campaignId)) await get().fetchEncounter(campaignId);
+    }
   },
 
   healNpc: async (campaignId, id, amount) => {

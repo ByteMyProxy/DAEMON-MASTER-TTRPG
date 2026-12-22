@@ -40,6 +40,7 @@ import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/deriv
 import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
 import { parseJsonObject, ownValue } from '../../../shared/utils/rawObject.js';
 import { EncounterService } from './EncounterService.js';
+import type { NpcHitUpdate } from './EncounterService.js';
 import { buildAppliedModifiers, resolveSkillRoll } from '../rolls/modifierPipeline.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 import { combineTerms, sumModifiers } from '../../../shared/dice/modifiers.js';
@@ -143,6 +144,13 @@ function parseWeaponDamage(damage: string | undefined): { count: number; sides: 
     throw new ValidationError('Dice count must be 1-20 and sides must be 2-12');
   }
   return { count, sides };
+}
+
+/** A typed damage amount as a hit: with a location an attack hit (default ranged), else direct damage (#472, #655). */
+function manualHit(amount: number, location?: 'head' | 'body', attackKind?: AttackKind): HitInput {
+  return location !== undefined
+    ? { kind: 'attack', damage: { amount }, location, attackKind: attackKind ?? 'ranged' }
+    : { kind: 'direct', damage: { amount } };
 }
 
 /** The wound state of an encounter row (#470): from its HP; null when the row has none. */
@@ -843,37 +851,15 @@ export class CombatService {
         if (npcJammed) common.weapon_jammed = true;
         if (!r.dice) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
-        const sources = npcArmorSources(target.armor);
-        const out = this.applyHit(
-          { hp: target.hp, sources, injuries: target.critical_injuries, deathSavePenalty: target.death_save_penalty },
-          { kind: 'attack', damage: { rolls: r.dice.rolls, sides: dmg.sides }, location, attackKind },
-          rng,
-        );
-        const armor = { head: { ...target.armor.head }, body: { ...target.armor.body } };
-        if (out.ablate) armor[location].current = out.damage.sp_after_ablation;
-        const damage: DamageBreakdown = {
-          ...out.damage,
-          armor_source: null,
-          ablated: out.ablate
-            ? [{ inventory_id: null, name: 'Armor', sp_before: out.damage.armor_sp, sp_after: out.damage.sp_after_ablation }]
-            : [],
-        };
+        const applied = this.npcHit(target, { kind: 'attack', damage: { rolls: r.dice.rolls, sides: dmg.sides }, location, attackKind }, rng);
         const result: CombatResult = {
           ...common,
-          damage,
-          hp_after: out.hpAfter,
-          critical_injury: out.injury ? { ...out.injury } : undefined,
-          death_save_required: out.hpAfter <= 0,
+          damage: applied.damage,
+          hp_after: applied.out.hpAfter,
+          critical_injury: applied.out.injury ? { ...applied.out.injury } : undefined,
+          death_save_required: applied.out.hpAfter <= 0,
         };
-        return {
-          result,
-          update: {
-            hp_current: out.hpAfter,
-            armor,
-            critical_injuries: out.injury ? [...target.critical_injuries, out.injury] : target.critical_injuries,
-            death_save_penalty: out.deathSavePenaltyAfter,
-          },
-        };
+        return { result, update: applied.update };
       }, this.beforeUnit ? () => this.beforeUnit?.('npc') : undefined);
     }
 
@@ -986,9 +972,7 @@ export class CombatService {
       };
     }
 
-    const hit: HitInput = location !== undefined
-      ? { kind: 'attack', damage: { amount }, location, attackKind: opts.attackKind ?? 'ranged' }
-      : { kind: 'direct', damage: { amount } };
+    const hit = manualHit(amount, location, opts.attackKind);
     let result: CombatResult | undefined;
 
     await updateJson<WorldState>(
@@ -1015,6 +999,66 @@ export class CombatService {
     );
 
     return result!;
+  }
+
+  /**
+   * One hit on an NPC row (#655: the one place, for attacks and GM-entered damage): the shared `applyHit` over the row's
+   * armor, plus the columns to write. Writes nothing. A row with unreadable HP -> 409 (never a default, #252).
+   */
+  private npcHit(target: CombatantView, hit: HitInput, rng?: RngFn): { out: HitOutcome; damage: DamageBreakdown; update: NpcHitUpdate } {
+    if (target.hp === null) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_STAT_MISSING);
+    const out = this.applyHit(
+      {
+        hp: target.hp, sources: npcArmorSources(target.armor), injuries: target.critical_injuries,
+        deathSavePenalty: target.death_save_penalty,
+      },
+      hit,
+      rng,
+    );
+    const armor = { head: { ...target.armor.head }, body: { ...target.armor.body } };
+    const ablates = out.ablate && hit.kind === 'attack';
+    if (ablates) armor[hit.location].current = out.damage.sp_after_ablation;
+    return {
+      out,
+      damage: {
+        ...out.damage,
+        armor_source: null,
+        ablated: ablates
+          ? [{ inventory_id: null, name: 'Armor', sp_before: out.damage.armor_sp, sp_after: out.damage.sp_after_ablation }]
+          : [],
+      },
+      update: {
+        hp_current: out.hpAfter,
+        armor,
+        critical_injuries: out.injury ? [...target.critical_injuries, out.injury] : target.critical_injuries,
+        death_save_penalty: out.deathSavePenaltyAfter,
+      },
+    };
+  }
+
+  /**
+   * GM-entered damage on an NPC of the active encounter (#655), with the `applyDamage` rules: a location makes it an
+   * attack hit (SP, ablation, head x2, `attackKind`), none makes it direct damage. One transaction; never sets
+   * `defeated`, and a defeated row can still be damaged (`/attack` refuses one). Player row -> 409 PLAYER_LOCKED.
+   */
+  async applyNpcDamage(
+    campaignId: string, combatantId: string, amount: number, location?: 'head' | 'body', attackKind?: AttackKind, rng?: RngFn,
+  ): Promise<CombatResult> {
+    await this.validateCampaign(campaignId);
+    return this.encounters.withActiveNpc(campaignId, combatantId, (target) => {
+      const { out, damage, update } = this.npcHit(target, manualHit(amount, location, attackKind), rng);
+      const result: CombatResult = {
+        attack: { hit: true, rollResult: 0, dv: 0, critical: false },
+        target_id: target.id,
+        target_kind: 'npc',
+        damage,
+        hp_before: target.hp?.current ?? 0,
+        hp_after: out.hpAfter,
+        critical_injury: out.injury ? { ...out.injury } : undefined,
+        death_save_required: out.hpAfter <= 0,
+      };
+      return { result, update };
+    });
   }
 
   async heal(campaignId: string, amount: number): Promise<HealResult> {

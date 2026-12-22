@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCombatStore, queueRows } from '@/state/combatStore';
-import type { CombatActionResult, CombatantPatch, NewNpcInput } from '@/state/combatStore';
+import type { CombatActionResult, CombatantPatch, NewNpcInput, NpcDamageInput } from '@/state/combatStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -44,12 +44,43 @@ import {
   stabilizeDvFor, treatmentChoice, weaponAttackSkill, weaponChoiceLabel, weaponChoices, weaponSkillNotice, woundLabel,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
-import { damageRequestBody, damageResultText } from '@/lib/damageText';
+import { DAMAGE_AMOUNT_ERROR, damageRequestBody, damageResultText, parseDamageAmount } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
 
 // CyberpunkCharacter.weapons is (string | CharacterWeapon)[] — type guard required
 function isCharacterWeapon(w: string | CharacterWeapon): w is CharacterWeapon {
   return typeof w === 'object' && w !== null && 'name' in w;
+}
+
+/** Location choice of a typed damage amount (Damage tab, NPC tracker). */
+function DamageTargetSelect({ value, onChange, label, disabled }: {
+  value: DamageTarget; onChange: (v: DamageTarget) => void; label: string; disabled?: boolean;
+}) {
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as DamageTarget)} disabled={disabled}>
+      <SelectTrigger className="w-44" aria-label={label}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="body">Body</SelectItem>
+        <SelectItem value="head">Head (aimed, x2 after SP)</SelectItem>
+        <SelectItem value="direct">Direct (ignores armor)</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+function AttackKindSelect({ value, onChange, label, disabled }: {
+  value: AttackKind; onChange: (v: AttackKind) => void; label: string; disabled?: boolean;
+}) {
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as AttackKind)} disabled={disabled}>
+      <SelectTrigger className="w-32" aria-label={label}><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {ATTACK_KINDS.map((k) => (
+          <SelectItem key={k} value={k}>{ATTACK_KIND_LABELS[k]}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
 }
 
 /** Integer in [min, max] parsed from a text input, or null. */
@@ -580,10 +611,9 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
   const [dsError, setDsError] = useState<string | null>(null);
 
   const handleDamage = async () => {
-    const trimmed = damageAmt.trim();
-    const parsed = /^\d{1,4}$/.test(trimmed) ? Number(trimmed) : NaN;
-    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
-      setDamageError('Enter a whole damage amount from 1 to 1000');
+    const parsed = parseDamageAmount(damageAmt);
+    if (parsed === null) {
+      setDamageError(DAMAGE_AMOUNT_ERROR);
       return;
     }
     setDamageError(null);
@@ -860,24 +890,10 @@ export function SupportActionsPanel({ campaignId, characterName, status, setLast
                   className="w-24"
                 />
                 {!(interposeShield && canInterpose) && (
-                  <Select value={damageLocation} onValueChange={(v) => setDamageLocation(v as DamageTarget)}>
-                    <SelectTrigger className="w-44" aria-label="Damage location"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="body">Body</SelectItem>
-                      <SelectItem value="head">Head (aimed, x2 after SP)</SelectItem>
-                      <SelectItem value="direct">Direct (ignores armor)</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <DamageTargetSelect value={damageLocation} onChange={setDamageLocation} label="Damage location" />
                 )}
                 {!(interposeShield && canInterpose) && damageLocation !== 'direct' && (
-                  <Select value={damageKind} onValueChange={(v) => setDamageKind(v as AttackKind)}>
-                    <SelectTrigger className="w-32" aria-label="Attack kind"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {ATTACK_KINDS.map((k) => (
-                        <SelectItem key={k} value={k}>{ATTACK_KIND_LABELS[k]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <AttackKindSelect value={damageKind} onChange={setDamageKind} label="Attack kind" />
                 )}
                 <Button onClick={handleDamage} disabled={damageLoading} variant="destructive">
                   {damageLoading ? '…' : 'Apply'}
@@ -1155,7 +1171,7 @@ interface InitiativeTrackerProps {
   rollInitiative: (campaignId: string) => Promise<void>;
   addNpc: (campaignId: string, input: NewNpcInput) => Promise<boolean>;
   removeNpc: (campaignId: string, id: string) => Promise<void>;
-  damageNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
+  damageNpc: (campaignId: string, id: string, hit: NpcDamageInput) => Promise<CombatResult>;
   healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
   addLogEntry: (entry: string) => void;
@@ -1189,7 +1205,18 @@ const NPC_DIALOG_QUALITY_FIELDS: ReadonlyArray<{ key: 'rangedQuality' | 'meleeQu
   { key: 'meleeQuality', label: 'Melee weapon quality' },
 ];
 
-function InitiativeTracker({
+/** #655: the open NPC damage form (one at a time). */
+interface NpcDamageForm {
+  id: string;
+  name: string;
+  amount: string;
+  target: DamageTarget;
+  attackKind: AttackKind;
+  error: string | null;
+}
+
+/** Exported for its component test. */
+export function InitiativeTracker({
   campaignId, character, encounter, rollInitiative, addNpc, removeNpc, damageNpc, healNpc,
   patchCombatant, addLogEntry, nextTurn, startCombat, endCombat,
 }: InitiativeTrackerProps) {
@@ -1198,6 +1225,15 @@ function InitiativeTracker({
   const [fields, setFields] = useState<NpcDialogFields>(EMPTY_NPC_DIALOG);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  // #655: `hitRequest` numbers the requests, so an answer from before a campaign switch changes nothing here
+  const [damageForm, setDamageForm] = useState<NpcDamageForm | null>(null);
+  const [damagePending, setDamagePending] = useState(false);
+  const hitRequest = useRef(0);
+  useEffect(() => () => {
+    hitRequest.current += 1;
+    setDamageForm(null);
+    setDamagePending(false);
+  }, [campaignId]);
   const setField = (key: keyof NpcDialogFields, value: string) => setFields((f) => ({ ...f, [key]: value }));
 
   // #469: the server owns the queue, the round and the active turn; rows are derived here, never in a selector
@@ -1213,6 +1249,34 @@ function InitiativeTracker({
     if (rolled && rolled.initiative !== null) {
       addLogEntry(`Initiative: ${(character?.name ?? rolled.name).slice(0, 100)} rolled ${rolled.initiative}`);
     }
+  };
+
+  // #655: the typed hit goes through the server's hit function (SP, ablation, injuries), never a client HP write
+  const handleNpcDamage = async () => {
+    if (!campaignId || !damageForm || damagePending) return;
+    const { id, name, target, attackKind } = damageForm;
+    const amount = parseDamageAmount(damageForm.amount);
+    if (amount === null) { setDamageForm({ ...damageForm, error: DAMAGE_AMOUNT_ERROR }); return; }
+    const request = ++hitRequest.current;
+    setDamageForm({ ...damageForm, error: null });
+    setDamagePending(true);
+    let line: string | null = null;
+    let refusal = '';
+    try {
+      line = damageResultText(await damageNpc(campaignId, id, { amount, target, attackKind }), name);
+    } catch (err) {
+      refusal = err instanceof Error ? err.message : 'Damage failed';
+    }
+    if (request !== hitRequest.current) return;
+    setDamagePending(false);
+    if (line !== null) {
+      addLogEntry(line);
+      setDamageForm(null);
+      return;
+    }
+    const rowLeft = useCombatStore.getState().encounter?.combatants.some((c) => c.id === id) === true;
+    if (!rowLeft) addLogEntry(`${name.slice(0, 100)}: ${refusal}`);
+    setDamageForm((f) => (rowLeft && f ? { ...f, error: refusal } : null));
   };
 
   // Max SP per NPC row
@@ -1340,10 +1404,11 @@ function InitiativeTracker({
             return (
               <div
                 key={c.id}
-                className={`rounded border p-2 text-sm flex items-center gap-3 ${
+                className={`rounded border p-2 text-sm space-y-2 ${
                   c.defeated ? 'opacity-50' : ''
                 } ${isActive ? 'border-neon-green ring-1 ring-neon-green' : 'border-border'}`}
               >
+              <div className="flex items-center gap-3">
                 <span
                   className="w-8 text-xs text-muted-foreground font-mono shrink-0"
                   title={c.tie_breaks.length > 0 ? `Tie-break rolls: ${c.tie_breaks.join(', ')}` : undefined}
@@ -1378,13 +1443,18 @@ function InitiativeTracker({
                     <Button
                       size="sm" variant="ghost"
                       className="h-6 w-6 p-0 text-danger hover:text-danger"
-                      onClick={() => { void damageNpc(campaignId, c.id, 1); addLogEntry(`${c.name.slice(0, 100)} took 1 damage (HP ${c.hp.current} → ${Math.max(0, c.hp.current - 1)})`); }}
+                      onClick={() => setDamageForm(damageForm?.id === c.id
+                        ? null
+                        : { id: c.id, name: c.name, amount: '', target: 'body', attackKind: 'ranged', error: null })}
+                      disabled={damagePending}
+                      aria-expanded={damageForm?.id === c.id}
                       aria-label={`Damage ${c.name}`}
                     >−</Button>
                     <Button
                       size="sm" variant="ghost"
                       className="h-6 w-6 p-0 text-neon-green hover:text-neon-green"
                       onClick={() => { void healNpc(campaignId, c.id, 1); addLogEntry(`${c.name.slice(0, 100)} healed 1 HP (HP ${c.hp.current} → ${Math.min(c.hp.max, c.hp.current + 1)})`); }}
+                      disabled={damagePending && damageForm?.id === c.id}
                       aria-label={`Heal ${c.name}`}
                     >+</Button>
                     <Button
@@ -1402,6 +1472,39 @@ function InitiativeTracker({
                     >✕</Button>
                   </div>
                 )}
+              </div>
+              {!isPlayer && campaignId && damageForm?.id === c.id && (
+                <form
+                  className="space-y-1"
+                  aria-label={`Damage to ${c.name}`}
+                  onSubmit={(e) => { e.preventDefault(); void handleNpcDamage(); }}
+                >
+                  <div className="flex flex-wrap gap-2">
+                    <Input
+                      value={damageForm.amount}
+                      onChange={(e) => { const amount = e.target.value; setDamageForm((f) => (f ? { ...f, amount } : f)); }}
+                      placeholder="Amount"
+                      aria-label="NPC damage amount"
+                      className="w-24"
+                      disabled={damagePending}
+                      autoFocus
+                    />
+                    <DamageTargetSelect
+                      value={damageForm.target} label="NPC damage location" disabled={damagePending}
+                      onChange={(target) => setDamageForm((f) => (f ? { ...f, target } : f))}
+                    />
+                    {damageForm.target !== 'direct' && (
+                      <AttackKindSelect
+                        value={damageForm.attackKind} label="NPC damage attack kind" disabled={damagePending}
+                        onChange={(attackKind) => setDamageForm((f) => (f ? { ...f, attackKind } : f))}
+                      />
+                    )}
+                    <Button type="submit" variant="destructive" disabled={damagePending}>{damagePending ? '…' : 'Apply'}</Button>
+                    <Button type="button" variant="outline" disabled={damagePending} onClick={() => setDamageForm(null)}>Cancel</Button>
+                  </div>
+                  {damageForm.error && <p className="text-danger text-sm" role="alert">{damageForm.error}</p>}
+                </form>
+              )}
               </div>
             );
           })}
