@@ -3,7 +3,7 @@ import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
   armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
-  weaponChoices, weaponChoiceLabel, effectiveStatLine,
+  weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
   rollInitiativeBlocker, npcAttackLine,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
@@ -11,8 +11,8 @@ import { weaponAttackSkill } from './combatHelpers';
 import { weaponRowFacts } from '@shared/combat/derivedStats';
 import { SYN_WEAPON_EXOTIC } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CombatResult, CombatStatus, CombatantView, EncounterView, InventoryWeaponStatus } from '@shared/types/combat';
-import type { ActiveCriticalInjury, CyberpunkCharacter } from '@shared/types/character';
-import type { CriticalInjuryRecord } from '@shared/types/gamedata';
+import type { ActiveCriticalInjury, CharacterWeapon, CyberpunkCharacter } from '@shared/types/character';
+import type { CriticalInjuryRecord, Weapon } from '@shared/types/gamedata';
 
 function char(partial: Partial<CyberpunkCharacter>): CyberpunkCharacter {
   return { name: 'V', role: 'Solo', ...partial } as CyberpunkCharacter;
@@ -431,5 +431,40 @@ describe('Attack form with a resolved exotic (#475)', () => {
     const facts = weaponRowFacts(null, { name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light' });
     expect(attackKindOptions(facts.skill, true, 0, facts.kind)).toEqual(['melee', 'brawling']);
     expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
+  });
+});
+
+describe('legacyWeaponFacts (#663)', () => {
+  const stored = (over: Partial<CharacterWeapon> = {}): CharacterWeapon =>
+    ({ name: '[EXAMPLE] Glow Thing', type: 'exotic', damage: '6d6', equipped: true, ...over });
+  const row = (over: Partial<Weapon> = {}): Weapon =>
+    ({ name: '[EXAMPLE] Glow Thing', type: 'exotic', cost: 60, availability: 'premium', ...over });
+
+  it('an exotic with a melee class and no skill is a melee weapon', () => {
+    const facts = legacyWeaponFacts(stored(), row({ damage: '1d6', melee_class: 'light' }));
+    expect(facts).toEqual({ type: 'melee', damage: '1d6' });
+    expect(attackKindOptions(facts.skill, true, 0, facts.type)).toEqual(['melee', 'brawling']);
+    expect(weaponAttackSkill('melee', facts.skill)).toBe('Melee Weapon');
+  });
+
+  it('the damage and skill of the catalog row win over the stored weapon', () => {
+    expect(legacyWeaponFacts(stored({ type: 'melee' }), row({ damage: '2d6', skill: 'Handgun' })))
+      .toEqual({ type: 'ranged', damage: '2d6', skill: 'Handgun' });
+  });
+
+  it('without a catalog row the stored damage and type count', () => {
+    expect(legacyWeaponFacts(stored({ type: 'ranged' }), undefined)).toEqual({ type: 'ranged', damage: '6d6' });
+    expect(legacyWeaponFacts(stored(), undefined)).toEqual({ type: 'exotic', damage: '6d6' });
+    expect(legacyWeaponFacts(stored({ damage: '' }), undefined)).toEqual({ type: 'exotic' });
+  });
+
+  it('a catalog row without damage is flagged; the stored dice never rescue it', () => {
+    expect(legacyWeaponFacts(stored(), row())).toEqual({ type: 'exotic', damage_missing: true });
+  });
+
+  it('the label shows the damage, that there is none, or only the name', () => {
+    expect(legacyWeaponLabel('[EXAMPLE] A', { damage: '2d6' })).toBe('[EXAMPLE] A (2d6)');
+    expect(legacyWeaponLabel('[EXAMPLE] A', { damage_missing: true })).toBe('[EXAMPLE] A · No damage');
+    expect(legacyWeaponLabel('[EXAMPLE] A', {})).toBe('[EXAMPLE] A');
   });
 });
