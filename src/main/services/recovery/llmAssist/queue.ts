@@ -1,5 +1,6 @@
 // #332 (plan .omc/02_plans/resolved/issue-332.md Phase 4; milestone S1-S3, L1, L3-L5, REQUIRED items 1 and 3): the
-// background queue that asks the Claude CLI once per eligible region, caches the guarded answer, and applies cached
+// background queue that asks the Claude CLI for each eligible region (at most twice more after a guard rejection, #673),
+// caches the guarded answer, and applies cached
 // accepted answers live (`applyAcceptedAnswers`). One FIFO with per-doc coalescing (like `scheduleMapPass`); nothing
 // runs until startup Phase L opens the gate. Every timer is `.unref()`'d and tracked; `_resetRegionAssistForTests`
 // clears them and aborts the controller passed to the detached classification. Logs are fixed lines only.
@@ -16,6 +17,7 @@ import {
   LLM_ASSIST_BACKOFF_MS,
   LLM_ASSIST_BUSY_RETRIES,
   LLM_ASSIST_GM_QUIET_MS,
+  LLM_ASSIST_GUARD_REASKS,
   LLM_ASSIST_MAX_ATTEMPTS,
   LLM_ASSIST_MIN_LINES,
   LLM_ASSIST_NOT_JSON_PAUSE,
@@ -90,6 +92,11 @@ let timers = new Set<NodeJS.Timeout>();
 let classifying = new Set<Promise<void>>();
 /** Per region (`docId\0regionId`): CLI throws so far. */
 let attempts = new Map<string, number>();
+/**
+ * #673: per content hash, answers the guard rejected so far; `rejected` is cached once it passes `LLM_ASSIST_GUARD_REASKS`.
+ * In memory: a restart forgets it. A CLI error or prose neither adds to it nor resets it (#436: recovery keeps attempts).
+ */
+let guardRejections = new Map<string, number>();
 /** Per doc: no asks before this time (a backoff timer re-schedules it). */
 let backoffUntil = new Map<string, number>();
 let backoffTimers = new Map<string, NodeJS.Timeout>();
@@ -356,7 +363,12 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
   );
   // B4: the only lines_json read of an ask, one row at a time.
   const readRegion = database.prepare('SELECT lines_json, bbox_json FROM document_picture_regions WHERE document_id = ? AND id = ?');
-  for (const r of rows) {
+  // #673: a region the guard rejected goes to the end, so every region gets its first ask before any gets another one.
+  const rejections = (hash: string): number => guardRejections.get(hash) ?? 0;
+  const work = [...rows].sort((a, b) => rejections(a.contentHash) - rejections(b.contentHash));
+  // Indexed: `work` grows by the re-asks. Each goes through the whole body again (pauses, `docLive`, caps).
+  for (let i = 0; i < work.length; i++) {
+    const r = work[i];
     if (myGen !== gen) return 'drop';
     if (cliUnavailable) return 'apply';
     if (answered.get(r.contentHash, PROMPT_VERSION, CLI_MODEL)) continue;
@@ -439,10 +451,19 @@ async function askRegions(doc: { id: string; name: string }, flags: { paused: bo
     flushHeld(database);
     if (!docLive(database, doc.id, doc.name)) return 'drop';
     const g = guardAnswer(parsed, lines);
+    if (!g.ok) {
+      const n = rejections(r.contentHash) + 1;
+      if (n <= LLM_ASSIST_GUARD_REASKS) {
+        guardRejections.set(r.contentHash, n);
+        work.push(r);
+        continue;
+      }
+    }
     // #397: the captions (whole original lines, `safeCell`) go above the table.
     const markdown = g.ok ? [...g.captions.map(safeCell), ...tableLines(g.header, g.rows)].join('\n') : null;
     if (g.ok && markdown !== null && markdown.length <= LLM_ASSIST_ANSWER_MAX_CHARS) insertAnswer(database, r.contentHash, 'accepted', markdown, null);
     else insertAnswer(database, r.contentHash, 'rejected', null, g.ok ? 'too_large' : g.reason);
+    guardRejections.delete(r.contentHash); // after the insert: a failed write never renews the tries
   }
   return 'apply';
 }
@@ -749,6 +770,7 @@ export function _resetRegionAssistForTests(): void {
   timers = new Set();
   classifying = new Set();
   attempts = new Map();
+  guardRejections = new Map();
   backoffUntil = new Map();
   backoffTimers = new Map();
   capSkipped = new Set();

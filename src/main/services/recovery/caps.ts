@@ -198,6 +198,8 @@ export const LLM_ASSIST_POLL_MS = 600_000;
 export const LLM_ASSIST_GM_QUIET_MS = 120_000;
 /** `complete()` throws per region before it is cached `failed/cli_error`. */
 export const LLM_ASSIST_MAX_ATTEMPTS = 3;
+/** #673: more asks of a region whose answer the guard rejected, before `rejected` is cached (3 asks in all). */
+export const LLM_ASSIST_GUARD_REASKS = 2;
 /** Back-off before the 2nd and 3rd attempt (each <= 30 min). */
 export const LLM_ASSIST_BACKOFF_MS: readonly number[] = Object.freeze([60_000, 240_000]);
 /** First cooldown of the `cli_unavailable` probe (#416); doubled after every probe that reaches the CLI. */

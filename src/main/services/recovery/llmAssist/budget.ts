@@ -5,6 +5,7 @@
 // a per-run call ceiling and a per-day call budget reserved all or nothing before any call.
 import type Database from 'better-sqlite3';
 
+/** Counts every ask, so a guard-rejected region can use up to 1 + `LLM_ASSIST_GUARD_REASKS` of them (#673). */
 export const DEFAULT_MAX_ASKS_PER_DOC = 600;
 export const DEFAULT_MAX_ASKS_PER_DAY = 400;
 /** Upper clamp of a configured cap. */
