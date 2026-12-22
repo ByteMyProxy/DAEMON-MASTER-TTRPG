@@ -197,6 +197,8 @@ export interface InventoryWeaponStatus {
   inventory_id: string;
   name: string;
   damage?: string;
+  /** #662: the catalog lists it without damage dice, so an attack is refused. */
+  damage_missing?: true;
   skill?: string;
   kind?: 'ranged' | 'melee';
   quality: 'poor' | 'standard' | 'excellent';

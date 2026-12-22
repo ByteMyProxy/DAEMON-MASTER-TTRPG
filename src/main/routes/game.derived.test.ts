@@ -20,6 +20,9 @@ const GLOW_KNIFE = {
   name: '[EXAMPLE] Glow Knife', type: 'exotic', damage: '1d6', melee_class: 'light', counterpart: '[EXAMPLE] Light Blade',
   cost: 60, availability: 'premium', quality: 'average', description: '[EXAMPLE] invented weapon.',
 };
+const { damage: _damage, skill: _skill, counterpart: _counterpart, ...EXOTIC_BASE } = SYN_WEAPON_EXOTIC;
+/** #662: a catalog weapon without damage dice, skill or class. */
+const SPARK_GLOVE = { ...EXOTIC_BASE, name: '[EXAMPLE] Spark Glove' };
 const STEEL_HELM = {
   name: '[EXAMPLE] Steel Helm', sp: 12, penalty: -4, covers: ['head'], cost: 500, availability: 'expensive',
   description: '[EXAMPLE] invented armor.',
@@ -27,7 +30,7 @@ const STEEL_HELM = {
 
 beforeAll(() => {
   writeSyntheticCore(path.join(getDataDir(), 'expansions'), {
-    weapons: [...SYNTHETIC_CORE.weapons, JUNK_PISTOL, SYN_WEAPON_EXOTIC, GLOW_KNIFE],
+    weapons: [...SYNTHETIC_CORE.weapons, JUNK_PISTOL, SYN_WEAPON_EXOTIC, GLOW_KNIFE, SPARK_GLOVE],
     armor: [...SYNTHETIC_CORE.armor, STEEL_HELM],
   });
   gameDataService.reloadGameData();
@@ -213,6 +216,48 @@ describe('POST /api/game/attack with an inventory weapon (#470)', () => {
     const melee = await request(app).post('/api/game/attack').send({ ...base, weapon_inventory_id: pistol, attack_kind: 'melee' });
     expect(melee.status).toBe(400);
     expect(melee.body).toEqual({ error: WEAPON_ERRORS.MISMATCH });
+  });
+
+  it('#662: a catalog weapon without damage cannot attack, with or without a client damage; Brawling still works', async () => {
+    const { campaignId, characterId } = await campaign();
+    const { encounterId, playerId, npcId } = await fight(campaignId);
+    const glove = insertRow(characterId!, 'weapons', SPARK_GLOVE, { damage: '6d6' });
+    const base = { campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId };
+    const before = itemData(glove);
+    const npcRow = () => db.getDatabase().prepare('SELECT * FROM encounter_combatants WHERE id = ?').get(npcId);
+    const npcBefore = npcRow();
+    for (const body of [
+      { attack_kind: 'melee' }, { attack_kind: 'melee', weapon_damage: '6d6' },
+      { attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 15 },
+      { attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 15, weapon_damage: '6d6' },
+    ]) {
+      const res = await request(app).post('/api/game/attack').send({ ...base, ...body, weapon_inventory_id: glove });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: WEAPON_ERRORS.NO_DAMAGE });
+    }
+    expect(npcRow()).toEqual(npcBefore);
+    expect(itemData(glove)).toBe(before);
+
+    const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    const row = (status.body.weapons as Array<Record<string, unknown>>).find(w => w.inventory_id === glove)!;
+    expect(row.damage_missing).toBe(true);
+    expect(row).not.toHaveProperty('damage');
+
+    const brawl = await request(app).post('/api/game/attack').send({ ...base, attack_kind: 'brawling', weapon_damage: '2d6' });
+    expect(brawl.status).toBe(200);
+  });
+
+  it('#662: a weapon that is not in the catalog keeps the free damage entry', async () => {
+    const { campaignId, characterId } = await campaign();
+    const { encounterId, playerId, npcId } = await fight(campaignId);
+    const heirloom = insertRow(characterId!, 'weapons', { name: '[EXAMPLE] Heirloom' });
+    const res = await request(app).post('/api/game/attack').send({
+      campaign_id: campaignId, encounter_id: encounterId, attacker_id: playerId, target_id: npcId,
+      attack_kind: 'ranged', weapon_skill: 'Handgun', dv: 15, weapon_damage: '3d6', weapon_inventory_id: heirloom,
+    });
+    expect(res.status).toBe(200);
+    const status = await request(app).get(`/api/game/combat-status/${campaignId}`);
+    expect((status.body.weapons as Array<Record<string, unknown>>)[0]).not.toHaveProperty('damage_missing');
   });
 
   it('the row decides: damage/skill omitted, body weapon_quality ignored, wound term applied', async () => {

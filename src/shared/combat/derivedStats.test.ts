@@ -117,9 +117,11 @@ describe('weaponRowFacts (#470)', () => {
     expect(weaponRowFacts(null, null)).toEqual({ quality: 'standard' });
   });
 
-  it('a catalog field that is missing falls back to the row', () => {
+  it('a missing catalog quality falls back to the row; damage never does (#662)', () => {
     expect(weaponRowFacts({ quality: 'poor', damage: '3d6' }, { name: '[EXAMPLE] Thing', skill: 'Archery' }))
-      .toEqual({ quality: 'poor', damage: '3d6', skill: 'Archery', kind: 'ranged' });
+      .toEqual({ quality: 'poor', damage_missing: true, skill: 'Archery', kind: 'ranged' });
+    expect(weaponRowFacts({ quality: 'poor', damage: '3d6' }, { name: '[EXAMPLE] Thing', damage: '2d6', skill: 'Archery' }))
+      .toEqual({ quality: 'poor', damage: '2d6', skill: 'Archery', kind: 'ranged' });
   });
 });
 
@@ -141,7 +143,7 @@ describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
     const stale = { skill: 'Handgun', damage: '9d9', quality: 'excellent', type: 'ranged' };
     expect(weaponRowFacts(stale, GLOW_KNIFE)).toEqual({ quality: 'excellent', damage: '1d6', kind: 'melee' });
     const noDamage = { name: '[EXAMPLE] Glow Thing', type: 'exotic' };
-    expect(weaponRowFacts(stale, noDamage)).toEqual({ quality: 'excellent', damage: '9d9' });
+    expect(weaponRowFacts(stale, noDamage)).toEqual({ quality: 'excellent', damage_missing: true });
     // without a catalog row, item_data still decides
     expect(weaponRowFacts(stale, null)).toEqual({ quality: 'excellent', damage: '9d9', skill: 'Handgun', kind: 'ranged' });
   });
@@ -152,10 +154,16 @@ describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
     expect(weaponRowFacts(null, { name: 'x', type: 'exotic', melee_class: 'huge' }).kind).toBeUndefined();
   });
 
-  it('an exotic with no damage still has none (#470 free-damage path unchanged)', () => {
-    const facts = weaponRowFacts(null, { name: '[EXAMPLE] Spark Glove', type: 'exotic' });
-    expect(facts.damage).toBeUndefined();
-    expect(facts).toEqual({ quality: 'standard' });
+  it('a catalog weapon with no damage dice is flagged (#662)', () => {
+    const glove = { name: '[EXAMPLE] Spark Glove', type: 'exotic' };
+    expect(weaponRowFacts(null, glove)).toEqual({ quality: 'standard', damage_missing: true });
+    expect(weaponRowFacts(null, { ...glove, damage: 'special' })).toEqual({ quality: 'standard', damage_missing: true });
+    expect(weaponRowFacts(null, { ...glove, damage: '3d6' })).toEqual({ quality: 'standard', damage: '3d6' });
+  });
+
+  it('a row that is not in the catalog is never flagged (#662)', () => {
+    expect(weaponRowFacts({ damage: '3d6' }, null)).toEqual({ quality: 'standard', damage: '3d6' });
+    expect(weaponRowFacts({ name: '[EXAMPLE] Heirloom' }, null)).toEqual({ quality: 'standard' });
   });
 });
 

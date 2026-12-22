@@ -284,6 +284,9 @@ describe('inventory weapons and derived STATs (#470)', () => {
     expect(weaponChoiceLabel(row({}))).toBe('[EXAMPLE] Pistol (2d6)');
     expect(weaponChoiceLabel(row({ quality: 'poor', jammed: true }))).toBe('[EXAMPLE] Pistol (2d6) · Poor · Jammed');
     expect(weaponChoiceLabel(row({ quality: 'excellent', damage: undefined }))).toBe('[EXAMPLE] Pistol · Excellent');
+    // #662: the catalog lists the weapon without damage dice
+    expect(weaponChoiceLabel(row({ quality: 'poor', jammed: true, damage: undefined, damage_missing: true })))
+      .toBe('[EXAMPLE] Pistol · Poor · No damage · Jammed');
   });
 
   it('effectiveStatLine names the base, the armor penalty and the wound', () => {

@@ -467,12 +467,13 @@ export class CombatService {
 
   /**
    * The player's weapon row for an attack (#470), synchronous (also run inside the attack unit): owned and equipped
-   * (`attackWeapon`), not jammed (409), its facts merged with the request (400 on a contradiction), and for a Poor
+   * (`attackWeapon`), not jammed (409), with damage dice when the catalog lists it (409, #662), its facts merged with the request (400 on a contradiction), and for a Poor
    * weapon the jam must fit the 4 KB item_data cap (409, checked before any roll).
    */
   private checkedWeaponRow(characterId: string, req: AttackRequest): { row: InventoryItem; weapon: AttackWeapon } {
     const { row, facts, jammed } = this.inventoryService.attackWeapon(characterId, req.weaponInventoryId as string);
     if (jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
+    if (facts.damage_missing) throw new ConflictError(WEAPON_ERRORS.NO_DAMAGE);
     const weapon = mergeWeaponFacts(facts, req);
     if (weapon.quality === 'poor' && !this.inventoryService.jamFits(row)) throw new ConflictError(WEAPON_ERRORS.JAM_TOO_LARGE);
     return { row, weapon };

@@ -16,7 +16,7 @@ import { InventoryService } from '../inventory/InventoryService.js';
 import { writeJsonAtomic } from '../../utils/json.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../shared/errors.js';
 import { ENCOUNTER_ERRORS, WEAPON_ERRORS } from '../../../shared/combat/combatants.js';
-import { SYNTHETIC_CORE, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -421,6 +421,24 @@ describe('in-unit authority (#470 A4)', () => {
     });
     const e = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, { weaponInventoryId: pistol }), seq([])));
     expect(e.message).toBe(WEAPON_ERRORS.JAMMED);
+    expect(npcHp(a.npc.id)).toBe(30);
+  });
+
+  it('#662: a catalog row that loses its damage inside the unit refuses with 409 and rolls nothing', async () => {
+    const a = await armed();
+    const pistol = weaponRow(a.characterId, STD_PISTOL);
+    const { damage: _damage, ...noDamage } = SYN_WEAPON_EXOTIC;
+    service = makeService({
+      beforeUnit: () => {
+        writeSyntheticCore(path.join(dir, 'expansions'), { weapons: [...SYNTHETIC_CORE.weapons, { ...noDamage, name: STD_PISTOL.name }] });
+        gameData.reloadGameData();
+      },
+    });
+    const e = await rejection(service.resolveAttack(a.campaignId, req(a.enc, a.player.id, a.npc.id, {
+      weaponInventoryId: pistol, weaponDamage: '2d6',
+    }), seq([])));
+    expect(e).toBeInstanceOf(ConflictError);
+    expect(e.message).toBe(WEAPON_ERRORS.NO_DAMAGE);
     expect(npcHp(a.npc.id)).toBe(30);
   });
 
