@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { useReputationStore } from '@/state/reputationStore';
@@ -12,10 +12,18 @@ import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
+import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
+import type { ArmorPenaltyRow } from '@shared/combat/derivedStats';
+import { woundState } from '@shared/combat/rules';
+import { snapshotCreationLookup } from '../create/compliance';
 
 interface OverviewTabProps {
   character: CyberpunkCharacter;
+  /** The character row whose inventory gives the armor penalty; absent when the campaign has none. */
+  characterId?: string;
 }
+
+const NO_ROWS: ArmorPenaltyRow[] = [];
 
 const STAT_NAMES: (keyof CharacterStats)[] = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'];
 
@@ -41,7 +49,7 @@ function heatColor(level: number | undefined): string {
   return 'text-[#00f0ff]';
 }
 
-export function OverviewTab({ character }: OverviewTabProps) {
+export function OverviewTab({ character, characterId }: OverviewTabProps) {
   const repStatus = useReputationStore((s) => s.status);
   const lifetimeEarned = usePlayerIpStore((s) => s.lifetimeEarned);
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id);
@@ -49,6 +57,28 @@ export function OverviewTab({ character }: OverviewTabProps) {
   const [roleUpgradeError, setRoleUpgradeError] = useState<string | null>(null);
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // #653: this character's own rows, never the shared inventoryStore (it holds one character for the whole app). Rows of
+  // another id are never used, so switching characters shows the base values until the new rows arrive.
+  const [inventory, setInventory] = useState<{ characterId: string; rows: ArmorPenaltyRow[] } | null>(null);
+  useEffect(() => {
+    setInventory(null);
+    if (!characterId) return;
+    let cancelled = false;
+    apiClient.get<{ items: ArmorPenaltyRow[] }>(`/api/inventory/${encodeURIComponent(characterId)}/items`)
+      .then(({ items }) => {
+        if (!cancelled) setInventory({ characterId, rows: items });
+      })
+      .catch(() => {
+        if (!cancelled) console.error('[overview] inventory request failed');
+      });
+    return () => { cancelled = true; };
+  }, [characterId]);
+  const armorRows = inventory !== null && inventory.characterId === characterId ? inventory.rows : NO_ROWS;
+  const armorPenalty = useMemo(
+    () => inventoryArmorPenalty(armorRows, snapshotCreationLookup()),
+    [armorRows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   async function handleUpgradeRoleAbility() {
     const currentRank = character.role_ability_rank ?? 0;
@@ -81,6 +111,7 @@ export function OverviewTab({ character }: OverviewTabProps) {
   const maxHp = hp?.max ?? 0;
   const hpPct = maxHp > 0 ? (currentHp / maxHp) * 100 : 0;
   const hpBarColor = getHpColor(hpPct);
+  const wound = Number.isFinite(hp?.current) && Number.isFinite(hp?.max) ? woundState(currentHp, maxHp) : null;
 
   return (
     <div className="space-y-2 pt-3">
@@ -91,8 +122,8 @@ export function OverviewTab({ character }: OverviewTabProps) {
         <div className="px-3 py-2">
           <div className="grid grid-cols-5 gap-1.5">
             {STAT_NAMES.map((stat) => {
-              // #471: EMP lowered by Humanity, base shown when it differs (armor display: #653)
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty: 0, humanity: character.humanity });
+              // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity });
               const value = shown.value ?? undefined;
               return (
                 <div key={stat as string} className="flex flex-col items-center border border-[#1a2a3a] py-2 px-1">

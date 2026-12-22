@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import {
   wornArmorPenalty,
   worstArmorPenalty,
+  inventoryArmorPenalty,
   effectiveStat,
   effectiveStats,
   weaponRowFacts,
@@ -155,5 +156,43 @@ describe('weaponRowFacts melee_class kind rule (#475, A9/S5)', () => {
     const facts = weaponRowFacts(null, { name: '[EXAMPLE] Spark Glove', type: 'exotic' });
     expect(facts.damage).toBeUndefined();
     expect(facts).toEqual({ quality: 'standard' });
+  });
+});
+
+describe('inventoryArmorPenalty (#653)', () => {
+  const VEST = { name: '[EXAMPLE] Heavy Vest', sp: 12, penalty: -2, covers: ['body'] };
+  const HELM = { name: '[EXAMPLE] Steel Helm', sp: 12, penalty: -4, covers: ['head'] };
+  const BOARD = { name: '[EXAMPLE] Riot Board', hp: 10, penalty: -5 };
+  const catalog = new Map<string, { item: Record<string, unknown>; catalogCategory: string }>([
+    [`armor:${VEST.name}`, { item: VEST, catalogCategory: 'armor' }],
+    [`armor:${HELM.name}`, { item: HELM, catalogCategory: 'armor' }],
+    ['gear:[EXAMPLE] Lead Box', { item: { name: '[EXAMPLE] Lead Box', penalty: -9 }, catalogCategory: 'gear' }],
+  ]);
+  const lookup = (key: string) => catalog.get(key);
+  const inv = (item_key: string, data: object, extra: { equipped?: number; item_category?: string } = {}) =>
+    ({ item_key, item_category: 'armor', item_data: JSON.stringify(data), equipped: 1, ...extra });
+
+  it('applies only the worst equipped worn penalty, once', () => {
+    expect(inventoryArmorPenalty([inv(`armor:${VEST.name}`, VEST), inv(`armor:${HELM.name}`, HELM)], lookup)).toBe(-4);
+    expect(inventoryArmorPenalty([], lookup)).toBe(0);
+  });
+
+  it('ignores unequipped, shield and non-armor rows', () => {
+    expect(inventoryArmorPenalty([
+      inv(`armor:${VEST.name}`, VEST),
+      inv(`armor:${HELM.name}`, HELM, { equipped: 0 }),
+      inv(`armor:${BOARD.name}`, BOARD),
+      inv('cyberware:[EXAMPLE] Skin Mesh', { penalty: -6 }, { item_category: 'cyberware' }),
+    ], lookup)).toBe(-2);
+  });
+
+  it('the live catalog row wins over item_data; an unknown or unpriced key uses item_data', () => {
+    expect(inventoryArmorPenalty([inv(`armor:${VEST.name}`, { ...VEST, penalty: -8 })], lookup)).toBe(-2);
+    expect(inventoryArmorPenalty([inv('unpriced:armor:[EXAMPLE] Old Plate', { sp: 9, penalty: -3 })], lookup)).toBe(-3);
+  });
+
+  it('a key naming another category gives no catalog facts', () => {
+    expect(inventoryArmorPenalty([inv('gear:[EXAMPLE] Lead Box', { sp: 5, penalty: -1 })], lookup)).toBe(-1);
+    expect(inventoryArmorPenalty([inv('gear:[EXAMPLE] Lead Box', { sp: 5 })], lookup)).toBe(0);
   });
 });
