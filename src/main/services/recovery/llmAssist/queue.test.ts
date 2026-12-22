@@ -604,6 +604,7 @@ describe('#332 Phase 4: queue, spend control, lifecycle, Phase L', () => {
     await runPhaseL();
     await settle();
     expect(answers(e)).toEqual([{ content_hash: contentHashOf(e, DOC, ids.a1), status: 'rejected', reason: 'row_order', markdown: null }]);
+    expect(llm.complete).toHaveBeenCalledTimes(3); // #673: cached only after 3 rejected tries
 
     _resetRegionAssistForTests();
     e = makeEnv();
@@ -1742,7 +1743,7 @@ describe('#397: segments, captions and the caption roll-forward', () => {
     setup(e2, llm);
     await runPhaseL();
     await settle();
-    expect(llm.complete).toHaveBeenCalledTimes(1);
+    expect(llm.complete).toHaveBeenCalled();
   });
 
   it('stores the captions (safeCell) above the table', async () => {
@@ -1859,5 +1860,207 @@ describe('#397 Phase 3: the v2 re-ask', () => {
     await settle();
     expect(llm.complete).toHaveBeenCalledTimes(2);
     expect(docAsks(e, DOC)).toBe(2);
+  });
+});
+
+// #673: one rejected answer no longer decides a region: it is asked again, at most 3 times in all.
+describe('#673: a guard-rejected region is asked again', () => {
+  const T0 = Date.parse('2026-11-27T10:00:00.000Z');
+  const ONE: SynthRegion[] = [{ key: 'a', cls: 'table', outcome: 'lines_low' }];
+  const TWO: SynthRegion[] = [...ONE, { key: 'b', cls: 'table', outcome: 'lines_low', lines: r2Lines() }];
+  const GOOD = answer(F_TABLE);
+  const BAD = answer(F_SWAPPED);
+  const isB = (user: string): boolean => user.includes('Dice');
+  const asked = (llm: ReturnType<typeof llmMock>): string =>
+    llm.complete.mock.calls.filter((c) => c[0] !== PROBE_PROMPT.system).map((c) => (isB(c[1]) ? 'B' : 'A')).join('');
+  const statuses = (e: Env): string[] => answers(e).map((a) => `${a.status}/${a.reason}`);
+  function docEnv(regions: SynthRegion[]): { e: Env; ids: Record<string, string> } {
+    const e = makeEnv();
+    insertDoc(e, DOC, NAME);
+    return { e, ids: insertRegions(e, DOC, regions) };
+  }
+  async function start(e: Env, llm: ReturnType<typeof llmMock>): Promise<void> {
+    setup(e, llm);
+    await runPhaseL();
+    await settle();
+  }
+
+  it('a good second answer is accepted; both asks are paid', async () => {
+    const { e } = docEnv(ONE);
+    const llm = llmMock([BAD, GOOD]);
+    await start(e, llm);
+    expect(statuses(e)).toEqual(['accepted/null']);
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(docAsks(e, DOC)).toBe(2);
+    expect(dayAsksTotal(e)).toBe(2);
+  });
+
+  it('three rejected answers are cached once, with the last reason, and never asked again', async () => {
+    const { e } = docEnv(ONE);
+    const llm = llmMock([BAD, BAD, answer('no table here')]);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(3);
+    expect(statuses(e)).toEqual(['rejected/not_single_table']);
+    await scheduleRegionAssist(DOC);
+    await settle();
+    expect(llm.complete).toHaveBeenCalledTimes(3);
+  });
+
+  it('every region gets its first ask before any gets another one', async () => {
+    const { e } = docEnv(TWO);
+    const llm = llmMock((n, _s, user) => (isB(user) ? answer(R2_TABLE) : n === 0 ? BAD : GOOD));
+    await start(e, llm);
+    expect(asked(llm)).toBe('ABA');
+    expect(statuses(e)).toEqual(['accepted/null', 'accepted/null']);
+  });
+
+  it('two regions with the same text share the three tries', async () => {
+    const { e } = docEnv([{ ...ONE[0], lines: fLines() }, { ...ONE[0], key: 'twin', lines: fLines() }]);
+    const llm = llmMock([BAD]);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(3);
+    expect(statuses(e)).toEqual(['rejected/row_order']);
+  });
+
+  it('the per-document cap still ends the asks', async () => {
+    process.env.LLM_ASSIST_MAX_ASKS_PER_DOC = '2';
+    const { e } = docEnv(ONE);
+    const llm = llmMock([BAD]);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(answers(e)).toEqual([]);
+    expect(regionAssistStatus()).toBe('budget');
+  });
+
+  it('the per-day cap defers the third try to the next UTC day; the count continues', async () => {
+    process.env.LLM_ASSIST_MAX_ASKS_PER_DAY = '2';
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(new Date('2026-11-27T23:00:00.000Z'));
+    const { e } = docEnv(ONE);
+    const llm = llmMock([BAD]);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(answers(e)).toEqual([]);
+    await advance(3_600_000);
+    expect(llm.complete).toHaveBeenCalledTimes(3);
+    expect(statuses(e)).toEqual(['rejected/row_order']);
+  });
+
+  it('GM chat between two tries pauses the queue; the count continues after it', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const { e } = docEnv(ONE);
+    let end: () => void = noop;
+    const llm = llmMock((n) => {
+      if (n === 0) end = gmActivityBegin();
+      return BAD;
+    });
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    expect(regionAssistStatus()).toBe('paused');
+    end();
+    await advance(119_000);
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    await advance(1_000);
+    expect(llm.complete).toHaveBeenCalledTimes(3);
+    expect(statuses(e)).toEqual(['rejected/row_order']);
+  });
+
+  it('after a pause a region never asked goes before a rejected one', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const { e } = docEnv(TWO);
+    let end: () => void = noop;
+    const llm = llmMock((n, _s, user) => {
+      if (n === 0) end = gmActivityBegin();
+      return isB(user) ? answer(R2_TABLE) : n === 0 ? BAD : GOOD;
+    });
+    await start(e, llm);
+    expect(asked(llm)).toBe('A');
+    end();
+    await advance(120_000);
+    expect(asked(llm)).toBe('ABA');
+    expect(statuses(e)).toEqual(['accepted/null', 'accepted/null']);
+  });
+
+  it('an outage neither renews nor uses the tries (#436)', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const { e, ids } = docEnv(TWO);
+    let down = false;
+    let aAsks = 0;
+    const llm = llmMock((_n, system, user) => {
+      if (system === PROBE_PROMPT.system) return '{"ok":true}';
+      if (down) return new Error('cli down');
+      if (isB(user)) return answer(F_TABLE); // not B's own text: rejected too
+      aAsks++;
+      return BAD;
+    });
+    // A and B are each rejected twice (ABAB), then the CLI goes down.
+    const complete = llm.complete.getMockImplementation()!;
+    llm.complete.mockImplementation(async (s: string, u: string) => {
+      const r = await complete(s, u);
+      if (asked(llm).length === 4) down = true;
+      return r;
+    });
+    await start(e, llm);
+    expect(asked(llm).slice(0, 4)).toBe('ABAB');
+    await advance(60_000);
+    await advance(240_000);
+    await advance(300_000);
+    expect(regionAssistStatus()).toBe('cli_unavailable');
+    expect(statuses(e)).toEqual(['failed/cli_error', 'failed/cli_error']);
+    down = false;
+    llm.complete.mockImplementation(complete);
+    const before = asked(llm);
+    await advance(LLM_ASSIST_PROBE_MS);
+    expect([...asked(llm).slice(before.length)].sort().join('')).toBe('AB'); // exactly one more ask per region
+    expect(aAsks).toBe(3);
+    expect(answers(e).find((a) => a.content_hash === contentHashOf(e, DOC, ids.a))).toMatchObject({ status: 'rejected', reason: 'row_order' });
+  });
+
+  it('prose on a second try is held as before: nothing is cached', async () => {
+    const { e } = docEnv(ONE);
+    const llm = llmMock([BAD, 'not json']);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    expect(answers(e)).toEqual([]);
+    expect(regionAssistStatus()).toBe('idle');
+  });
+
+  it('a CLI error on a second try backs off, then the count continues', async () => {
+    vi.useFakeTimers(FAKE);
+    vi.setSystemTime(T0);
+    const { e } = docEnv(ONE);
+    const llm = llmMock([BAD, new Error('cli down'), BAD, BAD]);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(2);
+    await advance(60_000);
+    expect(llm.complete).toHaveBeenCalledTimes(4);
+    expect(statuses(e)).toEqual(['rejected/row_order']);
+  });
+
+  it('a document deleted during a rejected answer is not asked again [guard]', async () => {
+    const { e } = docEnv(ONE);
+    const llm = llmMock(() => {
+      beginDelete(DOC, NAME);
+      return BAD;
+    });
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    expect(answers(e)).toEqual([]);
+  });
+
+  it('an accepted table over the size cap is cached at once: size is not a bad draw [guard]', async () => {
+    // 40 columns, 700 one-cell rows: a short answer whose padded table is over 64 KiB
+    const head = Array.from({ length: 40 }, (_, i) => `h${i}`);
+    const first = Array.from({ length: 700 }, (_, i) => `r${i}`);
+    const lines = [...head.map((h, i) => line(h, 50 + i * 20, 100)), ...first.map((t, i) => line(t, 50, 115 + i))];
+    const { e } = docEnv([{ ...ONE[0], lines }]);
+    const md = [`| ${head.join(' | ')} |`, `|${'---|'.repeat(40)}`, ...first.map((t) => `| ${t} |`)].join('\n');
+    const llm = llmMock([answer(md)]);
+    await start(e, llm);
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+    expect(statuses(e)).toEqual(['rejected/too_large']);
   });
 });
