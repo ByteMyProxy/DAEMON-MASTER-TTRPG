@@ -3132,6 +3132,7 @@ export class GameDataExtractor {
       // Every row searches the text of `cols`: bound both the number of cells and their length (CWE-407).
       if (cols.length > MAX_TABLE_HEADER_CELLS || cols.reduce((n, c) => n + c.length, 0) > MAX_TABLE_HEADER_CHARS) continue;
       const servicesTable = services !== undefined && (underServices || cols.some(hasServicesWord));
+      const colIndex = new Map<string, number>(); // keyword -> column, looked up once per table
 
       // Parse data rows until blank line, non-table line or the next matching header (the outer loop reads that one, so
       // every row is read for one header only: linear, CWE-407).
@@ -3143,7 +3144,11 @@ export class GameDataExtractor {
 
         const cells = row.split('|').map(c => c.trim());
         const get = (keyword: string): string => {
-          const idx = cols.findIndex(c => c.includes(keyword));
+          let idx = colIndex.get(keyword);
+          if (idx === undefined) {
+            idx = cols.findIndex(c => c.includes(keyword));
+            colIndex.set(keyword, idx);
+          }
           return idx >= 0 && idx < cells.length ? cells[idx] : '';
         };
 
