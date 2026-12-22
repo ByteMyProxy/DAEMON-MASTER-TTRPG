@@ -12,7 +12,7 @@ import type { ExtractionCategoryMetadata, ExtractionMetadata } from '@shared/typ
 import { categoryBadges } from '@/components/sourcebooks/extractionCategories';
 import {
   KNOWN_FIELD_NAMES, MULTILINE_FIELDS, applyFieldEdit, coerceFieldInput, correctionKey, displayItemKey,
-  dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, recoveryRows,
+  dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, hasRoutingTarget, recoveryRows,
 } from './auditHelpers';
 
 /** After a mutation that reloads server game data, refresh the client catalog if its version changed. */
@@ -1169,7 +1169,7 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
                 {routing.length > 0 && (
                   <div className="space-y-2">
                     <p className="text-[11px] text-text-muted">
-                      Routing drops ({routing.length}) — items that failed schema validation at their destination
+                      Routing drops ({routing.length}) — items left out of the catalog, with the reason
                     </p>
                     {routing.map((item, i) => {
                       const key = dropItemKey(cat, item);
@@ -1181,7 +1181,9 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
                           <div className="flex items-start justify-between gap-2">
                             <div className="space-y-0.5 min-w-0">
                               <p className="font-medium text-text truncate">{item.name}</p>
-                              <p className="text-text-muted text-[11px]">Routed to: {item.target}</p>
+                              {hasRoutingTarget(item) && (
+                                <p className="text-text-muted text-[11px]">Routed to: {item.target}</p>
+                              )}
                               {item.ajv_errors && (
                                 <p className="text-red-400/80 font-mono text-[10px] mt-0.5 break-all leading-relaxed">
                                   {item.ajv_errors}
@@ -1190,7 +1192,7 @@ function DropLogTab({ slug, sourcebookId, onStatus, sourceSlugs }: DropLogTabPro
                             </div>
                             {isApproved ? (
                               <CheckCircle className="h-4 w-4 text-green-400 shrink-0 mt-0.5" />
-                            ) : (
+                            ) : hasRoutingTarget(item) && (
                               <Button
                                 size="sm"
                                 variant="outline"

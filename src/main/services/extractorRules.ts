@@ -382,6 +382,20 @@ const SITUATIONAL_NAME_MAX = 200;
 const HEADING_LINE_RE = /^#{1,6}[ \t]/;
 const PAGE_MARKER_LINE_RE = /^## Page \d{1,6}$/;
 
+/** #665: characters of a heading line or header cell read for a services word (capped before any folding). */
+const SERVICES_TEXT_MAX_CHARS = 300;
+const SERVICES_WORDS: ReadonlySet<string> = new Set(['service', 'services', 'entertainment']);
+
+/** #665: whether the text holds a services or entertainment word (whole words, any case). */
+export function hasServicesWord(text: string): boolean {
+  return text.slice(0, SERVICES_TEXT_MAX_CHARS).toLowerCase().split(/[^a-z]/).some(w => SERVICES_WORDS.has(w));
+}
+
+/** #665: a markdown heading that ends the section above it (`## Page N` markers do not). */
+export function isSectionHeading(line: string): boolean {
+  return HEADING_LINE_RE.test(line) && !PAGE_MARKER_LINE_RE.test(line.slice(0, SERVICES_TEXT_MAX_CHARS).trim());
+}
+
 export interface SituationalTableResult {
   rows: { name: string; value: number }[];
   /** At least one row, and every body row of every parsed table parsed. */

@@ -1,8 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import {
   KNOWN_FIELD_NAMES, NUMERIC_FIELDS, applyFieldEdit, coerceFieldInput, correctionKey, costToAvailability,
-  displayItemKey, dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, isCatalogCategory, recoveryRows,
+  displayItemKey, dropItemKey, dropLogCount, fieldOptions, hasDropLogEntries, hasRoutingTarget, isCatalogCategory, recoveryRows,
 } from './auditHelpers';
+
+describe('hasRoutingTarget (#665)', () => {
+  it('a services row has no destination, so the page offers no fix for it', () => {
+    expect(hasRoutingTarget({ target: 'none' })).toBe(false);
+    expect(hasRoutingTarget({ target: 'armor' })).toBe(true);
+  });
+});
 
 describe('isCatalogCategory', () => {
   it('accepts all 11 catalog categories', () => {
