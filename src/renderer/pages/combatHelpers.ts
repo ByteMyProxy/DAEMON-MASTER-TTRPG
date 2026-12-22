@@ -301,10 +301,11 @@ export const QUALITY_LABELS: Readonly<Record<InventoryWeaponStatus['quality'], s
   poor: 'Poor', standard: 'Standard', excellent: 'Excellent',
 };
 
-/** One inventory weapon as a picker label: name, damage, a non-standard quality and the jam. */
+/** One inventory weapon as a picker label: name, damage, a non-standard quality, missing damage (#662) and the jam. */
 export function weaponChoiceLabel(w: InventoryWeaponStatus): string {
   const parts = [`${w.name}${w.damage ? ` (${w.damage})` : ''}`];
   if (w.quality !== 'standard') parts.push(QUALITY_LABELS[w.quality]);
+  if (w.damage_missing) parts.push('No damage');
   if (w.jammed) parts.push('Jammed');
   return parts.join(' · ');
 }

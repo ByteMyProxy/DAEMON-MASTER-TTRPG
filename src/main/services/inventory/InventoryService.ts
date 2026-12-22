@@ -1143,6 +1143,7 @@ export class InventoryService {
         quantity: row.quantity,
       };
       if (facts.damage !== undefined) out.damage = facts.damage;
+      if (facts.damage_missing) out.damage_missing = true;
       if (facts.skill !== undefined) out.skill = facts.skill;
       if (facts.kind !== undefined) out.kind = facts.kind;
       return out;

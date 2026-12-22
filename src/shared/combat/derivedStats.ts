@@ -123,6 +123,8 @@ export const WEAPON_QUALITIES: readonly WeaponQuality[] = Object.freeze(['poor',
 export interface WeaponRowFacts {
   quality: WeaponQuality;
   damage?: string;
+  /** #662: the catalog lists the weapon without damage dice, so it cannot attack. Never set without a catalog row. */
+  damage_missing?: true;
   skill?: string;
   kind?: Extract<AttackKind, 'ranged' | 'melee'>;
 }
@@ -175,9 +177,9 @@ function kindFrom(skill: string | undefined, type: unknown, meleeClass: unknown)
 }
 
 /**
- * Facts of a weapon inventory row. Quality and damage: per field the live catalog row wins, then the row's own
- * item_data key; quality defaults to standard. Skill, type and melee_class (the kind facts): the catalog row alone when
- * one exists, else item_data (#475). A ranged skill is returned in its canonical spelling. `kind` comes from the skill (a ranged
+ * Facts of a weapon inventory row. Quality: the live catalog row wins, then the row's own item_data key, else standard.
+ * Damage (#662), skill, type and melee_class (#475): the catalog row alone when one exists, else item_data; a catalog
+ * row without damage dice gives `damage_missing`. A ranged skill is returned in its canonical spelling. `kind` comes from the skill (a ranged
  * Weapon Skill -> ranged, Melee Weapon -> melee), else melee for an exotic or untyped row with a `melee_class` (#475;
  * read from the catalog row when one exists, so item_data cannot change a catalog row's kind), else from `type`
  * melee/ranged; an exotic row without a skill or class has none.
@@ -185,27 +187,28 @@ function kindFrom(skill: string | undefined, type: unknown, meleeClass: unknown)
 export function weaponRowFacts(itemData: unknown, catalogItem: Record<string, unknown> | null): WeaponRowFacts {
   const data = asObject(itemData) ?? {};
   const cat: object | null = catalogItem;
-  // quality and damage: the catalog row wins per field, then item_data (#470).
+  // quality: the catalog row wins, then item_data (#470).
   const pick = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined =>
     (cat ? read(ownValue(cat, key)) : undefined) ?? read(ownValue(data, key));
-  // skill, type and melee_class decide the kind: a live catalog row alone decides them (#475 security review), so a
-  // stale purchase-time item_data copy cannot change a catalog row's kind; item_data only without a catalog row.
+  // damage, skill, type and melee_class: a live catalog row alone decides them (#475 security review, #662), so a stale
+  // purchase-time item_data copy cannot change a catalog row's kind or damage; item_data only without a catalog row.
   const src: object = cat ?? data;
-  const pickKindFact = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined => read(ownValue(src, key));
+  const pickOwn = <T>(key: string, read: (v: unknown) => T | undefined): T | undefined => read(ownValue(src, key));
 
   const quality = pick('quality', readQuality) ?? 'standard';
-  const damage = pick('damage', readDamage);
-  const rawSkill = pickKindFact('skill', readSkill);
+  const damage = pickOwn('damage', readDamage);
+  const rawSkill = pickOwn('skill', readSkill);
   const canonRanged = rawSkill === undefined
     ? undefined
     : RANGED_WEAPON_SKILLS.find(s => s.toLowerCase() === rawSkill.toLowerCase());
   const skill = canonRanged ?? rawSkill;
-  const type = pickKindFact('type', (v) => (v === 'melee' || v === 'ranged' || v === 'exotic' ? v : undefined));
+  const type = pickOwn('type', (v) => (v === 'melee' || v === 'ranged' || v === 'exotic' ? v : undefined));
   const meleeClass = ownValue(src, 'melee_class');
   const kind = kindFrom(skill, type, meleeClass);
 
   const out: WeaponRowFacts = { quality };
   if (damage !== undefined) out.damage = damage;
+  else if (cat) out.damage_missing = true;
   if (skill !== undefined) out.skill = skill;
   if (kind !== undefined) out.kind = kind;
   return out;

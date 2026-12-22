@@ -195,7 +195,9 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
 
   // Player weapon kinds: the catalog skill, else Melee Weapon for melee, else the player's choice (null = must choose)
   const resolvedWeaponSkill = !isPlayerAttacker || usesBody ? null : weaponAttackSkill(activeKind, weaponSkillFact);
-  const needsSkillChoice = activeKind === 'ranged'
+  // #662: the catalog lists the weapon without damage dice; the server refuses the attack, so nothing is asked for it
+  const noDamage = isPlayerAttacker && !usesBody && invWeapon?.damage_missing === true;
+  const needsSkillChoice = !noDamage && activeKind === 'ranged'
     && (isPlayerAttacker ? hasWeapon && resolvedWeaponSkill === null : true);
   const weaponSkill = resolvedWeaponSkill ?? chosenSkill;
   const skillName =
@@ -210,9 +212,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const statValue = isPlayerAttacker && status?.effective_stats
     ? status.effective_stats[statName] ?? undefined
     : npcBaseStat !== undefined && attacker ? effectiveStat(statName, npcBaseStat, { armorPenalty: attacker.armor_penalty }) : undefined;
-  const rowDamageMissing = invWeapon !== undefined && invWeapon.damage === undefined;
+  // Not in the catalog and no stored damage: the player types it
+  const rowDamageMissing = invWeapon !== undefined && invWeapon.damage === undefined && !noDamage;
   const damage = isPlayerAttacker && !usesBody
-    ? invWeapon ? invWeapon.damage ?? damageText.trim() : weapon?.damage ?? ''
+    ? invWeapon ? invWeapon.damage ?? (noDamage ? '' : damageText.trim()) : weapon?.damage ?? ''
     : damageText.trim();
   const attackLabel = isPlayerAttacker && !usesBody ? invWeapon?.name ?? weapon?.name ?? '—' : ATTACK_KIND_LABELS[activeKind];
   const crackedSkull = hasActiveCrackedSkull(target?.critical_injuries ?? []);
@@ -255,7 +258,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   };
 
   const handleAttack = async () => {
-    if (!attacker || !target || missingWeapon || jammed) return;
+    if (!attacker || !target || missingWeapon || jammed || noDamage) return;
     if (needsSkillChoice && chosenSkill === '') return;
     let parsedDv: number | undefined;
     if (activeKind === 'ranged') {
@@ -453,6 +456,10 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
 
         {error && <p className="text-danger text-sm" role="alert">{error}</p>}
 
+        {noDamage && (
+          <p className="text-warning text-sm" role="status">This weapon has no damage dice in the catalog, so it cannot attack.</p>
+        )}
+
         {jammed && (
           <div className="flex items-center justify-between gap-2 text-sm">
             <span className="text-warning" role="status">Weapon jammed: clearing it takes an Action.</span>
@@ -460,7 +467,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
           </div>
         )}
 
-        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || jammed || (needsSkillChoice && chosenSkill === '')} className="w-full">
+        <Button onClick={handleAttack} disabled={loading || !attacker || !target || missingWeapon || jammed || noDamage || (needsSkillChoice && chosenSkill === '')} className="w-full">
           {loading ? 'Rolling…' : `Attack (${damage || '—'})`}
         </Button>
 

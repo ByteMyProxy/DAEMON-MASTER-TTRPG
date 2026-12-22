@@ -48,6 +48,7 @@ export const WEAPON_ERRORS = {
   NPC_ATTACKER: 'Only the player attacks with an inventory weapon',
   NOT_EQUIPPED: 'Weapon is not equipped',
   JAMMED: 'Weapon is jammed',
+  NO_DAMAGE: 'Weapon has no damage dice in the catalog',
   MISMATCH: 'Weapon does not match the attack',
   JAM_TOO_LARGE: 'Weapon data too large to record a jam',
   CHANGED: 'Weapon changed during the attack',
