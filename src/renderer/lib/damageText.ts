@@ -26,6 +26,21 @@ export function damageRequestBody(
   return { campaign_id: campaignId, amount, location: target, attack_kind: attackKind };
 }
 
+/** Refusal text of an invalid typed damage amount (Damage tab and NPC tracker). */
+export const DAMAGE_AMOUNT_ERROR = 'Enter a whole damage amount from 1 to 1000';
+
+/** A typed damage amount: an integer 1-1000, else null. */
+export function parseDamageAmount(text: string): number | null {
+  const trimmed = text.trim();
+  const n = /^\d{1,4}$/.test(trimmed) ? Number(trimmed) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 1000 ? n : null;
+}
+
+/** #655: body of the NPC damage route, with the same location rule; the ids are in the path. */
+export function npcDamageBody(amount: number, target: DamageTarget, attackKind: AttackKind): Record<string, unknown> {
+  return target === 'direct' ? { amount } : { amount, location: target, attack_kind: attackKind };
+}
+
 /** The hit itself: `raw N vs SP s: HP a → b` for an attack, `N direct: HP a → b` otherwise, plus the injury. */
 export function damageSummary(result: CombatResult): string {
   const d = result.damage;

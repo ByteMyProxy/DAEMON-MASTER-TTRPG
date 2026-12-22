@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { damageRequestBody, damageResultText, damageSummary, injuryNameText } from './damageText';
+import { damageRequestBody, damageResultText, damageSummary, injuryNameText, npcDamageBody, parseDamageAmount } from './damageText';
 import type { CombatResult } from '@shared/types/combat';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
@@ -23,6 +23,18 @@ describe('damageRequestBody (#472)', () => {
   it('an interposed shield sends only the amount and the flag', () => {
     expect(damageRequestBody(CAMPAIGN, 7, 'head', 'melee', true))
       .toEqual({ campaign_id: CAMPAIGN, amount: 7, interpose_shield: true });
+  });
+});
+
+describe('NPC damage form helpers (#655)', () => {
+  it('Direct omits location and attack_kind; a located hit carries both', () => {
+    expect(Object.keys(npcDamageBody(4, 'direct', 'melee'))).toEqual(['amount']);
+    expect(npcDamageBody(6, 'head', 'melee')).toEqual({ amount: 6, location: 'head', attack_kind: 'melee' });
+  });
+
+  it('an amount is a whole number from 1 to 1000', () => {
+    expect([' 1 ', '15', '1000'].map(parseDamageAmount)).toEqual([1, 15, 1000]);
+    expect(['', '0', '-3', '1.5', '1001', '1e2', '12a', '00012'].map(parseDamageAmount)).toEqual(Array(8).fill(null));
   });
 });
 
