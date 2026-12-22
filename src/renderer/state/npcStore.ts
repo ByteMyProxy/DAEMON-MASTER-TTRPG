@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { listNpcs } from '@/lib/api';
 import { useCampaignStore } from './campaignStore';
+import { isOtherCampaign } from './activeCampaign';
 import { useGMContextStore } from './gmContextStore';
 import type { NpcRow } from '@shared/types/npc';
 
@@ -24,12 +25,14 @@ export const useNpcStore = create<NpcStore>((set, get) => ({
     set({ isLoading: true, error: null });
     try {
       const npcs = await listNpcs(campaignId);
+      if (isOtherCampaign(campaignId)) return; // the new campaign's own fetch owns the store now
       set({ npcs, isLoading: false });
       useGMContextStore.getState().registerContext('npc', {
         active: true,
         count: npcs.length,
       });
     } catch (err) {
+      if (isOtherCampaign(campaignId)) return;
       set({
         error: err instanceof Error ? err.message : 'Failed to fetch NPCs',
         isLoading: false,
@@ -43,6 +46,7 @@ export const useNpcStore = create<NpcStore>((set, get) => ({
   },
 
   addNpc: (npc) => {
+    if (isOtherCampaign(npc.campaign_id)) return;
     set((s) => ({ npcs: [...s.npcs, npc] }));
     useGMContextStore.getState().registerContext('npc', {
       active: true,

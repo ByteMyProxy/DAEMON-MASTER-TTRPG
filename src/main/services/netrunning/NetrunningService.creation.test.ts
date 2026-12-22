@@ -164,6 +164,18 @@ describe('jack-in fallback deck rule (A4)', () => {
     expect(await programNames(campaignId)).toEqual([]);
   });
 
+  it('a loadout entry does not load an unpriced row by the name of a catalog program', async () => {
+    const { campaignId, charId } = await createAndAssign(makeChar({ gear: [program(SYN_PROGRAM_CYBERDECK.name)] }));
+    insertRow(charId, 'programs', 'Spikefork', 1, 'unpriced:programs:Spikefork');
+    await updateJson<WorldState>(
+      path.join(root, 'campaigns', campaignId, 'world-state.json'),
+      (state) => ({ ...state, cyberdeck_loadout: [{ deck: SYN_PROGRAM_CYBERDECK.name, programs: ['Spikefork'] }] }),
+      {} as WorldState,
+      root,
+    );
+    expect(await programNames(campaignId)).toEqual([]);
+  });
+
   it('a loadout entry for the deck wins over the equipped programs, until a program in it is sold', async () => {
     const { campaignId, charId } = await createAndAssign(makeChar({
       gear: [program(SYN_PROGRAM_CYBERDECK.name), program('Glimmerscan'), program('Lattice Wall')],
