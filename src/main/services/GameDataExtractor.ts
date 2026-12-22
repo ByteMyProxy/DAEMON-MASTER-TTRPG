@@ -254,6 +254,8 @@ const FASHION_OWNED_BY_TABLE = 'fashion owned by its price table';
 const SERVICES_NOT_GEAR = 'services and entertainment price list, not gear';
 /** A table header with more cells than this is not a price table: it is skipped (the widest book table has under 20). */
 const MAX_TABLE_HEADER_CELLS = 100;
+/** Characters of a table header's trimmed cells together (converters pad cells); the longest real header has 667. */
+const MAX_TABLE_HEADER_CHARS = 2000;
 // #261: MAX_METADATA_NAMES / MAX_METADATA_NAME_CHARS (cap and per-name length of the metadata name lists,
 // sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA) live in extractorRules.ts (#475: finishWeaponRows lists names too).
 
@@ -3127,8 +3129,10 @@ export class GameDataExtractor {
 
       // Parse column indices from header.
       const cols = headerLine.split('|').map(c => c.trim().toLowerCase());
-      if (cols.length > MAX_TABLE_HEADER_CELLS) continue; // every row scans `cols`: keep it bounded (CWE-407)
+      // Every row searches the text of `cols`: bound both the number of cells and their length (CWE-407).
+      if (cols.length > MAX_TABLE_HEADER_CELLS || cols.reduce((n, c) => n + c.length, 0) > MAX_TABLE_HEADER_CHARS) continue;
       const servicesTable = services !== undefined && (underServices || cols.some(hasServicesWord));
+      const colIndex = new Map<string, number>(); // keyword -> column, looked up once per table
 
       // Parse data rows until blank line, non-table line or the next matching header (the outer loop reads that one, so
       // every row is read for one header only: linear, CWE-407).
@@ -3140,7 +3144,11 @@ export class GameDataExtractor {
 
         const cells = row.split('|').map(c => c.trim());
         const get = (keyword: string): string => {
-          const idx = cols.findIndex(c => c.includes(keyword));
+          let idx = colIndex.get(keyword);
+          if (idx === undefined) {
+            idx = cols.findIndex(c => c.includes(keyword));
+            colIndex.set(keyword, idx);
+          }
           return idx >= 0 && idx < cells.length ? cells[idx] : '';
         };
 

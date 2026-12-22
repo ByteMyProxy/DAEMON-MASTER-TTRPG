@@ -1482,7 +1482,8 @@ Return ONLY the JSON array, no markdown fences.`;
     const deck = deckName !== undefined
       ? equippedDecks.find(r => r.item_name === deckName) ?? decks.find(r => r.item_name === deckName)
       : equippedDecks.length === 1 ? equippedDecks[0] : decks.length === 1 ? decks[0] : undefined;
-    const ownedPrograms = rows.filter(r => !decks.includes(r)).map(r => r.item_name);
+    // Only a row whose key resolves counts as owned: an unpriced row never gains catalog stats (#252, #473).
+    const ownedPrograms = rows.filter(r => !decks.includes(r) && this.programRowOf(r.item_key) !== undefined).map(r => r.item_name);
     if (!deck) return { deck: null, programs: [], ownedPrograms };
     if (decks.length > 1 && deck.equipped !== 1) return { deck: deck.item_name, programs: [], ownedPrograms };
     const names: string[] = [];

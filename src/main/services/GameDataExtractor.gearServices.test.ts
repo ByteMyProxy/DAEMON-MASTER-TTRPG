@@ -194,6 +194,25 @@ describe('a table header wider than any real table (epic #675 audit)', () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
+  it.each([['gear', 'description'], ['weapons', 'damage rof']])('%s: one very long header cell is skipped too', (category, words) => {
+    const md = [`|${words} ${'nam '.repeat(32_000)}|b|`, '|---|---|', ...Array.from({ length: 16_000 }, () => '|a|b|'), ''].join('\n');
+    const started = performance.now();
+    expect(pass(md, category).rows).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('a header just under the limit is searched once per table, not once per row', () => {
+    const md = [`|description ${'nam '.repeat(480)}|b|`, '|---|---|', ...Array.from({ length: 200_000 }, () => '|a|b|'), ''].join('\n');
+    const started = performance.now();
+    expect(pass(md).rows).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(600);
+  });
+
+  it('padding does not count: a header padded with spaces is still read', () => {
+    const md = [`| Item | Description${' '.repeat(5000)}| Cost |`, '|---|---|---|', PROBE, ''].join('\n');
+    expect(names(pass(md).rows)).toEqual(['Widget Probe']);
+  });
+
   it('a table after it is still read, and a header of under 100 cells still counts', () => {
     expect(names(pass(wide(200, [RIDE]) + '\n' + table([PROBE])).rows)).toEqual(['Widget Probe']);
     expect(names(pass(wide(90, [PROBE])).rows)).toEqual(['Widget Probe']);

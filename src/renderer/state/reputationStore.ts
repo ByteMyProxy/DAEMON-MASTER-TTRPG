@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import type { ReputationStatus, HeatConsequenceTier } from '@shared/types/reputation';
 import { useCampaignStore } from './campaignStore';
+import { isOtherCampaign } from './activeCampaign';
 import { useGMContextStore } from './gmContextStore';
 
 interface ReputationStore {
@@ -18,11 +19,13 @@ export const useReputationStore = create<ReputationStore>((set) => ({
   error: null,
 
   fetch: async (campaignId: string) => {
+    if (isOtherCampaign(campaignId)) return; // a GM change that settles after a campaign switch
     set({ isLoading: true, error: null });
     try {
       const status = await apiClient.get<ReputationStatus>(
         `/api/game/reputation-status/${encodeURIComponent(campaignId)}`
       );
+      if (isOtherCampaign(campaignId)) return; // the new campaign's own fetch owns the store now
       set({ status, isLoading: false });
 
       // gmContext 'reputation' slice registered at store level (not page-scoped)
@@ -40,6 +43,7 @@ export const useReputationStore = create<ReputationStore>((set) => ({
         // Future: session heat events, rep trajectory for Beat Chart (#135)
       });
     } catch (err) {
+      if (isOtherCampaign(campaignId)) return;
       set({
         error: err instanceof Error ? err.message : 'Failed to fetch reputation status',
         isLoading: false,

@@ -97,7 +97,7 @@ export function CyberDeckTab({ character, campaignId, characterId }: CyberDeckTa
   // Inventory rows the catalog lacks are classified from their stored item_data; cyberware never counts (#288).
   const { cyberdeckItems, programEntries, unknownGearCount } = useMemo(() => {
     const rows: DeckRow[] = characterId
-      ? inventoryItems.map(i => ({
+      ? inventoryItems.filter(i => i.character_id === characterId).map(i => ({ // the shared store can still hold another sheet's rows
           id: i.id, item_name: i.item_name, item_category: i.item_category, item_data: i.item_data, item_key: i.item_key,
           equipped: i.equipped,
         }))
