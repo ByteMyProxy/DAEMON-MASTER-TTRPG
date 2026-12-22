@@ -115,6 +115,12 @@ describe('effectiveDeckLoadout (#473)', () => {
   it('the loadout entry for the deck wins', () => {
     expect(effectiveDeckLoadout([{ deck: 'Zetatech Deck', programs: ['A'] }], 'Zetatech Deck', false, 2, rows, lookup)).toEqual(['A']);
   });
+  it('an entry names only owned copies: a sold program, or a second copy of one owned row, is left out', () => {
+    const entry = (programs: string[]) => [{ deck: 'Zetatech Deck', programs }];
+    const owned = [prog('A', 0), prog('B', 0)];
+    expect(effectiveDeckLoadout(entry(['Sold', 'B', 'A', 'A']), 'Zetatech Deck', true, 1, owned, lookup)).toEqual(['B', 'A']);
+    expect(effectiveDeckLoadout(entry(['A', 'A']), 'Zetatech Deck', true, 1, [prog('A', 0), prog('A', 0)], lookup)).toEqual(['A', 'A']);
+  });
   it('a single unequipped deck with no entry: the equipped resolving programs, in row order, unpriced skipped', () => {
     expect(effectiveDeckLoadout([], 'Zetatech Deck', false, 1, rows, lookup)).toEqual(['B', 'A']);
   });

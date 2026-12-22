@@ -7,6 +7,7 @@ import { DatabaseService } from '../database/sqlite.js';
 import { LLMClient } from '../llm/LLMClient.js';
 import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
+import { ownedLoadout } from '../../../shared/data/deckLoadout.js';
 import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
 import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
@@ -837,22 +838,11 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * Sum of INT stat penalties from Liche — reduces effective interface skill for NET rolls.
-   * REF/DEX/MOVE penalties are meatspace-only and don't affect NET combat.
-   */
-  private getInterfacePenalty(effects: NetStatusEffect[]): number {
-    return effects
-      .filter((e) => e.type === 'stat_penalty' && e.source.endsWith(':INT'))
-      .reduce((sum, e) => sum + e.value, 0);
-  }
-
-  /**
-   * The server's own Interface Check, used when the caller sent no total (#652): 1d10 + the role rank (less an INT
-   * penalty, minimum 0) + the character's wound term (FAQ p.2).
+   * The server's own Interface Check, used when the caller sent no total (#652): 1d10 + the role rank + the
+   * character's wound term (FAQ p.2). No STAT is in the check (Core PDF p.199), so a STAT penalty (Liche) never lowers it.
    */
   private interfaceRoll(state: WorldState, netrun: NetrunState, rng?: RngFn): number {
-    const rank = Math.max(0, netrun.interface_rank - this.getInterfacePenalty(netrun.status_effects));
-    return rollPool(0, rank, sumModifiers(this.combatService.woundTerms(state)), rng).total;
+    return rollPool(0, netrun.interface_rank, sumModifiers(this.combatService.woundTerms(state)), rng).total;
   }
 
   /**
@@ -1048,18 +1038,17 @@ Return ONLY the JSON array, no markdown fences.`;
 
         if (action === 'slide') {
           // Slide: contested escape — player provides their roll, ICE rolls Speed server-side
-          // Apply slide_penalty (Skunk) and INT stat_penalty (Liche) to player's effective roll
+          // Apply slide_penalty (Skunk) to the player's roll
           const slidePenalty = netrun.status_effects
             .filter((e) => e.type === 'slide_penalty')
             .reduce((sum, e) => sum + e.value, 0);
-          const intPenalty = this.getInterfacePenalty(netrun.status_effects);
           const baseTotal = playerRoll ?? this.interfaceRoll(state, netrun, rng);
           const playerTotal = baseTotal - slidePenalty;
           const icePerRoll = activeIce.per + rollD10(rng);
           // Slide: the Netrunner acts and the ICE defends, so a tie fails (Defender wins ties)
           const success = playerTotal > icePerRoll;
-          const penaltyNote = (slidePenalty > 0 || intPenalty > 0)
-            ? ` (penalties: ${[slidePenalty > 0 ? `slide -${slidePenalty}` : '', intPenalty > 0 ? `INT -${intPenalty}` : ''].filter(Boolean).join(', ')})`
+          const penaltyNote = slidePenalty > 0
+            ? ` (penalties: slide -${slidePenalty})`
             : '';
           const log = `SLIDE: Rolled ${playerTotal}${penaltyNote} vs ICE PER ${icePerRoll} — ${success ? 'ESCAPED' : 'CAUGHT'}`;
           result = { success, log, iceRoll: icePerRoll, playerTotal };
@@ -1138,7 +1127,6 @@ Return ONLY the JSON array, no markdown fences.`;
         }
 
         // Opposed roll: player provides Interface total, ICE rolls stat + d10 server-side
-        // Apply INT stat_penalty (Liche) to server-side rolls; client-provided rolls are pre-penalised by the player
         const iceStat = action === 'attack' ? activeIce.def : activeIce.atk;
         const iceStatName = action === 'attack' ? 'DEF' : 'ATK';
         const iceRoll = iceStat + rollD10(rng);
@@ -1484,7 +1472,7 @@ Return ONLY the JSON array, no markdown fences.`;
    * non-template program (S2: a gear or weapon row named like a program is never loaded); [] without a deck, and when
    * more than one deck is owned and this one is not equipped (A4: a Market-bought single deck stays usable).
    */
-  private inventoryDeck(characterId: string, deckName?: string): { deck: string | null; programs: string[] } {
+  private inventoryDeck(characterId: string, deckName?: string): { deck: string | null; programs: string[]; ownedPrograms: string[] } {
     const rows = this.db.getDatabase()
       // Installed cyberware is equipped = 1 too (#288): only programs rows are read.
       .prepare("SELECT item_key, item_name, equipped FROM character_inventory WHERE character_id = ? AND item_category = 'programs' ORDER BY acquired_at, id")
@@ -1494,8 +1482,9 @@ Return ONLY the JSON array, no markdown fences.`;
     const deck = deckName !== undefined
       ? equippedDecks.find(r => r.item_name === deckName) ?? decks.find(r => r.item_name === deckName)
       : equippedDecks.length === 1 ? equippedDecks[0] : decks.length === 1 ? decks[0] : undefined;
-    if (!deck) return { deck: null, programs: [] };
-    if (decks.length > 1 && deck.equipped !== 1) return { deck: deck.item_name, programs: [] };
+    const ownedPrograms = rows.filter(r => !decks.includes(r)).map(r => r.item_name);
+    if (!deck) return { deck: null, programs: [], ownedPrograms };
+    if (decks.length > 1 && deck.equipped !== 1) return { deck: deck.item_name, programs: [], ownedPrograms };
     const names: string[] = [];
     for (const r of rows) {
       if (r.equipped !== 1) continue;
@@ -1503,7 +1492,7 @@ Return ONLY the JSON array, no markdown fences.`;
       // The catalog spelling, so derivePrograms' exact-name lookup finds the row the key resolved to.
       if (e && e.type !== 'cyberdeck' && e.source !== 'template' && typeof e.name === 'string') names.push(e.name);
     }
-    return { deck: deck.item_name, programs: names };
+    return { deck: deck.item_name, programs: names, ownedPrograms };
   }
 
   deriveNetActions(interfaceRank: number): number {
@@ -1539,7 +1528,8 @@ Return ONLY the JSON array, no markdown fences.`;
           : !owned && loadout.length === 1 ? loadout[0] : null;
         let programNames: string[];
         if (deckEntry) {
-          programNames = deckEntry.programs;
+          // An entry keeps the names of programs sold since: only owned copies load.
+          programNames = owned ? ownedLoadout(deckEntry.programs, owned.ownedPrograms) : deckEntry.programs;
         } else if (owned) {
           programNames = owned.programs;
         } else {

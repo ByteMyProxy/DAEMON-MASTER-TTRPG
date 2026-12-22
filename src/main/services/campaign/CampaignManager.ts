@@ -230,13 +230,13 @@ export class CampaignManager {
       throw err;
     }
 
-    // Step 2: Clone inventory from library character to campaign copy.
-    if (libraryCharacterId && this.inventoryService) {
-      this.inventoryService.cloneInventory(libraryCharacterId, campaignCharacterId);
-    }
-
     // SECURITY FIX #5: Transaction-style error handling with rollback
     try {
+      // Step 2: Clone inventory from library character to campaign copy.
+      if (libraryCharacterId && this.inventoryService) {
+        this.inventoryService.cloneInventory(libraryCharacterId, campaignCharacterId);
+      }
+
       // Step 3: Update world-state.json atomically (single callback — no partial-write window)
       await updateJson<WorldState>(
         wsPath,

@@ -33,7 +33,7 @@ export interface ModifierContext {
   attackKind?: AttackKind;
   /** The roller's wound state (#470), already read by the caller. */
   wound?: WoundState | null;
-  /** The attacking weapon's quality (#470), from the inventory row. */
+  /** The attacking weapon's quality: the player's inventory row (#470) or the NPC row (#649). */
   weaponQuality?: WeaponQuality;
 }
 

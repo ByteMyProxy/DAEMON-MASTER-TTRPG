@@ -82,6 +82,8 @@ export function rollPercentileBlock(label: string, rng: RngFn = cryptoRng): Play
   };
 }
 
+/** The chat fence of a roll. `<` and `>` are JSON-escaped, so no label can end the fence or open another one. */
 export function serializePlayerRoll(block: PlayerRollBlock): string {
-  return `<!--PLAYER_ROLL\n${JSON.stringify(block)}\nPLAYER_ROLL-->`;
+  const json = JSON.stringify(block).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+  return `<!--PLAYER_ROLL\n${json}\nPLAYER_ROLL-->`;
 }

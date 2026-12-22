@@ -696,6 +696,9 @@ app.post('/api/netrunning/generate/*', llmRateLimit);
 // #347: every dive is on the LLM tier (a dive without a name generates an architecture); before the write-tier mount
 app.post('/api/netrunning/dive/:campaignId', llmRateLimit);
 app.post('/api/netrunning/*', writeRateLimit);
+app.put('/api/netrunning/*', writeRateLimit);
+app.patch('/api/netrunning/*', writeRateLimit);
+app.delete('/api/netrunning/*', writeRateLimit);
 app.get('/api/netrunning/*', readRateLimit);
 app.post('/api/missions/generate/*', llmRateLimit);
 app.post('/api/missions/*', writeRateLimit);

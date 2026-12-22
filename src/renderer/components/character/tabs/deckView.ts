@@ -2,6 +2,7 @@
  * Pure CyberDeck tab helpers (#252): classify decks and programs from the catalog, else from the row's stored
  * `item_data`, so owned items the catalog lacks stay visible.
  */
+import { ownedLoadout } from '@shared/data/deckLoadout';
 import { PROGRAM_TYPES } from '@shared/data/catalogGuards';
 import type { NetrunnerProgram } from '@shared/types/gamedata';
 import type { CyberpunkCharacter, GearItem } from '@shared/types/character';
@@ -52,7 +53,7 @@ export function classifyDeckRow(row: DeckSourceRow, lookup: ProgramLookup): 'cyb
 }
 
 /**
- * #473: the programs slotted in a deck, mirroring jack-in. The world-state loadout entry for the deck when there is one;
+ * #473: the programs slotted in a deck, mirroring jack-in. The world-state loadout entry for the deck when there is one (owned copies only);
  * else, when the deck is equipped or is the only deck owned, the equipped program rows whose catalog program resolves
  * (not a deck, not a template row), in row order; else nothing. Nothing is written until the player toggles a slot.
  */
@@ -65,7 +66,7 @@ export function effectiveDeckLoadout(
   lookup: ProgramLookup,
 ): string[] {
   const entry = loadout.find(d => d.deck === deckName);
-  if (entry) return entry.programs;
+  if (entry) return ownedLoadout(entry.programs, rows.map((r) => r.item_name));
   if (!deckEquipped && deckCount !== 1) return [];
   const names: string[] = [];
   for (const row of rows) {

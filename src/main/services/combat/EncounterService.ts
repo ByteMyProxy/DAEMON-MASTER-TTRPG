@@ -544,6 +544,7 @@ export class EncounterService {
     })();
   }
 
+  /** `row` must come from a campaign-scoped read in the caller's transaction (`combatantRow`, `requireCombatantRow`). */
   private writeJam(row: CombatantRow, kind: NpcWeaponKind, jammed: boolean): void {
     const weapons = readWeapons(row.weapons);
     weapons[kind].jammed = jammed;

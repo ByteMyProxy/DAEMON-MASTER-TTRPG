@@ -10,7 +10,7 @@ import type { AttackKind } from '@shared/combat/rules';
 import type { RequestTerm } from '@shared/dice/modifiers';
 import { npcDamageBody } from '@/lib/damageText';
 import type { DamageTarget } from '@/lib/damageText';
-import { useCampaignStore } from './campaignStore';
+import { isOtherCampaign } from './activeCampaign';
 
 export type CombatActionResult =
   | CombatResult | HealResult | RepairResult | DeathSaveResult | TreatInjuryResult | RestResult | StabilizeResult
@@ -44,12 +44,6 @@ export interface NewNpcInput {
 export interface CombatantPatch {
   hp_current?: number;
   defeated?: boolean;
-}
-
-/** False once another campaign is active: an answer for `campaignId` must then change nothing on screen. */
-function stillActive(campaignId: string): boolean {
-  const active = useCampaignStore.getState().activeCampaign?.id;
-  return active === undefined || active === campaignId;
 }
 
 /** One GM-entered hit on an NPC (#655); `attackKind` is not sent for direct damage. */
@@ -170,7 +164,17 @@ interface CombatState {
   clearError: () => void;
 }
 
-export const useCombatStore = create<CombatState>((set, get) => ({
+export const useCombatStore = create<CombatState>((set, get) => {
+  /** Show a server view; dropped once the player has left that campaign. */
+  const show = (campaignId: string, view: EncounterView | null) => {
+    if (!isOtherCampaign(campaignId)) get().applyEncounter(view);
+  };
+  /** Show a failure; dropped once the player has left that campaign. */
+  const fail = (campaignId: string, err: unknown, fallback: string) => {
+    if (!isOtherCampaign(campaignId)) set({ error: errorText(err, fallback) });
+  };
+
+  return {
   status: null,
   lastResult: null,
   combatLog: [],
@@ -183,9 +187,10 @@ export const useCombatStore = create<CombatState>((set, get) => ({
     set({ loading: true, error: null });
     try {
       const status = await apiClient.get<CombatStatus>(`/api/game/combat-status/${encodeURIComponent(campaignId)}`);
-      set({ status, loading: false });
+      set(isOtherCampaign(campaignId) ? { loading: false } : { status, loading: false });
     } catch (err) {
-      set({ error: err instanceof Error ? err.message : 'Failed to load combat status', loading: false });
+      set({ loading: false });
+      fail(campaignId, err, 'Failed to load combat status');
     }
   },
 
@@ -200,19 +205,19 @@ export const useCombatStore = create<CombatState>((set, get) => ({
   fetchEncounter: async (campaignId) => {
     try {
       const { encounter } = await apiClient.get<{ encounter: EncounterView | null }>(encounterPath(campaignId));
-      if (stillActive(campaignId)) get().applyEncounter(encounter);
+      show(campaignId, encounter);
     } catch (err) {
-      if (stillActive(campaignId)) set({ error: errorText(err, 'Failed to load the encounter') });
+      fail(campaignId, err, 'Failed to load the encounter');
     }
   },
 
   startEncounter: async (campaignId) => {
     try {
       const { encounter } = await apiClient.post<{ encounter: EncounterView }>('/api/game/encounter', { campaign_id: campaignId });
-      get().applyEncounter(encounter);
+      show(campaignId, encounter);
       return encounter;
     } catch (err) {
-      set({ error: errorText(err, 'Failed to start combat') });
+      fail(campaignId, err, 'Failed to start combat');
       return null;
     }
   },
@@ -223,11 +228,11 @@ export const useCombatStore = create<CombatState>((set, get) => ({
     } catch (err) {
       // No active encounter (404) is already the wanted state
       if (!(err instanceof ApiError && err.status === 404)) {
-        set({ error: errorText(err, 'Failed to end combat') });
+        fail(campaignId, err, 'Failed to end combat');
         return;
       }
     }
-    get().applyEncounter(null);
+    show(campaignId, null);
   },
 
   addNpc: async (campaignId, input) => {
@@ -235,7 +240,7 @@ export const useCombatStore = create<CombatState>((set, get) => ({
     try {
       await apiClient.post<{ combatant: CombatantView }>(`${encounterPath(campaignId)}/combatants`, input);
     } catch (err) {
-      set({ error: errorText(err, 'Failed to add the NPC') });
+      fail(campaignId, err, 'Failed to add the NPC');
       return false;
     }
     await get().fetchEncounter(campaignId);
@@ -247,9 +252,9 @@ export const useCombatStore = create<CombatState>((set, get) => ({
       const { encounter } = await apiClient.post<{ encounter: EncounterView | null }>(
         `${encounterPath(campaignId)}/initiative`, modifiers && modifiers.length > 0 ? { modifiers } : {},
       );
-      get().applyEncounter(encounter);
+      show(campaignId, encounter);
     } catch (err) {
-      set({ error: errorText(err, 'Failed to roll Initiative') });
+      fail(campaignId, err, 'Failed to roll Initiative');
     }
   },
 
@@ -257,7 +262,7 @@ export const useCombatStore = create<CombatState>((set, get) => ({
     try {
       await apiClient.patch(combatantPath(campaignId, id), patch);
     } catch (err) {
-      set({ error: errorText(err, 'Failed to update the combatant') });
+      fail(campaignId, err, 'Failed to update the combatant');
     }
     await get().fetchEncounter(campaignId);
   },
@@ -266,7 +271,7 @@ export const useCombatStore = create<CombatState>((set, get) => ({
     try {
       await apiClient.delete(combatantPath(campaignId, id));
     } catch (err) {
-      set({ error: errorText(err, 'Failed to remove the NPC') });
+      fail(campaignId, err, 'Failed to remove the NPC');
     }
     await get().fetchEncounter(campaignId);
   },
@@ -285,7 +290,7 @@ export const useCombatStore = create<CombatState>((set, get) => ({
         `${combatantPath(campaignId, id)}/damage`, npcDamageBody(hit.amount, hit.target, hit.attackKind),
       );
     } finally {
-      if (stillActive(campaignId)) await get().fetchEncounter(campaignId);
+      if (!isOtherCampaign(campaignId)) await get().fetchEncounter(campaignId);
     }
   },
 
@@ -303,28 +308,30 @@ export const useCombatStore = create<CombatState>((set, get) => ({
         `${encounterPath(campaignId)}/next-turn`,
         { expected_active_id: view.active_combatant_id, expected_version: view.turn_version },
       );
-      get().applyEncounter(encounter);
+      show(campaignId, encounter);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.message === TURN_ERRORS.TURN_CHANGED) {
         await get().fetchEncounter(campaignId);
         return;
       }
-      set({ error: errorText(err, 'Failed to end the turn') });
+      fail(campaignId, err, 'Failed to end the turn');
     }
   },
 
   startCombat: async (campaignId) => {
     if (get().encounter) {
       await get().endEncounter(campaignId);
-      if (get().encounter) return; // the end failed (`error` set): keep the current encounter
+      // the end failed (`error` set): keep the current encounter; or the player left: touch nothing of the other campaign
+      if (get().encounter || isOtherCampaign(campaignId)) return;
     }
     set({ combatLog: [] });
     await get().startEncounter(campaignId);
   },
   endCombat: async (campaignId) => {
     await get().endEncounter(campaignId);
-    if (get().encounter) return;
+    if (get().encounter || isOtherCampaign(campaignId)) return;
     set({ combatLog: [] });
   },
   clearError: () => set({ error: null }),
-}));
+  };
+});

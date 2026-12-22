@@ -49,15 +49,15 @@ interface Stub {
 
 type ChatMode = 'http500' | 'sse-error' | 'success';
 
-function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, string | null>): Stub {
+function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, string | null>, campaign = A): Stub {
   const stub: Stub = { writes: [], release: () => { throw new Error('no chat request'); }, released: false };
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const method = (init?.method ?? 'GET').toUpperCase();
-    const isChatPost = url.endsWith(`/api/chat/${A}/message`);
+    const isChatPost = url.endsWith(`/api/chat/${campaign}/message`);
     if (method !== 'GET' && !isChatPost) stub.writes.push(`${method} ${url}`);
-    for (const [campaign, charId] of Object.entries(characters)) {
-      if (url.endsWith(`/api/game/character/${campaign}`)) {
+    for (const [owner, charId] of Object.entries(characters)) {
+      if (url.endsWith(`/api/game/character/${owner}`)) {
         return json({ character: { name: '[EXAMPLE]' }, source_character_id: null, campaign_character_id: charId });
       }
     }
@@ -99,6 +99,8 @@ function stubFetch(mode: ChatMode, gmText: string, characters: Record<string, st
 }
 
 interface Scenario {
+  /** Active campaign (default A). */
+  campaign?: string;
   mode: ChatMode;
   gmText: string;
   browse: boolean;
@@ -114,11 +116,12 @@ async function run(s: Scenario): Promise<string[]> {
   runNo += 1;
   OLD_GM = `old-gm-${runNo}`;
   NEW_GM = `new-gm-${runNo}`;
-  const stub = stubFetch(s.mode, s.gmText, s.characters);
+  const campaign = s.campaign ?? A;
+  const stub = stubFetch(s.mode, s.gmText, s.characters, campaign);
   useChatStore.setState({ messages: [], isStreaming: false, streamingContent: '', error: null });
-  useCampaignStore.setState({ activeCampaign: { id: A, name: '[EXAMPLE] A' } as Campaign });
+  useCampaignStore.setState({ activeCampaign: { id: campaign, name: '[EXAMPLE]' } as Campaign });
   useSessionStore.setState({
-    currentSession: { id: S_NOW, campaign_id: A, started_at: '2026-01-02T00:00:00Z' } as Session,
+    currentSession: { id: S_NOW, campaign_id: campaign, started_at: '2026-01-02T00:00:00Z' } as Session,
     browsingSession: null,
   });
   useCharacterStore.setState({ campaignCharacterId: null, sourceCharacterId: null, activeCharacter: null });
@@ -131,7 +134,7 @@ async function run(s: Scenario): Promise<string[]> {
   stub.writes.length = 0;
 
   let sent: Promise<void> = Promise.resolve();
-  await act(async () => { sent = useChatStore.getState().sendMessage(A, S_NOW, 'turn', {}); await tick(); });
+  await act(async () => { sent = useChatStore.getState().sendMessage(campaign, S_NOW, 'turn', {}); await tick(); });
   if (s.browse) {
     await act(async () => {
       useSessionStore.getState().setBrowsingSession({ id: S_OLD, campaign_id: A, started_at: '2026-01-01T00:00:00Z' } as Session);
@@ -183,5 +186,17 @@ describe('ChatPanel GM money targets the message campaign character (epic #478 a
       mode: 'success', gmText: moneyOnly, browse: false, characters: { [A]: null, [B]: CHAR_B }, storeHolds: B,
     });
     expect(writes).toEqual([]);
+  });
+});
+
+describe('ChatPanel GM NPC mentions (epic #675 final review)', () => {
+  it('an NPC named in one campaign is still created when another campaign names it, and once per campaign', async () => {
+    const gmText = `[EXAMPLE] A fixer waves.\n<!--NPC_MENTION\n${JSON.stringify({ name: '[EXAMPLE] Rook' })}\nNPC_MENTION-->`;
+    const scenario = { mode: 'success', gmText, browse: false, characters: { [A]: null, [B]: null } } as const;
+    const creates = async (campaign: string) => (await run({ ...scenario, campaign, storeHolds: campaign })).filter((w) => w.startsWith('POST') && w.includes('npc'));
+    const first = await creates(A);
+    expect(first).toHaveLength(1);
+    expect(await creates(A)).toHaveLength(0);
+    expect(await creates(B)).toHaveLength(1);
   });
 });

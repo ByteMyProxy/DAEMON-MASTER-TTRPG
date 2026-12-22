@@ -60,7 +60,7 @@ import { SessionHistoryDrawer } from './SessionHistoryDrawer';
 import type { ChatMessage, MechanicsBlock, PlayerRollBlock, RollRequestBlock } from '@shared/types/chat';
 import { usePlayerIpStore } from '@/state/playerIpStore';
 
-// A3: Module-scope Set deduplicates NPC auto-creates within a session.
+// A3: Module-scope Set deduplicates NPC auto-creates per campaign (`<campaign id>:<name>`) within a session.
 // Clears on page refresh (module reload), matching the correct session boundary.
 const autoCreatedNpcMentions = new Set<string>();
 
@@ -426,9 +426,10 @@ function applyGmMoney(campaignId: string, deltas: number[]): void {
 
 // A3: NPC_MENTION fence — auto-create new NPCs so their names become clickable chips
 function autoCreateMentionedNpc(campaignId: string, mention: NpcMentionFencePayload): void {
-  const key = mention.name.toLowerCase();
+  const wanted = mention.name.toLowerCase();
+  const key = `${campaignId}:${wanted}`;
   if (autoCreatedNpcMentions.has(key)) return;
-  const alreadyInStore = useNpcStore.getState().npcs.some((n) => n.name.toLowerCase() === key);
+  const alreadyInStore = useNpcStore.getState().npcs.some((n) => n.name.toLowerCase() === wanted);
   if (alreadyInStore) return;
   autoCreatedNpcMentions.add(key);
   const today = new Date().toISOString().slice(0, 10);

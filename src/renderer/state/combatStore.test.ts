@@ -235,6 +235,40 @@ describe('combatStore server calls', () => {
     });
   });
 
+  describe('the player leaves the campaign during a request (epic #675 final review)', () => {
+    const leave = () => useCampaignStore.setState({ activeCampaign: { id: '99999999-9999-4999-8999-999999999999' } as Campaign });
+    const late = async () => { leave(); return { encounter: viewOf([row('N', 'Late')]), hp: { current: 1, max: 1 } }; };
+    const lateFailure = async () => { leave(); throw new ApiError(500, 'Internal server error'); };
+    const shown = viewOf([row('B', 'Shown')]);
+    const store = () => useCombatStore.getState();
+    beforeEach(() => {
+      reset();
+      store().applyEncounter(shown);
+      useCombatStore.setState({ status: null, loading: false, combatLog: ['kept'] as never });
+      useCampaignStore.setState({ activeCampaign: { id: CAMPAIGN } as Campaign });
+    });
+    afterEach(() => { useCampaignStore.setState({ activeCampaign: null }); });
+
+    const actions: [string, () => Promise<unknown>][] = [
+      ['fetchStatus', () => store().fetchStatus(CAMPAIGN)],
+      ['startEncounter', () => store().startEncounter(CAMPAIGN)],
+      ['endEncounter', () => store().endEncounter(CAMPAIGN)],
+      ['rollInitiative', () => store().rollInitiative(CAMPAIGN)],
+      ['nextTurn', () => store().nextTurn(CAMPAIGN)],
+      ['patchCombatant', () => store().patchCombatant(CAMPAIGN, 'B', { defeated: true })],
+      ['removeNpc', () => store().removeNpc(CAMPAIGN, 'B')],
+      ['startCombat', () => store().startCombat(CAMPAIGN)],
+      ['endCombat', () => store().endCombat(CAMPAIGN)],
+    ];
+    for (const [kind, answer] of [['a late answer', late], ['a late failure', lateFailure]] as const) {
+      it.each(actions)(`%s: ${kind} changes nothing on screen`, async (_name, act) => {
+        for (const m of [api.get, api.post, api.patch, api.delete]) m.mockImplementation(answer);
+        await act();
+        expect(store()).toMatchObject({ encounter: shown, status: null, error: null, loading: false, combatLog: ['kept'] });
+      });
+    }
+  });
+
   it('healNpc clamps the PATCH to max HP', async () => {
     useCombatStore.getState().applyEncounter(viewOf([row('N', 'Goon', { hp: { current: 19, max: 20 } })]));
     api.patch.mockResolvedValue({});

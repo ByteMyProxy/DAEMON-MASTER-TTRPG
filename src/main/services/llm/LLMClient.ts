@@ -1,3 +1,4 @@
+import type { Writable } from 'stream';
 import { spawn, execSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -137,6 +138,21 @@ export function firstJsonValue(text: string): string | null {
     }
   }
   return null;
+}
+
+const PROMPT_NOT_READ_ERROR = 'CLI did not read the whole prompt';
+
+/**
+ * Writes the user prompt and ends stdin. A CLI that exits before it has read the prompt makes the pipe emit `error`
+ * (EPIPE); without a listener that ends the backend process. The caller settles on `close`, where the exit code and
+ * stderr say why; `failed` marks an exit 0 whose prompt was cut.
+ */
+function writePrompt(stdin: Writable, prompt: string): { failed: boolean } {
+  const state = { failed: false };
+  stdin.on('error', () => { state.failed = true; });
+  stdin.write(prompt, 'utf8');
+  stdin.end();
+  return state;
 }
 
 export class LLMClient {
@@ -357,8 +373,7 @@ export class LLMClient {
       });
       setChildOomScoreAdj(proc.pid);
 
-      proc.stdin.write(userPrompt, 'utf8');
-      proc.stdin.end();
+      const prompt = writePrompt(proc.stdin, userPrompt);
 
       let stdout = '';
       let stderr = '';
@@ -413,6 +428,10 @@ export class LLMClient {
       proc.on('close', (code: number | null) => {
         if (code !== 0) {
           reject(new Error(`CLI process exited with code ${code}: ${stderr.slice(0, 200)}`));
+          return;
+        }
+        if (prompt.failed) {
+          reject(new Error(PROMPT_NOT_READ_ERROR));
           return;
         }
 
@@ -499,8 +518,7 @@ export class LLMClient {
       ];
       proc = spawn('claude', args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'], timeout: this.cliTimeout, env: cliEnv(), cwd: cliCwd() });
       setChildOomScoreAdj(proc.pid);
-      proc.stdin!.write(userPrompt, 'utf8');
-      proc.stdin!.end();
+      const prompt = writePrompt(proc.stdin!, userPrompt);
 
       let buf = ''; let inputTokens = 0; let outputTokens = 0; let hasText = false;
       proc.stdout!.on('data', (data: Buffer) => {
@@ -538,6 +556,10 @@ export class LLMClient {
       proc.on('close', (code) => {
         if (code !== 0) {
           reject(new Error(`CLI exited ${code}: ${stderr.slice(0, 200)}`));
+          return;
+        }
+        if (prompt.failed) {
+          reject(new Error(PROMPT_NOT_READ_ERROR));
           return;
         }
         resolve({ inputTokens, outputTokens });

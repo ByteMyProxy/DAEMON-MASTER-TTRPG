@@ -6,6 +6,7 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
 import type { WorldState } from '../../../shared/types/session.js';
+import { updateJson } from '../../utils/json.js';
 import Ajv from 'ajv';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
 
@@ -565,5 +566,26 @@ describe('snapshot cyberware install state (#288)', () => {
     await sessionManager.restoreSnapshot(id, campaignId);
     expect(row('inactive')).toEqual(afterV33.inactive);
     expect(row('eye-right')).toEqual(afterV33.eye);
+  });
+});
+
+describe('world-state writes beside a running update (epic #675)', () => {
+  it('an update already running cannot write its older copy over a restored snapshot', async () => {
+    const snapshot = await sessionManager.saveSnapshot(campaignId, 'before-updates');
+    const file = path.join(TEST_DIR, 'campaigns', campaignId, 'world-state.json');
+    const touch = (i: number) => updateJson<WorldState>(file, (s) => ({ ...s, facts: [`late ${i}`] as never }), BLANK_WORLD_STATE, TEST_DIR);
+    // Updates queued before the restore finish before its write, so the snapshot's own facts win.
+    const updates = Array.from({ length: 30 }, (_, i) => touch(i));
+    await sessionManager.restoreSnapshot(snapshot.id, campaignId);
+    await Promise.all(updates);
+    expect((JSON.parse(await fsp.readFile(file, 'utf-8')) as WorldState).facts).toEqual([]);
+  });
+
+  it('a failed inventory clone leaves no campaign character behind', async () => {
+    const failing = new CampaignManager(db, TEST_DIR, { cloneInventory: () => { throw new Error('clone failed'); } } as never);
+    const libraryId = '22222222-2222-4222-8222-222222222222';
+    insertCharacter(db, libraryId);
+    await expect(failing.assignCharacter(campaignId, { name: '[EXAMPLE] V', role: 'Solo' } as never, libraryId)).rejects.toThrow('clone failed');
+    expect(db.getDatabase().prepare('SELECT COUNT(*) AS n FROM characters WHERE campaign_id = ?').get(campaignId)).toEqual({ n: 0 });
   });
 });

@@ -75,7 +75,7 @@ export interface NetrunState {
   turn_number: number;
   status_effects: NetStatusEffect[]  // active status effects from ICE
   interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls
-  // Note: interface_skill = skill check base; interface_rank = role rank (1-10) for ability rolls
+  // interface_skill is unused since #652 (kept for stored dives); interface_rank is the role rank every check rolls with
   slide_failed_this_turn?: boolean   // true after a failed Slide; grays the button until next turn
   current_dive_log: KeyAction[];      // buffered in-progress dive; finalized to architecture file on jack-out
   current_loot_log: LootEntry[];     // buffered intel/loot for this dive; flushed to DiveLogEntry.loot_log on jack-out

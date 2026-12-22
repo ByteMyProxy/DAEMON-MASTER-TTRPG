@@ -22,8 +22,7 @@ export function damageRequestBody(
   campaignId: string, amount: number, target: DamageTarget, attackKind: AttackKind, interposeShield: boolean,
 ): Record<string, unknown> {
   if (interposeShield) return { campaign_id: campaignId, amount, interpose_shield: true };
-  if (target === 'direct') return { campaign_id: campaignId, amount };
-  return { campaign_id: campaignId, amount, location: target, attack_kind: attackKind };
+  return { campaign_id: campaignId, ...npcDamageBody(amount, target, attackKind) };
 }
 
 /** Refusal text of an invalid typed damage amount (Damage tab and NPC tracker). */

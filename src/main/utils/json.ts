@@ -79,12 +79,24 @@ export async function updateJson<T>(
   defaultValue: T,
   allowedDir: string = getDataDir()
 ): Promise<void> {
-  validatePath(filePath, allowedDir);
-  const key = path.resolve(filePath); // nosemgrep: path-join-resolve-traversal -- queue key only; validatePath above confines filePath to allowedDir
-  const run = (queues.get(key) ?? Promise.resolve()).then(async () => {
+  await enqueue(filePath, allowedDir, async () => {
     const data = await readJson(filePath, defaultValue, allowedDir);
     await writeJsonAtomic(filePath, updater(data), allowedDir);
   });
+}
+
+/**
+ * Replaces a file that `updateJson` also writes, in the same queue, so an update already running cannot write its older
+ * copy over it. The old content is not read (it may be damaged).
+ */
+export async function replaceJson<T>(filePath: string, data: T, allowedDir: string = getDataDir()): Promise<void> {
+  await enqueue(filePath, allowedDir, () => writeJsonAtomic(filePath, data, allowedDir));
+}
+
+async function enqueue(filePath: string, allowedDir: string, task: () => Promise<void>): Promise<void> {
+  validatePath(filePath, allowedDir);
+  const key = path.resolve(filePath); // nosemgrep: path-join-resolve-traversal -- queue key only; validatePath above confines filePath to allowedDir
+  const run = (queues.get(key) ?? Promise.resolve()).then(task);
   const tail = run.catch(() => undefined);
   queues.set(key, tail);
   try {
