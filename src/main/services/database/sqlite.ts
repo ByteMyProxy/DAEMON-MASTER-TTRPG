@@ -169,6 +169,9 @@ export class DatabaseService {
     if (currentVersion < 44) {
       this.migrateToV44();
     }
+    if (currentVersion < 45) {
+      this.migrateToV45();
+    }
   }
 
   private migrateToV14(): void {
@@ -1519,6 +1522,22 @@ export class DatabaseService {
       }
       if (malformed > 0) console.warn(`[DatabaseService] v44: ${malformed} weapon row(s) with unreadable item_data left unequipped`);
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(44);
+    })();
+  }
+
+  // #649: NPC weapon quality and jam per armed attack kind (`weapons` JSON, NULL = standard and not jammed) and the
+  // GM-entered worst worn-armor penalty. ADD COLUMN only, so existing rows are kept. Safe to run twice.
+  private migrateToV45(): void {
+    this.db.transaction(() => {
+      const existing = new Set(
+        (this.db.prepare('PRAGMA table_info(encounter_combatants)').all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      if (!existing.has('weapons')) this.db.exec('ALTER TABLE encounter_combatants ADD COLUMN weapons TEXT');
+      if (!existing.has('armor_penalty')) {
+        this.db.exec(`ALTER TABLE encounter_combatants ADD COLUMN armor_penalty INTEGER NOT NULL DEFAULT 0
+          CHECK (armor_penalty BETWEEN -10 AND 0)`);
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(45);
     })();
   }
 

@@ -4,7 +4,7 @@ import {
   injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
   armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine,
-  rollInitiativeBlocker,
+  rollInitiativeBlocker, npcAttackLine,
 } from './combatHelpers';
 import type { NpcDialogFields } from './combatHelpers';
 import { weaponAttackSkill } from './combatHelpers';
@@ -338,7 +338,7 @@ describe('defenseLogText', () => {
 describe('parseNpcDialog', () => {
   const fields: NpcDialogFields = {
     name: ' [EXAMPLE] Goon ', hp: '30', headSp: '7', bodySp: '11', ref: '8', dex: '', body: '6',
-    evasion: '4', weaponSkill: 'Handgun', weaponSkillLevel: '5',
+    evasion: '4', weaponSkill: 'Handgun', weaponSkillLevel: '5', armorPenalty: '', rangedQuality: '', meleeQuality: '',
   };
 
   it('valid fields give the request body (no initiative: the server rolls it); a blank DEX is absent', () => {
@@ -366,9 +366,39 @@ describe('parseNpcDialog', () => {
     expect(parseNpcDialog({ ...fields, weaponSkill: 'Bow' })).toEqual({ ok: false, error: 'Choose a weapon skill from the list' });
   });
 
+  it('#649: armor penalty and weapon qualities are sent only when set', () => {
+    const r = parseNpcDialog({ ...fields, armorPenalty: ' -2 ', rangedQuality: 'poor', meleeQuality: 'standard' });
+    expect(r.ok && r.input).toMatchObject({ armor_penalty: -2, weapon_quality: { ranged: 'poor' } });
+    expect(r.ok && r.input.weapon_quality).not.toHaveProperty('melee');
+    const plain = parseNpcDialog({ ...fields, armorPenalty: '0' });
+    expect(plain.ok && plain.input).not.toHaveProperty('armor_penalty');
+    expect(plain.ok && plain.input).not.toHaveProperty('weapon_quality');
+    for (const armorPenalty of ['1', '-11', '-1.5', '--2', '2', 'x', '-']) {
+      expect(parseNpcDialog({ ...fields, armorPenalty }))
+        .toEqual({ ok: false, error: 'Armor penalty must be a whole number between -10 and 0' });
+    }
+    expect(parseNpcDialog({ ...fields, meleeQuality: 'legendary' })).toEqual({ ok: false, error: 'Choose a weapon quality from the list' });
+  });
+
   it('no weapon skill and no Evasion give no skills', () => {
     const r = parseNpcDialog({ ...fields, evasion: '', weaponSkill: '', weaponSkillLevel: '99' });
     expect(r.ok && r.input.skills).toEqual({});
+  });
+});
+
+describe('npcAttackLine (#649)', () => {
+  const npc = (extra: Partial<CombatantView>): CombatantView => ({
+    stats: { REF: 6, DEX: 7 }, armor_penalty: 0,
+    weapons: { ranged: { quality: 'poor', jammed: true }, melee: { quality: 'excellent', jammed: false } }, ...extra,
+  }) as CombatantView;
+
+  it('shows the lowered STAT, the quality of the attack kind and its jam', () => {
+    expect(npcAttackLine(npc({ armor_penalty: -2 }), 'ranged')).toBe('REF 4 (6, armor -2) · Poor weapon · Jammed');
+    expect(npcAttackLine(npc({}), 'melee')).toBe('Excellent weapon');
+  });
+  it('unarmed attacks show no weapon; nothing to say is an empty line', () => {
+    expect(npcAttackLine(npc({ armor_penalty: -2 }), 'brawling')).toBe('DEX 5 (7, armor -2)');
+    expect(npcAttackLine(npc({}), 'brawling')).toBe('');
   });
 });
 

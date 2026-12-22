@@ -24,6 +24,7 @@ import type {
   EncounterView,
   ClearJamResult,
   SkillRollResponse,
+  NpcWeaponKind, NpcWeapons,
 } from '../../../shared/types/combat.js';
 import { effectiveSp as effectiveArmorSp } from '../../../shared/combat/armorSources.js';
 import type { ArmorLocation, ArmorSource } from '../../../shared/combat/armorSources.js';
@@ -437,6 +438,13 @@ export class CombatService {
     return v;
   }
 
+  /** #649: an NPC's weapon for an armed attack kind (null for the player or an unarmed attack); a jam -> 409. */
+  private static npcWeapon(c: CombatantView, kind: AttackKind): NpcWeapons[NpcWeaponKind] | null {
+    if (c.weapons === null || (kind !== 'ranged' && kind !== 'melee')) return null;
+    if (c.weapons[kind].jammed) throw new ConflictError(WEAPON_ERRORS.JAMMED);
+    return c.weapons[kind];
+  }
+
   private static liveOrThrow(c: CombatantView): void {
     if (c.defeated) throw new ConflictError(ENCOUNTER_ERRORS.COMBATANT_DEFEATED);
   }
@@ -633,6 +641,9 @@ export class CombatService {
    * weapon is an inventory row (`weaponInventoryId`) whose facts win, whose Excellent quality adds +1 and whose Poor
    * quality jams on a natural 1 (hit or miss; Core PDF p.343, FAQ p.2), stored in the attack transaction.
    *
+   * #649: an NPC's STATs take its row's armor penalty; its ranged/melee attack takes the row's weapon quality of that
+   * kind, a jam of that kind refuses it, and a Poor weapon's natural 1 stores the jam on the row (hit or miss).
+   *
    * Pre-checks run outside the atomic unit; inside it (player target: the `updateJson` updater; NPC target: the
    * `withNpcTarget` transaction; no `await` in either) the encounter and both rows are re-read and re-checked: an
    * ended or gone encounter is 404 `Encounter`, a defeated combatant 409 `COMBATANT_DEFEATED`. An NPC attacker's
@@ -654,6 +665,7 @@ export class CombatService {
     CombatService.liveOrThrow(attacker0);
     CombatService.liveOrThrow(target0);
     if (req.weaponInventoryId !== undefined && attacker0.kind !== 'player') throw new ValidationError(WEAPON_ERRORS.NPC_ATTACKER);
+    CombatService.npcWeapon(attacker0, attackKind); // a jam refuses early; the re-read row decides in the unit
 
     const statName = attackStatName(attackKind);
     const wsPath = this.getWorldStatePath(campaignId);
@@ -744,15 +756,32 @@ export class CombatService {
       const base = { attack, defense, attacker_id: attackerId, target_id: targetId, target_kind: defender.view.kind };
       return { ...base, dice: hit ? rollDamage(dmg.count, dmg.sides, rng) : null };
     };
+    // #649: an NPC's STATs after its row's armor penalty (echoed only when it has one)
+    const npcStat = (view: CombatantView, name: 'REF' | 'DEX'): number | null => {
+      const base = view.stats[name];
+      return base === undefined ? null : effectiveStat(name, base, { armorPenalty: view.armor_penalty });
+    };
+    const npcPenalty = (view: CombatantView) => view.armor_penalty !== 0 ? view.armor_penalty : undefined;
     const npcSide = (view: CombatantView): Side => ({
-      view, ref: view.stats.REF ?? null, dex: view.stats.DEX ?? null, skills: skillLookupFromMap(view.skills), wound: viewWound(view),
+      view, ref: npcStat(view, 'REF'), dex: npcStat(view, 'DEX'), skills: skillLookupFromMap(view.skills), wound: viewWound(view),
+      armorPenalty: npcPenalty(view),
     });
     const npcAttacker = (view: CombatantView): AttackerSide => ({
       view,
-      stat: CombatService.statOrThrow(view.stats[statName]),
+      quality: CombatService.npcWeapon(view, attackKind)?.quality,
+      stat: CombatService.statOrThrow(npcStat(view, statName)),
       skill: attackSkillLevel(attackKind, req.weaponSkill, skillLookupFromMap(view.skills)),
       wound: viewWound(view),
+      armorPenalty: npcPenalty(view),
     });
+    // #649: a Poor NPC weapon jams on a natural 1, hit or miss. True when stored on the attacker's row.
+    const jamNpc = (attacker: AttackerSide, attack: AttackResolution): boolean => {
+      if (attacker.view.kind !== 'npc' || attacker.quality !== 'poor' || attack.fumble !== true) return false;
+      if (attackKind !== 'ranged' && attackKind !== 'melee') return false;
+      this.encounters.markNpcJammed(campaignId, encounterId, attacker.view.id, attackKind);
+      attack.weapon_jammed = true;
+      return true;
+    };
 
     if (target0.kind === 'npc') {
       return this.encounters.withNpcTarget<CombatResult>(campaignId, encounterId, targetId, (target) => {
@@ -793,6 +822,7 @@ export class CombatService {
           jammedId = this.inventoryService.markJammed(weaponRow.characterId, weaponRow.row);
           r.attack.weapon_jammed = true;
         }
+        const npcJammed = jamNpc(side, r.attack);
         const hpBefore = target.hp.current;
         const common: Omit<CombatResult, 'hp_after' | 'death_save_required'> = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
@@ -802,6 +832,7 @@ export class CombatService {
           common.weapon_jammed = true;
           common.jammed_inventory_id = jammedId;
         }
+        if (npcJammed) common.weapon_jammed = true;
         if (!r.dice) return { result: { ...common, hp_after: hpBefore, death_save_required: false } };
 
         const sources = npcArmorSources(target.armor);
@@ -867,7 +898,8 @@ export class CombatService {
           wound,
           armorPenalty,
         };
-        const r = roll(npcAttacker(attacker), defender, damage0);
+        const side = npcAttacker(attacker);
+        const r = roll(side, defender, damage0);
         const common = {
           attack: r.attack, defense: r.defense, attacker_id: r.attacker_id, target_id: r.target_id,
           target_kind: r.target_kind, hp_before: hp.current,
@@ -875,6 +907,7 @@ export class CombatService {
         if (!r.dice) {
           // A miss changes nothing (updateJson rewrites the same content)
           result = { ...common, hp_after: hp.current, death_save_required: false };
+          if (jamNpc(side, r.attack)) result.weapon_jammed = true;
           return state;
         }
 
@@ -891,6 +924,7 @@ export class CombatService {
         if (applied.stabilizationLost) result.stabilization_lost = true;
 
         const next = this.validateAndWrite(state);
+        if (jamNpc(side, r.attack)) result.weapon_jammed = true;
         applied.finalize();
         return next;
       },
@@ -1404,6 +1438,8 @@ export class CombatService {
         skills,
         critical_injuries: status.critical_injuries,
         death_save_penalty: status.death_save_penalty,
+        armor_penalty: status.armor_penalty,
+        weapons: null,
         can_dodge: status.effective_stats.REF !== null && status.effective_stats.REF >= DODGE_MIN_REF,
       }),
     };

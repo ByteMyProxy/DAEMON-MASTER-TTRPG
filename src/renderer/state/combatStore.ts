@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { ApiError, apiClient } from '@/lib/api';
 import type {
   CombatStatus, CombatResult, CombatantView, EncounterView, HealResult, RepairResult, DeathSaveResult,
-  TreatInjuryResult, RestResult, StabilizeResult, ShieldRepairResult,
+  TreatInjuryResult, RestResult, StabilizeResult, ShieldRepairResult, NpcWeaponKind, NpcWeapons,
 } from '@shared/types/combat';
 import { initiativeRef } from '@shared/combat/rules';
 import { TURN_ERRORS } from '@shared/combat/combatants';
@@ -31,6 +31,9 @@ export interface NewNpcInput {
   stats?: Record<string, number>;
   skills?: Record<string, number>;
   armor?: { head: { current: number; max: number }; body: { current: number; max: number } };
+  /** #649: the worst worn-armor penalty (-10..0) and the quality of each weapon (absent = 0 / standard). */
+  armor_penalty?: number;
+  weapon_quality?: Partial<Record<NpcWeaponKind, NpcWeapons[NpcWeaponKind]['quality']>>;
 }
 
 /** Fields the Combat window PATCHes on an NPC row. */
@@ -129,6 +132,8 @@ interface CombatState {
   rollInitiative: (campaignId: string, modifiers?: RequestTerm[]) => Promise<void>;
   patchCombatant: (campaignId: string, id: string, patch: CombatantPatch) => Promise<void>;
   removeNpc: (campaignId: string, id: string) => Promise<void>;
+  /** #649: clear the jam of an NPC's weapon, then re-read the encounter. Rejects on a refusal (the caller shows it). */
+  clearNpcJam: (campaignId: string, id: string, kind: NpcWeaponKind) => Promise<void>;
   /** PATCH `hp_current` clamped to 0..max; never sets `defeated` (the GM toggles it). */
   damageNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
   healNpc: (campaignId: string, id: string, amount: number) => Promise<void>;
@@ -243,6 +248,14 @@ export const useCombatStore = create<CombatState>((set, get) => ({
       set({ error: errorText(err, 'Failed to remove the NPC') });
     }
     await get().fetchEncounter(campaignId);
+  },
+
+  clearNpcJam: async (campaignId, id, kind) => {
+    try {
+      await apiClient.post(`${combatantPath(campaignId, id)}/clear-jam`, { attack_kind: kind });
+    } finally {
+      await get().fetchEncounter(campaignId);
+    }
   },
 
   damageNpc: async (campaignId, id, amount) => {
