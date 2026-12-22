@@ -27,26 +27,36 @@ export const ATTACK_KIND_LABELS: Readonly<Record<AttackKind, string>> = {
   brawling: 'Brawling (unarmed)',
 };
 
-/** Attack kind implied by a catalog weapon `skill`. */
-export function weaponAttackKind(skill: string | undefined): AttackKind {
-  if (skill === 'Melee Weapon') return 'melee';
-  if (skill === 'Brawling') return 'brawling';
-  return 'ranged';
+/** Attack kind implied by a weapon `skill`; undefined when the skill names none (same rule as the server's kind). */
+export function weaponAttackKind(skill: string | undefined): AttackKind | undefined {
+  const wanted = skill?.trim().toLowerCase();
+  if (wanted === 'melee weapon') return 'melee';
+  if (wanted === 'brawling') return 'brawling';
+  return RANGED_WEAPON_SKILLS.some((s) => s.toLowerCase() === wanted) ? 'ranged' : undefined;
 }
 
 /**
- * Attack kinds a weapon allows. A known skill decides; without one the weapon type does (RAW: "Melee weapons use the
- * Melee Weapon Skill to attack"; "Exotic Weapons: Melee or Ranged"), and exotic or unknown offers both.
+ * Attack kinds a weapon allows. A weapon skill decides; without one (or with an unrecognised text) the weapon type or
+ * derived kind does (RAW: "Melee weapons use the Melee Weapon Skill to attack"; "Exotic Weapons: Melee or Ranged"), and
+ * exotic or unknown offers both.
  */
 export function weaponAttackKinds(skill: string | undefined, type: CharacterWeapon['type'] | undefined): AttackKind[] {
-  if (skill !== undefined) return [weaponAttackKind(skill)];
+  const bySkill = weaponAttackKind(skill);
+  if (bySkill !== undefined) return [bySkill];
   if (type === 'melee') return ['melee'];
   if (type === 'ranged') return ['ranged'];
   return ['ranged', 'melee'];
 }
 
-/** Skill for a weapon attack: the catalog skill, else Melee Weapon for melee; null when the player must choose. */
+/**
+ * Skill for a weapon attack: the catalog skill, else Melee Weapon for melee; null when the player must choose, also for
+ * a ranged skill text that is not one of the ranged weapon skills (the server refuses it).
+ */
 export function weaponAttackSkill(kind: AttackKind, catalogSkill: string | undefined): string | null {
+  if (kind === 'ranged') {
+    const wanted = catalogSkill?.trim().toLowerCase();
+    return RANGED_WEAPON_SKILLS.find((s) => s.toLowerCase() === wanted) ?? null;
+  }
   if (catalogSkill !== undefined) return catalogSkill;
   return kind === 'melee' ? 'Melee Weapon' : null;
 }

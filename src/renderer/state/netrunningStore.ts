@@ -4,6 +4,7 @@ import { useGMContextStore } from '@/state/gmContextStore';
 import { useDiceStore } from '@/state/diceStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
+import { isOtherCampaign } from '@/state/activeCampaign';
 import { requestInterfaceRoll } from '@/state/interfaceRollStore';
 import { rollRawDice } from '@/lib/diceClient';
 import type { ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
@@ -47,6 +48,12 @@ interface NetrunningState {
   importArchitecture: (campaignId: string, name: string, floors: unknown[], archMeta?: ArchitectureMeta) => Promise<ArchitectureOutcome>;
 }
 
+/** Outcome of a generate/import whose campaign the player has left: nothing to select or show. */
+const LEFT_CAMPAIGN: ArchitectureOutcome = { ok: false, iceDataMissing: false };
+
+/** Campaign of the last opened deck tab. A sheet can be open for a campaign that is not the active one. */
+let loadoutCampaignId: string | null = null;
+
 /** A GM fence `ice_id` (#369) is used only when it is a valid ICE id. */
 function isIceId(value: unknown): value is string {
   return typeof value === 'string' && ICE_ID_RE.test(value);
@@ -69,23 +76,18 @@ function syncGMContext(state: NetrunState | null): void {
  * dive. The HP display re-reads the combat status after each action that can hurt the player; no client delta.
  */
 function refreshPlayerHp(campaignId: string): void {
-  void useCombatStore.getState().fetchStatus(campaignId);
+  if (!isOtherCampaign(campaignId)) void useCombatStore.getState().fetchStatus(campaignId);
 }
 
-/** True once the player has switched to a campaign other than the one a request was for. */
-function isOtherCampaign(campaignId: string): boolean {
-  const active = useCampaignStore.getState().activeCampaign?.id;
-  return active !== undefined && active !== campaignId;
+/** Ends a request: an answer or failure for a campaign the player has left only clears `loading` (#652). */
+function settle(campaignId: string, patch: Partial<NetrunningState>): void {
+  useNetrunningStore.setState(isOtherCampaign(campaignId) ? { loading: false } : { ...patch, loading: false });
 }
 
-/** Shows a dive the server returned; an answer for a campaign the player has left changes nothing (#652). */
+/** Shows a dive the server returned, unless the player has left its campaign. */
 function applyDive(campaignId: string, state: NetrunState | null, extra: Partial<NetrunningState> = {}): void {
-  if (isOtherCampaign(campaignId)) {
-    useNetrunningStore.setState({ loading: false });
-    return;
-  }
-  useNetrunningStore.setState({ state, loading: false, ...extra });
-  syncGMContext(state);
+  settle(campaignId, { state, ...extra });
+  if (!isOtherCampaign(campaignId)) syncGMContext(state);
 }
 
 export const useNetrunningStore = create<NetrunningState>((set) => ({
@@ -102,6 +104,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   fetchArchitectures: async (campaignId) => {
     try {
       const data = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
+      if (isOtherCampaign(campaignId)) return;
       set({ architectureList: data.architectures });
       // Pre-load narrator so GM knows GENERATE_ARCHITECTURE spec before any dive starts
       if (data.architectures.length > 0) {
@@ -127,14 +130,16 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       const listData = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
       console.log('[NET:GENERATE] store: success — floors:', data.floors.length, '| architectures:', listData.architectures.length);
-      set({ generatedFloors: data.floors, architectureList: listData.architectures, loading: false });
+      settle(campaignId, { generatedFloors: data.floors, architectureList: listData.architectures });
+      if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       // Ensure narrator is loaded so GM knows GENERATE_ARCHITECTURE spec in follow-up turns
       useGMContextStore.getState().registerContext('netrunning', { active: false });
       return { ok: true };
     } catch (err) {
       console.error('[NET:GENERATE] store: generation error:', err);
       const iceDataMissing = isIceDataMissingError(err);
-      set({ error: String(err), iceDataMissing, loading: false });
+      settle(campaignId, { error: String(err), iceDataMissing });
+      if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       return { ok: false, iceDataMissing };
     }
   },
@@ -142,9 +147,10 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   deleteArchitecture: async (campaignId, name) => {
     try {
       await apiClient.delete(`/api/netrunning/architectures/${campaignId}/${encodeURIComponent(name)}`);
+      if (isOtherCampaign(campaignId)) return;
       set((s) => ({ architectureList: s.architectureList.filter((a) => a.name !== name) }));
     } catch (err) {
-      set({ error: String(err) });
+      if (!isOtherCampaign(campaignId)) set({ error: String(err) });
     }
   },
 
@@ -156,7 +162,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.state);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -170,7 +176,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       applyDive(campaignId, data.netrun_state, { generatedFloors: null });
       refreshPlayerHp(campaignId);
     } catch (err) {
-      set({ error: String(err), iceDataMissing: isIceDataMissingError(err), loading: false });
+      settle(campaignId, { error: String(err), iceDataMissing: isIceDataMissingError(err) });
     }
   },
 
@@ -183,7 +189,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.state);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -196,7 +202,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.state);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -210,7 +216,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -224,7 +230,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -242,7 +248,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       applyDive(campaignId, data.state);
       return true;
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
       return false;
     }
   },
@@ -267,7 +273,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       applyDive(campaignId, data.state, { lastRoll });
       refreshPlayerHp(campaignId);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -288,7 +294,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.state, { lastRoll });
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -301,7 +307,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.netrun_state);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -314,7 +320,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.state);
     } catch (err) {
-      set({ error: String(err), loading: false });
+      settle(campaignId, { error: String(err) });
     }
   },
 
@@ -323,9 +329,13 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   setPendingArchitectureName: (name) => set({ pendingArchitectureName: name }),
 
   fetchLoadout: async (campaignId) => {
+    if (loadoutCampaignId !== campaignId) {
+      loadoutCampaignId = campaignId;
+      set({ loadout: [] }); // another campaign's entry must never be the base of a toggle
+    }
     try {
       const data = await apiClient.get<{ loadout: CyberdeckLoadout[] }>(`/api/netrunning/loadout/${campaignId}`);
-      set({ loadout: data.loadout });
+      if (loadoutCampaignId === campaignId) set({ loadout: data.loadout });
     } catch {
       // non-critical
     }
@@ -337,9 +347,9 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         `/api/netrunning/loadout/${campaignId}`,
         { deck, programs }
       );
-      set({ loadout: data.loadout });
+      if (loadoutCampaignId === campaignId) set({ loadout: data.loadout });
     } catch (err) {
-      set({ error: String(err) });
+      if (loadoutCampaignId === campaignId) set({ error: String(err) });
     }
   },
 
@@ -351,12 +361,14 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         { name, floors, ...(archMeta ? { arch_meta: archMeta } : {}) }
       );
       const listData = await apiClient.get<{ architectures: ArchitectureListEntry[] }>(`/api/netrunning/${campaignId}/architectures-meta`);
-      set({ architectureList: listData.architectures, loading: false });
+      settle(campaignId, { architectureList: listData.architectures });
+      if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       useGMContextStore.getState().registerContext('netrunning', { active: false });
       return { ok: true };
     } catch (err) {
       const iceDataMissing = isIceDataMissingError(err);
-      set({ error: String(err), iceDataMissing, loading: false });
+      settle(campaignId, { error: String(err), iceDataMissing });
+      if (isOtherCampaign(campaignId)) return LEFT_CAMPAIGN;
       return { ok: false, iceDataMissing };
     }
   },

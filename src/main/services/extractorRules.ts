@@ -18,6 +18,9 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
   'weapons', 'cyberware', 'gear', 'armor', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments',
 ];
 
+/** #665: the `target` of a dropped row that belongs in no category (a services price-list row). */
+export const NO_ROUTING_TARGET = 'none';
+
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
 export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];

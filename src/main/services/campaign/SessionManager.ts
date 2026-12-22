@@ -5,7 +5,7 @@ import Ajv from 'ajv';
 import { DatabaseService } from '../database/sqlite.js';
 import { CampaignManager } from './CampaignManager.js';
 import { LLMClient } from '../llm/LLMClient.js';
-import { writeJsonAtomic, readJson, validatePath } from '../../utils/json.js';
+import { writeJsonAtomic, replaceJson, readJson, validatePath } from '../../utils/json.js';
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import { SnapshotEnvelopeSchema } from '../../../shared/schemas/snapshot-envelope.js';
@@ -549,7 +549,7 @@ export class SessionManager {
       });
       restoreTxn();
 
-      await writeJsonAtomic(
+      await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
         envelope.world_state,
         this.dataDir
@@ -568,7 +568,7 @@ export class SessionManager {
         const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
         if (owner && isCharacterObject(worldState.character)) restoreCharacterHumanity(db, owner, worldState.character, false);
       })();
-      await writeJsonAtomic(
+      await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal
         worldState,
         this.dataDir

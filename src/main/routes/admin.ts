@@ -8,7 +8,7 @@ import { reloadAndSync } from '../services/rag/gameDataSync.js';
 import { rejectIfExtracting, rejectIfDeletingName } from '../utils/extractionGuard.js';
 import { reconcileExpansionMetadata, redactCategoryErrors } from '../utils/expansionMetadata.js';
 import { CATALOG_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, type CatalogCategory } from '../../shared/types/gamedata.js';
-import { COSTED_CATEGORIES } from '../services/extractorRules.js';
+import { COSTED_CATEGORIES, NO_ROUTING_TARGET } from '../services/extractorRules.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { CATALOG_VALIDATORS, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { applyFieldPatch } from '../services/GameDataService.js';
@@ -755,6 +755,12 @@ router.post('/reextract-dropped-item', async (req: Request, res: Response, next:
 
     if (!SYNC_GAMEDATA_CATEGORIES.has(category)) {
       res.status(400).json({ error: `Invalid category. Valid: ${[...SYNC_GAMEDATA_CATEGORIES].join(', ')}` });
+      return;
+    }
+
+    // #665: a services price-list row has no category to go to, so it is never re-extracted into one
+    if (target === NO_ROUTING_TARGET) {
+      res.status(400).json({ error: 'This dropped row has no target category' });
       return;
     }
 

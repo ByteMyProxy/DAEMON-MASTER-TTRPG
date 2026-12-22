@@ -18,7 +18,7 @@ const mockSpawn = vi.mocked(spawn);
 const mockExecSync = vi.mocked(execSync);
 
 interface MockProcess {
-  stdin: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
+  stdin: { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn> };
   stdout: EventEmitter;
   stderr: EventEmitter;
   on: ReturnType<typeof vi.fn>;
@@ -27,7 +27,7 @@ interface MockProcess {
 
 function createMockProcess(): MockProcess {
   const proc: MockProcess = {
-    stdin: { write: vi.fn(), end: vi.fn() },
+    stdin: { write: vi.fn(), end: vi.fn(), on: vi.fn() },
     stdout: new EventEmitter(),
     stderr: new EventEmitter(),
     on: vi.fn(),
@@ -662,5 +662,44 @@ describe('LLMClient - CLI tool surface (#265 Phase B4)', () => {
       expect(path.basename(opts.cwd!)).toMatch(/^daemon-master-cli-/);
       expect(fs.readdirSync(opts.cwd!)).toEqual([]);
     }
+  });
+});
+
+describe('LLMClient - a CLI that exits before it has read the prompt (epic #675)', () => {
+  const close = (proc: MockProcess, code: number) => proc.on.mock.calls.find((c) => c[0] === 'close')![1](code);
+  const breakStdin = (proc: MockProcess) => {
+    const listener = proc.stdin.on.mock.calls.find((c) => c[0] === 'error');
+    expect(listener).toBeDefined(); // without a listener an EPIPE ends the backend process
+    listener![1](Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  };
+  const calls = [
+    ['complete', (client: LLMClient) => client.complete('system', 'user') as Promise<unknown>],
+    ['completeStream', (client: LLMClient) => client.completeStream('system', 'user', () => undefined).promise as Promise<unknown>],
+  ] as const;
+
+  let proc: MockProcess;
+  beforeEach(() => {
+    mockExecSync.mockReturnValue(Buffer.from('/usr/bin/claude'));
+    proc = createMockProcess();
+    mockSpawn.mockReturnValue(proc as unknown as ReturnType<typeof spawn>);
+  });
+
+  it.each(calls)('%s: an exit 0 after a failed write is a rejection', async (_name, call) => {
+    const pending = call(new LLMClient({ maxRetries: 0 }));
+    pending.catch(() => undefined);
+    await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalled());
+    breakStdin(proc);
+    emitCLIStream(proc, 'half an answer');
+    await expect(pending).rejects.toThrow('CLI did not read the whole prompt');
+  });
+
+  it.each(calls)('%s: a non-zero exit keeps its own error', async (_name, call) => {
+    const pending = call(new LLMClient({ maxRetries: 0 }));
+    pending.catch(() => undefined);
+    await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalled());
+    breakStdin(proc);
+    proc.stderr.emit('data', Buffer.from('stub failure'));
+    close(proc, 1);
+    await expect(pending).rejects.toThrow(/exited.*1: stub failure/);
   });
 });

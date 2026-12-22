@@ -83,6 +83,7 @@ import {
   vehicleTierCell,
   MAX_METADATA_NAMES,
   MAX_METADATA_NAME_CHARS,
+  NO_ROUTING_TARGET,
 } from './extractorRules.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
@@ -249,9 +250,10 @@ const NAMED_BLOCK_CATEGORIES: readonly ValidCategory[] = ['weapons', 'armor', 'c
 const PROGRAM_OWNED_BY_TABLE = 'program owned by its table row';
 /** #257: a complete fashion price table (#362) is the whole fashion category; gear-routed fashion rows are dropped. */
 const FASHION_OWNED_BY_TABLE = 'fashion owned by its price table';
-/** #665: fixed drop reason (and target) of a priced row in a services or entertainment list: listed, never gear. */
+/** #665: fixed drop reason of a priced row in a services or entertainment list: listed, never gear. */
 const SERVICES_NOT_GEAR = 'services and entertainment price list, not gear';
-const NO_ROUTING_TARGET = 'none';
+/** A table header with more cells than this is not a price table: it is skipped (the widest book table has under 20). */
+const MAX_TABLE_HEADER_CELLS = 100;
 // #261: MAX_METADATA_NAMES / MAX_METADATA_NAME_CHARS (cap and per-name length of the metadata name lists,
 // sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA) live in extractorRules.ts (#475: finishWeaponRows lists names too).
 
@@ -562,12 +564,8 @@ function isDataRow(line: string): boolean {
   );
 }
 
-function findLastDataRowIndex(lines: string[]): number {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (isDataRow(lines[i])) return i;
-  }
-  return -1;
-}
+/** Repeated-cell rows merged into one data row at most; further ones are dropped (a weapon has one alt-fire row). */
+const MAX_MERGES_PER_DATA_ROW = 32;
 
 /** Increment when normalization logic changes. server.ts startup scans
  *  expansion JSONs and re-extracts any with normalization_version < this value. */
@@ -625,8 +623,10 @@ const CATEGORY_SECTION_KEYWORDS: Record<ValidCategory, string[]> = {
  * (T2.3 single-char removal). Sub-B prepends an orphaned capital letter back onto
  * a heading; if T2.3 runs first it strips that capital and Sub-B can't recover it.
  *
- * SEC: No backreferences inside quantified regex groups (ReDoS mitigation).
- * Adversarial input from user-uploaded PDFs cannot cause catastrophic backtracking.
+ * SEC (CWE-407, CWE-1333): the text comes from a third-party file and has no line or table limit (only the whole-file
+ * cap), and this runs on the main thread, so every pass must stay linear in the text: a quantified run is anchored on its
+ * left or bounded, a table row takes a bounded number of merges, and the last data row is tracked, never searched for.
+ * Pinned by GameDataExtractor.normalizeCost.test.ts.
  */
 export function normalizeDoclingMarkdown(markdown: string): { markdown: string; warnings: NormalizationWarning[] } {
   const warnings: NormalizationWarning[] = [];
@@ -649,8 +649,8 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
   {
     const raw = markdown.split('\n');
     const kept: string[] = [];
-    // SEC: CharSheet regex is anchored, no nested quantifiers — no ReDoS risk.
-    const CHARSHEET_RE = /^[A-Z][a-zA-Z]*[A-Z][a-zA-Z]*$/;
+    // SEC: the second capital is the first one after the lowercase run, so a run of capitals has one split (CWE-1333).
+    const CHARSHEET_RE = /^[A-Z][a-z]*[A-Z][a-zA-Z]*$/;
     const CHARSHEET_WINDOW = 10;
     const CHARSHEET_THRESHOLD = 3;
 
@@ -783,7 +783,7 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
     .replace(/Tent& Camping Equipment/g, 'Tent & Camping Equipment')
     .replace(/Radio Scanner\/ Music Player/g, 'Radio Scanner / Music Player')
     .replace(/Scrambler\/ Descrambler/g, 'Scrambler / Descrambler')
-    .replace(/(\d+eb)\(/g, '$1 (');
+    .replace(/(\deb)\(/g, '$1 ('); // one digit is enough: a leading \d+ restarts at every digit of a run
 
   lines = text.split('\n');
 
@@ -804,8 +804,8 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
     const DROP_CAP_A = /^(## )([A-Z]) ([A-Z]{2,}.*)$/;      // ## V EHICLE COMBAT
     const DROP_CAP_B = /^(## )([A-Z]) ([a-z].*)$/;           // ## W eapons
     const HEADING_LOWER_START = /^(## )([a-z].*)$/;           // ## he Three Methods (Sub-B target)
-    // SEC: Bounded quantifier {2,} — no ReDoS risk.
-    const TRAILING_SPACED = / ([a-z] ){2,}[a-z]?\s*$/;       // trailing "w e a p o n s"
+    // SEC: matches only from the start of a spaced run; without the lookbehind every space of the run restarts it.
+    const TRAILING_SPACED = /(?<! [a-z]) ([a-z] ){2,}[a-z]?\s*$/;       // trailing "w e a p o n s"
 
     const fixed: string[] = [];
     for (let idx = 0; idx < lines.length; idx++) {
@@ -943,9 +943,10 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
   // Orphaned alt-fire rows (no preceding data row — e.g. chunk boundary split)
   // are silently dropped rather than appended to the wrong weapon.
   //
-  // SEC: T2.5 regex [^,\n]{1,200} has explicit length bound — no ReDoS risk.
+  // SEC: the T2.5 regex starts at one digit (never an unanchored \d+), and its gap ends in a non-space (or is one
+  // space), so each whitespace run is entered only at its start (CWE-1333).
   const FASHION_HEADING_RE = /fashion|style|outfit/i;
-  const MERGED_COST_RE = /\d+eb[^,\n]{1,200}\s+\d+eb/;
+  const MERGED_COST_RE = /\deb(?:[^\S\n]|[^,\n]{0,199}[^,\s])\s+\d+eb/;
   // Control char sanitizer for NormalizationWarning (S2 fix)
   // Strip all control chars < 0x20 except \n (0x0A) and \t (0x09); also strip \r (0x0D) and DEL (0x7F).
   function sanitizeWarningStr(s: string): string {
@@ -953,6 +954,9 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
   }
 
   const result: string[] = [];
+  /** Indices in `result` of the data rows, last one on top, and the merges each has taken. */
+  const dataRows: number[] = [];
+  const merges = new Map<number, number>();
   let inFashionTable = false;
   let lastFashionHeadingLine = -1;
   const FASHION_HEADING_WINDOW = 50;
@@ -993,10 +997,14 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
         continue;
       }
       // Meaningful repeated-cell row: strip label prefix and merge into previous data row
-      const stripped = stripLabelPrefix(value);
-      const lastDataIdx = findLastDataRowIndex(result);
-      if (lastDataIdx >= 0) {
-        result[lastDataIdx] = result[lastDataIdx].replace(/\s*\|$/, '') + ` | ${stripped} |`;
+      const lastDataIdx = dataRows[dataRows.length - 1];
+      const merged = lastDataIdx === undefined ? 0 : merges.get(lastDataIdx) ?? 0;
+      if (lastDataIdx !== undefined && merged < MAX_MERGES_PER_DATA_ROW) {
+        merges.set(lastDataIdx, merged + 1);
+        // A data row always ends with '|'
+        result[lastDataIdx] = `${result[lastDataIdx].slice(0, -1).trimEnd()} | ${stripLabelPrefix(value)} |`;
+        // A short row can become a repeated-cell row itself; then the next merge goes to the data row before it
+        if (!isDataRow(result[lastDataIdx])) dataRows.pop();
       }
       // If no preceding data row found (orphaned row), drop silently
       continue;
@@ -1019,7 +1027,7 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
         // Heuristic: split on '|', strip whitespace, take the first non-empty cell.
         // Used by the admin Merged Rows tab to correlate warnings to catalog items.
         const rawCells = line.slice(1, -1).split('|').map((c) => c.trim()).filter(Boolean);
-        const candidateNames: string[] = rawCells.length > 0 ? [rawCells[0]] : [];
+        const candidateNames: string[] = rawCells.length > 0 ? [sanitizeWarningStr(rawCells[0])] : [];
         warnings.push({
           type: 'merged_row',
           rawLine: sanitizeWarningStr(line),
@@ -1031,6 +1039,7 @@ export function normalizeDoclingMarkdown(markdown: string): { markdown: string; 
     }
 
     result.push(line);
+    if (isDataRow(line)) dataRows.push(result.length - 1);
   }
 
   return { markdown: result.join('\n'), warnings };
@@ -3118,6 +3127,7 @@ export class GameDataExtractor {
 
       // Parse column indices from header.
       const cols = headerLine.split('|').map(c => c.trim().toLowerCase());
+      if (cols.length > MAX_TABLE_HEADER_CELLS) continue; // every row scans `cols`: keep it bounded (CWE-407)
       const servicesTable = services !== undefined && (underServices || cols.some(hasServicesWord));
 
       // Parse data rows until blank line, non-table line or the next matching header (the outer loop reads that one, so

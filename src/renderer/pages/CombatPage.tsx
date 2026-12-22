@@ -21,6 +21,7 @@ import { getCriticalInjuries, getWeapons } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { catalogAvailability, withoutTemplates } from '@/components/catalog/catalogAvailability';
+import { findCatalogByName } from '@/components/character/create/compliance';
 import { apiClient } from '@/lib/api';
 import { ModifierPicker } from '@/components/dice/ModifierPicker';
 import { EMPTY_PICKER, buildRequestTerms } from '@/lib/modifierForm';
@@ -134,7 +135,7 @@ export function AttackForm({ campaignId, character, encounter, setLastResult, on
   const legacyChoices = useMemo(() => {
     const catalog = equipped.length > 0 ? getWeapons() : [];
     return equipped.map((weapon) => {
-      const row = catalog.find((w) => w.name === weapon.name);
+      const row = findCatalogByName(catalog, weapon.name);
       return { name: weapon.name, listed: row !== undefined, facts: legacyWeaponFacts(weapon, row) };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read

@@ -182,3 +182,20 @@ describe('#665 heading rule', () => {
     expect(hasServicesWord('## ' + 'x'.repeat(1_000_000) + ' services')).toBe(false);
   });
 });
+
+describe('a table header wider than any real table (epic #675 audit)', () => {
+  const wide = (cells: number, rows: string[]) => [`| Item | Description | Cost |${' x |'.repeat(cells)}`, '|---|---|---|', ...rows, ''].join('\n');
+
+  it.each(['gear', 'weapons'])('%s: is skipped, in time that does not grow with rows x cells', (category) => {
+    // No named column matches, so every row would scan the whole header for every keyword.
+    const md = [`|description${'|'.repeat(16_000)}`, '|---|---|', ...Array.from({ length: 16_000 }, () => '|a|b|'), ''].join('\n');
+    const started = performance.now();
+    expect(pass(md, category).rows).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('a table after it is still read, and a header of under 100 cells still counts', () => {
+    expect(names(pass(wide(200, [RIDE]) + '\n' + table([PROBE])).rows)).toEqual(['Widget Probe']);
+    expect(names(pass(wide(90, [PROBE])).rows)).toEqual(['Widget Probe']);
+  });
+});

@@ -202,6 +202,13 @@ describe('Game API encounter routes (#272)', () => {
     expect(res.body.attack.dv).toBe(res.body.defense.total);
   });
 
+  it.each(['put', 'patch', 'delete'])('%s under /api/netrunning is on the write rate limiter, before the router', (method) => {
+    const src = fs.readFileSync(path.resolve('./src/main/server.ts'), 'utf-8');
+    const limiterAt = src.indexOf(`app.${method}('/api/netrunning/*', writeRateLimit);`);
+    expect(limiterAt).toBeGreaterThan(-1);
+    expect(limiterAt).toBeLessThan(src.indexOf("app.use('/api/netrunning',"));
+  });
+
   it('PATCH and DELETE under /api/game are on the write rate limiter, before the router', () => {
     const src = fs.readFileSync(path.resolve('./src/main/server.ts'), 'utf-8');
     const patchAt = src.indexOf("app.patch('/api/game/*', writeRateLimit);");

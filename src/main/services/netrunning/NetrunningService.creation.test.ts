@@ -164,10 +164,11 @@ describe('jack-in fallback deck rule (A4)', () => {
     expect(await programNames(campaignId)).toEqual([]);
   });
 
-  it('a loadout entry for the deck is used exactly as before', async () => {
+  it('a loadout entry for the deck wins over the equipped programs, until a program in it is sold', async () => {
     const { campaignId, charId } = await createAndAssign(makeChar({
       gear: [program(SYN_PROGRAM_CYBERDECK.name), program('Glimmerscan'), program('Lattice Wall')],
     }));
+    insertRow(charId, 'programs', 'Spikefork', 0);
     expect(inv.getInventory(charId).filter(r => r.equipped === 1)).toHaveLength(3);
     await updateJson<WorldState>(
       path.join(root, 'campaigns', campaignId, 'world-state.json'),
@@ -177,6 +178,8 @@ describe('jack-in fallback deck rule (A4)', () => {
     );
     expect(await programNames(campaignId)).toEqual(['Spikefork']);
     expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual(['Spikefork']);
+    db.getDatabase().prepare('DELETE FROM character_inventory WHERE character_id = ? AND item_name = ?').run(charId, 'Spikefork');
+    expect(await programNames(campaignId)).toEqual([]);
   });
 
   // #658: updateLoadout never removes a sold deck's entry, so the inventory decides which entry may be used.

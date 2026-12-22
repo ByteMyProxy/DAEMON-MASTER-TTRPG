@@ -277,7 +277,7 @@ describe('ICE identity and pursuit (#369)', () => {
       ]);
     });
 
-    it('E4: a pursuing Liche writes id-keyed stat penalties and its INT penalty reaches the slide roll', async () => {
+    it('E4: a pursuing Liche writes id-keyed stat penalties; an Interface Check has no STAT, so INT never lowers it (Core PDF p.199)', async () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
       await service.endTurn(ctx.id);
@@ -286,8 +286,11 @@ describe('ICE identity and pursuit (#369)', () => {
       const v = effects.find((e) => e.source === 'ice-0-0:INT')!.value;
       expect(v).toBeGreaterThanOrEqual(1);
       expect(v).toBeLessThanOrEqual(6);
-      const res = await service.resolveICEEncounter(ctx.id, 'slide', undefined, 50, () => 1);
-      expect(res.log).toContain(`INT -${v}`);
+      // d10 of 5 for the player: the total is exactly 5 + the Interface rank.
+      const rank = ctx.read().netrun_state.interface_rank as number;
+      const res = await service.resolveICEEncounter(ctx.id, 'slide', undefined, undefined, () => 5);
+      expect(res.playerTotal).toBe(5 + rank);
+      expect(res.log).not.toContain('INT');
     });
 
     it('E5: no effect written by pursuit attacks is keyed by a bare ICE name', async () => {

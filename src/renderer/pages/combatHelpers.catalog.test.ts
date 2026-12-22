@@ -46,6 +46,7 @@ describe('weaponAttackSkill', () => {
   });
   it("('ranged', undefined)", () => {
     expect(weaponAttackSkill('ranged', undefined)).toBeNull();
+    expect(weaponAttackSkill('ranged', 'Pistol')).toBeNull(); // unrecognised text: the server would answer 400
   });
   it("('ranged','Handgun') and ('melee','Melee Weapon')", () => {
     expect(weaponAttackSkill('ranged', 'Handgun')).toBe('Handgun');

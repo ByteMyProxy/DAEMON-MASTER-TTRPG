@@ -85,6 +85,11 @@ describe('AttackForm with a world-state weapon (#663)', () => {
     expect(body).not.toHaveProperty('weapon_inventory_id');
   });
 
+  it('the catalog row is found in the canonical name form, as on the server', () => {
+    show(` ${KNIFE.name.toUpperCase()} `, '6d6');
+    expect(attack().textContent).toBe('Attack (1d6)');
+  });
+
   it('a catalog weapon without damage cannot attack, whatever damage is stored', () => {
     show(GLOVE.name, '6d6');
     expect(container.textContent).toContain(NOTICE);

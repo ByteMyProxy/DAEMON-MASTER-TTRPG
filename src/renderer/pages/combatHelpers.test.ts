@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   attackKindOptions, attackStatName, bodyDamageDice, formatTreatmentOptions, getWoundBadge, hasActiveCrackedSkull,
-  injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, woundLabel,
+  injuryStatus, martialArtsLevel, skillLevel, stabilizeDvFor, treatmentChoice, weaponAttackKind, weaponAttackKinds, woundLabel,
   armorSourceLabel, formatArmorRecovered, parseRepairAmount, attackBody, poolBreakdown, defaultTarget, defenseLogText, parseNpcDialog,
   weaponChoices, weaponChoiceLabel, effectiveStatLine, legacyWeaponFacts, legacyWeaponLabel,
   rollInitiativeBlocker, npcAttackLine,
@@ -34,7 +34,14 @@ describe('attack kind helpers', () => {
     expect(weaponAttackKind('Melee Weapon')).toBe('melee');
     expect(weaponAttackKind('Brawling')).toBe('brawling');
     expect(weaponAttackKind('Handgun')).toBe('ranged');
-    expect(weaponAttackKind(undefined)).toBe('ranged');
+    expect(weaponAttackKind(' handgun ')).toBe('ranged');
+    expect(weaponAttackKind(undefined)).toBeUndefined();
+    expect(weaponAttackKind('[EXAMPLE] Whip Skill')).toBeUndefined();
+  });
+
+  it('an unrecognised skill text leaves the kind to the weapon type, as on the server', () => {
+    expect(weaponAttackKinds('[EXAMPLE] Whip Skill', 'melee')).toEqual(['melee']);
+    expect(weaponAttackKinds('[EXAMPLE] Whip Skill', undefined)).toEqual(['ranged', 'melee']);
   });
 
   it('melee kinds use DEX, ranged uses REF', () => {

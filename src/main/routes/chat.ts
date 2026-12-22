@@ -181,7 +181,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
             if (typeof value !== 'number' || !Number.isInteger(value)
               || value < MODIFIER_LIMITS.value[0] || value > MODIFIER_LIMITS.value[1]) continue;
             // #470/#471: server-derived sources (wound, quality, aimed) are never taken from the client;
-            // such a term is client-reported (gm). `program` stays: client netrunning rolls emit it.
+            // such a term is client-reported (gm). `program` stays: the app's netrunning rolls carry it.
             terms.push({ source: SERVER_DERIVED_SOURCES.has(source) ? 'gm' : source, label, value });
           }
           gmContextSlice['roll'].modifiers = terms;

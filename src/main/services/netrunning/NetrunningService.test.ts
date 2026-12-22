@@ -629,7 +629,7 @@ describe('NetrunningService', () => {
       await service.saveArchitecture(campaign.id, 'test', floors);
       await service.initiateDive(campaign.id, 'test');
 
-      // Seeded RNG [10]: player slide roll high (interface_skill=6, d10=10 crit, extra=10 → total=26),
+      // Seeded RNG [10]: player slide roll high (role rank + d10=10 crit + extra 10),
       // ICE roll low (catalog Wisp stat + d10=10 cycling, well under 26) → ESCAPED.
       const rng = createSeededRng([10]);
       const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, undefined, rng);

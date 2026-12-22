@@ -496,4 +496,14 @@ describe('reextract-dropped-item with the new categories', () => {
     expect(systemPrompt.includes('availability tiers')).toBe(hasHint);
     expect(userMsg).toContain('Catalog Example Row');
   });
+
+  it('a services price-list drop (target none) has no category to go to: 400, no LLM call (#665)', async () => {
+    const complete = vi.fn();
+    const services = createServices({ extractionLlmClient: { complete, parseJSON: vi.fn() } });
+    const res = await request(buildApp(services)).post('/api/admin/reextract-dropped-item').set('Authorization', AUTH)
+      .send({ slug: SLUG, category: 'gear', item_name: '[EXAMPLE] Sky Taxi Ride', target: 'none' });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'This dropped row has no target category' });
+    expect(complete).not.toHaveBeenCalled();
+  });
 });
