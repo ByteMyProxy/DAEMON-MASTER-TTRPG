@@ -566,6 +566,17 @@ describe('release gate: evaluateRun', () => {
     expect(evaluateRun(input).verdict).toBe('fail');
   });
 
+  it('an unknown no-text region rebuilt by OCR (text_ocr) is listed, not failed; a table outcome text_ocr still fails', () => {
+    const input = goodInput();
+    input.regions = [...input.regions, { page: 427, class: 'unknown', outcome: 'text_ocr' }];
+    input.regionBaseline = 5;
+    const v = evaluateRun(input);
+    expect(v.verdict).toBe('pass');
+    expect(v.notes).toContain('1 unknown region(s) with OCR text on page(s) 427');
+    input.regions = [...input.regions, { page: 60, class: 'table', outcome: 'text_ocr' }];
+    expect(evaluateRun(input).verdict).toBe('fail');
+  });
+
   it("recovery 'not_run', compose 'fallback' and current false fail", () => {
     const base = goodInput();
     expect(evaluateRun({ ...base, recovery: { ...base.recovery, recovery: 'not_run' } }).verdict).toBe('fail');
