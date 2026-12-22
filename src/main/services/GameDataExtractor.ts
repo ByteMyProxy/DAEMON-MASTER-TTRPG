@@ -57,6 +57,8 @@ import {
   hasEvidence,
   isEvidenceCategory,
   isPlainObject,
+  hasServicesWord,
+  isSectionHeading,
   parseCriticalInjuryTables,
   parseSituationalModifierTable,
   ALT_FIRE_LABEL_RE,
@@ -247,6 +249,9 @@ const NAMED_BLOCK_CATEGORIES: readonly ValidCategory[] = ['weapons', 'armor', 'c
 const PROGRAM_OWNED_BY_TABLE = 'program owned by its table row';
 /** #257: a complete fashion price table (#362) is the whole fashion category; gear-routed fashion rows are dropped. */
 const FASHION_OWNED_BY_TABLE = 'fashion owned by its price table';
+/** #665: fixed drop reason (and target) of a priced row in a services or entertainment list: listed, never gear. */
+const SERVICES_NOT_GEAR = 'services and entertainment price list, not gear';
+const NO_ROUTING_TARGET = 'none';
 // #261: MAX_METADATA_NAMES / MAX_METADATA_NAME_CHARS (cap and per-name length of the metadata name lists,
 // sourcebooks.ts EXTRACTION_CATEGORY_SCHEMA) live in extractorRules.ts (#475: finishWeaponRows lists names too).
 
@@ -1531,6 +1536,8 @@ interface CategoryResult {
   tableOwned?: true;
   /** #476 R-A6: in memory only (never written): the run's Fashion Trend map, reused by gear routing and the retry. */
   fashionTrend?: ReadonlyMap<string, readonly string[]>;
+  /** #665: in memory only: the services and entertainment rows the gear table pass skipped, shared with the retry. */
+  servicesDrops?: ServicesDrops;
 }
 
 /**
@@ -2101,6 +2108,9 @@ function withPreviousRows(category: ValidCategory, own: unknown[], previous: rea
 /** One entry of a gear `dropped_routing_items` list. */
 type RoutingDrop = { name: string; target: string; ajv_errors: string; original_item?: Record<string, unknown> };
 
+/** #665: skipped services rows by `meaningNameKey`, at most MAX_MERGED_DROPS. */
+type ServicesDrops = Map<string, RoutingDrop>;
+
 /** Entries kept in a merged dropped list (#377); the public projection lists at most this many too. */
 const MAX_MERGED_DROPS = 1000;
 
@@ -2497,7 +2507,8 @@ export class GameDataExtractor {
             try {
               const context = await this.buildRagAugmentedContext(cat, narrowed, sourcebookId, sourceName);
               const retry = await this.extractCategory(cat, context, sourceName, capFor(cat), undefined, llmRun,
-                cat === 'fashion' ? (catResults.fashion?.fashionTrend ?? new Map()) : undefined);
+                cat === 'fashion' ? (catResults.fashion?.fashionTrend ?? new Map()) : undefined,
+                cat === 'gear' ? catResults.gear?.servicesDrops : undefined);
               if (cat === 'lifepath' && sourceName === CORE_SLUG) {
                 catResults[cat] = mergeCoreLifepathRetry(catResults[cat]!, retry);
                 catResults[cat]!.metadata.auto_retried = true;
@@ -2521,6 +2532,8 @@ export class GameDataExtractor {
       // captured by a more specific category. Supplements often have broad gear
       // tables that include weapons/armor/programs — both extractors pick them up.
       // The specific extractor wins; gear keeps the rest.
+      // #665: names of the rows this run took out of gear (claimed or routed); they are listed or kept elsewhere.
+      const leftGear: unknown[] = [];
       if (catResults.gear && catResults.gear.items.length > 0) {
         // Epic #361 (C2): a category kept from the snapshot writes the snapshot rows, so those are what it claims.
         const claimedNames = buildGearClaims(c => (keepsSnapshot(c) ? snapshot?.items[c] : catResults[c]?.items));
@@ -2528,6 +2541,7 @@ export class GameDataExtractor {
           const before = catResults.gear.items.length;
           const { kept, dropped: dedupDropped } = filterGearByClaims(catResults.gear.items, claimedNames);
           catResults.gear.items = kept;
+          leftGear.push(...dedupDropped);
           const removed = before - catResults.gear.items.length;
           if (removed > 0) {
             catResults.gear.metadata = {
@@ -2575,6 +2589,7 @@ export class GameDataExtractor {
           // fieldTarget only fires when labelTarget is absent (no recognisable category label).
           const target = (labelTarget !== undefined ? labelTarget : fieldTarget) ?? null;
           if (target && target !== 'gear') {
+            leftGear.push(item);
             const itemName = typeof (item as Record<string, unknown>).name === 'string'
               ? (item as Record<string, unknown>).name as string
               : 'unknown';
@@ -2747,6 +2762,21 @@ export class GameDataExtractor {
         }
       }
 
+      // #665: the skipped services rows, without a name the catalog or another list of this run already holds.
+      const servicesDrops = catResults.gear?.servicesDrops;
+      const servicesFor = (gearRows: readonly unknown[]): RoutingDrop[] => {
+        if (!servicesDrops) return [];
+        const held = new Set<string>();
+        for (const row of [...gearRows, ...leftGear]) {
+          if (isPlainObject(row) && typeof row.name === 'string') held.add(meaningNameKey(row.name));
+        }
+        return [...servicesDrops].filter(([key]) => !held.has(key)).map(([, drop]) => drop);
+      };
+      if (catResults.gear && servicesDrops && !keepsSnapshot('gear')) {
+        const drops = [...gearRoutingDrops, ...servicesFor(catResults.gear.items)].slice(0, MAX_MERGED_DROPS);
+        if (drops.length > 0) catResults.gear.metadata = { ...catResults.gear.metadata, dropped_routing_items: drops };
+      }
+
       // #377: gear kept from the snapshot (final merge only; checkpoints keep the snapshot rows as they are). Its rows
       // are deduped against the rows this run's FRESH costed categories write (after routing); kept categories do not
       // claim, since both are the previous file's rows (an outage leaves gear identical). This run's routing drops and
@@ -2755,7 +2785,8 @@ export class GameDataExtractor {
       if (keepsSnapshot('gear')) {
         const claims = buildGearClaims(c => (runCategories.has(c) && !keepsSnapshot(c) ? catResults[c]?.items : undefined));
         const { kept, dropped } = filterGearByClaims(snapshot?.items.gear ?? [], claims);
-        if (dropped.length > 0 || gearRoutingDrops.length > 0) {
+        const listed = [...gearRoutingDrops, ...servicesFor(kept)];
+        if (dropped.length > 0 || listed.length > 0) {
           const base: ExtractionCategoryMetadata = prevMeta.gear ?? { status: 'failed', count: 0 };
           keptGear = {
             items: kept,
@@ -2765,10 +2796,10 @@ export class GameDataExtractor {
               // stale count in count_corrected_from.
               ...(dropped.length > 0 ? { count: kept.length } : {}),
               ...mergeDrops('dropped_dedup_items', base, dropped, ['name', 'winning_category']),
-              ...mergeDrops('dropped_routing_items', base, gearRoutingDrops, ['name', 'target', 'ajv_errors']),
+              ...mergeDrops('dropped_routing_items', base, listed, ['name', 'target', 'ajv_errors']),
             } as ExtractionCategoryMetadata,
           };
-          console.log(`[GameDataExtractor] Kept gear for ${sanitizeLog(sourceName)}: removed ${dropped.length} row(s) by dedup, listed ${gearRoutingDrops.length} routing drop(s)`);
+          console.log(`[GameDataExtractor] Kept gear for ${sanitizeLog(sourceName)}: removed ${dropped.length} row(s) by dedup, listed ${listed.length} routing drop(s)`);
         }
       }
 
@@ -3010,8 +3041,12 @@ export class GameDataExtractor {
    *
    * Fashion is excluded: its style x slot matrix structure is handled by the
    * existing LLM matrix pass.
+   *
+   * #665 (gear): a table under a services or entertainment heading (the nearest one above it), or with such a word in
+   * its header row, gives no gear rows; its priced rows go to `services`. A name `services` already holds on entry (the
+   * auto-retry runs on text that can lack the heading) is skipped too.
    */
-  private parseTableItems(markdown: string, category: ValidCategory, inBlock?: boolean[]): unknown[] {
+  private parseTableItems(markdown: string, category: ValidCategory, inBlock?: boolean[], services?: ServicesDrops): unknown[] {
     if (category === 'fashion') return [];
 
     const lines = markdown.split('\n');
@@ -3043,10 +3078,9 @@ export class GameDataExtractor {
     const discriminators = DISCRIMINATORS[category];
     if (!discriminators) return [];
 
-    for (let i = 0; i < lines.length; i++) {
-      const headerLine = lines[i];
-      if (!headerLine.startsWith('|')) continue;
-      const headerLower = headerLine.toLowerCase();
+    // The header kind of a table line, or undefined when the line is not a header of this category.
+    const matchHeader = (line: string): ProgramHeaderKind | 'table' | undefined => {
+      const headerLower = line.toLowerCase();
 
       // Negative guards for gear: exclude tables that contain 'description' but
       // belong to other categories (cyberware, vehicles, programs, weapons, armor).
@@ -3056,19 +3090,27 @@ export class GameDataExtractor {
         headerLower.includes('atk') || headerLower.includes('def') || headerLower.includes('rez') ||
         headerLower.includes('damage') || headerLower.includes('rof') ||
         headerLower.includes('stopping power') || headerLower.includes('armor penalty')
-      )) continue;
+      )) return undefined;
 
       // Check all discriminators are present in this header. #476 R-A1: programs also accept the Demon header set
       // (every DEMON_HEADER cell exact) when the ATK/DEF/REZ set does not match; the ATK/DEF/REZ set wins when both do.
-      let headerKind: ProgramHeaderKind | undefined;
-      if (!discriminators.every(d => headerLower.includes(d))) {
-        if (category !== 'programs') continue;
-        const headerCells = headerLine.split('|').map(c => c.trim().toLowerCase());
-        if (!DEMON_HEADER.every(h => headerCells.includes(h))) continue;
-        headerKind = 'demon';
-      } else if (category === 'programs') {
-        headerKind = 'combat';
+      if (discriminators.every(d => headerLower.includes(d))) return category === 'programs' ? 'combat' : 'table';
+      if (category !== 'programs') return undefined;
+      const headerCells = line.split('|').map(c => c.trim().toLowerCase());
+      return DEMON_HEADER.every(h => headerCells.includes(h)) ? 'demon' : undefined;
+    };
+
+    const knownServices: ReadonlySet<string> = new Set(services?.keys());
+    let underServices = false;
+    for (let i = 0; i < lines.length; i++) {
+      const headerLine = lines[i];
+      if (!headerLine.startsWith('|')) {
+        if (services && isSectionHeading(headerLine)) underServices = hasServicesWord(headerLine);
+        continue;
       }
+      const header = matchHeader(headerLine);
+      if (header === undefined) continue;
+      const headerKind = header === 'table' ? undefined : header;
 
       // Found a matching header. Skip the separator row (|---|...).
       const sepIndex = i + 1;
@@ -3076,12 +3118,15 @@ export class GameDataExtractor {
 
       // Parse column indices from header.
       const cols = headerLine.split('|').map(c => c.trim().toLowerCase());
+      const servicesTable = services !== undefined && (underServices || cols.some(hasServicesWord));
 
-      // Parse data rows until blank line or non-table line.
+      // Parse data rows until blank line, non-table line or the next matching header (the outer loop reads that one, so
+      // every row is read for one header only: linear, CWE-407).
       for (let j = sepIndex + 1; j < lines.length; j++) {
         const row = lines[j];
         if (!row.startsWith('|')) break;
         if (SEPARATOR_RE.test(row.trim())) continue;
+        if (j + 1 < lines.length && SEPARATOR_RE.test(lines[j + 1].trim()) && matchHeader(row) !== undefined) break;
 
         const cells = row.split('|').map(c => c.trim());
         const get = (keyword: string): string => {
@@ -3101,6 +3146,21 @@ export class GameDataExtractor {
 
         const parsedCost = parseCostEb(get('cost'));
         if (parsedCost === null) continue; // no cost = not a priced item row
+
+        if (servicesTable && services.size >= MAX_MERGED_DROPS) continue; // full: read on for a later gear table only
+        if (services && (servicesTable || knownServices.size > 0)) {
+          const name = rawName.slice(0, 200);
+          const key = meaningNameKey(name);
+          if (servicesTable || knownServices.has(key)) {
+            if (services.size < MAX_MERGED_DROPS && !services.has(key)) {
+              const drop = projectRoutingDrop({
+                name, target: NO_ROUTING_TARGET, ajv_errors: SERVICES_NOT_GEAR, original_item: { name, cost: parsedCost },
+              });
+              if (drop) services.set(key, drop);
+            }
+            continue;
+          }
+        }
 
         const item = buildTableItem(category, rawName, parsedCost, get, cols, cells, headerKind);
         if (item) {
@@ -3510,6 +3570,8 @@ export class GameDataExtractor {
     llmRun?: LlmRunCalls,
     // #476 R-A6/R-S1: the Fashion Trend map parsed by this run's first fashion pass (the retry reuses it).
     fashionTrendIn?: ReadonlyMap<string, readonly string[]>,
+    // #665: gear only: the first pass's skipped services rows; the retry skips the same names and adds to the map.
+    servicesIn?: ServicesDrops,
   ): Promise<CategoryResult> {
     // Evidence categories (skills, critical-injuries) never call the LLM without bounded-regex evidence.
     const evidenceCategory = isEvidenceCategory(category);
@@ -3524,11 +3586,12 @@ export class GameDataExtractor {
     // #468: situational modifiers read their two-column table in code (never parseTableItems); a complete parse needs
     // no LLM pass, an incomplete one sends the evidence chunks to the LLM.
     const situationalTable = category === 'situational-modifiers' && evidence ? parseSituationalModifierTable(markdown) : undefined;
+    const servicesDrops: ServicesDrops | undefined = category === 'gear' ? (servicesIn ?? new Map()) : undefined;
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
       : category === 'situational-modifiers' ? (situationalTable?.rows ?? [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
-      : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category);
+      : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category, undefined, servicesDrops);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
     let tableConflictNames: string[] = [];
     if (category === 'programs') {
@@ -3790,6 +3853,7 @@ export class GameDataExtractor {
       metadata, items: valid,
       ...(fashionMatrix?.complete === true ? { tableOwned: true as const } : {}),
       ...(fashionTrend && fashionTrend.size > 0 ? { fashionTrend } : {}),
+      ...(servicesDrops ? { servicesDrops } : {}),
     };
   }
 

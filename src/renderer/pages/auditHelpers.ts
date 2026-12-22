@@ -39,6 +39,11 @@ export function dropItemKey(
   return correctionKey(category, key ?? item.name);
 }
 
+/** #665: false for a row that belongs to no category (a services price list): it has no destination and no fix to propose. */
+export function hasRoutingTarget(item: { target: string }): boolean {
+  return item.target !== 'none';
+}
+
 /** Readable form of a correction key: `Foreign Object (head)` for `head:Foreign Object`, else unchanged. */
 export function displayItemKey(category: string, itemKey: string): string {
   if (category !== 'critical-injuries') return itemKey;

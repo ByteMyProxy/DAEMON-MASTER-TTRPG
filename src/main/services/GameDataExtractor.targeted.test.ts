@@ -5,6 +5,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
 import { getDataDir } from '../utils/dataDir.js';
+import { meaningNameKey } from '../../shared/types/gamedata.js';
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { upgradeCategories, UPGRADE_MAX_ATTEMPTS } from '../utils/extractionUpgrade.js';
 import { OUTAGE_KEPT_MESSAGE } from '../utils/expansionMetadata.js';
@@ -520,6 +521,24 @@ describe('targeted re-extract (real fs)', () => {
       expect(drops.map((d: { ajv_errors: string }) => d.ajv_errors)).toEqual([KEPT_TARGET, NOT_IN_RUN]);
       expect(out.extraction_metadata.gear.count).toBe(2);
       expect(out.extraction_metadata.gear.carried_from_snapshot).toBe(true);
+    });
+
+    it('#665: kept gear lists the skipped services rows, except a name the kept rows hold', async () => {
+      const drop = (name: string) => ({ name, target: 'none', ajv_errors: 'services and entertainment price list, not gear' });
+      const proto = GameDataExtractor.prototype as any;
+      const original = proto.extractCategory;
+      vi.spyOn(proto, 'extractCategory').mockImplementation(function (this: unknown, ...args: unknown[]) {
+        if (args[0] !== 'gear') return original.apply(this, args);
+        return Promise.resolve({
+          metadata: { status: 'success', count: 1, failed_chunks: 1 },
+          items: [{ ...ROUTED_IMPLANT }],
+          servicesDrops: new Map([[meaningNameKey('Holo Show'), drop('Holo Show')], [meaningNameKey('Sky Taxi Ride'), drop('Sky Taxi Ride')]]),
+        });
+      });
+      await writeFile([...ROPES(), { name: 'Holo Show', category: 'Gear', cost: 50, availability: 'costly' }], { status: 'success', count: 3 });
+      const out = await runRoutedPartial();
+      expect(names(out.gear)).toContain('Holo Show');
+      expect(routingNames(out)).toEqual(['Routed Implant', 'Sky Taxi Ride']);
     });
 
     it('#377 (a\'): with gear kept, a row routed into a fresh target still lands there (routing is not skipped)', async () => {
