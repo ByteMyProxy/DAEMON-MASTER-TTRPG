@@ -7,6 +7,12 @@ import { ownValue } from '../utils/rawObject.js';
 export type HealSkill = 'First Aid' | 'Paramedic' | 'Surgery';
 export const HEAL_SKILLS: readonly HealSkill[] = ['First Aid', 'Paramedic', 'Surgery'];
 
+/** #650: refusals of an action whose STAT the acting character lacks (fixed text; never a default, #252). */
+export const ACTION_STAT_ERRORS = {
+  TECH_MISSING: 'Your character has no usable TECH STAT for this action',
+  BODY_MISSING: 'Your character has no usable BODY STAT for this action',
+} as const;
+
 /** Stabilization is TECH + First Aid or Paramedic + 1d10 (Cybertech cannot stabilize). */
 export type StabilizeSkill = 'First Aid' | 'Paramedic';
 export const STABILIZE_SKILLS: readonly StabilizeSkill[] = ['First Aid', 'Paramedic'];

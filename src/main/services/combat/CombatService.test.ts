@@ -34,7 +34,7 @@ async function createCampaignWithCharacter(hp: number = 40, bodySp: number = 11,
     character: {
       name: 'V',
       role: 'Solo',
-      stats: { INT: 6, REF: 8, DEX: 7, COOL: 6, WILL: 5, LUCK: 4, MOVE: 6, BODY: 7, EMP: 5 },
+      stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 6, BODY: 7, EMP: 5 },
       hp: { current: hp, max: 40 },
       armor: { head_sp: { current: headSp, max: headSp }, body_sp: { current: bodySp, max: bodySp } },
       death_save: 0,
@@ -179,7 +179,7 @@ describe('CombatService', () => {
       const attackResult = await npcAttacksPlayer(service, campaign.id, { stat: 6, skill: 5 }, { weaponDamage: '3d6', dv: 15, location: 'body' }, rng1);
       expect(attackResult.critical_injury!.name).toBe(row.name);
 
-      // Quick Fix: d10=9, total = TECH (default 5) + Paramedic 6 + 9 = 20 vs DV13 => success
+      // Quick Fix: d10=9, total = TECH 5 + Paramedic 6 + 9 = 20 vs DV13 => success
       const rng2 = createSeededRng([9]);
       const treatResult = await service.treatInjury(campaign.id, {
         injuryName: row.name, bodyPart: 'body', kind: 'quick_fix', skill: 'Paramedic', skillLevel: 6,
