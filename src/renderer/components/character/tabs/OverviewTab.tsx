@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import type { CyberpunkCharacter, CharacterStats } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
 import { useReputationStore } from '@/state/reputationStore';
@@ -12,8 +12,8 @@ import { useCharacterStore } from '@/state/characterStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 import { statDisplay } from '@/lib/statDisplay';
+import { useInventoryRows } from '@/lib/useInventoryRows';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
-import type { ArmorPenaltyRow } from '@shared/combat/derivedStats';
 import { woundState } from '@shared/combat/rules';
 import { snapshotCreationLookup } from '../create/compliance';
 
@@ -22,8 +22,6 @@ interface OverviewTabProps {
   /** The character row whose inventory gives the armor penalty; absent when the campaign has none. */
   characterId?: string;
 }
-
-const NO_ROWS: ArmorPenaltyRow[] = [];
 
 const STAT_NAMES: (keyof CharacterStats)[] = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'];
 
@@ -58,23 +56,8 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // #653: this character's own rows, never the shared inventoryStore (it holds one character for the whole app). Rows of
-  // another id are never used, so switching characters shows the base values until the new rows arrive.
-  const [inventory, setInventory] = useState<{ characterId: string; rows: ArmorPenaltyRow[] } | null>(null);
-  useEffect(() => {
-    setInventory(null);
-    if (!characterId) return;
-    let cancelled = false;
-    apiClient.get<{ items: ArmorPenaltyRow[] }>(`/api/inventory/${encodeURIComponent(characterId)}/items`)
-      .then(({ items }) => {
-        if (!cancelled) setInventory({ characterId, rows: items });
-      })
-      .catch(() => {
-        if (!cancelled) console.error('[overview] inventory request failed');
-      });
-    return () => { cancelled = true; };
-  }, [characterId]);
-  const armorRows = inventory !== null && inventory.characterId === characterId ? inventory.rows : NO_ROWS;
+  // #653: this character's own rows; switching characters shows the base values until the new rows arrive.
+  const { rows: armorRows } = useInventoryRows(characterId);
   const armorPenalty = useMemo(
     () => inventoryArmorPenalty(armorRows, snapshotCreationLookup()),
     [armorRows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps

@@ -6,6 +6,8 @@ import { useCharacterStore } from '@/state/characterStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import { getProgramByName, getNetrunnerPrograms, getBlackICE } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
+import { useInventoryRows } from '@/lib/useInventoryRows'
+import { ownedDecks } from '@/components/character/tabs/deckView'
 import { architectureFollowUp } from '@/state/netrunErrors'
 import { CatalogNotice } from '@/components/catalog/CatalogNotice'
 import { catalogAvailability } from '@/components/catalog/catalogAvailability'
@@ -32,10 +34,13 @@ export function ArchitectureGeneratorWindow() {
   const gear = useCharacterStore((s) => s.activeCharacter?.gear)
   const catalogStatus = useCatalogStore((s) => s.status)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
+  // #658: the decks owned now, not the ones bought at creation (gear only when the character has no inventory).
+  const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId)
+  const { rows, status: rowsStatus } = useInventoryRows(characterId)
   const cyberdecks = useMemo(
-    () => (gear ?? []).map(g => typeof g === 'string' ? g : g.name).filter(n => getProgramByName(n)?.type === 'cyberdeck'),
+    () => ownedDecks(rowsStatus === 'idle' ? undefined : rows, gear, getProgramByName),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-    [gear, catalogVersion],
+    [gear, rows, rowsStatus, catalogVersion],
   )
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
   const { programRows, usableIce } = useMemo(
@@ -55,18 +60,13 @@ export function ArchitectureGeneratorWindow() {
   // Dive state
   const [selectedArchitecture, setSelectedArchitecture] = useState('')
   const [interfaceRank, setInterfaceRank] = useState(characterRoleAbilityRank)
-  const [selectedDeck, setSelectedDeck] = useState<string>('')
+  const [pickedDeck, setPickedDeck] = useState<string>('')
+  // A pick that is no longer owned is dropped; without decks no name is sent and the server decides.
+  const selectedDeck = cyberdecks.includes(pickedDeck) ? pickedDeck : cyberdecks[0]
 
   useEffect(() => {
     if (campaignId) void fetchArchitectures(campaignId)
   }, [campaignId, fetchArchitectures])
-
-  // Default to first cyberdeck when gear loads
-  useEffect(() => {
-    if (!selectedDeck && cyberdecks.length > 0) {
-      setSelectedDeck(cyberdecks[0])
-    }
-  }, [cyberdecks, selectedDeck])
 
   // Auto-select architecture when GM generates one via GENERATE_ARCHITECTURE fence
   useEffect(() => {
@@ -93,7 +93,7 @@ export function ArchitectureGeneratorWindow() {
   const handleStartDive = async () => {
     if (!campaignId || !selectedArchitecture) return
     clearError()
-    await jackIn(campaignId, selectedArchitecture, interfaceRank, selectedDeck || undefined)
+    await jackIn(campaignId, selectedArchitecture, interfaceRank, selectedDeck)
     // Only open the window if jack-in succeeded (state.active will be true)
     if (useNetrunningStore.getState().state?.active) {
       useWindowManagerStore.getState().openWindow('netrunningWindow')
@@ -295,7 +295,7 @@ export function ArchitectureGeneratorWindow() {
               {cyberdecks.map((deck) => (
                 <button
                   key={deck}
-                  onClick={() => setSelectedDeck(deck)}
+                  onClick={() => setPickedDeck(deck)}
                   className="px-2 py-1 text-[11px] rounded-sm border transition-colors font-['Rajdhani',sans-serif]"
                   style={{
                     borderColor: selectedDeck === deck ? '#00BFFF' : '#152233',
@@ -331,7 +331,7 @@ export function ArchitectureGeneratorWindow() {
 
         <button
           onClick={() => void handleStartDive()}
-          disabled={loading || !selectedArchitecture || !campaignId}
+          disabled={loading || !selectedArchitecture || !campaignId || rowsStatus === 'loading'}
           className="w-full py-2 text-xs font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] disabled:opacity-30 disabled:cursor-not-allowed"
           style={{
             color: '#030810',

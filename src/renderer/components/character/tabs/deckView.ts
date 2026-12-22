@@ -102,10 +102,36 @@ export function unknownProgramGearCount(gear: CyberpunkCharacter['gear'], lookup
   ).length;
 }
 
-/** Netrunners, characters with a catalog cyberdeck in gear, or with Program gear the catalog lacks. */
-export function showCyberdeckTab(character: CyberpunkCharacter, lookup: ProgramLookup): boolean {
+/**
+ * Netrunners always. Others by the decks they own now (#658): `rows` are the character's inventory rows. Without rows
+ * (no character id, or not loaded) the creation gear decides: a catalog cyberdeck, or Program gear the catalog lacks.
+ */
+export function showCyberdeckTab(
+  character: CyberpunkCharacter,
+  lookup: ProgramLookup,
+  rows?: readonly DeckSourceRow[],
+): boolean {
   if (character.role === 'Netrunner') return true;
+  if (rows) return rows.some((r) => classifyDeckRow(r, lookup) === 'cyberdeck');
   const gear = character.gear ?? [];
   if (gear.some((g) => lookup(typeof g === 'string' ? g : g.name)?.type === 'cyberdeck')) return true;
   return unknownProgramGearCount(gear, lookup) > 0;
+}
+
+/**
+ * #658: deck names offered at jack-in, each once. From the inventory rows, equipped decks first; from the creation
+ * gear only when the character has no inventory (`rows` undefined). Catalog decks only: jack-in loads no other.
+ */
+export function ownedDecks(
+  rows: readonly (DeckSourceRow & { equipped?: number })[] | undefined,
+  gear: CyberpunkCharacter['gear'],
+  lookup: ProgramLookup,
+): string[] {
+  if (!rows) {
+    const names = (gear ?? []).map((g) => (typeof g === 'string' ? g : g.name));
+    return [...new Set(names.filter((n) => lookup(n)?.type === 'cyberdeck'))];
+  }
+  const decks = rows.filter((r) => catalogProgramFor(r, lookup)?.type === 'cyberdeck');
+  const equippedFirst = [...decks.filter((r) => r.equipped === 1), ...decks.filter((r) => r.equipped !== 1)];
+  return [...new Set(equippedFirst.map((r) => r.item_name))];
 }

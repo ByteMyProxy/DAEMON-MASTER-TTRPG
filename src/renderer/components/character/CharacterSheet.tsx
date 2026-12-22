@@ -10,6 +10,7 @@ import { MarketPage } from '@/components/market/MarketPage';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import { getProgramByName } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
+import { useInventoryRows } from '@/lib/useInventoryRows';
 import { showCyberdeckTab } from './tabs/deckView';
 
 interface CharacterSheetProps {
@@ -53,15 +54,17 @@ function RoleBadge({ role }: { role: string }) {
 }
 
 export function CharacterSheet({ character, characterId, campaignId, defaultTab, onCharacterChanged, hlActionsEnabled }: CharacterSheetProps) {
-  // Show Cyberdeck tab for Netrunners (by role), a cyberdeck in gear, or Program gear the catalog lacks.
-  // Re-read when the catalog snapshot changes (import/toggle without reload).
+  const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
+  // Cyberdeck tab: Netrunners, or a deck in the inventory (#658; re-read on a tab change, so a deck bought on the
+  // Market tab shows after leaving it). Re-evaluated when the catalog snapshot changes (import/toggle without reload).
+  const { rows, status: rowsStatus } = useInventoryRows(characterId, activeTab);
+  const deckRows = rowsStatus === 'ready' ? rows : undefined;
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
   const hasCyberdeck = useMemo(
-    () => showCyberdeckTab(character, getProgramByName),
+    () => showCyberdeckTab(character, getProgramByName, deckRows),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
-    [character, catalogVersion],
+    [character, catalogVersion, deckRows],
   );
-  const [activeTab, setActiveTab] = useState<ValidTab>(sanitizeTab(defaultTab));
   const [marketCategory, setMarketCategory] = useState<string | undefined>();
   const [marketSearch, setMarketSearch] = useState<string | undefined>();
   const [marketFoundation, setMarketFoundation] = useState<string | undefined>();
@@ -78,6 +81,9 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
     if (defaultTab) setActiveTab(sanitizeTab(defaultTab));
   }, [defaultTab]);
 
+  // The open Cyberdeck tab can disappear (its deck was sold): show the Overview instead of an empty sheet.
+  const shownTab = activeTab === 'cyberdeck' && !hasCyberdeck ? 'overview' : activeTab;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -88,7 +94,7 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
         )}
       </div>
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(sanitizeTab(v))}>
+      <Tabs value={shownTab} onValueChange={(v) => setActiveTab(sanitizeTab(v))}>
         <TabsList>
           <TabsTrigger value="overview" className="uppercase tracking-wider">Overview</TabsTrigger>
           <TabsTrigger value="skills" className="uppercase tracking-wider">Skills</TabsTrigger>

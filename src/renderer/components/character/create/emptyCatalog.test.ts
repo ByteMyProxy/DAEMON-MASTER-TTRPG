@@ -135,78 +135,40 @@ describe('starting money never refunds unpriced costs', () => {
   });
 });
 
-// #344: edit mode keeps money earned or spent in play and only applies the change in spend since load.
-describe('edit mode money follows the change in spend (#344)', () => {
-  const editState = (money: number | undefined, weapons = [GHOST_SELECTION]) =>
-    buildWizardStateFromCharacter(savedCharacter({ ...(money === undefined ? {} : { money }), weapons }));
+// #658: an edit never buys or sells, so the saved money (earned or spent in play, #344) is kept as it is.
+describe('edit mode keeps the saved money (#658)', () => {
+  const editState = (money: number | undefined) =>
+    buildWizardStateFromCharacter(savedCharacter({ ...(money === undefined ? {} : { money }), weapons: [GHOST_SELECTION] }));
 
-  it('no change: saved 5000 with 100eb of gear stays 5000 (was 2450)', () => {
-    setCatalogSnapshot({ weapons: [GHOST], armor: [KEVLAR] });
+  it('saved 5000 stays 5000 whatever the catalog prices, before or after load', () => {
+    setCatalogSnapshot({});
+    const s = editState(5000);
+    expect(buildCharacter(s).money).toBe(5000);
+    setCatalogSnapshot({ weapons: [GHOST] });
+    expect(buildCharacter(s).money).toBe(5000);
     expect(buildCharacter(editState(5000)).money).toBe(5000);
   });
 
-  it('adding a 50eb item: 5000 -> 4950', () => {
-    setCatalogSnapshot({ weapons: [GHOST], armor: [KEVLAR] });
-    const s = wizardReducer(editState(5000), { type: 'SELECT_ARMOR', slot: 'body', armorName: 'Kevlar', sp: 11 });
-    expect(buildCharacter(s).money).toBe(4950);
+  it('is clamped to 0 and MAX_CHARACTER_MONEY (100000000)', () => {
+    expect(buildCharacter(editState(-5)).money).toBe(0);
+    expect(buildCharacter(editState(100_000_001)).money).toBe(100_000_000);
   });
 
-  it('removing the 100eb item: 5000 -> 5100', () => {
-    setCatalogSnapshot({ weapons: [GHOST] });
-    const s = wizardReducer(editState(5000), { type: 'REMOVE_WEAPON', index: 0 });
-    expect(buildCharacter(s).money).toBe(5100);
-  });
-
-  it('never below 0: saved 30, adding a 50eb item', () => {
-    setCatalogSnapshot({ weapons: [GHOST], armor: [KEVLAR] });
-    const s = wizardReducer(editState(30), { type: 'SELECT_ARMOR', slot: 'body', armorName: 'Kevlar', sp: 11 });
-    expect(buildCharacter(s).money).toBe(0);
-  });
-
-  it('an edited character without saved money keeps the creation rule (2550 - spent)', () => {
+  it('no saved money, or a non-finite one: the creation rule (2550 - spent)', () => {
     setCatalogSnapshot({ weapons: [GHOST] });
     expect(buildCharacter(editState(undefined)).money).toBe(2450);
-  });
-
-  it('adding then removing the same item nets to the saved money', () => {
-    setCatalogSnapshot({ weapons: [GHOST], armor: [KEVLAR] });
-    let s = wizardReducer(editState(5000), { type: 'SELECT_ARMOR', slot: 'body', armorName: 'Kevlar', sp: 11 });
-    s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'body', armorName: null, sp: 0 });
-    expect(buildCharacter(s).money).toBe(5000);
-  });
-
-  it('a non-finite saved money falls back to the creation rule', () => {
-    setCatalogSnapshot({ weapons: [GHOST] });
     expect(buildCharacter(editState(Number.NaN)).money).toBe(2450);
   });
 
-  it('a refund never exceeds the server cap (MAX_CHARACTER_MONEY = 100000000)', () => {
-    setCatalogSnapshot({ weapons: [GHOST] });
-    const s = wizardReducer(editState(100_000_000), { type: 'REMOVE_WEAPON', index: 0 });
-    expect(buildCharacter(s).money).toBe(100_000_000);
-  });
-
-  it('spentAtLoad survives reducer actions and is never part of the saved character', () => {
-    setCatalogSnapshot({ weapons: [GHOST], armor: [KEVLAR] });
-    let s = editState(5000);
-    expect(s.spentAtLoad).toBe(100);
-    s = wizardReducer(s, { type: 'SET_CHARACTER', character: { ...s.character, name: 'Renamed' } });
-    s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'body', armorName: 'Kevlar', sp: 11 });
-    s = wizardReducer(s, { type: 'REMOVE_WEAPON', index: 0 });
-    expect(s.spentAtLoad).toBe(100);
-    expect(buildCharacter(s)).not.toHaveProperty('spentAtLoad');
-  });
-
-  it('documented limitation: an item priced only after load is charged at its new price', () => {
-    setCatalogSnapshot({});
-    const s = editState(5000);
-    expect(s.spentAtLoad).toBe(0);
-    setCatalogSnapshot({ weapons: [GHOST] });
-    expect(buildCharacter(s).money).toBe(4900);
+  it('`editing` survives reducer actions and is never part of the saved character', () => {
+    const s = wizardReducer(editState(5000), { type: 'SET_CHARACTER', character: { name: 'Renamed' } });
+    expect(s.editing).toBe(true);
+    expect(buildCharacter(s)).not.toHaveProperty('editing');
   });
 
   it('create mode is unchanged (2550 - spent)', () => {
     setCatalogSnapshot({ weapons: [GHOST] });
+    expect(withGhost().editing).toBeUndefined();
     expect(buildCharacter(withGhost()).money).toBe(2450);
   });
 });
