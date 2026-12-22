@@ -22,14 +22,17 @@ function mentionsPerRoom(item: Record<string, unknown>): boolean {
   return false;
 }
 
+/** Whether a resolved row is a vehicle priced per room: its own `per_room` flag, or its own text (fail-closed, below). */
+export function isPerRoomVehicle(hit: { item: Record<string, unknown>; catalogCategory: string }): boolean {
+  return hit.catalogCategory === 'vehicles'
+    && ((Object.hasOwn(hit.item, 'per_room') && hit.item.per_room === true) || mentionsPerRoom(hit.item));
+}
+
 /**
  * Throws the fixed `VEHICLE_ERRORS.PER_ROOM` ValidationError for a per-room vehicle row; other rows pass. Fail-closed
  * (#476 security review): a vehicle row whose table cells were not parsed (no `per_room` flag) is still refused when its
  * own description or notes say "per room"; this only ever blocks a purchase and never changes the stored row.
  */
 export function assertPurchasable(hit: { item: Record<string, unknown>; catalogCategory: string }): void {
-  if (hit.catalogCategory !== 'vehicles') return;
-  if ((Object.hasOwn(hit.item, 'per_room') && hit.item.per_room === true) || mentionsPerRoom(hit.item)) {
-    throw new ValidationError(VEHICLE_ERRORS.PER_ROOM);
-  }
+  if (isPerRoomVehicle(hit)) throw new ValidationError(VEHICLE_ERRORS.PER_ROOM);
 }

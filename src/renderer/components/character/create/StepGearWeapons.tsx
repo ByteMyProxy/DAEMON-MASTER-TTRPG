@@ -253,6 +253,7 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
       </div>
 
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
+      <ComplianceBadge warnings={warnings} field="vehiclePurchase" />
       <ComplianceBadge warnings={warnings} field="catalogPricing" />
 
       <Tabs defaultValue="weapons">

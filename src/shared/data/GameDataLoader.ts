@@ -1,21 +1,17 @@
 import { CATALOG_CATEGORIES } from '../types/gamedata.js';
-import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
+import type { Weapon, Armor, Cyberware, CyberwareCategory, CriticalInjuryRecord, Skill, NetrunnerProgram, Gear, Fashion, Ammunition, WeaponAttachment, LifepathEntry, SituationalModifier, Vehicle, CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
 
 import { CATALOG_VALIDATORS } from './catalogGuards.js';
 import { normalizeCriticalInjuries } from './criticalInjuries.js';
 import { buildSkillCatalogMap, skillMultiplier } from '../rules/improvement.js';
 import type { SkillCatalogMap } from '../rules/improvement.js';
 
-/** The loader has no vehicles accessor: vehicles are accepted by setCatalogSnapshot and ignored. */
-type LoaderCategory = Exclude<CatalogCategory, 'vehicles'>;
-type Snapshot = { [K in LoaderCategory]: CatalogItemMap[K][] };
+type Snapshot = { [K in CatalogCategory]: CatalogItemMap[K][] };
 
 export type CatalogLoadReport = {
   dropped: Partial<Record<CatalogCategory, number>>;
   hydrated: boolean;
 };
-
-const LOADER_CATEGORIES = CATALOG_CATEGORIES.filter((c): c is LoaderCategory => c !== 'vehicles');
 
 /** Keep items that pass the validator; count the rest. Never throws. */
 function filterValid<T>(data: unknown, v: (i: unknown) => i is T): { valid: T[]; dropped: number } {
@@ -32,13 +28,13 @@ function filterValid<T>(data: unknown, v: (i: unknown) => i is T): { valid: T[];
 
 function emptySnapshot(): Snapshot {
   return {
-    weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [],
+    weapons: [], armor: [], cyberware: [], gear: [], fashion: [], programs: [], vehicles: [],
     skills: [], 'critical-injuries': [], ammunition: [], 'weapon-attachments': [], lifepath: [],
     'situational-modifiers': [],
   };
 }
 
-function setCategory<K extends LoaderCategory>(next: Snapshot, category: K, raw: unknown): number {
+function setCategory<K extends CatalogCategory>(next: Snapshot, category: K, raw: unknown): number {
   const input = category === 'critical-injuries' ? normalizeCriticalInjuries(raw) : raw;
   const { valid, dropped } = filterValid(input, CATALOG_VALIDATORS[category]);
   (next as { [P in K]: CatalogItemMap[P][] })[category] = valid;
@@ -49,7 +45,7 @@ function setCategory<K extends LoaderCategory>(next: Snapshot, category: K, raw:
 function buildSnapshot(categories: Partial<Record<CatalogCategory, unknown>>): { next: Snapshot; dropped: CatalogLoadReport['dropped'] } {
   const next = emptySnapshot();
   const dropped: CatalogLoadReport['dropped'] = {};
-  for (const category of LOADER_CATEGORIES) {
+  for (const category of CATALOG_CATEGORIES) {
     if (!Object.prototype.hasOwnProperty.call(categories, category)) continue;
     const count = setCategory(next, category, categories[category]);
     dropped[category] = count;
@@ -62,12 +58,12 @@ function buildSnapshot(categories: Partial<Record<CatalogCategory, unknown>>): {
 // Starts empty; setCatalogSnapshot() (catalogStore hydration) fills it and sets hydrated.
 let snapshot: Snapshot = emptySnapshot();
 let report: CatalogLoadReport = { dropped: {}, hydrated: false };
-const warnedEmpty = new Set<LoaderCategory>();
+const warnedEmpty = new Set<CatalogCategory>();
 // Built lazily from snapshot.skills; reset whenever the snapshot is replaced.
 let skillCatalogMap: SkillCatalogMap | null = null;
 
 /** Read a category; an empty read before hydration warns once per category. */
-function read<K extends LoaderCategory>(category: K): Snapshot[K] {
+function read<K extends CatalogCategory>(category: K): Snapshot[K] {
   const list = snapshot[category];
   if (list.length === 0 && !report.hydrated && !warnedEmpty.has(category)) {
     warnedEmpty.add(category);
@@ -147,6 +143,10 @@ export function getGear(): Gear[] {
 
 export function getFashion(): Fashion[] {
   return read('fashion');
+}
+
+export function getVehicles(): Vehicle[] {
+  return read('vehicles');
 }
 
 export function getAmmunition(): Ammunition[] {

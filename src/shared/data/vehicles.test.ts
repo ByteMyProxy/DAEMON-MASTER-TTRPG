@@ -1,4 +1,4 @@
-import { assertPurchasable, VEHICLE_ERRORS } from './vehicles.js';
+import { assertPurchasable, isPerRoomVehicle, VEHICLE_ERRORS } from './vehicles.js';
 import { ValidationError } from '../errors.js';
 
 const vehicle = (item: Record<string, unknown>) => ({ item: { name: '[EXAMPLE] Hover Barge', cost: 500, ...item }, catalogCategory: 'vehicles' });
@@ -24,5 +24,14 @@ describe('assertPurchasable (#476 R-S2)', () => {
     expect(() => assertPurchasable({ item: proto, catalogCategory: 'vehicles' })).not.toThrow();
     expect(() => assertPurchasable(vehicle({ description: 7, notes: ['per room'] }))).not.toThrow();
     expect(() => assertPurchasable(vehicle({ description: `${'x'.repeat(4000)} per room` }))).not.toThrow();
+  });
+});
+
+describe('isPerRoomVehicle (#669)', () => {
+  it('is the condition assertPurchasable refuses on', () => {
+    expect(isPerRoomVehicle(vehicle({ per_room: true }))).toBe(true);
+    expect(isPerRoomVehicle(vehicle({ notes: 'Cost is per room.' }))).toBe(true);
+    expect(isPerRoomVehicle(vehicle({}))).toBe(false);
+    expect(isPerRoomVehicle({ item: { per_room: true }, catalogCategory: 'gear' })).toBe(false);
   });
 });
