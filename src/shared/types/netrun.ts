@@ -39,6 +39,7 @@ export interface ICENode {
   rez: { current: number; max: number };  // renamed from hp
   effects?: string[];
   id?: string;          // stable per-node id (#369), assigned by NetrunningService.normalizeFloors
+  met?: number;         // set once the runner has met it (1, 2, 3... in order): it is in the Initiative Queue (#562)
   pursuing?: boolean;   // source of truth for pursuit (#369); only ever stored as true on an active node in a run state
 }
 
@@ -73,6 +74,8 @@ export interface NetrunState {
   visited_floors: number[];  // array indices of floors the player has physically been on
   net_actions_per_turn: number;
   turn_number: number;
+  turn_action?: 'net' | 'meat';   // what this Turn was spent on (Core PDF p.198); absent: still open
+  turn_key?: string;              // `<encounter id>:<round>` of the budget, so leaving and re-entering never refills it
   status_effects: NetStatusEffect[]  // active status effects from ICE
   interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls
   // interface_skill is unused since #652 (kept for stored dives); interface_rank is the role rank every check rolls with

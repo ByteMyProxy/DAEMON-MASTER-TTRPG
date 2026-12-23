@@ -16,7 +16,7 @@ import { InterfaceAbilitiesPanel } from './InterfaceAbilitiesPanel'
 const SCAN = `repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.08) 2px,rgba(0,0,0,0.08) 4px)`
 
 export function NetrunningWindow() {
-  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire } = useNetrunningStore()
+  const { state, lastRoll, fetchState, endTurn, jackOut, navigateToFloor, extinguishFire, takeMeatAction, error } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
   const [showJackOutModal, setShowJackOutModal] = useState(false)
   const [elapsed, setElapsed] = useState(0)
@@ -118,8 +118,11 @@ export function NetrunningWindow() {
         campaignId={campaignId}
         onJackOut={() => setShowJackOutModal(true)}
         onEndTurn={handleEndTurn}
+        onMeatAction={() => { if (campaignId) void takeMeatAction(campaignId) }}
         onExtinguishFire={() => { if (campaignId) void extinguishFire(campaignId) }}
       />
+
+      {error && <div role="alert" className="px-3 py-1 text-[11px] text-[#FF2040] font-['JetBrains_Mono',monospace] z-10">{error.replace(/^\w*Error: /, '')}</div>}
 
       {/* ICE Pursuit Banner */}
       <ICEPursuitBanner floors={state.floors} />

@@ -143,16 +143,12 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /initiative/:campaignId - Roll initiative against active ICE
-  router.post('/initiative/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
+  // POST /meat-action/:campaignId - the runner spends the Turn in Meatspace (#562)
+  router.post('/meat-action/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-
-      const playerRoll = validateTotal(req.body.playerRoll, 'playerRoll', CHECK_TOTAL);
-
-      const result = await service.resolveInitiative(campaignId, playerRoll);
-      res.json({ result });
+      res.json({ state: await service.takeMeatAction(campaignId) });
     } catch (error) {
       next(error);
     }

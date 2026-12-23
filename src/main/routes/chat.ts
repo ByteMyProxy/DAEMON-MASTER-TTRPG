@@ -1,3 +1,5 @@
+import { iceQueue } from '../../shared/netrunning/rules.js';
+import type { NetFloor } from '../../shared/types/netrun.js';
 import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError, NotFoundError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
@@ -51,13 +53,18 @@ function combatName(name: string): string {
  * the round, the active combatant's name and up to 30 rolled rows in queue order. Non-fatal: any failure reads as
  * Roleplaying Time.
  */
-function turnSummary(svc: ServiceRequest['services'], campaignId: string): Record<string, unknown> {
+function turnSummary(svc: ServiceRequest['services'], campaignId: string, netFloors: readonly NetFloor[]): Record<string, unknown> {
   try {
     const view = svc.encounterService.getActive(campaignId);
     if (view === null) return { time: 'Roleplaying Time' };
     const byId = new Map(view.combatants.map((c) => [c.id, c]));
     const active = view.active_combatant_id !== null ? byId.get(view.active_combatant_id) : undefined;
     const queue: Array<{ name: string; initiative: number | null; defeated: boolean }> = [];
+    // #562: Black ICE the runner has met is on top of the queue
+    const rolled = view.combatants.flatMap((c) => c.initiative ?? []);
+    for (const ice of view.round === null ? [] : iceQueue(netFloors, rolled.length > 0 ? Math.max(...rolled) : null).slice(0, COMBAT_QUEUE_MAX)) {
+      queue.push({ name: combatName(ice.name), initiative: ice.initiative, defeated: false });
+    }
     for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
       const c = byId.get(id);
       if (c) queue.push({ name: combatName(c.name), initiative: c.initiative, defeated: c.defeated });
@@ -66,7 +73,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string): Recor
       time: 'Combat Time',
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
-      queue,
+      queue: queue.slice(0, COMBAT_QUEUE_MAX),
     };
   } catch {
     return { time: 'Roleplaying Time' };
@@ -292,6 +299,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       interface_rank: netrunState.interface_rank,
       net_actions_remaining: netrunState.net_actions_remaining,
       net_actions_per_turn: netrunState.net_actions_per_turn,
+      ...(netrunState.turn_action ? { turn_action: netrunState.turn_action } : {}),
       ...(netrunState.blind_in_meatspace ? { blind_in_meatspace: true } : {}),
       brain_damage: netrunState.brain_damage,
       pursuing_ice: netrunState.pursuing_ice,
@@ -436,7 +444,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       ...(sessionMoments.length > 0    ? { session_moments: sessionMoments } : {}),
       ...(sessionBeats.length > 0      ? { session_beats: sessionBeats }    : {}),
       ...(beatChart                    ? { beat_chart: beatChart }           : {}),
-      combat: turnSummary(svc, campaignId),
+      combat: turnSummary(svc, campaignId, netrunState?.active ? netrunState.floors : []),
     });
 
     systemPrompt = await svc.chatService.buildSystemPrompt(

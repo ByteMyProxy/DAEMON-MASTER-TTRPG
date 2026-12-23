@@ -10,12 +10,10 @@ const DAMAGE = 'playerRoll must be a whole number between 1 and 100';
 const RESULT = { success: true, log: '', iceRoll: 0, playerTotal: 0 };
 
 let ice: ReturnType<typeof vi.spyOn>;
-let initiative: ReturnType<typeof vi.spyOn>;
 let ability: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   ice = vi.spyOn(netrunningService, 'resolveICEEncounter').mockResolvedValue(RESULT);
-  initiative = vi.spyOn(netrunningService, 'resolveInitiative').mockResolvedValue({ iceRoll: 0, success: true, log: '' });
   ability = vi.spyOn(netrunningService, 'resolveInterfaceAbility').mockResolvedValue({} as never);
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -36,13 +34,12 @@ describe('netrunning playerRoll bounds (#652)', () => {
   });
 
   it.each([-41, 61, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
-    for (const [path, extra] of [['ice-action', { action: 'slide' }], ['initiative', {}], ['abilities/zap', { targetRoll: 5 }]] as const) {
+    for (const [path, extra] of [['ice-action', { action: 'slide' }], ['abilities/zap', { targetRoll: 5 }]] as const) {
       const res = await post(path, { ...extra, playerRoll });
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: CHECK });
     }
     expect(ice).not.toHaveBeenCalled();
-    expect(initiative).not.toHaveBeenCalled();
     expect(ability).not.toHaveBeenCalled();
   });
 
@@ -58,15 +55,27 @@ describe('netrunning playerRoll bounds (#652)', () => {
     expect(ice).not.toHaveBeenCalled();
   });
 
-  it('initiative and abilities take a negative total; initiative needs one; a bad targetRoll is refused', async () => {
-    expect((await post('initiative', { playerRoll: -3 })).status).toBe(200);
-    expect(initiative).toHaveBeenLastCalledWith(CAMPAIGN, -3);
-    expect((await post('initiative', {})).body).toEqual({ error: CHECK });
+  it('abilities take a negative total; a bad targetRoll is refused', async () => {
     expect((await post('abilities/zap', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
     expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, 'zap', -3, 12);
     const bad = await post('abilities/zap', { playerRoll: 5, targetRoll: 61 });
     expect(bad.status).toBe(400);
     expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -40 and 60' });
+  });
+});
+
+describe('one Turn, one kind of Action (#562)', () => {
+  it('the meat-action route answers the run', async () => {
+    const meat = vi.spyOn(netrunningService, 'takeMeatAction').mockResolvedValue({ turn_action: 'meat' } as never);
+    const res = await post('meat-action', {});
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ state: { turn_action: 'meat' } });
+    expect(meat.mock.calls).toEqual([[CAMPAIGN]]);
+    expect((await request(app).post('/api/netrunning/meat-action/nope').send({})).status).toBe(400);
+  });
+
+  it('the client-rolled initiative route is gone', async () => {
+    expect((await post('initiative', { playerRoll: 5 })).status).toBe(404);
   });
 });
 

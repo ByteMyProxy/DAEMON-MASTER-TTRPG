@@ -5,9 +5,8 @@ import { useDiceStore } from '@/state/diceStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
-import { requestInterfaceRoll } from '@/state/interfaceRollStore';
 import { rollRawDice } from '@/lib/diceClient';
-import type { ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
+import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
 import type { CyberdeckLoadout } from '@shared/types/session';
 import type { PlayerRollBlock } from '@shared/types/chat';
@@ -37,7 +36,7 @@ interface NetrunningState {
   /** False when the server refused the check or the dive could not be re-read. */
   resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<boolean>;
   resolveICECombat: (campaignId: string, action: 'attack' | 'defend' | 'slide', rollBlock: PlayerRollBlock, programName?: string) => Promise<void>;
-  resolveInitiative: (campaignId: string, rollBlock: PlayerRollBlock) => Promise<void>;
+  takeMeatAction: (campaignId: string) => Promise<void>;
   rezzProgram: (campaignId: string, programName: string) => Promise<void>;
   extinguishFire: (campaignId: string) => Promise<void>;
   setLastRoll: (block: PlayerRollBlock | null) => void;
@@ -188,6 +187,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         { direction }
       );
       applyDive(campaignId, data.state);
+      refreshPlayerHp(campaignId); // an ambush can hurt
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -201,6 +201,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
         { targetIndex }
       );
       applyDive(campaignId, data.state);
+      refreshPlayerHp(campaignId); // an ambush can hurt
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -229,6 +230,8 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
       );
       applyDive(campaignId, data.netrun_state);
       refreshPlayerHp(campaignId);
+      // #562: in combat the Turn passed to the next combatant
+      if (useCombatStore.getState().encounter && !isOtherCampaign(campaignId)) await useCombatStore.getState().fetchEncounter(campaignId);
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -277,22 +280,11 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  resolveInitiative: async (campaignId, rollBlock) => {
+  takeMeatAction: async (campaignId) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
-      const { result } = await apiClient.post<{ result: { iceRoll: number; success: boolean; log: string } }>(
-        `/api/netrunning/initiative/${campaignId}`,
-        { playerRoll: rollBlock.total }
-      );
-      const lastRoll: PlayerRollBlock = {
-        ...rollBlock,
-        dv: result.iceRoll,
-        hit: result.success,
-      };
-      const data = await apiClient.get<{ state: NetrunState | null }>(
-        `/api/netrunning/status/${campaignId}`
-      );
-      applyDive(campaignId, data.state, { lastRoll });
+      const data = await apiClient.post<{ state: NetrunState }>(`/api/netrunning/meat-action/${campaignId}`, {});
+      applyDive(campaignId, data.state);
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -375,7 +367,7 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
 }));
 
 /** Post one ICE fence (#652). A refusal is logged as fixed text and answers false, so the GM's other fences still run. */
-async function postIceFence(action: 'ice_combat' | 'ice_initiative', url: string, body: unknown): Promise<boolean> {
+async function postIceFence(action: 'ice_combat', url: string, body: unknown): Promise<boolean> {
   try {
     await apiClient.post(url, body);
     return true;
@@ -385,26 +377,15 @@ async function postIceFence(action: 'ice_combat' | 'ice_initiative', url: string
   }
 }
 
-/**
- * ICE acts first: put the player's Defend check in the chat box, rolled on the server (#652). Set only while the
- * campaign, the dive and that ICE are still active and no newer roll waits there. It does not take the panels' lock.
- */
-async function injectDefendRoll(campaignId: string, ice: ICENode, rank: number): Promise<void> {
-  const before = useDiceStore.getState().pendingRoll;
-  let block: PlayerRollBlock;
-  try {
-    block = await requestInterfaceRoll(campaignId, { label: `Defend vs ${ice.name}`, rank });
-  } catch {
-    console.warn('[netrunning] automatic Defend roll failed');
-    return;
-  }
-  const dive = useNetrunningStore.getState().state;
-  const same = (i: ICENode) => i.status === 'active' && (ice.id !== undefined ? i.id === ice.id : i.name === ice.name);
-  if (useCampaignStore.getState().activeCampaign?.id !== campaignId
-    || !dive?.active || !dive.floors[dive.current_floor]?.ice.some(same)
-    || useDiceStore.getState().pendingRoll !== before) return;
-  useDiceStore.getState().setPendingRoll(block);
-}
+// #562: the combat tracker can end the runner's Turn, start a Round (Black ICE acts) or take the Meat Action
+useCombatStore.subscribe((now, before) => {
+  const campaignId = useCampaignStore.getState().activeCampaign?.id;
+  if (!campaignId || !useNetrunningStore.getState().state?.active) return;
+  const turnMoved = now.encounter?.turn_version !== before.encounter?.turn_version;
+  if (!turnMoved && now.lastResult === before.lastResult) return;
+  void useNetrunningStore.getState().fetchState(campaignId);
+  if (turnMoved) refreshPlayerHp(campaignId);
+});
 
 /**
  * Dispatches a NETRUN_ACTION fence action to the store.
@@ -415,7 +396,7 @@ export async function dispatchNetrunAction(
   campaignId: string,
   parsed: { action: string; payload: Record<string, unknown> },
 ): Promise<void> {
-  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'ice_initiative', 'interface_ability'] as const;
+  const VALID_ACTIONS = ['move_floor', 'encounter_ice', 'end_turn', 'jack_out', 'program_update', 'ice_combat', 'interface_ability'] as const;
   type ValidAction = typeof VALID_ACTIONS[number];
 
   if (!VALID_ACTIONS.includes(parsed.action as ValidAction)) {
@@ -469,12 +450,6 @@ export async function dispatchNetrunAction(
       }
       break;
     }
-    case 'ice_initiative':
-      if (typeof parsed.payload?.player_roll !== 'number') {
-        console.warn('[netrunning] ice_initiative: payload.player_roll must be a number');
-        return;
-      }
-      break;
     case 'interface_ability': {
       const VALID_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'zap', 'interface_check'];
       if (!VALID_ABILITIES.includes(parsed.payload?.ability as string)) {
@@ -573,23 +548,6 @@ export async function dispatchNetrunAction(
           const rollBlock = rollRawDice(label, diceCount, 6);
           useDiceStore.getState().setPendingRoll(rollBlock);
         }
-      }
-      break;
-    }
-    case 'ice_initiative': {
-      const playerRoll = parsed.payload?.player_roll as number;
-      const resolved = await postIceFence('ice_initiative', `/api/netrunning/initiative/${campaignId}`, { playerRoll });
-      await store.fetchState(campaignId);
-      if (!resolved || isOtherCampaign(campaignId)) break;
-      // After initiative resolves, check if ICE acts first and auto-inject a defend roll chip
-      const updatedState = useNetrunningStore.getState().state;
-      const lastLog = updatedState?.encounter_log?.slice(-1)[0] ?? '';
-      if (lastLog.includes('ICE ACTS FIRST')) {
-        const currentFloorIndex = updatedState?.current_floor ?? 0;
-        const activeIce = updatedState?.floors[currentFloorIndex]?.ice.find(
-          (ice) => ice.status === 'active'
-        );
-        if (activeIce) await injectDefendRoll(campaignId, activeIce, updatedState?.interface_rank ?? 1);
       }
       break;
     }

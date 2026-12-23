@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCombatStore, queueRows } from '@/state/combatStore';
 import type { CombatActionResult, CombatantPatch, NewNpcInput, NpcDamageInput } from '@/state/combatStore';
+import { useNetrunningStore } from '@/state/netrunningStore';
+import { iceQueue } from '@shared/netrunning/rules';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
@@ -1251,6 +1253,13 @@ export function InitiativeTracker({
   // #469: the server owns the queue, the round and the active turn; rows are derived here, never in a selector
   const rows = useMemo(() => queueRows(encounter), [encounter]);
   const round = encounter?.round ?? null;
+  // #562: Black ICE the runner has met acts first each Round
+  const dive = useNetrunningStore((s) => s.state);
+  const ice = useMemo(() => {
+    if (!encounter || !dive?.active) return [];
+    const rolled = rows.flatMap((r) => r.initiative ?? []);
+    return iceQueue(dive.floors, rolled.length > 0 ? Math.max(...rolled) : null);
+  }, [encounter, dive, rows]);
   const rollBlocker = rollInitiativeBlocker(encounter !== null, rows);
   const player = rows.find((r) => r.kind === 'player');
 
@@ -1409,6 +1418,13 @@ export function InitiativeTracker({
         </Dialog>
 
         <div className="space-y-2">
+          {ice.map((i) => (
+            <div key={i.id} data-testid="ice-row" className="rounded border border-danger/50 p-2 text-sm flex items-center gap-3">
+              <span className="w-8 text-xs text-muted-foreground font-mono shrink-0">{i.initiative ?? '—'}</span>
+              <span className="flex-1 font-medium truncate">{i.name}</span>
+              <Badge variant="outline" className="text-xs border-danger text-danger">Black ICE</Badge>
+            </div>
+          ))}
           {rows.map((c) => {
             const isPlayer = c.kind === 'player';
             const isActive = c.isActive;
@@ -1580,6 +1596,7 @@ export function CombatPage() {
     }
     fetchStatus(activeCampaign.id);
     fetchEncounter(activeCampaign.id);
+    void useNetrunningStore.getState().fetchState(activeCampaign.id); // #562: Black ICE rows in the tracker
   }, [activeCampaign?.id, fetchStatus, fetchEncounter, fetchActiveCampaign]);
 
   // Bootstrap activeCharacter when campaign is available but character is not loaded
