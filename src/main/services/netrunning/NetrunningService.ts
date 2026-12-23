@@ -74,6 +74,7 @@ export class NetrunningService {
   private gameDataService: GameDataService;
   private dataDir: string;
   private combatService: CombatService;
+  private meatActions = new Map<string, Promise<void>>();
 
   constructor(
     db: DatabaseService,
@@ -1478,7 +1479,8 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /**
    * #562: every encounter write that can end a Turn goes through here (Initiative, next turn, a combatant defeated or removed). The
-   * queue (SQLite) and the run (world-state) change together: a refused run write rolls the queue back.
+   * queue (SQLite) and the run (world-state) change together: a refused run write rolls the queue back
+   * (a disk failure while the file is written does not).
    */
   async withTurn<T>(campaignId: string, act: () => T, rng?: RngFn): Promise<T> {
     let result!: T;
@@ -1514,8 +1516,25 @@ Return ONLY the JSON array, no markdown fences.`;
    * or `spent` says it did nothing. Out of the NET it counts in combat only: jacking in later in that Turn is refused.
    */
   async meatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean = () => true): Promise<T> {
+    return this.oneMeatAction(campaignId, () => this.runMeatAction(campaignId, act, spent));
+  }
+
+  /** Meat Actions of one campaign run one after another, so a refused one never gives back a Turn another one used. */
+  private async oneMeatAction<T>(campaignId: string, task: () => Promise<T>): Promise<T> {
+    const running = (this.meatActions.get(campaignId) ?? Promise.resolve()).then(task);
+    const tail = running.then(() => undefined, () => undefined);
+    this.meatActions.set(campaignId, tail);
+    try {
+      return await running;
+    } finally {
+      if (this.meatActions.get(campaignId) === tail) this.meatActions.delete(campaignId);
+    }
+  }
+
+  private async runMeatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean): Promise<T> {
     await this.validateCampaign(campaignId);
     let before: WorldState | undefined;
+    let taken: string | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => {
@@ -1531,6 +1550,7 @@ Return ONLY the JSON array, no markdown fences.`;
         if (!turn?.mine || state.meat_turn_key === turn.key) return state;
         if (run?.turn_key === turn.key && run.turn_action === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
         before = state;
+        taken = turn.key;
         return this.validateAndWrite({ ...state, meat_turn_key: turn.key });
       },
       DEFAULT_WORLD_STATE,
@@ -1542,17 +1562,17 @@ Return ONLY the JSON array, no markdown fences.`;
       done = spent(result);
       return result;
     } finally {
-      if (!done && before) await this.giveTurnBack(campaignId, before);
+      if (!done && before) await this.giveTurnBack(campaignId, before, taken);
     }
   }
 
   /** Undoes the Meat Action `meatAction` took, unless the run or the Turn has moved on since. */
-  private async giveTurnBack(campaignId: string, before: WorldState): Promise<void> {
+  private async giveTurnBack(campaignId: string, before: WorldState, taken: string | undefined): Promise<void> {
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
       (state) => {
         const [run, was] = [state.netrun_state, before.netrun_state];
-        if (!was?.active) return this.validateAndWrite({ ...state, meat_turn_key: before.meat_turn_key });
+        if (!was?.active) return state.meat_turn_key === taken ? this.validateAndWrite({ ...state, meat_turn_key: before.meat_turn_key }) : state;
         if (!run?.active || run.turn_action !== 'meat' || run.turn_number !== was.turn_number) return state;
         const at = run.encounter_log.lastIndexOf(MEAT_LOG);
         return this.validateAndWrite({ ...state, netrun_state: {
@@ -1567,11 +1587,11 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /** The runner spends the Turn in Meatspace on something the app does not run itself. */
   async takeMeatAction(campaignId: string): Promise<NetrunState> {
-    return this.change(campaignId, (netrun) => {
+    return this.oneMeatAction(campaignId, () => this.change(campaignId, (netrun) => {
       this.assertTurn(campaignId);
       this.assertMeatAction(netrun);
       return netrun.turn_action === 'meat' ? netrun : NetrunningService.meatTaken(netrun, MEAT_LOG);
-    });
+    }));
   }
 
   async jackIn(campaignId: string, architectureId: string, deckName?: string, rng?: RngFn): Promise<NetrunState> {
@@ -1725,14 +1745,14 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /** Putting out a burning cyberdeck is a Meat Action (Core PDF p.207). */
   async extinguishFire(campaignId: string): Promise<NetrunState> {
-    return this.change(campaignId, (netrun) => {
+    return this.oneMeatAction(campaignId, () => this.change(campaignId, (netrun) => {
       this.assertTurn(campaignId);
       this.assertMeatAction(netrun);
       return NetrunningService.meatTaken(
         { ...netrun, status_effects: netrun.status_effects.filter((e) => e.type !== 'cyberdeck_fire') },
         'EXTINGUISH: Cyberdeck fire suppressed (Meat Action)',
       );
-    });
+    }));
   }
 
   async resolveInterfaceAbility(

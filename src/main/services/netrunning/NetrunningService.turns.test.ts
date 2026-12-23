@@ -284,6 +284,17 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     expect(await run(id)).toMatchObject({ turn_number: 2, net_actions_remaining: 3 });
   });
 
+  it.each([['in a run', true], ['out of the NET', false]])('%s: a refused Meat Action does not give back a Turn another one used', async (_name, inRun) => {
+    const id = inRun ? await dive([]) : await campaign([]);
+    fight(id);
+    const no = service.meatAction(id, async () => { await new Promise((r) => setTimeout(r, 20)); throw new Error('[EXAMPLE] no'); });
+    const hit = service.meatAction(id, () => 'hit');
+    await expect(no).rejects.toThrow('[EXAMPLE] no');
+    expect(await hit).toBe('hit');
+    if (inRun) expect((await run(id)).turn_action).toBe('meat');
+    else await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.MEAT_TAKEN);
+  });
+
   it('a NET Action cannot slip in while the Meat Action runs', async () => {
     const id = await dive([]);
     await service.meatAction(id, () => refused(service.resolveInterfaceAbility(id, 'pathfinder', 12, 10), NETRUN_ERRORS.MEAT_TAKEN));
