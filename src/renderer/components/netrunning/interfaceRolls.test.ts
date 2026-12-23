@@ -19,7 +19,7 @@ import { dispatchNetrunAction, useNetrunningStore } from '@/state/netrunningStor
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
-import { SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_BOOSTER } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYN_ICE, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_BOOSTER } from '@shared/data/__fixtures__/syntheticCatalog';
 import { NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { useDiceStore } from '@/state/diceStore';
 import type { Campaign } from '@shared/types/campaign';
@@ -157,6 +157,16 @@ describe('netrunning panels (#652)', () => {
     act(() => root.render(createElement(ICEEncounterPanel, { ice: null, interfaceRank: 6, lastRoll: block as never })));
     expect(container.textContent).toContain('No Active Threat');
     expect(container.textContent!.match(/HIT|MISS|CRITICAL|FUMBLE/g)).toEqual([badge]);
+  });
+
+  it('#566: the class badge is the catalog\'s; without the row there is none', () => {
+    const show = (type: string) => act(() => root.render(createElement(ICEEncounterPanel, { ice: { ...ICE, type } as ICENode, interfaceRank: 6, lastRoll: null })));
+    setCatalogSnapshot({ programs: [{ ...SYN_ICE.hellhound, class: 'Anti-Program Black ICE' }] } as never);
+    act(() => useCatalogStore.setState({ snapshotVersion: 'test-566' }));
+    show('hellhound');
+    expect(container.textContent).toContain('anti program');
+    show('killer');
+    expect(container.textContent).not.toContain('anti');
   });
 
   it('Slide posts a role roll', async () => {

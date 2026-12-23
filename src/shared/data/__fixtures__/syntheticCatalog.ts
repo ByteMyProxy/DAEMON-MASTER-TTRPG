@@ -170,10 +170,13 @@ type IceRow = {
 };
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Invented dice of the ICE that hunts programs. */
+const PREY_DICE: Partial<Record<ICEType, string>> = { killer: '2d6', sabertooth: '3d6', dragon: '3d10' };
+
 /** One Black ICE row per ICE_TYPES entry: name = capitalised type, slot_cost 2. */
 export const SYN_ICE: Readonly<Record<ICEType, IceRow>> = Object.fromEntries(ICE_TYPES.map((t, i) => [t, {
-  name: capitalise(t), type: 'black_ice', class: 'Synthetic Black ICE', cost: 500 + i * 50, availability: 'expensive',
-  slot_cost: 2, stats: ICE_STATS[t], effect: `Synthetic ${capitalise(t)} effect.`,
+  name: capitalise(t), type: 'black_ice', class: PREY_DICE[t] ? 'Anti-Program Black ICE' : 'Anti-Personnel Black ICE', cost: 500 + i * 50, availability: 'expensive',
+  slot_cost: 2, stats: ICE_STATS[t], effect: PREY_DICE[t] ? `Deals ${PREY_DICE[t]} damage to a Program.` : `Synthetic ${capitalise(t)} effect.`,
 }])) as Record<ICEType, IceRow>;
 
 /** A Black ICE row's stats in world-state node form (`rez: { current, max }`). */

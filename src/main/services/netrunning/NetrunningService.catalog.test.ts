@@ -113,12 +113,10 @@ describe('NetrunningService on a catalog without Black ICE (getBlackICEByType ->
     expect(ws.netrun_state?.active ?? false).toBe(false);
   });
 
-  it('jackIn on the stored-Asp architecture', async () => {
+  it('#566: jackIn on the stored-Asp architecture: without its catalog row the class is unknown', async () => {
     const id = await createCampaign();
     await writeArch(id, 'asp_arch', [{ type: 'asp', name: 'Asp', status: 'active', ...ASP_STATS }]);
-    const state = await service.jackIn(id, 'asp_arch');
-    expect(state.active).toBe(true);
-    expect(stats(state.floors[0].ice[0] as unknown as Record<string, unknown>)).toEqual(ASP_STATS);
+    await expectRefusal(service.jackIn(id, 'asp_arch'));
   });
 
   it("generateArchitecture(campaign, 3, 'arch')", async () => {

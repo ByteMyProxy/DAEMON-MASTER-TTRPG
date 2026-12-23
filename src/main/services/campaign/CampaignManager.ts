@@ -243,6 +243,7 @@ export class CampaignManager {
         wsPath,
         (state) => {
           state.character = character;
+          delete state.netrun_state; // #566: a run belongs to the character that jacked in; its hits take programs away
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,
@@ -279,6 +280,7 @@ export class CampaignManager {
           wsPath,
           (state) => {
             state.character = null;
+            delete state.netrun_state;
             return state;
           },
           CampaignManager.DEFAULT_WORLD_STATE,
@@ -321,11 +323,12 @@ export class CampaignManager {
     if (!campaign) throw new NotFoundError('Campaign');
 
     try {
-      // Step 1: Set character to null in world-state.json
+      // Step 1: Set character to null in world-state.json; the character's netrun goes too (#566)
       await updateJson<WorldState>(
         wsPath,
         (state) => {
           state.character = null;
+          delete state.netrun_state;
           return state;
         },
         CampaignManager.DEFAULT_WORLD_STATE,

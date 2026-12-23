@@ -79,6 +79,7 @@ export interface NetrunState {
   turn_number: number;
   turn_action?: 'net' | 'meat';   // what this Turn was spent on (Core PDF p.198); absent: still open
   deck?: string;                  // the cyberdeck of the run: another one takes a Meat Action (Core PDF p.198)
+  runner_id?: string;             // the character row that jacked in: only it loses programs (#566)
   turn_key?: string;              // `<encounter id>:<round>` of the budget, so leaving and re-entering never refills it
   status_effects: NetStatusEffect[]  // active status effects from ICE
   interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls

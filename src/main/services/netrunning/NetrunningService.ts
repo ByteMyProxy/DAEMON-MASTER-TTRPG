@@ -21,7 +21,7 @@ import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from 
 import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
-import { attackDice, boosterTerms, brainArmor, iceAttackProblem, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
+import { attackDice, boosterTerms, brainArmor, iceAttackProblem, iceClass, iceReadable, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { CombatService } from '../combat/CombatService.js';
@@ -30,7 +30,7 @@ import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
   NETRUN_ERRORS, activationProblem, deactivationProblem, freshForRound, iceInReach, interfaceRank, netActionsForRank,
-  netrunningKit, pickCopy, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
+  netrunningKit, pickCopy, sameProgram, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
@@ -297,9 +297,9 @@ export class NetrunningService {
     return ice.id;
   }
 
-  /** Refuses (409) when any ICE node lacks complete in-range stats. */
+  /** Refuses (409) when any ICE node lacks complete in-range stats, or its catalog row a readable class (and dice, #566). */
   private assertIceUsable(floors: NetFloor[]): void {
-    if (floors.some(f => f.ice.some(n => !iceStatsComplete(n)))) {
+    if (floors.some(f => f.ice.some(n => !iceStatsComplete(n) || !iceReadable(this.gameDataService.getBlackICEByType(n.type))))) {
       throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     }
   }
@@ -325,7 +325,7 @@ export class NetrunningService {
         }
         const canonical = this.gameDataService.getBlackICEByType(resolved);
         // Catalog stats only (no placeholders); refused before saveArchitecture, so no file is written
-        if (!canonical || !catalogIceStatsComplete(canonical.stats)) {
+        if (!canonical || !iceReadable(canonical) || !catalogIceStatsComplete(canonical.stats)) {
           throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
         }
         const stats = canonical.stats as { per: number; spd: number; atk: number; def: number; rez: number };
@@ -478,7 +478,10 @@ export class NetrunningService {
     const sanitizedContext = context ? this.sanitizeContext(context) : '';
 
     // Only ICE types with complete catalog stats can be generated; refuse before any LLM call when none are
-    const usable = VALID_ICE_TYPES.filter(t => catalogIceStatsComplete(this.gameDataService.getBlackICEByType(t)?.stats));
+    const usable = VALID_ICE_TYPES.filter((t) => {
+      const row = this.gameDataService.getBlackICEByType(t);
+      return iceReadable(row) && catalogIceStatsComplete(row?.stats);
+    });
     if (usable.length === 0) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
     const fallbackType = pickUsableIceType('skunk', usable)!;
 
@@ -747,9 +750,12 @@ Return ONLY the JSON array, no markdown fences.`;
    * status effects (#387: one per type and source) and log. A second fire is never added.
    */
   private landHit(
-    campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, turn: number, prefix?: string, rng?: RngFn,
+    campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, turn: number, prefix?: string, rng?: RngFn, targetId?: string,
   ): NetrunState {
-    const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng);
+    const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng, targetId);
+    hit.updatedPrograms.forEach((p, i) => {
+      if (p.status === 'destroyed' && netrun.programs[i].status !== 'destroyed') this.loseProgram(campaignId, state, netrun, p.name);
+    });
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
     const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
     return {
@@ -780,7 +786,8 @@ Return ONLY the JSON array, no markdown fences.`;
     ice: ICENode,
     programs: ActiveProgram[],
     turnNumber: number,
-    rng?: RngFn
+    rng?: RngFn,
+    targetId?: string,
   ): { brainDmg: number; logLines: string[]; statusEffects: NetStatusEffect[]; updatedPrograms: ActiveProgram[]; forceJackOut: boolean } {
     // Reads ice.atk; a written run state is schema-complete, so this only fires on a hand-edited file
     if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
@@ -801,6 +808,24 @@ Return ONLY the JSON array, no markdown fences.`;
     const newStatusEffects: NetStatusEffect[] = [];
     let updatedPrograms = [...programs];
     let forceJackOut = false;
+
+    // The class is the catalog's (Core PDF p.206); without it nothing is made up (#252)
+    const row = this.gameDataService.getBlackICEByType(ice.type);
+    const kind = iceClass(row);
+    if (kind !== 'anti-personnel') {
+      const dice = kind && attackDice(row, false);
+      const target = dice && (programs.find((p) => p.id === targetId) ?? this.runningProgram(programs, rng));
+      if (!dice) logLines.push(`${ice.name} EFFECT: none, its data is missing from the catalog`);
+      else if (!target) logLines.push(`${ice.name} EFFECT: No program running, nothing to attack`);
+      else {
+        const dealt = rollDice(dice.count, dice.sides, rng).total;
+        const left = Math.max(0, (target.rez?.current ?? 0) - dealt);
+        updatedPrograms = programs.map((p) => p !== target ? p
+          : { ...p, status: left === 0 ? 'destroyed' : p.status, rez: p.rez && { ...p.rez, current: left } });
+        logLines.push(`${ice.name} EFFECT: ${dealt} damage to ${target.name}${left === 0 ? ' — DESTROYED' : ''}`);
+      }
+      return { brainDmg: 0, logLines, statusEffects: [], updatedPrograms, forceJackOut };
+    }
 
     switch (ice.type as string) {
       case 'raven': {
@@ -832,7 +857,7 @@ Return ONLY the JSON array, no markdown fences.`;
       }
       case 'asp': {
         // Destroys a random installed program — no brain damage
-        const installed = updatedPrograms.filter(p => !['destroyed', 'derezzed'].includes(p.status ?? ''));
+        const installed = updatedPrograms.filter(p => p.status !== 'destroyed' && p.type !== 'hardware'); // Derezzed is still installed (p.202)
         if (installed.length > 0) {
           const target = pickRandom(installed);
           updatedPrograms = updatedPrograms.map(p => p.id === target.id ? { ...p, status: 'destroyed' as const } : p);
@@ -884,33 +909,9 @@ Return ONLY the JSON array, no markdown fences.`;
         logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage — forced unsafe Jack Out`);
         break;
       }
-      case 'sabertooth':
-      case 'killer':
-      case 'dragon': {
-        // Anti-Program: Nd6 damage to a random program; if fatal → Destroyed instead of Derezzed
-        const diceCounts: Record<string, number> = { sabertooth: 6, killer: 4, dragon: 6 };
-        const diceCount = diceCounts[ice.type as string] ?? 4;
-        const available = updatedPrograms.filter(p => p.status === 'rezzed'); // FAQ p.9: nothing running, nothing to attack
-        if (available.length > 0) {
-          const dmgRoll = rollNd6(diceCount);
-          const target = pickRandom(available);
-          const currentRez = target.rez?.current ?? (target.rez?.max ?? 0);
-          const newRez = Math.max(0, currentRez - dmgRoll);
-          const wouldDestroy = currentRez > 0 && newRez === 0;
-          updatedPrograms = updatedPrograms.map(p => p.id === target.id
-            ? { ...p, status: wouldDestroy ? 'destroyed' as const : p.status, rez: p.rez ? { ...p.rez, current: newRez } : p.rez }
-            : p
-          );
-          logLines.push(`${ice.name} EFFECT: ${dmgRoll} damage to ${target.name}${wouldDestroy ? ' — DESTROYED' : ''}`);
-        } else {
-          logLines.push(`${ice.name} EFFECT: No program running, nothing to attack`);
-        }
-        break;
-      }
-      default: {
-        rawBrainDmg = Math.max(1, ice.atk);
-        logLines.push(`${ice.name} EFFECT: ${rawBrainDmg} brain damage`);
-      }
+      default:
+        // An Anti-Personnel row whose effect has no rule here: said, never made up (#252)
+        logLines.push(`${ice.name} EFFECT: none, its effect has no rule`);
     }
 
     // Shield (rezzed): blocks first Non-Black ICE brain damage only — not applicable here (all ICE are Black ICE)
@@ -1217,7 +1218,7 @@ Return ONLY the JSON array, no markdown fences.`;
       .get(campaignId) as { id: string; data: string | null } | undefined;
     const sheet = interfaceRank(row ? parseJsonObject(row.data) : state.character);
     if ('error' in sheet) throw new ConflictError(sheet.error);
-    if (!row) return { rank: sheet.rank, owned: null, seesMeatspace: true };
+    if (!row) return { runnerId: undefined, rank: sheet.rank, owned: null, seesMeatspace: true };
     const kit = netrunningKit(
       this.db.getDatabase()
         .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear')")
@@ -1228,7 +1229,7 @@ Return ONLY the JSON array, no markdown fences.`;
     // #658: the inventory decides which deck is owned
     const owned = this.inventoryDeck(row.id, deckName);
     if (owned.deck === null) throw new ConflictError(NETRUN_ERRORS.NO_DECK);
-    return { rank: sheet.rank, owned, seesMeatspace: kit.seesMeatspace };
+    return { runnerId: row.id, rank: sheet.rank, owned, seesMeatspace: kit.seesMeatspace };
   }
 
   /**
@@ -1266,10 +1267,11 @@ Return ONLY the JSON array, no markdown fences.`;
     let updated: NetrunState | undefined;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
-      (state) => {
+      // SQLite too: a hit can take a program out of the inventory
+      (state) => this.db.getDatabase().transaction(() => {
         updated = step(this.getNetrun(state), state);
         return this.validateAndWrite({ ...state, netrun_state: updated });
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     );
@@ -1325,12 +1327,69 @@ Return ONLY the JSON array, no markdown fences.`;
   /** #565: Black ICE's own Turn: its ATK + 1d10 against Interface + 1d10. Only a higher total lands its effect; a tie goes to the runner. */
   private iceAttack(campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, rng?: RngFn): NetrunState {
     if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
-    const mine = this.interfaceRoll(state, netrun, rng);
+    const note = (text: string): NetrunState => ({ ...netrun, encounter_log: [...netrun.encounter_log, `ICE ATTACK: ${ice.name} ${text}`] });
+    const kind = iceClass(this.gameDataService.getBlackICEByType(ice.type));
+    // The Turn goes on when a sourcebook was removed during the run
+    if (!kind) return note('does nothing, its data is missing from the catalog');
+    const target = kind === 'anti-program' ? this.runningProgram(netrun.programs, rng) : undefined;
+    if (kind === 'anti-program' && !target) return note('finds no program running, nothing to attack');
+    const def = target && this.program(target.name)?.stats?.def;
+    if (target && def === undefined) return note(`does nothing, the data of ${target.name} is missing from the catalog`);
+    const mine = def === undefined ? this.interfaceRoll(state, netrun, rng) : def + rollD10(rng);
     const theirs = ice.atk + rollD10(rng);
-    const line = `ICE ATTACK: ${ice.name} ATK ${theirs} vs You ${mine}`;
+    const line = `ATK ${theirs} vs ${target ? `${target.name} DEF` : 'You'} ${mine}`;
     return theirs > mine
-      ? this.landHit(campaignId, state, netrun, ice, netrun.turn_number, `${line} — HIT`, rng)
-      : { ...netrun, encounter_log: [...netrun.encounter_log, `${line} — MISS`] };
+      ? this.landHit(campaignId, state, netrun, ice, netrun.turn_number, `ICE ATTACK: ${ice.name} ${line} — HIT`, rng, target?.id)
+      : note(`${line} — MISS`);
+  }
+
+  /** One Rezzed program at random, the prey of Anti-Program Black ICE (Core PDF p.206, FAQ p.9). */
+  private runningProgram(programs: readonly ActiveProgram[], rng?: RngFn): ActiveProgram | undefined {
+    const running = programs.filter((p) => p.status === 'rezzed' && p.type !== 'hardware' && (p.rez?.current ?? 0) > 0);
+    return running.length > 0 ? running[(rng ?? defaultRng)(0, running.length - 1)] : undefined;
+  }
+
+  /**
+   * A Destroyed program is gone for good (Core PDF p.202): one copy leaves the deck's loadout and the inventory (the equipped
+   * row first; a stack loses one and its spare is not installed). Runs inside the hit's transaction. Changes `state`.
+   */
+  private loseProgram(campaignId: string, state: WorldState, { deck, runner_id }: NetrunState, name: string): void {
+    const without = <T>(list: T[], nameOf: (item: T) => string): T[] => {
+      const at = list.findIndex((item) => sameProgram(nameOf(item), name));
+      return at < 0 ? list : list.filter((_, i) => i !== at);
+    };
+    const db = this.db.getDatabase();
+    const character = db.prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaignId) as { id: string } | undefined;
+    if (character && character.id !== runner_id) return; // somebody else's run (an old snapshot): not this character's programs
+    state.cyberdeck_loadout = state.cyberdeck_loadout?.map((d) => d.deck === deck ? { ...d, programs: without(d.programs, (n) => n) } : d);
+    if (character) {
+      const rows = db
+        .prepare("SELECT id, item_key, quantity FROM character_inventory WHERE character_id = ? AND item_category = 'programs' ORDER BY equipped DESC, acquired_at, id")
+        .all(character.id) as { id: string; item_key: string; quantity: number }[];
+      const row = rows.find((r) => {
+        const item = this.programRowOf(r.item_key);
+        // A row whose book was turned off during the run is known by its key; an `unpriced:` row never matches
+        if (!item) return r.item_key.startsWith('programs:') && sameProgram(r.item_key.slice('programs:'.length), name);
+        return item.type !== 'cyberdeck' && typeof item.name === 'string' && sameProgram(item.name, name);
+      });
+      if (row) {
+        db.prepare(row.quantity > 1
+          ? 'UPDATE character_inventory SET quantity = quantity - 1, equipped = 0 WHERE id = ? AND character_id = ?'
+          : 'DELETE FROM character_inventory WHERE id = ? AND character_id = ?').run(row.id, character.id);
+      }
+      return;
+    }
+    // A campaign without a character row owns what its sheet lists
+    const gear = state.character?.gear ?? [];
+    const gearName = (g: (typeof gear)[number]) => typeof g === 'string' ? g : g?.name ?? '';
+    const kept = without(gear, gearName);
+    if (!state.character || kept === gear) return;
+    state.character = { ...state.character, gear: kept };
+    const left = kept.filter((g) => sameProgram(gearName(g), name)).length;
+    state.cyberdeck_loadout = state.cyberdeck_loadout?.map((d) => {
+      let copies = 0;
+      return { ...d, programs: d.programs.filter((n) => !sameProgram(n, name) || ++copies <= left) };
+    });
   }
 
   /** Runs a queue change and plays out what it means in the NET: the runner's Turn ends, a new Round begins, or neither. */
@@ -1473,9 +1532,9 @@ Return ONLY the JSON array, no markdown fences.`;
 
     await updateJson<WorldState>(
       wsPath,
-      (state) => {
+      (state) => this.db.getDatabase().transaction(() => {
         if (state.netrun_state?.active) throw new ConflictError(NETRUN_ERRORS.ALREADY_IN);
-        const { rank, owned, seesMeatspace } = this.runner(campaignId, state, deckName || undefined);
+        const { runnerId, rank, owned, seesMeatspace } = this.runner(campaignId, state, deckName || undefined);
         const netActions = netActionsForRank(rank);
         this.assertTurn(campaignId);
         // Back in within one combat Turn: what that Turn has spent stays spent
@@ -1493,9 +1552,10 @@ Return ONLY the JSON array, no markdown fences.`;
         const deck = wantedDeck ?? deckEntry?.deck;
         const back = sameTurn?.turn_action === 'net' ? sameTurn : undefined;
         if (back && back.deck !== deck) throw new ConflictError(NETRUN_ERRORS.DECK_SWITCH);
+        const kept = back?.programs.filter((p) => p.status !== 'destroyed');
         let programNames: string[];
-        if (back) {
-          programNames = back.programs.map((p) => p.name); // installing takes an hour (p.202): the deck is as it was
+        if (kept) {
+          programNames = kept.map((p) => p.name); // installing takes an hour (p.202): the deck is as it was
         } else if (deckEntry) {
           // An entry keeps the names of programs sold since: only owned copies load.
           programNames = owned ? ownedLoadout(deckEntry.programs, owned.ownedPrograms) : deckEntry.programs;
@@ -1511,12 +1571,13 @@ Return ONLY the JSON array, no markdown fences.`;
           floor_count: floors.length,
           terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
           floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
-          programs: usedCopies(this.derivePrograms(programNames), back?.programs ?? []),
+          programs: usedCopies(this.derivePrograms(programNames), kept ?? []),
           interface_skill: state.netrun_state?.interface_skill ?? 0,
           net_actions_remaining: left,
           turn_action: 'net',
           turn_key: key,
           deck,
+          runner_id: runnerId,
           net_actions_per_turn: netActions,
           encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,
@@ -1532,7 +1593,7 @@ Return ONLY the JSON array, no markdown fences.`;
         };
         updatedState = this.arrive(campaignId, state, netrun, rng);
         return this.validateAndWrite({ ...state, netrun_state: updatedState });
-      },
+      })(),
       DEFAULT_WORLD_STATE,
       this.dataDir
     );
