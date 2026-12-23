@@ -54,7 +54,7 @@ function isPersistedWindow(v: unknown): v is PersistedWindow {
   const o = v as Record<string, unknown>
   return (
     typeof o.componentKey === 'string' &&
-    o.componentKey in COMPONENT_DEFAULTS &&
+    Object.hasOwn(COMPONENT_DEFAULTS, o.componentKey) &&
     typeof o.x === 'number' && Number.isFinite(o.x) &&
     typeof o.y === 'number' && Number.isFinite(o.y) &&
     typeof o.width === 'number' && Number.isFinite(o.width) &&

@@ -8,6 +8,7 @@ import { CreationBudgets } from './CreationBudgets';
 import { withKit } from './kitState';
 import {
   creationBodyEffects,
+  EDIT_DERIVED_NOTE,
   getDerivedValues,
   computeEquipmentBudget,
   startingMoney,
@@ -209,6 +210,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
             </span>
           </div>
         </div>
+        {state.editing && <p className="text-xs text-text-muted mt-2">{EDIT_DERIVED_NOTE}</p>}
       </div>
 
       {/* Skills */}

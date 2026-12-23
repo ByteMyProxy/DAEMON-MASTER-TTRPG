@@ -95,6 +95,30 @@ describe('slot counting from the derived rules (R-A1)', () => {
   });
 });
 
+describe('over-full foundations (#704)', () => {
+  const EYE = row({ name: '[EXAMPLE] Eye', type: 'cyberoptics', foundational: true, slots_provided: 1, max_per_character: 2 });
+  const SOCKET = row({ name: '[EXAMPLE] Socket', type: 'neuralware', requires: 'Neural Link', chipware_socket: true });
+  const chips = ['A', 'B'].map((n) => row({ name: `[EXAMPLE] Chip ${n}`, requires: SOCKET.name, chipware: true }));
+  const more = makeCyberwareLookup([...CATALOG, EYE, SOCKET, ...chips]);
+  const problems = (...c: CharacterCyberware[]) => cyberwarePrereqProblems(stateWith(c), more);
+  const link = cw('Neural Link');
+  const socket = cw(SOCKET.name, { installed_in: 'Neural Link' });
+  const chip = (n: 0 | 1) => cw(chips[n].name, { installed_in: SOCKET.name });
+
+  it('one chip fits a socket, a second needs a second socket', () => {
+    expect(problems(link, socket, chip(0))).toBe(0);
+    expect(problems(link, socket, chip(0), chip(1))).toBe(1);
+    expect(problems(link, socket, socket, chip(0), chip(1))).toBe(0);
+  });
+
+  it('each side of a sided foundation counts on its own', () => {
+    const eye = (location: 'left' | 'right') => cw(EYE.name, { location });
+    const lens = (side: string) => cw('[EXAMPLE] Lens', { installed_in: `${EYE.name}:${side}` });
+    expect(problems(eye('left'), eye('right'), lens('left'), lens('right'))).toBe(0);
+    expect(problems(eye('left'), eye('right'), lens('left'), lens('left'))).toBe(1);
+  });
+});
+
 describe('optionsFor / naturalLimbOptions', () => {
   it('Cyberarm offers the covering, shielding, meat arm option, Standard Hand and Swap Mount, not the leg option', () => {
     const arm = names(optionsFor('Cyberarm', CATALOG, lookup));

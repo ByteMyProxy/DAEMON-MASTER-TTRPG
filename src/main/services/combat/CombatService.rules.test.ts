@@ -431,6 +431,15 @@ describe('serialization', () => {
 
 // ── 2b-15 natural healing ────────────────────────────────────────────────────
 describe('rest natural healing', () => {
+  it('at a lowered maximum the healing closes the carried damage first, then the stabilization ends', async () => {
+    const id = await setup({ hp: { current: 20, max: 20, carried_damage: 9 }, stabilized: true });
+    expect(await service.rest(id)).toMatchObject({ healed: 0, hp_after: 20 });
+    expect(await character(id)).toMatchObject({ hp: { current: 20, max: 20, carried_damage: 3 }, stabilized: true });
+    await service.rest(id);
+    expect((await character(id)).hp).toEqual({ current: 20, max: 20 });
+    expect((await character(id)).stabilized).toBeUndefined();
+  });
+
   it('stabilized BODY 6 at 20/40 => 26, stabilized kept', async () => {
     const id = await setup({ hp: { current: 20, max: 40 }, stabilized: true });
     const r = await service.rest(id);

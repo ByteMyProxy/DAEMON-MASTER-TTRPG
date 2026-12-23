@@ -192,7 +192,7 @@ const samePlace = (a: CharacterCyberware, b: CharacterCyberware): boolean =>
 
 /**
  * Replaces the kit's cyberware in the build. Bought pieces stay, except a copy of a kit piece in the same place and
- * options whose host went with the old kit.
+ * everything whose host went with the old kit (#704: at any depth, a chip goes with its socket).
  */
 function placeKitCyberware(state: WizardState): WizardState {
   const current = (state.character.cyberware ?? []) as (string | WizardCyberware)[];
@@ -201,16 +201,17 @@ function placeKitCyberware(state: WizardState): WizardState {
     || (state.character.patron !== undefined && isPatronInstall((c as WizardCyberware).name)))) ?? []) as (string | CharacterCyberware)[];
   const entries = bought.filter((c): c is CharacterCyberware => typeof c !== 'string');
   const pieces = kitPieces(state, entries, cachedCyberwareLookup(getCyberware()));
-  const kept = bought.filter((c) => typeof c === 'string' || !pieces.some((p) => samePlace(p, c)));
-  const hosts = new Set([...pieces, ...kept].flatMap((c) => (typeof c === 'string' ? [] : [hostKey(c)])));
+  let kept = bought.filter((c) => typeof c === 'string' || !pieces.some((p) => samePlace(p, c)));
+  for (let before = -1; before !== kept.length;) {
+    before = kept.length;
+    const hosts = new Set([...pieces, ...kept].flatMap((c) => (typeof c === 'string' ? [] : [hostKey(c)])));
+    kept = kept.filter((c) => typeof c === 'string' || !c.installed_in || c.installed_in.startsWith('natural-') || hosts.has(c.installed_in));
+  }
   return {
     ...state,
     character: {
       ...state.character,
-      cyberware: [
-        ...pieces,
-        ...kept.filter((c) => typeof c === 'string' || !c.installed_in || c.installed_in.startsWith('natural-') || hosts.has(c.installed_in)),
-      ],
+      cyberware: [...pieces, ...kept],
     },
   };
 }

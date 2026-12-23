@@ -21,7 +21,7 @@ interface CharacterState {
   applyCharacterFieldDelta: (field: string, delta: number) => void;
 }
 
-/** The newest `fetchCharacter`: a later call or `clear` makes older answers stale, so a left campaign never shows. */
+/** The newest request that sets the shown character (fetch, assign, unassign): a later one or `clear` makes older answers stale, so a left campaign never shows. */
 let latestFetch = 0;
 
 export const useCharacterStore = create<CharacterState>((set) => ({
@@ -73,6 +73,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       set({ error: 'Invalid ID format', loading: false });
       return;
     }
+    const mine = ++latestFetch;
     set({ error: null, loading: true });
     try {
       await apiClient.post(`/api/characters/${encodeURIComponent(characterId)}/assign/${encodeURIComponent(campaignId)}`, {});
@@ -85,6 +86,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         campaign_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
 
+      if (mine !== latestFetch) return;
       set({
         activeCharacter: data.character,
         sourceCharacterId: data.source_character_id ?? null,
@@ -92,22 +94,24 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         loading: false,
       });
     } catch (err) {
-      set({ loading: false });
+      if (mine === latestFetch) set({ loading: false });
       // Surface 409 conflict directly -- the caught err is already an ApiError
       // with status, message, and data properties intact from apiClient
       if (err instanceof ApiError && err.status === 409) {
         throw err;
       }
       const errorMessage = err instanceof Error ? err.message : 'Failed to assign character';
-      set({ error: errorMessage });
+      if (mine === latestFetch) set({ error: errorMessage });
       throw new Error(errorMessage);
     }
   },
 
   unassignCharacter: async (campaignId: string) => {
+    const mine = ++latestFetch;
     set({ error: null, loading: true });
     try {
       await apiClient.post(`/api/campaigns/${encodeURIComponent(campaignId)}/unassign-character`, {});
+      if (mine !== latestFetch) return;
       set({
         activeCharacter: null,
         sourceCharacterId: null,
@@ -116,7 +120,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       });
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : 'Failed to unassign character';
-      set({ error: errorMessage, loading: false });
+      if (mine === latestFetch) set({ error: errorMessage, loading: false });
       throw new Error(errorMessage);
     }
   },

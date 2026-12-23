@@ -76,6 +76,11 @@ describe('derivedVitals', () => {
 });
 
 describe('shiftHp', () => {
+  it('an unchanged maximum changes nothing, whatever damage is carried', () => {
+    expect(shiftHp({ current: 11, max: 20, carried_damage: 16 } as never, 20)).toEqual({ current: 11, max: 20, carried_damage: 16 });
+    expect(shiftHp({ current: 11, max: 20 }, 20)).toEqual({ current: 11, max: 20 });
+    expect(shiftHp({ current: 25, max: 20 }, 20)).toEqual({ current: 20, max: 20 });
+  });
   it('keeps the damage taken', () => {
     expect(shiftHp({ current: 30, max: 40 }, 45)).toEqual({ current: 35, max: 45 });
     expect(shiftHp({ current: 40, max: 40 }, 35)).toEqual({ current: 35, max: 35 });

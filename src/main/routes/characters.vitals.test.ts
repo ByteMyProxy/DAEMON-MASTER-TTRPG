@@ -288,6 +288,19 @@ describe('BODY implants after creation', () => {
     await act(c.id, mesh, 'install', { choice: 'average' });
     expect(world(c.campaignId).hp).toEqual({ current: 45, max: 45 });
   });
+  it('saving an exported character keeps the HP healed under a lowered maximum', async () => {
+    const c = await inCampaign();
+    await request(app).post('/api/game/damage').send({ campaign_id: c.campaignId, amount: 35 });
+    await patch(c.id, { hp_max_override: 20 });
+    await request(app).post('/api/game/heal').send({ campaign_id: c.campaignId, amount: 10 });
+    const healed = { current: 11, max: 20, carried_damage: 16 };
+    expect(world(c.campaignId).hp).toEqual(healed);
+    const out = await request(app).post(`/api/campaigns/${c.campaignId}/export-character`).send({});
+    expect(out.status).toBe(201);
+    expect(stored(out.body.id).hp).toEqual(healed);
+    expect((await put(out.body.id, { ...out.body.data, hp: undefined })).status).toBe(200);
+    expect(stored(out.body.id).hp).toEqual(healed);
+  });
   it('an override at 0 HP and back does not heal', async () => {
     const c = await inCampaign();
     await request(app).post('/api/game/damage').send({ campaign_id: c.campaignId, amount: 40 });

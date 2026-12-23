@@ -94,7 +94,7 @@ export interface Vitals {
 }
 
 /** An `hp_max_override` recorded by the GM, or null. */
-export function hpOverride(v: unknown): number | null {
+function hpOverride(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= HP_MAX_LIMIT ? v : null;
 }
 
@@ -128,13 +128,16 @@ export function carriedDamage(hp: object | null | undefined): number {
 /**
  * HP under a new maximum: the total damage taken stays the same. A character with HP left keeps at least 1, one at 0
  * or less stays there (a new implant never wakes the dying), and the damage the new maximum cannot show is carried, so
- * changing the maximum back and forth never heals. Unknown current HP reads as unhurt.
+ * changing the maximum back and forth never heals. The same maximum changes nothing: HP healed under it stays healed.
+ * Unknown current HP reads as unhurt.
  */
 export function shiftHp(hp: { current?: unknown; max?: unknown } | null | undefined, max: number): StoredHp {
   const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const old = num(hp?.current);
   if (old === null) return { current: max, max };
-  const total = Math.max(0, (num(hp?.max) ?? max) - old) + carriedDamage(hp);
+  const kept = carriedDamage(hp);
+  if (num(hp?.max) === max && old <= max) return kept > 0 ? { current: old, max, carried_damage: kept } : { current: old, max };
+  const total = Math.max(0, (num(hp?.max) ?? max) - old) + kept;
   const current = old <= 0 ? old : Math.max(1, max - total);
   const carried = Math.min(HP_MAX_LIMIT, Math.ceil(total - (max - current)));
   return carried > 0 ? { current, max, carried_damage: carried } : { current, max };

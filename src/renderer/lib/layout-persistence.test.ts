@@ -235,4 +235,12 @@ describe('tab group persistence', () => {
     // Tab group with out-of-bounds index (5 >= 1) is dropped by isPersistedTabGroup
     expect(loaded!.tabGroups).toEqual([])
   })
+
+  it('drops a window whose key is only an inherited name', async () => {
+    const { loadLayout } = await getUtils()
+    const campaignId = '00000000-0000-0000-0000-000000000004'
+    const win = { x: 0, y: 0, width: 400, height: 500, minimized: false, maximized: false, snappedTo: null }
+    localStorage.setItem(`dm-layout-${campaignId}`, JSON.stringify([{ ...win, componentKey: 'constructor' }, { ...win, componentKey: 'chat' }]))
+    expect(loadLayout(campaignId)?.windows.map((w) => w.componentKey) ?? []).not.toContain('constructor')
+  })
 })
