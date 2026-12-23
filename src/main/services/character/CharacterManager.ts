@@ -9,6 +9,7 @@ import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { creationProblems } from '../../../shared/data/creationRules.js';
 import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 import { carriedDamage, derivedVitals, shiftHp, type Vitals } from '../../../shared/rules/derived.js';
+import { fillLuck } from '../../../shared/rules/luck.js';
 import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
@@ -46,6 +47,13 @@ function normalizeArmorShape(data: Record<string, unknown>): void {
 function applyVitals(data: CyberpunkCharacter, vitals: Vitals): void {
   if (vitals.hpMax !== null) data.hp = shiftHp(data.hp, vitals.hpMax);
   if (vitals.deathSave !== null) data.death_save = vitals.deathSave;
+}
+
+/** The row's JSON; the server's own fields can take a body that fits past the column's limit. */
+function serialized(data: object): string {
+  const json = JSON.stringify(data);
+  if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+  return json;
 }
 
 export class CharacterManager {
@@ -88,6 +96,7 @@ export class CharacterManager {
     // #487: only the sheet route records a maximum-HP override.
     if (seedMoney === 'catalog') delete input.data.hp_max_override;
     copySheetFields(input.data, input.data, false); // stored cleaned, as the sheet route does
+    fillLuck(input.data); // #488: a new character, or an exported copy, starts with full Luck
 
     const origin = input.origin || null;
     const now = new Date().toISOString();
@@ -109,7 +118,7 @@ export class CharacterManager {
     // One transaction: seeding can reject the create (an unknown wizard shield), which must not leave a character row
     // without money or inventory. The seed's own transaction nests as a savepoint.
     this.db.getDatabase().transaction(() => {
-      stmt.run(character.id, character.name, character.role, JSON.stringify(character.data), origin, character.created_at, character.updated_at);
+      stmt.run(character.id, character.name, character.role, serialized(character.data), origin, character.created_at, character.updated_at);
       // Seed normalized inventory and EB from creation data (Phase 5)
       if (!options.skipInventorySeed) {
         const seeded = this.inventoryService.seedFromCreation(character.id, character.data, { money: seedMoney });
@@ -131,7 +140,7 @@ export class CharacterManager {
         if (vitals.hpMax !== null) character.data.hp = { current: vitals.hpMax, max: vitals.hpMax };
         applyVitals(character.data, vitals);
         this.db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?')
-          .run(JSON.stringify(character.data), character.id);
+          .run(serialized(character.data), character.id);
       }
       // A promise here would settle after the commit, outside the transaction: fail loudly and roll back instead.
       const hookResult: unknown = options.afterInsert?.(character.id);
@@ -222,9 +231,9 @@ export class CharacterManager {
     if (hp.current !== undefined && hp.max !== undefined) hp.current = Math.min(hp.current, hp.max);
     if (hp.current !== undefined || hp.max !== undefined) input.data.hp = hp;
     applyVitals(input.data, vitals);
+    fillLuck(input.data); // #488: only campaign characters play sessions, and this route never writes one
     // The merge is no longer bounded by the request body limit.
-    const json = JSON.stringify(input.data);
-    if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+    const json = serialized(input.data);
 
     const now = new Date().toISOString();
     const stmt = this.db.getDatabase().prepare(`
@@ -248,8 +257,7 @@ export class CharacterManager {
       if (!row || !data) throw new NotFoundError('Character');
       copySheetFields(patch, data, false);
       if (Object.hasOwn(patch, 'hp_max_override')) applyVitals(data, derivedVitals(data, this.inventoryService.bodyEffects(id)));
-      const json = JSON.stringify(data);
-      if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+      const json = serialized(data);
       this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
         .run(json, new Date().toISOString(), id);
       return { campaignId: row.campaign_id };

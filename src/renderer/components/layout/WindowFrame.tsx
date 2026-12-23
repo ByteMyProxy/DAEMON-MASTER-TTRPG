@@ -10,6 +10,7 @@ import { COMPONENT_REGISTRY } from './componentRegistry'
 import { CoreGate } from '@/components/onboarding/CoreGate'
 import { gatedWindowLabel, isGatedWindow } from '@/components/onboarding/featureGate'
 import { DOCK_WIDTH } from '@/lib/layout-constants'
+import { canvasWidth } from '@/lib/canvas'
 import { getDockIconRect } from '@/lib/dock-refs'
 
 // ---------------------------------------------------------------------------
@@ -263,7 +264,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
 
   function onDrag() {
     const { setZone } = useSnapPreviewStore.getState()
-    const canvasW = window.innerWidth - DOCK_WIDTH
+    const canvasW = canvasWidth()
     const currentX = win.x + motionX.get()
     const currentY = win.y + motionY.get()
     const clampedX = Math.max(-win.width + 100, Math.min(canvasW - 100, currentX))
@@ -308,7 +309,7 @@ export function WindowFrame({ window: win }: { window: WindowState }) {
       }
     }
 
-    const canvasW = window.innerWidth - DOCK_WIDTH
+    const canvasW = canvasWidth()
     const newX = win.x + motionX.get()
     const newY = win.y + motionY.get()
 

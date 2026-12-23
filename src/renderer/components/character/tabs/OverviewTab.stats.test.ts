@@ -71,6 +71,18 @@ describe('Overview STAT grid (#653)', () => {
     expect(container.textContent).not.toContain('Patron');
   });
 
+  it('shows LUCK, EMP and Humanity as current / maximum (#488)', async () => {
+    setCatalogSnapshot({ cyberware: [{ name: '[EXAMPLE] Eye', type: 'cyberoptics', cost: 100, humanity_loss: '7 (2d6)', description: 'x', install: 'clinic' }] } as never);
+    get.mockResolvedValue({ items: [{ ...VEST, id: 'eye', item_key: 'cyberware:eye', item_name: '[EXAMPLE] Eye', item_category: 'cyberware', item_data: '{}' }] });
+    await render(sheet({ current_luck: 2, humanity: 33 }), CHAR_A);
+    expect(cell('LUCK')).toBe('2 / 5');
+    expect(cell('EMP')).toBe('3 / 5');
+    expect(container.textContent).toContain('Humanity 33 / 48');
+    await render(sheet({ humanity: 33 })); // no inventory: the maximum is not known
+    expect(cell('LUCK')).toBe('5 / 5');
+    expect(container.textContent).toContain('Humanity 33 / —');
+  });
+
   it('lowers REF, DEX and MOVE by the worst worn penalty, once, and shows the base', async () => {
     get.mockResolvedValue({ items: [VEST, HELM] });
     const before = useInventoryStore.getState();

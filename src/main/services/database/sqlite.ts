@@ -6,6 +6,8 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { currentLuck } from '../../../shared/rules/luck.js';
+import { MAX_CHARACTER_DATA_LENGTH } from '../../../shared/schemas/character-library.js';
 
 export class DatabaseService {
   private db: Database.Database;
@@ -171,6 +173,9 @@ export class DatabaseService {
     }
     if (currentVersion < 45) {
       this.migrateToV45();
+    }
+    if (currentVersion < 46) {
+      this.migrateToV46();
     }
   }
 
@@ -1538,6 +1543,23 @@ export class DatabaseService {
           CHECK (armor_penalty BETWEEN -10 AND 0)`);
       }
       this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(45);
+    })();
+  }
+
+  // #488: every stored character gets a full Luck Pool (`data.current_luck`), as the server writes it from now on.
+  // Rows with a usable stored value, without a LUCK STAT or with unreadable data are left as they are. Safe to run twice.
+  private migrateToV46(): void {
+    this.db.transaction(() => {
+      const rows = this.db.prepare('SELECT id, data FROM characters').all() as Array<{ id: string; data: string }>;
+      const update = this.db.prepare('UPDATE characters SET data = ? WHERE id = ?');
+      for (const row of rows) {
+        const data = parseJsonObject(row.data);
+        const luck = currentLuck(data);
+        if (data === null || luck === null || ownValue(data, 'current_luck') === luck) continue;
+        const json = JSON.stringify({ ...data, current_luck: luck });
+        if (json.length <= MAX_CHARACTER_DATA_LENGTH) update.run(json, row.id); // else absent, which also means full
+      }
+      this.db.prepare('INSERT OR IGNORE INTO schema_version (version) VALUES (?)').run(46);
     })();
   }
 

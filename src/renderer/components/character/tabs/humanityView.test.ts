@@ -3,6 +3,7 @@
 // p.937 EMP tiers), not from the implementation.
 import { describe, it, expect } from 'vitest';
 import { makeHumanityLossLookup } from '@shared/rules/humanity';
+import { characterTrackers } from '@/lib/trackers';
 import {
   humanityPanelModel,
   pieceHlLabel,
@@ -187,5 +188,20 @@ describe('result lines', () => {
       kind: 'standard', cost: 500, dice: [6, 6], rolled: 12, restored: 7,
       humanity_before: 25, humanity_after: 32, max: 32, balance: 0,
     })).toBe('Standard therapy (500eb): rolled 6 + 6 = 12, restored 7. Humanity 25 -> 32 (maximum 32). Balance 0eb.');
+  });
+});
+
+describe('Overview trackers (#488)', () => {
+  it('show the numbers of the Cyberware tab panel: current, maximum and the lowered EMP', () => {
+    const rows = [
+      { item_name: 'Neural Link', item_category: 'cyberware', item_data: null, equipped: 1 },
+      { item_name: 'Grafted Muscle and Bone Lace', item_category: 'cyberware', item_data: null, equipped: 1 },
+      { item_name: 'Cybereye', item_category: 'cyberware', item_data: null, equipped: 0 },
+    ];
+    const t = characterTrackers({ stats: { EMP: 5, LUCK: 6 }, humanity: 27 }, rows, lookup);
+    expect(t.humanity).toEqual({ current: 27, max: 44 }); // 50 - 2 - 4
+    expect(t.emp).toEqual({ current: 2, max: 5 });
+    const panel = humanityPanelModel({ humanity: 27, baseEmp: 5, installedRows: rows.filter((r) => r.equipped === 1), lookup });
+    expect([panel.current, panel.max, panel.effectiveEmp]).toEqual([27, 44, 2]);
   });
 });

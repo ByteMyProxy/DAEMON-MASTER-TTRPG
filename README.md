@@ -17,7 +17,7 @@ A self-hosted, privacy-first companion for running single-player Cyberpunk Red c
 - **Reputation and consequences**: reputation with faction modifiers, corporate heat with decay, and condition-based narrative consequences.
 - **Inventory and Night Market**: purchase and resale pricing, plus Night Market availability rolls. The market, inventory and cyberdeck tabs of the character sheet unlock once your Core Rulebook is imported.
 - **Improvement Points**: IP awarded per session across four playstyles (warrior, socializer, explorer, roleplayer) and spent on skill advancement, with an earned/spent history.
-- **Dice tray**, **command palette** (Ctrl/Cmd+K), and a **windowed desktop-style UI** (Session Hub, Chat, Dossier, Combat, Netrunning, and more).
+- **Dice tray**, **command palette** (Ctrl/Cmd+K), and a **windowed desktop-style UI** (Session Hub, Chat, Dossier, Combat, Netrunning, and more) with a character quick view beside every window.
 
 **Knowledge**
 - **RAG over your sourcebooks**: import your own PDFs; they are converted, chunked, embedded, and searched with hybrid BM25 and semantic retrieval, cross-encoder reranking, HyDE query expansion, and query decomposition.

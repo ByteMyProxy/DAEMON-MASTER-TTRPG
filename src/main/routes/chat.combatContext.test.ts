@@ -171,3 +171,21 @@ describe('GM [WORLD STATE].character.patron (#483)', () => {
     }
   });
 });
+
+describe('GM [WORLD STATE].character.current_luck (#488)', () => {
+  beforeEach(() => { vi.restoreAllMocks(); });
+
+  it('carries what is left of the pool, full when nothing is stored, and the prompt explains it', async () => {
+    const spent = await send(await createCampaign({ current_luck: 2 }));
+    expect((spent.world.character as Record<string, unknown>).current_luck).toBe(2);
+    expect(spent.prompt).toContain('[WORLD STATE].character.current_luck');
+    vi.restoreAllMocks();
+    const full = await send(await createCampaign());
+    expect((full.world.character as Record<string, unknown>).current_luck).toBe(5);
+  });
+
+  it('is absent without a LUCK STAT, whatever is stored', async () => {
+    const { world } = await send(await createCampaign({ stats: { REF: 8, BODY: 6 }, current_luck: 9 }));
+    expect(world.character).not.toHaveProperty('current_luck');
+  });
+});

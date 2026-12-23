@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { useQuickViewStore } from './quickViewStore'
 import { useWindowManagerStore, COMPONENT_DEFAULTS } from './windowManagerStore'
 
 beforeEach(() => {
@@ -534,5 +535,55 @@ describe('closeWindow (tab group integration)', () => {
 
     expect(useWindowManagerStore.getState().windows).toHaveLength(0)
     expect(useWindowManagerStore.getState().tabGroups).toHaveLength(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Canvas width with the character quick view (#488)
+// ---------------------------------------------------------------------------
+
+describe('canvas width with the quick view (#488)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('window', { innerWidth: 1396, innerHeight: 840 })
+    useQuickViewStore.setState({ reserved: 100 }) // canvas 1396 - 96 - 100 = 1200 x 800
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useQuickViewStore.setState({ reserved: 0 })
+  })
+  const geometry = () => useWindowManagerStore.getState().windows.map(({ x, y, width, height }) => ({ x, y, width, height }))
+  const wm = () => useWindowManagerStore.getState()
+
+  it('maximize, snap and tile stay left of the panel', () => {
+    wm().openWindow('combat')
+    const [{ id }] = wm().windows
+    wm().maximizeWindow(id)
+    expect(geometry()[0]).toEqual({ x: 0, y: 0, width: 1200, height: 800 })
+    wm().snapWindow(id, 'right')
+    expect(geometry()[0]).toEqual({ x: 600, y: 0, width: 600, height: 800 })
+    wm().arrangeTile()
+    expect(geometry()[0]).toEqual({ x: 0, y: 0, width: 1200, height: 800 })
+  })
+
+  it('refitCanvas refills maximized and snapped windows and brings overflowing ones back in', () => {
+    const base = { minimized: false, maximized: false, snappedTo: null, y: 10, height: 500 }
+    wm().restoreLayout({
+      windows: [
+        { ...base, componentKey: 'chat', x: 0, width: 1300, maximized: true },
+        { ...base, componentKey: 'chat', x: 650, width: 650, snappedTo: 'right' },
+        { ...base, componentKey: 'chat', x: 100, width: 400 }, // fits: untouched
+        { ...base, componentKey: 'chat', x: 900, width: 400 }, // moved left
+        { ...base, componentKey: 'chat', x: 50, width: 1290 }, // narrowed
+      ],
+      tabGroups: [],
+    })
+    wm().refitCanvas()
+    expect(geometry()).toEqual([
+      { x: 0, y: 0, width: 1200, height: 800 },
+      { x: 600, y: 0, width: 600, height: 800 },
+      { x: 100, y: 10, width: 400, height: 500 },
+      { x: 800, y: 10, width: 400, height: 500 },
+      { x: 0, y: 10, width: 1200, height: 500 },
+    ])
   })
 })

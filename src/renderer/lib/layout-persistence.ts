@@ -1,6 +1,6 @@
 import type { PersistedWindow, PersistedTabGroup, LayoutSnapshot } from '../state/windowManagerStore'
 import { COMPONENT_DEFAULTS } from '../state/windowManagerStore'
-import { DOCK_WIDTH } from './layout-constants'
+import { canvasWidth } from './canvas'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const LAYOUT_KEY = (campaignId: string) => `dm-layout-${campaignId}`
@@ -112,7 +112,7 @@ export function loadLayout(campaignId: string): LayoutSnapshot | null {
 }
 
 export function validateBounds(pw: PersistedWindow): PersistedWindow {
-  const canvasW = window.innerWidth - DOCK_WIDTH // canvas width (excludes dock)
+  const canvasW = canvasWidth()
   const vh = window.innerHeight - 40 // 40px TopBar
   const defaults = COMPONENT_DEFAULTS[pw.componentKey]
   const minW = defaults?.minWidth ?? 400

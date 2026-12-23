@@ -16,6 +16,7 @@ import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { fillLuck, SAME_GAME_SESSION_MS } from '../../../shared/rules/luck.js';
 import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/characterOverlay.js';
 
 /**
@@ -149,6 +150,33 @@ export class SessionManager {
     this.llmClient = llmClient;
   }
 
+  /**
+   * Whether a session started now goes on with the same game (#488): the campaign was last played (its latest message,
+   * else the session start) within `SAME_GAME_SESSION_MS`, in a session that is still open or that "New Chat" ended.
+   * A new chat must not refill the Luck Pool; one opened days later must.
+   */
+  private continuesGame(campaignId: string, now: number): boolean {
+    const last = this.db.getDatabase().prepare(
+      `SELECT ended_at, end_reason,
+              COALESCE((SELECT MAX(created_at) FROM messages WHERE session_id = sessions.id), started_at) AS played_at
+       FROM sessions WHERE campaign_id = ? ORDER BY played_at DESC, started_at DESC LIMIT 1`
+    ).get(campaignId) as { ended_at: string | null; end_reason: string | null; played_at: string } | undefined;
+    if (!last || (last.ended_at !== null && last.end_reason !== 'new_chat')) return false;
+    return now - Date.parse(last.played_at) < SAME_GAME_SESSION_MS;
+  }
+
+  /** Refills the campaign character's Luck Pool (#488, Core PDF p.131) inside the caller's transaction. */
+  private refillLuck(campaignId: string): void {
+    const row = this.db.getDatabase().prepare('SELECT id, data FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string; data: string } | undefined;
+    const record = parseJsonObject(row?.data);
+    if (!row || !record) return;
+    fillLuck(record);
+    if (JSON.stringify(record).length > MAX_CHARACTER_DATA_LENGTH) delete record.current_luck; // absent = full
+    this.db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?').run(JSON.stringify(record), row.id);
+  }
+
+  /** Starts a session and, when a new game session begins, refills the Luck Pool in the same transaction (#488). */
   async startSession(campaignId: string): Promise<Session> {
     const campaign = await this.campaignManager.get(campaignId);
     if (!campaign) {
@@ -170,12 +198,19 @@ export class SessionManager {
       INSERT INTO sessions (id, campaign_id, started_at, ended_at, summary, end_reason, name, name_locked, beat_chart)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary, null, null, 0, null);
+    this.db.getDatabase().transaction(() => {
+      if (!this.continuesGame(campaignId, Date.parse(session.started_at))) this.refillLuck(campaignId);
+      stmt.run(session.id, session.campaign_id, session.started_at, session.ended_at, session.summary, null, null, 0, null);
+    })();
 
     const updateStmt = this.db.getDatabase().prepare(
       'UPDATE campaigns SET last_played = ? WHERE id = ?'
     );
     updateStmt.run(session.started_at, campaignId);
+
+    // Every reader overlays the row, so a failed mirror only leaves a stale copy in the file.
+    await this.campaignManager.mirrorCharacterSheet(campaignId)
+      .catch(() => console.error('[session] world-state character mirror failed'));
 
     return session;
   }

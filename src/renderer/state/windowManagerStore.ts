@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { DOCK_WIDTH } from '../lib/layout-constants'
+import { canvasHeight, canvasWidth } from '../lib/canvas'
 
 export type SnapZone = 'left' | 'right' | 'full' | null
 
@@ -69,6 +69,8 @@ interface WindowManagerStore {
   maximizeWindow: (id: string) => void
   snapWindow: (id: string, zone: 'left' | 'right' | 'full') => void
   restoreLayout: (snapshot: LayoutSnapshot) => void
+  /** #488: fits the windows to the canvas after its width changed: maximized and snapped ones refill their zone, others move left (and narrow, down to their minimum) when they overflow on the right. */
+  refitCanvas: () => void
   pushHistory: (id: string, route: string) => void
   navigateHistory: (id: string, delta: -1 | 1) => void
   createTabGroup: (windowId1: string, windowId2: string) => void
@@ -287,7 +289,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
                 snappedTo: null,
                 x: 0,
                 y: 0,
-                width: window.innerWidth - DOCK_WIDTH,
+                width: canvasWidth(),
                 height: window.innerHeight - 40, // 40px for TopBar
                 restoreState: { x: w.x, y: w.y, width: w.width, height: w.height },
               }
@@ -298,7 +300,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
   },
 
   snapWindow(id, zone) {
-    const vw = window.innerWidth - DOCK_WIDTH // canvas width (excludes dock)
+    const vw = canvasWidth()
     const vh = window.innerHeight - 40 // 40px for TopBar
     const half = Math.floor(vw / 2)
 
@@ -375,6 +377,21 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
         return [{ id: groupId as string, windowIds, activeId }]
       })
     set({ windows: newWindows, tabGroups: newTabGroups, maxZIndex: BASE_Z + persisted.length })
+  },
+
+  refitCanvas() {
+    const vw = canvasWidth()
+    const vh = canvasHeight()
+    const half = Math.floor(vw / 2)
+    set((s) => ({
+      windows: s.windows.map((w) => {
+        if (w.maximized || w.snappedTo === 'full') return { ...w, x: 0, y: 0, width: vw, height: vh }
+        if (w.snappedTo) return { ...w, x: w.snappedTo === 'left' ? 0 : half, y: 0, width: half, height: vh }
+        if (w.x + w.width <= vw) return w
+        const width = Math.max(w.minWidth, Math.min(w.width, vw))
+        return { ...w, width, x: Math.min(w.x, Math.max(0, vw - width)) }
+      }),
+    }))
   },
 
   pushHistory(id, route) {
@@ -529,7 +546,7 @@ export const useWindowManagerStore = create<WindowManagerStore>((set, get) => ({
     const { windows } = get()
     if (windows.length === 0) return
 
-    const vw = window.innerWidth - DOCK_WIDTH
+    const vw = canvasWidth()
     const vh = window.innerHeight - 40 // TopBar
 
     // Step 1: Restore all minimized/maximized windows to "normal" state

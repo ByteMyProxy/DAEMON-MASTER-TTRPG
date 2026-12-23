@@ -4,11 +4,12 @@ import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
 import type { PersistedWindow, PersistedTabGroup, LayoutSnapshot } from '@/state/windowManagerStore'
 import { saveLayout, loadLayout, validateBounds } from '@/lib/layout-persistence'
-import { DOCK_WIDTH } from '@/lib/layout-constants'
+import { canvasHeight, canvasWidth } from '@/lib/canvas'
 import { registerComponents } from './componentRegistry'
 import { DesktopCanvas } from './DesktopCanvas'
 import { DesktopTopBar } from './DesktopTopBar'
 import { Dock } from './Dock'
+import { CharacterQuickView } from './CharacterQuickView'
 import { CommandPalette } from '@/components/CommandPalette'
 
 export function DesktopShell() {
@@ -141,17 +142,17 @@ export function DesktopShell() {
         tabGroups: saved.tabGroups,
       }
       restoreLayout(validated)
+      // Maximized and snapped windows were saved for the canvas width of that moment
+      useWindowManagerStore.getState().refitCanvas()
     } else {
       // Cold desktop: open chat centered, full canvas height, 1/3 canvas width
-      const canvasWidth = window.innerWidth - DOCK_WIDTH
-      const canvasHeight = window.innerHeight - 40 // 40px TopBar
-      const chatWidth = Math.floor(canvasWidth / 3)
-      const x = Math.floor((canvasWidth - chatWidth) / 2)
+      const chatWidth = Math.floor(canvasWidth() / 3)
+      const x = Math.floor((canvasWidth() - chatWidth) / 2)
       useWindowManagerStore.getState().openWindow('chat')
       const opened = useWindowManagerStore.getState().windows.find((w) => w.componentKey === 'chat')
       if (opened) {
         useWindowManagerStore.getState().moveWindow(opened.id, x, 0)
-        useWindowManagerStore.getState().resizeWindow(opened.id, chatWidth, canvasHeight)
+        useWindowManagerStore.getState().resizeWindow(opened.id, chatWidth, canvasHeight())
       }
     }
   }, [activeCampaign?.id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -163,6 +164,7 @@ export function DesktopShell() {
       <div className="flex flex-1 overflow-hidden">
         <Dock onOpenPalette={() => setPaletteOpen(true)} />
         <DesktopCanvas />
+        <CharacterQuickView />
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
