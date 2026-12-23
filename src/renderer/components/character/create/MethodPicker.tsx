@@ -2,13 +2,14 @@ import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { CREATION_METHODS, DEFAULT_CREATION_METHOD, guidedMethod } from '@shared/data/creationMethods';
+import { ROLE_TEMPLATE_KINDS } from '@shared/types/gamedata';
 import type { StepProps } from './WizardShell';
 
 /** #484: how the new character is created. The guided methods need the role templates of the imported rulebook. */
 export function MethodPicker({ state, dispatch }: Pick<StepProps, 'state' | 'dispatch'>) {
   const { catalog, status, snapshotVersion } = useWizardCatalog();
-  // Both kinds: a book imported before #485 has no skill lists until it is re-extracted.
-  const templates = (['stats', 'skills'] as const).every((kind) => catalog.roleTemplates.some((t) => t.kind === kind)) ? catalog.roleTemplates : [];
+  // Every kind: a book imported before #486 has no starting kits until it is re-extracted.
+  const templates = ROLE_TEMPLATE_KINDS.every((kind) => catalog.roleTemplates.some((t) => t.kind === kind)) ? catalog.roleTemplates : [];
   const current = state.character.creation_method ?? DEFAULT_CREATION_METHOD;
 
   return (

@@ -262,7 +262,17 @@ const SYN_ROLE_SKILLS = CYBERPUNK_ROLES.map((role) => ({
     ...Array.from({ length: 7 }, (_, n) => ({ name: `[EXAMPLE] Drill ${n + 1}`, level: 5 })),
   ],
 }));
-export const SYN_ROLE_TEMPLATES = [...SYN_ROLE_STATS, ...SYN_ROLE_SKILLS];
+/** #486: preset Humanity Loss of SYN_CYBER_FOUNDATION and SYN_CYBER_OPTION together. */
+export const SYN_KIT_LOSS = 7 + 3;
+/** #486: an invented starting kit per role from the synthetic rows: one pick-one weapon, and one outfit item no row lists. */
+const SYN_ROLE_KITS = CYBERPUNK_ROLES.flatMap((role) => [
+  { name: `${role} starting weapons`, role, kind: 'kit-weapons' as const, text: 'Training Sidearm or Practice Cleaver Padded Vest Body Armor (SP7) Padded Cap Head Armor (SP7)' },
+  { name: `${role} starting outfit`, role, kind: 'kit-outfit' as const, text: 'Pocket Lamp x2 Lucky Coin Fold Ladder Plain Weave: Top x2, Footwear' },
+  { name: `${role} starting cyberware`, role, kind: 'kit-cyberware' as const, text: 'Reflex Tap Synapse Spine', humanity_loss: SYN_KIT_LOSS },
+]);
+export const SYN_ROLE_TEMPLATES = [...SYN_ROLE_STATS, ...SYN_ROLE_SKILLS, ...SYN_ROLE_KITS];
+/** The kit choices of every synthetic role: the sidearm. */
+export const SYN_KIT_CHOICES = { weapons: [0], outfit: [], cyberware: [] };
 
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {

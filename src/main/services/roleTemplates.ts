@@ -1,11 +1,11 @@
 /**
- * #484, #485: deterministic parsers of the role templates the guided creation methods use (Core Rulebook PDF p.74-78,
- * p.87-90). No LLM and no book data here: a table that cannot be read completely is left out, never repaired (#252).
+ * #484-#486: deterministic parsers of the role templates the guided creation methods use (Core Rulebook PDF p.74-78,
+ * p.87-90, p.99, p.104, p.118). No LLM and no book data here: a table that cannot be read completely is left out, never repaired (#252).
  */
-import { CATALOG_VALIDATORS, CHARACTER_STATS, ROLE_TEMPLATE_STAT } from '../../shared/data/catalogGuards.js';
+import { CATALOG_VALIDATORS, CHARACTER_STATS, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_STAT } from '../../shared/data/catalogGuards.js';
 import { BASIC_SKILLS } from '../../shared/data/creationRules.js';
 import { normSkillName } from '../../shared/rules/improvement.js';
-import { ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, type RoleTemplate, type TemplateSkill } from '../../shared/types/gamedata.js';
+import { ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, type RoleKitTemplate, type RoleTemplate, type TemplateSkill } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES, type CharacterStats, type CyberpunkRole } from '../../shared/types/character.js';
 import { MAX_EVIDENCE_LINE_CHARS, SEPARATOR_ROW_RE, splitCells } from './extractorRules.js';
 
@@ -147,7 +147,58 @@ export function parseRoleSkillTables(markdown: string): RoleTemplate[] {
   return [...found.values()];
 }
 
-/** Every role template of a document: STAT tables, then skill lists. */
+/** Raw characters of a kit table line: Docling pads the cells, so a line is far longer than its text. */
+const KIT_LINE_MAX_CHARS = 20_000;
+const KIT_KINDS: ReadonlyMap<string, RoleKitTemplate['kind']> = new Map([
+  ['weaponsarmor', 'kit-weapons'], ['outfit', 'kit-outfit'], ['cyberware', 'kit-cyberware'],
+]);
+const KIT_LOSS_RE = /^(\d{1,3}) Humanity Loss \(-\d{1,2} EMP\)$/i;
+
+/** `<Role> Weapons/Armor`, `<Role> Outfit` or `<Role> Cyberware`, else undefined. */
+function kitHeader(cell: string): { role: CyberpunkRole; kind: RoleKitTemplate['kind'] } | undefined {
+  if (cell.length > LABEL_MAX_CHARS) return undefined;
+  const space = cell.indexOf(' ');
+  const role = labelRole(cell.slice(0, Math.max(0, space)));
+  const kind = KIT_KINDS.get(cell.slice(space + 1).toLowerCase().replace(/[^a-z]/g, ''));
+  return role && kind ? { role, kind } : undefined;
+}
+
+const kitCells = (line: string): string[] => splitCells(line).map((c) => c.replace(/\s+/g, ' ').replaceAll('&amp;', '&'));
+
+/**
+ * #486: one row per role and kit part (Core Rulebook PDF p.99, p.104, p.118). A table holds several roles side by side:
+ * every header cell names a role and the same part, one body row holds each role's items as running text, and the
+ * cyberware table has a second one with the Humanity Loss. The text is stored as printed; `roleKit` reads it.
+ */
+export function parseRoleKitTables(markdown: string): RoleTemplate[] {
+  const lines = markdown.split('\n');
+  const found = new Map<string, RoleTemplate>();
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trimStart().startsWith('|')) continue;
+    const table = tableAt(lines, i);
+    i += table.length - 1;
+    if (table.length < 3 || table.length > 4 || table.some((l) => l.length > KIT_LINE_MAX_CHARS)
+      || !SEPARATOR_ROW_RE.test(table[1].trim())) continue;
+    const headers = kitCells(table[0]).map(kitHeader);
+    const kind = headers[0]?.kind;
+    if (!kind || headers.some((h) => h?.kind !== kind) || table.length !== (kind === 'kit-cyberware' ? 4 : 3)) continue;
+    const texts = kitCells(table[2]);
+    const losses = table[3] === undefined ? undefined : kitCells(table[3]).map((c) => KIT_LOSS_RE.exec(c)?.[1]);
+    if (texts.length !== headers.length || (losses && losses.length !== headers.length)) continue;
+    headers.forEach((h, column) => {
+      const { role } = h!;
+      const template: RoleTemplate = {
+        name: `${role} starting ${kind.slice('kit-'.length)}`, role, kind, text: texts[column],
+        ...(losses ? { humanity_loss: Number(losses[column]) } : {}),
+      };
+      if (texts[column].length <= ROLE_TEMPLATE_KIT.textMax && !found.has(`${role}|${kind}`)
+        && CATALOG_VALIDATORS['role-templates'](template)) found.set(`${role}|${kind}`, template);
+    });
+  }
+  return [...found.values()];
+}
+
+/** Every role template of a document: STAT tables, skill lists, then starting kits. */
 export function parseRoleTemplates(markdown: string): RoleTemplate[] {
-  return [...parseRoleStatTables(markdown), ...parseRoleSkillTables(markdown)];
+  return [...parseRoleStatTables(markdown), ...parseRoleSkillTables(markdown), ...parseRoleKitTables(markdown)];
 }

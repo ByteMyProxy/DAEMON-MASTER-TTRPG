@@ -272,7 +272,7 @@ describe('budget overruns block Finish in create mode only (#473)', () => {
     const budget = computeEquipmentBudget(state);
     expect(budget).toEqual({ spent: 10, fashionSpent: 800, spill: 10, unpriced: 0 });
     expect(startingMoney(state, budget)).toBe(2540);
-    expect(fashionMoneyLeft(budget)).toBe(2540);
+    expect(fashionMoneyLeft(state, budget)).toBe(2540);
     expect(blockingErrors(checkCompliance(state))).toEqual([]);
     expect(checkCompliance(state)).toEqual([
       { field: 'fashionSpill', message: '10eb of fashion is over the fashion budget and paid from the equipment budget', severity: 'info' },

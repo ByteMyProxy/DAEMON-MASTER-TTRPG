@@ -67,6 +67,8 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
   // snapshotVersion: compliance prices items from the catalog snapshot, so an import re-checks the same state.
   const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
   const warnings = useMemo(() => checkCompliance(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  // #486: a new snapshot can change the role's kit.
+  useEffect(() => dispatch({ type: 'READ_KIT' }), [snapshotVersion]);
   const [warningsOpen, setWarningsOpen] = useState(false);
 
   // Escape key blurs any focused input/textarea/select

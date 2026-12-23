@@ -11,6 +11,8 @@ import { getNetrunnerPrograms, getRoleTemplates, getSkillCostMultiplier, getSkil
 import {
   guidedMethod, guidedTemplates, statsFromRolls, DEFAULT_CREATION_METHOD, type CreationMethod, type GuidedMethod,
 } from '@shared/data/creationMethods';
+import type { KitPart } from '@shared/data/roleKits';
+import { isKitPiece, syncKit } from './kitState';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
 import { isPatronInstall, type Patron } from '@shared/data/patron';
@@ -81,6 +83,10 @@ export type WizardAction =
   | { type: 'NAME_SKILL'; base: string; specialisation: string }
   /** #485: reads the role's skill list again, after an import replaced it. */
   | { type: 'READ_SKILL_TEMPLATE' }
+  /** #486: picks one option of a pick-one kit entry. */
+  | { type: 'SET_KIT_CHOICE'; part: KitPart; entry: number; option: number }
+  /** #486: reads the starting kit again, after an import replaced the catalog. */
+  | { type: 'READ_KIT' }
   | { type: 'ADD_WEAPON'; weapon: CharacterWeapon }
   | { type: 'REMOVE_WEAPON'; index: number }
   | { type: 'SET_ARMOR'; armor: CyberpunkCharacter['armor'] }
@@ -217,8 +223,8 @@ export function wizardReducer(
 
     case 'SET_FIELD':
       if (!ALLOWED_CHARACTER_FIELDS.has(action.field)) return state;
-      // A new role reads its own template with the same rolls (#484).
-      return (action.field === 'role' ? (s: WizardState) => withGuidedSkills(withRolledStats(s), true) : (s: WizardState) => s)({
+      // A new role reads its own template with the same rolls (#484), and its own kit (#486).
+      return (action.field === 'role' ? (s: WizardState) => syncKit(withGuidedSkills(withRolledStats(s), true), false) : (s: WizardState) => s)({
         ...state,
         character: {
           ...state.character,
@@ -231,9 +237,10 @@ export function wizardReducer(
       const reset = new Set<string>([...CHARACTER_STATS, ...(state.character.skills ?? []).map((s) => s.name)]);
       const locks = Object.fromEntries(Object.entries(state.locks).filter(([k]) => !reset.has(k)));
       const character = { ...state.character, creation_method: action.method, stat_rank: undefined, stats: minimumStats() };
-      return guidedMethod(action.method)
+      // The kit does not depend on which guided method it is, so its choices stay.
+      return syncKit(guidedMethod(action.method)
         ? withGuidedSkills(withRolledStats({ ...state, locks, character }), false)
-        : { ...state, locks, character: { ...character, skills: initialSkills() } };
+        : { ...state, locks, character: { ...character, skills: initialSkills() } }, true);
     }
 
     case 'ROLL_STATS': {
@@ -273,6 +280,16 @@ export function wizardReducer(
 
     case 'READ_SKILL_TEMPLATE':
       return withGuidedSkills(state, true);
+
+    case 'READ_KIT':
+      return syncKit(state, true);
+
+    case 'SET_KIT_CHOICE': {
+      const choices = state.character.kit_choices;
+      if (!choices || !(action.entry in choices[action.part])) return state;
+      const part = choices[action.part].map((c, i) => (i === action.entry ? action.option : c));
+      return syncKit({ ...state, character: { ...state.character, kit_choices: { ...choices, [action.part]: part } } }, true);
+    }
 
     case 'SET_SKILL': {
       const skills = [...(state.character.skills || [])];
@@ -431,6 +448,7 @@ export function wizardReducer(
     case 'REMOVE_CYBERWARE': {
       const cyberware = [...(state.character.cyberware || [])];
       const [removed] = cyberware.splice(action.index, 1);
+      if (removed && isKitPiece(removed)) return state; // the starting kit stays whole (#486)
       const isInstall = (c: string | CharacterCyberware | undefined): boolean =>
         c !== undefined && isPatronInstall(typeof c === 'string' ? c : c.name);
       // The patron requires one Neural Link (#483).
@@ -446,6 +464,7 @@ export function wizardReducer(
 
     case 'REMOVE_CYBERWARE_CASCADE': {
       const { foundationName, location } = action;
+      if ((state.character.cyberware ?? []).some((c) => isKitPiece(c) && typeof c !== 'string' && c.name === foundationName && c.location === location)) return state;
       if (state.character.patron && isPatronInstall(foundationName)) return state; // the patron requires it (#483)
       const key = location ? `${foundationName}:${location}` : foundationName;
       // #477 R-A9: listed children of a removed cyberlimb go back to the natural limb of its kind and side.
@@ -458,7 +477,7 @@ export function wizardReducer(
         if (c.name === foundationName && c.location === location) return [];
         // Remove all children installed in this foundation (except the re-keyed ones)
         if (c.installed_in === key) {
-          return naturalKey !== undefined && takeName(pending, c.name) ? [{ ...c, installed_in: naturalKey }] : [];
+          return naturalKey !== undefined && (takeName(pending, c.name) || isKitPiece(c)) ? [{ ...c, installed_in: naturalKey }] : [];
         }
         // Remove chipware if removing Chipware Socket
         if (foundationName === 'Chipware Socket' && c.installed_in === 'Chipware Socket') return [];
@@ -474,7 +493,7 @@ export function wizardReducer(
       const leftKey = `${action.foundationName}:left`;
       const rightKey = `${action.foundationName}:right`;
       const filtered = (state.character.cyberware || []).filter((c) => {
-        if (typeof c === 'string') return true;
+        if (typeof c === 'string' || isKitPiece(c)) return true;
         return !(c.name === action.name && (c.installed_in === leftKey || c.installed_in === rightKey));
       });
       return {
@@ -588,7 +607,7 @@ export function wizardReducer(
           if (!state.locks.handle) char.handle = '';
           if (!state.locks.role) char.role = undefined;
           if (!state.locks.lifepath) char.lifepath = '';
-          return withGuidedSkills(withRolledStats({ ...state, character: char }), true);
+          return syncKit(withGuidedSkills(withRolledStats({ ...state, character: char }), true), char.role === state.character.role);
         }
         case 1: {
           if (activeGuidedMethod(state)) return state; // a roll stands (#484)
@@ -633,11 +652,11 @@ export function wizardReducer(
             character: { ...state.character, armor: undefined },
           };
         case 5:
-          // Cyberware: clear all, and the patron who pays for it
-          return {
+          // Cyberware: clear all but the starting kit (#486), and the patron who pays for it
+          return syncKit({
             ...state,
             character: { ...state.character, cyberware: [], patron: undefined },
-          };
+          }, true);
         default:
           return state;
       }
@@ -663,6 +682,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       stats: character.stats,
       creation_method: character.creation_method,
       stat_rank: character.stat_rank,
+      kit_choices: character.kit_choices,
       patron: character.patron,
       skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(),
       weapons: character.weapons || [],

@@ -9,12 +9,13 @@ import {
 } from './__fixtures__/syntheticCatalog.js';
 import { FASHION_SLOTS } from './fashion.js';
 import {
-  resolveCreationPurchases, loadDeck, creationTotals, creationCharge, cashPaid, exceedsCreationBudget, creationQty, UNKNOWN_SHIELD_ERROR,
+  resolveCreationPurchases, loadDeck, creationBudget, creationTotals, creationCharge, cashPaid, exceedsCreationBudget, creationQty, installedHumanityLoss, kitMissing, UNKNOWN_SHIELD_ERROR,
   type CreationLookup, type ResolvedPurchase,
 } from './creationPurchases.js';
 import { ValidationError } from '../errors.js';
 import { makeCyberwareLookup } from './cyberwareInstall.js';
 import { VEHICLE_ERRORS, assertPurchasable } from './vehicles.js';
+import type { KitItem } from './roleKits.js';
 import type { CyberpunkCharacter } from '../types/character.js';
 
 const PURCHASABLE = new Set(['weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments']);
@@ -227,22 +228,24 @@ describe('creationTotals and budgets', () => {
     expect(creationTotals(rows)).toEqual({ equipment: SYN_GEAR.cost, fashion: SYN_FASHION.cost + SYN_CYBER_SINGLE.cost });
   });
 
+  const FULL = creationBudget(undefined);
+
   it('fashion over 800 comes out of the 2550; together they pay at most 3350 (#481)', () => {
-    expect(creationCharge({ equipment: 100, fashion: 790 })).toEqual({ equipment: 100, fashion: 790, spill: 0 });
-    expect(creationCharge({ equipment: 100, fashion: 820 })).toEqual({ equipment: 120, fashion: 800, spill: 20 });
-    expect(exceedsCreationBudget({ equipment: 2550, fashion: 800 })).toBe(false);
-    expect(exceedsCreationBudget({ equipment: 0, fashion: 3350 })).toBe(false);
-    expect(exceedsCreationBudget({ equipment: 2551, fashion: 0 })).toBe(true);
-    expect(exceedsCreationBudget({ equipment: 2550, fashion: 801 })).toBe(true);
-    expect(exceedsCreationBudget({ equipment: 0, fashion: 3351 })).toBe(true);
+    expect(creationCharge({ equipment: 100, fashion: 790 }, FULL)).toEqual({ equipment: 100, fashion: 790, spill: 0 });
+    expect(creationCharge({ equipment: 100, fashion: 820 }, FULL)).toEqual({ equipment: 120, fashion: 800, spill: 20 });
+    expect(exceedsCreationBudget({ equipment: 2550, fashion: 800 }, FULL)).toBe(false);
+    expect(exceedsCreationBudget({ equipment: 0, fashion: 3350 }, FULL)).toBe(false);
+    expect(exceedsCreationBudget({ equipment: 2551, fashion: 0 }, FULL)).toBe(true);
+    expect(exceedsCreationBudget({ equipment: 2550, fashion: 801 }, FULL)).toBe(true);
+    expect(exceedsCreationBudget({ equipment: 0, fashion: 3351 }, FULL)).toBe(true);
   });
 
   it('cashPaid: the fashion money is used up in order; the rest is what a sale gives back (#481)', () => {
     const row = (pool: 'equipment' | 'fashion', price: number | null, quantity = 1) => ({ pool, price, quantity }) as ResolvedPurchase;
     expect(cashPaid([
       row('fashion', 700), row('equipment', 20, 3), row('fashion', null), row('fashion', 300), row('fashion', 50),
-    ])).toEqual([null, 20, null, 200, 50]);
-    expect(cashPaid([row('fashion', 800), row('fashion', 0)])).toEqual([null, null]);
+    ], FULL)).toEqual([null, 20, null, 200, 50]);
+    expect(cashPaid([row('fashion', 800), row('fashion', 0)], FULL)).toEqual([null, null]);
   });
 });
 
@@ -408,5 +411,59 @@ describe('resolveCreationPurchases: cyberware STAT minimum (#477, R-S4)', () => 
       frameLookup, rules,
     );
     expect(row.equipped).toBe(1);
+  });
+});
+
+describe('starting kit rows (#486)', () => {
+  const GUIDED = creationBudget('streetrat');
+  const gear = (name: string, quantity = 1) => ({ name, cost: 0, category: 'Gear', quantity });
+  const run = (o: Partial<CyberpunkCharacter>, kit: KitItem[]) => {
+    const rows = resolveCreationPurchases(char(o), lookup, undefined, kit);
+    return { rows, totals: creationTotals(rows), paid: cashPaid(rows, GUIDED), missing: kitMissing(rows, kit) };
+  };
+
+  it('a covered row is free and the rest of a stack is bought; its resale price never exceeds what was paid', () => {
+    const kit: KitItem[] = [{ category: 'gear', name: SYN_GEAR.name, quantity: 2 }];
+    expect(run({ gear: [gear(SYN_GEAR.name, 2)] }, kit)).toMatchObject({ totals: { equipment: 0, fashion: 0 }, paid: [null], missing: false });
+    const more = run({ gear: [gear(SYN_GEAR.name, 5)] }, kit);
+    expect(more.totals.equipment).toBe(SYN_GEAR.cost * 3);
+    expect(more.paid[0]! * 5).toBeLessThanOrEqual(SYN_GEAR.cost * 3);
+    expect(run({ gear: [gear(SYN_GEAR.name)] }, kit).missing).toBe(true);
+  });
+
+  it('two kit items never cover the same unit; a worn weapon does not stand in for another item', () => {
+    const twice: KitItem[] = [{ category: 'gear', name: SYN_GEAR.name, quantity: 1 }, { category: 'gear', name: SYN_GEAR.name, quantity: 1 }];
+    expect(run({ gear: [gear(SYN_GEAR.name)] }, twice).missing).toBe(true);
+    expect(run({ gear: [gear(SYN_GEAR.name, 2)] }, twice)).toMatchObject({ totals: { equipment: 0 }, missing: false });
+  });
+
+  it('an outfit item is covered in the category the catalog lists it in', () => {
+    const kit: KitItem[] = [{ category: 'gear', name: SYN_WEAPON_PISTOL.name, quantity: 2 }];
+    const r = run({ gear: [gear(SYN_WEAPON_PISTOL.name, 2)] }, kit);
+    expect(r.rows.map((p) => p.category)).toEqual(['weapon', 'weapon']);
+    expect(r).toMatchObject({ totals: { equipment: 0 }, paid: [null, null], missing: false });
+  });
+
+  it('an outfit item the catalog lacks keeps the printed count', () => {
+    const kit: KitItem[] = [{ category: 'gear', name: 'Lucky Coin', quantity: 5 }];
+    const r = run({ gear: [gear('Lucky Coin', 5)] }, kit);
+    expect(r.rows).toMatchObject([{ catalogItem: null, quantity: 5 }]);
+    expect(r).toMatchObject({ totals: { equipment: 0 }, paid: [null], missing: false });
+    // outside the kit an unknown entry stays one row of one (#481)
+    expect(run({ gear: [gear('Lucky Coin', 5)] }, []).rows).toMatchObject([{ quantity: 1 }]);
+  });
+
+  it('kit ammunition covers only its own type, kit cyberware only when installed', () => {
+    const ammo = { ...gear(SYN_AMMO_OVERRIDE[0].name as string, 2), category: 'Ammunition' };
+    const kit: KitItem[] = [{ category: 'ammunition', name: ammo.name, quantity: 2, ammo_type: 'slug' }];
+    expect(run({ gear: [{ ...ammo, ammo_type: 'bullet' }] }, kit).missing).toBe(true);
+    const spine = { name: SYN_CYBER_FOUNDATION.name, type: 'neuralware', humanity_cost: 0 };
+    const cyber: KitItem[] = [{ category: 'cyberware', name: spine.name, quantity: 1 }];
+    const on = run({ cyberware: [{ ...spine, active: true }] }, cyber);
+    expect(on).toMatchObject({ totals: { equipment: 0 }, missing: false });
+    expect(installedHumanityLoss(on.rows)).toBe(7);
+    const off = run({ cyberware: [{ ...spine, active: false }] }, cyber);
+    expect(off.missing).toBe(true);
+    expect(installedHumanityLoss(off.rows)).toBe(0);
   });
 });

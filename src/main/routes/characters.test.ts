@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYNTHETIC_CORE, SYN_CYBER_FOUNDATION, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_KIT_CHOICES, SYN_KIT_LOSS, SYN_ROLE_TEMPLATES, SYN_CYBER_FOUNDATION, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
 import { BASIC_SKILLS, CULTURAL_LANGUAGE } from '../../shared/data/creationRules.js';
 import { legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
@@ -367,7 +367,19 @@ describe('Character Library API - creation method (#484, #485)', () => {
   const SKILL_TEMPLATE = { name: 'Solo skill template', role: 'Solo', kind: 'skills', skills: LIST };
   const listSkills = (change: Record<string, number> = {}) => [...LIST, { name: CULTURAL_LANGUAGE.name, level: 4 }]
     .map((s) => ({ name: s.name === 'Science' ? 'Science (Biology)' : s.name, level: change[s.name] ?? s.level, stat: 'INT' }));
-  const rolled = { ...validCharacter, name: 'Rolled', role: 'Solo', creation_method: 'streetrat', stats: statRow(4), skills: listSkills() };
+  /** The synthetic kit of a role, as the wizard sends it. */
+  const KIT = {
+    kit_choices: SYN_KIT_CHOICES,
+    weapons: [{ name: 'Training Sidearm', type: 'ranged', damage: '2d6', equipped: true }],
+    armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 0, max: 0 }, head_name: 'Padded Cap', body_name: 'Padded Vest' },
+    gear: [{ name: 'Pocket Lamp', cost: 0, category: 'Gear', quantity: 2 }, { name: 'Lucky Coin', cost: 0, category: 'Gear' }, { name: 'Fold Ladder', cost: 0, category: 'Gear' }],
+    fashion: ['Plain Weave Top', 'Plain Weave Top', 'Plain Weave Footwear'].map((name) => ({ name, cost: 0 })),
+    cyberware: [
+      { name: 'Synapse Spine', type: 'neuralware', humanity_cost: 0, active: true },
+      { name: 'Reflex Tap', type: 'neuralware', humanity_cost: 0, active: true, installed_in: 'Synapse Spine' },
+    ],
+  };
+  const rolled = { ...validCharacter, name: 'Rolled', role: 'Solo', creation_method: 'streetrat', stats: statRow(4), skills: listSkills(), ...KIT };
   const post = (data: object) => request(app).post('/api/characters').send({ data });
   const unseed = () => {
     fs.rmSync(path.join(dir, 'cyberpunk-red.json'), { force: true });
@@ -375,7 +387,7 @@ describe('Character Library API - creation method (#484, #485)', () => {
   };
 
   beforeAll(() => {
-    writeSyntheticCore(dir, { 'role-templates': [TEMPLATE, SKILL_TEMPLATE] });
+    writeSyntheticCore(dir, { 'role-templates': [TEMPLATE, SKILL_TEMPLATE, ...SYN_ROLE_TEMPLATES.filter((t) => t.kind.startsWith('kit'))] });
     gameDataService.reloadGameData();
   });
   afterAll(unseed);
@@ -406,7 +418,7 @@ describe('Character Library API - creation method (#484, #485)', () => {
       { ...rolled, stats: { ...statRow(4), INT: 5 } },                                  // two rows, one roll
       { ...rolled, stats: validCharacter.stats },                                       // point buy
       { ...rolled, creation_method: 'edgerunner', stats: { ...statRow(4), INT: 6 } },   // in no row
-      { ...rolled, creation_method: 'complete-package' },                               // 40 points
+      { ...rolled, creation_method: 'complete-package', kit_choices: undefined },                               // 40 points
       { ...rolled, role: 'Media' },                                                     // no template for the role
       { ...rolled, stat_rank: 'starting' },
     ]) {
@@ -436,11 +448,88 @@ describe('Character Library API - creation method (#484, #485)', () => {
       { ...edgerunner, skills: listSkills({ Handgun: 7, Riding: 2 }) },
       { ...edgerunner, skills: [...listSkills({ Handgun: 4 }), extra] },
       { ...edgerunner, skills: listSkills({ [CULTURAL_LANGUAGE.name]: 5 }) },
-      { ...rolled, creation_method: undefined, stats: validCharacter.stats, skills: [...listSkills({ Handgun: 6 })] }, // Complete Package
+      { ...rolled, creation_method: undefined, kit_choices: undefined, stats: validCharacter.stats, skills: [...listSkills({ Handgun: 6 })] }, // Complete Package
     ]) {
       const res = await post(bad);
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('Character breaks the creation rules');
+    }
+  });
+
+  type Row = { item_name: string; item_category: string; quantity: number; purchase_price: number | null; equipped: number; slot: string | null };
+  const inventory = (id: string) => db.getDatabase()
+    .prepare('SELECT item_name, item_category, quantity, purchase_price, equipped, slot FROM character_inventory WHERE character_id = ?').all(id) as Row[];
+
+  it('seeds the whole starting kit for free, installs its cyberware at the preset Humanity Loss and leaves 500eb (#486)', async () => {
+    const res = await post({ ...rolled, name: 'Kitted', humanity: 99, money: 9999 });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ money: 500, humanity: 4 * 10 - SYN_KIT_LOSS, kit_choices: SYN_KIT_CHOICES });
+    const rows = inventory(res.body.id);
+    expect(rows.map((r) => `${r.item_category}:${r.item_name} x${r.quantity}`).sort()).toEqual([
+      'armor:Padded Cap x1', 'armor:Padded Vest x1', 'cyberware:Reflex Tap x1', 'cyberware:Synapse Spine x1',
+      'fashion:Plain Weave Footwear x1', 'fashion:Plain Weave Top x1', 'fashion:Plain Weave Top x1',
+      'gear:Fold Ladder x1', 'gear:Lucky Coin x1', 'gear:Pocket Lamp x2', 'weapon:Training Sidearm x1',
+    ]);
+    expect(rows.every((r) => r.purchase_price === null)).toBe(true); // a sale gives nothing back
+    expect(rows.filter((r) => r.equipped === 1).map((r) => r.item_name).sort())
+      .toEqual(['Padded Cap', 'Padded Vest', 'Reflex Tap', 'Synapse Spine', 'Training Sidearm']);
+  });
+
+  it('extra purchases come out of the 500eb, priced by the server; bought cyberware lowers Humanity too (#486)', async () => {
+    const baton = { name: 'Practice Baton', type: 'melee', damage: '1d6', equipped: false };
+    const lamp = { name: 'Pocket Lamp', cost: 0, category: 'Tools', quantity: 3 };
+    const jacket = { name: 'Plain Weave Top', cost: 0 };
+    const res = await post({ ...rolled, name: 'Shopper', weapons: [...KIT.weapons, baton], gear: [...KIT.gear, lamp], fashion: [...KIT.fashion, jacket] });
+    expect(res.status).toBe(201);
+    expect(res.body.data.money).toBe(500 - 40 - 3 * 20 - 20); // no fashion budget
+    const bought = inventory(res.body.id).filter((r) => r.purchase_price !== null).map((r) => [r.item_name, r.quantity, r.purchase_price]);
+    expect(bought).toEqual(expect.arrayContaining([['Practice Baton', 1, 40], ['Pocket Lamp', 3, 20], ['Plain Weave Top', 1, 20]]));
+    expect(bought).toHaveLength(3);
+    // a second Reflex Tap costs 300 and its loss
+    const wired = await post({ ...rolled, name: 'Wired', cyberware: [...KIT.cyberware, { ...KIT.cyberware[1], humanity_cost: 0 }] });
+    expect(wired.body.data).toMatchObject({ money: 200, humanity: 40 - SYN_KIT_LOSS - 3 });
+  });
+
+  it('refuses an overspend, an incomplete kit, a wrong choice or an item off the kit (#486)', async () => {
+    const count = () => (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM characters').get() as { n: number }).n;
+    const before = count();
+    const cleaver = { name: 'Practice Cleaver', type: 'melee', damage: '2d6', equipped: false };
+    const kitText = "Choose every item of the role's starting kit";
+    const cases: [object, string][] = [
+      [{ gear: [...KIT.gear, { name: 'Fold Ladder', cost: 0, category: 'Tools', quantity: 10 }, { name: 'Pocket Lamp', cost: 0, category: 'Tools' }] }, 'Creation budget exceeded'],
+      [{ kit_choices: undefined }, kitText],
+      [{ kit_choices: { weapons: [], outfit: [], cyberware: [] } }, kitText],
+      [{ kit_choices: { weapons: [2], outfit: [], cyberware: [] } }, kitText],
+      [{ kit_choices: { weapons: [0, 1], outfit: [], cyberware: [] } }, kitText],
+      [{ weapons: [cleaver] }, kitText],                                  // the other option than chosen
+      [{ gear: KIT.gear.slice(1) }, kitText],
+      [{ gear: [{ ...KIT.gear[0], quantity: 1 }, ...KIT.gear.slice(1)] }, kitText],
+      [{ fashion: KIT.fashion.slice(1) }, kitText],
+      [{ armor: undefined }, kitText],
+      [{ cyberware: [KIT.cyberware[0], { ...KIT.cyberware[1], active: false }] }, kitText], // not installed
+      [{ role: 'Media' }, 'Character breaks the creation rules'],
+    ];
+    for (const [change, text] of cases) {
+      const res = await post({ ...rolled, ...change });
+      expect([JSON.stringify(change), res.status, res.body.error]).toEqual([JSON.stringify(change), 400, text]);
+    }
+    for (const kit_choices of [{ weapons: [-1], outfit: [], cyberware: [] }, { weapons: [0.5], outfit: [], cyberware: [] }, { weapons: [0] }, [0]]) {
+      expect((await post({ ...rolled, kit_choices })).status).toBe(400);
+    }
+    // the other weapon with its own choice is fine; both weapons means one is bought
+    const both = await post({ ...rolled, name: 'Both', weapons: [...KIT.weapons, cleaver] });
+    expect(both.body.data.money).toBe(500 - 60);
+    expect(count()).toBe(before + 1);
+    // the Complete Package has no kit
+    expect((await post({ ...validCharacter, name: 'Bought', kit_choices: SYN_KIT_CHOICES })).status).toBe(400);
+  });
+
+  it('a sheet save cannot change the kit choices (#486)', async () => {
+    const { id } = (await post({ ...rolled, name: 'Saved' })).body as { id: string };
+    for (const kit_choices of [undefined, { weapons: [1], outfit: [], cyberware: [] }]) {
+      const saved = await request(app).put(`/api/characters/${id}`).send({ data: { ...rolled, name: 'Saved', kit_choices } });
+      expect(saved.status).toBe(200);
+      expect(saved.body.data.kit_choices).toEqual(SYN_KIT_CHOICES);
     }
   });
 

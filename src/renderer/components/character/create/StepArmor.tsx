@@ -2,13 +2,14 @@ import { useMemo } from 'react';
 import { Shield, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { BudgetTracker } from './BudgetTracker';
+import { CreationBudgets } from './CreationBudgets';
+import { KitArmorNote } from './KitPanel';
 import { CatalogCard } from './CatalogCard';
 import { isLuxuryItem } from '@shared/data/priceCategory';
 import { ComplianceBadge } from './ComplianceBadge';
 import { shieldArmors, slotArmors } from './armorSlots';
 import { armorSlotsToClear } from './armorSelect';
-import { computeEquipmentBudget, EQUIPMENT_BUDGET, getAffordabilityVariant } from './compliance';
+import { computeEquipmentBudget, wizardMoney, getAffordabilityVariant } from './compliance';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
@@ -25,7 +26,7 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
   }, [armorCatalog, state.sourcebookFilter]);
   // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
   const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-  const remaining = EQUIPMENT_BUDGET - budget.spent;
+  const remaining = wizardMoney(state).equipment - budget.spent;
 
   const headArmors = useMemo(() => slotArmors(filteredArmor, 'head'), [filteredArmor]);
   const bodyArmors = useMemo(() => slotArmors(filteredArmor, 'body'), [filteredArmor]);
@@ -173,7 +174,8 @@ export function StepArmor({ state, dispatch, warnings }: StepProps) {
 
   return (
     <div className="space-y-6">
-      <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
+      <CreationBudgets state={state} budget={budget} equipmentOnly />
+      <KitArmorNote state={state} />
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
       <ComplianceBadge warnings={warnings} field="catalogPricing" />
       <CatalogNotice

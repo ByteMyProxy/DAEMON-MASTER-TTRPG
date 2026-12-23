@@ -35,7 +35,7 @@ export function guidedTemplates(rows: readonly RoleTemplate[], role: unknown): G
   for (const r of rows) {
     if (r.role !== role) continue;
     if (r.kind === 'stats') found.stats ??= r.rows;
-    else found.skills ??= r.skills;
+    else if (r.kind === 'skills') found.skills ??= r.skills;
   }
   return found;
 }

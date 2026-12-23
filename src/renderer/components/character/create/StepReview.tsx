@@ -2,14 +2,13 @@ import { useMemo } from 'react';
 import { Pencil, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { BudgetTracker } from './BudgetTracker';
+import { CreationBudgets } from './CreationBudgets';
+import { withKit } from './kitState';
 import {
   getDerivedValues,
   computeEquipmentBudget,
   startingMoney,
-  EQUIPMENT_BUDGET,
-  FASHION_BUDGET,
-  PATRON_CYBERWARE_BUDGET,
+  wizardMoney,
   severityTextClass,
   blockingErrors,
 } from './compliance';
@@ -45,12 +44,13 @@ function SectionHeader({ title, onEdit }: { title: string; onEdit?: () => void }
   );
 }
 
-export function StepReview({ state, dispatch, warnings }: StepProps) {
+export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
+  // snapshotVersion: the kit (#486) and the prices are read from the snapshot, so a new one re-reads the same state.
+  const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
+  const state = useMemo(() => withKit(wizard), [wizard, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const stats = state.character.stats ?? {};
   const derived = useMemo(() => getDerivedValues(stats), [stats]);
-  // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
-  const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
-  const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const budget = useMemo(() => computeEquipmentBudget(wizard), [wizard, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skills = state.character.skills ?? [];
   const weapons = (state.character.weapons ?? []).filter(
@@ -62,7 +62,8 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
   const gear = (state.character.gear ?? []).map((g) => {
     if (typeof g === 'string') return g;
     const quantity = creationQty(g);
-    return quantity > 1 ? `${g.name} x${quantity}` : g.name;
+    const name = g.ammo_type ? `${g.name} (${g.ammo_type})` : g.name;
+    return quantity > 1 ? `${name} x${quantity}` : name;
   });
 
   const armorData =
@@ -85,7 +86,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
   const effectiveEmp = Math.max(0, Math.floor(currentHumanity / 10));
 
   // Fashion budget remaining
-  const fashionRemaining = FASHION_BUDGET - budget.fashionSpent;
+  const fashionRemaining = wizardMoney(state).fashion - budget.fashionSpent;
 
   // Allocated skills (level > 0), sorted by level desc then name
   const allocatedSkills = useMemo(
@@ -97,7 +98,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
   );
 
   // Remaining money (same rule as the saved character, see startingMoney)
-  const moneyRemaining = startingMoney(state, budget);
+  const moneyRemaining = startingMoney(wizard, budget);
 
   return (
     <div className="space-y-6">
@@ -364,15 +365,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
             Budget Summary
           </h3>
           <div className="space-y-2">
-            <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
-            <BudgetTracker
-              label="Fashion Budget"
-              budget={FASHION_BUDGET}
-              spent={budget.fashionSpent}
-            />
-            {budget.patronSpent !== undefined && (
-              <BudgetTracker label="Patron Budget (cyberware only)" budget={PATRON_CYBERWARE_BUDGET} spent={budget.patronSpent} />
-            )}
+            <CreationBudgets state={state} budget={budget} />
             <div className="text-sm">
               <span className="text-text-muted">Starting Money:</span>{' '}
               <span className="font-medium text-neon-green">{moneyRemaining}eb</span>

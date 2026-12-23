@@ -350,12 +350,23 @@ export interface RoleSkillTemplate extends RoleTemplateBase {
 }
 
 /**
+ * #486: one part of the role's starting kit (Core Rulebook PDF p.99, p.104, p.118) as printed, whitespace collapsed.
+ * `roleKit` (`src/shared/data/roleKits.ts`) reads it against the catalog.
+ */
+export interface RoleKitTemplate extends RoleTemplateBase {
+  kind: 'kit-weapons' | 'kit-outfit' | 'kit-cyberware';
+  text: string;
+  /** Cyberware only: the Humanity Loss the book prints for the role. */
+  humanity_loss?: number;
+}
+
+/**
  * #484: a role template of the guided creation methods, extracted at import from the player's PDF. One row per role and
  * kind, stored only when its printed table was read completely. Mirrors ROLE_TEMPLATE_SCHEMA in GameDataExtractor.ts.
  * Not purchasable.
  */
-export type RoleTemplate = RoleStatTemplate | RoleSkillTemplate;
-export const ROLE_TEMPLATE_KINDS = ['stats', 'skills'] as const satisfies readonly RoleTemplate['kind'][];
+export type RoleTemplate = RoleStatTemplate | RoleSkillTemplate | RoleKitTemplate;
+export const ROLE_TEMPLATE_KINDS = ['stats', 'skills', 'kit-weapons', 'kit-outfit', 'kit-cyberware'] as const satisfies readonly RoleTemplate['kind'][];
 
 /** Rows of a role STAT table (1d10). */
 export const ROLE_STAT_ROLLS = 10;

@@ -2,6 +2,7 @@ import Ajv from 'ajv';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
 import { CREATION_METHODS } from '../data/creationMethods.js';
 import { STAT_RANKS } from '../data/creationRules.js';
+import { KIT_PARTS } from '../data/roleKits.js';
 import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 
@@ -129,6 +130,15 @@ export const LibraryCharacterSchema = {
         name: { type: 'string' as const, minLength: 1, maxLength: PATRON_NAME_MAX },
         paid_eb: { type: 'number' as const, minimum: 0, maximum: PATRON_CYBERWARE_BUDGET }
       },
+      additionalProperties: false
+    },
+    // #486: one option index per pick-one entry; the caps are invented, the server checks them against the role's kit
+    kit_choices: {
+      type: 'object' as const,
+      required: [...KIT_PARTS],
+      properties: Object.fromEntries(KIT_PARTS.map((part) => [part, {
+        type: 'array' as const, maxItems: 20, items: { type: 'integer' as const, minimum: 0, maximum: 9 },
+      }])),
       additionalProperties: false
     },
     hp: {

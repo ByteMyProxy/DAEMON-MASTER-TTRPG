@@ -3,6 +3,7 @@ import type { AmmoType } from '../data/ammoUnit.js';
 import type { CreationMethod } from '../data/creationMethods.js';
 import type { StatRank } from '../data/creationRules.js';
 import type { Patron } from '../data/patron.js';
+import type { KitChoices } from '../data/roleKits.js';
 
 /** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
 export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
@@ -112,6 +113,8 @@ export interface CyberpunkCharacter {
   stat_rank?: StatRank;
   /** Who paid for cyberware at creation in exchange for service (#483, Core PDF p.119); fixed at creation. */
   patron?: Patron;
+  /** #486, guided methods only: the option taken for each pick-one entry of the role's starting kit. */
+  kit_choices?: KitChoices;
   hp?: { current?: number; max?: number };
   humanity?: number;
   /** Death Save threshold: the BODY stat (a Death Save must roll under it). Never changed by combat. */

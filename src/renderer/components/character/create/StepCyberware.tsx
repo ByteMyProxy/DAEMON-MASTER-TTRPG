@@ -3,18 +3,18 @@ import { X, Brain, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { BudgetTracker } from './BudgetTracker';
+import { CreationBudgets } from './CreationBudgets';
+import { KitPanel } from './KitPanel';
+import { isKitPiece } from './kitState';
 import { ComplianceBadge } from './ComplianceBadge';
 import { LuxuryTag } from './LuxuryTag';
 import { PatronPanel } from './PatronPanel';
 import {
   computeEquipmentBudget,
   getDerivedValues,
-  EQUIPMENT_BUDGET,
-  FASHION_BUDGET,
   fashionMoneyLeft,
   patronMoneyLeft,
-  PATRON_CYBERWARE_BUDGET,
+  wizardMoney,
   getAffordabilityVariant,
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
@@ -95,6 +95,11 @@ function hasFoundation(
 
 function installedInKey(foundationName: string, location?: 'left' | 'right'): string {
   return location ? `${foundationName}:${location}` : foundationName;
+}
+
+/** The installed foundation came with the starting kit (#486). */
+function isKitFoundation(cyberware: (string | CharacterCyberware)[], name: string, location?: 'left' | 'right'): boolean {
+  return cyberware.some((c) => typeof c !== 'string' && isKitPiece(c) && c.name === name && (location === undefined || c.location === location));
 }
 
 /* ─── INSTALL BADGE ─── */
@@ -306,9 +311,12 @@ function FoundationBlock({
   onRemoveFoundation,
   lookup,
   patronPaid,
+  fromKit,
 }: {
   /** #483: the patron requires and pays for it, so it cannot be removed. */
   patronPaid?: boolean;
+  /** #486: it came with the starting kit, so it cannot be removed. */
+  fromKit: boolean;
   foundation: Cyberware;
   lookup: CyberwareLookup;
   location?: 'left' | 'right';
@@ -370,7 +378,9 @@ function FoundationBlock({
               )}
             </div>
           )}
-          {installed && patronPaid ? (
+          {installed && fromKit ? (
+            <span className="text-xs text-text-muted">Starting kit</span>
+          ) : installed && patronPaid ? (
             <span className="text-xs text-text-muted">Paid by your patron</span>
           ) : installed ? (
             <Button
@@ -434,14 +444,16 @@ function FoundationBlock({
                     ) : (
                       <span />
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onRemove(child)}
-                      className="h-5 w-5 p-0 text-danger hover:text-danger"
-                    >
-                      <X className="w-3 h-3" />
-                    </Button>
+                    {isKitPiece(child) ? <span className="text-xs text-text-muted">Starting kit</span> : (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => onRemove(child)}
+                        className="h-5 w-5 p-0 text-danger hover:text-danger"
+                      >
+                        <X className="w-3 h-3" />
+                      </Button>
+                    )}
                   </div>
                 );
               })}
@@ -525,14 +537,16 @@ function NaturalLimbBlock({
           className="flex items-center justify-between px-2 py-1 bg-background/50 border border-border/50 rounded-none text-xs"
         >
           <span className="truncate">{child.name}</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onRemove(child)}
-            className="h-5 w-5 p-0 text-danger hover:text-danger"
-          >
-            <X className="w-3 h-3" />
-          </Button>
+          {isKitPiece(child) ? <span className="text-xs text-text-muted">Starting kit</span> : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onRemove(child)}
+              className="h-5 w-5 p-0 text-danger hover:text-danger"
+            >
+              <X className="w-3 h-3" />
+            </Button>
+          )}
         </div>
       ))}
       {options.map((opt) => (
@@ -610,6 +624,7 @@ function CategoryPanel({
             foundation={neuralLink}
             patronPaid={wizardState.character.patron !== undefined}
             installed={hasNL}
+            fromKit={isKitFoundation(allCyberware, 'Neural Link')}
             children={nlChildren}
             catalog={categoryCatalog}
             remaining={remaining}
@@ -681,14 +696,16 @@ function CategoryPanel({
                           ) : (
                             <span />
                           )}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => onRemove(child)}
-                            className="h-5 w-5 p-0 text-danger hover:text-danger"
-                          >
-                            <X className="w-3 h-3" />
-                          </Button>
+                          {isKitPiece(child) ? <span className="text-xs text-text-muted">Starting kit</span> : (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => onRemove(child)}
+                              className="h-5 w-5 p-0 text-danger hover:text-danger"
+                            >
+                              <X className="w-3 h-3" />
+                            </Button>
+                          )}
                         </div>
                       );
                     })}
@@ -773,6 +790,7 @@ function CategoryPanel({
                   foundation={foundation}
                   location={loc}
                   installed={installed}
+                  fromKit={isKitFoundation(allCyberware, foundation.name, loc)}
                   children={getOptionsIn(allCyberware, foundation.name, loc)}
                   catalog={categoryCatalog}
                   otherSideInstalled={hasFoundation(allCyberware, foundation.name, loc === 'left' ? 'right' : 'left')}
@@ -823,6 +841,7 @@ function CategoryPanel({
             foundation={foundation}
             location={loc}
             installed={hasFoundation(allCyberware, foundation.name, loc)}
+            fromKit={isKitFoundation(allCyberware, foundation.name, loc)}
             children={getOptionsIn(allCyberware, foundation.name, loc)}
             catalog={categoryCatalog}
             otherSideInstalled={hasFoundation(allCyberware, foundation.name, loc === 'left' ? 'right' : 'left')}
@@ -843,6 +862,7 @@ function CategoryPanel({
         lookup={lookup}
         foundation={foundation}
         installed={hasFoundation(allCyberware, foundation.name)}
+        fromKit={isKitFoundation(allCyberware, foundation.name)}
         children={getOptionsIn(allCyberware, foundation.name)}
         catalog={categoryCatalog}
         remaining={remaining}
@@ -901,14 +921,16 @@ function CategoryPanel({
                       </Badge>
                     )}
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onRemove(item)}
-                    className="h-6 w-6 p-0 text-danger hover:text-danger"
-                  >
-                    <X className="w-3 h-3" />
-                  </Button>
+                  {isKitPiece(item) ? <span className="text-xs text-text-muted">Starting kit</span> : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onRemove(item)}
+                      className="h-6 w-6 p-0 text-danger hover:text-danger"
+                    >
+                      <X className="w-3 h-3" />
+                    </Button>
+                  )}
                 </div>
               );
             })}
@@ -982,14 +1004,16 @@ function CategoryPanel({
                     </Badge>
                   )}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onRemove(item)}
-                  className="h-6 w-6 p-0 text-danger hover:text-danger"
-                >
-                  <X className="w-3 h-3" />
-                </Button>
+                {isKitPiece(item) ? <span className="text-xs text-text-muted">Starting kit</span> : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onRemove(item)}
+                    className="h-6 w-6 p-0 text-danger hover:text-danger"
+                  >
+                    <X className="w-3 h-3" />
+                  </Button>
+                )}
               </div>
             );
           })}
@@ -1055,8 +1079,8 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
   const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   // A patron's money pays for cyberware of any kind (#483).
-  const remaining = EQUIPMENT_BUDGET - budget.spent + patronMoneyLeft(budget);
-  const fashionRemaining = fashionMoneyLeft(budget) + patronMoneyLeft(budget);
+  const remaining = wizardMoney(state).equipment - budget.spent + patronMoneyLeft(budget);
+  const fashionRemaining = fashionMoneyLeft(state, budget) + patronMoneyLeft(budget);
 
   const allCyberware = state.character.cyberware || [];
   const installedByCategory = useMemo(() => {
@@ -1186,13 +1210,9 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
   return (
     <div className="space-y-4">
       {/* Budget trackers */}
-      <div className="grid grid-cols-2 gap-2">
-        <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
-        <BudgetTracker label="Fashion Budget" budget={FASHION_BUDGET} spent={budget.fashionSpent} />
-        {budget.patronSpent !== undefined && (
-          <BudgetTracker label="Patron Budget (cyberware only)" budget={PATRON_CYBERWARE_BUDGET} spent={budget.patronSpent} />
-        )}
-      </div>
+      <CreationBudgets state={state} budget={budget} />
+      <KitPanel state={state} dispatch={dispatch} parts={['cyberware']} />
+      <ComplianceBadge warnings={warnings} field="kit" />
 
       <PatronPanel state={state} dispatch={dispatch} catalog={cyberwareCatalog} />
 
@@ -1242,7 +1262,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
               label={cat.label}
               count={installedByCategory[cat.type].length}
               isSelected={selectedCategory === cat.type}
-              isFashion={cat.type === 'fashionware'}
+              isFashion={cat.type === 'fashionware' && wizardMoney(state).fashion > 0}
               onClick={() => toggleCategory(cat.type)}
             />
           ))}
@@ -1255,7 +1275,7 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-semibold flex items-center gap-2">
                   {selectedCategoryData.label}
-                  {selectedCategoryData.type === 'fashionware' && (
+                  {selectedCategoryData.type === 'fashionware' && wizardMoney(state).fashion > 0 && (
                     <Badge variant="outline" className="text-xs text-warning border-warning/50">
                       Fashion budget
                     </Badge>

@@ -21,7 +21,7 @@ import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
-  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
+  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_KIT, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
   SKILL_CATEGORIES, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -580,7 +580,7 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 10;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists
+export const UPGRADE_VERSION = 11;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists; 11: #486 role starting kits
 
 /** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
 const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
@@ -1427,7 +1427,7 @@ const SITUATIONAL_MODIFIER_SCHEMA = {
   additionalProperties: false,
 };
 
-// #484, #485: role templates (Core Rulebook PDF p.74-78, p.87-90). Same bounds as CATALOG_VALIDATORS['role-templates'], which
+// #484-#486: role templates (Core Rulebook PDF p.74-78, p.87-90, p.99, p.104, p.118). Same bounds as CATALOG_VALIDATORS['role-templates'], which
 // `passesSchema` also runs (one kind's fields only, no skill twice).
 const ROLE_TEMPLATE_SCHEMA = {
   type: 'object',
@@ -1457,6 +1457,8 @@ const ROLE_TEMPLATE_SCHEMA = {
         additionalProperties: false,
       },
     },
+    text: { type: 'string', minLength: 1, maxLength: ROLE_TEMPLATE_KIT.textMax },
+    humanity_loss: { type: 'integer', minimum: 0, maximum: ROLE_TEMPLATE_KIT.lossMax },
   },
   additionalProperties: false,
 };
@@ -1694,6 +1696,9 @@ const LIFEPATH_GUARD_ERROR = '/ roll range or field out of bounds';
 const PROGRAMS_GUARD_ERROR = '/ program fields out of bounds';
 /** Fixed validateItem error for a weapons row that passes Ajv but fails the shared guard (#475). */
 export const WEAPONS_GUARD_ERROR = '/ weapon fields out of bounds';
+
+/** Fixed validateItem error for a role template that passes Ajv but fails the shared guard (#486). */
+export const ROLE_TEMPLATES_GUARD_ERROR = '/ role template fields do not match its kind';
 
 /** Ajv schema plus, for weapons, lifepath, programs, situational-modifiers and role-templates, the shared catalog guard, so every written row also loads. */
 function passesSchema(category: ValidCategory, item: unknown): boolean {
@@ -4057,7 +4062,8 @@ Rules:
     // T1-S1 / #261 T1 #1: the admin replace/approve paths must never write a row the loader would drop
     if (!passesSchema(category, item)) {
       const guardError = category === 'weapons' ? WEAPONS_GUARD_ERROR
-        : category === 'programs' ? PROGRAMS_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
+        : category === 'programs' ? PROGRAMS_GUARD_ERROR
+        : category === 'role-templates' ? ROLE_TEMPLATES_GUARD_ERROR : LIFEPATH_GUARD_ERROR;
       return { valid: false, errors: [guardError] };
     }
     return { valid: true, errors: [] };

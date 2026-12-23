@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs/promises';
 import path from 'path';
 import { GameDataExtractor, UPGRADE_VERSION } from './GameDataExtractor.js';
-import { parseRoleSkillTables, parseRoleStatTables } from './roleTemplates.js';
+import { parseRoleKitTables, parseRoleSkillTables, parseRoleStatTables } from './roleTemplates.js';
 import { chunkHasEvidence } from './extractorRules.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { upgradeCategories } from '../utils/extractionUpgrade.js';
@@ -11,7 +11,7 @@ import { projectStatusMetadata } from '../utils/expansionMetadata.js';
 import { CATALOG_VALIDATORS } from '../../shared/data/catalogGuards.js';
 import { BASIC_SKILLS } from '../../shared/data/creationRules.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
-import { precedenceKey } from '../../shared/types/gamedata.js';
+import { precedenceKey, ROLE_TEMPLATE_KINDS } from '../../shared/types/gamedata.js';
 
 const CAT = 'role-templates';
 const HEADER = '| Roll | INT | REF | DEX | TECH | COOL | WILL | LUCK | MOVE | BODY | EMP |';
@@ -145,6 +145,52 @@ describe('parseRoleSkillTables (#485)', () => {
   });
 });
 
+/** An invented kit table of a part, as Docling prints it: padded cells, one text row, and a loss row for cyberware. */
+type Part = 'Weapons/ Armor' | 'Outfit' | 'Cyberware';
+const PARTS: Part[] = ['Weapons/ Armor', 'Outfit', 'Cyberware'];
+const kitTable = (part: Part, roles: readonly string[] = LIST, text = (r: string) => `Drill Blade or Drill Club   Case &amp; Strap x2 ${r}`) => [
+  line(roles.map((r) => `${r} ${part}`)), line(roles.map(() => '---')), line(roles.map((r) => `${text(r)}     `)),
+  ...(part === 'Cyberware' ? [line(roles.map((_, i) => `${i + 5} Humanity Loss (-1 EMP)`))] : []),
+].join('\n');
+
+describe('parseRoleKitTables (#486)', () => {
+  it('stores the printed text of each role and part, and the Humanity Loss of the cyberware', () => {
+    const rows = parseRoleKitTables(PARTS.map((p) => kitTable(p)).join('\n\nProse.\n\n'));
+    expect(rows.map((r) => [r.role, r.kind])).toEqual(['kit-weapons', 'kit-outfit', 'kit-cyberware'].flatMap((k) => LIST.map((r) => [r, k])));
+    expect(rows[1]).toEqual({ name: `${LIST[1]} starting weapons`, role: LIST[1], kind: 'kit-weapons', text: `Drill Blade or Drill Club Case & Strap x2 ${LIST[1]}` });
+    expect(rows[12]).toMatchObject({ humanity_loss: 7 });
+    for (const r of rows) expect(CATALOG_VALIDATORS[CAT](r)).toBe(true);
+    expect(precedenceKey(CAT, rows[0])).toBe(`${LIST[0]}|kit-weapons`);
+  });
+
+  it.each<[string, string]>([
+    ['a header that names no role', kitTable('Outfit').replace(LIST[2], 'Dancer')],
+    ['two parts in one table', kitTable('Outfit').replace(`${LIST[2]} Outfit`, `${LIST[2]} Cyberware`)],
+    ['no Humanity Loss row', kitTable('Cyberware').split('\n').slice(0, 3).join('\n')],
+    ['an extra row', `${kitTable('Outfit')}\n${line(LIST)}`],
+    ['a missing cell', kitTable('Outfit').replace(/\| [^|]*\|$/, '|')],
+    ['no separator row', kitTable('Outfit').split('\n').filter((_, i) => i !== 1).join('\n')],
+    ['an over-long line', kitTable('Outfit', LIST, () => 'x '.repeat(3000))],
+  ])('leaves out a table with %s', (_label, md) => {
+    expect(parseRoleKitTables(md)).toEqual([]);
+  });
+
+  it('leaves out only the role whose text or loss is unusable; the first copy wins', () => {
+    const missing = (md: string) => LIST.filter((r) => !parseRoleKitTables(md).some((t) => t.role === r));
+    expect(missing(kitTable('Outfit', LIST, (r) => (r === LIST[3] ? '' : 'Drill Kit')))).toEqual([LIST[3]]);
+    expect(missing(kitTable('Outfit', LIST, (r) => (r === LIST[3] ? 'x'.repeat(1501) : 'Drill Kit')))).toEqual([LIST[3]]);
+    expect(missing(kitTable('Cyberware').replace('6 Humanity Loss (-1 EMP)', 'Some Humanity Loss'))).toEqual([LIST[1]]);
+    expect(parseRoleKitTables(`${kitTable('Outfit')}\n\n${kitTable('Outfit', LIST, () => 'Other')}`)).toEqual(parseRoleKitTables(kitTable('Outfit')));
+  });
+
+  it('stays linear on a large document (CWE-1333)', () => {
+    const md = `${`${kitTable('Cyberware').split('\n').slice(0, 3).join('\n')}\n\n`.repeat(5000)}${'|'.repeat(200000)}\n${' '.repeat(200000)}`;
+    const start = performance.now();
+    expect(parseRoleKitTables(md)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});
+
 describe('role-templates guard', () => {
   const good = () => parseRoleStatTables(`Solo\n${table()}`)[0] as unknown as Record<string, unknown> & { rows: Record<string, unknown>[] };
   it('refuses another shape', () => {
@@ -174,13 +220,26 @@ describe('role-templates guard', () => {
   });
 });
 
+describe('role-templates guard: starting kits (#486)', () => {
+  it('refuses a kit without text, with a loss in the wrong part, or with another kind\'s fields', () => {
+    const guard = CATALOG_VALIDATORS[CAT];
+    const [weapons] = parseRoleKitTables(kitTable('Weapons/ Armor'));
+    const [cyberware] = parseRoleKitTables(kitTable('Cyberware'));
+    for (const change of [{ text: '' }, { text: 5 }, { text: 'x'.repeat(1501) }, { humanity_loss: 7 }, { rows: [] }, { kind: 'kit-other' }]) {
+      expect(guard({ ...weapons, ...change })).toBe(false);
+    }
+    for (const humanity_loss of [undefined, -1, 2.5, 101, '7']) expect(guard({ ...cyberware, humanity_loss })).toBe(false);
+  });
+});
+
 describe('role-templates extraction', () => {
   const ID = '12345678-1234-4234-8234-123456789012';
   const EXPANSIONS = path.resolve(getDataDir(), 'expansions');
-  /** The STAT tables of the first `stats` roles and two skill tables of five roles, of which `skills` stay. */
+  /** The STAT tables of the first `stats` roles, two skill tables of five roles, of which `skills` stay, and every kit table. */
   const doc = (stats: number, skills = 2) => [
     ...CYBERPUNK_ROLES.slice(0, stats).map((r) => `## ▶ ${r}\n\n${table()}`),
     ...[LIST, CYBERPUNK_ROLES.slice(5)].slice(0, skills).map((roles) => skillTable(roles)),
+    ...PARTS.flatMap((p) => [LIST, CYBERPUNK_ROLES.slice(5)].map((roles) => kitTable(p, roles))),
   ].join('\n\n');
   const asked: string[] = [];
 
@@ -215,20 +274,20 @@ describe('role-templates extraction', () => {
   it('ten Core roles: success, no LLM call', async () => {
     const out = await extract('cyberpunk-red', doc(10));
     expect(out[CAT].map((r: { role: string; kind: string }) => `${r.role} ${r.kind}`)).toEqual(
-      ['stats', 'skills'].flatMap((kind) => CYBERPUNK_ROLES.map((r) => `${r} ${kind}`)));
-    expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 20 });
+      ROLE_TEMPLATE_KINDS.flatMap((kind) => CYBERPUNK_ROLES.map((r) => `${r} ${kind}`)));
+    expect(out.extraction_metadata[CAT]).toMatchObject({ status: 'success', count: 50 });
     expect(asked).toEqual([]);
   });
 
   it('a missing STAT table, missing skill lists, or none at all: suspicious with fixed public texts, no LLM call', async () => {
-    for (const [n, md] of [[19, doc(9)], [15, doc(10, 1)], [0, '# Empty']] as const) {
+    for (const [n, md] of [[49, doc(9)], [45, doc(10, 1)], [0, '# Empty']] as const) {
       const out = await extract('cyberpunk-red', md);
       expect(out[CAT]).toHaveLength(n);
       const shown = (projectStatusMetadata(out.extraction_metadata) as Record<string, any>)[CAT];
       expect(shown.status).toBe('suspicious');
       if (n > 0) {
         expect(shown.suspicious_reason).toBe('Core Rulebook role templates missing or incomplete');
-        expect(shown.incomplete_reason).toBe(`${n} of 20 Core Rulebook role templates extracted`);
+        expect(shown.incomplete_reason).toBe(`${n} of 50 Core Rulebook role templates extracted`);
       }
     }
     expect(asked).toEqual([]);
@@ -242,12 +301,14 @@ describe('role-templates extraction', () => {
     expect(chunkHasEvidence(CAT, '| Roll | Result |')).toBe(false);
   });
 
-  it('UPGRADE_VERSION 9 and 10 re-extract only this category, for a Core file without its entry or its skill lists', () => {
-    expect(UPGRADE_VERSION).toBe(10);
+  it('UPGRADE_VERSION 9 to 11 re-extract only this category, for a Core file without its entry, its skill lists or its kits', () => {
+    expect(UPGRADE_VERSION).toBe(11);
     const before = { [CAT]: [{ kind: 'stats' }], extraction_metadata: { lifepath: {}, 'situational-modifiers': {}, [CAT]: {}, upgrade_version: 9 } };
     expect(upgradeCategories(before, 10, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories(before, 10, 'example-supplement')).toEqual([]);
-    expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 10, 'cyberpunk-red')).toEqual([]);
+    expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'cyberpunk-red')).toEqual([CAT]);
+    expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }] }, 11, 'example-supplement')).toEqual([]);
+    expect(upgradeCategories({ ...before, [CAT]: [{ kind: 'stats' }, { kind: 'skills' }, { kind: 'kit-weapons' }] }, 11, 'cyberpunk-red')).toEqual([]);
     const meta = { lifepath: {}, 'situational-modifiers': {}, upgrade_version: 8 };
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'cyberpunk-red')).toEqual([CAT]);
     expect(upgradeCategories({ extraction_metadata: meta }, 9, 'example-supplement')).toEqual([]);

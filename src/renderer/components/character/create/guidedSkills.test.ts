@@ -32,8 +32,9 @@ const list = (role: CyberpunkRole, basic: number, last = 'Autofire') => ({
   skills: [...BASIC_SKILLS.map((s) => ({ name: s.name, level: basic })), { name: 'Handgun', level: 5 }, { name: 'Science', level: 4 },
     ...['Tactics', 'Bribery', 'Dance', 'Riding', last].map((name) => ({ name, level: 6 }))],
 });
-const STATS = SYN_ROLE_TEMPLATES.filter((t) => t.kind === 'stats');
-const CORE = { ...SYNTHETIC_CORE, skills: CATALOG_SKILLS, 'role-templates': [...STATS, list('Solo', 2), list('Media', 3, 'Archery')] };
+/** The STAT tables and starting kits. */
+const OTHER_KINDS = SYN_ROLE_TEMPLATES.filter((t) => t.kind !== 'skills');
+const CORE = { ...SYNTHETIC_CORE, skills: CATALOG_SKILLS, 'role-templates': [...OTHER_KINDS, list('Solo', 2), list('Media', 3, 'Archery')] };
 
 const apply = (s: WizardState, ...actions: Parameters<typeof wizardReducer>[1][]) => actions.reduce(wizardReducer, s);
 const start = (role: CyberpunkRole | undefined, method: CreationMethod): WizardState => apply(
@@ -87,7 +88,7 @@ describe('guided skills (#485)', () => {
     expect(problems(state)).toMatchObject([{ severity: 'error', message: 'Name the Science skill' }]);
     await type('Biology');
     expect(problems(state)).toEqual([]);
-    const built = buildCharacter(state);
+    const built = buildCharacter(apply(state, { type: 'SET_KIT_CHOICE', part: 'weapons', entry: 0, option: 0 }));
     expect(built.skills!.map((s) => [s.name, s.level])).toEqual([
       ...list('Solo', 2).skills.map((s) => [s.name === 'Science' ? 'Science (Biology)' : s.name, s.level]), [CULTURAL_LANGUAGE.name, 4]]);
     expect(built.skills!.find((s) => s.name === 'Dance')!.stat).toBe('DEX');
@@ -163,7 +164,7 @@ describe('guided skills (#485)', () => {
     await render(createElement(Step, { from: apply(start('Solo', 'streetrat'), pick('Biology')) }));
     await act(async () => {
       const solo = list('Solo', 4);
-      setCatalogSnapshot({ ...CORE, 'role-templates': [...STATS, { ...solo, skills: [...solo.skills].reverse() }] });
+      setCatalogSnapshot({ ...CORE, 'role-templates': [...OTHER_KINDS, { ...solo, skills: [...solo.skills].reverse() }] });
       useCatalogStore.setState({ snapshotVersion: 'test-2' } as never);
     });
     // until then the rows keep their own names, also when the new list has another order

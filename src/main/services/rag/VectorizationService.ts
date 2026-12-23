@@ -1064,7 +1064,7 @@ export class VectorizationService {
         })) });
       }
 
-      // role-templates (#484, #485): one chunk per role and kind (at most 20 short lines).
+      // role-templates (#484-#486): one chunk per role and kind (at most 20 short lines, or one kit text).
       if (want('role-templates')) {
         cats.push({ name: 'role-templates', items: real('role-templates').map(item => {
           const name = defStr(item, 'name');
@@ -1073,7 +1073,10 @@ export class VectorizationService {
             id: `gamedata:role-templates:${toSlug(`${defStr(item, 'role')}-${defStr(item, 'kind')}`)}`,
             text: (t.kind === 'stats'
               ? [`${name} (roll 1d10)`, ...t.rows.map((r, i) => `${i + 1}: ${CHARACTER_STATS.map(st => `${st} ${r[st]}`).join(', ')}`)]
-              : [`${name} (Streetrat levels; an Edgerunner buys the levels)`, ...t.skills.map(s => `${s.name} ${s.level}`)]).join('\n'),
+              : t.kind === 'skills'
+                ? [`${name} (Streetrat levels; an Edgerunner buys the levels)`, ...t.skills.map(s => `${s.name} ${s.level}`)]
+                : [`${name} (Streetrat and Edgerunner; "or": pick one)`, t.text,
+                  ...(t.humanity_loss !== undefined ? [`Humanity Loss ${t.humanity_loss}`] : [])]).join('\n'),
             name,
           };
         }) });
