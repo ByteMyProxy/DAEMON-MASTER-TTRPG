@@ -1,10 +1,6 @@
 import { rollD10, rollDice, rollPercentile } from '@shared/dice/index.js';
 import type { RngFn } from '@shared/dice/index.js';
 import type { PlayerRollBlock } from '@shared/types/chat.js';
-import { MODIFIER_LIMITS, cleanModifierLabel } from '@shared/dice/modifiers.js';
-import type { RequestTerm } from '@shared/dice/modifiers.js';
-
-type ProgramTerm = Extract<RequestTerm, { source: 'program' }>;
 
 function cryptoRng(min: number, max: number): number {
   const range = max - min + 1;
@@ -16,22 +12,6 @@ function cryptoRng(min: number, max: number): number {
     value = buf[0];
   } while (value >= limit);
   return (value % range) + min;
-}
-
-/**
- * A netrunning program or booster bonus as named `program` terms for a role-ability `/roll` (#468, #652). A zero or
- * non-finite bonus gives none; a bonus over 10 is split, since the server takes at most 10 per term.
- */
-export function programModifiers(name: unknown, value: number): ProgramTerm[] {
-  const label = cleanModifierLabel(name) ?? 'Program';
-  const [min, max] = MODIFIER_LIMITS.value;
-  const out: ProgramTerm[] = [];
-  for (let left = Number.isFinite(value) ? value : 0; left !== 0 && out.length < MODIFIER_LIMITS.count;) {
-    const part = Math.min(max, Math.max(min, left));
-    out.push({ source: 'program', label, value: part });
-    left -= part;
-  }
-  return out;
 }
 
 export function rollFreeD10(): { value: number; crit: boolean; fumble: boolean } {

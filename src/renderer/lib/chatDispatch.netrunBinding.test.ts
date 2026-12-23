@@ -22,7 +22,7 @@ const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const api = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: ReturnType<typeof vi.fn> };
 const dive = { active: true, brain_damage: 0, floors: [], current_floor: 0, encounter_log: [] } as unknown as NetrunState;
 const fence = (o: unknown) => `<!--NETRUN_ACTION\n${JSON.stringify(o)}\nNETRUN_ACTION-->`;
-const content = `[EXAMPLE] GM ${fence({ action: 'end_turn', payload: {} })} ${fence({ action: 'ice_combat', payload: { action: 'defend', player_roll: 1 } })}`;
+const content = `[EXAMPLE] GM ${fence({ action: 'end_turn', payload: {} })} ${fence({ action: 'ice_combat', payload: { action: 'zap' } })}`;
 
 async function run(switchTo: string | null): Promise<string[]> {
   useCampaignStore.setState({ activeCampaign: { id: A } as Campaign });

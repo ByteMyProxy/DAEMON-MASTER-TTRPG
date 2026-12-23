@@ -100,7 +100,6 @@ export function deriveActivePrograms(
       name: entry.name,
       type: progType,
       active: false,
-      rez_cost: entry.stats?.atk ?? 0,
       rez: rezValue > 0 ? { current: rezValue, max: rezValue } : null,
       slots: entry.slot_cost ?? 1,
       status: 'ready',

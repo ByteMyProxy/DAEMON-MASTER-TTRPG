@@ -154,7 +154,7 @@ describe('meeting Black ICE (Core PDF p.206)', () => {
 
   it('ICE slid past lies in wait again: coming back is a new ambush', async () => {
     const id = await dive([node('skunk')], []);
-    expect((await service.resolveICEEncounter(id, 'slide', undefined, 50, seq(2))).success).toBe(true);
+    expect((await service.slidePastICE(id, 50, seq(2))).success).toBe(true);
     expect((await run(id)).floors[0].ice[0].met).toBeUndefined();
   });
 });
@@ -163,12 +163,11 @@ describe('Anti-Program Black ICE (FAQ p.9)', () => {
   it.each(['spent', 'ready', 'derezzed'] as const)('a runner whose only program is %s is not attacked', async (status) => {
     const id = await dive([node('killer')]);
     await setRun(id, { programs: [{ name: '[EXAMPLE] Sword', type: 'attacker', active: false, status }] });
-    const r = await service.resolveICEEncounter(id, 'defend', undefined, 0, seq(9));
+    await service.endTurn(id, seq(2, 9));
     const after = await run(id);
-    expect(after.programs[0].status).toBe(status);
+    expect(after.programs[0].status).toBe(status === 'spent' ? 'ready' : status);
     expect(after.brain_damage).toBe(0);
     expect(after.encounter_log.join('\n')).toContain('nothing to attack');
-    expect(r.damage ?? 0).toBe(0);
   });
 });
 
@@ -256,9 +255,9 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     await setRun(id, { status_effects: [{ type: 'cyberdeck_fire', value: 2, source: 'x' }] });
     await service.endTurn(id, seq());
     expect(await hp(id)).toBe(38);
-    await service.withTurn(id, nextTurn(id), seq(4));
+    await service.withTurn(id, nextTurn(id), seq(2, 9, 4));
     expect(await hp(id)).toBe(34);
-    expect((await run(id)).encounter_log.join('\n')).toContain('PURSUIT ATTACK');
+    expect((await run(id)).encounter_log.join('\n')).toContain('ICE ATTACK: Wisp');
   });
 
   it.each([
@@ -359,7 +358,7 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     await service.navigateToFloor(id, 1, seq());
     await service.takeMeatAction(id);
     encounters.start(id, '[EXAMPLE] V');
-    await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, seq(5)), seq(4));
+    await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, seq(5)), seq(2, 9, 4));
     const state = await run(id);
     expect(state).toMatchObject({ net_actions_remaining: 3, brain_damage: 4 });
     expect(state.turn_action).toBeUndefined();

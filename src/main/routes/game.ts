@@ -182,7 +182,7 @@ router.post('/roll', async (req: Request, res: Response, next: NextFunction) => 
     const validStat = roleAbility ? 0 : statName === undefined ? validateStat(stat, 'stat') : undefined;
     const validSkill = validateSkillLevel(skill, 'skill');
     const validDv = Object.hasOwn(body, 'dv') ? validatePositiveNumber(dv, 'dv') : undefined;
-    const resolved = parseModifiers(body, svc, { allowGm: true, allowProgram: roleAbility && interfaceAbility === undefined });
+    const resolved = parseModifiers(body, svc, { allowGm: true });
 
     if (campaignId !== undefined) {
       res.json(await svc.combatService.characterRoll(campaignId, {

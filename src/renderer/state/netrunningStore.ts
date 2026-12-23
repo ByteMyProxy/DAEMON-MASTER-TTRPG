@@ -1,12 +1,11 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api';
 import { useGMContextStore } from '@/state/gmContextStore';
-import { useDiceStore } from '@/state/diceStore';
 import { useCombatStore } from '@/state/combatStore';
 import { useCampaignStore } from '@/state/campaignStore';
 import { isOtherCampaign } from '@/state/activeCampaign';
-import { rollRawDice } from '@/lib/diceClient';
-import type { NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
+import { playerRollFromServer, type ServerRollResponse } from '@/lib/diceTrayRoll';
+import type { ActiveProgram, ICENode, NetrunState, NetFloor, ArchitectureMeta, ArchitectureListEntry } from '@shared/types/netrun';
 import { ICE_ID_RE } from '@shared/types/netrun';
 import type { ProgramTarget } from '@shared/netrunning/rules';
 import type { CyberdeckLoadout } from '@shared/types/session';
@@ -31,12 +30,12 @@ interface NetrunningState {
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
   jackIn: (campaignId: string, architectureId: string, deckName?: string) => Promise<void>;
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
-  moveFloor: (campaignId: string, direction: 'up' | 'down') => Promise<void>;
   navigateToFloor: (campaignId: string, targetIndex: number) => Promise<void>;
   endTurn: (campaignId: string) => Promise<void>;
   /** False when the server refused the check or the dive could not be re-read. */
   resolveAbility: (campaignId: string, ability: string, playerRoll: number, targetRoll: number) => Promise<boolean>;
-  resolveICECombat: (campaignId: string, action: 'attack' | 'defend' | 'slide', rollBlock: PlayerRollBlock, programName?: string) => Promise<void>;
+  /** One attack on Black ICE, rolled by the server (#565). */
+  fightIce: (campaignId: string, using: ActiveProgram | 'zap', ice: ICENode) => Promise<void>;
   takeMeatAction: (campaignId: string) => Promise<void>;
   switchProgram: (campaignId: string, target: ProgramTarget, on: boolean) => Promise<void>;
   extinguishFire: (campaignId: string) => Promise<void>;
@@ -180,20 +179,6 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  moveFloor: async (campaignId, direction) => {
-    set({ loading: true, error: null, iceDataMissing: false });
-    try {
-      const data = await apiClient.post<{ state: NetrunState }>(
-        `/api/netrunning/move/${campaignId}`,
-        { direction }
-      );
-      applyDive(campaignId, data.state);
-      refreshPlayerHp(campaignId); // an ambush can hurt
-    } catch (err) {
-      settle(campaignId, { error: String(err) });
-    }
-  },
-
   navigateToFloor: async (campaignId, targetIndex) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
@@ -257,25 +242,16 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  resolveICECombat: async (campaignId, action, rollBlock, programName) => {
+  fightIce: async (campaignId, using, ice) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
-      const { result } = await apiClient.post<{ result: { success: boolean; damage?: number; ice_status?: string; log: string; iceRoll: number; playerTotal: number } }>(
+      const { result, netrun_state } = await apiClient.post<{ result: { success: boolean; iceRoll: number; roll: ServerRollResponse }; netrun_state: NetrunState }>(
         `/api/netrunning/ice-action/${campaignId}`,
-        { action, playerRoll: rollBlock.total, ...(programName ? { programName } : {}) }
+        { iceId: ice.id, ...(using === 'zap' ? { action: 'zap' } : { action: 'attack', programId: using.id, programName: using.name }) },
       );
-      // Build complete opposed-roll block for RollFeedback
-      const lastRoll: PlayerRollBlock = {
-        ...rollBlock,
-        dv: result.iceRoll,
-        hit: result.success,
-      };
-      // Refresh state after combat resolves
-      const data = await apiClient.get<{ state: NetrunState | null }>(
-        `/api/netrunning/status/${campaignId}`
-      );
-      applyDive(campaignId, data.state, { lastRoll });
-      refreshPlayerHp(campaignId);
+      const label = `${using === 'zap' ? 'Zap' : using.name} vs ${ice.name} DEF`;
+      const { block } = playerRollFromServer(result.roll, label, netrun_state.interface_rank);
+      applyDive(campaignId, netrun_state, { lastRoll: { ...block, dv: result.iceRoll, hit: result.success } });
     } catch (err) {
       settle(campaignId, { error: String(err) });
     }
@@ -367,14 +343,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
   },
 }));
 
-/** Post one ICE fence (#652). A refusal is logged as fixed text and answers false, so the GM's other fences still run. */
-async function postIceFence(action: 'ice_combat', url: string, body: unknown): Promise<boolean> {
+/** Post one ICE fence (#652). A refusal is logged as fixed text, so the GM's other fences still run. */
+async function postIceFence(campaignId: string, body: unknown): Promise<void> {
   try {
-    await apiClient.post(url, body);
-    return true;
+    await apiClient.post(`/api/netrunning/ice-action/${campaignId}`, body);
   } catch {
-    console.warn(`[netrunning] ${action} refused`);
-    return false;
+    console.warn('[netrunning] ice_combat refused');
   }
 }
 
@@ -441,18 +415,24 @@ export async function dispatchNetrunAction(
       break;
     case 'ice_combat': {
       const action = parsed.payload?.action as string;
-      if (!['attack', 'defend', 'slide', 'damage'].includes(action)) {
-        console.warn('[netrunning] ice_combat: payload.action must be attack|defend|slide|damage');
+      if (!['attack', 'zap', 'slide'].includes(action)) {
+        console.warn('[netrunning] ice_combat: payload.action must be attack|zap|slide');
         return;
       }
-      if (typeof parsed.payload?.player_roll !== 'number') {
+      // #565: the server rolls an attack; only a Slide still brings the player's total
+      if (action === 'slide' && typeof parsed.payload?.player_roll !== 'number') {
         console.warn('[netrunning] ice_combat: payload.player_roll must be a number');
+        return;
+      }
+      // A wrong id must not hit another node
+      if (parsed.payload?.ice_id !== undefined && !isIceId(parsed.payload.ice_id)) {
+        console.warn('[netrunning] ice_combat: payload.ice_id must be a valid ICE id');
         return;
       }
       break;
     }
     case 'interface_ability': {
-      const VALID_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'zap', 'interface_check'];
+      const VALID_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'interface_check'];
       if (!VALID_ABILITIES.includes(parsed.payload?.ability as string)) {
         console.warn('[netrunning] interface_ability: payload.ability must be a valid ability key');
         return;
@@ -489,11 +469,9 @@ export async function dispatchNetrunAction(
     case 'move_floor': {
       const targetLevelStr = String(parsed.payload?.level ?? '');
       const floors = store.state?.floors ?? ([] as NetFloor[]);
-      const currentFloor = store.state?.current_floor ?? 0;
       const targetIndex = floors.findIndex((f) => String(f.level) === targetLevelStr);
       if (targetIndex !== -1) {
-        const direction = targetIndex > currentFloor ? 'up' : 'down';
-        await store.moveFloor(campaignId, direction);
+        await store.navigateToFloor(campaignId, targetIndex);
       } else {
         await store.fetchState(campaignId);
       }
@@ -522,50 +500,21 @@ export async function dispatchNetrunAction(
       break;
     }
     case 'ice_combat': {
-      const action = parsed.payload?.action as 'attack' | 'defend' | 'slide' | 'damage';
-      const playerRoll = parsed.payload?.player_roll as number;
-      const programName = typeof parsed.payload?.program_name === 'string'
-        ? parsed.payload.program_name as string
-        : undefined;
-      const resolved = await postIceFence(
-        'ice_combat', `/api/netrunning/ice-action/${campaignId}`, { action, playerRoll, ...(programName ? { programName } : {}) },
-      );
+      const { action, player_roll, program_name, program_id, ice_id } = parsed.payload;
+      await postIceFence(campaignId, action === 'slide' ? { action, playerRoll: player_roll } : {
+        action,
+        ...(typeof program_name === 'string' ? { programName: program_name } : {}),
+        ...(typeof program_id === 'string' ? { programId: program_id } : {}),
+        ...(isIceId(ice_id) ? { iceId: ice_id } : {}),
+      });
       await store.fetchState(campaignId);
-      if (!resolved || isOtherCampaign(campaignId)) break;
-      // After an attack resolves, check if it was a HIT and auto-inject the damage chip
-      // so the player doesn't need a second GM turn to get the damage roll prompt.
-      if (action === 'attack') {
-        const updatedState = useNetrunningStore.getState().state;
-        const lastLog = updatedState?.encounter_log?.slice(-1)[0] ?? '';
-        const hitMatch = lastLog.match(/ATTACK:.*SUCCESS.*HIT.*Roll (\d+d6)/i);
-        if (hitMatch) {
-          const diceExpr = hitMatch[1]; // e.g. "3d6"
-          const currentFloorIndex = updatedState?.current_floor ?? 0;
-          const activeIce = updatedState?.floors[currentFloorIndex]?.ice.find(
-            (ice: { status: string; name: string }) => ice.status === 'active'
-          );
-          const iceName = activeIce?.name ?? 'ICE';
-          const label = programName ? `${programName} Damage vs ${iceName}` : `Damage vs ${iceName}`;
-          const diceCount = parseInt(diceExpr.split('d')[0], 10);
-          const rollBlock = rollRawDice(label, diceCount, 6);
-          useDiceStore.getState().setPendingRoll(rollBlock);
-        }
-      }
       break;
     }
     case 'interface_ability': {
       const ability = parsed.payload?.ability as string;
       const playerRoll = parsed.payload?.player_roll as number;
       const targetRoll = parsed.payload?.target_roll as number;
-      const resolved = await store.resolveAbility(campaignId, ability, playerRoll, targetRoll);
-      // Zap: on success inject a 1d6 REZ damage chip so the player can roll damage immediately
-      if (resolved && !isOtherCampaign(campaignId) && ability === 'zap') {
-        const updatedState = useNetrunningStore.getState().state;
-        const lastLog = updatedState?.encounter_log?.slice(-1)[0] ?? '';
-        if (lastLog.includes('ZAP') && lastLog.includes('SUCCESS')) {
-          useDiceStore.getState().setPendingRoll(rollRawDice('Zap Damage — 1d6 REZ', 1, 6));
-        }
-      }
+      await store.resolveAbility(campaignId, ability, playerRoll, targetRoll);
       break;
     }
   }

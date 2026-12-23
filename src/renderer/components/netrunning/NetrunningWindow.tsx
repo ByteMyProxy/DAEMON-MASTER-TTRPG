@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { runnerWaits, useCombatStore } from '@/state/combatStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, iceInReach } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
 import { JackOutModal } from './JackOutModal'
@@ -74,12 +74,7 @@ export function NetrunningWindow() {
   // Find active ICE on current floor — current_floor is an array index, not a level string
   const currentFloorData = state.floors[state.current_floor]
   const activeIce = currentFloorData?.ice.find((i) => i.status === 'active') ?? null
-
-  // If no floor ICE is active, surface the first pursuing ICE so the player can Slide past it
-  const firstPursuingIce = activeIce === null
-    ? state.floors.flatMap((f) => f.ice).find((i) => i.status === 'active' && i.pursuing === true) ?? null
-    : null
-  const encounterIce = activeIce ?? firstPursuingIce
+  const encounterIce = iceInReach(state.floors, state.current_floor)[0] ?? null
 
   // Calculate program slots
   const slotsUsed = state.programs.reduce((sum, p) => sum + (p.slots ?? 1), 0)

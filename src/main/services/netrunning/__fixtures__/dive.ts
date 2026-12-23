@@ -30,6 +30,29 @@ export function seesItComing(): RngFn {
   return () => (i++ % 2 === 0 ? 9 : 2);
 }
 
+/** Black ICE that always beats the runner: d10s alternate 2 (runner) and 9 (ICE), each d6 is `d6`, a random pick is the first. */
+export function strikes(d6 = 3): RngFn {
+  let i = 0;
+  return (_min, max) => (max === 10 ? (i++ % 2 === 0 ? 2 : 9) : max === 6 ? d6 : 0);
+}
+
+/** Zaps one Black ICE down to 0 REZ (the server's default target without an `iceId`), with NET Actions to spare. */
+export async function zapDown(service: NetrunningService, dataDir: string, campaignId: string, iceId?: string): Promise<NetrunState> {
+  await updateJson<WorldState>(
+    path.join(dataDir, 'campaigns', campaignId, 'world-state.json'), // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture: temp DATA_DIR and a generated id
+    (state) => {
+      const run = state.netrun_state!;
+      const floors = run.floors.map((f) => ({ ...f, ice: f.ice.map((ic) => ({ ...ic, rez: { ...ic.rez, current: Math.min(1, ic.rez.current) } })) }));
+      return { ...state, netrun_state: { ...run, floors, net_actions_remaining: run.net_actions_per_turn } };
+    },
+    {} as WorldState,
+    dataDir,
+  );
+  const result = await service.attackICE(campaignId, 'zap', iceId, seesItComing());
+  if (result.ice_status !== 'derezzed') throw new Error(`zapDown missed: ${result.log}`);
+  return result.netrun;
+}
+
 const BLANK: NetFloor[] = ['0', '1', '2'].map((level) => ({ level, floor_type: 'empty', description: '[EXAMPLE] Floor', ice: [] }));
 
 /**

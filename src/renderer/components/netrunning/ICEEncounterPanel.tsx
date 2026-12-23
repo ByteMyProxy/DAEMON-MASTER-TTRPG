@@ -2,7 +2,11 @@ import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import type { PlayerRollBlock } from '@shared/types/chat'
-import { NETRUN_ERRORS, attackerReady } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { iceAttackProblem } from '@shared/netrunning/programEffects'
+import { getProgramByName } from '@shared/data/GameDataLoader'
+import { useCampaignStore } from '@/state/campaignStore'
+import { useCatalogStore } from '@/state/catalogStore'
 import { RollFeedback } from './RollFeedback'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
@@ -50,41 +54,36 @@ function classifyIce(type: string): string {
 }
 
 export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, lastRoll }: ICEEncounterPanelProps) {
-  const { state } = useNetrunningStore()
+  const { state, fightIce, loading } = useNetrunningStore()
+  const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
+  useCatalogStore((c) => c.snapshotVersion) // the attack rules read the catalog
   const roll = useInterfaceRollStore((s) => s.roll)
-  const busy = useInterfaceRollStore((s) => s.busy)
+  const rolling = useInterfaceRollStore((s) => s.busy)
+  const busy = rolling || loading
   const error = useInterfaceRollStore((s) => (s.errorFor === 'ice' ? s.error : null))
   const [showAttackerPicker, setShowAttackerPicker] = useState(false)
 
-  const availableAttackers = (state?.programs ?? []).filter(attackerReady)
+  const programs = state?.programs ?? []
+  const available = programs.filter((p) => iceAttackProblem(p, getProgramByName) === null)
+  const attackers = programs.filter((p) => p.type === 'attacker')
+  const noAttacker = available.length > 0 ? null
+    : attackers.length === 0 ? 'No Attacker in the deck.'
+    : iceAttackProblem(attackers[0], getProgramByName)
+  const atkOf = (p: ActiveProgram) => getProgramByName(p.name)?.stats?.atk ?? 0
 
-  function executeAttack(program: ActiveProgram | null) {
+  function fight(using: ActiveProgram | 'zap') {
     setShowAttackerPicker(false)
-    const atkBonus = program?.rez_cost ?? 0
-    const programSuffix = program ? ` [${program.name}]` : ''
-    void roll('ice', {
-      label: `Attack vs ${ice?.name ?? 'ICE'} DEF${programSuffix}`,
-      rank: interfaceRank,
-      program: { name: program?.name, bonus: atkBonus },
-    })
+    if (campaignId && ice) void fightIce(campaignId, using, ice)
   }
 
   function handleAttackClick() {
-    if (availableAttackers.length > 1) {
-      setShowAttackerPicker((s) => !s)
-    } else {
-      executeAttack(availableAttackers[0] ?? null)
-    }
+    if (available.length > 1) setShowAttackerPicker((s) => !s)
+    else if (available[0]) fight(available[0])
   }
 
-  function handleCombatAction(action: 'defend' | 'slide') {
-    const labels = {
-      defend: `Defend vs ${ice?.name ?? 'ICE'} ATK`,
-      slide: `Slide vs ${ice?.name ?? 'ICE'} PER`,
-    }
-    void roll('ice', { label: labels[action], rank: interfaceRank })
-    // Slide is now GM-driven (same pipeline as Attack/Defend):
-    // player sends the roll card to the GM, GM emits the ice_combat fence, backend resolves.
+  // The player sends the roll card and the GM's ice_combat fence resolves it (the server takes it over in #572)
+  function handleSlide() {
+    void roll('ice', { label: `Slide vs ${ice?.name ?? 'ICE'} PER`, rank: interfaceRank })
   }
 
   return (
@@ -173,51 +172,43 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                       <div className="text-[9px] text-[#FF2040]/70 tracking-[0.15em] uppercase font-['Rajdhani',sans-serif] mb-0.5">
                         Select Program
                       </div>
-                      {availableAttackers.map((p: ActiveProgram) => (
+                      {available.map((p) => (
                         <button
                           key={p.id}
-                          onClick={() => executeAttack(p)}
+                          onClick={() => fight(p)}
                           disabled={busy || spent}
                           className="disabled:opacity-50 py-1 px-1.5 text-[10px] text-left font-semibold tracking-[0.08em] border border-[#FF2040]/40 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/10 transition-colors font-['Rajdhani',sans-serif] flex justify-between items-center"
                         >
                           <span>{p.name}</span>
-                          <span className="text-[9px] text-[#FF2040]/50">ATK +{p.rez_cost ?? 0}</span>
+                          <span className="text-[9px] text-[#FF2040]/50">ATK +{atkOf(p)}</span>
                         </button>
                       ))}
-                      <button
-                        onClick={() => executeAttack(null)}
-                        disabled={busy || spent}
-                        className="disabled:opacity-50 text-[9px] text-[#4A7A9A] hover:text-[#8BBFD4] transition-colors font-['Rajdhani',sans-serif] text-left pt-0.5"
-                      >
-                        No program
-                      </button>
                     </div>
                   ) : (
                     <button
                       onClick={handleAttackClick}
-                      disabled={busy || spent}
-                      title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
+                      disabled={busy || spent || noAttacker !== null}
+                      title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : noAttacker ?? undefined}
                       className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/10 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/20 transition-colors font-['Rajdhani',sans-serif]"
                     >
                       <div>Attack</div>
                       <div className="text-[9px] text-[#FF2040]/60 font-normal">
-                        {availableAttackers.length === 1
-                          ? `+${availableAttackers[0].rez_cost ?? 0} vs DEF+d10`
-                          : 'Interface vs DEF+d10'}
+                        {available.length === 1 ? `${available[0].name} +${atkOf(available[0])}` : available.length > 1 ? 'Pick a program' : 'No program ready'}
                       </div>
                     </button>
                   )}
                   <button
-                    onClick={() => handleCombatAction('defend')}
-                    disabled={busy}
+                    onClick={() => fight('zap')}
+                    disabled={busy || spent}
+                    title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
                     className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors font-['Rajdhani',sans-serif]"
                   >
-                    <div>Defend</div>
-                    <div className="text-[9px] text-[#00BFFF]/60 font-normal">Interface vs ATK+d10</div>
+                    <div>Zap</div>
+                    <div className="text-[9px] text-[#00BFFF]/60 font-normal">1d6 REZ, no program</div>
                   </button>
                   <button
                     disabled={slideBlocked || busy}
-                    onClick={() => !slideBlocked && handleCombatAction('slide')}
+                    onClick={() => !slideBlocked && handleSlide()}
                     className={`py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] ${
                       slideBlocked
                         ? 'border border-[#FF6B00]/20 text-[#FF6B00]/30 cursor-not-allowed'
@@ -230,21 +221,19 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                     </div>
                   </button>
                 </div>
-                {isPursuing && (
-                  <div className="text-[10px] text-[#4A7A9A] font-['JetBrains_Mono',monospace] text-center">
-                    ICE attacks automatically at end of turn
-                  </div>
-                )}
+                <div className="text-[10px] text-[#4A7A9A] font-['JetBrains_Mono',monospace] text-center">
+                  It attacks by itself at the start of every Round
+                </div>
               </div>
             )
           })()}
 
           {error && <div role="alert" className="mb-2 text-[11px] text-[#FF2040]">{error}</div>}
-
-          {/* Roll feedback */}
-          <RollFeedback block={lastRoll} />
         </div>
       )}
+
+      {/* Stays after the roll that took the last ICE out */}
+      {lastRoll && <div className="px-3 pb-3"><RollFeedback block={lastRoll} /></div>}
     </motion.div>
   )
 }

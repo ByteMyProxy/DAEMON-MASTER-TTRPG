@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { NetrunningService, NO_CHARACTER_HP_LOG } from './NetrunningService.js';
 import { CombatService } from '../combat/CombatService.js';
-import { freshDive } from './__fixtures__/dive.js';
+import { freshDive, strikes } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -88,16 +88,15 @@ async function dive(type: ICEType, overrides: Partial<CyberpunkCharacter> = {}):
   return campaign.id;
 }
 
-/** A failed defend (player total 0) with the ICE's d10 first, then the hit's dice. */
-const failDefend = (id: string, dice: number[]) => service.resolveICEEncounter(id, 'defend', undefined, 0, seq([1, ...dice]));
+/** The ICE's Turn, and it hits: the runner's d10, the ICE's d10, then the dice of its effect. */
+const iceHits = (id: string, dice: number[]) => service.endTurn(id, seq([2, 9, ...dice]));
 
 const hpOf = (ws: WorldState) => ws.character!.hp!.current;
 
 describe('Black ICE brain damage is saved HP (#472)', () => {
-  it('a failed defend vs Hellhound (2d6 = 7): HP 23 for a fresh instance and combat status; tally +7; SP 11', async () => {
+  it('a Hellhound hit (2d6 = 7): HP 23 for a fresh instance and combat status; tally +7; SP 11', async () => {
     const id = await dive('hellhound');
-    const res = await failDefend(id, [3, 4]);
-    expect(res.damage).toBe(7);
+    await iceHits(id, [3, 4]);
 
     const fresh = new NetrunningService(db, campaignManager, mockLLMClient, gameData, dir);
     expect((await fresh.getNetrunStatus(id))?.brain_damage).toBe(7);
@@ -112,7 +111,7 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
   ] as const)('%s lowers HP by exactly the tally increase', async (type, dice, expected) => {
     const id = await dive(type);
     const before = read(id);
-    await failDefend(id, [...dice]);
+    await iceHits(id, [...dice]);
     const after = read(id);
     expect(after.netrun_state.brain_damage - before.netrun_state.brain_damage).toBe(expected);
     expect(hpOf(before) - hpOf(after)).toBe(Math.min(expected, hpOf(before)));
@@ -124,16 +123,16 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
     const armor: ActiveProgram = { name: SYN_PROGRAM_DEFENDER.name, type: 'defender', active: false, status: 'rezzed', rez: { current: 7, max: 7 } };
     ws.netrun_state.programs = [...ws.netrun_state.programs, armor];
     write(id, ws);
-    await failDefend(id, [2, 3, 4]); // 9 - 2 = 7
+    await iceHits(id, [2, 3, 4]); // 9 - 2 = 7
     const after = read(id);
     expect(after.netrun_state.brain_damage).toBe(7);
     expect(hpOf(after)).toBe(23);
-    expect(after.netrun_state.encounter_log.at(-1)).toBe(`${SYN_PROGRAM_DEFENDER.name} absorbs 2 brain damage (9 → 7)`);
+    expect(after.netrun_state.encounter_log.at(-2)).toContain(`${SYN_PROGRAM_DEFENDER.name} absorbs 2 brain damage (9 → 7)`);
   });
 
   it('brain damage on a Mortally Wounded netrunner: HP 0, no injury, penalty unchanged', async () => {
     const id = await dive('kraken', { hp: { current: 0, max: 40 }, death_save_penalty: 2 });
-    await failDefend(id, [2, 3, 4]);
+    await iceHits(id, [2, 3, 4]);
     const c = read(id).character!;
     expect(c.hp!.current).toBe(0);
     expect(c.critical_injuries).toEqual([]);
@@ -142,7 +141,7 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
 
   it('a stabilized netrunner hit for 3 loses stabilized', async () => {
     const id = await dive('raven', { stabilized: true });
-    await failDefend(id, [3]);
+    await iceHits(id, [3]);
     const c = read(id).character!;
     expect(c.hp!.current).toBe(27);
     expect(c.stabilized).toBeUndefined();
@@ -153,7 +152,7 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
     const ws = read(id);
     ws.netrun_state.brain_damage = 995;
     write(id, ws);
-    await failDefend(id, [3, 4]);
+    await iceHits(id, [3, 4]);
     const after = read(id);
     expect(after.netrun_state.brain_damage).toBe(1000);
     expect(hpOf(after)).toBe(23);
@@ -164,7 +163,7 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
     const ws = read(id);
     ws.character = null;
     write(id, ws);
-    await failDefend(id, [4]);
+    await iceHits(id, [4]);
     const after = read(id);
     expect(after.character).toBeNull();
     expect(after.netrun_state.brain_damage).toBe(4);
@@ -176,7 +175,7 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
     const before = fs.readFileSync(wsPath(id), 'utf-8');
     vi.spyOn(service as unknown as { validateAndWrite: (s: WorldState) => WorldState }, 'validateAndWrite')
       .mockImplementation(() => { throw new ValidationError('[EXAMPLE] injected'); });
-    await expect(failDefend(id, [3, 4])).rejects.toThrow('[EXAMPLE] injected');
+    await expect(iceHits(id, [3, 4])).rejects.toThrow('[EXAMPLE] injected');
     expect(fs.readFileSync(wsPath(id), 'utf-8')).toBe(before);
   });
 });
@@ -201,7 +200,7 @@ describe('cyberdeck fire and pursuers are saved HP (#472)', () => {
     ws.netrun_state.status_effects = [fire(2)];
     write(id, ws);
     const before = read(id);
-    await service.endTurn(id);
+    await service.endTurn(id, strikes());
     const after = read(id);
     const tally = after.netrun_state.brain_damage - before.netrun_state.brain_damage;
     expect(tally).toBeGreaterThanOrEqual(3); // fire 2 + 1d6
@@ -252,9 +251,9 @@ describe('Interface rolls made by the server (#652)', () => {
 
   it.each([['unwounded', 40, 11], ['Seriously Wounded', 10, 9], ['Mortally Wounded', 0, 7]])(
     'attack and slide without a client total, %s: rank 6 + d10 5 + wound', async (_name, hp, total) => {
-      const attack = await service.resolveICEEncounter(await ranked(hp), 'attack', undefined, undefined, seq([1, 5]));
+      const attack = await service.attackICE(await ranked(hp), 'zap', undefined, seq([5, 1, 3]));
       expect(attack.playerTotal).toBe(total);
-      const slide = await service.resolveICEEncounter(await ranked(hp), 'slide', undefined, undefined, seq([5, 1]));
+      const slide = await service.slidePastICE(await ranked(hp), undefined, seq([5, 1]));
       expect(slide.playerTotal).toBe(total);
     });
 
@@ -263,24 +262,13 @@ describe('Interface rolls made by the server (#652)', () => {
     const ws = read(id);
     ws.character = null;
     write(id, ws);
-    const r = await service.resolveICEEncounter(id, 'attack', undefined, undefined, seq([1, 5]));
+    const r = await service.attackICE(id, 'zap', undefined, seq([5, 1, 3]));
     expect(r.playerTotal).toBe(11);
-  });
-
-  it('player damage is applied as reported, over 30 too', async () => {
-    const id = await ranked(40);
-    const rez = () => read(id).netrun_state.floors[0].ice[0].rez.current as number;
-    const full = rez();
-    await service.resolveICEEncounter(id, 'damage', undefined, full - 1);
-    expect(rez()).toBe(1);
-    const big = await service.resolveICEEncounter(id, 'damage', undefined, 45);
-    expect(big).toMatchObject({ damage: 45, ice_status: 'derezzed' });
-    expect(rez()).toBe(0);
   });
 
   it('a slide total below 0 is logged as rolled', async () => {
     const id = await ranked(40);
-    const r = await service.resolveICEEncounter(id, 'slide', undefined, -3, seq([1]));
+    const r = await service.slidePastICE(id, -3, seq([1]));
     expect(r.playerTotal).toBe(-3);
     expect(read(id).netrun_state.encounter_log.at(-1)).toContain('SLIDE: Rolled -3');
   });

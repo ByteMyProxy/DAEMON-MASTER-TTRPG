@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { programModifiers, rollPercentileBlock, rollRawDice } from './diceClient';
-import { validateRequestModifiers } from '@shared/dice/modifiers';
+import { rollPercentileBlock, rollRawDice } from './diceClient';
 import { ROLL_EXPRESSION_RE as EXPR_RE } from '@shared/dice/expression';
 import type { RngFn } from '@shared/dice/index.js';
 
@@ -11,25 +10,6 @@ function seq(values: number[]): RngFn {
     return values[i++];
   };
 }
-
-describe('programModifiers (#468, #652)', () => {
-  it('no program or a zero bonus gives no term', () => {
-    expect(programModifiers(undefined, 0)).toEqual([]);
-    expect(programModifiers('[EXAMPLE] Booster', 0)).toEqual([]);
-    expect(programModifiers('[EXAMPLE] Booster', Number.NaN)).toEqual([]);
-  });
-
-  it('a bonus is one program term; a missing name reads Program', () => {
-    expect(programModifiers('Speedy Gonzalvez', 2)).toEqual([{ source: 'program', label: 'Speedy Gonzalvez', value: 2 }]);
-    expect(programModifiers(undefined, 2)).toEqual([{ source: 'program', label: 'Program', value: 2 }]);
-  });
-
-  it('a bonus over 10 is split so the server accepts it and the sum is kept', () => {
-    expect(programModifiers('[EXAMPLE] Big', 12).map((t) => t.value)).toEqual([10, 2]);
-    expect(programModifiers('[EXAMPLE] Big', 20).map((t) => t.value)).toEqual([10, 10]);
-    expect(validateRequestModifiers(programModifiers('[EXAMPLE] Big', 20), { allowProgram: true })).toHaveLength(2);
-  });
-});
 
 describe('rollRawDice / rollPercentileBlock (#471)', () => {
   function counted(values: number[]): { rng: RngFn; calls: () => number } {

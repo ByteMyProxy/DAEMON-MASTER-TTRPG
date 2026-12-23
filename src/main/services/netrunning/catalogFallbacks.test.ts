@@ -129,7 +129,7 @@ describe('deriveActivePrograms', () => {
 
   it("['Sword','Ghost','Zetatech']", () => {
     expect(deriveActivePrograms(['Sword', 'Ghost', 'Zetatech'], n => catalog.get(n))).toEqual({
-      programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez_cost: 1, rez: null, slots: 1, status: 'ready' }],
+      programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez: null, slots: 1, status: 'ready' }],
       unknown: 1,
     });
   });
@@ -146,7 +146,7 @@ describe('deriveActivePrograms', () => {
   it('a #258 example (template) program is not loaded: it counts as unknown', () => {
     const example: NetrunnerProgram = { name: '[EXAMPLE] Program', type: 'attacker', cost: 50, slot_cost: 1, stats: { atk: 2, def: 0, rez: 0 }, source: 'template' };
     expect(deriveActivePrograms(['[EXAMPLE] Program', 'Sword'], n => (n === 'Sword' ? sword : example))).toEqual({
-      programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez_cost: 1, rez: null, slots: 1, status: 'ready' }],
+      programs: [{ id: 'p1', name: 'Sword', type: 'attacker', active: false, rez: null, slots: 1, status: 'ready' }],
       unknown: 1,
     });
   });

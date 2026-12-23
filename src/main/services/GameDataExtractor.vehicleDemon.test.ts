@@ -222,6 +222,6 @@ describe('#476 Demon table', () => {
     const a = deriveActivePrograms(['Gremlin'], () => base);
     const b = deriveActivePrograms(['Gremlin'], () => withStats);
     expect(b).toEqual(a);
-    expect(b.programs[0]).toMatchObject({ type: 'attacker', rez_cost: 0, rez: null, slots: 1 });
+    expect(b.programs[0]).toMatchObject({ type: 'attacker', rez: null, slots: 1 });
   });
 });

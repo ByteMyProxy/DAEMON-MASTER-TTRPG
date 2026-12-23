@@ -11,7 +11,7 @@ import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { writeJsonAtomic, readJson } from '../../utils/json.js';
 import { NETRUN_ERRORS, netActionsForRank } from '../../../shared/netrunning/rules.js';
-import { SYN_PROGRAM_CYBERDECK, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_CYBERDECK, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { WorldState } from '../../../shared/types/session.js';
 
 let dir: string;
@@ -133,10 +133,12 @@ describe('who can jack in', () => {
 
 describe('every NET Action spends one and is refused at zero', () => {
   const booster = { name: '[EXAMPLE] Boost', type: 'booster' as const, active: false, status: 'ready' as const };
+  const attacker = { name: SYN_PROGRAM_ATTACKER_SIMPLE.name, type: 'attacker' as const, active: false, status: 'ready' as const };
   const actions: [string, (id: string) => Promise<unknown>][] = [
-    ['attack', (id) => service.resolveICEEncounter(id, 'attack', undefined, 12)],
-    ['slide', (id) => service.resolveICEEncounter(id, 'slide', undefined, 12)],
-    ...['interface_check', 'backdoor', 'eye-dee', 'virus', 'zap', 'pathfinder', 'cloak', 'control']
+    ['attack with a program', (id) => service.attackICE(id, { name: attacker.name })],
+    ['Zap', (id) => service.attackICE(id, 'zap')],
+    ['slide', (id) => service.slidePastICE(id, 12)],
+    ...['interface_check', 'backdoor', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control']
       .map((a): [string, (id: string) => Promise<unknown>] => [a, (id) => service.resolveInterfaceAbility(id, a, 12, 10)]),
     ['activate a program', (id) => service.rezzProgram(id, { name: booster.name })],
     ['safe Jack Out', (id) => service.jackOutSafe(id)],
@@ -145,7 +147,7 @@ describe('every NET Action spends one and is refused at zero', () => {
     const { id } = await campaign();
     await service.jackIn(id, 'net');
     const ws = await readJson<WorldState>(wsPath(id), {} as WorldState, dir);
-    ws.netrun_state!.programs = [booster];
+    ws.netrun_state!.programs = [booster, attacker];
     ws.netrun_state!.net_actions_remaining = remaining;
     await writeJsonAtomic(wsPath(id), ws, dir);
     return id;
@@ -162,10 +164,8 @@ describe('every NET Action spends one and is refused at zero', () => {
     expect(await run(none)).toEqual(before);
   });
 
-  it('defending and an unsafe Jack Out are free', async () => {
+  it('an unsafe Jack Out is free', async () => {
     const id = await ready(0);
-    await service.resolveICEEncounter(id, 'defend', undefined, 60);
-    expect((await run(id))?.net_actions_remaining).toBe(0);
     expect((await service.jackOutUnsafe(id)).active).toBe(false);
   });
 });
