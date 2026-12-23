@@ -55,9 +55,11 @@ export function boosterTerms(programs: readonly ActiveProgram[] | undefined, tar
     const term = terms.get(key) ?? { source: 'program' as const, label: p.name, value: 0, copies: 0 };
     terms.set(key, { ...term, value: term.value + boost.value, copies: term.copies + 1 });
   }
-  return [...terms.values()].map(({ copies, label, value, source }) => ({
-    source, label: cleanModifierLabel(copies > 1 ? `${label} x${copies}` : label) ?? 'Program', value: Math.min(VALUE_MAX, value),
-  }));
+  // One term holds at most 10, so a bigger stack is split, never cut
+  return [...terms.values()].flatMap(({ copies, label, value, source }) =>
+    Array.from({ length: Math.ceil(value / VALUE_MAX) }, (_, i) => ({
+      source, label: cleanModifierLabel(copies > 1 ? `${label} x${copies}` : label) ?? 'Program', value: Math.min(VALUE_MAX, value - i * VALUE_MAX),
+    })));
 }
 
 /** The running program that lowers brain damage, if any. Only one copy runs at a time; the best one counts. */

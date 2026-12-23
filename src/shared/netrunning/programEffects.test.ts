@@ -28,9 +28,11 @@ describe('boosterTerms', () => {
     for (const off of ['ready', 'derezzed', 'destroyed'] as const) expect(boosterTerms([prog(name, off)], target, lookup)).toEqual([]);
   });
 
-  it('two copies stack into one named term; a sum over 10 is cut to the most one term takes', () => {
+  it('two copies stack into one named term; a sum over 10 is split into terms, never cut', () => {
     expect(boosterTerms([prog('Sprint'), prog('Sprint'), prog('Sprint', 'ready')], 'speed', lookup)).toEqual([{ source: 'program', label: 'Sprint x2', value: 6 }]);
-    expect(boosterTerms([1, 2, 3, 4].map(() => prog('Sprint')), 'speed', lookup)).toEqual([{ source: 'program', label: 'Sprint x4', value: 10 }]);
+    expect(boosterTerms([1, 2, 3, 4].map(() => prog('Sprint')), 'speed', lookup)).toEqual([
+      { source: 'program', label: 'Sprint x4', value: 10 }, { source: 'program', label: 'Sprint x4', value: 2 },
+    ]);
   });
 
   it('no programs and a program the catalog lacks give nothing', () => {
