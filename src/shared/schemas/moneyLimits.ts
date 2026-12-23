@@ -14,6 +14,8 @@ export const FASHION_BUDGET = 800;
 export const CREATION_ERRORS = {
   BUDGET: 'Creation budget exceeded',
   TOO_MANY_ITEMS: 'Too many creation items',
+  /** #480: STATs, skills or the starting Role Ability rank outside the creation limits (`creationProblems`). */
+  RULES: 'Character breaks the creation rules',
 } as const;
 
 /** Most inventory rows one character creation may seed (#474 review: attachments expand to one row per unit). */

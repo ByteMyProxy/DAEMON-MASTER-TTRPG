@@ -8,6 +8,7 @@ import {
 } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { WizardState } from './wizardState';
 import { initialWizardState } from './wizardState';
+import { legalBuild, legalStats } from '@shared/data/__fixtures__/legalCharacter';
 
 // ── getAffordabilityVariant ─────────────────────────────────────────────────
 
@@ -32,8 +33,11 @@ describe('getAffordabilityVariant', () => {
 
 // ── computeEquipmentBudget — catalog pricing (#473) ───────────────────────
 
+/** The wizard's start with STATs, skills and rank that pass the creation limits (#480). */
+const NEW_CHARACTER = { ...initialWizardState.character, name: '[EXAMPLE] Vex', role: 'Solo' as const, ...legalBuild() };
+
 function makeState(overrides: Partial<WizardState> = {}): WizardState {
-  return { ...initialWizardState, ...overrides };
+  return { ...initialWizardState, character: NEW_CHARACTER, ...overrides };
 }
 
 // The shared synthetic catalog (invented rows only, writeSyntheticCore's SYNTHETIC_CORE), hydrated as the snapshot.
@@ -41,7 +45,7 @@ const SYN_SNAPSHOT = {
   gear: SYNTHETIC_CORE.gear, programs: SYNTHETIC_CORE.programs, fashion: SYNTHETIC_CORE.fashion,
   weapons: SYNTHETIC_CORE.weapons, armor: SYNTHETIC_CORE.armor, cyberware: SYNTHETIC_CORE.cyberware,
 };
-const withGear = (gear: WizardState['character']['gear']) => makeState({ character: { ...initialWizardState.character, gear } });
+const withGear = (gear: WizardState['character']['gear']) => makeState({ character: { ...NEW_CHARACTER, gear } });
 
 describe('computeEquipmentBudget — catalog pricing (#473)', () => {
   beforeEach(() => {
@@ -71,7 +75,7 @@ describe('computeEquipmentBudget — catalog pricing (#473)', () => {
 
   it('programs are priced from the catalog; Program gear rows are skipped (counted via programSelections)', () => {
     const state = makeState({
-      character: { ...initialWizardState.character, gear: [{ name: 'Glimmerscan', cost: 1, category: 'Program' }] },
+      character: { ...NEW_CHARACTER, gear: [{ name: 'Glimmerscan', cost: 1, category: 'Program' }] },
       programSelections: [{ name: 'Glimmerscan', cost: 1, type: 'booster', slot_cost: 1 }],
     });
     expect(computeEquipmentBudget(state).spent).toBe(SYN_PROGRAM_BOOSTER.cost);
@@ -85,7 +89,7 @@ describe('computeEquipmentBudget — catalog pricing (#473)', () => {
   it('one mixed-case name per bucket is priced like the catalog row', () => {
     const state = makeState({
       character: {
-        ...initialWizardState.character,
+        ...NEW_CHARACTER,
         gear: [{ name: 'pOCKET lAMP', cost: 0, category: 'Tools' }],
         weapons: [{ name: SYN_WEAPON_PISTOL.name.toUpperCase(), type: 'ranged', damage: '1d6', equipped: true }],
         cyberware: [{ name: SYN_CYBER_FOUNDATION.name.toLowerCase(), type: 'neuralware', humanity_cost: 0 }],
@@ -114,7 +118,7 @@ describe('computeEquipmentBudget — catalog pricing (#473)', () => {
     expect(findCatalogByName(SYNTHETIC_CORE.cyberware, fullwidth)?.name).toBe(SYN_CYBER_FOUNDATION.name);
     for (const name of [`${SYN_CYBER_FOUNDATION.name} `, fullwidth]) {
       const state = makeState({
-        character: { ...initialWizardState.character, cyberware: [{ name, type: 'neuralware', humanity_cost: 0, active: true }] },
+        character: { ...NEW_CHARACTER, cyberware: [{ name, type: 'neuralware', humanity_cost: 0, active: true }] },
       });
       expect(computeEquipmentBudget(state)).toEqual({ spent: SYN_CYBER_FOUNDATION.cost, fashionSpent: 0, unpriced: 0 });
     }
@@ -246,7 +250,7 @@ describe('budget overruns block Finish in create mode only (#473)', () => {
     setCatalogSnapshot({});
   });
   const over = (o: Partial<WizardState> = {}) => makeState({
-    character: { ...initialWizardState.character, gear: [{ name: PRICEY.name, cost: 0, category: 'Tools' }] },
+    character: { ...NEW_CHARACTER, gear: [{ name: PRICEY.name, cost: 0, category: 'Tools' }] },
     ...o,
   });
   const budgetWarnings = (state: WizardState) => checkCompliance(state).filter(w => w.field.endsWith('Budget'));
@@ -280,7 +284,7 @@ describe('buildCharacter — gear and fashion', () => {
   it('serialises GearItem entries into gear array', () => {
     const state = makeState({
       character: {
-        ...initialWizardState.character,
+        ...NEW_CHARACTER,
         gear: [{ name: 'Grappling Hook', cost: 80, category: 'gear' }],
       },
     });
@@ -299,7 +303,7 @@ describe('buildCharacter — gear and fashion', () => {
   it('excludes Program GearItems from gear when programSelections handles them', () => {
     const state = makeState({
       character: {
-        ...initialWizardState.character,
+        ...NEW_CHARACTER,
         gear: [{ name: 'Sword & Shield', cost: 500, category: 'Program' }],
       },
       programSelections: [{ name: 'Sword & Shield', cost: 500, type: 'attacker', slot_cost: 1 }],
@@ -330,7 +334,7 @@ describe('buildCharacter — gear and fashion', () => {
     setCatalogSnapshot({ gear: SYNTHETIC_CORE.gear });
     const state = makeState({
       character: {
-        ...initialWizardState.character,
+        ...NEW_CHARACTER,
         gear: [{ name: SYN_GEAR_2.name, cost: 1, category: 'Tools' }],
       },
     });
@@ -381,7 +385,7 @@ const SOLO_EXAMPLE: CharacterSkill[] = [
 ];
 
 function stateWithSkills(skills: CharacterSkill[]): WizardState {
-  return { ...initialWizardState, character: { ...initialWizardState.character, skills } };
+  return { ...initialWizardState, character: { ...NEW_CHARACTER, skills } };
 }
 function skillWarnings(skills: CharacterSkill[]) {
   return checkCompliance(stateWithSkills(skills)).filter(w => w.field === 'skills' || w.field.startsWith('skills.'));
@@ -419,34 +423,56 @@ describe('skillCreationCost (Complete Package)', () => {
   });
 
   it('13 basics at 2 and nothing else => 26, under by 60', () => {
-    const skills = BASIC_SKILLS.map(s => ({ ...s }));
+    const skills = [...BASIC_SKILLS.map(s => ({ ...s })), { ...CULTURAL_LANGUAGE }];
     expect(skillCreationCost(skills)).toBe(26);
     const w = skillWarnings(skills);
     expect(w).toHaveLength(1);
     expect(w[0].message).toContain('under by 60');
-    expect(w[0].severity).toBe('warning');
+    expect(w[0].severity).toBe('error');
   });
 
-  it('a total over 86 warns "over by N" (legacy characters edited under the new math)', () => {
+  it('a total over 86 is "over by N"', () => {
     const w = skillWarnings([...SOLO_EXAMPLE, sk('Martial Arts', 1)]);
     expect(w.map(x => x.message).join('\n')).toContain('over by 2');
   });
 
-  it('basic skill at 1 => minimum warning', () => {
+  it('basic skill at 1 => minimum error', () => {
     const skills = SOLO_EXAMPLE.map(s => (s.name === 'Concentration' ? sk('Concentration', 1) : s));
     expect(skillWarnings(skills).some(w => w.field === 'skills.Concentration' && w.message.includes('below minimum (2)'))).toBe(true);
   });
 
-  it('skill at 7 => creation-maximum warning, at 6 => none', () => {
+  it('skill at 7 => creation-maximum error, at 6 => none', () => {
     const at7 = SOLO_EXAMPLE.map(s => (s.name === 'Brawling' ? sk('Brawling', 7) : s));
     expect(skillWarnings(at7).some(w => w.field === 'skills.Brawling' && w.message.includes('exceeds the creation maximum (6)'))).toBe(true);
     expect(skillWarnings(SOLO_EXAMPLE).some(w => w.message.includes('creation maximum'))).toBe(false);
   });
 });
 
+describe('creation limits block Finish for a new character only (#480)', () => {
+  const broken = {
+    character: { ...NEW_CHARACTER, stats: { ...legalStats(), REF: 9 }, skills: [sk('Handgun', 8)], role_ability_rank: 7 },
+  };
+
+  it('a legal new character has nothing to fix', () => {
+    expect(blockingErrors(checkCompliance(makeState()))).toEqual([]);
+  });
+
+  it('a missing name or role blocks Finish (it would be refused, or saved as Solo)', () => {
+    const fields = (over: object) => blockingErrors(checkCompliance(makeState({ character: { ...NEW_CHARACTER, ...over } }))).map((w) => w.field);
+    expect(fields({ name: undefined, role: undefined })).toEqual(['name', 'role']);
+    expect(fields({ name: '  ' })).toEqual(['name']);
+  });
+
+  it('STATs, skills and rank are all errors in create mode, and nothing in edit mode', () => {
+    const fields = blockingErrors(checkCompliance(makeState(broken))).map((w) => w.field);
+    expect(fields).toEqual(expect.arrayContaining(['stats', 'stats.REF', 'skills', 'skills.Handgun', 'skills.Stealth', 'role_ability_rank']));
+    expect(blockingErrors(checkCompliance(makeState({ ...broken, editing: true })))).toEqual([]);
+  });
+});
+
 describe('nextSkillLevel (StepSkills +/- clamp)', () => {
   it('one "-" on a saved Level 8 skill lowers it by one', () => {
-    expect(nextSkillLevel(8, -1, false)).toBe(7);
+    expect(nextSkillLevel(8, -1)).toBe(7);
   });
   it('increments stop at the creation maximum', () => {
     expect(nextSkillLevel(6, 1)).toBe(6);
@@ -456,9 +482,9 @@ describe('nextSkillLevel (StepSkills +/- clamp)', () => {
     expect(nextSkillLevel(8, 1)).toBe(8);
   });
   it('basic skills never go below 2', () => {
-    expect(nextSkillLevel(2, -1, true)).toBe(2);
-    expect(nextSkillLevel(1, -1, false)).toBe(0);
-    expect(nextSkillLevel(0, -1, false)).toBe(0);
+    expect(nextSkillLevel(2, -1, 2)).toBe(2);
+    expect(nextSkillLevel(1, -1)).toBe(0);
+    expect(nextSkillLevel(0, -1)).toBe(0);
   });
 });
 
@@ -512,7 +538,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
   });
 
   it('every purchase is one inventory row; balance = built money = stored money = 2550 - equipment spend', async () => {
-    let s = makeState({ character: { ...initialWizardState.character, name: '[EXAMPLE] Vex', role: 'Netrunner' } });
+    let s = makeState({ character: { ...NEW_CHARACTER, name: '[EXAMPLE] Vex', role: 'Netrunner' } });
     s = wizardReducer(s, { type: 'ADD_WEAPON', weapon: { name: SYN_WEAPON_PISTOL.name, type: 'ranged', damage: '2d6', equipped: true } });
     s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'body', armorName: SYN_BODY_ARMOR.name, sp: SYN_BODY_ARMOR.sp });
     s = wizardReducer(s, { type: 'ADD_GEAR', item: { name: SYN_GEAR.name, cost: SYN_GEAR.cost, category: SYN_GEAR.category } });
@@ -540,7 +566,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
     expect(rows.filter(r => r.item_category === 'programs').every(r => r.equipped === 1)).toBe(true);
   });
   it('parity: a mixed build (cross-bucket gear, shield in the body slot, real shield) is priced alike by wizard and seed', async () => {
-    let s = makeState({ character: { ...initialWizardState.character, name: '[EXAMPLE] Kade', role: 'Solo' } });
+    let s = makeState({ character: { ...NEW_CHARACTER, name: '[EXAMPLE] Kade', role: 'Solo' } });
     s = wizardReducer(s, { type: 'ADD_WEAPON', weapon: { name: SYN_WEAPON_PISTOL.name, type: 'ranged', damage: '2d6', equipped: true } });
     s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'head', armorName: SYN_HEAD_ARMOR.name, sp: SYN_HEAD_ARMOR.sp });
     s = wizardReducer(s, { type: 'SELECT_ARMOR', slot: 'body', armorName: SYN_SHIELD.name, sp: 0 });
@@ -583,7 +609,7 @@ describe('buildCharacter -> CharacterManager.create', () => {
     const cm2 = new CharacterManager(db, inv2);
     setCatalogSnapshot({ ...SYNTHETIC_CORE, ammunition: SYN_AMMO_OVERRIDE });
 
-    let s = makeState({ character: { ...initialWizardState.character, name: '[EXAMPLE] Rook', role: 'Solo' } });
+    let s = makeState({ character: { ...NEW_CHARACTER, name: '[EXAMPLE] Rook', role: 'Solo' } });
     const add = (item: Parameters<typeof wizardReducer>[1] & { type: 'ADD_GEAR' }) => { s = wizardReducer(s, item); };
     // Client costs are 0: only the catalog prices count.
     for (let i = 0; i < 3; i++) add({ type: 'ADD_GEAR', item: { name: SYN_AMMO.name, cost: 0, category: 'Ammunition', ammo_type: 'bullet', quantity: 1 } });
@@ -624,7 +650,7 @@ describe('checkCompliance — cyberware prerequisites (#477)', () => {
   const build = (cyberware: ReturnType<typeof cw>[], stats: Record<string, number> = {}, extra: Partial<WizardState> = {}) =>
     makeState({
       ...extra,
-      character: { ...initialWizardState.character, stats: { ...initialWizardState.character.stats!, ...stats }, cyberware },
+      character: { ...NEW_CHARACTER, stats: legalStats(stats), cyberware },
     });
   const prereq = (ws: ReturnType<typeof checkCompliance>) => ws.filter((w) => w.message === CYBERWARE_PREREQ_ERROR);
 

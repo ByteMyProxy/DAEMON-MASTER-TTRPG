@@ -23,6 +23,7 @@ const savedEnv = vi.hoisted(() => {
 
 import { app, db, gameDataService } from './server.js';
 import { getDataDir } from './utils/dataDir.js';
+import { legalBuild } from '../shared/data/__fixtures__/legalCharacter.js';
 
 const CYBEREYE = {
   name: 'Cybereye', type: 'cyberoptics', cost: 100, install: 'clinic', humanity_loss: '7 (2d6)',
@@ -31,9 +32,9 @@ const CYBEREYE = {
 const coreFile = path.join(getDataDir(), 'expansions', 'cyberpunk-red.json');
 const baseCharacter = {
   name: 'Guarded', role: 'Solo',
-  stats: { INT: 5, REF: 7, DEX: 6, TECH: 5, COOL: 6, WILL: 6, LUCK: 5, MOVE: 5, BODY: 6, EMP: 4 },
+  ...legalBuild({ BODY: 6, EMP: 4 }),
   hp: { current: 35, max: 35 }, humanity: 40,
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
 };
 const CROSS_ORIGIN = { error: 'Cross-origin request rejected' };
 const HOST_NOT_ALLOWED = { error: 'Host not allowed' };

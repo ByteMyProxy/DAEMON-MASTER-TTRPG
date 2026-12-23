@@ -16,14 +16,13 @@ import { useInventoryRows } from '@/lib/useInventoryRows';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
 import { woundState } from '@shared/combat/rules';
 import { snapshotCreationLookup } from '../create/compliance';
+import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 
 interface OverviewTabProps {
   character: CyberpunkCharacter;
   /** The character row whose inventory gives the armor penalty; absent when the campaign has none. */
   characterId?: string;
 }
-
-const STAT_NAMES: (keyof CharacterStats)[] = ['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY', 'EMP'];
 
 function statColor(value: number | undefined): string {
   if (value === undefined) return 'text-[#3a5a6a]';
@@ -104,7 +103,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
         <SectionLabel label="Stats" />
         <div className="px-3 py-2">
           <div className="grid grid-cols-5 gap-1.5">
-            {STAT_NAMES.map((stat) => {
+            {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
               const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity });
               const value = shown.value ?? undefined;

@@ -7,6 +7,7 @@ import {
   SYN_AMMO, SYN_AMMO_OVERRIDE, SYN_ATTACHMENT, SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, synKey, writeSyntheticCore,
 } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { validateCheckout, validateWishlist } from '../../shared/schemas/inventory.js';
+import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -17,9 +18,9 @@ const NONEXISTENT_UUID = '00000000-0000-4000-8000-000000000000';
 const validCharacter = {
   name: 'Market Test',
   role: 'Solo',
-  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
+  ...legalBuild({ BODY: 5, EMP: 5 }),
   hp: { current: 25, max: 25 },
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
 };
 
 // Item of the synthetic Core catalog (#255). Pattern requires lowercase: '^[a-z]+:[a-z0-9 _-]+$'. Lookup is

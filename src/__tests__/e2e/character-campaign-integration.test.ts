@@ -25,6 +25,7 @@ import type { CyberpunkCharacter } from '../../shared/types/character.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { Campaign } from '../../shared/types/campaign.js';
 import type { LibraryCharacter } from '../../shared/types/character.js';
+import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 // Set test environment to prevent server from listening
 process.env.NODE_ENV = 'test';
@@ -42,12 +43,8 @@ let inventoryService: InventoryService;
 const createValidCharacter = (): CyberpunkCharacter => ({
   name: 'V',
   role: 'Solo',
-  stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 7, BODY: 7, EMP: 5 },
+  ...legalBuild({ BODY: 7, EMP: 5 }),
   hp: { current: 40, max: 40 },
-  skills: [
-    { name: 'Handgun', level: 5, stat: 'REF' },
-    { name: 'Athletics', level: 3, stat: 'DEX' }
-  ],
   cyberware: [
     { name: 'Cybereyes', type: 'neuralware', humanity_cost: 7, active: true }
   ],
@@ -61,6 +58,11 @@ const createValidCharacter = (): CyberpunkCharacter => ({
 async function createTestCharacter(overrides: Partial<CyberpunkCharacter> = {}): Promise<LibraryCharacter> {
   const characterData = { ...createValidCharacter(), ...overrides };
   return await characterManager.create({ data: characterData });
+}
+
+// Helper: A character past the creation limits (#480), stored the way the campaign export route stores one
+async function createAdvancedCharacter(data: CyberpunkCharacter): Promise<LibraryCharacter> {
+  return await characterManager.create({ data }, { seedMoney: 'payload' });
 }
 
 // Helper: Create test campaign via service layer
@@ -181,7 +183,7 @@ describe('Character-Campaign Integration E2E', () => {
         ]
       };
 
-      const character = await createTestCharacter(characterData);
+      const character = await createAdvancedCharacter(characterData);
       const campaign = await createTestCampaign();
 
       await campaignManager.assignCharacter(campaign.id, character.data);
@@ -229,7 +231,7 @@ describe('Character-Campaign Integration E2E', () => {
       expect(exportedCharData).not.toBeNull();
 
       // Create library entry from exported data (new character in same test's DB instance)
-      const libraryChar = await characterManager.create({ data: exportedCharData! });
+      const libraryChar = await createAdvancedCharacter(exportedCharData!);
 
       // Verify mutations were preserved in export
       expect(libraryChar.data.hp.current).toBe(20);
@@ -243,7 +245,7 @@ describe('Character-Campaign Integration E2E', () => {
       expect(originalFetched).not.toBeNull();
       if (originalFetched) {
         expect(originalFetched.data.hp.current).toBe(40); // Original HP
-        expect(originalFetched.data.skills).toHaveLength(2); // Original skills count
+        expect(originalFetched.data.skills).toEqual(originalChar.data.skills); // Original skills
       }
     });
 
@@ -279,7 +281,7 @@ describe('Character-Campaign Integration E2E', () => {
         ]
       };
 
-      const character = await createTestCharacter(complexChar);
+      const character = await createAdvancedCharacter(complexChar);
       const campaign = await createTestCampaign();
 
       await campaignManager.assignCharacter(campaign.id, character.data);
@@ -294,7 +296,7 @@ describe('Character-Campaign Integration E2E', () => {
       const exportedData = await campaignManager.exportCharacter(campaign.id);
       expect(exportedData).not.toBeNull();
 
-      const exported = await characterManager.create({ data: exportedData! });
+      const exported = await createAdvancedCharacter(exportedData!);
 
       // Verify all complex fields preserved
       expect(exported.data.hp.current).toBe(10);
@@ -369,7 +371,7 @@ describe('Character-Campaign Integration E2E', () => {
         weapons: []
       };
 
-      const character = await createTestCharacter(minimalChar);
+      const character = await createAdvancedCharacter(minimalChar);
       const campaign = await createTestCampaign();
 
       await campaignManager.assignCharacter(campaign.id, character.data);

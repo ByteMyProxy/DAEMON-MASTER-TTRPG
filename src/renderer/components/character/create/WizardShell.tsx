@@ -96,41 +96,30 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
       dispatch({ type: 'SET_CHARACTER', character: { stats: newStats } });
     } else if (state.step === 2) {
       // Skills step
-      const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks);
+      const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
       dispatch({ type: 'SET_CHARACTER', character: { skills: newSkills } });
     }
-  }, [state.step, state.character.stats, state.character.skills, state.locks]);
+  }, [state.step, state.character.stats, state.character.skills, state.locks, state.editing]);
 
   const handleRandomizeAll = useCallback(() => {
     const newStats = randomizeStats(state.character.stats ?? {}, state.locks);
-    const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks);
+    const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
     dispatch({ type: 'SET_CHARACTER', character: { stats: newStats, skills: newSkills } });
-  }, [state.character.stats, state.character.skills, state.locks]);
+  }, [state.character.stats, state.character.skills, state.locks, state.editing]);
 
   const handleClearStep = useCallback(() => {
     dispatch({ type: 'CLEAR_STEP', step: state.step });
   }, [state.step]);
 
   const handleFinish = useCallback(() => {
-    // #473: a create-mode budget overrun is refused by the server too; Finish stays blocked and opens the panel.
-    if (blockingErrors(warnings).length > 0) {
-      setWarningsOpen(true);
-      return;
-    }
-    const activeWarnings = warnings.filter((w) => w.severity === 'warning');
-    if (activeWarnings.length > 0) {
-      const msg = activeWarnings.map((w) => `\u2022 ${w.message}`).join('\n');
-      if (!window.confirm(`${activeWarnings.length} compliance warning(s):\n\n${msg}\n\nCreate character anyway?`)) {
-        return;
-      }
-    }
+    // The server refuses the same problems (#473, #480); the button is disabled too.
+    if (blockingErrors(warnings).length > 0) return;
     onComplete(buildCharacter(state));
   }, [state, onComplete, warnings]);
 
   const isLastStep = state.step === STEP_COUNT - 1;
   const isFirstStep = state.step === 0;
   const errorCount = blockingErrors(warnings).length;
-  const warningCount = warnings.filter((w) => w.severity === 'warning').length + errorCount;
 
   const stepProps: StepProps = { state, dispatch, warnings };
   const isPurchaseStep = state.step === 3 || state.step === 4 || state.step === 5;
@@ -176,14 +165,14 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
             </Button>
           )}
         </div>
-        {warningCount > 0 && (
+        {errorCount > 0 && (
           <button
             onClick={() => setWarningsOpen(!warningsOpen)}
             className="flex items-center gap-1 text-sm text-yellow-400 hover:text-yellow-300 transition-colors"
           >
             <AlertTriangle className="w-4 h-4" />
             <Badge variant="outline" className="border-yellow-400 text-yellow-400">
-              {warningCount}
+              {errorCount}
             </Badge>
             {warningsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
@@ -226,6 +215,7 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
           {isLastStep ? (
             <Button
               onClick={handleFinish}
+              disabled={errorCount > 0}
               className="bg-neon-cyan text-void hover:bg-neon-cyan/80 font-bold"
             >
               {editMode ? 'Save Changes' : 'Create Character'}

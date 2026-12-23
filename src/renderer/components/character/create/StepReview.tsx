@@ -10,6 +10,7 @@ import {
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
   severityTextClass,
+  blockingErrors,
 } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
 import { STAT_NAMES } from './wizardState';
@@ -61,6 +62,8 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
       ? (state.character.armor as CharacterArmor)
       : null;
 
+  const problems = blockingErrors(warnings).length;
+
   const goToStep = (step: number) => dispatch({ type: 'SET_STEP', step });
   // #658: purchases are read-only when editing, so their sections have no Edit button.
   const editPurchases = (step: number) => (state.editing ? undefined : () => goToStep(step));
@@ -94,7 +97,7 @@ export function StepReview({ state, dispatch, warnings }: StepProps) {
         <div className="rounded-none border border-yellow-400/50 bg-yellow-400/5 p-3 space-y-1">
           <h3 className="text-sm font-semibold text-yellow-400 mb-2">
             <AlertTriangle className="w-4 h-4 inline mr-1" />
-            {warnings.length} Compliance {warnings.length === 1 ? 'Warning' : 'Warnings'}
+            {problems > 0 ? `${problems} to fix before you can finish` : 'Notes'}
           </h3>
           {warnings.map((w, i) => (
             <div key={i} className="flex items-start gap-2 text-sm">

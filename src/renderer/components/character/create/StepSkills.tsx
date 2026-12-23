@@ -13,6 +13,7 @@ import {
   getSkillCostMultiplier,
   nextSkillLevel,
 } from './wizardState';
+import { creationSkillFloor } from '@shared/data/creationRules';
 import { SKILL_POINTS_TOTAL, skillCreationCost } from './compliance';
 import { mergeSkills, needsFullSkillList } from './mergeSkills';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
@@ -261,7 +262,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
     const skill = mergedSkills.find((s) => s.name === skillName);
     if (!skill) return;
 
-    const newLevel = nextSkillLevel(skill.level, delta, BASIC_SKILL_NAMES.has(skillName));
+    const newLevel = nextSkillLevel(skill.level, delta, creationSkillFloor(skillName));
 
     dispatch({ type: 'SET_SKILL', name: skillName, level: newLevel, stat: skill.stat });
   };
@@ -270,8 +271,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   const isCulturalLanguage = (name: string) => name === CULTURAL_LANGUAGE.name;
 
   const canDecrement = (skill: CharacterSkill) => {
-    const minLevel = isBasicSkill(skill.name) ? 2 : 0;
-    return skill.level > minLevel && !isFieldLocked(state, skill.name);
+    return skill.level > creationSkillFloor(skill.name) && !isFieldLocked(state, skill.name);
   };
 
   const canIncrement = (skill: CharacterSkill) => {
@@ -364,11 +364,6 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
           </div>
           <span className="text-xs text-text-muted">Max level {CREATION_MAX_SKILL_LEVEL} at creation</span>
         </div>
-        {pointsRemaining < 0 && (
-          <p className="text-xs text-warning">
-            Created with the old rules: reduce skills to fit {SKILL_POINTS_TOTAL}
-          </p>
-        )}
 
         {/* Compliance Badge */}
         <ComplianceBadge warnings={warnings} field="skills" />
@@ -455,7 +450,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
                             )}
                             {isCulturalLanguage(skill.name) && (
                               <Badge variant="outline" className="text-xs flex-shrink-0 text-neon-green border-neon-green/50">
-                                Free
+                                {CULTURAL_LANGUAGE.level} levels free
                               </Badge>
                             )}
                             {getSkillCostMultiplier(skill.name) === 2 && (
@@ -492,32 +487,25 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
 
                           {/* Controls */}
                           <div className="flex items-center gap-1">
-                            {isCulturalLanguage(skill.name) ? (
-                              // Fixed at Level 4 during creation: no +/- controls
-                              <span className="w-[60px]" />
-                            ) : (
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => handleSkillChange(skill.name, -1)}
-                                  disabled={!canDecrement(skill)}
-                                  className="h-7 w-7 p-0"
-                                >
-                                  <Minus className="w-3 h-3" />
-                                </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleSkillChange(skill.name, -1)}
+                              disabled={!canDecrement(skill)}
+                              className="h-7 w-7 p-0"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </Button>
 
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => handleSkillChange(skill.name, 1)}
-                                  disabled={!canIncrement(skill)}
-                                  className="h-7 w-7 p-0"
-                                >
-                                  <Plus className="w-3 h-3" />
-                                </Button>
-                              </>
-                            )}
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleSkillChange(skill.name, 1)}
+                              disabled={!canIncrement(skill)}
+                              className="h-7 w-7 p-0"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </Button>
 
                             <LockToggle
                               locked={isFieldLocked(state, skill.name)}

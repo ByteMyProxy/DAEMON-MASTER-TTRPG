@@ -10,6 +10,10 @@ import type {
 import { getNetrunnerPrograms, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
+import { CHARACTER_STATS } from '@shared/data/catalogGuards';
+import {
+  BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, creationSkillFloor,
+} from '@shared/data/creationRules';
 
 /** #477: at most this many names of a re-key list are applied (the component builds them, capped the same). */
 const REKEY_LIST_MAX = 20;
@@ -85,44 +89,20 @@ export type WizardAction =
   | { type: 'SET_SOURCEBOOK_FILTER'; filter: 'all' | string }
   | { type: 'CLEAR_STEP'; step: number };
 
-export const BASIC_SKILLS: CharacterSkill[] = [
-  { name: 'Athletics', level: 2, stat: 'DEX' },
-  { name: 'Brawling', level: 2, stat: 'DEX' },
-  { name: 'Concentration', level: 2, stat: 'WILL' },
-  { name: 'Conversation', level: 2, stat: 'EMP' },
-  { name: 'Education', level: 2, stat: 'INT' },
-  { name: 'Evasion', level: 2, stat: 'DEX' },
-  { name: 'First Aid', level: 2, stat: 'TECH' },
-  { name: 'Human Perception', level: 2, stat: 'EMP' },
-  { name: 'Language (Streetslang)', level: 2, stat: 'INT' },
-  { name: 'Local Expert (Your Home)', level: 2, stat: 'INT' },
-  { name: 'Perception', level: 2, stat: 'INT' },
-  { name: 'Persuasion', level: 2, stat: 'COOL' },
-  { name: 'Stealth', level: 2, stat: 'DEX' },
-];
+export { BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL };
 
 export const BASIC_SKILL_NAMES = new Set(BASIC_SKILLS.map((s) => s.name));
-
-/** Free Language from Cultural Origin: 4 Levels at no cost, fixed in the wizard (Complete Package). */
-export const CULTURAL_LANGUAGE: Readonly<CharacterSkill> = Object.freeze({
-  name: 'Language (Based on Cultural Origin)',
-  level: 4,
-  stat: 'INT',
-});
-
-/** No skill higher than Level 6 at character creation (wizard only; IP improvement goes to 10). */
-export const CREATION_MAX_SKILL_LEVEL = 6;
 
 /** Creation skill-point multiplier, catalog-driven ((x2) skills cost 2 points per level). */
 export { getSkillCostMultiplier };
 
 /**
  * Next level for a StepSkills +/- click. Increments stop at the creation maximum but never
- * lower a saved higher level; decrements go down one level, not below the minimum.
+ * lower a saved higher level; decrements go down one level, not below `floor` (`creationSkillFloor`).
  */
-export function nextSkillLevel(level: number, delta: number, basic = false): number {
+export function nextSkillLevel(level: number, delta: number, floor = 0): number {
   if (delta > 0) return Math.max(level, Math.min(CREATION_MAX_SKILL_LEVEL, level + 1));
-  if (delta < 0) return Math.max(basic ? 2 : 0, level - 1);
+  if (delta < 0) return Math.max(floor, level - 1);
   return level;
 }
 
@@ -138,18 +118,7 @@ const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
   'armor', 'money', 'lifepath', 'role_ability_rank',
 ]);
 
-export const STAT_NAMES: (keyof CharacterStats)[] = [
-  'INT',
-  'REF',
-  'DEX',
-  'TECH',
-  'COOL',
-  'WILL',
-  'LUCK',
-  'MOVE',
-  'BODY',
-  'EMP',
-];
+export const STAT_NAMES: readonly (keyof CharacterStats)[] = CHARACTER_STATS;
 
 export const STEP_COUNT = 7;
 
@@ -173,7 +142,7 @@ export const initialWizardState: WizardState = {
     cyberware: [],
     gear: [],
     money: 2550,
-    role_ability_rank: 4,
+    role_ability_rank: CREATION_ROLE_RANK,
   },
   locks: {},
   method: 'complete-package',
@@ -508,7 +477,7 @@ export function wizardReducer(
           return { ...state, character: char };
         }
         case 1: {
-          // Stats: reset unlocked stats to minimum (2) and clear role ability rank
+          // Stats: reset unlocked stats to minimum (2); a new character's rank is fixed, a saved one keeps its own
           const clearedStats = { ...state.character.stats } as CharacterStats;
           for (const statName of STAT_NAMES) {
             if (!state.locks[statName]) {
@@ -520,16 +489,15 @@ export function wizardReducer(
             character: {
               ...state.character,
               stats: clearedStats,
-              role_ability_rank: state.locks['role_ability_rank'] ? state.character.role_ability_rank : undefined,
+              role_ability_rank: state.editing ? state.character.role_ability_rank : CREATION_ROLE_RANK,
             },
           };
         }
         case 2: {
-          // Skills: reset unlocked skills to baseline; the free cultural language stays as is
+          // Skills: reset unlocked skills to their creation floor; editing keeps a language raised with IP
           const clearedSkills = (state.character.skills || []).map((s) => {
-            if (state.locks[s.name] || s.name === CULTURAL_LANGUAGE.name) return s;
-            const baseline = BASIC_SKILL_NAMES.has(s.name) ? 2 : 0;
-            return { ...s, level: baseline };
+            if (state.locks[s.name] || (state.editing && s.name === CULTURAL_LANGUAGE.name)) return s;
+            return { ...s, level: creationSkillFloor(s.name) };
           });
           return { ...state, character: { ...state.character, skills: clearedSkills } };
         }

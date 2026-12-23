@@ -1,6 +1,7 @@
 import type { WizardState } from './wizardState';
 import type { CharacterStats, CharacterSkill, CyberpunkCharacter, GearItem } from '@shared/types/character';
-import { STAT_NAMES, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, getSkillCostMultiplier } from './wizardState';
+import { getSkillCostMultiplier } from './wizardState';
+import { CREATION_SKILL_POINTS, CREATION_STAT_POINTS, creationProblems, skillPointCost } from '@shared/data/creationRules';
 import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET } from '@shared/schemas/moneyLimits';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
@@ -29,8 +30,8 @@ export function complianceCyberwareLookup(): CyberwareLookup {
 export interface ComplianceWarning {
   field: string;
   message: string;
-  /** `error` blocks Finish (`blockingErrors`); `warning` asks to confirm; `info` never blocks. */
-  severity: 'error' | 'warning' | 'info';
+  /** `error` blocks Finish (`blockingErrors`); `info` never blocks. */
+  severity: 'error' | 'info';
 }
 
 export interface DerivedValues {
@@ -40,8 +41,8 @@ export interface DerivedValues {
   humanity: number;
 }
 
-export const STAT_POINTS_TOTAL = 62;
-export const SKILL_POINTS_TOTAL = 86;
+export const STAT_POINTS_TOTAL = CREATION_STAT_POINTS;
+export const SKILL_POINTS_TOTAL = CREATION_SKILL_POINTS;
 export { EQUIPMENT_BUDGET, FASHION_BUDGET };
 
 /**
@@ -49,10 +50,7 @@ export { EQUIPMENT_BUDGET, FASHION_BUDGET };
  * included (no free baseline); the free cultural language costs nothing up to Level 4.
  */
 export function skillCreationCost(skills: CharacterSkill[]): number {
-  return skills.reduce((sum, s) => {
-    if (s.name === CULTURAL_LANGUAGE.name) return sum + Math.max(0, s.level - CULTURAL_LANGUAGE.level);
-    return sum + s.level * getSkillCostMultiplier(s.name);
-  }, 0);
+  return skillPointCost(skills, getSkillCostMultiplier);
 }
 
 export interface EquipmentBudget {
@@ -212,70 +210,15 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   const warnings: ComplianceWarning[] = [];
   const { character } = state;
   const stats = character.stats;
-  const skills = character.skills ?? [];
 
-  // a) Stats total
-  if (stats) {
-    const statsTotal = STAT_NAMES.reduce((sum, name) => sum + (stats[name] ?? 0), 0);
-    if (statsTotal !== STAT_POINTS_TOTAL) {
-      const diff = Math.abs(statsTotal - STAT_POINTS_TOTAL);
-      const direction = statsTotal > STAT_POINTS_TOTAL ? 'over' : 'under';
-      warnings.push({
-        field: 'stats',
-        message: `Stats total is ${statsTotal}/${STAT_POINTS_TOTAL} (${direction} by ${diff})`,
-        severity: 'warning',
-      });
-    }
+  // The server refuses a nameless character, and `buildCharacter` would save a missing role as Solo.
+  if (!character.name?.trim()) warnings.push({ field: 'name', message: 'Name is required', severity: 'error' });
+  if (!character.role) warnings.push({ field: 'role', message: 'Pick a role', severity: 'error' });
 
-    // b) Stats range
-    for (const statName of STAT_NAMES) {
-      const value = stats[statName] ?? 0;
-      if (value < 2) {
-        warnings.push({
-          field: `stats.${statName}`,
-          message: `${statName} is below minimum (2)`,
-          severity: 'warning',
-        });
-      }
-      if (value > 8) {
-        warnings.push({
-          field: `stats.${statName}`,
-          message: `${statName} exceeds maximum (8)`,
-          severity: 'warning',
-        });
-      }
-    }
-  }
-
-  // c) Skills total (every Level paid, x2 skills cost 2 points per level)
-  const skillPointsUsed = skillCreationCost(skills);
-
-  if (skillPointsUsed !== SKILL_POINTS_TOTAL) {
-    const diff = Math.abs(skillPointsUsed - SKILL_POINTS_TOTAL);
-    const direction = skillPointsUsed > SKILL_POINTS_TOTAL ? 'over' : 'under';
-    warnings.push({
-      field: 'skills',
-      message: `Skill points used: ${skillPointsUsed}/${SKILL_POINTS_TOTAL} (${direction} by ${diff})`,
-      severity: 'warning',
-    });
-  }
-
-  // d) Basic skills minimum (2) and creation maximum (6)
-  for (const skill of skills) {
-    if (BASIC_SKILL_NAMES.has(skill.name) && skill.level < 2) {
-      warnings.push({
-        field: `skills.${skill.name}`,
-        message: `Basic skill ${skill.name} is below minimum (2)`,
-        severity: 'warning',
-      });
-    }
-    if (skill.level > CREATION_MAX_SKILL_LEVEL) {
-      warnings.push({
-        field: `skills.${skill.name}`,
-        message: `${skill.name} exceeds the creation maximum (${CREATION_MAX_SKILL_LEVEL})`,
-        severity: 'warning',
-      });
-    }
+  // a-d) #480: the creation limits (STATs, skills, starting rank), the same check as the server. A new character only:
+  // editing a saved one keeps the advancement rules.
+  if (!state.editing) {
+    for (const p of creationProblems(character, getSkillCostMultiplier)) warnings.push({ ...p, severity: 'error' });
   }
 
   // e) HP override
@@ -363,13 +306,12 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   return warnings;
 }
 
-/** Text colour of a compliance message: errors red, warnings yellow, info cyan. */
+/** Text colour of a compliance message: errors red, info cyan. */
 export function severityTextClass(severity: ComplianceWarning['severity']): string {
-  if (severity === 'error') return 'text-danger';
-  return severity === 'warning' ? 'text-yellow-400' : 'text-neon-cyan';
+  return severity === 'error' ? 'text-danger' : 'text-neon-cyan';
 }
 
-/** #473: the warnings that block Finish (create-mode budget overruns). */
+/** The problems that block Finish (creation limits #480, purchases #473). */
 export function blockingErrors(warnings: readonly ComplianceWarning[]): ComplianceWarning[] {
   return warnings.filter((w) => w.severity === 'error');
 }

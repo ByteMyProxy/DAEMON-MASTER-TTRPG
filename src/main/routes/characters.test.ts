@@ -5,15 +5,15 @@ import path from 'path';
 import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
 
 const validCharacter = {
   name: 'V',
   role: 'Solo',
-  stats: { INT: 6, REF: 8, DEX: 7, TECH: 5, COOL: 6, WILL: 5, LUCK: 4, MOVE: 7, BODY: 7, EMP: 5 },
+  ...legalBuild({ BODY: 7, EMP: 5 }),
   hp: { current: 40, max: 40 },
-  skills: [],
   cyberware: [],
   gear: [],
   weapons: [],
@@ -171,13 +171,15 @@ describe('Character Library API - combat fields (#259)', () => {
     expect((await create({ name: 'StabBad', stabilized: 'yes' })).status).toBe(400);
   });
 
-  it('a saved character with a Level 8 skill is created and read back unchanged (no creation cap)', async () => {
-    const skills = [{ name: 'Handgun', level: 8, stat: 'REF' }];
-    const res = await create({ name: 'Veteran', skills });
-    expect(res.status).toBe(201);
-    const read = await request(app).get(`/api/characters/${res.body.id}`);
+  it('a saved character may go past the creation limits (IP advancement): PUT and read back unchanged', async () => {
+    const created = await create({ name: 'Veteran' });
+    expect(created.status).toBe(201);
+    const advanced = { skills: [{ name: 'Handgun', level: 8, stat: 'REF' }], role_ability_rank: 5 };
+    const put = await request(app).put(`/api/characters/${created.body.id}`).send({ data: { ...created.body.data, ...advanced } });
+    expect(put.status).toBe(200);
+    const read = await request(app).get(`/api/characters/${created.body.id}`);
     expect(read.status).toBe(200);
-    expect(read.body.data.skills).toEqual(skills);
+    expect(read.body.data).toMatchObject(advanced);
   });
 });
 
@@ -310,5 +312,71 @@ describe('Character Library API - server-priced creation (#473)', () => {
       .prepare("SELECT quantity, purchase_price, item_category FROM character_inventory WHERE item_key = 'ammunition:Practice Rounds'")
       .get() as { quantity: number; purchase_price: number; item_category: string } | undefined;
     expect(row).toEqual({ quantity: 3, purchase_price: 10, item_category: 'ammunition' });
+  });
+});
+
+// #480 (Core PDF p.43, p.79, p.91): a new character must fit the creation limits. Synthetic (x2) skill row.
+describe('Character Library API - creation limits (#480)', () => {
+  const dir = path.join(getDataDir(), 'expansions');
+  const count = () => (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM characters').get() as { n: number }).n;
+  const { role_ability_rank: _rank, ...noRank } = validCharacter;
+  /** legalSkills with one row changed; `null` removes it. */
+  const skills = (name: string, level: number | null) =>
+    legalSkills().flatMap((s) => (s.name !== name ? [s] : level === null ? [] : [{ ...s, level }]));
+  const LANGUAGE = 'Language (Based on Cultural Origin)';
+
+  beforeAll(() => {
+    writeSyntheticCore(dir, {
+      skills: [...SYNTHETIC_CORE.skills, { name: 'Martial Arts', stat: 'DEX', category: 'fighting', description: '[EXAMPLE]', cost_multiplier: 2 }],
+    });
+    gameDataService.reloadGameData();
+  });
+  afterAll(() => {
+    fs.rmSync(path.join(dir, 'cyberpunk-red.json'), { force: true });
+    gameDataService.reloadGameData();
+  });
+
+  it('a legal character is created', async () => {
+    expect((await request(app).post('/api/characters').send({ data: validCharacter })).status).toBe(201);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a STAT under the floor', { stats: legalStats({ LUCK: 1 }) }],
+    ['a STAT over the ceiling', { stats: legalStats({ REF: 9 }) }],
+    ['a STAT total of 61', { stats: { ...legalStats({ LUCK: 5 }), LUCK: 4 } }],
+    ['a STAT total of 63', { stats: { ...legalStats({ LUCK: 5 }), LUCK: 6 } }],
+    ['no stats', { stats: undefined }],
+    ['a skill over the cap', { skills: skills('Handgun', 7) }],
+    ['a Basic Skill under the floor', { skills: skills('Stealth', 1) }],
+    ['a missing Basic Skill', { skills: skills('Stealth', null) }],
+    ['85 skill points', { skills: skills('Shoulder Arms', 1) }],
+    ['87 skill points', { skills: skills('Shoulder Arms', 3) }],
+    ['no skills', { skills: [] }],
+    ['the free language missing', { skills: skills(LANGUAGE, null) }],
+    ['an (x2) skill paid once', { skills: [...skills('Shoulder Arms', null), { name: 'Martial Arts (Karate)', level: 2, stat: 'DEX' }] }],
+    ['an (x2) skill under a name that hides its price', {
+      skills: [...skills('Shoulder Arms', null), { name: 'Martial Arts (Kung.Fu)', level: 2, stat: 'DEX' }],
+    }],
+    ['starting rank 5', { role_ability_rank: 5 }],
+    ['starting rank 3', { role_ability_rank: 3 }],
+  ])('%s -> the fixed 400, nothing stored', async (_label, broken) => {
+    const before = count();
+    const res = await request(app).post('/api/characters').send({ data: { ...validCharacter, ...broken } });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Character breaks the creation rules');
+    expect(count()).toBe(before);
+  });
+
+  it('a missing starting rank -> the fixed 400', async () => {
+    const res = await request(app).post('/api/characters').send({ data: noRank });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Character breaks the creation rules');
+  });
+
+  it('an (x2) skill paid twice and a raised free language are legal', async () => {
+    const paid = [...skills('Shoulder Arms', null), { name: 'Martial Arts (Karate)', level: 1, stat: 'DEX' }];
+    expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: paid } })).status).toBe(201);
+    const fluent = skills('Shoulder Arms', null).map((s) => (s.name === LANGUAGE ? { ...s, level: 6 } : s));
+    expect((await request(app).post('/api/characters').send({ data: { ...validCharacter, skills: fluent } })).status).toBe(201);
   });
 });

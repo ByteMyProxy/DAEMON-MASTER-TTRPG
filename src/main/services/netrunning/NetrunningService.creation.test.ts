@@ -22,6 +22,7 @@ import {
   SYNTHETIC_CORE, SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_CYBERDECK, SYN_PROGRAM_DEFENDER,
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { legalBuild } from '../../../shared/data/__fixtures__/legalCharacter.js';
 
 const SPARE_DECK = { ...SYN_PROGRAM_CYBERDECK, name: '[EXAMPLE] Spare Deck', effect: 'A second synthetic deck.' };
 const FLOORS: NetFloor[] = [{ level: '0', floor_type: 'empty', description: 'Entry node', ice: [] }];
@@ -59,8 +60,8 @@ afterEach(() => {
 
 const makeChar = (o: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
   name: '[EXAMPLE] Vex', role: 'Netrunner',
-  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
-  hp: { current: 25, max: 25 }, skills: [], cyberware: [], gear: [], weapons: [],
+  ...legalBuild({ BODY: 5, EMP: 5 }),
+  hp: { current: 25, max: 25 }, cyberware: [], gear: [], weapons: [],
   ...o,
 });
 const program = (name: string) => ({ name, cost: 0, category: 'Program' });

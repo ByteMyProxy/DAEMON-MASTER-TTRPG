@@ -14,6 +14,7 @@ import { CharacterManager } from '../character/CharacterManager.js';
 import { ValidationError } from '../../../shared/errors.js';
 import { isShield } from '../../../shared/data/shields.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { legalBuild } from '../../../shared/data/__fixtures__/legalCharacter.js';
 
 const SHIELD = { name: 'Bulletproof Shield', hp: 10, covers: ['body'], penalty: 0, cost: 100, availability: 'premium' };
 const BODY_ARMOR = { name: 'Light Armorjack', sp: 11, covers: ['body'], penalty: 0, cost: 100, availability: 'premium' };
@@ -27,9 +28,9 @@ let svc: InventoryService;
 const makeChar = (overrides: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
   name: 'Test',
   role: 'Solo',
-  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
+  ...legalBuild({ BODY: 5, EMP: 5 }),
   hp: { current: 25, max: 25 },
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
   ...overrides,
 });
 

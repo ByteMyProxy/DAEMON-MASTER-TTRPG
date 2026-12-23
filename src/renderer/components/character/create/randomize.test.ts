@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { randomizeSkills } from './randomize';
+import { randomizeSkills, randomizeStats } from './randomize';
 import { skillCreationCost } from './compliance';
 import { mergeSkills } from './mergeSkills';
 import { initialWizardState, BASIC_SKILL_NAMES, CULTURAL_LANGUAGE } from './wizardState';
-import { setCatalogSnapshot, getSkills } from '@shared/data/GameDataLoader';
+import { creationProblems } from '@shared/data/creationRules';
+import { setCatalogSnapshot, getSkills, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
 import type { CharacterSkill } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
 
@@ -37,7 +38,8 @@ describe('randomizeSkills (Complete Package, 86 points)', () => {
     setCatalogSnapshot({ skills: SKILL_CATALOG });
   });
 
-  it('spends exactly 86 points every run, basics >= 2, nothing above 6, cultural language stays 4', () => {
+  it('spends exactly 86 points every run, basics >= 2, nothing above 6, the language raised in some run', () => {
+    const languageLevels = new Set<number>();
     for (let i = 0; i < RUNS; i++) {
       const result = randomizeSkills(fullList(), {});
       expect(skillCreationCost(result)).toBe(86);
@@ -45,8 +47,9 @@ describe('randomizeSkills (Complete Package, 86 points)', () => {
         if (BASIC_SKILL_NAMES.has(s.name)) expect(s.level).toBeGreaterThanOrEqual(2);
         expect(s.level).toBeLessThanOrEqual(6);
       }
-      expect(result.find(s => s.name === CULTURAL_NAME)?.level).toBe(4);
+      languageLevels.add(result.find(s => s.name === CULTURAL_NAME)!.level);
     }
+    expect([...languageLevels].sort()).toEqual([4, 5, 6]);
   });
 
   it('resets unlocked basics to 2 and others to 0 before distributing', () => {
@@ -88,5 +91,36 @@ describe('randomizeSkills (Complete Package, 86 points)', () => {
     for (let i = 0; i < RUNS; i++) {
       expect(skillCreationCost(randomizeSkills(fullList(), {}))).toBe(86);
     }
+  });
+});
+
+describe('the randomizers pass the creation limits (#480)', () => {
+  beforeAll(() => {
+    setCatalogSnapshot({ skills: SKILL_CATALOG });
+  });
+  const problems = (stats: unknown, skills: unknown) =>
+    creationProblems({ stats, skills, role_ability_rank: 4 }, getSkillCostMultiplier);
+
+  it('every run without locks, and with locks that leave a legal total', () => {
+    for (let i = 0; i < RUNS; i++) {
+      expect(problems(randomizeStats({}, {}), randomizeSkills(fullList(), {}))).toEqual([]);
+      const stats = randomizeStats({ REF: 8, EMP: 3 }, { REF: true, EMP: true });
+      expect(stats).toMatchObject({ REF: 8, EMP: 3 });
+      const skills = randomizeSkills(fullList().map(s => (s.name === CULTURAL_NAME ? { ...s, level: 5 } : s)), { [CULTURAL_NAME]: true });
+      expect(skills.find(s => s.name === CULTURAL_NAME)?.level).toBe(5);
+      expect(problems(stats, skills)).toEqual([]);
+    }
+  });
+
+  it('locks that allow no legal total are kept and reported', () => {
+    const low = Object.fromEntries(['INT', 'REF', 'DEX', 'TECH', 'COOL', 'WILL', 'LUCK', 'MOVE', 'BODY'].map(s => [s, 2]));
+    const stats = randomizeStats(low, Object.fromEntries(Object.keys(low).map(s => [s, true])));
+    expect(stats).toEqual({ ...low, EMP: 8 });
+    expect(problems(stats, randomizeSkills(fullList(), {})).map(p => p.field)).toEqual(['stats']);
+  });
+
+  it('edit mode leaves a language raised with IP alone', () => {
+    const raised = fullList().map(s => (s.name === CULTURAL_NAME ? { ...s, level: 8 } : s));
+    expect(randomizeSkills(raised, {}, true).find(s => s.name === CULTURAL_NAME)?.level).toBe(8);
   });
 });

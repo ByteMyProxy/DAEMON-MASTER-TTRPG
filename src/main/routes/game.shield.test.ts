@@ -7,6 +7,7 @@ import path from 'path';
 import { app, gameDataService, inventoryService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
+import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
 
@@ -17,9 +18,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const baseCharacter = {
   name: 'Shield Bearer',
   role: 'Solo',
-  stats: { INT: 5, REF: 7, DEX: 6, TECH: 5, COOL: 6, WILL: 6, LUCK: 5, MOVE: 5, BODY: 6, EMP: 5 },
+  ...legalBuild({ BODY: 6, EMP: 5 }),
   hp: { current: 35, max: 35 },
-  skills: [], cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
 };
 
 beforeAll(() => {

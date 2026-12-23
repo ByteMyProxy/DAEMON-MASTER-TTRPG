@@ -16,6 +16,7 @@ import {
   writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
+import { legalBuild, legalStats } from '../../../shared/data/__fixtures__/legalCharacter.js';
 
 const CRATE = { name: '[EXAMPLE] Cargo Crate', category: 'Tools', cost: 2080, availability: 'luxury', description: 'An invented crate.' };
 const PRICEY = { name: '[EXAMPLE] Gold Lamp', category: 'Tools', cost: 2600, availability: 'luxury', description: 'An invented lamp.' };
@@ -55,8 +56,8 @@ afterEach(() => {
 
 const makeChar = (o: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
   name: '[EXAMPLE] Vex', role: 'Netrunner',
-  stats: { INT: 5, REF: 5, DEX: 5, TECH: 5, COOL: 5, WILL: 5, LUCK: 5, MOVE: 5, BODY: 5, EMP: 5 },
-  hp: { current: 25, max: 25 }, skills: [], cyberware: [], gear: [], weapons: [],
+  ...legalBuild({ BODY: 5, EMP: 5 }),
+  hp: { current: 25, max: 25 }, cyberware: [], gear: [], weapons: [],
   ...o,
 });
 const tool = (name: string, cost = 0) => ({ name, cost, category: 'Tools' });
@@ -312,7 +313,7 @@ describe('seedFromCreation: cyberware STAT minimum (#477, R-S4)', () => {
 
   it('a row without stat_min is unaffected (CharacterManager.create path)', async () => {
     withFrame();
-    const c = await cm.create({ data: makeChar({ stats: { ...makeChar().stats!, BODY: 2 }, cyberware: [{ name: KIT.name, type: 'borgware', humanity_cost: 2, active: true }] }) });
+    const c = await cm.create({ data: makeChar({ stats: legalStats({ BODY: 2 }), cyberware: [{ name: KIT.name, type: 'borgware', humanity_cost: 2, active: true }] }) });
     const kit = inv.getInventory(c.id).find(r => r.item_name === KIT.name)!;
     expect(kit.equipped).toBe(1);
   });
