@@ -241,6 +241,6 @@ describe('tab group persistence', () => {
     const campaignId = '00000000-0000-0000-0000-000000000004'
     const win = { x: 0, y: 0, width: 400, height: 500, minimized: false, maximized: false, snappedTo: null }
     localStorage.setItem(`dm-layout-${campaignId}`, JSON.stringify([{ ...win, componentKey: 'constructor' }, { ...win, componentKey: 'chat' }]))
-    expect(loadLayout(campaignId)?.windows.map((w) => w.componentKey) ?? []).not.toContain('constructor')
+    expect(loadLayout(campaignId)?.windows.map((w) => w.componentKey)).toEqual(['chat'])
   })
 })

@@ -337,7 +337,7 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 
 ## Role templates (`role-templates`, extracted, #484, #485, #486)
 
-**No rows ship.** The STAT tables that the Streetrat and Edgerunner creation methods roll on (Core Rulebook PDF p.74-78) the role skill lists they use (p.87-90) and the starting kits they get (p.99, p.104, p.118) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getRoleTemplates()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+**No rows ship.** The STAT tables that the Streetrat and Edgerunner creation methods roll on (Core Rulebook PDF p.74-78), the role skill lists they use (p.87-90) and the starting kits they get (p.99, p.104, p.118) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getRoleTemplates()` in `GameDataService` (server) and `GameDataLoader` (renderer).
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
