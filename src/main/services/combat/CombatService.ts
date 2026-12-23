@@ -35,7 +35,7 @@ import {
   cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
-import { effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
+import { carriedDamage, effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
 import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
@@ -1225,7 +1225,7 @@ export class CombatService {
           reopened = true;
         } else if (character.stabilized === true) {
           let rate = 0;
-          if (hpBefore < hp.max) {
+          if (hpBefore < hp.max || carriedDamage(character.hp) > 0) {
             const body = this.playerBody(campaignId, state);
             if (body === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING); // #650
             rate = body * (hasEnhancedAntibodies(character) ? 2 : 1);
@@ -1234,9 +1234,9 @@ export class CombatService {
           if (hpAfter !== hpBefore) {
             if (!character.hp) character.hp = { current: 40, max: 40 };
             character.hp.current = hpAfter;
-            healCarried(character.hp, hpBefore + rate - hpAfter); // #487
           }
-          if (hpAfter >= hp.max) delete character.stabilized;
+          if (character.hp) healCarried(character.hp, hpBefore + rate - hpAfter); // #487: also at a lowered maximum
+          if (hpAfter >= hp.max && carriedDamage(character.hp) === 0) delete character.stabilized;
         }
 
         result = { reverted, healed: safeNumber(hpAfter - hpBefore), hp_before: hpBefore, hp_after: hpAfter, reopened, armor_recovered: [] };

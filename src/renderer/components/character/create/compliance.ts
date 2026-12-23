@@ -235,6 +235,9 @@ export function startingMoney(state: WizardState, budget: EquipmentBudget): numb
   return Math.min(remaining, held);
 }
 
+/** Shown beside `getDerivedValues` in edit mode, where installed cyberware and the GM's maximum are not in the build. */
+export const EDIT_DERIVED_NOTE = 'From the STATs alone. Installed cyberware and a GM override are applied when you save.';
+
 /**
  * The values shown while building (#487). `effects`: the BODY implants of the build (`creationBodyEffects`). The server
  * computes the stored ones itself.

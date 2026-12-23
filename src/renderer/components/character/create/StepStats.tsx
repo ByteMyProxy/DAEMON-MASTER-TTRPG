@@ -5,7 +5,7 @@ import { LockToggle } from './LockToggle';
 import { ComplianceBadge } from './ComplianceBadge';
 import { RolledStats } from './RolledStats';
 import { STAT_NAMES, activeGuidedMethod, isFieldLocked } from './wizardState';
-import { creationBodyEffects, getDerivedValues } from './compliance';
+import { creationBodyEffects, EDIT_DERIVED_NOTE, getDerivedValues } from './compliance';
 import { useCatalogStore } from '@/state/catalogStore';
 import { withKit } from './kitState';
 import {
@@ -183,7 +183,7 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
         </div>
         {state.editing && (
           <p className="text-xs text-text-muted mt-3">
-            From the STATs alone. Installed cyberware and a GM override are applied when you save.
+            {EDIT_DERIVED_NOTE}
           </p>
         )}
       </div>

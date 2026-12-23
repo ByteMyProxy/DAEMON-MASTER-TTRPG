@@ -4,6 +4,15 @@ import { useNpcStore } from '@/state/npcStore';
 import { COMPONENT_REGISTRY } from '@/components/layout/componentRegistry';
 import type { ComponentKey } from '@/components/layout/componentRegistry';
 
+/** The decoded link path, or null when its percent-encoding is malformed: GM text must never throw in a render (#704). */
+function decodeLinkPath(path: string): string | null {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+}
+
 // ── EntityAnchor — handles entity:// links injected by entity tokenizer ────
 
 function EntityAnchor({ href, children }: { href?: string; children?: React.ReactNode }) {
@@ -15,14 +24,15 @@ function EntityAnchor({ href, children }: { href?: string; children?: React.Reac
     const rawKey = slash === -1 ? rest : rest.slice(0, slash);
     // Validate componentKey against the registry before opening — prevents an LLM-injected
     // entity:// link from calling openWindow with an arbitrary key.
-    if (!(rawKey in COMPONENT_REGISTRY)) {
+    if (!Object.hasOwn(COMPONENT_REGISTRY, rawKey)) {
       return <span className="text-text-muted">{children}</span>;
     }
     const componentKey = rawKey as ComponentKey;
     // Resolve entity-specific props so the window opens to the correct record.
     const props: Record<string, unknown> = {};
     if (rawKey === 'npc' && slash !== -1) {
-      const name = decodeURIComponent(rest.slice(slash + 1));
+      const name = decodeLinkPath(rest.slice(slash + 1));
+      if (name === null) return <span className="text-text-muted">{children}</span>;
       const npc = npcs.find((n) => n.name.toLowerCase() === name.toLowerCase());
       if (npc) props.npcId = npc.id;
     }

@@ -15,7 +15,7 @@ import { clampSlotCount } from './slotCount';
 type Side = 'left' | 'right';
 type Entry = string | CharacterCyberware;
 
-/** Fixed compliance text for an unmet prerequisite, an over-full natural limb or an over-full cyberlimb (no names). */
+/** Fixed compliance text for an unmet prerequisite, an over-full natural limb or an over-full foundation (no names). */
 export const CYBERWARE_PREREQ_ERROR = 'Cyberware prerequisites or placement not met';
 export const NATURAL_LIMB_FULL_TEXT = 'A natural limb holds only one piece of cyberware';
 export const BORGWARE_STAT_TEXT = 'Needs a higher STAT';
@@ -134,7 +134,8 @@ export function blockReasonText(reason: 'stat' | 'needs'): string {
 
 /**
  * Number of placement/prerequisite problems in a build: each entry with a block reason, each natural limb holding
- * more than one non-standard piece, and each cyberlimb whose children cost more than its capacity.
+ * more than one non-standard piece, and each foundation or chip socket whose options cost more than its capacity (#704:
+ * a starting kit puts its options into a foundation the player had filled).
  */
 export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLookup): number {
   const entries = (state.character.cyberware ?? []).filter(isEntry);
@@ -145,11 +146,15 @@ export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLoo
       if (nonStandardCount(entries, naturalLimbKey(kind, side), lookup) > 1) n += 1;
     }
   }
+  const capacity = new Map<string, number>(); // hosts of one name and side pool their slots, as on the server
   for (const c of entries) {
-    if (c.location === undefined || limbKindOf(c.name) === undefined) continue;
-    const key = `${c.name}:${c.location}`;
-    const children = entries.filter((e) => e.installed_in === key);
-    if (usedSlotsIn(children, lookup) > foundationCapacity(lookup(c.name) ?? { name: c.name })) n += 1;
+    const r = lookup(c.name);
+    if (limbKindOf(c.name) === undefined && r?.foundational !== true && r?.chipware_socket !== true) continue;
+    const key = c.location ? `${c.name}:${c.location}` : c.name;
+    capacity.set(key, (capacity.get(key) ?? 0) + foundationCapacity(r ?? { name: c.name }));
+  }
+  for (const [key, slots] of capacity) {
+    if (usedSlotsIn(entries.filter((e) => e.installed_in === key), lookup) > slots) n += 1;
   }
   return n;
 }

@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { buildCharacter } from './buildCharacter';
 import { checkCompliance, computeEquipmentBudget, KIT_MISSING_TEXT } from './compliance';
+import { CYBERWARE_PREREQ_ERROR } from './cyberwareLimbs';
 import { KitPanel } from './KitPanel';
 import { StepArmor } from './StepArmor';
 import { StepGearWeapons } from './StepGearWeapons';
@@ -174,5 +175,36 @@ describe('starting kit (#486)', () => {
     await show(StepReview, apply(kit, { type: 'ADD_GEAR', item: { name: 'Lead Ammunition', cost: 10, category: 'Ammunition', quantity: 2, ammo_type: 'slug' } }));
     expect(container.textContent).toContain('Lead Ammunition (slug) x2');
     for (const text of ['Training Sidearm', 'Padded Vest', 'Lucky Coin', 'Reflex Tap']) expect(container.textContent).toContain(text);
+  });
+
+  it('going back to the Complete Package drops everything that hung on the kit piece, not only its first level', () => {
+    const SOCKET = { ...SYN_CYBER_OPTION, name: '[EXAMPLE] Shard Socket', chipware_socket: true };
+    const SHARD = { ...SYN_CYBER_OPTION, name: '[EXAMPLE] Shard', requires: SOCKET.name, chipware: true };
+    setCatalogSnapshot({ ...SYNTHETIC_CORE, cyberware: [...SYNTHETIC_CORE.cyberware, SOCKET, SHARD] });
+    const add = (row: typeof SOCKET | typeof SHARD, host: string): Action => ({ type: 'ADD_CYBERWARE', cyberware: cyber(row, { installed_in: host }) });
+    const kit = apply(start('Solo'), add(SOCKET, SYN_CYBER_FOUNDATION.name), add(SHARD, SOCKET.name));
+    expect(names(kit.character.cyberware)).toEqual([SYN_CYBER_FOUNDATION.name, SYN_CYBER_OPTION.name, SOCKET.name, SHARD.name]);
+    expect(names(apply(kit, { type: 'SET_METHOD', method: 'complete-package' }).character.cyberware)).toEqual([]);
+  });
+
+  it('kit options that overfill a foundation the player had filled block Finish', () => {
+    const extra = [1, 2, 3, 4].map((n) => ({ ...SYN_CYBER_OPTION, name: `[EXAMPLE] Tap ${n}` }));
+    setCatalogSnapshot({ ...SYNTHETIC_CORE, cyberware: [...SYNTHETIC_CORE.cyberware, ...extra] });
+    const full = apply(start('Solo', 'complete-package'), { type: 'ADD_CYBERWARE', cyberware: cyber(SYN_CYBER_FOUNDATION) },
+      ...extra.map((r): Action => ({ type: 'ADD_CYBERWARE', cyberware: cyber(r, { installed_in: SYN_CYBER_FOUNDATION.name }) })));
+    const problems = (s: WizardState) => checkCompliance(s).filter((w) => w.severity === 'error' && w.message === CYBERWARE_PREREQ_ERROR).length;
+    expect(problems(full)).toBe(0);
+    const kit = apply(full, { type: 'SET_METHOD', method: 'streetrat' });
+    expect(kit.character.cyberware).toHaveLength(6);
+    expect(problems(kit)).toBe(1);
+    expect(problems(apply(kit, { type: 'REMOVE_CYBERWARE', index: 5 }))).toBe(0);
+  });
+
+  it('the review says what an edited character\'s HP leaves out', async () => {
+    const NOTE = 'From the STATs alone.';
+    await show(StepReview, { ...start('Solo', 'complete-package'), editing: true });
+    expect(container.textContent).toContain(NOTE);
+    await show(StepReview, start('Solo', 'complete-package'));
+    expect(container.textContent).not.toContain(NOTE);
   });
 });

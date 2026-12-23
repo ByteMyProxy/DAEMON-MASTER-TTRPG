@@ -223,8 +223,8 @@ function withOrigin(state: WizardState, origin: CulturalOrigin | undefined): Wiz
 
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
 const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
-  'name', 'role', 'handle', 'stats', 'stat_rank', 'hp', 'humanity',
-  'death_save', 'skills', 'cyberware', 'gear', 'weapons',
+  'name', 'role', 'handle', 'stats', 'stat_rank', 'humanity',
+  'skills', 'cyberware', 'gear', 'weapons',
   'armor', 'money', 'lifepath', 'lifepath_record', 'role_ability_rank',
 ]);
 
@@ -746,9 +746,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       gear: (character.gear || []).filter(g => typeof g === 'string' || g.category !== 'Program'),
       armor: character.armor,
       money: character.money,
-      hp: character.hp,
       humanity: character.humanity,
-      death_save: character.death_save,
       role_ability_rank: character.role_ability_rank,
     },
     locks: {},
