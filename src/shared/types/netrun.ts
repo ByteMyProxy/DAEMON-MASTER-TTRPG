@@ -51,7 +51,7 @@ export interface ActiveProgram {
   name: string;
   type: ProgramType;
   active: boolean;            // legacy, never read: `status` says whether it runs
-  rez_cost?: number;          // kept for backwards compat
+  rez_cost?: number;          // legacy, never read: an Attacker's ATK comes from the catalog (#565)
   rez?: { current: number; max: number } | null;  // Boosters/Defenders track REZ; null for Attackers
   slots?: number;             // 1 for programs, 2 for Black ICE, varies for hardware
   status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';

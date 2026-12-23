@@ -9,7 +9,7 @@ import { updateJson, readJson, writeJsonAtomic, validatePath } from '../../utils
 import { ValidationError, NotFoundError, ConflictError } from '../../../shared/errors.js';
 import { ownedLoadout } from '../../../shared/data/deckLoadout.js';
 import { BLACK_ICE_DATA_MISSING_ERROR, iceStatsComplete, catalogIceStatsComplete } from '../../../shared/data/iceStats.js';
-import { isPursuer, pursuitSummary } from '../../../shared/data/pursuit.js';
+import { pursuitSummary } from '../../../shared/data/pursuit.js';
 import { resolveIceStats, pickUsableIceType, deriveActivePrograms, type IceStatsMode } from './catalogFallbacks.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -17,12 +17,11 @@ import { ICE_STATUSES, ICE_TYPES, ICE_ID_RE } from '../../../shared/types/netrun
 import type { NetFloor, NetrunState, NetStatusEffect, ICENode, NormalizedICENode, ICEStatus, ActiveProgram, FloorType, ICEType, KeyAction, LootEntry, DiveLogEntry, ArchitectureFile, ArchitectureMeta, ArchitectureListEntry } from '../../../shared/types/netrun.js';
 import { hasDangerousKeys } from '../../../shared/schemas/chat.js';
 import type { CyberdeckLoadout } from '../../../shared/types/session.js';
-import { rollPool, rollD10, rollD6, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
-import type { RngFn } from '../../../shared/dice/index.js';
+import { rollPool, rollD10, rollD6, rollDice, checkAgainstDV, defaultRng } from '../../../shared/dice/index.js';
+import type { PoolResult, RngFn } from '../../../shared/dice/index.js';
 import { sumModifiers, type RollModifier } from '../../../shared/dice/modifiers.js';
 import type { GameDataService } from '../GameDataService.js';
-import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
-import { boosterTerms, brainArmor, readProgramEffect } from '../../../shared/netrunning/programEffects.js';
+import { attackDice, boosterTerms, brainArmor, iceAttackProblem, readProgramEffect, type DamageDice } from '../../../shared/netrunning/programEffects.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { CombatService } from '../combat/CombatService.js';
@@ -30,12 +29,32 @@ import { EncounterService } from '../combat/EncounterService.js';
 import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
 import {
-  NETRUN_ERRORS, activationProblem, attackerReady, deactivationProblem, freshForRound, interfaceRank, netActionsForRank,
-  netrunningKit, sameProgram, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
+  NETRUN_ERRORS, activationProblem, deactivationProblem, freshForRound, iceInReach, interfaceRank, netActionsForRank,
+  netrunningKit, pickCopy, spendNetActions, usedCopies, withProgramIds, type KitRow, type ProgramTarget,
 } from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
+
+/** Zap (Core PDF p.202). */
+const ZAP_DICE: DamageDice = { count: 1, sides: 6 };
+
+export interface IceAttackResult {
+  success: boolean;
+  damage?: number;
+  ice_status?: ICEStatus;
+  log: string;
+  iceRoll: number;
+  playerTotal: number;
+  roll: PoolResult & { modifier: number; applied_modifiers: RollModifier[] };
+  netrun: NetrunState;
+}
+
+/** A derezzed node takes its own effects with it, except a burning cyberdeck. Older runs name the node, not its id. */
+function withoutEffectsOf(effects: readonly NetStatusEffect[], ice: ICENode & { id: string }): NetStatusEffect[] {
+  const owned = (s: string) => [ice.id, ice.name].some((k) => s === k || s.startsWith(`${k}:`));
+  return effects.filter((e) => e.type === 'cyberdeck_fire' || !owned(e.source));
+}
 
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
@@ -271,11 +290,6 @@ export class NetrunningService {
     return pursuitSummary(floors).names;
   }
 
-  /** Active nodes flagged as pursuing, in floor order (#369); every one acts at end of turn (RAW, no cap). */
-  private pursuers(floors: NetFloor[]): ICENode[] {
-    return floors.flatMap(f => f.ice).filter(isPursuer);
-  }
-
   /** A normalized node's id; every run-state node has one (normalizeFloors), so a missing id is bad stored state (#395: 409). */
   private nodeId(ice: ICENode): string {
     if (typeof ice.id !== 'string') throw new ConflictError(ICE_NODE_ID_MISSING_ERROR);
@@ -404,30 +418,6 @@ export class NetrunningService {
     }
     return this.normalizeNetrunState(raw as unknown as Record<string, unknown>);
   }
-
-  /**
-   * Rolls damage for an attacker program against an ICE node.
-   * Parses the program's effect field to determine dice: an "<n>d<m> REZ to a Black ICE ... or <n>d<m>" pair, or
-   * "<n>d<m> (REZ|damage) to a Program" (see the regexes below). Returns undefined (never invented dice) when the program is not in
-   * the catalog, is a #258 template row (never rulebook data), or its effect has no damage pattern.
-   */
-  private getDamageExpression(program: NetrunnerProgram | null | undefined, isBlackIce: boolean): string | undefined {
-    if (!program || program.source === 'template') return undefined;
-    const effect = program.effect;
-    if (!effect) return undefined;
-    const dual = effect.match(
-      /(\d+)d(\d+)\s+REZ\s+to\s+a\s+(Black ICE|Non-Black ICE).*?or\s+(\d+)d(\d+)/i
-    );
-    if (dual) {
-      const firstIsBlack = dual[3].toLowerCase() === 'black ice';
-      const [count, sides] = (isBlackIce === firstIsBlack) ? [dual[1], dual[2]] : [dual[4], dual[5]];
-      return `${count}d${sides}`;
-    }
-    const simple = effect.match(/(\d+)d(\d+)\s+(?:REZ|damage)\s+to\s+a\s+Program/i);
-    if (simple) return `${simple[1]}d${simple[2]}`;
-    return undefined;
-  }
-
 
   private generateTemplateLLMResponse(floorCount: number, usable: readonly ICEType[]): NetFloor[] {
     // Template fallback: generate basic floors with ICE
@@ -740,7 +730,7 @@ Return ONLY the JSON array, no markdown fences.`;
         floors: this.withMet(next.floors, id),
         encounter_log: [...next.encounter_log, `AMBUSH: You ${mine} vs ${ice.name} SPD ${theirs} — ${caught ? 'IT STRIKES FIRST' : 'YOU SEE IT COMING'}`],
       };
-      if (caught) next = this.landHit(campaignId, state, next, ice, next.turn_number, undefined, rng).netrun;
+      if (caught) next = this.landHit(campaignId, state, next, ice, next.turn_number, undefined, rng);
     }
     return next;
   }
@@ -757,21 +747,18 @@ Return ONLY the JSON array, no markdown fences.`;
    */
   private landHit(
     campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, turn: number, prefix?: string, rng?: RngFn,
-  ): { netrun: NetrunState; damage: number } {
+  ): NetrunState {
     const hit = this.applyICEHitEffect(ice, netrun.programs, turn, rng);
     const burning = netrun.status_effects.some((e) => e.type === 'cyberdeck_fire');
     const damage = this.hurt(campaignId, state, hit.brainDmg, 'brain', hit.logLines, hit.updatedPrograms);
     return {
-      damage,
-      netrun: {
-        ...netrun,
-        programs: hit.updatedPrograms,
-        brain_damage: NetrunningService.addToTally(netrun.brain_damage, damage),
-        status_effects: mergeHitEffects(netrun.status_effects, burning ? hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire') : hit.statusEffects),
-        encounter_log: [...netrun.encounter_log, ...(prefix === undefined ? hit.logLines : [`${prefix}: ${hit.logLines.join(' | ')}`])],
-        // Giant forces an unsafe jack-out
-        ...(hit.forceJackOut ? this.ended(campaignId) : {}),
-      },
+      ...netrun,
+      programs: hit.updatedPrograms,
+      brain_damage: NetrunningService.addToTally(netrun.brain_damage, damage),
+      status_effects: mergeHitEffects(netrun.status_effects, burning ? hit.statusEffects.filter((e) => e.type !== 'cyberdeck_fire') : hit.statusEffects),
+      encounter_log: [...netrun.encounter_log, ...(prefix === undefined ? hit.logLines : [`${prefix}: ${hit.logLines.join(' | ')}`])],
+      // Giant forces an unsafe jack-out
+      ...(hit.forceJackOut ? this.ended(campaignId) : {}),
     };
   }
 
@@ -931,203 +918,100 @@ Return ONLY the JSON array, no markdown fences.`;
     return { brainDmg: rawBrainDmg, logLines, statusEffects: newStatusEffects, updatedPrograms, forceJackOut };
   }
 
-  async resolveICEEncounter(
-    campaignId: string,
-    action: 'attack' | 'defend' | 'slide' | 'damage',
-    programName?: string,
-    playerRoll?: number,
-    rng?: RngFn
-  ): Promise<{ success: boolean; damage?: number; ice_status?: ICEStatus; log: string; iceRoll: number; playerTotal: number }> {
-    await this.validateCampaign(campaignId);
+  /** The Black ICE an action is aimed at: the named node, else the first one on the floor, else the first pursuer. */
+  private targetIce(netrun: NetrunState, iceId?: string): ICENode & { id: string } {
+    const reach = iceInReach(netrun.floors, netrun.current_floor);
+    const ice = iceId === undefined ? reach[0] : reach.find((i) => i.id === iceId);
+    if (!ice) throw new ConflictError(NETRUN_ERRORS.NO_ICE);
+    if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+    return { ...ice, id: this.nodeId(ice) };
+  }
 
-    const wsPath = this.getWorldStatePath(campaignId);
-    let result: { success: boolean; damage?: number; ice_status?: ICEStatus; log: string; iceRoll: number; playerTotal: number } = {
-      success: false,
-      log: 'No ICE to encounter',
-      iceRoll: 0,
-      playerTotal: 0,
-    };
+  /**
+   * #565: one attack on Black ICE, with a program or as a Zap (Core PDF p.202, p.206). Costs one NET Action. Interface +
+   * the program's ATK + 1d10 against its DEF + 1d10; a tie fails. A hit lowers its REZ at once by the program's own
+   * dice (Zap: 1d6). Everything the attack needs is checked before the first roll.
+   */
+  async attackICE(campaignId: string, using: ProgramTarget | 'zap', iceId?: string, rng?: RngFn): Promise<IceAttackResult> {
+    let result!: Omit<IceAttackResult, 'netrun'>;
+    const netrun = await this.change(campaignId, (run, state) => {
+      const ice = this.targetIce(run, iceId);
+      const problem = (p: ActiveProgram) => iceAttackProblem(p, this.program);
+      const program = using === 'zap' ? null : pickCopy(run.programs, using, problem);
+      if (program === undefined) throw new NotFoundError('Program');
+      const refused = program && problem(program);
+      if (refused) throw new ConflictError(refused);
+      const row = program && this.program(program.name);
+      const dice = program ? attackDice(row, true)! : ZAP_DICE;
+      const spent = this.spend(campaignId, run);
 
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const netrun = this.getNetrun(state);
+      const atk = row?.stats?.atk ?? 0;
+      const terms: RollModifier[] = [
+        ...(program ? (atk === 0 ? [] : [{ source: 'program' as const, label: program.name, value: atk }]) : boosterTerms(run.programs, 'zap', this.program)),
+        ...this.combatService.woundTerms(state),
+      ];
+      const modifier = sumModifiers(terms);
+      const roll = rollPool(0, run.interface_rank, modifier, rng);
+      const iceRoll = ice.def + rollD10(rng);
+      const success = roll.total > iceRoll;
+      const damage = success ? rollDice(dice.count, dice.sides, rng).total : undefined;
+      const left = Math.max(0, ice.rez.current - (damage ?? 0));
+      const derezzed = success && left === 0;
+      const log = `${program ? 'ATTACK' : 'ZAP'}: You ${roll.total}${program ? ` (${program.name})` : ''} vs ${ice.name} DEF ${iceRoll} — `
+        + (success ? `HIT — ${dice.count}d${dice.sides}: ${damage} REZ${derezzed ? ` — ${ice.name} DEREZZED` : `, ${left} left`}` : 'MISS');
+      result = {
+        success, damage, ice_status: derezzed ? 'derezzed' : undefined, log, iceRoll, playerTotal: roll.total,
+        roll: { ...roll, modifier, applied_modifiers: terms },
+      };
 
-        const currentFloor = netrun.floors[netrun.current_floor];
-        const floorActiveIce = currentFloor.ice.find((ice) => ice.status === 'active') ?? null;
+      const floors = run.floors.map((f) => ({
+        ...f,
+        ice: f.ice.map((ic) => ic.id !== ice.id ? ic
+          : { ...ic, rez: { ...ic.rez, current: left }, ...(derezzed ? { status: 'derezzed' as const, pursuing: false } : {}) }),
+      }));
+      return {
+        ...run,
+        ...spent,
+        // An Attacker is used up for the Round, hit or miss
+        programs: run.programs.map((p) => p === program ? this.used({ ...p, status: 'spent' }) : p),
+        floors,
+        pursuing_ice: this.pursuingNames(floors),
+        status_effects: derezzed ? withoutEffectsOf(run.status_effects, ice) : run.status_effects,
+        encounter_log: [...run.encounter_log, log],
+      };
+    });
+    return { ...result, netrun };
+  }
 
-        // Fall back to first pursuing ICE for all actions when no floor ICE is active
-        // (pursuing ICE are valid targets for attack, defend, slide, and damage)
-        const activeIce: ICENode | null = floorActiveIce ?? this.pursuers(netrun.floors)[0] ?? null;
-
-        if (!activeIce) {
-          result = { success: true, log: 'No active ICE on this floor', iceRoll: 0, playerTotal: playerRoll ?? 0 };
-          return state;
-        }
-        if (!iceStatsComplete(activeIce)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
-
-        if (action === 'slide') {
-          const spent = this.spend(campaignId, netrun);
-          // Slide: contested escape — player provides their roll, ICE rolls Speed server-side
-          // Apply slide_penalty (Skunk) to the player's roll
-          const slidePenalty = netrun.status_effects
-            .filter((e) => e.type === 'slide_penalty')
-            .reduce((sum, e) => sum + e.value, 0);
-          const baseTotal = playerRoll ?? this.interfaceRoll(state, netrun, rng);
-          const playerTotal = baseTotal - slidePenalty;
-          const icePerRoll = activeIce.per + rollD10(rng);
-          // Slide: the Netrunner acts and the ICE defends, so a tie fails (Defender wins ties)
-          const success = playerTotal > icePerRoll;
-          const penaltyNote = slidePenalty > 0
-            ? ` (penalties: slide -${slidePenalty})`
-            : '';
-          const log = `SLIDE: Rolled ${playerTotal}${penaltyNote} vs ICE PER ${icePerRoll} — ${success ? 'ESCAPED' : 'CAUGHT'}`;
-          result = { success, log, iceRoll: icePerRoll, playerTotal };
-
-          // CPR RAW: ICE lies in wait exactly where the pursuit ended.
-          // - Pursuing ICE: relocate from its home floor to current floor as 'bypassed'
-          //   (home floor is irrelevant once pursuit started — the ICE is wherever it ended up)
-          // - Floor ICE: mark bypassed in place (it already IS on the current floor)
-          const isPursuingIce = activeIce.pursuing === true;
-          // A slid-past node lies in wait and stops pursuing
-          const bypassedIce: ICENode = { ...activeIce, status: 'bypassed', pursuing: false, met: undefined };
-          const updatedFloors = success
-            ? isPursuingIce
-              ? netrun.floors.map((f, i) => {
-                  const withoutIce = f.ice.filter((ic) => ic !== activeIce);
-                  return i === netrun.current_floor
-                    ? { ...f, ice: [...withoutIce, bypassedIce] }
-                    : { ...f, ice: withoutIce };
-                })
-              : netrun.floors.map((f) => ({
-                  ...f,
-                  ice: f.ice.map((ic) => ic === activeIce ? bypassedIce : ic),
-                }))
-            : netrun.floors;
-          const updatedPursuing = this.pursuingNames(updatedFloors);
-
-          return this.validateAndWrite({
-            ...state,
-            netrun_state: {
-              ...netrun,
-              floors: updatedFloors,
-              pursuing_ice: updatedPursuing,
-              encounter_log: [...netrun.encounter_log, log],
-              ...spent,
-              slide_failed_this_turn: true, // once per turn regardless of outcome (CPR RAW)
-            },
-          });
-        }
-
-        // Damage step: player submits their damage roll total — applied directly to active ICE
-        if (action === 'damage') {
-          const dmg = Math.max(1, playerRoll ?? 1);
-          activeIce.rez.current = Math.max(0, activeIce.rez.current - dmg);
-          let iceStatus: ICEStatus | undefined;
-          let dLog = `DAMAGE: Player dealt ${dmg} REZ to ${activeIce.name}`;
-          let updatedPursuing = netrun.pursuing_ice;
-          let updatedStatusEffects = netrun.status_effects;
-          if (activeIce.rez.current === 0) {
-            activeIce.status = 'derezzed';
-            iceStatus = 'derezzed';
-            dLog += ` — ${activeIce.name} DEREZZED`;
-            // Remove from pursuit
-            activeIce.pursuing = false;
-            updatedPursuing = this.pursuingNames(netrun.floors);
-            // Clear targeting-based status effects from this ICE (slide_penalty, movement_locked, etc.)
-            // but preserve cyberdeck_fire — physical hardware damage that requires a dedicated extinguish action.
-            // Owned = this node's id sources, or (pre-#369 states) the exact legacy name sources.
-            const id = this.nodeId(activeIce);
-            const name = activeIce.name;
-            const owned = (s: string) => s === id || s.startsWith(id + ':') || s === name || s.startsWith(name + ':');
-            updatedStatusEffects = netrun.status_effects.filter(
-              (e) => owned(e.source) ? e.type === 'cyberdeck_fire' : true
-            );
-          }
-          result = { success: true, damage: dmg, ice_status: iceStatus, log: dLog, iceRoll: 0, playerTotal: dmg };
-          return this.validateAndWrite({
-            ...state,
-            netrun_state: {
-              ...netrun,
-              floors: netrun.floors.map((f, i) => i === netrun.current_floor ? currentFloor : f),
-              pursuing_ice: updatedPursuing,
-              status_effects: updatedStatusEffects,
-              encounter_log: [...netrun.encounter_log, dLog],
-            },
-          });
-        }
-
-        // An attack is a NET Action; defending against the ICE's attack is not (Core PDF p.199, p.206)
-        const spent = action === 'attack' ? this.spend(campaignId, netrun) : {};
-        // Opposed roll: player provides Interface total, ICE rolls stat + d10 server-side
-        const iceStat = action === 'attack' ? activeIce.def : activeIce.atk;
-        const iceStatName = action === 'attack' ? 'DEF' : 'ATK';
-        const iceRoll = iceStat + rollD10(rng);
-        const playerTotal = playerRoll ?? this.interfaceRoll(state, netrun, rng);
-        // Defender wins ties: on `attack` the ICE defends (tie fails); on `defend` the Netrunner
-        // is the Defender (tie succeeds).
-        const success = action === 'attack' ? playerTotal > iceRoll : playerTotal >= iceRoll;
-
-        let log = `${action.toUpperCase()}: Player ${playerTotal} vs ICE ${iceStatName} ${iceRoll} — ${success ? 'SUCCESS' : 'FAILED'}`;
-        const iceStatus = activeIce.status;
-        let damage: number | undefined;
-
-        // Resolve attacking program before hit/miss — activation spends it regardless of outcome
-        // (CPR p.201: each program can only be activated once per Meatspace Round)
-        const attackers = action === 'attack' ? netrun.programs.filter(attackerReady) : [];
-        const attackingProgram = programName ? attackers.find((p) => sameProgram(p.name, programName)) : attackers[0];
-        if (action === 'attack' && programName && !attackingProgram) {
-          if (!netrun.programs.some((p) => sameProgram(p.name, programName))) throw new NotFoundError('Program');
-          throw new ConflictError(NETRUN_ERRORS.NO_ATTACKER);
-        }
-
-        // Spend the attacker program first (applies regardless of hit/miss)
-        const programsAfterAtk = attackingProgram
-          ? netrun.programs.map((p) => p.id === attackingProgram.id
-              ? this.used({ ...p, status: 'spent' })
-              : p)
-          : netrun.programs;
-
-        // Apply ICE hit effect when ICE lands a hit on the player
-        let hit = false;
-        if (action === 'attack') {
-          if (success) {
-            const catalogEntry = attackingProgram ? this.gameDataService.getProgramByName(attackingProgram.name) : null;
-            const isBlackIce = (VALID_ICE_TYPES as readonly string[]).includes(activeIce.type);
-            const diceExpr = this.getDamageExpression(catalogEntry, isBlackIce);
-            const inCatalog = !!catalogEntry && catalogEntry.source !== 'template';
-            log += diceExpr ? ` — HIT — Roll ${diceExpr} damage`
-              : inCatalog ? ' — HIT — damage unknown (no damage in catalog entry)'
-              : ' — HIT — damage unknown (program not in catalog)';
-          } else {
-            // Miss — ICE does NOT get a free counterattack. ICE acts on its own turn (Defend chip next round).
-            log += ` — MISS`;
-          }
-        } else if (action === 'defend') {
-          if (!success) {
-            // Player failed defend — ICE hit effect triggers
-            log += ` — ${activeIce.name} hits`;
-            hit = true;
-          }
-        }
-
-        let updatedNetrun: NetrunState = {
-          ...netrun,
-          ...spent,
-          programs: programsAfterAtk,
-          floors: netrun.floors.map((f, i) => i === netrun.current_floor ? currentFloor : f),
-          encounter_log: [...netrun.encounter_log, log],
-        };
-        if (hit) ({ netrun: updatedNetrun, damage } = this.landHit(campaignId, state, updatedNetrun, activeIce, netrun.turn_number, undefined, rng));
-        result = { success, damage, ice_status: iceStatus, log, iceRoll, playerTotal };
-
-        return this.validateAndWrite({ ...state, netrun_state: updatedNetrun });
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    return result;
+  /** A Slide past Black ICE for one NET Action. `playerRoll` is the runner's reported total; absent, the server rolls. */
+  async slidePastICE(campaignId: string, playerRoll?: number, rng?: RngFn): Promise<{ success: boolean; log: string; iceRoll: number; playerTotal: number; netrun: NetrunState }> {
+    let result!: { success: boolean; log: string; iceRoll: number; playerTotal: number };
+    const netrun = await this.change(campaignId, (run, state) => {
+      const ice = this.targetIce(run);
+      const spent = this.spend(campaignId, run);
+      // Skunk
+      const penalty = run.status_effects.filter((e) => e.type === 'slide_penalty').reduce((sum, e) => sum + e.value, 0);
+      const playerTotal = (playerRoll ?? this.interfaceRoll(state, run, rng)) - penalty;
+      const iceRoll = ice.per + rollD10(rng);
+      const success = playerTotal > iceRoll;
+      const log = `SLIDE: Rolled ${playerTotal}${penalty > 0 ? ` (penalties: slide -${penalty})` : ''} vs ICE PER ${iceRoll} — ${success ? 'ESCAPED' : 'CAUGHT'}`;
+      result = { success, log, iceRoll, playerTotal };
+      // It lies in wait on the floor it was slid past on, wherever it came from (Core PDF p.206)
+      const waiting: ICENode = { ...ice, status: 'bypassed', pursuing: false, met: undefined };
+      const home = run.floors.findIndex((f) => f.ice.some((ic) => ic.id === ice.id));
+      const floors = !success ? run.floors : run.floors.map((f, i) => home === run.current_floor
+        ? { ...f, ice: f.ice.map((ic) => ic.id === ice.id ? waiting : ic) }
+        : { ...f, ice: [...f.ice.filter((ic) => ic.id !== ice.id), ...(i === run.current_floor ? [waiting] : [])] });
+      return {
+        ...run,
+        ...spent,
+        floors,
+        pursuing_ice: this.pursuingNames(floors),
+        encounter_log: [...run.encounter_log, log],
+        slide_failed_this_turn: true, // once per Turn, whatever comes of it
+      };
+    });
+    return { ...result, netrun };
   }
 
   /** Activates a Booster or Defender for one NET Action: it runs at full REZ, a restored Derezzed one too (Core PDF p.202). */
@@ -1158,8 +1042,7 @@ Return ONLY the JSON array, no markdown fences.`;
     await this.validateCampaign(campaignId);
     let program: ActiveProgram | undefined;
     const netrun = await this.change(campaignId, (run) => {
-      const copies = run.programs.filter((p) => (target.id === undefined || p.id === target.id) && (target.name === undefined || sameProgram(p.name, target.name)));
-      const copy = copies.find((p) => problem(p, run.programs) === null) ?? copies[0];
+      const copy = pickCopy(run.programs, target, (p) => problem(p, run.programs));
       if (!copy) throw new NotFoundError('Program');
       const refused = problem(copy, run.programs);
       if (refused) throw new ConflictError(refused);
@@ -1425,15 +1308,27 @@ Return ONLY the JSON array, no markdown fences.`;
       status_effects: netrun.status_effects.filter((e) => e.expires_turn === undefined || e.expires_turn > turn),
       encounter_log: log,
     };
-    // Every pursuing node acts (RAW, no cap); the attack roll is #565
-    for (const ice of this.pursuers(netrun.floors)) {
-      next = this.landHit(campaignId, state, next, ice, turn, `PURSUIT ATTACK — ${ice.name}`, rng).netrun;
+    // Every one on the floor or in pursuit acts once (RAW, no cap), the last one met first
+    const queue = iceInReach(netrun.floors, netrun.current_floor).sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
+    for (const ice of queue) {
+      if (next.active) next = this.iceAttack(campaignId, state, next, ice, rng);
     }
     return {
       ...next,
       programs: next.programs.map(freshForRound),
       encounter_log: [...next.encounter_log, `--- Turn ${turn} ---`],
     };
+  }
+
+  /** #565: Black ICE's own Turn: its ATK + 1d10 against Interface + 1d10. Only a higher total lands its effect; a tie goes to the runner. */
+  private iceAttack(campaignId: string, state: WorldState, netrun: NetrunState, ice: ICENode, rng?: RngFn): NetrunState {
+    if (!iceStatsComplete(ice)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
+    const mine = this.interfaceRoll(state, netrun, rng);
+    const theirs = ice.atk + rollD10(rng);
+    const line = `ICE ATTACK: ${ice.name} ATK ${theirs} vs You ${mine}`;
+    return theirs > mine
+      ? this.landHit(campaignId, state, netrun, ice, netrun.turn_number, `${line} — HIT`, rng)
+      : { ...netrun, encounter_log: [...netrun.encounter_log, `${line} — MISS`] };
   }
 
   /** Runs a queue change and plays out what it means in the NET: the runner's Turn ends, a new Round begins, or neither. */
@@ -1750,7 +1645,7 @@ Return ONLY the JSON array, no markdown fences.`;
         const netrun = this.getNetrun(state);
         const ABILITY_LABELS: Record<string, string> = {
           backdoor: 'BACKDOOR', cloak: 'CLOAK', control: 'CONTROL', 'eye-dee': 'EYE-DEE',
-          pathfinder: 'PATHFINDER', virus: 'VIRUS', zap: 'ZAP', interface_check: 'INTERFACE',
+          pathfinder: 'PATHFINDER', virus: 'VIRUS', interface_check: 'INTERFACE',
         };
         const abilityLabel = ABILITY_LABELS[ability] ?? ability.toUpperCase();
         const log = `${abilityLabel}: Player ${playerRoll} vs DV ${targetRoll} — ${success ? 'SUCCESS' : 'FAILED'}`;

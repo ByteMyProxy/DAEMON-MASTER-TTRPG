@@ -146,13 +146,13 @@ describe('POST /api/game/roll with a campaign (#470)', () => {
 describe('POST /api/game/roll role_ability (#652)', () => {
   const PROGRAM = { source: 'program', label: '[EXAMPLE] Booster', value: 2 };
 
-  it('a campaign role roll needs no stat_name and takes the wound term; a program term is accepted', async () => {
+  it('a campaign role roll needs no stat_name and takes the wound term', async () => {
     const { campaignId } = await campaign();
     const res = await request(app).post('/api/game/roll')
-      .send({ campaign_id: campaignId, role_ability: true, skill: 6, modifiers: [PROGRAM] });
+      .send({ campaign_id: campaignId, role_ability: true, skill: 6 });
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ stat: 0, skill: 6, modifier: 0 });
-    expect(res.body.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }, PROGRAM]);
+    expect(res.body).toMatchObject({ stat: 0, skill: 6, modifier: -2 });
+    expect(res.body.applied_modifiers).toEqual([{ source: 'wound', label: 'Seriously Wounded', value: -2 }]);
   });
 
   it('without a campaign it is a free roll with STAT 0 and no wound term', async () => {
@@ -172,7 +172,7 @@ describe('POST /api/game/roll role_ability (#652)', () => {
       [{ role_ability: true, campaign_id, stat_name: 'INT', skill: 6 }, 'role_ability takes no STAT'],
       [{ role_ability: true, campaign_id, skill: 11 }, 'skill must be an integer between 0 and 10'],
       [{ role_ability: true, campaign_id, skill: 6, modifiers: [{ source: 'wound', label: 'x', value: 1 }] }, 'Invalid modifiers'],
-      [{ role_ability: true, campaign_id, skill: 6, modifiers: [{ ...PROGRAM, value: 11 }] }, 'Invalid modifiers'],
+      [{ role_ability: true, campaign_id, skill: 6, modifiers: [PROGRAM] }, 'Invalid modifiers'],
       [{ campaign_id, stat_name: 'REF', skill: 6, modifiers: [PROGRAM] }, 'Invalid modifiers'],
     ];
     for (const [body, error] of cases) {

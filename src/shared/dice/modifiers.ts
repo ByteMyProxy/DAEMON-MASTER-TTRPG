@@ -70,14 +70,11 @@ export class ModifierError extends Error {
 export type RequestTerm =
   | { source: 'manual'; label: string; value: number }
   | { source: 'gm'; label: string; value: number }
-  | { source: 'program'; label: string; value: number }
   | { source: 'situational'; name: string };
 
 export interface ValidateRequestOptions {
   /** Accept `{source:'gm', label, value}` under the manual rules (#471: `POST /api/game/roll` only). */
   allowGm?: boolean;
-  /** Accept `{source:'program', label, value}` under the manual rules (#652: a role-ability `/roll` only). */
-  allowProgram?: boolean;
 }
 
 /** Label input is bounded before NFKC (which can expand a code unit up to 18x). */
@@ -117,12 +114,11 @@ export function cleanModifierLabel(s: unknown): string | null {
  * bad entry: non-array, more than 12 entries, unknown/derived source, extra or prototype-named own keys, a manual value
  * that is not an integer -10..10, a blank label, a blank or over-long situational name, the same situational name
  * twice, or a manual sum outside -20..20. With `allowGm` (#471, `/roll` only) a `gm` term follows the manual rules
- * (same keys, label cleaning, bounds, counted in the sum); without it a `gm` term is refused. `allowProgram` (#652)
- * does the same for a netrunning `program` term.
+ * (same keys, label cleaning, bounds, counted in the sum); without it a `gm` term is refused.
  */
 export function validateRequestModifiers(
   input: unknown,
-  { allowGm = false, allowProgram = false }: ValidateRequestOptions = {},
+  { allowGm = false }: ValidateRequestOptions = {},
 ): RequestTerm[] {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > MODIFIER_LIMITS.count) throw new ModifierError('INVALID');
@@ -132,7 +128,7 @@ export function validateRequestModifiers(
   for (const entry of input) {
     if (!isRecord(entry)) throw new ModifierError('INVALID');
     const source = Object.hasOwn(entry, 'source') ? entry.source : undefined;
-    if (source === 'manual' || (allowGm && source === 'gm') || (allowProgram && source === 'program')) {
+    if (source === 'manual' || (allowGm && source === 'gm')) {
       if (!ownKeysAllowed(entry, MANUAL_KEYS)) throw new ModifierError('INVALID');
       const label = cleanModifierLabel(entry.label);
       if (label === null || !inValueBounds(entry.value)) throw new ModifierError('INVALID');

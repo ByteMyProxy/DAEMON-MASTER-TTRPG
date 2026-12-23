@@ -1,6 +1,7 @@
 /** Interface rank, NET Action budget and jack-in kit (Core Rulebook PDF p.33, p.148, p.197-199). Pure; server and renderer. */
 import { programNameKey } from '../types/gamedata.js';
-import type { ActiveProgram, NetFloor } from '../types/netrun.js';
+import type { ActiveProgram, ICENode, NetFloor } from '../types/netrun.js';
+import { isPursuer } from '../data/pursuit.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
 
@@ -26,6 +27,10 @@ export const NETRUN_ERRORS = {
   PROGRAM_RUN_USED: 'That copy was already used in this Netrun.',
   DEFENDER_RUNNING: 'Another copy of that Defender is already running.',
   NO_ATTACKER: 'No copy of that program can attack this Round.',
+  NOT_ATTACKER: 'That program is not an Attacker.',
+  ANTI_PERSONNEL: 'That Attacker works only on a Netrunner, not on Black ICE.',
+  ATTACK_UNKNOWN: 'The imported rulebook data does not say what that attack does.',
+  NO_ICE: 'There is no active Black ICE here to act against.',
 } as const;
 
 /** Shown when the kit has no viewer (`NetrunState.blind_in_meatspace`). */
@@ -79,6 +84,15 @@ export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup):
   return { error, seesMeatspace };
 }
 
+/** Black ICE that can be fought from a floor: the active nodes on it, then the ones pursuing. The first is the default target. */
+export function iceInReach(floors: readonly NetFloor[], current: number): ICENode[] {
+  const here = floors[current]?.ice ?? [];
+  return [
+    ...here.filter((i) => i.status === 'active'),
+    ...floors.flatMap((f) => f.ice).filter((i) => !here.includes(i) && isPursuer(i)),
+  ];
+}
+
 /** One Black ICE row of the Initiative Queue. */
 export interface IceQueueRow { id: string; name: string; initiative: number | null }
 
@@ -98,6 +112,12 @@ export type ProgramTarget = { id: string; name?: string } | { id?: undefined; na
 
 /** Spelling the catalog treats as one program: case, spaces and trademark signs do not matter. */
 export const sameProgram = (a: string, b: string): boolean => programNameKey(a) === programNameKey(b);
+
+/** The copy a request means: the first match the change is possible for, else the first match (its problem is the answer). */
+export function pickCopy(programs: readonly ActiveProgram[], target: ProgramTarget, problem: (p: ActiveProgram) => string | null): ActiveProgram | undefined {
+  const copies = programs.filter((p) => (target.id === undefined || p.id === target.id) && (target.name === undefined || sameProgram(p.name, target.name)));
+  return copies.find((p) => problem(p) === null) ?? copies[0];
+}
 
 /** Every copy with an id of its own. Missing or repeated ids (runs from before #563): all by place, the same on every read. */
 export function withProgramIds(programs: readonly ActiveProgram[]): ActiveProgram[] {

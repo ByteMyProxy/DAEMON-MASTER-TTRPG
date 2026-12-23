@@ -62,16 +62,6 @@ describe('netrunningStore HP (#472)', () => {
     expect(fetchStatus).toHaveBeenCalledWith(CAMPAIGN);
   });
 
-  it('resolveICECombat re-reads the combat status once', async () => {
-    api.post.mockResolvedValue({ result: { success: false, damage: 7, log: 'x', iceRoll: 12, playerTotal: 9 } });
-    api.get.mockResolvedValue({ state: dive(7) });
-    await useNetrunningStore.getState().resolveICECombat(CAMPAIGN, 'defend', {
-      label: 'Defend', expression: '1d10', rolls: [5], total: 9,
-    } as never);
-    expect(fetchStatus).toHaveBeenCalledTimes(1);
-    expect(fetchStatus).toHaveBeenCalledWith(CAMPAIGN);
-  });
-
   it('a failed action does not re-read the combat status', async () => {
     api.post.mockRejectedValue(new Error('boom'));
     await useNetrunningStore.getState().endTurn(CAMPAIGN);

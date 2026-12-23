@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Ajv from 'ajv';
 import { NetrunningService, ICE_NODE_ID_MISSING_ERROR } from './NetrunningService.js';
 import { ConflictError } from '../../../shared/errors.js';
-import { freshDive } from './__fixtures__/dive.js';
+import { freshDive, strikes, zapDown } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -82,10 +82,12 @@ afterEach(() => {
   fs.rmSync(TEST_DIR, { recursive: true, force: true });
 });
 
+const rolls = (...values: number[]) => () => values.shift()!;
+
 describe('ICE pursuit binding (#347)', () => {
   it('fallback encounter binds the active pursuing node, not a derezzed same-name node found first', async () => {
     const { campaign, read } = await startDive([[ice('Skunk', 'skunk', 'derezzed'), ice('Skunk', 'skunk', 'active')]], ['Skunk']);
-    await service.resolveICEEncounter(campaign.id, 'damage', undefined, 3);
+    await service.attackICE(campaign.id, 'zap', undefined, rolls(9, 2, 3));
     const nodes = read().netrun_state.floors[1].ice;
     const rez = SYN_ICE.skunk.stats.rez;
     expect(nodes[0].rez.current).toBe(rez);
@@ -95,7 +97,7 @@ describe('ICE pursuit binding (#347)', () => {
 
   it('slide success relocates only the bound pursuer; a same-name node on another floor is untouched', async () => {
     const { campaign, read } = await startDive([[ice('Skunk', 'skunk', 'active')], [ice('Skunk', 'skunk', 'active')]], ['Skunk']);
-    const res = await service.resolveICEEncounter(campaign.id, 'slide', undefined, 50, () => 1);
+    const res = await service.slidePastICE(campaign.id, 50, () => 1);
     expect(res.success).toBe(true);
     const floors = read().netrun_state.floors;
     expect(floors[0].ice.map((n: ICENode) => n.status)).toEqual(['bypassed']);
@@ -105,13 +107,13 @@ describe('ICE pursuit binding (#347)', () => {
 
   it('end turn: a derezzed Skunk first in floor order does not silence an active pursuing Skunk', async () => {
     const { campaign } = await startDive([[ice('Skunk', 'skunk', 'derezzed'), ice('Skunk', 'skunk', 'active')]], ['Skunk']);
-    const state = await service.endTurn(campaign.id);
-    expect(state.encounter_log.some((l) => l.startsWith('PURSUIT ATTACK — Skunk'))).toBe(true);
+    const state = await service.endTurn(campaign.id, strikes());
+    expect(state.encounter_log.some((l) => l.startsWith('ICE ATTACK: Skunk'))).toBe(true);
   });
 
   it('end turn: a derezzed Giant first does not mask an active pursuing Giant (forced jack-out)', async () => {
     const { campaign } = await startDive([[ice('Giant', 'giant', 'derezzed'), ice('Giant', 'giant', 'active')]], ['Giant']);
-    const state = await service.endTurn(campaign.id);
+    const state = await service.endTurn(campaign.id, strikes());
     expect(state.active).toBe(false);
   });
 });
@@ -168,16 +170,16 @@ describe('ICE identity and pursuit (#369)', () => {
   describe('pursuit', () => {
     it('P1: two same-name pursuers both attack at end turn, each with its own effect source', async () => {
       const ctx = await layoutA();
-      const state = await service.endTurn(ctx.id);
-      expect(state.encounter_log.filter((l) => l.startsWith('PURSUIT ATTACK — Skunk'))).toHaveLength(2);
+      const state = await service.endTurn(ctx.id, strikes());
+      expect(state.encounter_log.filter((l) => l.startsWith('ICE ATTACK: Skunk'))).toHaveLength(2);
       const slides = (ctx.read().netrun_state.status_effects as Array<{ type: string; source: string }>)
         .filter((e) => e.type === 'slide_penalty');
-      expect(slides.map((e) => e.source)).toEqual(['ice-0-0', 'ice-0-1']);
+      expect(slides.map((e) => e.source)).toEqual(['ice-0-1', 'ice-0-0']); // the last one met acts first (p.206)
     });
 
     it('P2: derezzing one pursuer leaves the other pursuing and safe jack-out blocked', async () => {
       const ctx = await layoutA();
-      await service.resolveICEEncounter(ctx.id, 'damage', undefined, 50);
+      await zapDown(service, TEST_DIR, ctx.id);
       const netrun = ctx.read().netrun_state as unknown as Netrun & { pursuing_ice: string[] };
       expect(netrun.floors[0].ice[0].status).toBe('derezzed');
       expect(netrun.floors[0].ice[1].pursuing).toBe(true);
@@ -206,7 +208,7 @@ describe('ICE identity and pursuit (#369)', () => {
 
     it('P4: a successful slide relocates only the bound pursuer and ends only its pursuit', async () => {
       const ctx = await layoutA();
-      const res = await service.resolveICEEncounter(ctx.id, 'slide', undefined, 50, () => 1);
+      const res = await service.slidePastICE(ctx.id, 50, () => 1);
       expect(res.success).toBe(true);
       const netrun = ctx.read().netrun_state as unknown as Netrun & { pursuing_ice: string[] };
       expect(netrun.floors[1].ice.map((n) => n.id)).toEqual(['ice-0-0']);
@@ -219,19 +221,19 @@ describe('ICE identity and pursuit (#369)', () => {
     it('P5: with two pursuing Giants, derezzing one still lets the other force the jack-out', async () => {
       const ctx = await startLayout([[ice('Giant', 'giant', 'active'), ice('Giant', 'giant', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
-      await service.resolveICEEncounter(ctx.id, 'damage', undefined, 50);
-      const state = await service.endTurn(ctx.id);
+      await zapDown(service, TEST_DIR, ctx.id);
+      const state = await service.endTurn(ctx.id, strikes());
       expect(state.active).toBe(false);
     });
 
     it('P6: two pursuing Hellhounds leave exactly one cyberdeck fire (no stacking, RAW)', async () => {
       const ctx = await startLayout([[ice('Hellhound', 'hellhound', 'active'), ice('Hellhound', 'hellhound', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
-      const first = await service.endTurn(ctx.id);
+      const first = await service.endTurn(ctx.id, strikes());
       expect(first.turn_number).toBe(2);
-      expect(first.encounter_log.filter((l) => l.startsWith('PURSUIT ATTACK — Hellhound'))).toHaveLength(2);
+      expect(first.encounter_log.filter((l) => l.startsWith('ICE ATTACK: Hellhound'))).toHaveLength(2);
       expect(first.status_effects.filter((e) => e.type === 'cyberdeck_fire')).toHaveLength(1);
-      const second = await service.endTurn(ctx.id);
+      const second = await service.endTurn(ctx.id, strikes());
       expect(second.turn_number).toBe(3);
       expect(second.status_effects.filter((e) => e.type === 'cyberdeck_fire')).toHaveLength(1);
     });
@@ -245,7 +247,7 @@ describe('ICE identity and pursuit (#369)', () => {
         { type: 'slide_penalty', value: 2, source: 'ice-0-1' },
         { type: 'cyberdeck_fire', value: 2, source: 'ice-0-0' },
       ]);
-      await service.resolveICEEncounter(ctx.id, 'damage', undefined, 50);
+      await zapDown(service, TEST_DIR, ctx.id);
       expect(ctx.read().netrun_state.status_effects).toEqual([
         { type: 'slide_penalty', value: 2, source: 'ice-0-1' },
         { type: 'cyberdeck_fire', value: 2, source: 'ice-0-0' },
@@ -259,7 +261,7 @@ describe('ICE identity and pursuit (#369)', () => {
         { type: 'slide_penalty', value: 2, source: 'Skunk-07' },
       ]);
       await service.moveFloor(ctx.id, 'up');
-      await service.resolveICEEncounter(ctx.id, 'damage', undefined, 50);
+      await zapDown(service, TEST_DIR, ctx.id);
       expect(ctx.read().netrun_state.status_effects).toEqual([
         { type: 'slide_penalty', value: 2, source: 'Skunk-07' },
       ]);
@@ -272,7 +274,7 @@ describe('ICE identity and pursuit (#369)', () => {
         { type: 'stat_penalty', value: 2, source: 'Liche:REF' },
         { type: 'stat_penalty', value: 4, source: 'ice-0-1:INT' },
       ]);
-      await service.resolveICEEncounter(ctx.id, 'damage', undefined, 50);
+      await zapDown(service, TEST_DIR, ctx.id);
       expect(ctx.read().netrun_state.status_effects).toEqual([
         { type: 'stat_penalty', value: 4, source: 'ice-0-1:INT' },
       ]);
@@ -281,7 +283,7 @@ describe('ICE identity and pursuit (#369)', () => {
     it('E4: a pursuing Liche writes id-keyed stat penalties; an Interface Check has no STAT, so INT never lowers it (Core PDF p.199)', async () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
-      await service.endTurn(ctx.id);
+      await service.endTurn(ctx.id, strikes());
       const effects = ctx.read().netrun_state.status_effects as Array<{ type: string; value: number; source: string }>;
       expect(effects.map((e) => e.source).sort()).toEqual(['ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF']);
       const v = effects.find((e) => e.source === 'ice-0-0:INT')!.value;
@@ -289,17 +291,17 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(v).toBeLessThanOrEqual(6);
       // d10 of 5 for the player: the total is exactly 5 + the Interface rank.
       const rank = ctx.read().netrun_state.interface_rank as number;
-      const res = await service.resolveICEEncounter(ctx.id, 'slide', undefined, undefined, () => 5);
+      const res = await service.slidePastICE(ctx.id, undefined, () => 5);
       expect(res.playerTotal).toBe(5 + rank);
       expect(res.log).not.toContain('INT');
     });
 
     it('E5: no effect written by pursuit attacks is keyed by a bare ICE name', async () => {
       const a = await layoutA();
-      await service.endTurn(a.id);
+      await service.endTurn(a.id, strikes());
       const b = await startLayout([[ice('Liche', 'liche', 'active')], []]);
       await service.moveFloor(b.id, 'up');
-      await service.endTurn(b.id);
+      await service.endTurn(b.id, strikes());
       const sources = [a, b].flatMap((ctx) =>
         (ctx.read().netrun_state.status_effects as Array<{ source: string }>).map((e) => e.source));
       expect(sources.length).toBeGreaterThan(0);
@@ -318,8 +320,8 @@ describe('ICE identity and pursuit (#369)', () => {
       expect(status.floors[2].ice[0].id).toBe('ice-2-0');
       expect(pursuingIds(status)).toEqual(['ice-1-0']);
       expect(status.pursuing_ice).toEqual(['Skunk']);
-      const after = await service.endTurn(ctx.id);
-      expect(after.encounter_log.filter((l) => l.startsWith('PURSUIT ATTACK'))).toHaveLength(1);
+      const after = await service.endTurn(ctx.id, strikes());
+      expect(after.encounter_log.filter((l) => l.startsWith('ICE ATTACK'))).toHaveLength(1);
     });
 
     it('L2: ids shown by a read-only status equal the ids the first write persists', async () => {
@@ -328,7 +330,7 @@ describe('ICE identity and pursuit (#369)', () => {
       const ids = nodesOf(first).map((n) => n.id);
       expect(ids).toEqual(['ice-1-0', 'ice-2-0']);
       expect(nodesOf(ctx.read().netrun_state as unknown as Netrun).map((n) => n.id)).toEqual([undefined, undefined]);
-      await service.endTurn(ctx.id);
+      await service.endTurn(ctx.id, strikes());
       expect(nodesOf(ctx.read().netrun_state as unknown as Netrun).map((n) => n.id)).toEqual(ids);
       const second = (await service.getNetrunStatus(ctx.id))!;
       expect(nodesOf(second).map((n) => n.id)).toEqual(ids);
@@ -400,8 +402,8 @@ describe('ICE identity and pursuit (#369)', () => {
 
     it('L7: once pursuit ends the stored list is empty, so a reload does not re-flag a same-name node', async () => {
       const ctx = await layoutA(1);
-      await service.resolveICEEncounter(ctx.id, 'damage', undefined, 50);
-      await service.resolveICEEncounter(ctx.id, 'slide', undefined, 50, () => 1);
+      await zapDown(service, TEST_DIR, ctx.id);
+      await service.slidePastICE(ctx.id, 50, () => 1);
       expect(ctx.read().netrun_state.pursuing_ice).toEqual([]);
       const ws = ctx.read();
       ws.netrun_state.floors[2].ice.push(skunk() as unknown as Record<string, unknown>);
@@ -559,13 +561,9 @@ describe('ICE identity and pursuit (#369)', () => {
     const effectsOf = (ctx: { read: () => Ws }) => ctx.read().netrun_state.status_effects as unknown as Effect[];
     const seed20 = () => Array.from({ length: 20 }, (_, i) => ({ type: 'slide_penalty', value: 2, source: `seed-${i}` }));
 
-    it('M1: one Liche, 12 failed defends: every call succeeds; 3 entries (INT/REF/DEX) at the max rolled (5)', async () => {
+    it('M1: one Liche hits 12 Rounds in a row: 3 entries (INT/REF/DEX) at the max rolled (5)', async () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active')]]);
-      const rolls = [3, 2, 2, 2, 2, 2, 2, 5, 1, 1, 1, 1];
-      for (const r of rolls) {
-        const res = await service.resolveICEEncounter(ctx.id, 'defend', undefined, 0, () => r);
-        expect(res.success).toBe(false);
-      }
+      for (const d6 of [3, 2, 2, 2, 2, 2, 2, 5, 1, 1, 1, 1]) await service.endTurn(ctx.id, strikes(d6));
       const stats = effectsOf(ctx).filter((e) => e.type === 'stat_penalty');
       expect(stats.map((e) => e.source).sort()).toEqual(['ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF']);
       expect(stats.map((e) => e.value)).toEqual([5, 5, 5]);
@@ -574,7 +572,7 @@ describe('ICE identity and pursuit (#369)', () => {
     it('M2: two pursuing Liches over 5 end turns: 6 entries (2 sources x 3 stats), values 1..6, turn 6', async () => {
       const ctx = await startLayout([[ice('Liche', 'liche', 'active'), ice('Liche', 'liche', 'active')], []]);
       await service.moveFloor(ctx.id, 'up');
-      for (let i = 0; i < 5; i++) await service.endTurn(ctx.id);
+      for (let i = 0; i < 5; i++) await service.endTurn(ctx.id, strikes());
       const stats = effectsOf(ctx).filter((e) => e.type === 'stat_penalty');
       expect(stats.map((e) => e.source).sort()).toEqual([
         'ice-0-0:DEX', 'ice-0-0:INT', 'ice-0-0:REF', 'ice-0-1:DEX', 'ice-0-1:INT', 'ice-0-1:REF',
@@ -589,8 +587,8 @@ describe('ICE identity and pursuit (#369)', () => {
       const ws = ctx.read();
       for (const f of ws.netrun_state.floors) for (const n of f.ice) n.pursuing = true;
       ctx.write(ws);
-      const state = await service.endTurn(ctx.id);
-      expect(state.encounter_log.filter((l) => l.startsWith('PURSUIT ATTACK — Asp'))).toHaveLength(25);
+      const state = await service.endTurn(ctx.id, strikes());
+      expect(state.encounter_log.filter((l) => l.startsWith('ICE ATTACK: Asp'))).toHaveLength(25);
       expect(state.pursuing_ice).toEqual(Array.from({ length: 20 }, () => 'Asp'));
       expect(pursuingIds(state)).toHaveLength(25);
     });
@@ -615,7 +613,7 @@ describe('ICE identity and pursuit (#369)', () => {
     it('M3: at the cap with a pursuer, endTurn is rejected and the stored state is unchanged', async () => {
       const ctx = await cappedDive(true);
       const before = JSON.stringify(ctx.read().netrun_state);
-      await expect(service.endTurn(ctx.id)).rejects.toThrow();
+      await expect(service.endTurn(ctx.id, strikes())).rejects.toThrow();
       expect(JSON.stringify(ctx.read().netrun_state)).toBe(before);
       expect(effectsOf(ctx)).toHaveLength(20);
     });

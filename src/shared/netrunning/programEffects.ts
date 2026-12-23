@@ -7,6 +7,7 @@ import type { ActiveProgram } from '../types/netrun.js';
 import type { NetrunnerProgram } from '../types/gamedata.js';
 import { MODIFIER_LIMITS, cleanModifierLabel } from '../dice/modifiers.js';
 import { programNameKey } from '../types/gamedata.js';
+import { NETRUN_ERRORS, attackerReady } from './rules.js';
 
 export const INTERFACE_ABILITIES = ['backdoor', 'cloak', 'control', 'eye-dee', 'pathfinder', 'virus', 'zap'] as const;
 export type InterfaceAbility = (typeof INTERFACE_ABILITIES)[number];
@@ -41,6 +42,33 @@ export function readProgramEffect(row: NetrunnerProgram | undefined | null): Pro
   const armor = row.type === 'defender' ? ARMOR_RE.exec(text) : null;
   if (armor && Number(armor[1]) > 0) out.brainArmor = Number(armor[1]);
   return out;
+}
+
+export interface DamageDice { count: number; sides: 6 | 10 }
+
+const DUAL_RE = /\b(\d{1,2})d(6|10) (?:REZ|damage) to an? (non-)?black ice\b[^.]{0,40}\bor (\d{1,2})d(6|10)\b/i;
+const SINGLE_RE = /\b(\d{1,2})d(6|10) (?:REZ|damage) to an? program\b/i;
+
+/** The dice an Attacker rolls against a program (Core PDF p.369), or null when its text does not say. */
+export function attackDice(row: NetrunnerProgram | undefined | null, vsBlackIce: boolean): DamageDice | null {
+  if (!row || row.source === 'template' || typeof row.effect !== 'string') return null;
+  const text = row.effect.slice(0, TEXT_MAX);
+  const dual = DUAL_RE.exec(text);
+  const single = dual ? null : SINGLE_RE.exec(text);
+  const [count, sides] = dual ? ((dual[3] === undefined) === vsBlackIce ? [dual[1], dual[2]] : [dual[4], dual[5]]) : [single?.[1], single?.[2]];
+  return Number(count) > 0 ? { count: Number(count), sides: Number(sides) as 6 | 10 } : null;
+}
+
+/**
+ * Why a copy cannot attack Black ICE now, or null (Core PDF p.202, p.204). Its class, ATK and dice come from the
+ * catalog; a gap there is a refusal, never a made-up number (#252). Own Black ICE is not an Attacker (#578).
+ */
+export function iceAttackProblem(p: ActiveProgram, lookup: ProgramLookup): string | null {
+  const row = lookup(p.name);
+  if (p.type !== 'attacker' || (row && row.type !== 'attacker')) return NETRUN_ERRORS.NOT_ATTACKER;
+  if (!attackerReady(p)) return NETRUN_ERRORS.NO_ATTACKER;
+  if (/\banti-personnel\b/i.test(row?.class ?? '')) return NETRUN_ERRORS.ANTI_PERSONNEL;
+  return Number.isInteger(row?.stats?.atk) && attackDice(row, true) ? null : NETRUN_ERRORS.ATTACK_UNKNOWN;
 }
 
 const rezzed = (programs: readonly ActiveProgram[] | undefined): ActiveProgram[] => (programs ?? []).filter((p) => p.status === 'rezzed');

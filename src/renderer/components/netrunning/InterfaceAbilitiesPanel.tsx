@@ -1,11 +1,12 @@
 import { motion } from 'framer-motion'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
-import { NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { NETRUN_ERRORS, iceInReach } from '@shared/netrunning/rules'
 import { boosterTerms, type InterfaceAbility } from '@shared/netrunning/programEffects'
 import { sumModifiers } from '@shared/dice/modifiers'
 import { getProgramByName } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
+import { useCampaignStore } from '@/state/campaignStore'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
   return (
@@ -36,12 +37,21 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
   const error = useInterfaceRollStore((s) => (s.errorFor === 'abilities' ? s.error : null))
   const programs = useNetrunningStore((s) => s.state?.programs) ?? []
   const spent = useNetrunningStore((s) => (s.state?.net_actions_remaining ?? 0) < 1)
+  const run = useNetrunningStore((s) => s.state)
+  const fighting = useNetrunningStore((s) => s.loading)
+  const fightIce = useNetrunningStore((s) => s.fightIce)
+  const campaignId = useCampaignStore((s) => s.activeCampaign?.id)
+  const target = run ? iceInReach(run.floors, run.current_floor)[0] : undefined
 
   // The server adds the Rezzed Boosters to the roll (#564); the badge reads the same catalog text
   useCatalogStore((c) => c.snapshotVersion)
   const boosterBonus = (ability: InterfaceAbility) => sumModifiers(boosterTerms(programs, ability, getProgramByName))
 
   function handleAbility({ id, name }: (typeof ABILITIES)[number]) {
+    if (id === 'zap') {
+      if (campaignId && target) void fightIce(campaignId, 'zap', target)
+      return
+    }
     void roll('abilities', { label: `${name} — Interface`, rank: interfaceRank, ability: id })
   }
 
@@ -56,12 +66,13 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
       <div className="p-1.5 flex flex-col gap-0.5">
         {ABILITIES.map((ability, i) => {
           const bonus = boosterBonus(ability.id)
+          const blocked = spent ? NETRUN_ERRORS.NO_NET_ACTIONS : ability.id === 'zap' && !target ? NETRUN_ERRORS.NO_ICE : undefined
           return (
             <motion.button
               key={ability.name}
               onClick={() => handleAbility(ability)}
-              disabled={busy || spent}
-              title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
+              disabled={busy || fighting || blocked !== undefined}
+              title={blocked}
               initial={{ opacity: 0, x: -4 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.2, delay: i * 0.03 }}

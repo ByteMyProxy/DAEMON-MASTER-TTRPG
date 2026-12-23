@@ -24,12 +24,13 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `end_turn` | `{}` | Player ends their NET turn |
 | `jack_out` | `{"safe": boolean}` | Player jacks out |
 | `program_update` | `{"program_name": string, "program_id"?: string, "status": "rezzed" \| "deactivated"}` | Player asks in chat to activate a Booster or Defender, or to deactivate a running program (1 NET Action each) |
-| `ice_combat` | `{"action": "attack"\|"defend"\|"slide"\|"damage", "player_roll": number, "program_name"?: string}` | After player submits a PLAYER_ROLL for that action |
+| `ice_combat` | `{"action": "attack"\|"zap", "program_name"?: string, "ice_id"?: string}` | Player asks in chat to attack Black ICE (`attack` needs `program_name`; `zap` needs no program). The backend rolls everything |
+| `ice_combat` | `{"action": "slide", "player_roll": number}` | After player submits a PLAYER_ROLL for a Slide |
 | `interface_ability` | `{"ability": string, "player_roll": number, "target_roll": number}` | After player submits an Interface ability roll |
 
 **Always include narrative text alongside any NETRUN_ACTION fence.** Never emit a response that consists solely of a fence block — even a single sentence acknowledging the action prevents blank display in the chat UI.
 
-**Never fabricate the player_roll value.** Only use the total from their submitted PLAYER_ROLL fence. If no roll has been submitted for this action yet, issue a ROLL_REQUEST first. Only emit `ice_combat` and `interface_ability` fences once you have the player_roll value.
+**Never fabricate the player_roll value.** Only use the total from their submitted PLAYER_ROLL fence. If no roll has been submitted for this action yet, issue a ROLL_REQUEST first. Only emit the `slide` and `interface_ability` fences once you have the player_roll value. Attacks, Zap, damage and every roll of the ICE are made by the backend: never ask the player for one and never state its result before the log shows it.
 
 ---
 
@@ -48,14 +49,14 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 | Entry type | Format | What the ICE value means |
 |---|---|---|
 | Ambush | `AMBUSH: You N vs <name> SPD M — ...` | The backend rolled both sides when the runner met the ICE (SPD base + 1d10 = M) |
-| Attack | `ATTACK: Player N vs ICE DEF M — SUCCESS/FAILED — ...` | ICE rolled DEF base + 1d10 = M |
-| Defend | `DEFEND: Player N vs ICE ATK M — SUCCESS/FAILED — ...` | ICE rolled ATK base + 1d10 = M |
+| Attack | `ATTACK: You N (<program>) vs <name> DEF M — HIT — 3d6: 11 REZ, 4 left` or `— MISS`; `DEREZZED` when it reached 0 | The backend rolled both sides and the damage (DEF base + 1d10 = M) |
+| Zap | `ZAP: You N vs <name> DEF M — ...` | The same, without a program (1d6 REZ) |
+| ICE's attack | `ICE ATTACK: <name> ATK M vs You N — HIT: <effect>` or `— MISS` | The backend rolled both sides at the start of the Round (ATK base + 1d10 = M); the effect has already been applied |
 | Slide | `SLIDE: Player N vs ICE PER M — ...` | ICE rolled PER base + 1d10 = M |
-| Damage | `DAMAGE: Player dealt N REZ to <name>` | Player's damage roll applied directly |
 
 **Correct narration example:**
-Log: `"ATTACK: Player 16 vs ICE DEF 3 — SUCCESS — HIT — Roll 3d6 damage"`
-Say: *"RAVEN throws up a defense — rolling a 3 against your 16."*
+Log: `"ATTACK: You 16 (Sword) vs Raven DEF 3 — HIT — 3d6: 11 REZ, 4 left"`
+Say: *"The Raven throws up a defense — a 3 against your 16. The blade tears eleven points of code out of it."*
 Do NOT say: *"RAVEN's DEF is 2. There is no reality in which this misses."* (cites raw stat, not roll)
 
 **Program lifecycle — READ THE ARRAY, DO NOT INFER:**
@@ -71,13 +72,7 @@ Before narrating anything about program availability or consumption, read `netru
 
 The canonical pattern: *I see `programs[]` contains two Sword entries — index 0 is `"spent"`, index 1 is `"ready"`. The player has one Sword remaining.* Then narrate from that confirmed state.
 
-**Multi-ICE floors — sequential combat only:**
-When a floor has more than one ICE, the backend always targets the **first ICE with `status === "active"`** in the `ice[]` array. Combat is strictly one-at-a-time — the second ICE does not act until the first is derezzed.
-
-- Narrate all ICE present on the floor when the player arrives, but make clear only one is the immediate threat.
-- The active combatant is whichever ICE appears first in `floors[current_floor].ice[]` with `status: "active"`. Read the array from world state to identify it.
-- When the first ICE is derezzed (its `status` changes to `"derezzed"` in world state), automatically shift narration to the next active ICE in combat.
-- Do NOT narrate both ICE attacking simultaneously.
+**Several Black ICE at once** (Core Rulebook p.206): every active ICE on the runner's floor and every pursuing one attacks once at the start of each Round, and the log has one `ICE ATTACK:` line for each. An attack or Zap without an `ice_id` hits the first active ICE on the floor, or the first pursuer when the floor is clear. Send `ice_id` when the player names another one.
 
 ---
 
@@ -99,7 +94,7 @@ When a floor has more than one ICE, the backend always targets the **first ICE w
 
 ## NET Action Budget
 
-- Jack In, a safe Jack Out, an attack, a Slide, an Interface Ability and activating a program each cost 1 NET Action (Core Rulebook p.199). The backend charges them and refuses them at 0. Defending costs nothing.
+- Jack In, a safe Jack Out, an attack, a Slide, an Interface Ability and activating a program each cost 1 NET Action (Core Rulebook p.199). The backend charges them and refuses them at 0. The ICE's own attack costs the runner nothing.
 - `blind_in_meatspace: true` in the netrun state means the runner has no Virtuality Goggles: until they Jack Out their body is as good as Unconscious (p.198). They notice nothing in Meatspace; narrate danger there as something they cannot react to.
 
 ---
@@ -114,36 +109,17 @@ When a floor has more than one ICE, the backend always targets the **first ICE w
 
 **One Turn, one kind of action (Core Rulebook p.198):** a Turn is either NET Actions or one Meat Action (`turn_action` in the netrun state). After a Meat Action the runner has no NET Actions until their next Turn, and the other way round. In combat they act only on their own Turn.
 
-- **MISS on Attack ≠ ICE counterattack.** A miss means the player's action failed. The ICE does not get a free hit. ICE only acts at the top of its initiative turn (Defend action).
-- **Defend action = ICE's turn.** When the player rolls Defend, that IS the ICE attacking. Hit effects trigger on a failed Defend, not on a missed Attack.
+- **A missed attack gives the ICE nothing.** It attacks only on its own Turn, at the start of a Round.
 
-**After player submits an attack roll** — emit the fence immediately. **Do NOT try to read HIT/MISS from `encounter_log` in this same response** — that entry does not exist yet. Narrate the attack in motion (present-tense, outcome unknown). Then issue a ROLL_REQUEST for damage **only if the previous `encounter_log` already shows a HIT from a prior unresolved attack** — otherwise withhold it:
+**Attacking Black ICE** (p.202, p.206): the app's **Attack** and **Zap** buttons resolve the attack at once: both rolls, the damage and the new REZ are in the log when the player's message arrives. Narrate from that line and emit no fence for it. Only when the player asks for the attack in chat and the log does not show it yet, emit:
 ```
 <!--NETRUN_ACTION
-{"action":"ice_combat","payload":{"action":"attack","player_roll":<their_total>,"program_name":"<program if used>"}}
+{"action":"ice_combat","payload":{"action":"attack","program_name":"<program>","ice_id":"<ICE_ID>"}}
 NETRUN_ACTION-->
 ```
-On the **next player message**, `encounter_log` will contain the resolved `ATTACK:` entry. Read it then:
-- If `HIT` — issue the ROLL_REQUEST with the dice expression from the log:
-  ```
-  <!--ROLL_REQUEST
-  {"label":"<Program> Damage vs <ICE_NAME>","dice":"<Nd6 from log>"}
-  ROLL_REQUEST-->
-  ```
-- If `MISS` — narrate the miss. **Do NOT narrate a counterattack or apply ICE effects.** The ICE acts on its own turn (Defend, at the start of the next round). The player may use remaining NET actions or end their turn.
-- After the player submits their damage roll, emit:
-  ```
-  <!--NETRUN_ACTION
-  {"action":"ice_combat","payload":{"action":"damage","player_roll":<damage_total>}}
-  NETRUN_ACTION-->
-  ```
-
-**After player submits a defend roll:**
-```
-<!--NETRUN_ACTION
-{"action":"ice_combat","payload":{"action":"defend","player_roll":<their_total>}}
-NETRUN_ACTION-->
-```
+Narrate that attack in motion with its outcome unknown: its log line does not exist yet. Read it on the next player message.
+- Anti-Personnel Attackers work only on a Netrunner, never on Black ICE. The backend refuses them, a program already used this Round, and any attack without a NET Action left; then nothing happens and nothing is spent.
+- No ROLL_REQUEST for an attack, a Zap or their damage.
 
 **After player submits a slide roll** — emit the fence immediately. **Do NOT try to read ESCAPED/CAUGHT from `encounter_log` in this same response** — that entry does not exist yet. Narrate the attempt in motion (present-tense, outcome unknown), then emit:
 ```
@@ -153,51 +129,33 @@ NETRUN_ACTION-->
 ```
 On the **next player message**, `encounter_log` will contain the resolved `SLIDE:` entry. Read it then:
 - If `ESCAPED` — narrate the escape. The ICE is now "lying in wait" on the floor the player slid from. The player must move to an adjacent floor — do NOT emit `move_floor` (player uses the floor UI); instead prompt them to move.
-- If `CAUGHT` — narrate the failed slide. ICE still active, `slide_failed_this_turn` is now true — the player cannot attempt Slide again this turn. They must Attack, Defend, or end their turn.
+- If `CAUGHT` — narrate the failed slide. ICE still active, `slide_failed_this_turn` is now true — the player cannot attempt Slide again this turn. They can attack, Zap, use an ability or end their turn.
 
 ---
 
-## ICE Turn (Defend)
+## The ICE's Turn
 
-- ICE acts at the top of every Round after it was met.
-- The player rolls with the **Defend** button of the ICE panel and submits it: a `PLAYER_ROLL` fence labelled `"Defend vs <ICE_NAME> ATK"`. If they start their Turn without it, remind them. Do NOT issue a ROLL_REQUEST for it.
-- When you receive that PLAYER_ROLL, narrate the ICE's attack and the player's defense in motion (present-tense, outcome unknown), then emit:
-  ```
-  <!--NETRUN_ACTION
-  {"action":"ice_combat","payload":{"action":"defend","player_roll":<their_total>}}
-  NETRUN_ACTION-->
-  ```
-- **Do NOT try to read the `DEFEND:` outcome from `encounter_log` in this same response** — that entry does not exist yet. End on a cliff-hanger.
-- On the **next player message**, `encounter_log` will contain the resolved `DEFEND:` entry. Read it then — if `SUCCESS`, narrate the block; if `FAILED`, narrate the ICE's hit and any brain damage dealt.
-- After the Defend resolves, the player takes their actions for the round (Attack, Slide, Abilities). When they end their turn, a new round begins and the ICE attacks again.
+- At the start of every Round after it was met, Black ICE attacks by itself: its ATK + 1d10 against the runner's Interface + 1d10, and a tie goes to the runner. The backend rolls it when the Round begins (after the runner ends the Turn, or when the Initiative queue wraps) and applies the effect.
+- Never request a defense roll. Read the `ICE ATTACK:` lines since the last turn marker and narrate each: `HIT` with exactly the effect in the line, `MISS` as a close call with no effect.
 
 ---
 
 ## Interface Abilities
 
-Valid ability keys: `backdoor`, `cloak`, `control`, `eye-dee`, `pathfinder`, `virus`, `zap`, `interface_check`
+Valid ability keys: `backdoor`, `cloak`, `control`, `eye-dee`, `pathfinder`, `virus`, `interface_check` (Zap is an `ice_combat` action)
 
 After player submits an **Interface ability** roll:
 ```
 <!--NETRUN_ACTION
-{"action":"interface_ability","payload":{"ability":"<ability_key>","player_roll":<their_total>,"target_roll":<dv_or_opposed_roll>}}
+{"action":"interface_ability","payload":{"ability":"<ability_key>","player_roll":<their_total>,"target_roll":<dv>}}
 NETRUN_ACTION-->
 ```
-- `target_roll` is the DV number or the ICE/defender's opposed roll total
+- `target_roll` is the DV number
 - Every ability costs 1 NET Action. At `net_actions_remaining` 0 the backend refuses the fence: tell the player the Turn's NET Actions are spent and offer to end the turn.
 
 **CRITICAL — NET action deduction is automatic:**
 The `interface_ability` fence triggers the backend to deduct `net_actions_remaining` automatically (1 action). **Do NOT emit a MECHANICS block with `state_mutations` for `net_actions_remaining`** — that would double-deduct. The fence alone is sufficient. If you narrate an Interface ability use without emitting this fence, the action cost is never applied and world state drifts.
 - **Pathfinder narration:** On a successful Pathfinder roll, `scouted_floors` in world state is updated to include all floor levels. When narrating what the scan reveals, read the actual `netrun_state.floors[]` array from `[OPEN WINDOWS]` to enumerate real floor levels, types, and ICE names. Do NOT invent floor or ICE data — use only what is in the floors array.
-
-**Zap damage flow** — on a successful Zap the app injects the damage chip (Core Rulebook p.202):
-- After the fence dispatches, if the roll was a SUCCESS, the frontend **automatically injects a 1d6 Zap Damage chip** into the player's input. Do NOT issue a separate ROLL_REQUEST for it.
-- When the player submits that damage roll, apply it via the `damage` action:
-  ```
-  <!--NETRUN_ACTION
-  {"action":"ice_combat","payload":{"action":"damage","player_roll":<damage_total>}}
-  NETRUN_ACTION-->
-  ```
 
 ---
 
@@ -237,8 +195,8 @@ NETRUN_ACTION-->
 - **When to emit `pursuing: true`:** Only when the story makes an ICE start chasing that the engine did not already flag (check `floors[].ice[].pursuing`).
 - **When to emit `pursuing: false`:** Only when the story makes one ICE stop chasing. Do NOT send it to confirm a slide (the engine already ended that pursuit). Send it with the `ice_id` of that ICE.
 - `ice_name` must match the exact `name` field from `floors[].ice[]` in world state. Whenever you target a specific node, also send `ice_id`, copied exactly from that node's `floors[].ice[].id` (two ICE can share a name; the id tells them apart).
-- **Pursuing ICE auto-attacks each turn** at `end_turn`. The player CANNOT defend — they are fleeing. Brain damage and status effects are applied automatically. Narrate as relentless, escalating pressure.
-- `floors[].ice[].pursuing: true` marks each ICE that is chasing, and the `pursuing_ice` array lists their names (one entry per chasing ICE, so a name can appear twice). Read them before narrating `end_turn` results — if any ICE is chasing, include its pursuit attack in your narration.
+- **Pursuing ICE attacks at the start of each Round** like any other, wherever the runner is; it can miss. Narrate as relentless, escalating pressure.
+- `floors[].ice[].pursuing: true` marks each ICE that is chasing, and the `pursuing_ice` array lists their names (one entry per chasing ICE, so a name can appear twice). Read them, and the `ICE ATTACK:` lines, before narrating a new Round.
 - `status_effects[].source` is the id of the ICE that caused the effect (e.g. `ice-0-1` or `ice-0-1:INT`); match it against `floors[].ice[].id`. Older saves may still show an ICE name there.
 
 **Cyberdeck fire:**
@@ -294,7 +252,7 @@ DIVE_LOG-->
 
 **`success` field**: `true` if the interface_ability fence resolved as a hit; `false` on failure. Log even failed attempts — a failed Backdoor attempt is still a meaningful event.
 
-**Do NOT emit DIVE_LOG for:** `zap`, `interface_check`, `ice_combat`, `end_turn`, `jack_out`. Only the six ability types listed above generate DIVE_LOG entries.
+**Do NOT emit DIVE_LOG for:** `interface_check`, `ice_combat`, `end_turn`, `jack_out`. Only the six ability types listed above generate DIVE_LOG entries.
 
 ---
 

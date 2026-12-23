@@ -16,8 +16,8 @@ function isTurnDivider(entry: string): boolean {
 
 function getCategory(entry: string): 'combat' | 'interface' | 'system' {
   const t = entry.toUpperCase()
-  if (/^(ATTACK|DAMAGE|DEFENSE|SLIDE|INITIATIVE)/.test(t)) return 'combat'
-  if (/^(BACKDOOR|CLOAK|CONTROL|EYE-DEE|PATHFINDER|VIRUS|ZAP|INTERFACE)/.test(t)) return 'interface'
+  if (/^(ATTACK|ZAP|ICE ATTACK|AMBUSH|DAMAGE|DEFEND|SLIDE)/.test(t)) return 'combat'
+  if (/^(BACKDOOR|CLOAK|CONTROL|EYE-DEE|PATHFINDER|VIRUS|INTERFACE)/.test(t)) return 'interface'
   return 'system'
 }
 
@@ -32,6 +32,7 @@ function countCategory(log: string[], cat: Exclude<FilterTab, 'all'>): number {
 
 function getEntryColor(entry: string): string {
   const lower = entry.toLowerCase()
+  if (lower.startsWith('ice attack')) return lower.includes('— hit') ? '#FF2040' : '#00FF94'
   if (lower.includes('success') || lower.includes('hit')) return '#00FF94'
   if (lower.includes('damage') || lower.includes('destroyed') || lower.includes('failed') || lower.includes('miss')) return '#FF2040'
   if (lower.includes('derezzed') || lower.includes('deactivated')) return '#FF6B00'

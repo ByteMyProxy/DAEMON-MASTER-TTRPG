@@ -22,15 +22,8 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   }
 
-  function validateAction(action: string): asserts action is 'attack' | 'defend' | 'slide' | 'damage' {
-    if (action !== 'attack' && action !== 'defend' && action !== 'slide' && action !== 'damage') {
-      throw new ValidationError('Action must be "attack", "defend", "slide", or "damage"');
-    }
-  }
-
   // #652: invented bounds for a player-reported total. A check can fall below 0 (fumble, wound term, penalties).
   const CHECK_TOTAL: readonly [number, number] = [-40, 60];
-  const DAMAGE_TOTAL: readonly [number, number] = [1, 100];
 
   function validateTotal(value: unknown, name: 'playerRoll' | 'targetRoll', [min, max]: readonly [number, number]): number {
     if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
@@ -117,27 +110,29 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /ice-action/:campaignId - ICE encounter
+  // POST /ice-action/:campaignId - attack or Zap Black ICE (the server rolls everything, #565), or Slide past it
   router.post('/ice-action/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
 
-      const { action, programName, playerRoll } = req.body;
-      validateAction(action);
-
-      if (programName !== undefined) {
-        validateString(programName, 'Program name', 100);
+      const { action, programId, programName, iceId, playerRoll } = req.body;
+      if (action === 'slide') {
+        // Absent: the server rolls. Present but invalid: refused, never re-rolled.
+        const total = playerRoll === undefined ? undefined : validateTotal(playerRoll, 'playerRoll', CHECK_TOTAL);
+        const { netrun, ...result } = await service.slidePastICE(campaignId, total);
+        res.json({ result, netrun_state: netrun });
+        return;
       }
-
-      // Absent: the server rolls. Present but invalid: refused, never re-rolled.
-      const validatedPlayerRoll = playerRoll === undefined
-        ? undefined
-        : validateTotal(playerRoll, 'playerRoll', action === 'damage' ? DAMAGE_TOTAL : CHECK_TOTAL);
-
-      // deepcode ignore PT: campaignId is UUID-validated (line 107), action enum-validated, programName string-validated; validatePath() enforces directory containment
-      const result = await service.resolveICEEncounter(campaignId, action, programName, validatedPlayerRoll);
-      res.json({ result });
+      if (action !== 'attack' && action !== 'zap') throw new ValidationError('Action must be "attack", "zap" or "slide"');
+      if (playerRoll !== undefined) throw new ValidationError('The server rolls attacks');
+      if (iceId !== undefined && (typeof iceId !== 'string' || !ICE_ID_RE.test(iceId))) throw new ValidationError('iceId must be a valid ICE id');
+      if (action === 'attack') {
+        if (programId !== undefined) validateString(programId, 'Program id', 20);
+        if (programId === undefined || programName !== undefined) validateString(programName, 'Program name', 100);
+      }
+      const { netrun, ...result } = await service.attackICE(campaignId, action === 'zap' ? 'zap' : { id: programId, name: programName }, iceId);
+      res.json({ result, netrun_state: netrun });
     } catch (error) {
       next(error);
     }
@@ -360,7 +355,7 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId, ability } = req.params;
       validateCampaignId(campaignId);
-      const VALID_ABILITIES = ['interface_check', 'slide', 'backdoor', 'eye-dee', 'virus', 'zap', 'pathfinder', 'cloak', 'control'] as const;
+      const VALID_ABILITIES = ['interface_check', 'backdoor', 'eye-dee', 'virus', 'pathfinder', 'cloak', 'control'] as const;
       if (!VALID_ABILITIES.includes(ability as typeof VALID_ABILITIES[number])) {
         return res.status(400).json({ error: 'Invalid ability' });
       }

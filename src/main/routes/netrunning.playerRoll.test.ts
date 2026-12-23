@@ -6,14 +6,16 @@ import { app, netrunningService } from '../server.js';
 
 const CAMPAIGN = '11111111-1111-4111-8111-111111111111';
 const CHECK = 'playerRoll must be a whole number between -40 and 60';
-const DAMAGE = 'playerRoll must be a whole number between 1 and 100';
 const RESULT = { success: true, log: '', iceRoll: 0, playerTotal: 0 };
+const RUN = { active: true } as never;
 
-let ice: ReturnType<typeof vi.spyOn>;
+let slide: ReturnType<typeof vi.spyOn>;
+let attack: ReturnType<typeof vi.spyOn>;
 let ability: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
-  ice = vi.spyOn(netrunningService, 'resolveICEEncounter').mockResolvedValue(RESULT);
+  slide = vi.spyOn(netrunningService, 'slidePastICE').mockResolvedValue({ ...RESULT, netrun: RUN });
+  attack = vi.spyOn(netrunningService, 'attackICE').mockResolvedValue({ ...RESULT, roll: {} as never, netrun: RUN });
   ability = vi.spyOn(netrunningService, 'resolveInterfaceAbility').mockResolvedValue({} as never);
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -21,44 +23,46 @@ afterEach(() => { vi.restoreAllMocks(); });
 const post = (path: string, body: Record<string, unknown>) => request(app).post(`/api/netrunning/${path}/${CAMPAIGN}`).send(body);
 
 describe('netrunning playerRoll bounds (#652)', () => {
-  it.each(['attack', 'defend', 'slide'])('%s: totals from -40 to 60 reach the service unchanged', async (action) => {
-    for (const playerRoll of [-40, -3, 0, 60]) {
-      expect((await post('ice-action', { action, playerRoll })).status).toBe(200);
-      expect(ice).toHaveBeenLastCalledWith(CAMPAIGN, action, undefined, playerRoll);
+  it('slide totals from -40 to 60 reach the service unchanged; without one the server rolls', async () => {
+    for (const playerRoll of [-40, -3, 0, 60, undefined]) {
+      const res = await post('ice-action', { action: 'slide', playerRoll });
+      expect(res.body).toEqual({ result: RESULT, netrun_state: RUN });
+      expect(slide).toHaveBeenLastCalledWith(CAMPAIGN, playerRoll);
     }
   });
 
-  it('a missing key still lets the server roll', async () => {
-    expect((await post('ice-action', { action: 'attack' })).status).toBe(200);
-    expect(ice).toHaveBeenLastCalledWith(CAMPAIGN, 'attack', undefined, undefined);
-  });
-
   it.each([-41, 61, 2.5, null, '7'])('a check total of %j is refused', async (playerRoll) => {
-    for (const [path, extra] of [['ice-action', { action: 'slide' }], ['abilities/zap', { targetRoll: 5 }]] as const) {
+    for (const [path, extra] of [['ice-action', { action: 'slide' }], ['abilities/backdoor', { targetRoll: 5 }]] as const) {
       const res = await post(path, { ...extra, playerRoll });
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ error: CHECK });
     }
-    expect(ice).not.toHaveBeenCalled();
+    expect(slide).not.toHaveBeenCalled();
     expect(ability).not.toHaveBeenCalled();
   });
 
-  it('damage: 45 is 45; 0, 101, 2.5 and null are refused', async () => {
-    expect((await post('ice-action', { action: 'damage', playerRoll: 45 })).status).toBe(200);
-    expect(ice).toHaveBeenLastCalledWith(CAMPAIGN, 'damage', undefined, 45);
-    ice.mockClear();
-    for (const playerRoll of [0, 101, 2.5, null]) {
-      const res = await post('ice-action', { action: 'damage', playerRoll });
-      expect(res.status).toBe(400);
-      expect(res.body).toEqual({ error: DAMAGE });
-    }
-    expect(ice).not.toHaveBeenCalled();
+  it('#565: an attack or Zap names its program and target; a client total, Defend and damage are refused', async () => {
+    expect((await post('ice-action', { action: 'attack', programId: 'p2', iceId: 'ice-0-1' })).status).toBe(200);
+    expect(attack).toHaveBeenLastCalledWith(CAMPAIGN, { id: 'p2', name: undefined }, 'ice-0-1');
+    expect((await post('ice-action', { action: 'attack', programName: '[EXAMPLE] Sword' })).status).toBe(200);
+    expect(attack).toHaveBeenLastCalledWith(CAMPAIGN, { id: undefined, name: '[EXAMPLE] Sword' }, undefined);
+    expect((await post('ice-action', { action: 'zap' })).body).toEqual({ result: { ...RESULT, roll: {} }, netrun_state: RUN });
+    expect(attack).toHaveBeenLastCalledWith(CAMPAIGN, 'zap', undefined);
+    attack.mockClear();
+    for (const body of [
+      { action: 'attack' }, { action: 'attack', programId: 7 }, { action: 'zap', playerRoll: 60 }, { action: 'zap', iceId: 'x' },
+      { action: 'attack', programId: 'p1', playerRoll: 60 }, { action: 'defend', playerRoll: 60 }, { action: 'damage', playerRoll: 45 }, {},
+    ]) expect((await post('ice-action', body)).status).toBe(400);
+    expect((await post('abilities/zap', { playerRoll: 60, targetRoll: 1 })).status).toBe(400);
+    expect(attack).not.toHaveBeenCalled();
+    expect(slide).not.toHaveBeenCalled();
+    expect(ability).not.toHaveBeenCalled();
   });
 
   it('abilities take a negative total; a bad targetRoll is refused', async () => {
-    expect((await post('abilities/zap', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
-    expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, 'zap', -3, 12);
-    const bad = await post('abilities/zap', { playerRoll: 5, targetRoll: 61 });
+    expect((await post('abilities/backdoor', { playerRoll: -3, targetRoll: 12 })).status).toBe(200);
+    expect(ability).toHaveBeenLastCalledWith(CAMPAIGN, 'backdoor', -3, 12);
+    const bad = await post('abilities/backdoor', { playerRoll: 5, targetRoll: 61 });
     expect(bad.status).toBe(400);
     expect(bad.body).toEqual({ error: 'targetRoll must be a whole number between -40 and 60' });
   });

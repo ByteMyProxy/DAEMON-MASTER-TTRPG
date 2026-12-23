@@ -12,7 +12,7 @@ import type { WorldState } from '../../../shared/types/session.js';
 import type { NetFloor } from '../../../shared/types/netrun.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import {
-  SYN_ICE, SYN_PROGRAM_ATTACKER_DUAL, SYN_PROGRAM_ATTACKER_NODAMAGE, SYN_PROGRAM_ATTACKER_SIMPLE, writeSyntheticCore,
+  SYN_ICE, writeSyntheticCore,
 } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 
 // #255: a fresh dir under this file's DATA_DIR per test, seeded with the synthetic Core catalog.
@@ -460,137 +460,6 @@ describe('NetrunningService', () => {
   });
 
   describe('ICE combat', () => {
-    it('should successfully attack ICE with seeded RNG', async () => {
-      const campaign = await createCampaign();
-
-      const floors: NetFloor[] = [
-        {
-          level: '0',
-          floor_type: 'black_ice',
-          ice: [
-            {
-              name: 'WEAK_ICE',
-              type: 'wisp',
-              status: 'active',
-              per: 4,
-              spd: 4,
-              atk: 6,
-              def: 5,
-              rez: { current: 10, max: 10 },
-            },
-          ],
-        },
-      ];
-
-      await service.saveArchitecture(campaign.id, 'test', floors);
-      await freshDive(service, TEST_DIR, campaign.id, 'test');
-
-      // Attack step: seeded roll 10 → iceRoll=catalog Wisp DEF + 10 (< 16), playerTotal=skill(6)+10=16 → HIT
-      const rng = createSeededRng([10]);
-      const attackResult = await service.resolveICEEncounter(campaign.id, 'attack', undefined, undefined, rng);
-
-      expect(attackResult.success).toBe(true);
-      expect(attackResult.log).toContain('SUCCESS');
-      expect(attackResult.log).toContain('HIT');
-
-      // Damage step: player submits roll — damage applied to ICE REZ
-      const damageResult = await service.resolveICEEncounter(campaign.id, 'damage', undefined, 5);
-
-      expect(damageResult.success).toBe(true);
-      expect(damageResult.damage).toBeGreaterThan(0);
-      expect(damageResult.log).toContain('DAMAGE');
-    });
-
-    describe('attack HIT damage text (never invents dice for a program missing from the catalog)', () => {
-      async function diveWithProgram(programName: string) {
-        const campaign = await createCampaign();
-        const floors: NetFloor[] = [{
-          level: '0',
-          floor_type: 'black_ice',
-          ice: [{ name: 'WEAK_ICE', type: 'wisp', status: 'active', per: 4, spd: 4, atk: 6, def: 5, rez: { current: 10, max: 10 } }],
-        }];
-        await service.saveArchitecture(campaign.id, 'test', floors);
-        await freshDive(service, TEST_DIR, campaign.id, 'test');
-        const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
-        const ws = JSON.parse(fs.readFileSync(wsPath, 'utf8'));
-        ws.netrun_state.programs = [
-          { name: programName, type: 'attacker', active: false, rez_cost: 0, rez: null, slots: 1, status: 'ready' },
-        ];
-        await writeJsonAtomic(wsPath, ws, TEST_DIR);
-        return campaign;
-      }
-
-      it('a catalog attacker keeps its parsed dice (simple attacker vs Black ICE: 3d6)', async () => {
-        const name = SYN_PROGRAM_ATTACKER_SIMPLE.name;
-        const campaign = await diveWithProgram(name);
-        const res = await service.resolveICEEncounter(campaign.id, 'attack', name, undefined, createSeededRng([10]));
-        expect(res.success).toBe(true);
-        expect(res.log).toContain('HIT — Roll 3d6 damage');
-      });
-
-      it('a dual-damage attacker uses its Black ICE dice against Black ICE (4d6)', async () => {
-        const name = SYN_PROGRAM_ATTACKER_DUAL.name;
-        const campaign = await diveWithProgram(name);
-        const res = await service.resolveICEEncounter(campaign.id, 'attack', name, undefined, createSeededRng([10]));
-        expect(res.success).toBe(true);
-        expect(res.log).toContain('HIT — Roll 4d6 damage');
-      });
-
-      it('a catalog program whose effect has no damage dice logs fixed text and no dice', async () => {
-        const name = SYN_PROGRAM_ATTACKER_NODAMAGE.name;
-        const campaign = await diveWithProgram(name);
-        const res = await service.resolveICEEncounter(campaign.id, 'attack', name, undefined, createSeededRng([10]));
-        expect(res.success).toBe(true);
-        expect(res.log).toContain('HIT — damage unknown (no damage in catalog entry)');
-        expect(res.log).not.toMatch(/\d+d\d+/);
-      });
-
-      it('a program not in the catalog logs fixed text and no dice', async () => {
-        const campaign = await diveWithProgram('Synthetic Unlisted Program');
-        const res = await service.resolveICEEncounter(campaign.id, 'attack', 'Synthetic Unlisted Program', undefined, createSeededRng([10]));
-        expect(res.success).toBe(true);
-        expect(res.log).toContain('HIT — damage unknown (program not in catalog)');
-        expect(res.log).not.toMatch(/\d+d\d+/);
-      });
-    });
-
-    it('should derez ICE when HP reaches 0', async () => {
-      const campaign = await createCampaign();
-
-      const floors: NetFloor[] = [
-        {
-          level: '0',
-          floor_type: 'black_ice',
-          ice: [
-            {
-              name: 'WEAK_ICE',
-              type: 'wisp',
-              status: 'active',
-              per: 4,
-              spd: 4,
-              atk: 6,
-              def: 5,
-              rez: { current: 1, max: 10 },
-            },
-          ],
-        },
-      ];
-
-      await service.saveArchitecture(campaign.id, 'test', floors);
-      await freshDive(service, TEST_DIR, campaign.id, 'test');
-
-      // Attack step: confirm HIT (does not derezz by itself)
-      const rng = createSeededRng([10]);
-      const attackResult = await service.resolveICEEncounter(campaign.id, 'attack', undefined, undefined, rng);
-      expect(attackResult.success).toBe(true);
-
-      // Damage step: 1 damage to ICE with rez.current=1 → DEREZZED
-      const damageResult = await service.resolveICEEncounter(campaign.id, 'damage', undefined, 1);
-
-      expect(damageResult.ice_status).toBe('derezzed');
-      expect(damageResult.log).toContain('DEREZZED');
-    });
-
     it('should allow sliding past ICE', async () => {
       const campaign = await createCampaign();
 
@@ -619,48 +488,13 @@ describe('NetrunningService', () => {
       // Seeded RNG [10]: player slide roll high (role rank + d10=10 crit + extra 10),
       // ICE roll low (catalog Wisp stat + d10=10 cycling, well under 26) → ESCAPED.
       const rng = createSeededRng([10]);
-      const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, undefined, rng);
+      const result = await service.slidePastICE(campaign.id, undefined, rng);
 
       expect(result.success).toBe(true);
       expect(result.log).toContain('SLIDE');
       expect(result.log).toContain('ESCAPED');
     });
 
-    it('should handle attack miss (no free ICE counterattack — ICE acts on its own turn)', async () => {
-      const campaign = await createCampaign();
-
-      // CPR RAW: ICE does NOT get a free counterattack on a missed attack.
-      // ICE acts on its own initiative turn — player uses a Defend chip to resist.
-      const floors: NetFloor[] = [
-        {
-          level: '0',
-          floor_type: 'black_ice',
-          ice: [
-            {
-              name: 'GUARD_ICE',
-              type: 'wisp',
-              status: 'active',
-              per: 4,
-              spd: 4,
-              atk: 6,
-              def: 5,
-              rez: { current: 20, max: 20 },
-            },
-          ],
-        },
-      ];
-
-      await service.saveArchitecture(campaign.id, 'test', floors);
-      await freshDive(service, TEST_DIR, campaign.id, 'test');
-
-      // playerRoll=1 ensures miss regardless of ICE def roll
-      const rng = createSeededRng([10, 1]);
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, 1, rng);
-
-      expect(result.success).toBe(false);
-      expect(result.damage).toBeUndefined();
-      expect(result.log).toContain('MISS');
-    });
   });
 
   // CPR: "In case of a tie, the Defender always wins". When the Netrunner acts (attack, Slide,
@@ -691,35 +525,10 @@ describe('NetrunningService', () => {
       return campaign;
     }
 
-    it('attack: player equal to ICE DEF + d10 => fail', async () => {
-      const campaign = await diveWithIce();
-      // Dive stats come from the catalog Wisp: DEF + d10 10
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, WISP.def + 10, createSeededRng([10]));
-      expect(result.iceRoll).toBe(WISP.def + 10);
-      expect(result.success).toBe(false);
-      expect(result.log).toContain('MISS');
-    });
-
-    it('attack: player one above ICE DEF + d10 => success', async () => {
-      const campaign = await diveWithIce();
-      const result = await service.resolveICEEncounter(campaign.id, 'attack', undefined, WISP.def + 11, createSeededRng([10]));
-      expect(result.iceRoll).toBe(WISP.def + 10);
-      expect(result.success).toBe(true);
-    });
-
-    it('defend: player equal to ICE ATK + d10 => success (Netrunner is the Defender)', async () => {
-      const campaign = await diveWithIce();
-      // ICE ATK + d10 8
-      const result = await service.resolveICEEncounter(campaign.id, 'defend', undefined, WISP.atk + 8, createSeededRng([8]));
-      expect(result.iceRoll).toBe(WISP.atk + 8);
-      expect(result.success).toBe(true);
-      expect(result.damage).toBeUndefined();
-    });
-
     it('Slide: player equal to ICE PER + d10 => fail', async () => {
       const campaign = await diveWithIce();
       // ICE PER + d10 9
-      const result = await service.resolveICEEncounter(campaign.id, 'slide', undefined, WISP.per + 9, createSeededRng([9]));
+      const result = await service.slidePastICE(campaign.id, WISP.per + 9, createSeededRng([9]));
       expect(result.iceRoll).toBe(WISP.per + 9);
       expect(result.success).toBe(false);
       expect(result.log).toContain('CAUGHT');
