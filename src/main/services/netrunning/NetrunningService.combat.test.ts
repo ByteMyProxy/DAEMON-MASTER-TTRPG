@@ -210,7 +210,8 @@ describe('Black ICE attacks at the start of a Round (Core PDF p.206)', () => {
   it('a log line that is too long is cut and never blocks the Turn', async () => {
     const id = await dive([]);
     await setRun(id, { encounter_log: ['x'.repeat(600)] });
-    expect((await service.endTurn(id)).encounter_log[0]).toBe('x'.repeat(500));
+    await service.endTurn(id);
+    expect((await run(id)).encounter_log[0]).toBe('x'.repeat(500));
   });
 
   it('ICE on the floor and in pursuit rolls ATK + 1d10; a tie or less does nothing', async () => {
