@@ -705,6 +705,7 @@ app.post('/api/missions/*', writeRateLimit);
 app.get('/api/missions/*', readRateLimit);
 app.post('/api/characters', writeRateLimit);
 app.put('/api/characters/:id', writeRateLimit);
+app.patch('/api/characters/:id/sheet', writeRateLimit);
 app.delete('/api/characters/:id', writeRateLimit);
 app.get('/api/characters', readRateLimit);
 app.get('/api/characters/:id', readRateLimit);

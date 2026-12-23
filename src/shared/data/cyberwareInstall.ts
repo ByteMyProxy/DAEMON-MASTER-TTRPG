@@ -19,6 +19,7 @@ import {
   type CatalogNameResolver, type LimbKind, type NameResolver, type NeedEntry, type ResolvedName, type StatMin,
 } from './cyberwarePrereqs.js';
 import { isUnpricedKey } from './unpricedKey.js';
+import { readBodyEffect, type BodyEffect } from '../rules/derived.js';
 
 export { limbKindOf, makeNameResolver, PREREQ_RESOLVER_BUDGET } from './cyberwarePrereqs.js';
 export type { LimbKind } from './cyberwarePrereqs.js';
@@ -73,6 +74,8 @@ interface CyberwareRules {
   stat_min?: StatMin[];
   /** Derived (#477): compound prerequisite text that did not fully parse; never installs (fail closed). */
   requires_unreadable?: true;
+  /** Derived (#487): what the description says the piece does to BODY, HP and the Death Save. */
+  body_effect?: BodyEffect;
 }
 
 /** Read-only view of the rules (raw fields plus the #477 derived ones) for the renderer. */
@@ -250,6 +253,8 @@ function sanitizeRules(name: string, src: RawObject, resolve: NameResolver): Cyb
     r.standard_end = true;
     r.slot_cost = 0;
   }
+  const bodyEffect = readBodyEffect(ownValue(src, 'description'));
+  if (bodyEffect) r.body_effect = bodyEffect;
   return r;
 }
 

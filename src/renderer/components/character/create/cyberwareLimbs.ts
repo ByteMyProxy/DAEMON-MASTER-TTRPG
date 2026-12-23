@@ -6,6 +6,7 @@ import {
   countByMeaning, fitsFoundation, foundationCapacity, limbKindOf, needsMet, optionSlotCost,
   type CyberwareLookup, type LimbKind,
 } from '@shared/data/cyberwareInstall';
+import { statMinimumsMet } from '@shared/data/bodyEffects';
 import type { CharacterCyberware } from '@shared/types/character';
 import type { Cyberware } from '@shared/types/gamedata';
 import type { WizardState } from './wizardState';
@@ -105,8 +106,8 @@ export function rekeyIntoLimbOnAdd(
 }
 
 /**
- * Why a row cannot be taken yet: `'stat'` (a STAT minimum the build's own `character.stats` does not meet; integers
- * only), `'needs'` (other cyberware not selected, counted by meaning key; or unreadable prerequisite text), else null.
+ * Why a row cannot be taken yet: `'stat'` (a STAT minimum the build's own `character.stats` does not meet, BODY as
+ * raised by the other chosen implants, #487; integers only), `'needs'` (other cyberware not selected, counted by meaning key; or unreadable prerequisite text), else null.
  */
 export function borgwareBlockReason(
   row: { name: string }, state: WizardState, lookup: CyberwareLookup,
@@ -114,13 +115,13 @@ export function borgwareBlockReason(
   const r = lookup(row.name);
   if (r === undefined) return null;
   if (r.requires_unreadable === true) return 'needs';
-  const stats = (state.character.stats ?? {}) as Readonly<Record<string, unknown>>;
-  for (const { stat, min } of r.stat_min ?? []) {
-    const v = Object.hasOwn(stats, stat) ? stats[stat] : undefined;
-    if (typeof v !== 'number' || !Number.isInteger(v) || v < min) return 'stat';
+  const names = (state.character.cyberware ?? []).map((c) => (isEntry(c) ? c.name : c));
+  if (r.stat_min !== undefined) {
+    const at = names.indexOf(row.name);
+    const build = at < 0 ? [...names, row.name] : names;
+    if (!statMinimumsMet(build, state.character.stats, lookup)[at < 0 ? names.length : at]) return 'stat';
   }
   if (r.needs !== undefined) {
-    const names = (state.character.cyberware ?? []).map((c) => (isEntry(c) ? c.name : c));
     if (!needsMet(r.needs, countByMeaning(names))) return 'needs';
   }
   return null;

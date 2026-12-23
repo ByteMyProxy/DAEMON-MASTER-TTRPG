@@ -24,7 +24,6 @@ const baseCharacter = {
   name: 'Chrome',
   role: 'Solo',
   ...legalBuild({ BODY: 6, EMP: 5 }),
-  hp: { current: 35, max: 35 },
   cyberware: [], gear: [], weapons: [],
 };
 

@@ -44,7 +44,6 @@ const createValidCharacter = (): CyberpunkCharacter => ({
   name: 'V',
   role: 'Solo',
   ...legalBuild({ BODY: 7, EMP: 5 }),
-  hp: { current: 40, max: 40 },
   cyberware: [
     { name: 'Cybereyes', type: 'neuralware', humanity_cost: 7, active: true }
   ],
@@ -247,7 +246,7 @@ describe('Character-Campaign Integration E2E', () => {
       const originalFetched = await characterManager.get(originalChar.id);
       expect(originalFetched).not.toBeNull();
       if (originalFetched) {
-        expect(originalFetched.data.hp.current).toBe(40); // Original HP
+        expect(originalFetched.data.hp.current).toBe(originalChar.data.hp!.max); // Original HP
         expect(originalFetched.data.skills).toEqual(originalChar.data.skills); // Original skills
       }
     });

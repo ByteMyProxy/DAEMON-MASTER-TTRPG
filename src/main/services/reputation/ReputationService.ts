@@ -6,6 +6,8 @@ import { updateJson, readJson } from '../../utils/json.js';
 import { ValidationError, NotFoundError } from '../../../shared/errors.js';
 import { WorldStateSchema } from '../../../shared/schemas/world-state.js';
 import type { WorldState } from '../../../shared/types/session.js';
+import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../../../shared/types/reputation.js';
+import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import type { ReputationModifyResult, HeatModifyResult, HeatConsequenceTier, ReputationStatus } from '../../../shared/types/reputation.js';
 import { safeNumber } from '../../../shared/utils/math.js';
 import { getDataDir } from '../../utils/dataDir.js';
@@ -84,6 +86,15 @@ export class ReputationService {
     return state;
   }
 
+  /** Adds one event to the character's record (#487), keeping the newest. Inside the caller's updater. */
+  private recordEvent(state: WorldState, amount: number, reason: string, faction?: string): void {
+    if (!Number.isFinite(amount) || amount === 0) return; // changed nothing
+    const text = capCodePoints(stripInvisible(reason.replace(/[\t\r\n]/g, ' ')).trim(), REPUTATION_REASON_MAX);
+    const events = Array.isArray(state.reputation.events) ? state.reputation.events : [];
+    events.push({ at: new Date().toISOString(), amount, reason: text, ...(faction !== undefined ? { faction } : {}) });
+    state.reputation.events = events.slice(-REPUTATION_EVENTS_MAX);
+  }
+
   async modifyReputation(campaignId: string, amount: number, reason: string): Promise<ReputationModifyResult> {
     await this.validateCampaign(campaignId);
     this.validateString(reason, 'reason');
@@ -94,6 +105,7 @@ export class ReputationService {
     await updateJson<WorldState>(wsPath, (state) => {
       const previousBase = state.reputation.base;
       state.reputation.base = safeNumber(previousBase + amount);
+      this.recordEvent(state, amount, reason);
       result = {
         previous_base: previousBase,
         new_base: state.reputation.base,
@@ -119,6 +131,7 @@ export class ReputationService {
       }
       const previous = state.reputation.faction_modifiers[faction] ?? 0;
       state.reputation.faction_modifiers[faction] = safeNumber(previous + amount);
+      this.recordEvent(state, amount, reason, faction);
       result = {
         previous_base: previous,
         new_base: state.reputation.faction_modifiers[faction],
@@ -138,6 +151,7 @@ export class ReputationService {
     return {
       base: state.reputation.base,
       faction_modifiers: state.reputation.faction_modifiers ?? {},
+      events: state.reputation.events ?? [],
       corpo_heat: {
         level: state.corpo_heat.level,
         decay: state.corpo_heat.decay,

@@ -12,6 +12,7 @@ import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
+import type { BodyEffect } from '@shared/rules/derived';
 import { linkedStat, statDisplay } from './statDisplay';
 
 export interface DiceTrayRollInput {
@@ -137,17 +138,19 @@ export const ROLE_STAT_SENTINEL = '_role';
 /**
  * #471: what picking a Dice Tray skill fills in. A role entry: STAT 0 and the sentinel key. Any other: the linked
  * STAT (catalog row, then sheet; `linkedStat`) and its displayed value through `statDisplay`, so a free roll sends a
- * lowered EMP (armor is not applied here: a campaign roll gets it on the server). An unknown STAT fills '0' and ''.
+ * lowered EMP and a BODY raised by the working implants `body` (#487). Armor is not applied here: a campaign roll gets
+ * it on the server. An unknown STAT fills '0' and ''.
  */
 export function diceTrayFill(
   entry: DiceTraySkillEntry,
   char: Pick<CyberpunkCharacter, 'stats' | 'humanity'> | null | undefined,
   catalogMap: SkillCatalogMap,
+  body: readonly BodyEffect[] = [],
 ): { stat: string; statName: string; skill: string } {
   const skill = String(entry.level);
   if (entry.stat === ROLE_STAT_SENTINEL) return { stat: '0', statName: ROLE_STAT_SENTINEL, skill };
   const statName = linkedStat(entry, catalogMap);
   if (statName === undefined) return { stat: '0', statName: '', skill };
-  const shown = statDisplay(statName, char?.stats?.[statName], { armorPenalty: 0, humanity: char?.humanity });
+  const shown = statDisplay(statName, char?.stats?.[statName], { armorPenalty: 0, humanity: char?.humanity, body });
   return { stat: shown.value !== null ? String(shown.value) : '0', statName, skill };
 }

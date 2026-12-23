@@ -23,6 +23,9 @@ import {
 } from '@/lib/diceTrayRoll';
 import type { ServerRollResponse } from '@/lib/diceTrayRoll';
 import { ApiError } from '@/lib/api';
+import { useInventoryRows } from '@/lib/useInventoryRows';
+import { inventoryBodyEffects } from '@shared/data/bodyEffects';
+import { complianceCyberwareLookup } from '@/components/character/create/compliance';
 
 /** Fixed text: a DV that is not a whole number of 1 or more is refused, never silently dropped. */
 const DV_ERROR = 'DV must be a whole number of 1 or more';
@@ -73,6 +76,14 @@ export function DiceTrayPanel() {
   const skillCatalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Build skill list with role ability prepended as a synthetic entry
+  // #487: BODY with the working implants. The stored Death Save moves with them, so it asks for the rows again.
+  const characterId = useCharacterStore((s) => s.campaignCharacterId ?? s.sourceCharacterId);
+  const { rows: inventoryRows } = useInventoryRows(characterId, String(activeChar?.death_save));
+  const bodyEffects = useMemo(
+    () => inventoryBodyEffects(inventoryRows, complianceCyberwareLookup()).working,
+    [inventoryRows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const augmentedSkills = useMemo<CharacterSkill[]>(() => {
     const base = [...(activeChar?.skills ?? [])].sort((a, b) => a.name.localeCompare(b.name));
     const role = activeChar?.role as CyberpunkRole | undefined;
@@ -217,7 +228,7 @@ export function DiceTrayPanel() {
                           const entry = augmentedSkills.find((s) => s.name === name);
                           if (entry) {
                             // #471: role entries fill STAT 0; others the linked STAT, EMP lowered by Humanity
-                            const fill = diceTrayFill(entry, activeChar, skillCatalogMap);
+                            const fill = diceTrayFill(entry, activeChar, skillCatalogMap, bodyEffects);
                             setSkill(fill.skill);
                             setStat(fill.stat);
                             setStatName(fill.statName);
@@ -237,7 +248,7 @@ export function DiceTrayPanel() {
                           const linked = isRoleAbility ? undefined : linkedStat(s, skillCatalogMap);
                           const statText = linked === undefined
                             ? '?'
-                            : statDisplayText(statDisplay(linked, activeChar?.stats?.[linked], { armorPenalty: 0, humanity: activeChar?.humanity }));
+                            : statDisplayText(statDisplay(linked, activeChar?.stats?.[linked], { armorPenalty: 0, humanity: activeChar?.humanity, body: bodyEffects }));
                           const label = isRoleAbility
                             ? `★ ${s.name} (Rank ${s.level})`
                             : `${s.name} (${linked ?? s.stat}: ${statText} / Lvl ${s.level})`;

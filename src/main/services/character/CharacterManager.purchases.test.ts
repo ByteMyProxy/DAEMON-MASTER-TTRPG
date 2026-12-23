@@ -24,7 +24,7 @@ let manager: CharacterManager;
 const base = (o: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
   name: '[EXAMPLE] Vex', role: 'Solo',
   ...legalBuild({ BODY: 5, EMP: 5 }),
-  hp: { current: 25, max: 25 }, ...o,
+  ...o,
 });
 const pistol = { name: SYN_WEAPON_PISTOL.name, damage: '2d6', type: 'ranged', equipped: true } as never;
 const deck = { name: SYN_PROGRAM_CYBERDECK.name, cost: 0, category: 'Program' };

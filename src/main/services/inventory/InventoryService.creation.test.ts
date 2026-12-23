@@ -57,7 +57,7 @@ afterEach(() => {
 const makeChar = (o: Partial<CyberpunkCharacter> = {}): CyberpunkCharacter => ({
   name: '[EXAMPLE] Vex', role: 'Netrunner',
   ...legalBuild({ BODY: 5, EMP: 5 }),
-  hp: { current: 25, max: 25 }, cyberware: [], gear: [], weapons: [],
+  cyberware: [], gear: [], weapons: [],
   ...o,
 });
 const tool = (name: string, cost = 0) => ({ name, cost, category: 'Tools' });

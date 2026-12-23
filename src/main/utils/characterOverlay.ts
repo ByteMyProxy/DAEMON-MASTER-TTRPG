@@ -1,11 +1,15 @@
 import { isValidHumanity } from '../../shared/rules/humanity.js';
+import { carriedDamage, HP_MAX_LIMIT, shiftHp } from '../../shared/rules/derived.js';
+import { asObject, ownValue } from '../../shared/utils/rawObject.js';
+import { copySheetFields } from '../../shared/data/sheetNotes.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 
 /**
  * Overlay the fields `characters.data` is authoritative for onto a world-state character (mutated and returned).
  * IpService writes ip/skills/role_ability_rank there; #292 install/therapy write humanity there. A valid Humanity
  * (finite, [-100, 100]) is set; anything else (absent, wrong type, out of range, unreadable data) removes the key so
- * a stale world-state value never wins (absent = EMP x 10).
+ * a stale world-state value never wins (absent = EMP x 10). The player-kept sheet areas (#487) follow the same rule;
+ * the maximum HP and Death Save reach the world state through `mirrorCharacterSheet`, which every reader uses.
  */
 export function overlayAuthoritativeCharacterFields(
   wsCharacter: CyberpunkCharacter,
@@ -20,9 +24,41 @@ export function overlayAuthoritativeCharacterFields(
     if (data.ip !== undefined) wsCharacter.ip = data.ip;
     if (data.skills !== undefined) wsCharacter.skills = data.skills;
     if (data.role_ability_rank !== undefined) wsCharacter.role_ability_rank = data.role_ability_rank;
+    copySheetFields(data, wsCharacter, true);
   }
   const humanity = data && Object.prototype.hasOwnProperty.call(data, 'humanity') ? data.humanity : undefined;
   if (isValidHumanity(humanity)) wsCharacter.humanity = humanity;
   else delete wsCharacter.humanity;
   return wsCharacter;
+}
+
+const whole = (v: unknown, min: number, max: number): number | null =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null;
+
+/** Maximum HP, Death Save and sheet areas (#487) from `characters.data` onto the world-state character (mutated). */
+export function mirrorVitals(data: object, wsCharacter: CyberpunkCharacter): void {
+  const max = whole(ownValue(asObject(ownValue(data, 'hp')), 'max'), 1, HP_MAX_LIMIT);
+  if (max !== null && wsCharacter.hp?.max !== max) wsCharacter.hp = shiftHp(wsCharacter.hp, max);
+  const save = whole(ownValue(data, 'death_save'), 1, 20);
+  if (save !== null) wsCharacter.death_save = save;
+  copySheetFields(data, wsCharacter, true);
+}
+
+/**
+ * The other way round, for a snapshot restore: HP, Death Save and sheet areas of the restored world-state character
+ * onto the `characters.data` record (mutated). `exact` also clears the areas the snapshot lacks; a restored maximum HP
+ * always takes the snapshot's override (or none) with it, so the two never disagree. Untrusted input.
+ */
+export function restoreVitals(wsCharacter: object, record: Record<string, unknown>, exact: boolean): void {
+  const hp = asObject(ownValue(wsCharacter, 'hp'));
+  const max = whole(ownValue(hp, 'max'), 1, HP_MAX_LIMIT);
+  const current = whole(ownValue(hp, 'current'), -10, HP_MAX_LIMIT);
+  if (max !== null && current !== null) {
+    const carried = carriedDamage(hp);
+    record.hp = { current: Math.min(current, max), max, ...(carried > 0 ? { carried_damage: carried } : {}) };
+    delete record.hp_max_override;
+  }
+  const save = whole(ownValue(wsCharacter, 'death_save'), 1, 20);
+  if (save !== null) record.death_save = save;
+  copySheetFields(wsCharacter, record, exact);
 }

@@ -3,7 +3,7 @@ import type { CyberpunkCharacter } from '@shared/types/character';
 import { DEFAULT_CREATION_METHOD, guidedMethod } from '@shared/data/creationMethods';
 import { DEFAULT_STAT_RANK } from '@shared/data/creationRules';
 import { withKit } from './kitState';
-import { getDerivedValues, computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
+import { computeEquipmentBudget, startingMoney, creationPurchasePayload } from './compliance';
 
 /** Trim whitespace and enforce max length on freeform text before API submission. */
 function sanitizeText(value: string | undefined, maxLength: number): string | undefined {
@@ -13,13 +13,12 @@ function sanitizeText(value: string | undefined, maxLength: number): string | un
 
 /**
  * Build a complete CyberpunkCharacter from wizard state for API submission.
- * Fills in derived values (HP, death save, humanity) unless manually overridden,
+ * Fills in Humanity unless manually overridden; the maximum HP and the Death Save are the server's (#487), so neither is sent;
  * calculates remaining money, and filters out zero-level skills.
  */
 export function buildCharacter(state: WizardState): CyberpunkCharacter {
   const { character } = withKit(state);
   const stats = character.stats ?? {};
-  const derived = getDerivedValues(stats);
 
   // Calculate remaining equipment budget (fashion budget is use-it-or-lose-it)
   const budget = computeEquipmentBudget(state);
@@ -48,9 +47,7 @@ export function buildCharacter(state: WizardState): CyberpunkCharacter {
     stat_rank: character.stat_rank === DEFAULT_STAT_RANK ? undefined : character.stat_rank,
     kit_choices: guidedMethod(character.creation_method) ? character.kit_choices : undefined,
     patron: purchases.patron,
-    hp: character.hp ?? { current: derived.hp, max: derived.hp },
     humanity: character.humanity ?? calculatedHumanity,
-    death_save: character.death_save ?? derived.deathSave,
     skills: (character.skills ?? []).filter((s) => s.level > 0),
     cyberware: purchases.cyberware,
     // #473: `cost` (and `money` below) stay in the payload because the Ajv schema requires them, but the server

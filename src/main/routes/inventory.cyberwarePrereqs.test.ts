@@ -38,7 +38,7 @@ afterAll(() => {
 });
 
 async function createCharacter(name: string, stats: Record<string, number> = STATS): Promise<string> {
-  const data = { name, role: 'Solo', ...legalBuild(), hp: { current: 35, max: 35 }, cyberware: [], gear: [], weapons: [] };
+  const data = { name, role: 'Solo', ...legalBuild(), cyberware: [], gear: [], weapons: [] };
   const res = await request(app).post('/api/characters').send({ data });
   expect(res.status).toBe(201);
   // STATs past the creation limits (#480) are set by an edit, as in play.

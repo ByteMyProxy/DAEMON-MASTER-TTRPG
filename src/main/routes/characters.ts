@@ -5,6 +5,9 @@ import { isValidUUID } from '../server.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 import { authorizeCharacterAccess, authorizeCampaignAccess } from '../middleware/auth.js';
 import { assignmentRateLimiter } from '../middleware/rateLimiter.js';
+import { validateSheetPatch } from '../../shared/schemas/character-library.js';
+import { SHEET_ERRORS, type SheetPatch } from '../../shared/data/sheetNotes.js';
+import { mirrorSheet } from '../utils/mirrorSheet.js';
 
 const router = Router();
 
@@ -56,6 +59,18 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
     }
     const character = await svc.characterManager.update(req.params.id, { data: data as CyberpunkCharacter });
     res.json(character);
+  } catch (error) { next(error); }
+});
+
+// PATCH /api/characters/:id/sheet — the sheet areas the player keeps and the maximum-HP override (#487)
+router.patch('/:id/sheet', authorizeCharacterAccess, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const svc = (req as ServiceRequest).services;
+    if (!isValidUUID(req.params.id)) throw new ValidationError('Invalid character ID format');
+    if (!validateSheetPatch(req.body)) throw new ValidationError(SHEET_ERRORS.INVALID);
+    const { campaignId } = svc.characterManager.updateSheet(req.params.id, req.body as SheetPatch);
+    await mirrorSheet(svc, campaignId);
+    res.json(await svc.characterManager.get(req.params.id));
   } catch (error) { next(error); }
 });
 

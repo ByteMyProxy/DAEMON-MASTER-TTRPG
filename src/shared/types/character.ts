@@ -4,6 +4,7 @@ import type { CreationMethod } from '../data/creationMethods.js';
 import type { StatRank } from '../data/creationRules.js';
 import type { Patron } from '../data/patron.js';
 import type { KitChoices } from '../data/roleKits.js';
+import type { SheetFields } from '../data/sheetNotes.js';
 
 /** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
 export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
@@ -102,7 +103,8 @@ export interface GearItem {
   quantity?: number;
 }
 
-export interface CyberpunkCharacter {
+/** `SheetFields` (#487): what the player keeps on the sheet, and the GM's maximum-HP override. */
+export interface CyberpunkCharacter extends SheetFields {
   name: string;
   role: CyberpunkRole;
   handle?: string;
@@ -115,9 +117,11 @@ export interface CyberpunkCharacter {
   patron?: Patron;
   /** #486, guided methods only: the option taken for each pick-one entry of the role's starting kit. */
   kit_choices?: KitChoices;
-  hp?: { current?: number; max?: number };
+  /** `max` is derived from BODY and WILL on the server (#487), or the recorded `hp_max_override`. */
+  /** `carried_damage` (#487) is server-kept: see `shiftHp`. */
+  hp?: { current?: number; max?: number; carried_damage?: number };
   humanity?: number;
-  /** Death Save threshold: the BODY stat (a Death Save must roll under it). Never changed by combat. */
+  /** Death Save threshold: BODY with its working implants (a Death Save must roll under it). Set on the server (#487). */
   death_save?: number;
   /** Running Death Save Penalty (+1 per save and per hit while Mortally Wounded), integer 0-50. */
   death_save_penalty?: number;

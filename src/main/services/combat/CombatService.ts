@@ -35,6 +35,7 @@ import {
   cleanCombatantStats, defenseMode, evasionLevel, npcArmorSources, skillLookupFromList, skillLookupFromMap,
 } from '../../../shared/combat/combatants.js';
 import { effectiveStat } from '../../../shared/combat/derivedStats.js';
+import { effectiveBody, healCarried, type BodyEffect } from '../../../shared/rules/derived.js';
 import { DAMAGE_ROUTE_ERRORS } from '../../../shared/combat/damageErrors.js';
 import type { WeaponQuality, WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import type { CprStat, SkillLookup } from '../../../shared/combat/combatants.js';
@@ -52,6 +53,10 @@ import {
   woundState,
   stabilizationDv,
   injuryEffectActive,
+  clampInt,
+  deathSavePenalty,
+  MAX_INJURY_PENALTY,
+  MAX_RUNNING_PENALTY,
   hasEnhancedAntibodies,
   woundActionPenalty,
   initiativeRef,
@@ -69,10 +74,6 @@ import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverla
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
 
-/** Running Death Save Penalty bounds (write and read). */
-const MAX_RUNNING_PENALTY = 50;
-/** Per-injury Base Death Save Penalty bounds. */
-const MAX_INJURY_PENALTY = 10;
 /** 11 body + 11 head table rows. */
 const MAX_STORED_INJURIES = 22;
 const MAX_INJURY_SAMPLES = 1000;
@@ -223,12 +224,6 @@ type InjuryRow = {
   death_save_penalty?: unknown;
 };
 
-/** Integer clamp; non-numbers count as `lo`. */
-function clampInt(value: unknown, lo: number, hi: number): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return lo;
-  return Math.min(hi, Math.max(lo, Math.trunc(value)));
-}
-
 function isIntIn(value: unknown, lo: number, hi: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= lo && value <= hi;
 }
@@ -353,11 +348,7 @@ export class CombatService {
 
   /** Running penalty (0-50) + the Base penalty of every injury whose effect is active (0-10 each). */
   private getDeathSavePenalty(state: WorldState): number {
-    const running = clampInt(state.character?.death_save_penalty, 0, MAX_RUNNING_PENALTY);
-    return this.getInjuries(state).reduce(
-      (penalty, injury) => penalty + (injuryEffectActive(injury) ? clampInt(injury.death_save_penalty, 0, MAX_INJURY_PENALTY) : 0),
-      running,
-    );
+    return deathSavePenalty(state.character?.death_save_penalty, this.getInjuries(state));
   }
 
   private injuryRows(): InjuryRow[] {
@@ -440,6 +431,18 @@ export class CombatService {
     const stats = state.character?.stats;
     const v = stats && typeof stats === 'object' ? ownValue(stats, stat) : undefined;
     return isIntIn(v, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? v : null;
+  }
+
+  /** What the campaign character's working implants do to BODY (#487); none without a character row. Synchronous. */
+  private bodyEffects(campaignId: string): readonly BodyEffect[] {
+    const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
+    return characterId ? this.inventoryService.bodyEffects(characterId).working : [];
+  }
+
+  /** BODY as raised by working implants (#487), else null (never a default, #252). */
+  private playerBody(campaignId: string, state: WorldState): number | null {
+    const base = this.playerStat(state, 'BODY');
+    return base === null ? null : effectiveBody(base, this.bodyEffects(campaignId));
   }
 
   /** #650: the TECH of an action: another person's as given, else the character's own; missing -> 409. */
@@ -1079,6 +1082,7 @@ export class CombatService {
 
         if (!state.character.hp) state.character.hp = { current: 40, max: 40 };
         state.character.hp.current = newHp;
+        healCarried(state.character.hp, hpBefore + amount - newHp); // #487
 
         result = {
           hp_before: hpBefore,
@@ -1222,7 +1226,7 @@ export class CombatService {
         } else if (character.stabilized === true) {
           let rate = 0;
           if (hpBefore < hp.max) {
-            const body = this.playerStat(state, 'BODY');
+            const body = this.playerBody(campaignId, state);
             if (body === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING); // #650
             rate = body * (hasEnhancedAntibodies(character) ? 2 : 1);
           }
@@ -1230,6 +1234,7 @@ export class CombatService {
           if (hpAfter !== hpBefore) {
             if (!character.hp) character.hp = { current: 40, max: 40 };
             character.hp.current = hpAfter;
+            healCarried(character.hp, hpBefore + rate - hpAfter); // #487
           }
           if (hpAfter >= hp.max) delete character.stabilized;
         }
@@ -1402,7 +1407,7 @@ export class CombatService {
         // d10 + penalty must be under BODY; a natural 10 always fails; every save adds +1 to the running penalty
         // #650: BODY, else a stored death_save (a legacy value can exceed BODY); neither -> 409, never an automatic failure
         const stored = state.character.death_save;
-        const threshold = this.playerStat(state, 'BODY')
+        const threshold = this.playerBody(campaignId, state)
           ?? (isIntIn(stored, COMBATANT_LIMITS.stat[0], COMBATANT_LIMITS.stat[1]) ? stored : null);
         if (threshold === null) throw new ConflictError(ACTION_STAT_ERRORS.BODY_MISSING);
         const penalty = this.getDeathSavePenalty(state);
@@ -1560,8 +1565,8 @@ export class CombatService {
     // #470: derived inputs the client shows (the server applies them on every roll)
     const armorPenalty = inventoryCharacterId ? this.inventoryService.getArmorPenalty(inventoryCharacterId) : 0;
     const wound = woundState(hp.current, hp.max);
-    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state) };
-    const effectiveOf = (name: 'REF' | 'DEX' | 'MOVE' | 'EMP'): number | null => {
+    const ctx = { armorPenalty, wound, humanity: this.playerHumanity(campaignId, state), body: this.bodyEffects(campaignId) };
+    const effectiveOf = (name: 'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY'): number | null => {
       const base = this.playerStat(state, name);
       return base === null ? null : effectiveStat(name, base, ctx);
     };
@@ -1587,7 +1592,7 @@ export class CombatService {
       armor_penalty: armorPenalty,
       wound_state: wound,
       wound_penalty: woundActionPenalty(wound),
-      effective_stats: { REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP') },
+      effective_stats: { REF: effectiveOf('REF'), DEX: effectiveOf('DEX'), MOVE: effectiveOf('MOVE'), EMP: effectiveOf('EMP'), BODY: effectiveOf('BODY') },
       weapons: inventoryCharacterId ? this.inventoryService.getWeaponStatus(inventoryCharacterId) : [],
     };
   }
@@ -1639,6 +1644,7 @@ export class CombatService {
     const armorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
     const stat = effectiveStat(opts.statName, baseStat, {
       armorPenalty, wound, humanity: opts.statName === 'EMP' ? this.playerHumanity(campaignId, state) : null,
+      body: opts.statName === 'BODY' ? this.bodyEffects(campaignId) : [],
     });
     return {
       ...resolveSkillRoll(stat, opts.skill, applied, opts.dv, rng),

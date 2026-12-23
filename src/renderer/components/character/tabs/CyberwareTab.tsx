@@ -48,6 +48,7 @@ import {
   type FoundationInstance,
   type Side,
 } from '@shared/data/cyberwareInstall';
+import { inventoryBodyEffects, raisedStats } from '@shared/data/bodyEffects';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { ValidTab } from '../CharacterSheet';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
@@ -486,6 +487,10 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   }, [characterId, items, character.cyberware]);
 
   const states = useMemo(() => readCyberware(rows, lookup), [rows, lookup]);
+  // #487: a STAT minimum counts BODY with the implants already working, as the server does.
+  const installStats = useMemo(
+    () => character?.stats && raisedStats(character.stats, inventoryBodyEffects(rows, lookup)), [character?.stats, rows, lookup],
+  );
   const instances = useMemo(() => foundationInstances(states), [states]);
   const stateById = useMemo(() => new Map(states.map((s) => [s.id, s])), [states]);
   const instanceByKey = useMemo(() => new Map(instances.map((i) => [i.key, i])), [instances]);
@@ -663,10 +668,12 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
   const markDestroyed = (id: string) => run(async () => {
     const res = await destroyCyberware(characterId!, id);
     if (res.changed) setNotice(`${nameOf(id)} marked destroyed.`);
+    onCharacterChanged?.();
   });
   const repair = (id: string) => run(async () => {
     const res = await repairCyberware(characterId!, id);
     if (res.repaired) setNotice(`${nameOf(id)} repaired. ${formatRepairHint(res.hint, 'Cybertech')}: not rolled here.`);
+    onCharacterChanged?.();
   });
   const replaceMedical = (id: string) => run(async () => {
     const name = nameOf(id);
@@ -884,7 +891,7 @@ export function CyberwareTab({ character, characterId, onNavigate, onCharacterCh
       const r = s.rules;
       const hostedOption = r.foundational !== true && r.natural_limb === undefined
         && (r.hosts !== undefined || r.requires_unreadable === true);
-      const opts = { stats: character?.stats };
+      const opts = { stats: installStats };
       const installButtons: React.ReactNode[] = [];
       if (!hlActionsEnabled) {
         // Legacy campaign without a campaign character row: Humanity Loss cannot be tracked (plan F9).

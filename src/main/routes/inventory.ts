@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { ValidationError } from '../../shared/errors.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
+import { mirrorSheet } from '../utils/mirrorSheet.js';
 import {
   validateCheckout,
   validateWishlist,
@@ -19,20 +20,6 @@ import {
 } from '../../shared/schemas/inventory.js';
 
 const router = Router();
-
-/**
- * #292: after the DB commit, mirror a campaign character's Humanity into world-state.json. The DB is already
- * committed and every read overlays characters.data, so a failed mirror is logged (fixed text, no character data)
- * and the request still succeeds.
- */
-async function mirrorHumanity(svc: ServiceRequest['services'], campaignId: string | null): Promise<void> {
-  if (!campaignId) return;
-  try {
-    await svc.campaignManager.mirrorCharacterHumanity(campaignId);
-  } catch {
-    console.error('[inventory] world-state humanity mirror failed');
-  }
-}
 
 // ── Balance ──────────────────────────────────────────────────────────────────
 
@@ -129,7 +116,7 @@ router.post('/:characterId/cyberware/:inventoryId/install', async (req: Request,
     const { campaignId, ...result } = svc.inventoryService.installCyberware(
       req.params.characterId, req.params.inventoryId, side, choice, host,
     );
-    await mirrorHumanity(svc, campaignId);
+    await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) { next(error); }
 });
@@ -158,13 +145,13 @@ router.post('/:characterId/humanity/therapy', async (req: Request, res: Response
     const { kind } = req.body as { kind: 'standard' | 'extreme' };
     const svc = (req as ServiceRequest).services;
     const { campaignId, ...result } = svc.inventoryService.humanityTherapy(req.params.characterId, kind);
-    await mirrorHumanity(svc, campaignId);
+    await mirrorSheet(svc, campaignId);
     res.json(result);
   } catch (error) { next(error); }
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/uninstall — uninstalls dependent options too (#288)
-router.post('/:characterId/cyberware/:inventoryId/uninstall', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/uninstall', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -172,12 +159,14 @@ router.post('/:characterId/cyberware/:inventoryId/uninstall', (req: Request, res
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareUninstall.errors));
     }
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId));
+    const result = svc.inventoryService.uninstallCyberware(req.params.characterId, req.params.inventoryId);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(result);
   } catch (error) { next(error); }
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/destroy — mark destroyed (#293)
-router.post('/:characterId/cyberware/:inventoryId/destroy', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/destroy', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -185,12 +174,14 @@ router.post('/:characterId/cyberware/:inventoryId/destroy', (req: Request, res: 
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareDestroy.errors));
     }
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.markCyberwareDestroyed(req.params.characterId, req.params.inventoryId));
+    const result = svc.inventoryService.markCyberwareDestroyed(req.params.characterId, req.params.inventoryId);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(result);
   } catch (error) { next(error); }
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/repair — clear destroyed, Cybertech hint shown, not rolled (#293)
-router.post('/:characterId/cyberware/:inventoryId/repair', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/repair', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -198,12 +189,14 @@ router.post('/:characterId/cyberware/:inventoryId/repair', (req: Request, res: R
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareRepair.errors));
     }
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.repairCyberware(req.params.characterId, req.params.inventoryId));
+    const result = svc.inventoryService.repairCyberware(req.params.characterId, req.params.inventoryId);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(result);
   } catch (error) { next(error); }
 });
 
 // POST /api/inventory/:characterId/cyberware/:inventoryId/medical-grade — 50eb medical-grade replacement (#293, Core p.893)
-router.post('/:characterId/cyberware/:inventoryId/medical-grade', (req: Request, res: Response, next: NextFunction) => {
+router.post('/:characterId/cyberware/:inventoryId/medical-grade', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!isValidUUID(req.params.characterId)) throw new ValidationError('Invalid character ID format');
     if (!isValidUUID(req.params.inventoryId)) throw new ValidationError('Invalid inventory item ID format');
@@ -211,7 +204,9 @@ router.post('/:characterId/cyberware/:inventoryId/medical-grade', (req: Request,
       throw new ValidationError(formatInventoryValidationErrors(validateCyberwareMedicalGrade.errors));
     }
     const svc = (req as ServiceRequest).services;
-    res.json(svc.inventoryService.replaceWithMedicalGrade(req.params.characterId, req.params.inventoryId));
+    const result = svc.inventoryService.replaceWithMedicalGrade(req.params.characterId, req.params.inventoryId);
+    await mirrorSheet(svc, svc.inventoryService.campaignOf(req.params.characterId));
+    res.json(result);
   } catch (error) { next(error); }
 });
 

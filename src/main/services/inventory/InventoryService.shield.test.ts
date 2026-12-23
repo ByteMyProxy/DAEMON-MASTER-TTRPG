@@ -29,7 +29,6 @@ const makeChar = (overrides: Partial<CyberpunkCharacter> = {}): CyberpunkCharact
   name: 'Test',
   role: 'Solo',
   ...legalBuild({ BODY: 5, EMP: 5 }),
-  hp: { current: 25, max: 25 },
   cyberware: [], gear: [], weapons: [],
   ...overrides,
 });

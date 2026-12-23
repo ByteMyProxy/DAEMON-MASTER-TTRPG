@@ -18,6 +18,8 @@ import { guidedMethod, guidedTemplates } from '@shared/data/creationMethods';
 import { cleanPatronName } from '@shared/data/patron';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
+import { effectiveBody, maxHp, seriouslyWoundedAt, type BodyEffect } from '@shared/rules/derived';
+import { statMinimumsMet } from '@shared/data/bodyEffects';
 import { cachedCyberwareLookup, type CyberwareLookup } from '@shared/data/cyberwareInstall';
 import { CYBERWARE_PREREQ_ERROR, cyberwarePrereqProblems } from './cyberwareLimbs';
 import { chosenKitItems, openKitChoices, savedCyberware, withKit, wizardKit } from './kitState';
@@ -233,17 +235,34 @@ export function startingMoney(state: WizardState, budget: EquipmentBudget): numb
   return Math.min(remaining, held);
 }
 
-export function getDerivedValues(stats: Partial<CharacterStats>): DerivedValues {
+/**
+ * The values shown while building (#487). `effects`: the BODY implants of the build (`creationBodyEffects`). The server
+ * computes the stored ones itself.
+ */
+export function getDerivedValues(stats: Partial<CharacterStats>, effects: readonly BodyEffect[] = []): DerivedValues {
   const body = stats.BODY ?? 2;
   const will = stats.WILL ?? 2;
   const emp = stats.EMP ?? 2;
 
-  const hp = 10 + 5 * Math.ceil((body + will) / 2);
-  const seriouslyWoundedThreshold = Math.ceil(hp / 2);
-  const deathSave = body;
+  const raised = effectiveBody(body, effects);
+  const hp = maxHp(raised, will);
+  const seriouslyWoundedThreshold = seriouslyWoundedAt(hp);
+  const deathSave = raised;
   const humanity = emp * 10;
 
   return { hp, seriouslyWoundedThreshold, deathSave, humanity };
+}
+
+/**
+ * The BODY effects of the chosen cyberware whose STAT minimums are met, as the server will install it. Edit mode has
+ * none: that list is what was bought at creation, not what is installed now.
+ */
+export function creationBodyEffects(state: WizardState): BodyEffect[] {
+  if (state.editing) return [];
+  const lookup = complianceCyberwareLookup();
+  const names = (state.character.cyberware ?? []).map((c) => (typeof c === 'string' ? c : c.name));
+  const met = statMinimumsMet(names, state.character.stats, lookup);
+  return names.flatMap((n, i) => (met[i] ? lookup(n)?.body_effect ?? [] : []));
 }
 
 /** EMP after the Humanity Loss of the chosen cyberware (Core PDF p.81, p.118), for the skill totals. */
@@ -270,18 +289,8 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
     for (const p of creationProblems(character, getSkillCostMultiplier, (role) => guidedTemplates(templates, role))) warnings.push({ ...p, severity: 'error' });
   }
 
-  // e) HP override
+  // e) Humanity (the maximum HP is the server's own, #487)
   if (stats) {
-    const derived = getDerivedValues(stats);
-    if (character.hp?.max !== undefined && character.hp.max !== derived.hp) {
-      warnings.push({
-        field: 'hp',
-        message: `HP manually set to ${character.hp.max} (calculated: ${derived.hp})`,
-        severity: 'info',
-      });
-    }
-
-    // f) Humanity
     const empHumanity = (stats.EMP ?? 2) * 10;
     let cyberwareCost = 0;
     const cyberwareList = character.cyberware ?? [];

@@ -342,7 +342,7 @@ describe('snapshot cyberware install state (#288)', () => {
     ).run('eye', CHAR_A, 'cyberware:Cybereye', 'Cybereye', 'cyberware', JSON.stringify({ name: 'Cybereye', humanity_loss: '2d6' }), 1, 100, '2026-01-01T00:00:00.000Z', 1, 'left');
     const snap = await sessionManager.saveSnapshot(campaignId, 'v4-roundtrip');
     const written = JSON.parse(await fsp.readFile(path.join(TEST_DIR, snap.data_path), 'utf8'));
-    expect(written.snapshot_version).toBe(4);
+    expect(written.snapshot_version).toBe(5);
     expect(written.inventory.items[0].slot).toBe('left');
     expect(validateEnvelope(written)).toBe(true);
     const { slot: _slot, ...noSlot } = written.inventory.items[0];
