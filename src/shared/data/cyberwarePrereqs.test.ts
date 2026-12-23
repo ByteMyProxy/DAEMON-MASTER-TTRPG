@@ -56,6 +56,16 @@ describe('parseRequires: single names and alternatives', () => {
   });
 });
 
+describe('parseRequires: two of one foundation', () => {
+  it.each([['two Cyberarms', 'Cyberarm'], ['Two Cyberlegs', 'Cyberleg'], ['2 Cyberlegs', 'Cyberleg']])('%s: one per side', (text, host) => {
+    expect(parseRequires(text, resolver())).toEqual({ hosts: [host], paired: true });
+  });
+
+  it.each(['three Cyberarms', 'two [EXAMPLE] Lost Frames', 'two Chipware Sockets'])('%s stays an unknown host', (text) => {
+    expect(parseRequires(text, resolver())).toEqual({ hosts: [text] });
+  });
+});
+
 describe('parseRequires: STAT minimums and other cyberware', () => {
   it('a STAT plus a plural spelling of a row resolves (meaning key on a single piece)', () => {
     expect(parseRequires('BODY 6 and [EXAMPLE] Muscle Graft Kits', resolver())).toEqual({

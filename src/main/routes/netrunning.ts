@@ -82,29 +82,6 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     }
   });
 
-  // POST /dive/:campaignId - Initiate dive
-  router.post('/dive/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { campaignId } = req.params;
-      validateCampaignId(campaignId);
-
-      const { architectureName } = req.body;
-
-      if (architectureName !== undefined) {
-        validateString(architectureName, 'Architecture name', 100);
-        if (architectureName.trim() === '') {
-          throw new ValidationError('Architecture name must not be empty');
-        }
-      }
-
-      // deepcode ignore PT: campaignId is UUID-validated (line 70), architectureName is string-validated (line 75) and regex-validated in service; validatePath() enforces directory containment
-      const state = await service.initiateDive(campaignId, architectureName);
-      res.json({ state });
-    } catch (error) {
-      next(error);
-    }
-  });
-
   // POST /move/:campaignId - Move floor
   router.post('/move/:campaignId', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -366,17 +343,14 @@ export function createNetrunningRouter(service: NetrunningService): Router {
     try {
       const { campaignId } = req.params;
       validateCampaignId(campaignId);
-      const { architectureId, interfaceRank, deckName } = req.body as { architectureId?: unknown; interfaceRank?: unknown; deckName?: unknown };
+      const { architectureId, deckName } = req.body as { architectureId?: unknown; deckName?: unknown };
       if (!architectureId || typeof architectureId !== 'string') {
         return res.status(400).json({ error: 'architectureId is required' });
-      }
-      if (!Number.isInteger(interfaceRank) || (interfaceRank as number) < 1 || (interfaceRank as number) > 10) {
-        return res.status(400).json({ error: 'interfaceRank must be an integer between 1 and 10' });
       }
       if (deckName !== undefined && (typeof deckName !== 'string' || deckName.length > 200)) {
         return res.status(400).json({ error: 'deckName must be a string (max 200 chars)' });
       }
-      const state = await service.jackIn(campaignId, architectureId, interfaceRank as number, deckName as string | undefined);
+      const state = await service.jackIn(campaignId, architectureId, deckName as string | undefined);
       res.json({ netrun_state: state });
     } catch (error) {
       next(error);

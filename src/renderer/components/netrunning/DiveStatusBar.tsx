@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import type { NetrunState } from '@shared/types/netrun'
+import { BLIND_IN_MEATSPACE } from '@shared/netrunning/rules'
 import { useCombatStore } from '@/state/combatStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
@@ -105,6 +106,12 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
           </div>
         )}
       </div>
+
+      {state.blind_in_meatspace && (
+        <span title={BLIND_IN_MEATSPACE} className="px-1.5 py-0.5 rounded-sm text-[10px] font-semibold tracking-[0.1em] uppercase bg-[#FF6B00]/10 text-[#FF6B00] border border-[#FF6B00]/30">
+          No goggles
+        </span>
+      )}
 
       {/* Status Effects */}
       {state.status_effects && state.status_effects.length > 0 && (

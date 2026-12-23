@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
 import { activeSpeedBonus } from './speedBonus'
 import type { PlayerRollBlock } from '@shared/types/chat'
+import { NETRUN_ERRORS } from '@shared/netrunning/rules'
 import { RollFeedback } from './RollFeedback'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
@@ -174,7 +175,9 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
 
           {/* Action buttons */}
           {(() => {
-            const slideBlocked = state?.slide_failed_this_turn === true
+            const spent = (state?.net_actions_remaining ?? 0) < 1
+            const slideTried = state?.slide_failed_this_turn === true
+            const slideBlocked = slideTried || spent
             return (
               <div className="mb-3">
                 <div className="grid grid-cols-2 gap-1.5 mb-1.5">
@@ -195,7 +198,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                         <button
                           key={p.name}
                           onClick={() => executeAttack(p)}
-                          disabled={busy}
+                          disabled={busy || spent}
                           className="disabled:opacity-50 py-1 px-1.5 text-[10px] text-left font-semibold tracking-[0.08em] border border-[#FF2040]/40 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/10 transition-colors font-['Rajdhani',sans-serif] flex justify-between items-center"
                         >
                           <span>{p.name}</span>
@@ -204,7 +207,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                       ))}
                       <button
                         onClick={() => executeAttack(null)}
-                        disabled={busy}
+                        disabled={busy || spent}
                         className="disabled:opacity-50 text-[9px] text-[#4A7A9A] hover:text-[#8BBFD4] transition-colors font-['Rajdhani',sans-serif] text-left pt-0.5"
                       >
                         No program
@@ -213,7 +216,8 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                   ) : (
                     <button
                       onClick={handleAttackClick}
-                      disabled={busy}
+                      disabled={busy || spent}
+                      title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
                       className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/10 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/20 transition-colors font-['Rajdhani',sans-serif]"
                     >
                       <div>Attack</div>
@@ -243,7 +247,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
                   >
                     <div>Slide</div>
                     <div className={`text-[9px] font-normal ${slideBlocked ? 'text-[#FF6B00]/25' : 'text-[#FF6B00]/60'}`}>
-                      {slideBlocked ? 'Already attempted this turn' : 'Interface vs PER+d10'}
+                      {slideTried ? 'Already attempted this turn' : spent ? 'No NET Actions left' : 'Interface vs PER+d10'}
                     </div>
                   </button>
                 </div>

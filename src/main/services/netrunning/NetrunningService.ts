@@ -25,6 +25,9 @@ import type { NetrunnerProgram } from '../../../shared/types/gamedata.js';
 import { getDataDir } from '../../utils/dataDir.js';
 import { mergeHitEffects } from './hitEffects.js';
 import { CombatService } from '../combat/CombatService.js';
+import { parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { cachedCyberwareLookup } from '../../../shared/data/cyberwareInstall.js';
+import { NETRUN_ERRORS, interfaceRank, netActionsForRank, netrunningKit, spendNetActions, type KitRow } from '../../../shared/netrunning/rules.js';
 
 /** #395: a run-state ICE node without an id (bad stored state, e.g. a hand-edited file); fixed text. */
 export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload the run.';
@@ -634,60 +637,6 @@ Return ONLY the JSON array, no markdown fences.`;
     return updated;
   }
 
-  async initiateDive(campaignId: string, architectureName?: string): Promise<NetrunState> {
-    await this.validateCampaign(campaignId);
-
-    const wsPath = this.getWorldStatePath(campaignId);
-    let floors: NetFloor[];
-
-    if (architectureName) {
-      const loaded = await this.loadArchitecture(campaignId, architectureName);
-      if (!loaded) {
-        throw new NotFoundError('Architecture');
-      }
-      floors = loaded;
-      this.assertIceUsable(floors);
-    } else {
-      // Generate a default 3-floor architecture
-      floors = await this.generateArchitecture(campaignId, 3);
-    }
-
-    const netrunState: NetrunState = {
-      active: true,
-      architecture_name: architectureName,
-      current_floor: 0,
-      floor_count: floors.length,
-      terminal_floor_levels: floors.length > 0 ? [floors[floors.length - 1].level] : [],
-      floors,
-      programs: [],
-      interface_skill: 6, // Default skill level
-      net_actions_remaining: 3,
-      encounter_log: ['Dive initiated'],
-      brain_damage: 0,
-      pursuing_ice: [],
-      scouted_floors: [],
-      visited_floors: [0],
-      net_actions_per_turn: 3, // default: Interface 6 -> bracket 4-6 = 3 actions
-      turn_number: 1,
-      status_effects: [],
-      interface_rank: 1,
-      current_dive_log: [],
-      current_loot_log: [],
-    };
-
-    await updateJson<WorldState>(
-      wsPath,
-      (state) => {
-        const updated = { ...state, netrun_state: netrunState };
-        return this.validateAndWrite(updated);
-      },
-      DEFAULT_WORLD_STATE,
-      this.dataDir
-    );
-
-    return netrunState;
-  }
-
   /**
    * Flags every active, not yet pursuing node on the floor being left (#369) and builds the pursuit log line
    * naming the newly flagged nodes.
@@ -1037,6 +986,7 @@ Return ONLY the JSON array, no markdown fences.`;
         if (!iceStatsComplete(activeIce)) throw new ConflictError(BLACK_ICE_DATA_MISSING_ERROR);
 
         if (action === 'slide') {
+          const left = this.spend(netrun);
           // Slide: contested escape — player provides their roll, ICE rolls Speed server-side
           // Apply slide_penalty (Skunk) to the player's roll
           const slidePenalty = netrun.status_effects
@@ -1082,7 +1032,7 @@ Return ONLY the JSON array, no markdown fences.`;
               floors: updatedFloors,
               pursuing_ice: updatedPursuing,
               encounter_log: [...netrun.encounter_log, log],
-              net_actions_remaining: Math.max(0, netrun.net_actions_remaining - 1),
+              net_actions_remaining: left,
               slide_failed_this_turn: true, // once per turn regardless of outcome (CPR RAW)
             },
           });
@@ -1126,6 +1076,8 @@ Return ONLY the JSON array, no markdown fences.`;
           });
         }
 
+        // An attack is a NET Action; defending against the ICE's attack is not (Core PDF p.199, p.206)
+        const left = action === 'attack' ? this.spend(netrun) : netrun.net_actions_remaining;
         // Opposed roll: player provides Interface total, ICE rolls stat + d10 server-side
         const iceStat = action === 'attack' ? activeIce.def : activeIce.atk;
         const iceStatName = action === 'attack' ? 'DEF' : 'ATK';
@@ -1198,7 +1150,7 @@ Return ONLY the JSON array, no markdown fences.`;
           programs: finalPrograms,
           brain_damage: newBrainDamage,
           status_effects: newStatusEffects,
-          net_actions_remaining: Math.max(0, netrun.net_actions_remaining - 1),
+          net_actions_remaining: left,
           floors: netrun.floors.map((f, i) =>
             i === netrun.current_floor ? currentFloor : f
           ),
@@ -1293,14 +1245,12 @@ Return ONLY the JSON array, no markdown fences.`;
         if (program.status !== 'ready' && program.status !== undefined) {
           throw new ValidationError(`Program is not in a ready state (current: ${program.status ?? 'ready'})`);
         }
-        if (netrun.net_actions_remaining < 1) {
-          throw new ValidationError('No NET actions remaining');
-        }
+        const left = this.spend(netrun);
 
         program.status = 'rezzed';
         const updatedNetrun: NetrunState = {
           ...netrun,
-          net_actions_remaining: netrun.net_actions_remaining - 1,
+          net_actions_remaining: left,
           encounter_log: [...netrun.encounter_log, `REZ: ${programName} activated (1 NET action used)`],
         };
         result = { program, netrun: updatedNetrun };
@@ -1496,14 +1446,39 @@ Return ONLY the JSON array, no markdown fences.`;
     return { deck: deck.item_name, programs: names, ownedPrograms };
   }
 
-  deriveNetActions(interfaceRank: number): number {
-    if (interfaceRank <= 2) return 2;
-    if (interfaceRank <= 6) return 3;
-    if (interfaceRank <= 9) return 4;
-    return 5;
+  /**
+   * The runner of a campaign: Interface rank and kit (Core PDF p.33, p.197). With a campaign character row the sheet and
+   * the inventory decide. Without one (legacy campaign) only the world-state sheet is known: Role and rank are checked,
+   * the kit cannot be.
+   */
+  private runner(campaignId: string, state: WorldState, deckName?: string) {
+    const row = this.db.getDatabase()
+      .prepare('SELECT id, data FROM characters WHERE campaign_id = ?')
+      .get(campaignId) as { id: string; data: string | null } | undefined;
+    const sheet = interfaceRank(row ? parseJsonObject(row.data) : state.character);
+    if ('error' in sheet) throw new ConflictError(sheet.error);
+    if (!row) return { rank: sheet.rank, owned: null, seesMeatspace: true };
+    const kit = netrunningKit(
+      this.db.getDatabase()
+        .prepare("SELECT id, item_name, item_key, item_category, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category IN ('cyberware', 'gear')")
+        .all(row.id) as KitRow[],
+      cachedCyberwareLookup(this.gameDataService.getCyberware()),
+    );
+    if (kit.error) throw new ConflictError(kit.error);
+    // #658: the inventory decides which deck is owned
+    const owned = this.inventoryDeck(row.id, deckName);
+    if (owned.deck === null) throw new ConflictError(NETRUN_ERRORS.NO_DECK);
+    return { rank: sheet.rank, owned, seesMeatspace: kit.seesMeatspace };
   }
 
-  async jackIn(campaignId: string, architectureId: string, interfaceRank: number, deckName?: string): Promise<NetrunState> {
+  /** Spends NET Actions (Core PDF p.199); 409 when the Turn has none left. Called inside the updater, before any roll. */
+  private spend(netrun: NetrunState, cost = 1): number {
+    const left = spendNetActions(netrun.net_actions_remaining, cost);
+    if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
+    return left;
+  }
+
+  async jackIn(campaignId: string, architectureId: string, deckName?: string): Promise<NetrunState> {
     await this.validateCampaign(campaignId);
     const floors = await this.loadArchitecture(campaignId, architectureId);
     if (!floors) throw new NotFoundError('Architecture');
@@ -1511,16 +1486,12 @@ Return ONLY the JSON array, no markdown fences.`;
     const wsPath = this.getWorldStatePath(campaignId);
     let updatedState: NetrunState | undefined;
 
-    // #658: with a campaign character row the inventory decides which deck is owned; null without one (legacy campaign).
-    const campCharRow = this.db.getDatabase()
-      .prepare('SELECT id FROM characters WHERE campaign_id = ?')
-      .get(campaignId) as { id: string } | undefined;
-    const owned = campCharRow ? this.inventoryDeck(campCharRow.id, deckName || undefined) : null;
-
     await updateJson<WorldState>(
       wsPath,
       (state) => {
-        const netActions = this.deriveNetActions(interfaceRank);
+        if (state.netrun_state?.active) throw new ConflictError(NETRUN_ERRORS.ALREADY_IN);
+        const { rank, owned, seesMeatspace } = this.runner(campaignId, state, deckName || undefined);
+        const netActions = netActionsForRank(rank);
         // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.
         const loadout = state.cyberdeck_loadout ?? [];
         const wantedDeck = owned ? owned.deck : deckName;
@@ -1545,16 +1516,17 @@ Return ONLY the JSON array, no markdown fences.`;
           floors: this.normalizeFloors(floors as unknown as Array<Record<string, unknown>>),
           programs: this.derivePrograms(programNames),
           interface_skill: state.netrun_state?.interface_skill ?? 0,
-          net_actions_remaining: netActions,
+          net_actions_remaining: netActions - 1, // Jack In is a NET Action (p.199)
           net_actions_per_turn: netActions,
-          encounter_log: ['Jack-in initiated.'],
+          encounter_log: ['Jacked in (1 NET Action).'],
           brain_damage: state.netrun_state?.brain_damage ?? 0,
           pursuing_ice: [],
           scouted_floors: [],
           visited_floors: [0],
           turn_number: 1,
           status_effects: [],
-          interface_rank: interfaceRank,
+          interface_rank: rank,
+          ...(seesMeatspace ? {} : { blind_in_meatspace: true }),
           current_dive_log: [],
           current_loot_log: [],
         };
@@ -1582,8 +1554,12 @@ Return ONLY the JSON array, no markdown fences.`;
         if (netrun.pursuing_ice.length > 0) {
           throw new ValidationError('Cannot safely jack out with pursuing ICE — use unsafe jack out');
         }
+        const left = this.spend(netrun);
         preJackoutBrainDamage = netrun.brain_damage;
-        const ended: NetrunState = { ...netrun, active: false, encounter_log: [...netrun.encounter_log, 'Safely jacked out.'] };
+        const ended: NetrunState = {
+          ...netrun, active: false, net_actions_remaining: left,
+          encounter_log: [...netrun.encounter_log, 'Safely jacked out (1 NET Action).'],
+        };
         updatedState = ended;
         return this.validateAndWrite({ ...state, netrun_state: ended });
       },
@@ -1764,8 +1740,6 @@ Return ONLY the JSON array, no markdown fences.`;
     const wsPath = this.getWorldStatePath(campaignId);
     // Interface Abilities are Checks against a DV: a tie fails
     const success = checkAgainstDV(playerRoll, targetRoll);
-    // Virus costs 2 NET actions (CPR p.202); all other Interface Abilities cost 1
-    const actionCost = ability === 'virus' ? 2 : 1;
 
     await updateJson<WorldState>(
       wsPath,
@@ -1785,7 +1759,8 @@ Return ONLY the JSON array, no markdown fences.`;
 
         const updated = {
           ...netrun,
-          net_actions_remaining: Math.max(0, netrun.net_actions_remaining - actionCost),
+          // One NET Action each; the GM sets what a Virus costs beyond that (p.202, #574)
+          net_actions_remaining: this.spend(netrun),
           scouted_floors: scoutedFloors,
           encounter_log: [...netrun.encounter_log, log],
         };

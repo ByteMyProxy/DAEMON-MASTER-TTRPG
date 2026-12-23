@@ -76,6 +76,7 @@ export interface NetrunState {
   status_effects: NetStatusEffect[]  // active status effects from ICE
   interface_rank: number              // role rank 1-10, determines net_actions_per_turn and ability rolls
   // interface_skill is unused since #652 (kept for stored dives); interface_rank is the role rank every check rolls with
+  blind_in_meatspace?: boolean       // no Virtuality Goggles: as good as Unconscious in Meatspace until Jack Out (Core PDF p.198)
   slide_failed_this_turn?: boolean   // true after a failed Slide; grays the button until next turn
   current_dive_log: KeyAction[];      // buffered in-progress dive; finalized to architecture file on jack-out
   current_loot_log: LootEntry[];     // buffered intel/loot for this dive; flushed to DiveLogEntry.loot_log on jack-out

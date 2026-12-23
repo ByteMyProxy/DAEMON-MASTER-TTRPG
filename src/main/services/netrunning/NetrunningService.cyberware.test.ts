@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { NetrunningService } from './NetrunningService.js';
+import { installKit } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -52,7 +53,7 @@ async function campaignWithInventoryRow(category: 'cyberware' | 'programs'): Pro
   const now = new Date().toISOString();
   db.getDatabase().prepare(
     'INSERT INTO characters (id, name, role, data, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(characterId, 'V', 'Netrunner', JSON.stringify({ name: 'V' }), campaign.id, now, now);
+  ).run(characterId, 'V', 'Netrunner', JSON.stringify({ name: 'V', role: 'Netrunner', role_ability_rank: 4 }), campaign.id, now, now);
   db.getDatabase().prepare(`
     INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
     VALUES (?, ?, ?, 'Sword', ?, ?, 1, 50, ?, 1, NULL)
@@ -61,6 +62,7 @@ async function campaignWithInventoryRow(category: 'cyberware' | 'programs'): Pro
     INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
     VALUES (?, ?, 'programs:Test Deck', 'Test Deck', 'programs', ?, 1, 100, ?, 1, NULL)
   `).run(uuidv4(), characterId, JSON.stringify({ name: 'Test Deck' }), now);
+  installKit(db, characterId);
   await service.saveArchitecture(campaign.id, 'corp-server', FLOORS);
   return campaign.id;
 }
@@ -68,12 +70,12 @@ async function campaignWithInventoryRow(category: 'cyberware' | 'programs'): Pro
 describe('NetrunningService inventory fallback ignores cyberware (#288)', () => {
   it('an installed cyberware row named like a program is not reported as an installed program', async () => {
     const cyberwareCampaign = await campaignWithInventoryRow('cyberware');
-    const cyberwareState = await service.jackIn(cyberwareCampaign, 'corp-server', 4);
+    const cyberwareState = await service.jackIn(cyberwareCampaign, 'corp-server');
     expect(cyberwareState.programs.filter(p => p.name === 'Sword')).toHaveLength(0);
     expect(cyberwareState.programs).toHaveLength(0);
 
     const programCampaign = await campaignWithInventoryRow('programs');
-    const programState = await service.jackIn(programCampaign, 'corp-server', 4);
+    const programState = await service.jackIn(programCampaign, 'corp-server');
     expect(programState.programs.filter(p => p.name === 'Sword')).toHaveLength(1);
   });
 });

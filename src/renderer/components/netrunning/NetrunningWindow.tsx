@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
+import { NETRUN_ERRORS } from '@shared/netrunning/rules'
 import { DiveStatusBar } from './DiveStatusBar'
 import { ICEPursuitBanner } from './ICEPursuitBanner'
 import { JackOutModal } from './JackOutModal'
@@ -164,7 +165,9 @@ export function NetrunningWindow() {
       <JackOutModal
         open={showJackOutModal}
         safeBlockReason={
-          state.pursuing_ice.length > 0
+          state.net_actions_remaining < 1
+            ? NETRUN_ERRORS.NO_NET_ACTIONS
+          : state.pursuing_ice.length > 0
             ? 'Pursuit active — Slide to escape or use Emergency Exit'
             : activeIce !== null
               ? 'Active ICE on this floor — defeat or Slide past it first'

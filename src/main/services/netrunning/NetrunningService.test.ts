@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NetrunningService } from './NetrunningService.js';
+import { freshDive } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -48,7 +49,7 @@ async function createCampaign() {
   const state: WorldState = {
     character: {
       name: 'V',
-      role: 'Netrunner',
+      role: 'Netrunner', role_ability_rank: 4,
       stats: { INT: 8, REF: 7, DEX: 6, COOL: 7, WILL: 8, LUCK: 5, MOVE: 6, BODY: 5, EMP: 6 },
       hp: { current: 35, max: 35 },
       armor: { head: 7, body: 11 },
@@ -170,7 +171,7 @@ describe('NetrunningService', () => {
       const floors = await service.generateArchitecture(campaign.id, 3, 'flat-net');
       expect(floors).toHaveLength(3);
 
-      const dive = await service.initiateDive(campaign.id, 'flat-net');
+      const dive = await freshDive(service, TEST_DIR, campaign.id, 'flat-net');
       expect(dive.floor_count).toBe(3);
       expect(dive.floors).toHaveLength(3);
       expect(dive.terminal_floor_levels).toEqual(['2']);
@@ -189,7 +190,7 @@ describe('NetrunningService', () => {
       const loaded = await service.loadArchitecture(campaign.id, 'branch-net');
       expect(loaded?.map((f) => f.level)).toEqual(['0', '1', '2a', '2b']);
 
-      const dive = await service.initiateDive(campaign.id, 'branch-net');
+      const dive = await freshDive(service, TEST_DIR, campaign.id, 'branch-net');
       expect(dive.floor_count).toBe(4);
       expect(dive.floors).toHaveLength(4);
       // Characterisation of the current rule (last element is terminal), not a spec: both 2a and 2b
@@ -369,7 +370,7 @@ describe('NetrunningService', () => {
       ];
 
       await service.saveArchitecture(campaign.id, 'corp-server', floors);
-      const state = await service.initiateDive(campaign.id, 'corp-server');
+      const state = await freshDive(service, TEST_DIR, campaign.id, 'corp-server');
 
       expect(state.active).toBe(true);
       expect(state.architecture_name).toBe('corp-server');
@@ -383,20 +384,6 @@ describe('NetrunningService', () => {
       expect(state.floors[1].ice).toHaveLength(0);
     });
 
-    it('should generate default architecture if none provided', async () => {
-      const campaign = await createCampaign();
-
-      (mockLLMClient.complete as ReturnType<typeof vi.fn>).mockRejectedValue(
-        new Error('LLM unavailable')
-      );
-
-      const state = await service.initiateDive(campaign.id);
-
-      expect(state.active).toBe(true);
-      expect(state.floors.length).toBe(3);
-      expect(state.architecture_name).toBeUndefined();
-    });
-
     it('should end dive', async () => {
       const campaign = await createCampaign();
 
@@ -404,7 +391,7 @@ describe('NetrunningService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.initiateDive(campaign.id);
+      await freshDive(service, TEST_DIR, campaign.id);
       const endedState = await service.endDive(campaign.id);
 
       expect(endedState.active).toBe(false);
@@ -420,7 +407,7 @@ describe('NetrunningService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.initiateDive(campaign.id);
+      await freshDive(service, TEST_DIR, campaign.id);
       const state = await service.moveFloor(campaign.id, 'up');
 
       expect(state.current_floor).toBe(1);
@@ -434,7 +421,7 @@ describe('NetrunningService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.initiateDive(campaign.id);
+      await freshDive(service, TEST_DIR, campaign.id);
       await service.moveFloor(campaign.id, 'up');
       const state = await service.moveFloor(campaign.id, 'down');
 
@@ -448,7 +435,7 @@ describe('NetrunningService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.initiateDive(campaign.id);
+      await freshDive(service, TEST_DIR, campaign.id);
 
       await expect(service.moveFloor(campaign.id, 'down')).rejects.toThrow(
         'Cannot move down from floor 0'
@@ -462,7 +449,7 @@ describe('NetrunningService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.initiateDive(campaign.id);
+      await freshDive(service, TEST_DIR, campaign.id);
       await service.moveFloor(campaign.id, 'up');
       await service.moveFloor(campaign.id, 'up');
 
@@ -496,7 +483,7 @@ describe('NetrunningService', () => {
       ];
 
       await service.saveArchitecture(campaign.id, 'test', floors);
-      await service.initiateDive(campaign.id, 'test');
+      await freshDive(service, TEST_DIR, campaign.id, 'test');
 
       // Attack step: seeded roll 10 → iceRoll=catalog Wisp DEF + 10 (< 16), playerTotal=skill(6)+10=16 → HIT
       const rng = createSeededRng([10]);
@@ -523,7 +510,7 @@ describe('NetrunningService', () => {
           ice: [{ name: 'WEAK_ICE', type: 'wisp', status: 'active', per: 4, spd: 4, atk: 6, def: 5, rez: { current: 10, max: 10 } }],
         }];
         await service.saveArchitecture(campaign.id, 'test', floors);
-        await service.initiateDive(campaign.id, 'test');
+        await freshDive(service, TEST_DIR, campaign.id, 'test');
         const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
         const ws = JSON.parse(fs.readFileSync(wsPath, 'utf8'));
         ws.netrun_state.programs = [
@@ -590,7 +577,7 @@ describe('NetrunningService', () => {
       ];
 
       await service.saveArchitecture(campaign.id, 'test', floors);
-      await service.initiateDive(campaign.id, 'test');
+      await freshDive(service, TEST_DIR, campaign.id, 'test');
 
       // Attack step: confirm HIT (does not derezz by itself)
       const rng = createSeededRng([10]);
@@ -627,7 +614,7 @@ describe('NetrunningService', () => {
       ];
 
       await service.saveArchitecture(campaign.id, 'test', floors);
-      await service.initiateDive(campaign.id, 'test');
+      await freshDive(service, TEST_DIR, campaign.id, 'test');
 
       // Seeded RNG [10]: player slide roll high (role rank + d10=10 crit + extra 10),
       // ICE roll low (catalog Wisp stat + d10=10 cycling, well under 26) → ESCAPED.
@@ -664,7 +651,7 @@ describe('NetrunningService', () => {
       ];
 
       await service.saveArchitecture(campaign.id, 'test', floors);
-      await service.initiateDive(campaign.id, 'test');
+      await freshDive(service, TEST_DIR, campaign.id, 'test');
 
       // playerRoll=1 ensures miss regardless of ICE def roll
       const rng = createSeededRng([10, 1]);
@@ -700,7 +687,7 @@ describe('NetrunningService', () => {
         },
       ];
       await service.saveArchitecture(campaign.id, 'test', floors);
-      await service.initiateDive(campaign.id, 'test');
+      await freshDive(service, TEST_DIR, campaign.id, 'test');
       return campaign;
     }
 
@@ -771,7 +758,7 @@ describe('NetrunningService', () => {
         },
       ];
       await service.saveArchitecture(campaign.id, 'test', floors);
-      await service.initiateDive(campaign.id, 'test');
+      await freshDive(service, TEST_DIR, campaign.id, 'test');
       return campaign;
     }
 
@@ -824,7 +811,7 @@ describe('NetrunningService', () => {
         new Error('LLM unavailable')
       );
 
-      await service.initiateDive(campaign.id);
+      await freshDive(service, TEST_DIR, campaign.id);
 
       // Manually add a program to the state
       const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');

@@ -224,6 +224,7 @@ export const WorldStateSchema = {
           }
         },
         interface_rank: { type: 'number' as const, minimum: 1, maximum: 10 },
+        blind_in_meatspace: { type: 'boolean' as const },
         slide_failed_this_turn: { type: 'boolean' as const },
         current_dive_log: {
           type: 'array' as const,

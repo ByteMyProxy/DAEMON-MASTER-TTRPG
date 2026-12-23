@@ -351,6 +351,18 @@ describe('cyberwareInstall: pairing and working state', () => {
     }
   });
 
+  it('the printed text "two Cybereyes" is a host on each side, as the live catalog stores it (#561)', () => {
+    const printed = makeCyberwareLookup([
+      { name: 'Cybereye', foundational: true, slots_provided: 3 },
+      { name: 'Virtuality', requires: 'two Cybereyes', paired: true },
+    ]);
+    const eyes = [row('eye-l', 'Cybereye', 1, 'left'), row('eye-r', 'Cybereye', 1, 'right')];
+    expect(validateInstall(readCyberware([eyes[0], row('v', 'Virtuality', 0, null)], printed), 'v', 'left')).toEqual({ ok: false, reason: 'pair_needs_two' });
+    expect(validateInstall(readCyberware([...eyes, row('v', 'Virtuality', 0, null)], printed), 'v', 'left')).toMatchObject({ ok: true });
+    const states = readCyberware([...eyes, row('vl', 'Virtuality', 1, 'left'), row('vr', 'Virtuality', 1, 'right')], printed);
+    expect([byId(states, 'vl').working, byId(states, 'vr').working]).toEqual([true, true]);
+  });
+
   it('option whose parent is uninstalled is not working', () => {
     const states = readCyberware([row('eye-l', 'Cybereye', 0, null), row('virt', 'Virtuality', 1, 'left')], lookup);
     expect(byId(states, 'virt')).toMatchObject({ working: false, inactiveReason: 'parent_missing' });

@@ -42,7 +42,7 @@ export function JackOutModal({ open, safeBlockReason = null, onSafe, onUnsafe, o
             {/* Body */}
             <div className="p-4">
               <p className="text-[11px] text-[#8BBFD4] font-['JetBrains_Mono',monospace] leading-relaxed mb-4">
-                Safe jack-out ends your turn cleanly. Emergency exit is instant but inflicts brain damage.
+                A safe Jack Out costs one NET Action. An emergency exit costs none, but it is unsafe.
               </p>
 
               <div className="flex flex-col gap-2">

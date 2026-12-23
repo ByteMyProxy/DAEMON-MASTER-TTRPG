@@ -95,6 +95,13 @@ When a floor has more than one ICE, the backend always targets the **first ICE w
 
 ---
 
+## NET Action Budget
+
+- Jack In, a safe Jack Out, an attack, a Slide, an Interface Ability and activating a program each cost 1 NET Action (Core Rulebook p.199). The backend charges them and refuses them at 0. Defending costs nothing.
+- `blind_in_meatspace: true` in the netrun state means the runner has no Virtuality Goggles: until they Jack Out their body is as good as Unconscious (p.198). They notice nothing in Meatspace; narrate danger there as something they cannot react to.
+
+---
+
 ## Combat Turn Structure
 
 **CPR RAW — "Encountering and Using Black ICE":**
@@ -180,10 +187,10 @@ After player submits an **Interface ability** roll:
 NETRUN_ACTION-->
 ```
 - `target_roll` is the DV number or the ICE/defender's opposed roll total
-- Virus costs 2 NET actions; all others cost 1
+- Every ability costs 1 NET Action. At `net_actions_remaining` 0 the backend refuses the fence: tell the player the Turn's NET Actions are spent and offer to end the turn.
 
 **CRITICAL — NET action deduction is automatic:**
-The `interface_ability` fence triggers the backend to deduct `net_actions_remaining` automatically (1 action, or 2 for Virus). **Do NOT emit a MECHANICS block with `state_mutations` for `net_actions_remaining`** — that would double-deduct. The fence alone is sufficient. If you narrate an Interface ability use without emitting this fence, the action cost is never applied and world state drifts.
+The `interface_ability` fence triggers the backend to deduct `net_actions_remaining` automatically (1 action). **Do NOT emit a MECHANICS block with `state_mutations` for `net_actions_remaining`** — that would double-deduct. The fence alone is sufficient. If you narrate an Interface ability use without emitting this fence, the action cost is never applied and world state drifts.
 - **Pathfinder narration:** On a successful Pathfinder roll, `scouted_floors` in world state is updated to include all floor levels. When narrating what the scan reveals, read the actual `netrun_state.floors[]` array from `[OPEN WINDOWS]` to enumerate real floor levels, types, and ICE names. Do NOT invent floor or ICE data — use only what is in the floors array.
 
 **Zap damage flow** — on a successful Zap the app injects the damage chip (Core Rulebook p.202):
@@ -252,6 +259,7 @@ NETRUN_ACTION-->
 
 When the player's message indicates they want to disconnect from the NET — e.g., "jack out", "I'm leaving", "pull the plug", "get out of here", "let's go", or any equivalent — you MUST emit the `jack_out` fence alongside your narrative. **Without this fence the dive remains mechanically active on the backend regardless of what you narrate.**
 
+- A safe Jack Out costs 1 NET Action; with none left it is refused and has to wait for the next Turn
 - No pursuing ICE, no active floor ICE → emit `safe: true`
 - Pursuing ICE present, or player forced out by Giant → emit `safe: false`
 

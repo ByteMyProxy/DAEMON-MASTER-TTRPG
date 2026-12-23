@@ -35,7 +35,7 @@ const llm = {
 async function createCampaign(): Promise<string> {
   const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
   const state: WorldState = {
-    character: null,
+    character: { name: 'V', role: 'Netrunner', role_ability_rank: 4, stats: {} } as unknown as WorldState['character'],
     npcs: [],
     locations: [],
     facts: [],
@@ -108,15 +108,7 @@ describe('NetrunningService on a catalog without Black ICE (getBlackICEByType ->
   it('jackIn on the stat-less Kraken architecture', async () => {
     const id = await createCampaign();
     await writeArch(id, 'kraken_arch', [{ type: 'kraken', name: 'Kraken', status: 'active', rez: { current: 0, max: 0 } }]);
-    await expectRefusal(service.jackIn(id, 'kraken_arch', 4));
-    const ws = await readJson<WorldState>(wsPath(id), null as unknown as WorldState, dir);
-    expect(ws.netrun_state?.active ?? false).toBe(false);
-  });
-
-  it('initiateDive on the stat-less Kraken architecture', async () => {
-    const id = await createCampaign();
-    await writeArch(id, 'kraken_arch', [{ type: 'kraken', name: 'Kraken', status: 'active', rez: { current: 0, max: 0 } }]);
-    await expectRefusal(service.initiateDive(id, 'kraken_arch'));
+    await expectRefusal(service.jackIn(id, 'kraken_arch'));
     const ws = await readJson<WorldState>(wsPath(id), null as unknown as WorldState, dir);
     expect(ws.netrun_state?.active ?? false).toBe(false);
   });
@@ -124,7 +116,7 @@ describe('NetrunningService on a catalog without Black ICE (getBlackICEByType ->
   it('jackIn on the stored-Asp architecture', async () => {
     const id = await createCampaign();
     await writeArch(id, 'asp_arch', [{ type: 'asp', name: 'Asp', status: 'active', ...ASP_STATS }]);
-    const state = await service.jackIn(id, 'asp_arch', 4);
+    const state = await service.jackIn(id, 'asp_arch');
     expect(state.active).toBe(true);
     expect(stats(state.floors[0].ice[0] as unknown as Record<string, unknown>)).toEqual(ASP_STATS);
   });

@@ -4,6 +4,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import Ajv from 'ajv';
 import { NetrunningService, ICE_NODE_ID_MISSING_ERROR } from './NetrunningService.js';
 import { ConflictError } from '../../../shared/errors.js';
+import { freshDive } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -34,7 +35,7 @@ async function createCampaign() {
   const wsPath = path.join(TEST_DIR, 'campaigns', campaign.id, 'world-state.json');
   const state: WorldState = {
     character: {
-      name: 'V', role: 'Netrunner',
+      name: 'V', role: 'Netrunner', role_ability_rank: 4,
       stats: { INT: 8, REF: 7, DEX: 6, COOL: 7, WILL: 8, LUCK: 5, MOVE: 6, BODY: 5, EMP: 6 },
       hp: { current: 35, max: 35 }, armor: { head: 7, body: 11 }, death_save: 0, critical_injuries: [],
     },
@@ -58,7 +59,7 @@ async function startDive(extraFloors: ICENode[][], pursuing: string[]) {
     ...extraFloors.map((nodes, i) => ({ level: String(i + 1), floor_type: 'black_ice' as const, ice: nodes })),
   ];
   await service.saveArchitecture(campaign.id, 'test', floors);
-  await service.initiateDive(campaign.id, 'test');
+  await freshDive(service, TEST_DIR, campaign.id, 'test');
   const read = () => JSON.parse(fs.readFileSync(wsPath, 'utf8'));
   const ws = read();
   ws.netrun_state.pursuing_ice = pursuing;
@@ -133,7 +134,7 @@ describe('ICE identity and pursuit (#369)', () => {
       'test',
       floors.map((nodes, i) => ({ level: String(i), floor_type: 'black_ice' as const, ice: nodes })),
     );
-    await service.initiateDive(campaign.id, 'test');
+    await freshDive(service, TEST_DIR, campaign.id, 'test');
     const read = (): Ws => JSON.parse(fs.readFileSync(wsPath, 'utf8'));
     const write = (ws: Ws) => fs.writeFileSync(wsPath, JSON.stringify(ws));
     return { id: campaign.id, read, write };
@@ -357,7 +358,7 @@ describe('ICE identity and pursuit (#369)', () => {
         { level: '0', floor_type: 'black_ice', ice: [] },
         { level: '1', floor_type: 'black_ice', ice: [flagged] },
       ]);
-      const state = await service.initiateDive(campaign.id, 'test');
+      const state = await freshDive(service, TEST_DIR, campaign.id, 'test');
       expect(nodesOf(state).some((n) => n.pursuing === true)).toBe(false);
       expect(state.pursuing_ice).toEqual([]);
     });
