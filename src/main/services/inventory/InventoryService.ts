@@ -6,7 +6,9 @@ import { ValidationError, NotFoundError, ConflictError } from '../../../shared/e
 import { validCost } from '../../../shared/data/catalogGuards.js';
 import { AMMO_ERRORS, ATTACHMENT_ERRORS, ammoRoundsPerPurchase } from '../../../shared/data/ammoUnit.js';
 import { MAX_ITEM_DATA_BYTES, catalogItemJson, exceedsItemDataCap } from '../../../shared/data/catalogItemJson.js';
-import { cashPaid, creationCharge, creationTotals, exceedsCreationBudget, loadDeck, resolveCreationPurchases } from '../../../shared/data/creationPurchases.js';
+import {
+  cashPaid, creationCharge, creationTotals, exceedsCreationBudget, loadDeck, patronInstallMissing, patronSpent, resolveCreationPurchases,
+} from '../../../shared/data/creationPurchases.js';
 import { isShield, shieldRowHp, equippedTwoHanded, type ShieldHp } from '../../../shared/data/shields.js';
 import { itemRepairHint, repairHintForCost } from '../../../shared/data/shieldRepair.js';
 import { assertPurchasable } from '../../../shared/data/vehicles.js';
@@ -1293,9 +1295,9 @@ export class InventoryService {
    */
   seedFromCreation(
     characterId: string, data: CyberpunkCharacter, opts: { money?: 'catalog' | 'payload' } = {},
-  ): { balance: number } | null {
+  ): { balance: number; patronSpent: number } | null {
     const mode = opts.money ?? 'catalog';
-    return this.db.getDatabase().transaction((): { balance: number } | null => {
+    return this.db.getDatabase().transaction((): { balance: number; patronSpent: number } | null => {
       // Idempotency guard: skip if inventory rows already exist for this character
       const existing = this.db.getDatabase()
         .prepare('SELECT COUNT(*) as count FROM character_inventory WHERE character_id = ?')
@@ -1306,6 +1308,7 @@ export class InventoryService {
         data, key => this.gameDataService.getItemByKey(key), cachedCyberwareLookup(this.gameDataService.getCyberware()),
       ));
       if (purchases.length > CREATION_MAX_ROWS) throw new ValidationError(CREATION_ERRORS.TOO_MANY_ITEMS);
+      if (mode === 'catalog' && data.patron && patronInstallMissing(purchases)) throw new ValidationError(CREATION_ERRORS.PATRON);
       const totals = creationTotals(purchases);
       if (mode === 'catalog' && exceedsCreationBudget(totals)) throw new ValidationError(CREATION_ERRORS.BUDGET);
       const seeded = mode === 'payload'
@@ -1336,7 +1339,7 @@ export class InventoryService {
         INSERT INTO character_transactions (id, character_id, type, amount, balance_after, description, item_ids, created_at)
         VALUES (?, ?, 'seed', 0, ?, 'Character creation seeding', NULL, ?)
       `).run(uuidv4(), characterId, balance, now);
-      return { balance };
+      return { balance, patronSpent: patronSpent(purchases) };
     })();
   }
 

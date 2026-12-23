@@ -6,12 +6,15 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { BudgetTracker } from './BudgetTracker';
 import { ComplianceBadge } from './ComplianceBadge';
 import { LuxuryTag } from './LuxuryTag';
+import { PatronPanel } from './PatronPanel';
 import {
   computeEquipmentBudget,
   getDerivedValues,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
   fashionMoneyLeft,
+  patronMoneyLeft,
+  PATRON_CYBERWARE_BUDGET,
   getAffordabilityVariant,
 } from './compliance';
 import { parseDiceExpression } from './diceUtils';
@@ -302,7 +305,10 @@ function FoundationBlock({
   onRemove,
   onRemoveFoundation,
   lookup,
+  patronPaid,
 }: {
+  /** #483: the patron requires and pays for it, so it cannot be removed. */
+  patronPaid?: boolean;
   foundation: Cyberware;
   lookup: CyberwareLookup;
   location?: 'left' | 'right';
@@ -364,7 +370,9 @@ function FoundationBlock({
               )}
             </div>
           )}
-          {installed ? (
+          {installed && patronPaid ? (
+            <span className="text-xs text-text-muted">Paid by your patron</span>
+          ) : installed ? (
             <Button
               variant="ghost"
               size="sm"
@@ -600,6 +608,7 @@ function CategoryPanel({
           <FoundationBlock
             lookup={lookup}
             foundation={neuralLink}
+            patronPaid={wizardState.character.patron !== undefined}
             installed={hasNL}
             children={nlChildren}
             catalog={categoryCatalog}
@@ -1045,8 +1054,9 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
 
   // snapshotVersion: computeEquipmentBudget prices from the snapshot, so a new snapshot re-prices the same state.
   const budget = useMemo(() => computeEquipmentBudget(state), [state, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
-  const remaining = EQUIPMENT_BUDGET - budget.spent;
-  const fashionRemaining = fashionMoneyLeft(budget);
+  // A patron's money pays for cyberware of any kind (#483).
+  const remaining = EQUIPMENT_BUDGET - budget.spent + patronMoneyLeft(budget);
+  const fashionRemaining = fashionMoneyLeft(budget) + patronMoneyLeft(budget);
 
   const allCyberware = state.character.cyberware || [];
   const installedByCategory = useMemo(() => {
@@ -1179,8 +1189,14 @@ export function StepCyberware({ state, dispatch, warnings }: StepProps) {
       <div className="grid grid-cols-2 gap-2">
         <BudgetTracker label="Equipment Budget" budget={EQUIPMENT_BUDGET} spent={budget.spent} />
         <BudgetTracker label="Fashion Budget" budget={FASHION_BUDGET} spent={budget.fashionSpent} />
+        {budget.patronSpent !== undefined && (
+          <BudgetTracker label="Patron Budget (cyberware only)" budget={PATRON_CYBERWARE_BUDGET} spent={budget.patronSpent} />
+        )}
       </div>
 
+      <PatronPanel state={state} dispatch={dispatch} catalog={cyberwareCatalog} />
+
+      <ComplianceBadge warnings={warnings} field="patron" />
       <ComplianceBadge warnings={warnings} field="equipmentBudget" />
       <ComplianceBadge warnings={warnings} field="fashionSpill" />
       <ComplianceBadge warnings={warnings} field="catalogPricing" />

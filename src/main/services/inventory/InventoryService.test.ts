@@ -297,7 +297,7 @@ describe('InventoryService', () => {
     it('payload mode (legacy export) sets balance to data.money', () => {
       const id = uuidv4();
       insertCharacter(id);
-      expect(inventoryService.seedFromCreation(id, makeChar({ money: 1200 }), { money: 'payload' })).toEqual({ balance: 1200 });
+      expect(inventoryService.seedFromCreation(id, makeChar({ money: 1200 }), { money: 'payload' })).toEqual({ balance: 1200, patronSpent: 0 });
       expect(inventoryService.getBalance(id)).toBe(1200);
     });
 
@@ -319,7 +319,7 @@ describe('InventoryService', () => {
       const id = uuidv4();
       insertCharacter(id);
       const weapons = [{ name: KNOWN_ITEM.name, type: 'melee' as const, damage: KNOWN_ITEM.damage, equipped: true }];
-      expect(inventoryService.seedFromCreation(id, makeChar({ weapons }))).toEqual({ balance: 2550 - KNOWN_ITEM.cost });
+      expect(inventoryService.seedFromCreation(id, makeChar({ weapons }))).toEqual({ balance: 2550 - KNOWN_ITEM.cost, patronSpent: 0 });
       const rows = inventoryService.getInventory(id);
       expect(inventoryService.seedFromCreation(id, makeChar({ weapons: [...weapons, ...weapons], money: 9999 }))).toBeNull();
       expect(inventoryService.getInventory(id)).toEqual(rows);

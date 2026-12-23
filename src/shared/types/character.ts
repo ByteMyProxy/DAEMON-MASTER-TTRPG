@@ -1,6 +1,7 @@
 import type { CampaignTone } from './campaign.js';
 import type { AmmoType } from '../data/ammoUnit.js';
 import type { StatRank } from '../data/creationRules.js';
+import type { Patron } from '../data/patron.js';
 
 /** The 10 Core Rulebook roles (runtime list; CyberpunkRole is derived from it). */
 export const CYBERPUNK_ROLES = ['Solo', 'Netrunner', 'Tech', 'Medtech', 'Media', 'Exec', 'Lawman', 'Fixer', 'Nomad', 'Rockerboy'] as const;
@@ -106,6 +107,8 @@ export interface CyberpunkCharacter {
   stats?: CharacterStats;
   /** Rank of character whose STAT points built it (Core PDF p.79), fixed at creation; absent = the starting rank. */
   stat_rank?: StatRank;
+  /** Who paid for cyberware at creation in exchange for service (#483, Core PDF p.119); fixed at creation. */
+  patron?: Patron;
   hp?: { current?: number; max?: number };
   humanity?: number;
   /** Death Save threshold: the BODY stat (a Death Save must roll under it). Never changed by combat. */

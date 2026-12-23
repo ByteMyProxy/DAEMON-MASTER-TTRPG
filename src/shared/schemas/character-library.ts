@@ -1,6 +1,7 @@
 import Ajv from 'ajv';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
 import { STAT_RANKS } from '../data/creationRules.js';
+import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 
 // Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
@@ -94,7 +95,7 @@ const armorSchema = {
 };
 
 // Lives in an Ajv-free module so the renderer can import it (#344); re-exported for the server callers.
-import { MAX_CHARACTER_MONEY } from './moneyLimits.js';
+import { MAX_CHARACTER_MONEY, PATRON_CYBERWARE_BUDGET } from './moneyLimits.js';
 export { MAX_CHARACTER_MONEY };
 
 /** characters.data CHECK(length(data) <= 65536). Compare with JS `length` (UTF-16 units >= SQLite characters): stricter. */
@@ -118,6 +119,16 @@ export const LibraryCharacterSchema = {
       additionalProperties: { type: 'number' as const, minimum: 0, maximum: 20 }
     },
     stat_rank: { type: 'string' as const, enum: STAT_RANKS.map((r) => r.id) },
+    patron: {
+      type: 'object' as const,
+      required: ['kind'] as const,
+      properties: {
+        kind: { type: 'string' as const, enum: PATRON_KINDS.map((k) => k.id) },
+        name: { type: 'string' as const, minLength: 1, maxLength: PATRON_NAME_MAX },
+        paid_eb: { type: 'number' as const, minimum: 0, maximum: PATRON_CYBERWARE_BUDGET }
+      },
+      additionalProperties: false
+    },
     hp: {
       type: 'object' as const,
       properties: {

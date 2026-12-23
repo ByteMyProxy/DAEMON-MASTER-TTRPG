@@ -3,15 +3,17 @@ import type { CharacterStats, CharacterSkill, CyberpunkCharacter, GearItem } fro
 import { getSkillCostMultiplier } from './wizardState';
 import { CREATION_SKILL_POINTS, creationProblems, skillPointCost } from '@shared/data/creationRules';
 import { parseDiceExpression } from './diceUtils';
-import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET } from '@shared/schemas/moneyLimits';
+import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET, CREATION_ERRORS } from '@shared/schemas/moneyLimits';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import {
   getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles,
 } from '@shared/data/GameDataLoader';
 import {
-  resolveCreationPurchases, creationCharge, creationTotals, creationQty, UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
+  resolveCreationPurchases, creationCharge, creationTotals, creationQty, patronInstallMissing, patronSpent,
+  UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
   type CreationLookup,
 } from '@shared/data/creationPurchases';
+import { cleanPatronName } from '@shared/data/patron';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { cachedCyberwareLookup, type CyberwareLookup } from '@shared/data/cyberwareInstall';
@@ -42,7 +44,7 @@ export interface DerivedValues {
 }
 
 export const SKILL_POINTS_TOTAL = CREATION_SKILL_POINTS;
-export { EQUIPMENT_BUDGET, FASHION_BUDGET };
+export { EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET };
 
 /**
  * Creation skill points spent (Complete Package): every Level costs its multiplier, Basic Skills
@@ -63,6 +65,9 @@ export interface EquipmentBudget {
   unpriced: number;
   /** #669: a selection is a vehicle priced per room. It is not counted; the server refuses the create. */
   perRoom?: true;
+  /** #483, only with a patron: spent of the patron budget, and whether the mandatory install is missing. */
+  patronSpent?: number;
+  patronInstallMissing?: boolean;
 }
 
 /**
@@ -89,10 +94,12 @@ function gearPayloadEntry(g: GearItem): GearItem {
 /** The purchase lists the wizard sends (`buildCharacter`), shaped exactly as the server's create payload reads them. */
 export function creationPurchasePayload(
   state: WizardState,
-): Pick<CyberpunkCharacter, 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion'> {
+): Pick<CyberpunkCharacter, 'weapons' | 'armor' | 'cyberware' | 'gear' | 'fashion' | 'patron'> {
   const { character } = state;
   const sel = state.armorSelections ?? {};
+  const patronName = cleanPatronName(character.patron?.name);
   return {
+    patron: character.patron && { kind: character.patron.kind, ...(patronName ? { name: patronName } : {}) },
     weapons: character.weapons,
     cyberware: character.cyberware,
     // Only the names are priced (the client SP is never read by the server).
@@ -173,6 +180,7 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
   return {
     spent: charge.equipment, fashionSpent: charge.fashion, unpriced,
     ...(charge.spill > 0 ? { spill: charge.spill } : {}),
+    ...(payload.patron ? { patronSpent: patronSpent(purchases), patronInstallMissing: patronInstallMissing(purchases) } : {}),
     ...(perRoomNames.size > 0 ? { perRoom: true as const } : {}),
   };
 }
@@ -180,6 +188,11 @@ export function computeEquipmentBudget(state: WizardState): EquipmentBudget {
 /** #481: what is left for fashion and fashionware: the fashion budget, then the equipment budget (Core PDF p.43). */
 export function fashionMoneyLeft(budget: EquipmentBudget): number {
   return FASHION_BUDGET - budget.fashionSpent + EQUIPMENT_BUDGET - budget.spent;
+}
+
+/** #483: what is left of the patron budget; 0 without a patron. */
+export function patronMoneyLeft(budget: EquipmentBudget): number {
+  return budget.patronSpent === undefined ? 0 : PATRON_CYBERWARE_BUDGET - budget.patronSpent;
 }
 
 /**
@@ -272,6 +285,9 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
       severity: 'error',
     });
   }
+
+  // g2) #483: the server refuses a patron without the mandatory install.
+  if (budget.patronInstallMissing) warnings.push({ field: 'patron', message: CREATION_ERRORS.PATRON, severity: 'error' });
 
   // h) Fashion paid from the equipment budget (#481): allowed, so a note only.
   if (budget.spill) {

@@ -67,6 +67,13 @@ describe('characterLibraryStore.createCharacter budget message (#473)', () => {
     expect(store.getState().error).toBe(UNKNOWN_SHIELD_ERROR);
   });
 
+  it('(#483) a 400 patron refusal sets error to that text', async () => {
+    const { store, ApiError } = await fresh();
+    post.mockRejectedValueOnce(new ApiError(400, CREATION_ERRORS.PATRON));
+    await expect(store.getState().createCharacter(DATA)).rejects.toThrow();
+    expect(store.getState().error).toBe('A patron requires an installed Neural Link');
+  });
+
   it('a 400 with any other text sets the generic text', async () => {
     const { store, ApiError } = await fresh();
     post.mockRejectedValueOnce(new ApiError(400, 'Invalid character data'));

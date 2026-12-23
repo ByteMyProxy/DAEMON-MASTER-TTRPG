@@ -17,7 +17,8 @@ import { ammoRoundsPerPurchase } from './ammoUnit.js';
 import { assertPurchasable } from './vehicles.js';
 import { CHECKOUT_MAX_QUANTITY } from '../schemas/checkoutLimits.js';
 import { allowedArmorSlots, type ArmorSlot } from '../combat/armorSources.js';
-import { EQUIPMENT_BUDGET, FASHION_BUDGET } from '../schemas/moneyLimits.js';
+import { EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET } from '../schemas/moneyLimits.js';
+import { isPatronInstall } from './patron.js';
 import type { CharacterArmor, CyberpunkCharacter, GearItem } from '../types/character.js';
 
 /** Catalog lookup by `<category>:<name>` key (GameDataService.getItemByKey). */
@@ -44,6 +45,8 @@ export interface ResolvedPurchase {
   catalogItem: Record<string, unknown> | null;
   /** #474: purchases this row holds (inventory `quantity`); `price` is per purchase. 1 except catalog ammunition and gear. */
   quantity: number;
+  /** #483: eb of this row (all its purchases) a patron pays; absent = none. */
+  patronPaid?: number;
 }
 
 /** The fixed 400 for a wizard shield the catalog does not list (the create is refused, never dropped). */
@@ -332,7 +335,40 @@ export function resolveCreationPurchases(
     const row = resolveListed(entry.name, FASHION_ORDER, 'fashion', lookup);
     if (row) out.push(row);
   }
-  return out;
+  return data.patron ? applyPatron(out) : out;
+}
+
+/** The mandatory install of a patron: the first catalog Neural Link the character has installed; -1 when there is none. */
+const patronInstallIndex = (purchases: readonly ResolvedPurchase[]): number => purchases.findIndex(
+  (p) => p.bucket === 'cyberware' && p.catalogItem !== null && p.equipped === 1 && isPatronInstall(p.name));
+
+export const patronInstallMissing = (purchases: readonly ResolvedPurchase[]): boolean => patronInstallIndex(purchases) === -1;
+
+/**
+ * What a patron pays (#483, Core PDF p.119): the mandatory install in full, then up to `PATRON_CYBERWARE_BUDGET` of
+ * the other cyberware in payload order, fashionware last (the fashion money can pay for that too).
+ */
+function applyPatron(purchases: readonly ResolvedPurchase[]): ResolvedPurchase[] {
+  const install = patronInstallIndex(purchases);
+  const paid = new Map<number, number>();
+  let left = PATRON_CYBERWARE_BUDGET;
+  for (const pool of ['equipment', 'fashion'] as const) {
+    purchases.forEach((p, i) => {
+      if (p.bucket !== 'cyberware' || p.pool !== pool || p.price === null) return;
+      const cost = p.price * p.quantity;
+      const amount = i === install ? cost : Math.min(left, cost);
+      if (i !== install) left -= amount;
+      paid.set(i, amount);
+    });
+  }
+  return purchases.map((p, i) => ({ ...p, patronPaid: paid.get(i) ?? 0 }));
+}
+
+/** What came out of the patron budget (the free install is not part of it). */
+export function patronSpent(purchases: readonly ResolvedPurchase[]): number {
+  const install = patronInstallIndex(purchases);
+  const sum = purchases.reduce((total, p, i) => (i === install ? total : total + (p.patronPaid ?? 0)), 0);
+  return Math.min(sum, PATRON_CYBERWARE_BUDGET); // fractional prices can add up to a hair over
 }
 
 /** deckView defaults: a program takes 1 slot, a deck has 7. */
@@ -365,14 +401,15 @@ export function loadDeck(purchases: readonly ResolvedPurchase[]): ResolvedPurcha
 
 export interface CreationTotals { equipment: number; fashion: number }
 
-/** Catalog spend per budget pool: price per purchase x quantity (unpriced rows cost nothing). */
+/** Catalog spend per budget pool: price per purchase x quantity, less what a patron pays (unpriced rows cost nothing). */
 export function creationTotals(purchases: readonly ResolvedPurchase[]): CreationTotals {
   let equipment = 0;
   let fashion = 0;
   for (const p of purchases) {
     if (p.price === null) continue;
-    if (p.pool === 'fashion') fashion += p.price * p.quantity;
-    else equipment += p.price * p.quantity;
+    const cost = p.price * p.quantity - (p.patronPaid ?? 0);
+    if (p.pool === 'fashion') fashion += cost;
+    else equipment += cost;
   }
   return { equipment, fashion };
 }
@@ -393,15 +430,20 @@ export function exceedsCreationBudget(totals: CreationTotals): boolean {
 
 /**
  * Equipment money paid per purchase of each row, which is what a sale gives back (#481). The fashion money is used up
- * in payload order and never becomes cash: a row it pays in full is null, a row it pays in part keeps the rest.
+ * in payload order and never becomes cash, and neither does a patron's (#483): a row they pay in full is null, a row
+ * they pay in part keeps the rest.
  */
 export function cashPaid(purchases: readonly ResolvedPurchase[]): (number | null)[] {
   let pool = FASHION_BUDGET;
   return purchases.map((p) => {
-    if (p.pool !== 'fashion' || p.price === null) return p.price;
-    const cost = p.price * p.quantity;
-    const covered = Math.min(pool, cost);
-    pool -= covered;
-    return covered === cost ? null : (cost - covered) / p.quantity;
+    const patron = p.patronPaid ?? 0;
+    if (p.price === null || (p.pool !== 'fashion' && patron === 0)) return p.price;
+    let rest = p.price * p.quantity - patron;
+    if (p.pool === 'fashion') {
+      const covered = Math.min(pool, rest);
+      pool -= covered;
+      rest -= covered;
+    }
+    return rest === 0 ? null : rest / p.quantity;
   });
 }

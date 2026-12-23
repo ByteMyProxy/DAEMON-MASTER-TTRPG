@@ -64,6 +64,13 @@ describe('Overview STAT grid (#653)', () => {
     vi.restoreAllMocks();
   });
 
+  it('names the patron who paid for the cyberware (#483), and nothing without one', async () => {
+    await render(sheet({ patron: { kind: 'corporation', name: '[EXAMPLE] Orbis', paid_eb: 900 } }));
+    expect(container.textContent).toContain('[EXAMPLE] Orbis (Corporation). They paid for your cyberware');
+    await render(sheet());
+    expect(container.textContent).not.toContain('Patron');
+  });
+
   it('lowers REF, DEX and MOVE by the worst worn penalty, once, and shows the base', async () => {
     get.mockResolvedValue({ items: [VEST, HELM] });
     const before = useInventoryStore.getState();
