@@ -70,7 +70,7 @@ export class CharacterManager {
 
     const seedMoney = options.seedMoney ?? 'catalog';
     if (seedMoney === 'catalog'
-      && creationProblems(input.data, this.inventoryService.skillCostMultiplier(), this.inventoryService.roleStatTable()).length > 0) {
+      && creationProblems(input.data, this.inventoryService.skillCostMultiplier(), this.inventoryService.guidedTemplates()).length > 0) {
       throw new ValidationError(CREATION_ERRORS.RULES);
     }
 

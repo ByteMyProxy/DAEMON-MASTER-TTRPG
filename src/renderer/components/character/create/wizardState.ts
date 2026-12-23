@@ -7,17 +7,21 @@ import type {
   CharacterArmor,
   GearItem,
 } from '@shared/types/character';
-import { getNetrunnerPrograms, getRoleTemplates, getSkillCostMultiplier } from '@shared/data/GameDataLoader';
+import { getNetrunnerPrograms, getRoleTemplates, getSkillCostMultiplier, getSkills } from '@shared/data/GameDataLoader';
 import {
-  guidedMethod, roleStatTable, statsFromRolls, DEFAULT_CREATION_METHOD, type CreationMethod, type GuidedMethod,
+  guidedMethod, guidedTemplates, statsFromRolls, DEFAULT_CREATION_METHOD, type CreationMethod, type GuidedMethod,
 } from '@shared/data/creationMethods';
 import { mergeGearEntry, setGearQuantity } from './gearQuantity';
 import { limbKindOf } from '@shared/data/cyberwarePrereqs';
 import { isPatronInstall, type Patron } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
-  BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MIN, creationSkillFloor,
+  BASIC_SKILLS, CULTURAL_LANGUAGE, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MIN,
+  CREATION_BASIC_SKILL_MIN, creationSkillFloor, matchTemplateSkills,
 } from '@shared/data/creationRules';
+import {
+  buildSkillCatalogMap, isSpecialisationBase, normSkillName, parseSpecialised, resolveCatalogSkill,
+} from '@shared/rules/improvement';
 
 /** #477: at most this many names of a re-key list are applied (the component builds them, capped the same). */
 const REKEY_LIST_MAX = 20;
@@ -67,12 +71,16 @@ export interface WizardState {
 export type WizardAction =
   | { type: 'SET_STEP'; step: number }
   | { type: 'SET_FIELD'; field: keyof CyberpunkCharacter; value: unknown }
-  /** #484: starts the STATs over; a method that was rolled before keeps its roll. */
+  /** #484, #485: starts the STATs and skills over; a method that was rolled before keeps its roll. */
   | { type: 'SET_METHOD'; method: CreationMethod }
   /** #484: the first roll counts; later ones only read the template again. */
   | { type: 'ROLL_STATS'; rolls: readonly number[] }
   | { type: 'SET_STAT'; stat: keyof CharacterStats; value: number }
   | { type: 'SET_SKILL'; name: string; level: number; stat: CharacterSkill['stat'] }
+  /** #485: names a choose-one skill of the role's list (`Science`); an unusable specialisation leaves it open. */
+  | { type: 'NAME_SKILL'; base: string; specialisation: string }
+  /** #485: reads the role's skill list again, after an import replaced it. */
+  | { type: 'READ_SKILL_TEMPLATE' }
   | { type: 'ADD_WEAPON'; weapon: CharacterWeapon }
   | { type: 'REMOVE_WEAPON'; index: number }
   | { type: 'SET_ARMOR'; armor: CyberpunkCharacter['armor'] }
@@ -134,9 +142,36 @@ export function activeGuidedMethod(state: Pick<WizardState, 'character' | 'editi
 function withRolledStats(state: WizardState): WizardState {
   const method = activeGuidedMethod(state);
   if (!method) return state;
-  const table = roleStatTable(getRoleTemplates(), state.character.role);
+  const table = guidedTemplates(getRoleTemplates(), state.character.role).stats;
   const stats = (table && state.statRolls?.[method] && statsFromRolls(table, method, state.statRolls[method])) ?? minimumStats();
   return { ...state, character: { ...state.character, stats } };
+}
+
+/**
+ * A guided method's skills (#485): the role's list plus the free language. A Streetrat gets the listed levels; an
+ * Edgerunner keeps the levels of the skills already held when `keep` is set, else starts at the minimum. A named
+ * choose-one skill keeps its name. Undefined when the catalog lacks the list or the STAT of one of its skills (#252).
+ */
+export function guidedSkills(state: WizardState, keep: boolean): CharacterSkill[] | undefined {
+  const method = activeGuidedMethod(state);
+  const template = guidedTemplates(getRoleTemplates(), state.character.role).skills;
+  if (!method || !template) return undefined;
+  const catalog = buildSkillCatalogMap(getSkills());
+  const held = matchTemplateSkills(template, state.character.skills ?? []);
+  const skills: CharacterSkill[] = [];
+  for (const [i, t] of template.entries()) {
+    const stat = BASIC_SKILLS.find((b) => normSkillName(b.name) === normSkillName(t.name))?.stat
+      ?? CHARACTER_STATS.find((s) => s === resolveCatalogSkill(catalog, t.name)?.stat);
+    if (!stat) return undefined;
+    const bought = Math.min(CREATION_MAX_SKILL_LEVEL, Math.max(CREATION_BASIC_SKILL_MIN, (keep && held[i]?.level) || 0));
+    skills.push({ name: held[i]?.name ?? t.name, level: method === 'streetrat' ? t.level : bought, stat } as CharacterSkill);
+  }
+  return [...skills, { ...CULTURAL_LANGUAGE }];
+}
+
+function withGuidedSkills(state: WizardState, keep: boolean): WizardState {
+  if (!activeGuidedMethod(state)) return state;
+  return { ...state, character: { ...state.character, skills: guidedSkills(state, keep) ?? initialSkills() } };
 }
 
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
@@ -183,7 +218,7 @@ export function wizardReducer(
     case 'SET_FIELD':
       if (!ALLOWED_CHARACTER_FIELDS.has(action.field)) return state;
       // A new role reads its own template with the same rolls (#484).
-      return (action.field === 'role' ? withRolledStats : (s: WizardState) => s)({
+      return (action.field === 'role' ? (s: WizardState) => withGuidedSkills(withRolledStats(s), true) : (s: WizardState) => s)({
         ...state,
         character: {
           ...state.character,
@@ -193,17 +228,18 @@ export function wizardReducer(
 
     case 'SET_METHOD': {
       if (state.editing || action.method === (state.character.creation_method ?? DEFAULT_CREATION_METHOD)) return state;
-      const locks = Object.fromEntries(Object.entries(state.locks).filter(([k]) => !(CHARACTER_STATS as readonly string[]).includes(k)));
-      return withRolledStats({
-        ...state, locks,
-        character: { ...state.character, creation_method: action.method, stat_rank: undefined, stats: minimumStats() },
-      });
+      const reset = new Set<string>([...CHARACTER_STATS, ...(state.character.skills ?? []).map((s) => s.name)]);
+      const locks = Object.fromEntries(Object.entries(state.locks).filter(([k]) => !reset.has(k)));
+      const character = { ...state.character, creation_method: action.method, stat_rank: undefined, stats: minimumStats() };
+      return guidedMethod(action.method)
+        ? withGuidedSkills(withRolledStats({ ...state, locks, character }), false)
+        : { ...state, locks, character: { ...character, skills: initialSkills() } };
     }
 
     case 'ROLL_STATS': {
       const method = activeGuidedMethod(state);
       // Without a template (no role picked yet) there is nothing to roll on.
-      if (!method || !roleStatTable(getRoleTemplates(), state.character.role)) return state;
+      if (!method || !guidedTemplates(getRoleTemplates(), state.character.role).stats) return state;
       return withRolledStats({ ...state, statRolls: { ...state.statRolls, [method]: state.statRolls?.[method] ?? action.rolls } });
     }
 
@@ -220,10 +256,35 @@ export function wizardReducer(
         },
       };
 
+    case 'NAME_SKILL': {
+      const guided = activeGuidedMethod(state);
+      const template = guidedTemplates(getRoleTemplates(), state.character.role).skills;
+      if (!guided || !template || !isSpecialisationBase(action.base)) return state;
+      const at = template.findIndex((t) => normSkillName(t.name) === normSkillName(action.base));
+      if (at === -1) return state;
+      const skills = [...(state.character.skills ?? [])];
+      const current = matchTemplateSkills(template, skills)[at];
+      const idx = skills.findIndex((s) => (current ? s === current : normSkillName(s.name) === normSkillName(template[at].name)));
+      if (idx === -1) return state;
+      const parsed = parseSpecialised(`${template[at].name} (${action.specialisation.trim()})`);
+      skills[idx] = { ...skills[idx], name: parsed ? `${parsed.base} (${parsed.spec})` : template[at].name };
+      return { ...state, character: { ...state.character, skills } };
+    }
+
+    case 'READ_SKILL_TEMPLATE':
+      return withGuidedSkills(state, true);
+
     case 'SET_SKILL': {
       const skills = [...(state.character.skills || [])];
       const idx = skills.findIndex((s) => s.name === action.name);
-      if (idx !== -1) {
+      const guided = activeGuidedMethod(state);
+      if (guided) {
+        // #485: a Streetrat's levels are fixed; an Edgerunner buys only the listed skills
+        if (guided === 'streetrat' || idx === -1 || action.name === CULTURAL_LANGUAGE.name) return state;
+        skills[idx] = {
+          ...skills[idx], level: Math.min(CREATION_MAX_SKILL_LEVEL, Math.max(CREATION_BASIC_SKILL_MIN, action.level)),
+        };
+      } else if (idx !== -1) {
         skills[idx] = { ...skills[idx], level: action.level };
       } else {
         // Skill not yet in list (e.g. catalog skill never added during creation) — add it
@@ -527,7 +588,7 @@ export function wizardReducer(
           if (!state.locks.handle) char.handle = '';
           if (!state.locks.role) char.role = undefined;
           if (!state.locks.lifepath) char.lifepath = '';
-          return withRolledStats({ ...state, character: char });
+          return withGuidedSkills(withRolledStats({ ...state, character: char }), true);
         }
         case 1: {
           if (activeGuidedMethod(state)) return state; // a roll stands (#484)
@@ -548,6 +609,7 @@ export function wizardReducer(
           };
         }
         case 2: {
+          if (activeGuidedMethod(state)) return withGuidedSkills(state, false);
           // Skills: reset unlocked skills to their creation floor; editing keeps a language raised with IP
           const clearedSkills = (state.character.skills || []).map((s) => {
             if (state.locks[s.name] || (state.editing && s.name === CULTURAL_LANGUAGE.name)) return s;

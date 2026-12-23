@@ -335,22 +335,23 @@ Own keys are an allowlist (Ajv `additionalProperties: false` and the shared guar
 - **Precedence**: the first source per `dedupNameKey(name)` wins (a supplement never shadows a Core row).
 - **Existing installs**: `UPGRADE_VERSION` 6 re-extracts this category for the Core Rulebook only, when its file has no `situational-modifiers` metadata entry. Supplements with the heading get their entry on their next full run (harmless until then: a missing entry is neither partial nor failed).
 
-## Role templates (`role-templates`, extracted, #484)
+## Role templates (`role-templates`, extracted, #484, #485)
 
-**No rows ship.** The STAT tables that the Streetrat and Edgerunner creation methods roll on (Core Rulebook PDF p.74-78) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getRoleTemplates()` in `GameDataService` (server) and `GameDataLoader` (renderer).
+**No rows ship.** The STAT tables that the Streetrat and Edgerunner creation methods roll on (Core Rulebook PDF p.74-78) and the role skill lists they use (p.87-90) are read at import from the player's own PDF; there is no base file or template. Not purchasable. Read by `getRoleTemplates()` in `GameDataService` (server) and `GameDataLoader` (renderer).
 
 | Field | Type | Required | Notes |
 |-------|------|----------|-------|
-| `name` | string | Yes | `<Role> STAT template`, 1-200 characters |
+| `name` | string | Yes | `<Role> STAT template` or `<Role> skill template`, 1-200 characters |
 | `role` | string | Yes | One of `CYBERPUNK_ROLES` |
-| `kind` | string | Yes | `stats` |
-| `rows` | object[10] | Yes | One object per roll 1-10; each holds exactly the ten STATs as integers 1-10 |
+| `kind` | string | Yes | `stats` or `skills` |
+| `rows` | object[10] | `stats` only | One object per roll 1-10; each holds exactly the ten STATs as integers 1-10 |
+| `skills` | object[20] | `skills` only | `{ name, level }`: a skill once (1-100 characters) at the Streetrat's level 2-6. A bare specialisation base (`Science`) means the player picks one |
 | `source` | string | No | Set by `GameDataService` at load |
 
-- **No LLM**: `parseRoleStatTables` (`src/main/services/roleTemplates.ts`) reads a table only when the nearest non-blank line above it is a role name, its header is `Roll` plus the ten STATs, and rolls 1-10 are all complete. Any other table is left out, never repaired.
-- **Completeness (Core only)**: fewer than ten roles gives `status: suspicious` and `incomplete_reason: "<n> of 10 Core Rulebook role templates extracted"`.
+- **No LLM**: `parseRoleStatTables` (`src/main/services/roleTemplates.ts`) reads a table only when the nearest non-blank line above it is a role name, its header is `Roll` plus the ten STATs, and rolls 1-10 are all complete. `parseRoleSkillTables` reads the tables that hold several roles side by side: the roles of the first row, the `Skill`/`Lvl` pairs of the second and the pairs of each of the 20 body rows must be the same number, and each list must hold every Basic Skill. Shifted cells are read in order; the `(x2)` and `(choose 1)` notes are dropped. Any other table is left out, never repaired.
+- **Completeness (Core only)**: fewer than 20 rows (both kinds for ten roles) gives `status: suspicious` and `incomplete_reason: "<n> of 20 Core Rulebook role templates extracted"`.
 - **Precedence**: the first source per `role|kind` wins.
-- **Existing installs**: `UPGRADE_VERSION` 9 re-extracts this category for the Core Rulebook when its file has no `role-templates` metadata entry (no LLM call).
+- **Existing installs**: `UPGRADE_VERSION` 9 re-extracts this category for the Core Rulebook when its file has no `role-templates` metadata entry, and version 10 when it has STAT rows but no skill rows (no LLM call).
 
 ---
 

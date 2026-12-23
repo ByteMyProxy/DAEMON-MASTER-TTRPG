@@ -18,7 +18,7 @@ import { useCatalogStore } from '@/state/catalogStore';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { validateCharacterData } from '@shared/schemas/character-library';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
-import { SYNTHETIC_CORE } from '@shared/data/__fixtures__/syntheticCatalog';
+import { SYNTHETIC_CORE, SYN_ROLE_TEMPLATES } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { CreationMethod } from '@shared/data/creationMethods';
 import type { CyberpunkRole } from '@shared/types/character';
 
@@ -33,7 +33,8 @@ const template = (role: CyberpunkRole, value: (n: number) => number) => ({
   name: `${role} STAT template`, role, kind: 'stats' as const,
   rows: Array.from({ length: 10 }, (_, i) => Object.fromEntries(CHARACTER_STATS.map((s) => [s, value(i + 1)]))),
 });
-const CORE = { ...SYNTHETIC_CORE, 'role-templates': [template('Solo', (n) => (n === 2 ? 1 : n)), template('Media', (n) => 11 - n)] };
+const SKILL_LISTS = SYN_ROLE_TEMPLATES.filter((t) => t.kind === 'skills');
+const CORE = { ...SYNTHETIC_CORE, 'role-templates': [template('Solo', (n) => (n === 2 ? 1 : n)), template('Media', (n) => 11 - n), ...SKILL_LISTS] };
 const start = (role: CyberpunkRole | undefined, method: CreationMethod): WizardState => wizardReducer(
   { ...initialWizardState, character: { ...initialWizardState.character, name: '[EXAMPLE] Vex', role } },
   { type: 'SET_METHOD', method },
@@ -91,10 +92,13 @@ describe('creation method (#484)', () => {
   });
 
   it('without templates the guided methods are disabled with a reason and the Complete Package stays open', async () => {
-    setCatalogSnapshot({ ...CORE, 'role-templates': [] });
-    await render(createElement(Step, { of: StepBasics, from: initialWizardState }));
-    expect([radio('streetrat').disabled, radio('edgerunner').disabled, radio('complete-package').disabled]).toEqual([true, true, false]);
-    expect(container.textContent).toContain('the Complete Package works without them');
+    // a book imported before #485 has the STAT tables only
+    for (const rows of [[], [template('Solo', (n) => n)]]) {
+      setCatalogSnapshot({ ...CORE, 'role-templates': rows });
+      await render(createElement(Step, { key: rows.length, of: StepBasics, from: initialWizardState }));
+      expect([radio('streetrat').disabled, radio('edgerunner').disabled, radio('complete-package').disabled]).toEqual([true, true, false]);
+      expect(container.textContent).toContain('the Complete Package works without them');
+    }
   });
 
   it('a saved character shows no method choice', async () => {

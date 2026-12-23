@@ -9,6 +9,7 @@ import type { CatalogCategory } from '../../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../types/character.js';
 import type { CharacterStats } from '../../types/character.js';
 import { CHARACTER_STATS } from '../catalogGuards.js';
+import { BASIC_SKILLS } from '../creationRules.js';
 import { ICE_TYPES } from '../../types/netrun.js';
 import type { ICEType } from '../../types/netrun.js';
 
@@ -248,11 +249,20 @@ export const SYN_SITUATIONAL = [
  * #484: an invented STAT template per role (never the book's numbers): a counter through 2-8, shifted per roll and role,
  * so two neighbouring rows never share a value in a column.
  */
-export const SYN_ROLE_TEMPLATES = CYBERPUNK_ROLES.map((role, r) => ({
+const SYN_ROLE_STATS = CYBERPUNK_ROLES.map((role, r) => ({
   name: `${role} STAT template`, role, kind: 'stats' as const,
   rows: Array.from({ length: 10 }, (_, n) =>
     Object.fromEntries(CHARACTER_STATS.map((s, i) => [s, 2 + ((n + r + i) % 7)])) as unknown as CharacterStats),
 }));
+/** #485: an invented skill list per role: the Basic Skills at 3 and seven [EXAMPLE] skills at 5. */
+const SYN_ROLE_SKILLS = CYBERPUNK_ROLES.map((role) => ({
+  name: `${role} skill template`, role, kind: 'skills' as const,
+  skills: [
+    ...BASIC_SKILLS.map((s) => ({ name: s.name, level: 3 })),
+    ...Array.from({ length: 7 }, (_, n) => ({ name: `[EXAMPLE] Drill ${n + 1}`, level: 5 })),
+  ],
+}));
+export const SYN_ROLE_TEMPLATES = [...SYN_ROLE_STATS, ...SYN_ROLE_SKILLS];
 
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {

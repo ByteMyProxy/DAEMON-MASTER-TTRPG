@@ -355,11 +355,11 @@ export function StepGearWeapons({ state, dispatch, warnings }: StepProps) {
                               {' · '}{w.skill}
                             </p>
                           </WeaponTooltip>
-                          <p>
+                          <div>
                             <Badge variant="outline" className="text-xs">
                               {w.concealable ? 'Concealable' : 'Not concealable'}
                             </Badge>
-                          </p>
+                          </div>
                         </CatalogCard>
                       );
                     })}

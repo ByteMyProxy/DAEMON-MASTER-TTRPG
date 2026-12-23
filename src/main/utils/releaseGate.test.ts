@@ -71,7 +71,7 @@ describe('release gate: tracked inputs', () => {
   it('targets.json parses to the owner baseline counts', () => {
     expect(parseTargets(readJson('scripts/release-gate/targets.json'))).toEqual({
       weapons: 29, armor: 9, cyberware: 96, gear: 56, fashion: 90, programs: 39, vehicles: 14, skills: 66,
-      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 10,
+      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 20,
     });
   });
 

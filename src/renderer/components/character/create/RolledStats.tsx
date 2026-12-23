@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dices } from 'lucide-react';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 import {
-  CREATION_METHODS, roleStatTable, statRollCount, statsFromRolls, type GuidedMethod,
+  CREATION_METHODS, guidedTemplates, statRollCount, statsFromRolls, type GuidedMethod,
 } from '@shared/data/creationMethods';
 import { ComplianceBadge } from './ComplianceBadge';
 import { useWizardCatalog } from './useWizardCatalog';
@@ -15,7 +15,7 @@ export function RolledStats({ state, dispatch, warnings, method }: StepProps & {
   const { catalog } = useWizardCatalog();
   const result = useRef<HTMLSpanElement>(null);
   const role = state.character.role;
-  const table = roleStatTable(catalog.roleTemplates, role);
+  const table = guidedTemplates(catalog.roleTemplates, role).stats;
   const rolls = state.statRolls?.[method];
   const rolled = table && rolls ? statsFromRolls(table, method, rolls) : undefined;
   // An import can replace the template after the roll: the same rolls are then read again.

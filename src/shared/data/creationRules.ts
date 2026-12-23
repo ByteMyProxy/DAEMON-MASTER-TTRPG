@@ -2,9 +2,10 @@
  * Creation limits (#480), shared by the wizard and `CharacterManager.create`. Ajv-free, so the
  * renderer can import it. They apply to a new character only: edits and IP advancement may go past them.
  */
-import type { CharacterSkill, CharacterStats } from '../types/character.js';
+import type { CharacterSkill } from '../types/character.js';
 import { CHARACTER_STATS } from './catalogGuards.js';
-import { CREATION_METHODS, guidedMethod, statsOnTemplate } from './creationMethods.js';
+import { CREATION_METHODS, guidedMethod, statsOnTemplate, type GuidedMethod, type GuidedTemplates } from './creationMethods.js';
+import type { TemplateSkill } from '../types/gamedata.js';
 import { isSpecialisationBase, normSkillName, parseSpecialised } from '../rules/improvement.js';
 
 /**
@@ -136,8 +137,8 @@ function statProblems(stats: unknown, budget: number): CreationProblem[] {
   return problems;
 }
 
-function skillProblems(skills: unknown, multiplierOf: (name: string) => number): CreationProblem[] {
-  const problems: CreationProblem[] = [];
+/** The usable skills by `normSkillName`; what is wrong with an entry itself goes to `problems`. */
+function readSkills(skills: unknown, problems: CreationProblem[]): Map<string, SkillLevel> {
   const levels = new Map<string, SkillLevel>();
   for (const s of Array.isArray(skills) ? (skills as unknown[]) : []) {
     const { name, level } = (s ?? {}) as Partial<SkillLevel>;
@@ -160,38 +161,108 @@ function skillProblems(skills: unknown, multiplierOf: (name: string) => number):
       });
     }
   }
+  return levels;
+}
+
+/** The points spent on `skills` must be exactly the pool; the problem goes first. */
+function pointProblem(skills: readonly SkillLevel[], multiplierOf: (name: string) => number, problems: CreationProblem[]): void {
+  const cost = skillPointCost(skills, multiplierOf);
+  if (cost === CREATION_SKILL_POINTS) return;
+  problems.unshift({
+    field: 'skills',
+    message: `Skill points used: ${cost}/${CREATION_SKILL_POINTS} (${overUnder(cost, CREATION_SKILL_POINTS)})`,
+  });
+}
+
+function skillProblems(skills: unknown, multiplierOf: (name: string) => number): CreationProblem[] {
+  const problems: CreationProblem[] = [];
+  const levels = readSkills(skills, problems);
   for (const floor of [...BASIC_SKILLS, CULTURAL_LANGUAGE]) {
     if ((levels.get(normSkillName(floor.name))?.level ?? 0) < floor.level) {
       problems.push({ field: `skills.${floor.name}`, message: `${floor.name} is below minimum (${floor.level})` });
     }
   }
-  const cost = skillPointCost([...levels.values()], multiplierOf);
-  if (cost !== CREATION_SKILL_POINTS) {
-    problems.unshift({
-      field: 'skills',
-      message: `Skill points used: ${cost}/${CREATION_SKILL_POINTS} (${overUnder(cost, CREATION_SKILL_POINTS)})`,
-    });
+  pointProblem([...levels.values()], multiplierOf, problems);
+  return problems;
+}
+
+/** The specialisation base of a name (`Science (Biology)` gives `science`), else undefined. */
+const baseOf = (name: string): string | undefined => {
+  const parsed = parseSpecialised(name.trim());
+  return parsed ? normSkillName(parsed.base) : undefined;
+};
+
+/**
+ * The character's skill for each entry of a role's list, in list order; undefined when it is missing. A bare
+ * specialisation base in the list (`Science`) takes the one skill of that base which the list does not name itself.
+ */
+export function matchTemplateSkills<T extends { name: string }>(
+  template: readonly TemplateSkill[], skills: readonly T[],
+): (T | undefined)[] {
+  const named = new Set([...template, CULTURAL_LANGUAGE].map((t) => normSkillName(t.name)));
+  return template.map((t) => {
+    const key = normSkillName(t.name);
+    return isSpecialisationBase(t.name)
+      ? skills.find((s) => !named.has(normSkillName(s.name)) && baseOf(s.name) === key)
+      : skills.find((s) => normSkillName(s.name) === key);
+  });
+}
+
+/**
+ * #485: the skills of a guided method are the role's list and the free language, nothing else. A Streetrat has them at the
+ * listed levels (Core Rulebook PDF p.87), an Edgerunner spreads the skill points over the list, 2 to 6 each (p.89).
+ */
+function guidedSkillProblems(
+  skills: unknown, method: GuidedMethod, template: readonly TemplateSkill[], multiplierOf: (name: string) => number,
+): CreationProblem[] {
+  const problems: CreationProblem[] = [];
+  const levels = readSkills(skills, problems);
+  const held = [...levels.values()].filter((s) => s.level > 0);
+  const listed = matchTemplateSkills(template, held);
+  template.forEach((t, i) => {
+    const level = listed[i]?.level;
+    if (level === undefined) {
+      problems.push({
+        field: `skills.${t.name}`, message: isSpecialisationBase(t.name) ? `Name the ${t.name} skill` : `${t.name} is missing`,
+      });
+    } else if (method === 'streetrat' && level !== t.level) {
+      problems.push({ field: `skills.${t.name}`, message: `${t.name} must be Level ${t.level}` });
+    } else if (level < CREATION_BASIC_SKILL_MIN) {
+      problems.push({ field: `skills.${t.name}`, message: `${t.name} is below minimum (${CREATION_BASIC_SKILL_MIN})` });
+    }
+  });
+  const language = normSkillName(CULTURAL_LANGUAGE.name);
+  if (levels.get(language)?.level !== CULTURAL_LANGUAGE.level) {
+    problems.push({ field: `skills.${CULTURAL_LANGUAGE.name}`, message: `${CULTURAL_LANGUAGE.name} must be Level ${CULTURAL_LANGUAGE.level}` });
   }
+  // A bare base is reported once, as the missing entry; beside its named skill it is one skill too many.
+  const expected = new Set([language, ...template.filter((_, i) => !listed[i]).map((t) => normSkillName(t.name))]);
+  for (const s of held) {
+    if (!listed.includes(s) && !expected.has(normSkillName(s.name))) {
+      problems.push({ field: `skills.${s.name}`, message: `${s.name} is not on the role's skill list` });
+    }
+  }
+  if (method === 'edgerunner') pointProblem(listed.filter((s) => s !== undefined), multiplierOf, problems);
   return problems;
 }
 
 /**
  * What breaks the creation limits; empty for a legal new character. Input is untrusted: never throws.
- * `multiplierOf` is the catalog's skill cost multiplier ((x2) skills give 2, unresolved 1). `statTableOf` gives a role's
- * STAT template (#484): a guided method's STATs must come from it instead of the point pool, and without one that
- * method is refused.
+ * `multiplierOf` is the catalog's skill cost multiplier ((x2) skills give 2, unresolved 1). `templatesOf` gives a role's
+ * templates: a guided method's STATs (#484) and skills (#485) must come from them, and without them it is refused.
  */
 export function creationProblems(
   character: { role?: unknown; creation_method?: unknown; stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown },
   multiplierOf: (name: string) => number,
-  statTableOf: (role: unknown) => readonly CharacterStats[] | undefined = () => undefined,
+  templatesOf: (role: unknown) => GuidedTemplates = () => ({}),
 ): CreationProblem[] {
   const guided = guidedMethod(character.creation_method);
-  const problems = [
-    ...(guided ? [] : statProblems(character.stats, statPointBudget(character.stat_rank))), ...skillProblems(character.skills, multiplierOf),
-  ];
+  const problems: CreationProblem[] = [];
   if (guided) {
-    const table = statTableOf(character.role);
+    const { stats: table, skills: list } = templatesOf(character.role);
+    problems.push(...(list
+      ? guidedSkillProblems(character.skills, guided, list, multiplierOf)
+      : [{ field: 'skills', message: 'No skill template for this role in the catalog' }]));
     if (!table) {
       problems.unshift({ field: 'stats', message: 'No STAT template for this role in the catalog' });
     } else if (!statsOnTemplate(table, guided, character.stats)) {
@@ -200,7 +271,10 @@ export function creationProblems(
     if (character.stat_rank !== undefined) {
       problems.push({ field: 'stat_rank', message: 'A rank of character applies to the Complete Package only' });
     }
-  } else if (character.creation_method !== undefined && !CREATION_METHODS.some((m) => m.id === character.creation_method)) {
+  } else {
+    problems.push(...statProblems(character.stats, statPointBudget(character.stat_rank)), ...skillProblems(character.skills, multiplierOf));
+  }
+  if (!guided && character.creation_method !== undefined && !CREATION_METHODS.some((m) => m.id === character.creation_method)) {
     problems.push({ field: 'creation_method', message: 'Unknown creation method' });
   }
   if (!guided && character.stat_rank !== undefined && !STAT_RANKS.some((r) => r.id === character.stat_rank)) {

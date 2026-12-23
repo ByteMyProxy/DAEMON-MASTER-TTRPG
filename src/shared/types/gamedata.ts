@@ -328,22 +328,39 @@ export interface SituationalModifier {
   source?: string;        // Expansion slug; set by GameDataService at load
 }
 
-/**
- * #484: a role template of the guided creation methods (Core Rulebook PDF p.74-78), extracted at import from the
- * player's PDF. One row per role and kind. `stats`: `rows[n - 1]` holds the STATs of roll n of the role's d10 table;
- * a table is stored only when all ten rolls were read. Mirrors ROLE_TEMPLATE_SCHEMA in GameDataExtractor.ts. Not
- * purchasable.
- */
-export interface RoleTemplate {
-  name: string;           // set in code: `<Role> STAT template`
+interface RoleTemplateBase {
+  name: string;           // set in code: `<Role> STAT template`, `<Role> skill template`
   role: CyberpunkRole;
-  kind: 'stats';
-  rows: CharacterStats[]; // exactly ROLE_STAT_ROLLS
   source?: string;        // Expansion slug; set by GameDataService at load
 }
 
+/** Rows[n - 1] holds the STATs of roll n of the role's d10 table (Core Rulebook PDF p.74-78). */
+export interface RoleStatTemplate extends RoleTemplateBase {
+  kind: 'stats';
+  rows: CharacterStats[]; // exactly ROLE_STAT_ROLLS
+}
+
+/** One skill of a role's list, at the Streetrat's level. A bare specialisation base (`Science`): the player picks one. */
+export interface TemplateSkill { name: string; level: number }
+
+/** #485: the role's skill list (Core Rulebook PDF p.87-90). The Edgerunner uses the names and buys the levels. */
+export interface RoleSkillTemplate extends RoleTemplateBase {
+  kind: 'skills';
+  skills: TemplateSkill[]; // exactly ROLE_SKILL_COUNT, no name twice
+}
+
+/**
+ * #484: a role template of the guided creation methods, extracted at import from the player's PDF. One row per role and
+ * kind, stored only when its printed table was read completely. Mirrors ROLE_TEMPLATE_SCHEMA in GameDataExtractor.ts.
+ * Not purchasable.
+ */
+export type RoleTemplate = RoleStatTemplate | RoleSkillTemplate;
+export const ROLE_TEMPLATE_KINDS = ['stats', 'skills'] as const satisfies readonly RoleTemplate['kind'][];
+
 /** Rows of a role STAT table (1d10). */
 export const ROLE_STAT_ROLLS = 10;
+/** Skills of a role's list (Core Rulebook PDF p.89). */
+export const ROLE_SKILL_COUNT = 20;
 
 /** Mirrors VEHICLES_SCHEMA in src/main/services/GameDataExtractor.ts. */
 export interface Vehicle {

@@ -16,12 +16,12 @@ import type {
 import { MAX_EXPANSION_FILE_BYTES } from '../../shared/data/expansionLimits.js';
 import { MAX_SHIELD_HP } from '../../shared/data/shields.js';
 import { canonicaliseRoleTables } from '../../shared/data/lifepathCanon.js';
-import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, ROLE_STAT_ROLLS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
+import { CORE_SLUG, LIFEPATH_GENERIC_TABLES, PRECEDENCE_CATEGORIES, ROLE_SKILL_COUNT, ROLE_STAT_ROLLS, ROLE_TEMPLATE_KINDS, catalogItemKey, countCompleteLifepathTables, incompleteLifepathTables, mergeLifepathPasses, precedenceKey } from '../../shared/types/gamedata.js';
 import type { LifepathEntry } from '../../shared/types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../../shared/types/character.js';
 import type { CatalogCategory } from '../../shared/types/gamedata.js';
 import {
-  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_STAT,
+  AMMO_COST_UNITS, AMMO_TYPES, CATALOG_VALIDATORS, CHARACTER_STATS, COMBAT_PROGRAM_TYPES, KEY_DENY, MELEE_CLASSES, PROGRAM_TYPES, ROLE_TEMPLATE_SKILL, ROLE_TEMPLATE_STAT,
   SKILL_CATEGORIES, stripProtoKeys, DEMON_STAT_LIMITS, VEHICLE_LIMITS,
 } from '../../shared/data/catalogGuards.js';
 import { getDataDir } from '../utils/dataDir.js';
@@ -85,7 +85,7 @@ import {
   MAX_METADATA_NAME_CHARS,
   NO_ROUTING_TARGET,
 } from './extractorRules.js';
-import { parseRoleStatTables } from './roleTemplates.js';
+import { parseRoleTemplates } from './roleTemplates.js';
 import { isWeaponDamageDice } from '../../shared/combat/derivedStats.js';
 
 export type ValidCategory = CatalogCategory;
@@ -580,7 +580,10 @@ export const NORMALIZATION_VERSION = 2;
  * affected (startup Phase C, `upgradeCategories`). Written by a full run, or by a targeted run that covers every category
  * the file still needs; any other run keeps the file's old value. Never written into checkpoints.
  */
-export const UPGRADE_VERSION = 9;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates
+export const UPGRADE_VERSION = 10;  // 2: #379 Bodyweight Suit set armor; 3: #362 Core fashion styles; 4: #311 cyberarm Cyberdeck; 5: #419 lifepath role tables; 6: #468 situational modifiers; 7: #475 weapon fields; 8: #476 fashion descriptors, vehicle stats, Demon stats; 9: #484 role templates; 10: #485 role skill lists
+
+/** #484, #485: a STAT table and a skill list per role in the Core Rulebook. */
+const CORE_ROLE_TEMPLATE_COUNT = CYBERPUNK_ROLES.length * ROLE_TEMPLATE_KINDS.length;
 
 // Section-heading keywords per category for chunk pre-filtering (issue #86).
 // A chunk is included if ANY signal fires. Zero-evidence chunks (no tables, no cost signal)
@@ -1424,20 +1427,33 @@ const SITUATIONAL_MODIFIER_SCHEMA = {
   additionalProperties: false,
 };
 
-// #484: role templates (Core Rulebook PDF p.74-78). Same bounds as CATALOG_VALIDATORS['role-templates'].
+// #484, #485: role templates (Core Rulebook PDF p.74-78, p.87-90). Same bounds as CATALOG_VALIDATORS['role-templates'], which
+// `passesSchema` also runs (one kind's fields only, no skill twice).
 const ROLE_TEMPLATE_SCHEMA = {
   type: 'object',
-  required: ['name', 'role', 'kind', 'rows'],
+  required: ['name', 'role', 'kind'],
   properties: {
     name: { type: 'string', minLength: 1, maxLength: 200 },
     role: { type: 'string', enum: [...CYBERPUNK_ROLES] },
-    kind: { type: 'string', enum: ['stats'] },
+    kind: { type: 'string', enum: [...ROLE_TEMPLATE_KINDS] },
     rows: {
       type: 'array', minItems: ROLE_STAT_ROLLS, maxItems: ROLE_STAT_ROLLS,
       items: {
         type: 'object',
         required: [...CHARACTER_STATS],
         properties: Object.fromEntries(CHARACTER_STATS.map(s => [s, { type: 'integer', minimum: ROLE_TEMPLATE_STAT.min, maximum: ROLE_TEMPLATE_STAT.max }])),
+        additionalProperties: false,
+      },
+    },
+    skills: {
+      type: 'array', minItems: ROLE_SKILL_COUNT, maxItems: ROLE_SKILL_COUNT,
+      items: {
+        type: 'object',
+        required: ['name', 'level'],
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: ROLE_TEMPLATE_SKILL.nameMax },
+          level: { type: 'integer', minimum: ROLE_TEMPLATE_SKILL.min, maximum: ROLE_TEMPLATE_SKILL.max },
+        },
         additionalProperties: false,
       },
     },
@@ -1865,7 +1881,7 @@ const CATEGORY_INTERFACES: Record<ValidCategory, string> = {
   value: number;         // the printed modifier: an integer from -10 to 10 (e.g. -2)
   description?: string;  // only when the book prints an explanation for this row
 }`,
-  'role-templates': '', // #484: read by parseRoleStatTables only, never sent to the LLM
+  'role-templates': '', // #484: read by parseRoleTemplates only, never sent to the LLM
 };
 
 /**
@@ -1929,7 +1945,7 @@ Ignore rules text, examples, character sheets, and any table that is not a Lifep
     `modifier each applies to a check, under a "Modifier Examples" heading). One record per printed row; the value is the ` +
     `printed number as an integer. Never invent rows or values that are not printed.
 Ignore rules text, examples, and any table that is not a situational modifier table.`,
-  'role-templates': '', // #484: read by parseRoleStatTables only, never sent to the LLM
+  'role-templates': '', // #484: read by parseRoleTemplates only, never sent to the LLM
 };
 
 /** Max catalog names seeded into one RAG retry query, per category (#250: names now come from the runtime catalog). */
@@ -3643,7 +3659,7 @@ export class GameDataExtractor {
     let tableItems: unknown[] = category === 'critical-injuries'
       ? (evidence ? parseCriticalInjuryTables(markdown) : [])
       : category === 'situational-modifiers' ? (situationalTable?.rows ?? [])
-      : category === 'role-templates' ? (evidence ? parseRoleStatTables(markdown) : [])
+      : category === 'role-templates' ? (evidence ? parseRoleTemplates(markdown) : [])
       : fashionMatrix ? (fashionMatrix.complete ? fashionMatrix.rows : [])
       : category === 'lifepath' || category === 'programs' ? [] : this.parseTableItems(markdown, category, undefined, servicesDrops);
     // #261: programs keep one table row per name (the book prints its program tables twice, plus recovered copies)
@@ -3886,8 +3902,8 @@ export class GameDataExtractor {
       // #468: the table parse missed rows and the LLM fallback did not make up for them: fewer rows than printed.
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_SITUATIONAL;
-    } else if (category === 'role-templates' && sourceName === CORE_SLUG && valid.length < CYBERPUNK_ROLES.length) {
-      incomplete_reason = incompleteReason(valid.length, CYBERPUNK_ROLES.length, INCOMPLETE_ROLE_TEMPLATES);
+    } else if (category === 'role-templates' && sourceName === CORE_SLUG && valid.length < CORE_ROLE_TEMPLATE_COUNT) {
+      incomplete_reason = incompleteReason(valid.length, CORE_ROLE_TEMPLATE_COUNT, INCOMPLETE_ROLE_TEMPLATES);
       status = 'suspicious';
       suspicious_reason = SUSPICIOUS_REASON_ROLE_TEMPLATES;
     }

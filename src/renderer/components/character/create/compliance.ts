@@ -4,6 +4,7 @@ import { getSkillCostMultiplier } from './wizardState';
 import { CREATION_SKILL_POINTS, creationProblems, skillPointCost } from '@shared/data/creationRules';
 import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET, CREATION_ERRORS } from '@shared/schemas/moneyLimits';
+import { HUMANITY_MIN, loweredEmp } from '@shared/rules/humanity';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import {
   getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles, getRoleTemplates,
@@ -13,7 +14,7 @@ import {
   UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
   type CreationLookup,
 } from '@shared/data/creationPurchases';
-import { roleStatTable } from '@shared/data/creationMethods';
+import { guidedTemplates } from '@shared/data/creationMethods';
 import { cleanPatronName } from '@shared/data/patron';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
@@ -227,6 +228,14 @@ export function getDerivedValues(stats: Partial<CharacterStats>): DerivedValues 
   return { hp, seriouslyWoundedThreshold, deathSave, humanity };
 }
 
+/** EMP after the Humanity Loss of the chosen cyberware (Core PDF p.81, p.118), for the skill totals. */
+export function creationEmp(character: WizardState['character']): number {
+  const base = character.stats?.EMP ?? 2;
+  const loss = (character.cyberware ?? []).reduce((sum, c) => sum + (typeof c === 'string' ? 0 : c.humanity_cost ?? 0), 0);
+  // #471: the one EMP rule; Humanity below the floor is clamped so the result stays 0
+  return loweredEmp(base, Math.max(HUMANITY_MIN, base * 10 - loss));
+}
+
 export function checkCompliance(state: WizardState): ComplianceWarning[] {
   const warnings: ComplianceWarning[] = [];
   const { character } = state;
@@ -240,7 +249,7 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   // editing a saved one keeps the advancement rules.
   if (!state.editing) {
     const templates = getRoleTemplates();
-    for (const p of creationProblems(character, getSkillCostMultiplier, (role) => roleStatTable(templates, role))) warnings.push({ ...p, severity: 'error' });
+    for (const p of creationProblems(character, getSkillCostMultiplier, (role) => guidedTemplates(templates, role))) warnings.push({ ...p, severity: 'error' });
   }
 
   // e) HP override
