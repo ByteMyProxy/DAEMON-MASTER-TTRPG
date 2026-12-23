@@ -58,19 +58,21 @@ export function randomizeStats(
  * Every Level costs points (Basic Skills included); x2 skills cost 2 points per level.
  * Unlocked skills reset to their creation floor (Basic Skills 2, the free cultural language 4, others 0). Max level 6
  * at creation. Locked skills are preserved; if they already exceed the budget nothing is distributed (compliance
- * reports it). `keepLanguage` (edit mode) leaves the cultural language alone: it may have been raised with IP.
+ * reports it). `keepLanguage` leaves the cultural language alone (edit mode: it may have been raised with IP).
+ * `minimum` is the lowest level of any skill (an Edgerunner's list, #485).
  */
 export function randomizeSkills(
   current: CharacterSkill[],
   locks: Record<string, boolean>,
   keepLanguage = false,
+  minimum = 0,
 ): CharacterSkill[] {
   const result = current.map((skill) => ({ ...skill }));
 
   const unlockedSkills: CharacterSkill[] = [];
   for (const skill of result) {
     if ((keepLanguage && skill.name === CULTURAL_LANGUAGE.name) || locks[skill.name]) continue;
-    skill.level = creationSkillFloor(skill.name);
+    skill.level = Math.max(minimum, creationSkillFloor(skill.name));
     unlockedSkills.push(skill);
   }
 

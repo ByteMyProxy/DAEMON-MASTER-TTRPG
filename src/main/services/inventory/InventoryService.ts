@@ -38,8 +38,8 @@ import {
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
-import { roleStatTable } from '../../../shared/data/creationMethods.js';
-import type { CharacterStats, CyberpunkCharacter } from '../../../shared/types/character.js';
+import { guidedTemplates, type GuidedTemplates } from '../../../shared/data/creationMethods.js';
+import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import type {
   ClearJamResult, InventoryWeaponStatus, ItemRepairHint, ShieldInterposeResult, ShieldRepairResult, ShieldSummary,
 } from '../../../shared/types/combat.js';
@@ -211,10 +211,10 @@ export class InventoryService {
     return (name) => skillMultiplier(map, name);
   }
 
-  /** #484: the role's STAT template from the server's catalog; undefined without one. */
-  roleStatTable(): (role: unknown) => readonly CharacterStats[] | undefined {
+  /** #484, #485: the role's templates from the server's catalog. */
+  guidedTemplates(): (role: unknown) => GuidedTemplates {
     const rows = this.gameDataService.getRoleTemplates();
-    return (role) => roleStatTable(rows, role);
+    return (role) => guidedTemplates(rows, role);
   }
 
   // ── Balance ────────────────────────────────────────────────────────────────

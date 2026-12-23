@@ -5,6 +5,7 @@ import {
   CREATION_STAT_MAX, CREATION_STAT_MIN, CULTURAL_LANGUAGE, creationProblems, creationSkillFloor, statPointBudget,
 } from './creationRules';
 import { CHARACTER_STATS } from './catalogGuards';
+import type { GuidedTemplates } from './creationMethods';
 import type { CharacterStats } from '../types/character';
 import { legalBuild, legalSkills, legalStats } from './__fixtures__/legalCharacter';
 
@@ -101,8 +102,61 @@ describe('creation limits', () => {
   // #484 (Core PDF p.74, p.78). An invented template: every STAT of roll n is 2 + (n - 1) % 4 (2 to 5), LUCK one higher.
   const TABLE = Array.from({ length: 10 }, (_, n) =>
     Object.fromEntries(CHARACTER_STATS.map((s) => [s, 2 + (n % 4) + (s === 'LUCK' ? 1 : 0)])) as unknown as CharacterStats);
-  const guidedFields = (o: Record<string, unknown>, tableOf = (role: unknown) => (role === 'Solo' ? TABLE : undefined)) =>
-    creationProblems({ ...legalBuild(), role: 'Solo', ...o }, mult, tableOf).map((p) => p.field);
+  // #485 (p.87-90): an invented list. At these levels it costs 13 x 4 + 6 x 2 + 2 + 5 x 4 = 86 points.
+  const LIST = [
+    ...BASIC_SKILLS.map((s) => ({ name: s.name, level: 4 })), { name: 'Martial Arts', level: 6 }, { name: 'Science', level: 2 },
+    ...['Accounting', 'Bribery', 'Deduction', 'Forgery'].map((name) => ({ name, level: 4 })), { name: 'Handgun', level: 4 },
+  ];
+  const listSkills = (change: Record<string, number | undefined> = {}) => {
+    const levels = { ...Object.fromEntries(LIST.map((s) => [s.name, s.level])), 'Martial Arts': undefined, Science: undefined,
+      'Martial Arts (Karate)': 6, 'Science (Biology)': 2, [CULTURAL_LANGUAGE.name]: 4, Riding: 0, ...change };
+    return Object.entries(levels).flatMap(([name, level]) => (level === undefined ? [] : [{ name, level, stat: 'INT' }]));
+  };
+  const guidedFields = (o: Record<string, unknown>, tableOf: (role: unknown) => GuidedTemplates = (role) => (role === 'Solo' ? { stats: TABLE, skills: LIST } : {})) =>
+    creationProblems({ ...legalBuild(), role: 'Solo', skills: listSkills(), ...o }, mult, tableOf).map((p) => p.field);
+  const skillFields = (creation_method: string, skills: unknown) => guidedFields({ creation_method, stats: TABLE[0], skills });
+
+  it('Streetrat has exactly the role list at its levels, plus the free language', () => {
+    const f = (change: Record<string, number | undefined>) => skillFields('streetrat', listSkills(change));
+    expect(f({})).toEqual([]);
+    expect(f({ Handgun: 5 })).toEqual(['skills.Handgun']);
+    expect(f({ Handgun: 3 })).toEqual(['skills.Handgun']);
+    expect(f({ Handgun: undefined })).toEqual(['skills.Handgun']);
+    expect(f({ Archery: 1 })).toEqual(['skills.Archery']);
+    expect(f({ [CULTURAL_LANGUAGE.name]: 5 })).toEqual([`skills.${CULTURAL_LANGUAGE.name}`]);
+    expect(f({ [CULTURAL_LANGUAGE.name]: undefined })).toEqual([`skills.${CULTURAL_LANGUAGE.name}`]);
+    // a choose-one skill needs one name: not the bare base, not two of them
+    expect(f({ 'Science (Biology)': undefined, Science: 2 })).toEqual(['skills.Science']);
+    expect(f({ 'Science (Biology)': undefined })).toEqual(['skills.Science']);
+    expect(f({ 'Science (Physics)': 2 })).toEqual(['skills.Science (Physics)']);
+    expect(f({ Science: 2 })).toEqual(['skills.Science']); // the bare base beside the named one
+    expect(f({ 'Martial Arts': 6 })).toEqual(['skills.Martial Arts']);
+    expect(f({ 'Science (Biology)': 6 })).toEqual(['skills.Science']);
+    expect(skillFields('streetrat', legalBuild().skills)).toContain('skills.Shoulder Arms');
+  });
+
+  it('Edgerunner spends the 86 points on the role list only, 2 to 6 each', () => {
+    const f = (change: Record<string, number | undefined>) => skillFields('edgerunner', listSkills(change));
+    expect(f({})).toEqual([]);
+    expect(f({ Handgun: 6, Forgery: 2 })).toEqual([]);
+    expect(f({ 'Martial Arts (Karate)': 5, Handgun: 6 })).toEqual([]); // (x2)
+    expect(f({ Handgun: 5 })).toEqual(['skills']);
+    expect(f({ Handgun: 3 })).toEqual(['skills']);
+    expect(f({ Handgun: 7, Forgery: 2, Bribery: 3 })).toEqual(['skills.Handgun']);
+    expect(f({ Handgun: 1, Forgery: 6, Bribery: 5 })).toEqual(['skills.Handgun']);
+    expect(f({ Science: 6 })).toEqual(['skills.Science']);
+    expect(f({ Archery: 2, Handgun: 2 })).toEqual(['skills', 'skills.Archery']); // points spent off the list do not count
+    expect(f({ [CULTURAL_LANGUAGE.name]: 6, Handgun: 2 })).toEqual(['skills', `skills.${CULTURAL_LANGUAGE.name}`]);
+  });
+
+  it('a guided method without the skill list is refused; odd skill input never throws', () => {
+    for (const creation_method of ['streetrat', 'edgerunner']) {
+      expect(guidedFields({ creation_method, stats: TABLE[0] }, () => ({ stats: TABLE }))).toEqual(['skills']);
+      for (const odd of [undefined, null, 7, 'x', [], [null], ['Stealth'], [{ name: '__proto__', level: 1 }], [{ name: 'Handgun', level: '4' }]]) {
+        expect(skillFields(creation_method, odd).length).toBeGreaterThan(0);
+      }
+    }
+  });
 
   it('Streetrat takes one whole row, whatever its total; Edgerunner takes each STAT from its own column', () => {
     const mixed = { ...TABLE[0], INT: 5, LUCK: 6 };
@@ -118,8 +172,8 @@ describe('creation limits', () => {
 
   it('a guided method needs the role template, takes no rank, and keeps the other limits', () => {
     for (const creation_method of ['streetrat', 'edgerunner']) {
-      expect(guidedFields({ creation_method, stats: TABLE[0], role: 'Media' })).toEqual(['stats']);
-      expect(fields({ creation_method, stats: TABLE[0] })).toEqual(['stats']);
+      expect(guidedFields({ creation_method, stats: TABLE[0], role: 'Media' })).toEqual(['stats', 'skills']);
+      expect(fields({ creation_method, stats: TABLE[0] })).toEqual(['stats', 'skills']);
       expect(guidedFields({ creation_method, stats: TABLE[0], stat_rank: 'starting' })).toEqual(['stat_rank']);
       expect(guidedFields({ creation_method, stats: TABLE[0], role_ability_rank: 5 })).toEqual(['role_ability_rank']);
       for (const stats of [undefined, null, 'x', [], Object.create(TABLE[0])]) {

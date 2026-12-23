@@ -6,6 +6,7 @@ import { app, db, gameDataService } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { SYNTHETIC_CORE, SYN_CYBER_FOUNDATION, SYN_PROGRAM_CYBERDECK, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { CHARACTER_STATS } from '../../shared/data/catalogGuards.js';
+import { BASIC_SKILLS, CULTURAL_LANGUAGE } from '../../shared/data/creationRules.js';
 import { legalBuild, legalStats, legalSkills } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 process.env.NODE_ENV = 'test';
@@ -353,12 +354,20 @@ describe('Character Library API - rank of character (#482)', () => {
   });
 });
 
-// #484 (Core PDF p.74, p.78): rolled STATs come from the role's template in the server's catalog. Invented numbers.
-describe('Character Library API - creation method (#484)', () => {
+// #484, #485 (Core PDF p.74, p.78, p.87-89): STATs and skills come from the role's templates in the server's catalog. Invented numbers.
+describe('Character Library API - creation method (#484, #485)', () => {
   const dir = path.join(getDataDir(), 'expansions');
   const statRow = (value: number) => Object.fromEntries(CHARACTER_STATS.map((s) => [s, value]));
   const TEMPLATE = { name: 'Solo STAT template', role: 'Solo', kind: 'stats', rows: Array.from({ length: 10 }, (_, n) => statRow(3 + (n % 3))) };
-  const rolled = { ...validCharacter, name: 'Rolled', role: 'Solo', creation_method: 'streetrat', stats: statRow(4) };
+  // 13 x 4 + 6 x 5 + 4 = 86 points
+  const LIST = [
+    ...BASIC_SKILLS.map((s) => ({ name: s.name, level: 4 })),
+    ...['Handgun', 'Tactics', 'Bribery', 'Forgery', 'Dance', 'Science'].map((name) => ({ name, level: 5 })), { name: 'Riding', level: 4 },
+  ];
+  const SKILL_TEMPLATE = { name: 'Solo skill template', role: 'Solo', kind: 'skills', skills: LIST };
+  const listSkills = (change: Record<string, number> = {}) => [...LIST, { name: CULTURAL_LANGUAGE.name, level: 4 }]
+    .map((s) => ({ name: s.name === 'Science' ? 'Science (Biology)' : s.name, level: change[s.name] ?? s.level, stat: 'INT' }));
+  const rolled = { ...validCharacter, name: 'Rolled', role: 'Solo', creation_method: 'streetrat', stats: statRow(4), skills: listSkills() };
   const post = (data: object) => request(app).post('/api/characters').send({ data });
   const unseed = () => {
     fs.rmSync(path.join(dir, 'cyberpunk-red.json'), { force: true });
@@ -366,7 +375,7 @@ describe('Character Library API - creation method (#484)', () => {
   };
 
   beforeAll(() => {
-    writeSyntheticCore(dir, { 'role-templates': [TEMPLATE] });
+    writeSyntheticCore(dir, { 'role-templates': [TEMPLATE, SKILL_TEMPLATE] });
     gameDataService.reloadGameData();
   });
   afterAll(unseed);
@@ -409,6 +418,30 @@ describe('Character Library API - creation method (#484)', () => {
     expect(unknown.status).toBe(400);
     expect(unknown.body.error).toContain('/creation_method');
     expect(count()).toBe(before);
+  });
+
+  it('stores the skills of each method and refuses a tampered list (#485)', async () => {
+    const edgerunner = { ...rolled, name: 'Edge', creation_method: 'edgerunner' };
+    const extra = { name: 'Archery', level: 1, stat: 'REF' };
+    const bought = await post({ ...edgerunner, skills: listSkills({ Handgun: 6, Riding: 3 }) });
+    expect(bought.status).toBe(201);
+    expect(bought.body.data.skills).toContainEqual({ name: 'Science (Biology)', level: 5, stat: 'INT' });
+    for (const bad of [
+      { ...rolled, skills: listSkills({ Handgun: 6 }) },              // not the listed level
+      { ...rolled, skills: listSkills({ Handgun: 6, Riding: 3 }) },   // the same total
+      { ...rolled, skills: [...listSkills(), extra] },
+      { ...rolled, skills: listSkills().slice(1) },
+      { ...rolled, skills: validCharacter.skills },                   // point buy
+      { ...edgerunner, skills: listSkills({ Handgun: 6 }) },          // 87 points
+      { ...edgerunner, skills: listSkills({ Handgun: 7, Riding: 2 }) },
+      { ...edgerunner, skills: [...listSkills({ Handgun: 4 }), extra] },
+      { ...edgerunner, skills: listSkills({ [CULTURAL_LANGUAGE.name]: 5 }) },
+      { ...rolled, creation_method: undefined, stats: validCharacter.stats, skills: [...listSkills({ Handgun: 6 })] }, // Complete Package
+    ]) {
+      const res = await post(bad);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Character breaks the creation rules');
+    }
   });
 
   it('without template rows a guided method is refused; the Complete Package works', async () => {

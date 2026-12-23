@@ -2,7 +2,7 @@ import { useState, useReducer, useMemo, useCallback, useEffect } from 'react';
 import { AlertTriangle, ChevronDown, ChevronUp, Shuffle, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { activeGuidedMethod, wizardReducer, initialWizardState, buildWizardStateFromCharacter, STEP_COUNT } from './wizardState';
+import { activeGuidedMethod, guidedSkills, wizardReducer, initialWizardState, buildWizardStateFromCharacter, STEP_COUNT } from './wizardState';
 import type { WizardState, WizardAction } from './wizardState';
 import { blockingErrors, checkCompliance, severityTextClass } from './compliance';
 import type { ComplianceWarning } from './compliance';
@@ -10,13 +10,14 @@ import { StepProgress } from './StepProgress';
 import { rollD10s } from './diceUtils';
 import { guidedMethod, statRollCount } from '@shared/data/creationMethods';
 import { randomizeStats, randomizeSkills } from './randomize';
-import { statPointBudget } from '@shared/data/creationRules';
+import { CREATION_BASIC_SKILL_MIN, statPointBudget } from '@shared/data/creationRules';
 import { mergeSkills } from './mergeSkills';
 import { getSkills } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
 import { StepBasics } from './StepBasics';
 import { StepStats } from './StepStats';
 import { StepSkills } from './StepSkills';
+import { GuidedSkills } from './GuidedSkills';
 import { StepGearWeapons } from './StepGearWeapons';
 import { StepArmor } from './StepArmor';
 import { StepCyberware } from './StepCyberware';
@@ -24,7 +25,7 @@ import { StepReview } from './StepReview';
 import { SourcebookFilter } from './SourcebookFilter';
 import { PurchasedItems } from './PurchasedItems';
 import { buildCharacter } from './buildCharacter';
-import type { CyberpunkCharacter } from '@shared/types/character';
+import type { CharacterSkill, CyberpunkCharacter } from '@shared/types/character';
 
 interface WizardShellProps {
   onComplete: (character: Partial<CyberpunkCharacter>) => void;
@@ -40,6 +41,15 @@ export interface StepProps {
 }
 
 const STEP_LABELS = ['Basics', 'Stats', 'Skills', 'Gear & Weapons', 'Armor', 'Cyberware', 'Review'];
+
+/** Random skills within the method's rules (#485): a Streetrat's are fixed, an Edgerunner's stay on the role's list. */
+function randomSkills(state: WizardState): CharacterSkill[] {
+  const current = state.character.skills ?? [];
+  const guided = activeGuidedMethod(state);
+  if (!guided) return randomizeSkills(mergeSkills(getSkills(), current), state.locks, state.editing);
+  const listed = guided === 'edgerunner' ? guidedSkills(state, true) : undefined;
+  return listed ? randomizeSkills(listed, {}, true, CREATION_BASIC_SKILL_MIN) : current;
+}
 
 function StepPlaceholder({ label }: { label: string }) {
   return (
@@ -99,10 +109,9 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
       dispatch({ type: 'SET_CHARACTER', character: { stats: newStats } });
     } else if (state.step === 2) {
       // Skills step
-      const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
-      dispatch({ type: 'SET_CHARACTER', character: { skills: newSkills } });
+      dispatch({ type: 'SET_CHARACTER', character: { skills: randomSkills(state) } });
     }
-  }, [state.step, state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
+  }, [state]);
 
   const guided = activeGuidedMethod(state);
   // The method the STATs came from, in edit mode too: rolled STATs are never redistributed as points.
@@ -112,14 +121,12 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
     if (rolledBy) {
       // #484: a guided method rolls its STATs, once; the reducer keeps an earlier roll and a saved character's STATs.
       dispatch({ type: 'ROLL_STATS', rolls: rollD10s(statRollCount(rolledBy)) });
-      const skills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
-      dispatch({ type: 'SET_CHARACTER', character: { skills } });
+      dispatch({ type: 'SET_CHARACTER', character: { skills: randomSkills(state) } });
       return;
     }
     const newStats = randomizeStats(state.character.stats ?? {}, state.locks, statPointBudget(state.character.stat_rank));
-    const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
-    dispatch({ type: 'SET_CHARACTER', character: { stats: newStats, skills: newSkills } });
-  }, [rolledBy, state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
+    dispatch({ type: 'SET_CHARACTER', character: { stats: newStats, skills: randomSkills(state) } });
+  }, [rolledBy, state]);
 
   const handleClearStep = useCallback(() => {
     dispatch({ type: 'CLEAR_STEP', step: state.step });
@@ -145,7 +152,7 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
     switch (state.step) {
       case 0: return <StepBasics {...stepProps} />;
       case 1: return <StepStats {...stepProps} />;
-      case 2: return <StepSkills {...stepProps} />;
+      case 2: return guided ? <GuidedSkills {...stepProps} method={guided} /> : <StepSkills {...stepProps} />;
       case 3: return <StepGearWeapons {...stepProps} />;
       case 4: return <StepArmor {...stepProps} />;
       case 5: return <StepCyberware {...stepProps} />;
@@ -166,13 +173,13 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
             <Shuffle className="w-4 h-4 mr-1" />
             Randomize Character
           </Button>
-          {((state.step === 1 && !rolledBy) || state.step === 2) && (
+          {((state.step === 1 && !rolledBy) || (state.step === 2 && guided !== 'streetrat')) && (
             <Button variant="outline" size="sm" onClick={handleRandomizeStep}>
               <Shuffle className="w-4 h-4 mr-1" />
               Randomize {STEP_LABELS[state.step]}
             </Button>
           )}
-          {state.step < STEP_COUNT - 1 && !(state.editing && isPurchaseStep) && !(guided && state.step === 1) && (
+          {state.step < STEP_COUNT - 1 && !(state.editing && isPurchaseStep) && !(guided && state.step === 1) && !(guided === 'streetrat' && state.step === 2) && (
             <Button variant="outline" size="sm" onClick={handleClearStep}>
               <RotateCcw className="w-4 h-4 mr-1" />
               Clear {STEP_LABELS[state.step]}

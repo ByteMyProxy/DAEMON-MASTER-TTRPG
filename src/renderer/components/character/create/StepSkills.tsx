@@ -14,15 +14,14 @@ import {
   nextSkillLevel,
 } from './wizardState';
 import { creationSkillFloor } from '@shared/data/creationRules';
-import { SKILL_POINTS_TOTAL, skillCreationCost } from './compliance';
+import { SKILL_POINTS_TOTAL, creationEmp, skillCreationCost } from './compliance';
 import { mergeSkills, needsFullSkillList } from './mergeSkills';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import { characterSkillName } from '@shared/rules/improvement';
-import { HUMANITY_MIN, loweredEmp } from '@shared/rules/humanity';
 import type { StepProps } from './WizardShell';
-import type { CharacterSkill, CharacterCyberware } from '@shared/types/character';
+import type { CharacterSkill } from '@shared/types/character';
 import type { Skill } from '@shared/types/gamedata';
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -236,15 +235,7 @@ export function StepSkills({ state, dispatch, warnings }: StepProps) {
   const stats = state.character.stats ?? {};
 
   // Effective EMP after cyberware humanity loss (CPR: current EMP = floor(currentHumanity / 10))
-  const effectiveEmp = useMemo(() => {
-    const baseEmp = stats.EMP ?? 2;
-    const cyberwareList = (state.character.cyberware ?? []).filter(
-      (c): c is CharacterCyberware => typeof c !== 'string'
-    );
-    const cyberwareCost = cyberwareList.reduce((sum, c) => sum + (c.humanity_cost ?? 0), 0);
-    // #471: the one EMP rule; Humanity below the floor is clamped so the result stays 0 as before
-    return loweredEmp(baseEmp, Math.max(HUMANITY_MIN, baseEmp * 10 - cyberwareCost));
-  }, [stats.EMP, state.character.cyberware]);
+  const effectiveEmp = creationEmp(state.character);
 
   const toggleCategory = (category: string) => {
     setExpandedCategories((prev) => {
