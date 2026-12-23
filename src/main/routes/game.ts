@@ -348,7 +348,7 @@ router.post('/encounter/:campaignId/initiative', async (req: Request, res: Respo
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const terms = parseModifiers((req.body ?? {}) as Record<string, unknown>, svc);
-    res.json({ encounter: await svc.combatService.rollInitiative(campaignId, terms) });
+    res.json({ encounter: await svc.combatService.rollInitiative(campaignId, terms, (act) => svc.netrunningService.withTurn(campaignId, act)) });
   } catch (error) { next(error); }
 });
 
@@ -555,7 +555,7 @@ router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction
     const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const validInventoryId = validateInventoryId(inventory_id);
-    res.json(await svc.netrunningService.meatAction(validCampaignId, () => svc.combatService.clearJam(validCampaignId, validInventoryId)));
+    res.json(await svc.netrunningService.meatAction(validCampaignId, () => svc.combatService.clearJam(validCampaignId, validInventoryId), (r) => r.was_jammed));
   } catch (error) {
     next(error);
   }

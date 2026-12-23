@@ -41,6 +41,8 @@ function stripHtml(s: string): string {
 
 /** #469: GM `[WORLD STATE].combat` limits (invented caps). */
 const COMBAT_QUEUE_MAX = 30;
+/** Black ICE rows come on top of those (#562). */
+const ICE_QUEUE_MAX = 10;
 const COMBAT_NAME_MAX = 100;
 
 /** A combatant name for the GM prompt: invisible, control and line-break characters removed (`stripInvisible`), whitespace collapsed, capped. */
@@ -62,7 +64,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, netFlo
     const queue: Array<{ name: string; initiative: number | null; defeated: boolean }> = [];
     // #562: Black ICE the runner has met is on top of the queue
     const rolled = view.combatants.flatMap((c) => c.initiative ?? []);
-    for (const ice of view.round === null ? [] : iceQueue(netFloors, rolled.length > 0 ? Math.max(...rolled) : null).slice(0, COMBAT_QUEUE_MAX)) {
+    for (const ice of view.round === null ? [] : iceQueue(netFloors, rolled.length > 0 ? Math.max(...rolled) : null).slice(0, ICE_QUEUE_MAX)) {
       queue.push({ name: combatName(ice.name), initiative: ice.initiative, defeated: false });
     }
     for (const id of view.order.slice(0, COMBAT_QUEUE_MAX)) {
@@ -73,7 +75,7 @@ function turnSummary(svc: ServiceRequest['services'], campaignId: string, netFlo
       time: 'Combat Time',
       round: view.round,
       active_combatant: active ? combatName(active.name) : null,
-      queue: queue.slice(0, COMBAT_QUEUE_MAX),
+      queue,
     };
   } catch {
     return { time: 'Roleplaying Time' };

@@ -129,6 +129,8 @@ export interface WorldState {
   reputation: ReputationState;
   corpo_heat: CorpoHeatState;
   netrun_state?: NetrunState;
+  /** #562: the combat Turn (`<encounter id>:<round>`) that went to a Meat Action outside a run. */
+  meat_turn_key?: string;
   cyberdeck_loadout?: CyberdeckLoadout[];
   mission_state?: MissionState;
   consequence_state?: ConsequenceState;

@@ -35,10 +35,12 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
   useEffect(() => {
     void fetchStatus(campaignId)
   }, [fetchStatus, campaignId, state.active])
+  const fetchEncounter = useCombatStore((s) => s.fetchEncounter);
+  useEffect(() => { void fetchEncounter(campaignId) }, [fetchEncounter, campaignId])
   // #562: in combat the NET Actions are the character's Turn in the Initiative queue
   const waiting = useCombatStore((s) => {
     const e = s.encounter
-    return !!e && e.round !== null && e.active_combatant_id !== null
+    return !!e && e.round !== null
       && e.combatants.find((c) => c.id === e.active_combatant_id)?.kind !== 'player'
   })
   const meatBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN

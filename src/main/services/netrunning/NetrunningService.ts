@@ -36,6 +36,10 @@ export const ICE_NODE_ID_MISSING_ERROR = 'ICE node data is incomplete. Reload th
 const ajv = new Ajv();
 const validateWorldState = ajv.compile(WorldStateSchema);
 
+/** The world-state schema's `encounter_log` maximum. */
+const ENCOUNTER_LOG_MAX = 1000;
+const MEAT_LOG = 'MEAT ACTION: no NET Actions this Turn';
+
 const VALID_ICE_TYPES: readonly ICEType[] = ICE_TYPES;
 
 /** #472: the world-state schema's `brain_damage` maximum; the per-dive tally is clamped to it. */
@@ -129,7 +133,11 @@ export class NetrunningService {
     if (!campaign) throw new NotFoundError('Campaign');
   }
 
-  private validateAndWrite(state: WorldState): WorldState {
+  private validateAndWrite(input: WorldState): WorldState {
+    // A long run keeps its newest log lines: a full log must never block a Turn or a Jack Out
+    const run = input.netrun_state;
+    const state = run && run.encounter_log?.length > ENCOUNTER_LOG_MAX
+      ? { ...input, netrun_state: { ...run, encounter_log: run.encounter_log.slice(-ENCOUNTER_LOG_MAX) } } : input;
     if (!validateWorldState(state)) {
       // Ajv detail stays in the server log; the client gets fixed text
       console.error('[netrunning] world state invalid', ajv.errorsText(validateWorldState.errors));
@@ -1376,11 +1384,11 @@ Return ONLY the JSON array, no markdown fences.`;
     return { net_actions_remaining: left, turn_action: 'net' };
   }
 
-  /** The turn as the Initiative Queue has it; null while no Initiative is rolled (the run then keeps its own Turns). */
+  /** The turn as the Initiative Queue has it; null while no Initiative is rolled (the run then keeps its own Turns). Nobody active: nobody's Turn. */
   private turnPoint(campaignId: string): { playerId: string; round: number; mine: boolean; key: string } | null {
     const view = this.encounters.getActive(campaignId);
     const player = view?.combatants.find((c) => c.kind === 'player');
-    if (!view || view.round === null || view.active_combatant_id === null || !player) return null;
+    if (!view || view.round === null || !player) return null;
     return { playerId: player.id, round: view.round, mine: view.active_combatant_id === player.id, key: `${view.id}:${view.round}` };
   }
 
@@ -1457,10 +1465,11 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /** Runs a queue change and plays out what it means in the NET: the runner's Turn ends, a new Round begins, or neither. */
   private throughTurn<T>(campaignId: string, state: WorldState, netrun: NetrunState, act: () => T, rng?: RngFn): { netrun: NetrunState; result: T } {
-    const before = this.turnPoint(campaignId);
+    const roundOf = () => this.encounters.getActive(campaignId)?.round ?? 0;
+    const [before, was] = [this.turnPoint(campaignId), roundOf()];
     const result = act();
     const after = this.turnPoint(campaignId);
-    const newRound = before !== null && after !== null && after.round > before.round;
+    const newRound = roundOf() > was; // rolling Initiative during a run starts Round 1
     let next = netrun;
     if (before?.mine && (newRound || !after?.mine)) next = this.finishTurn(campaignId, state, next);
     if (newRound) next = this.startRound(campaignId, state, next, rng);
@@ -1468,12 +1477,10 @@ Return ONLY the JSON array, no markdown fences.`;
   }
 
   /**
-   * #562: every encounter write that can end a Turn goes through here (next turn, a combatant defeated or removed). The
+   * #562: every encounter write that can end a Turn goes through here (Initiative, next turn, a combatant defeated or removed). The
    * queue (SQLite) and the run (world-state) change together: a refused run write rolls the queue back.
    */
   async withTurn<T>(campaignId: string, act: () => T, rng?: RngFn): Promise<T> {
-    const saved = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
-    if (!saved?.netrun_state?.active) return act();
     let result!: T;
     await updateJson<WorldState>(
       this.getWorldStatePath(campaignId),
@@ -1503,15 +1510,59 @@ Return ONLY the JSON array, no markdown fences.`;
 
   /**
    * The runner's Meat Action (Core PDF p.198): refused once this Turn has gone to NET Actions, and it ends them for the
-   * Turn. Without an active run `act` just runs; a refused `act` costs nothing.
+   * Turn. The Turn is taken before `act` runs, so no NET Action slips in between, and given back when `act` is refused
+   * or `spent` says it did nothing. Out of the NET it counts in combat only: jacking in later in that Turn is refused.
    */
-  async meatAction<T>(campaignId: string, act: () => T | Promise<T>): Promise<T> {
-    const run = await this.getNetrunStatus(campaignId);
-    if (!run?.active) return act();
-    this.assertMeatAction(run);
-    const result = await act();
-    if (run.turn_action !== 'meat') await this.change(campaignId, (netrun) => NetrunningService.meatTaken(netrun, 'MEAT ACTION: no NET Actions this Turn'));
-    return result;
+  async meatAction<T>(campaignId: string, act: () => T | Promise<T>, spent: (result: T) => boolean = () => true): Promise<T> {
+    await this.validateCampaign(campaignId);
+    let before: WorldState | undefined;
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => {
+        const run = state.netrun_state;
+        const turn = this.turnPoint(campaignId);
+        if (run?.active) {
+          this.assertTurn(campaignId);
+          this.assertMeatAction(run);
+          if (run.turn_action === 'meat') return state;
+          before = state;
+          return this.validateAndWrite({ ...state, netrun_state: NetrunningService.meatTaken(this.getNetrun(state), MEAT_LOG) });
+        }
+        if (!turn?.mine || state.meat_turn_key === turn.key) return state;
+        if (run?.turn_key === turn.key && run.turn_action === 'net') throw new ConflictError(NETRUN_ERRORS.NET_TAKEN);
+        before = state;
+        return this.validateAndWrite({ ...state, meat_turn_key: turn.key });
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    );
+    let done = false;
+    try {
+      const result = await act();
+      done = spent(result);
+      return result;
+    } finally {
+      if (!done && before) await this.giveTurnBack(campaignId, before);
+    }
+  }
+
+  /** Undoes the Meat Action `meatAction` took, unless the run or the Turn has moved on since. */
+  private async giveTurnBack(campaignId: string, before: WorldState): Promise<void> {
+    await updateJson<WorldState>(
+      this.getWorldStatePath(campaignId),
+      (state) => {
+        const [run, was] = [state.netrun_state, before.netrun_state];
+        if (!was?.active) return this.validateAndWrite({ ...state, meat_turn_key: before.meat_turn_key });
+        if (!run?.active || run.turn_action !== 'meat' || run.turn_number !== was.turn_number) return state;
+        const at = run.encounter_log.lastIndexOf(MEAT_LOG);
+        return this.validateAndWrite({ ...state, netrun_state: {
+          ...run, turn_action: was.turn_action, net_actions_remaining: was.net_actions_remaining,
+          encounter_log: run.encounter_log.filter((_, i) => i !== at),
+        } });
+      },
+      DEFAULT_WORLD_STATE,
+      this.dataDir
+    );
   }
 
   /** The runner spends the Turn in Meatspace on something the app does not run itself. */
@@ -1519,7 +1570,7 @@ Return ONLY the JSON array, no markdown fences.`;
     return this.change(campaignId, (netrun) => {
       this.assertTurn(campaignId);
       this.assertMeatAction(netrun);
-      return netrun.turn_action === 'meat' ? netrun : NetrunningService.meatTaken(netrun, 'MEAT ACTION: no NET Actions this Turn');
+      return netrun.turn_action === 'meat' ? netrun : NetrunningService.meatTaken(netrun, MEAT_LOG);
     });
   }
 
@@ -1541,7 +1592,7 @@ Return ONLY the JSON array, no markdown fences.`;
         // Back in within one combat Turn: what that Turn has spent stays spent
         const key = this.turnPoint(campaignId)?.key;
         const sameTurn = key !== undefined && state.netrun_state?.turn_key === key ? state.netrun_state : undefined;
-        if (sameTurn?.turn_action === 'meat') throw new ConflictError(NETRUN_ERRORS.MEAT_TAKEN);
+        if (sameTurn?.turn_action === 'meat' || (key !== undefined && state.meat_turn_key === key)) throw new ConflictError(NETRUN_ERRORS.MEAT_TAKEN);
         const left = spendNetActions(Math.min(netActions, sameTurn?.net_actions_remaining ?? netActions), 1); // Jack In is a NET Action (p.199)
         if (left === null) throw new ConflictError(NETRUN_ERRORS.NO_NET_ACTIONS);
         // Program list: the owned deck's loadout entry, else its equipped programs. No character row: loadout, else gear.

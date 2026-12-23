@@ -1516,8 +1516,11 @@ export class CombatService {
    * character (`initiativeRef`, no fallback) and `terms` apply to the player's roll only. Without a world-state
    * character the REF is "not read": 400 NO_CHARACTER only when the player row is still unrolled; an NPC-only roll
    * proceeds (and the view is then the stored one). The rng is never passed from here (default CSPRNG).
+   * `turn` wraps the write itself: a run in progress starts its Round with it (#562, `NetrunningService.withTurn`).
    */
-  async rollInitiative(campaignId: string, terms: readonly RollModifier[]): Promise<EncounterView | null> {
+  async rollInitiative(
+    campaignId: string, terms: readonly RollModifier[], turn: (act: () => EncounterView) => Promise<EncounterView> = async (act) => act(),
+  ): Promise<EncounterView | null> {
     await this.validateCampaign(campaignId);
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     const before = this.encounters.getActive(campaignId);
@@ -1530,7 +1533,7 @@ export class CombatService {
     const characterId = this.campaignManager.getCampaignCharacterId(campaignId);
     const playerArmorPenalty = characterId !== null ? this.inventoryService.getArmorPenalty(characterId) : 0;
     const playerRef = baseRef === null ? null : effectiveStat('REF', baseRef, { armorPenalty: playerArmorPenalty });
-    const view = this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty });
+    const view = await turn(() => this.encounters.rollInitiative(campaignId, { playerRef, playerTerms: terms, playerArmorPenalty }));
     return state.character ? this.getEncounterView(campaignId) : view;
   }
 

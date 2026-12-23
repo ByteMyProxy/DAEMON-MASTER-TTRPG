@@ -10,7 +10,7 @@ import { EncounterService } from '../combat/EncounterService.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
-import { readJson, writeJsonAtomic } from '../../utils/json.js';
+import { __queueSize, readJson, writeJsonAtomic } from '../../utils/json.js';
 import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
 import { SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
@@ -197,8 +197,10 @@ describe('one Turn, one kind of Action (Core PDF p.198)', () => {
   it('a Meat Action the rules refuse costs nothing', async () => {
     const id = await dive([]);
     await expect(service.meatAction(id, () => { throw new Error('[EXAMPLE] no'); })).rejects.toThrow('[EXAMPLE] no');
-    expect(await run(id)).toMatchObject({ net_actions_remaining: 3 });
-    expect((await run(id)).turn_action).toBeUndefined();
+    const after = await run(id);
+    expect(after).toMatchObject({ net_actions_remaining: 3 });
+    expect(after.turn_action).toBeUndefined();
+    expect(after.encounter_log.join()).not.toContain('MEAT ACTION');
   });
 
   it('without goggles there is no Meat Action, fire included', async () => {
@@ -270,6 +272,32 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     expect(await run(id)).toMatchObject({ turn_number: 2, net_actions_remaining: 3 });
   });
 
+  it('a Turn that moves while a jack-in is being written still reaches the run', async () => {
+    const id = await campaign([]);
+    fight(id);
+    encounters.nextTurn(id, { activeId: encounters.getActive(id)!.active_combatant_id, version: encounters.getActive(id)!.turn_version });
+    nextTurn(id)(); // Round 2, the runner's Turn
+    const jackIn = service.jackIn(id, 'net');
+    while (__queueSize() === 0) await new Promise((r) => setImmediate(r)); // its write is pending
+    await Promise.all([jackIn, service.withTurn(id, nextTurn(id)), service.withTurn(id, nextTurn(id))]);
+    expect(encounters.getActive(id)!.round).toBe(3);
+    expect(await run(id)).toMatchObject({ turn_number: 2, net_actions_remaining: 3 });
+  });
+
+  it('a NET Action cannot slip in while the Meat Action runs', async () => {
+    const id = await dive([]);
+    await service.meatAction(id, () => refused(service.resolveInterfaceAbility(id, 'pathfinder', 12, 10), NETRUN_ERRORS.MEAT_TAKEN));
+    expect((await run(id)).turn_action).toBe('meat');
+  });
+
+  it('a full log drops its oldest lines instead of blocking the Turn', async () => {
+    const id = await dive([]);
+    await setRun(id, { encounter_log: Array.from({ length: 1000 }, (_, i) => `line ${i}`) });
+    const log = (await service.endTurn(id)).encounter_log;
+    expect(log.at(-1)).toContain('Turn 2');
+    expect((await run(id)).encounter_log).toHaveLength(1000);
+  });
+
   it('a queue change that is refused, or a run write that fails, leaves both as they were', async () => {
     const id = await dive([]);
     fight(id);
@@ -280,6 +308,48 @@ describe('in the Initiative queue (Core PDF p.129)', () => {
     await expect(service.withTurn(id, nextTurn(id))).rejects.toThrow('[EXAMPLE] write');
     expect(encounters.getActive(id)).toEqual(view);
     expect(await run(id)).toEqual(before);
+  });
+
+  it('a Meat Action waits for the runner\'s Turn too, so it cannot burn the coming one', async () => {
+    const id = await dive([]);
+    fight(id, true);
+    const act = vi.fn();
+    await refused(service.meatAction(id, act), NETRUN_ERRORS.NOT_YOUR_TURN);
+    expect(act).not.toHaveBeenCalled();
+  });
+
+  it('shooting first and jacking in after is refused until the next Turn', async () => {
+    const id = await campaign([]);
+    fight(id);
+    await expect(service.meatAction(id, () => { throw new Error('[EXAMPLE] no'); })).rejects.toThrow('[EXAMPLE] no');
+    expect((await world(id)).meat_turn_key).toBeUndefined();
+    await service.meatAction(id, () => 1);
+    await refused(service.jackIn(id, 'net'), NETRUN_ERRORS.MEAT_TAKEN);
+    nextTurn(id)();
+    await service.meatAction(id, () => 1); // somebody else's Turn, out of the NET: not counted
+    nextTurn(id)();
+    expect((await service.jackIn(id, 'net')).active).toBe(true);
+  });
+
+  it('jacking out and shooting after is refused in that Turn', async () => {
+    const id = await dive([]);
+    fight(id);
+    await service.jackOutSafe(id);
+    await refused(service.meatAction(id, () => 1), NETRUN_ERRORS.NET_TAKEN);
+    nextTurn(id)();
+    nextTurn(id)();
+    expect(await service.meatAction(id, () => 1)).toBe(1);
+  });
+
+  it('a fight that starts during a run starts Round 1 there: fresh budget, and pursuing ICE acts', async () => {
+    const id = await dive([node('wisp')], []);
+    await service.navigateToFloor(id, 1, seq());
+    await service.takeMeatAction(id);
+    encounters.start(id, '[EXAMPLE] V');
+    await service.withTurn(id, () => encounters.rollInitiative(id, { playerRef: 6, playerTerms: [], playerArmorPenalty: 0 }, seq(5)), seq(4));
+    const state = await run(id);
+    expect(state).toMatchObject({ net_actions_remaining: 3, brain_damage: 4 });
+    expect(state.turn_action).toBeUndefined();
   });
 
   it('out and back in on one Turn does not refill the NET Actions; the next Turn does', async () => {

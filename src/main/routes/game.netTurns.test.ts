@@ -3,13 +3,14 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import path from 'path';
-import { app, chatService, encounterService, gameDataService, llmClient, netrunningService } from '../server.js';
+import { randomUUID } from 'crypto';
+import { app, db, chatService, encounterService, gameDataService, llmClient, netrunningService } from '../server.js';
 import { readJson, writeJsonAtomic } from '../utils/json.js';
 import { getDataDir } from '../utils/dataDir.js';
 import { isValidUUID } from '../../shared/utils/uuid.js';
 import { NETRUN_ERRORS } from '../../shared/netrunning/rules.js';
-import { SYN_ICE, synIceNodeStats, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
-import { freshDive } from '../services/netrunning/__fixtures__/dive.js';
+import { SYN_ICE, SYN_PROGRAM_CYBERDECK, synIceNodeStats, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { freshDive, installKit } from '../services/netrunning/__fixtures__/dive.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { EncounterView } from '../../shared/types/combat.js';
 
@@ -85,7 +86,51 @@ describe('an attack is the Meat Action of a jacked-in character', () => {
   });
 });
 
+describe('a campaign with a linked character', () => {
+  it('clearing a jam is the Meat Action, a jam that was not there costs nothing, and an ambush lowers the live HP', async () => {
+    const s = await scene();
+    const charId = randomUUID();
+    const now = new Date().toISOString();
+    db.getDatabase().prepare('INSERT INTO characters (id, name, role, data, campaign_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(charId, '[EXAMPLE] V', 'Netrunner', JSON.stringify({ name: '[EXAMPLE] V', role: 'Netrunner', role_ability_rank: 4 }), s.id, now, now);
+    const weapon = randomUUID();
+    db.getDatabase().prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, 'weapons:x', '[EXAMPLE] Pistol', 'weapons', '{"type":"ranged"}', 1, NULL, ?, 1, NULL)`).run(weapon, charId, now);
+    const clear = () => request(app).post('/api/game/clear-jam').send({ campaign_id: s.id, inventory_id: weapon });
+    expect((await clear()).body.was_jammed).toBe(false);
+    expect((await run(s.id)).turn_action).toBeUndefined();
+    db.getDatabase().prepare("UPDATE character_inventory SET item_data = '{\"type\":\"ranged\",\"jammed\":true}' WHERE id = ?").run(weapon);
+    expect((await clear()).body.was_jammed).toBe(true);
+    expect((await run(s.id)).turn_action).toBe('meat');
+
+    await netrunningService.saveArchitecture(s.id, 'deep', [
+      { level: '0', floor_type: 'empty', ice: [] },
+      { level: '1', floor_type: 'black_ice', ice: [{ name: SYN_ICE.wisp.name, type: 'wisp', status: 'active', ...synIceNodeStats('wisp') }] },
+    ]);
+    await netrunningService.jackOutUnsafe(s.id);
+    await next(s.id);
+    await next(s.id);
+    await expect(netrunningService.jackIn(s.id, 'deep')).rejects.toMatchObject({ statusCode: 409 }); // the kit is checked now
+    installKit(db, charId);
+    db.getDatabase().prepare(`INSERT INTO character_inventory (id, character_id, item_key, item_name, item_category, item_data, quantity, purchase_price, acquired_at, equipped, slot)
+      VALUES (?, ?, ?, ?, 'programs', '{}', 1, NULL, ?, 1, NULL)`).run(randomUUID(), charId, `programs:${SYN_PROGRAM_CYBERDECK.name}`, SYN_PROGRAM_CYBERDECK.name, now);
+    await netrunningService.jackIn(s.id, 'deep');
+    const dice = [2, 9, 6];
+    await netrunningService.navigateToFloor(s.id, 1, () => dice.shift()!);
+    expect((await request(app).get(`/api/game/combat-status/${s.id}`)).body.hp.current).toBe(34);
+  });
+});
+
 describe('the tracker and the run share the Turn', () => {
+  it('Initiative rolled through the route starts Round 1 in the NET', async () => {
+    const s = await scene();
+    await request(app).post(`/api/game/encounter/${s.id}/end`).send({});
+    await netrunningService.takeMeatAction(s.id);
+    await request(app).post('/api/game/encounter').send({ campaign_id: s.id });
+    expect((await request(app).post(`/api/game/encounter/${s.id}/initiative`).send({})).status).toBe(200);
+    expect(await run(s.id)).toMatchObject({ turn_number: 2, net_actions_remaining: 3 });
+  });
+
   it('next-turn past the end of the Round gives the NET Actions back', async () => {
     const s = await scene();
     await netrunningService.resolveInterfaceAbility(s.id, 'pathfinder', 12, 10);

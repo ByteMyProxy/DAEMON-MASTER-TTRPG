@@ -86,6 +86,7 @@ export const WorldStateSchema = {
       },
       additionalProperties: false
     },
+    meat_turn_key: { type: 'string' as const, maxLength: 60 },
     cyberdeck_loadout: {
       type: 'array' as const,
       maxItems: 10,
