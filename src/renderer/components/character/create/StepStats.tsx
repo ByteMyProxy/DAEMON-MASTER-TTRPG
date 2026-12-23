@@ -144,7 +144,6 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
           <div className="flex items-center gap-2">
             <span className="w-40 text-text font-medium">
               {roleAbility.name}
-              <span className="ml-1 text-xs text-text-muted">({roleAbility.stat})</span>
             </span>
             <Button
               variant="outline"

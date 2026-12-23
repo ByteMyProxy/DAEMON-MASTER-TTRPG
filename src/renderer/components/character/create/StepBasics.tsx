@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { StepProps } from './WizardShell';
+import { CYBERPUNK_ROLES } from '@shared/types/character';
 import type { CyberpunkRole } from '@shared/types/character';
+import { ROLE_CONCEPTS } from '@shared/data/roleConcepts';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -16,19 +18,6 @@ import { isFieldLocked } from './wizardState';
 import { useWizardCatalog } from './useWizardCatalog';
 import { catalogAvailability } from './wizardCatalog';
 import { LIFEPATH_MAX_CHARS, rollLifepath } from './lifepathRoller';
-
-const ROLES: CyberpunkRole[] = [
-  'Solo',
-  'Netrunner',
-  'Tech',
-  'Medtech',
-  'Media',
-  'Exec',
-  'Lawman',
-  'Fixer',
-  'Nomad',
-  'Rockerboy',
-];
 
 export function StepBasics({ state, dispatch, warnings }: StepProps) {
   const [nameTouched, setNameTouched] = useState(false);
@@ -142,9 +131,13 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
             <SelectTrigger className="flex-1">
               <SelectValue placeholder="Select a role" />
             </SelectTrigger>
-            <SelectContent>
-              {ROLES.map((role) => (
-                <SelectItem key={role} value={role}>
+            <SelectContent className="max-w-[var(--radix-select-content-available-width)]">
+              {CYBERPUNK_ROLES.map((role) => (
+                <SelectItem
+                  key={role}
+                  value={role}
+                  description={`${ROLE_CONCEPTS[role].concept} (Core PDF p.${ROLE_CONCEPTS[role].page})`}
+                >
                   {role}
                 </SelectItem>
               ))}

@@ -110,13 +110,13 @@ describe('planRollNow (#471)', () => {
   });
 
   it('role ability is checked first, before a same-named sheet skill', () => {
-    const withSkill = { ...CHAR, skills: [...(CHAR.skills ?? []), { name: 'Combat Sense', level: 2, stat: 'REF' }] } as RollNowCharacter;
-    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), withSkill, MAP))
+    const withSkill = { ...CHAR, skills: [...(CHAR.skills ?? []), { name: 'Combat Awareness', level: 2, stat: 'REF' }] } as RollNowCharacter;
+    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Awareness"}'), withSkill, MAP))
       .toMatchObject({ kind: 'role', rank: 4 });
   });
 
   it('role ability: a server check with the rank and no STAT (#652); bad rank or role is not a role ability', () => {
-    const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"combat sense"}'), CHAR, MAP);
+    const plan = planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"combat awareness"}'), CHAR, MAP);
     expect(plan).toEqual({ kind: 'role', label: '[EXAMPLE] Sense', rank: 4, modifiers: [] });
     if (plan.kind !== 'role') throw new Error('expected role');
     expect(rollNowBody(plan, 'c1')).toEqual({ role_ability: true, skill: 4, campaign_id: 'c1' });
@@ -125,9 +125,14 @@ describe('planRollNow (#471)', () => {
       .toEqual({ role_ability: true, skill: 4, campaign_id: 'c1', dv: 13, modifiers: [smoke] });
     for (const bad of [{ role_ability_rank: 11 }, { role_ability_rank: 2.5 }, { role: '__proto__' }]) {
       const c = { ...CHAR, ...bad } as RollNowCharacter;
-      expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), c, MAP))
+      expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Awareness"}'), c, MAP))
         .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });
     }
+  });
+
+  it('the pre-#479 Solo ability name is an unknown skill', () => {
+    expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), CHAR, MAP))
+      .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });
   });
 
   it('dice: percentile, raw (modifiers ignored) and refused', () => {
