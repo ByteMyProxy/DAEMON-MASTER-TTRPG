@@ -3,17 +3,22 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { LockToggle } from './LockToggle';
 import { ComplianceBadge } from './ComplianceBadge';
-import { STAT_NAMES, isFieldLocked } from './wizardState';
+import { RolledStats } from './RolledStats';
+import { STAT_NAMES, activeGuidedMethod, isFieldLocked } from './wizardState';
 import { getDerivedValues } from './compliance';
 import {
   CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN, DEFAULT_STAT_RANK, STAT_RANKS, statPointBudget,
 } from '@shared/data/creationRules';
 import type { StepProps } from './WizardShell';
 import type { CharacterStats, CyberpunkRole } from '@shared/types/character';
+import { guidedMethod } from '@shared/data/creationMethods';
 import { ROLE_ABILITIES } from '@shared/types/character';
 
 export function StepStats({ state, dispatch, warnings }: StepProps) {
   const stats = state.character.stats ?? {};
+  const guided = activeGuidedMethod(state);
+  // A saved character with rolled STATs never had a point pool (#484).
+  const pointBuy = guidedMethod(state.character.creation_method) === undefined;
   const role = state.character.role as CyberpunkRole | undefined;
   const roleAbility = role ? ROLE_ABILITIES[role] : undefined;
   const roleAbilityRank = state.character.role_ability_rank ?? CREATION_ROLE_RANK;
@@ -52,89 +57,99 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
 
   return (
     <div className="space-y-6">
-      {/* STAT points by rank of character (#482): chosen once, for a new character */}
-      {!state.editing && (
-        <div>
-          <span id="stat-rank-label" className="text-sm font-medium text-text-muted mb-1 block">Rank of character</span>
-          <Select
-            value={state.character.stat_rank ?? DEFAULT_STAT_RANK}
-            onValueChange={(value) => dispatch({ type: 'SET_FIELD', field: 'stat_rank', value })}
-          >
-            <SelectTrigger aria-labelledby="stat-rank-label" className="max-w-md">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STAT_RANKS.map((r) => (
-                <SelectItem key={r.id} value={r.id}>{r.label} ({r.points} points)</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="mt-1 text-xs text-text-muted">
-            The book recommends Starting Character for a new character; another rank changes the play balance (Core PDF p.79).
-          </p>
-        </div>
-      )}
-
-      {/* Points Counter */}
-      <div className="flex items-center justify-between">
-        <h3 className="text-xl font-bold text-text">
-          Points Remaining:{' '}
-          <span className={pointsColor}>
-            {pointsRemaining} / {statPoints}
-          </span>
-        </h3>
-        <ComplianceBadge warnings={warnings} field="stats" />
-      </div>
-
-      {/* Stat Allocation Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {STAT_NAMES.map((stat) => {
-          const value = stats[stat] ?? 2;
-          const locked = isFieldLocked(state, stat);
-          const canDecrease = value > CREATION_STAT_MIN && !locked;
-          const canIncrease = value < CREATION_STAT_MAX && pointsRemaining > 0 && !locked;
-
-          return (
-            <div key={stat} className="flex items-center gap-2">
-              {/* Stat Label */}
-              <span className="w-16 text-text font-medium">{stat}</span>
-
-              {/* Minus Button */}
-              <Button
-                variant="outline"
-                size="icon"
-                disabled={!canDecrease}
-                onClick={() => handleStatChange(stat, -1)}
+      {guided ? (
+        <RolledStats state={state} dispatch={dispatch} warnings={warnings} method={guided} />
+      ) : (
+        <>
+          {/* STAT points by rank of character (#482): chosen once, for a new character */}
+          {!state.editing && (
+            <div>
+              <span id="stat-rank-label" className="text-sm font-medium text-text-muted mb-1 block">Rank of character</span>
+              <Select
+                value={state.character.stat_rank ?? DEFAULT_STAT_RANK}
+                onValueChange={(value) => dispatch({ type: 'SET_FIELD', field: 'stat_rank', value })}
               >
-                −
-              </Button>
-
-              {/* Value Display */}
-              <div className="w-10 text-center text-neon-cyan font-bold text-lg">
-                {value}
-              </div>
-
-              {/* Plus Button */}
-              <Button
-                variant="outline"
-                size="icon"
-                disabled={!canIncrease}
-                onClick={() => handleStatChange(stat, 1)}
-              >
-                +
-              </Button>
-
-              {/* Lock Toggle */}
-              <LockToggle
-                locked={locked}
-                onToggle={() =>
-                  dispatch({ type: 'TOGGLE_LOCK', field: stat })
-                }
-              />
+                <SelectTrigger aria-labelledby="stat-rank-label" className="max-w-md">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STAT_RANKS.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>{r.label} ({r.points} points)</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="mt-1 text-xs text-text-muted">
+                The book recommends Starting Character for a new character; another rank changes the play balance (Core PDF p.79).
+              </p>
             </div>
-          );
-        })}
-      </div>
+          )}
+
+          {/* Points Counter */}
+          <div className="flex items-center justify-between">
+            {pointBuy ? (
+              <h3 className="text-xl font-bold text-text">
+                Points Remaining:{' '}
+                <span className={pointsColor}>
+                  {pointsRemaining} / {statPoints}
+                </span>
+              </h3>
+            ) : (
+              <h3 className="text-xl font-bold text-text">STATs rolled at creation</h3>
+            )}
+            <ComplianceBadge warnings={warnings} field="stats" />
+          </div>
+
+          {/* Stat Allocation Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {STAT_NAMES.map((stat) => {
+              const value = stats[stat] ?? 2;
+              const locked = isFieldLocked(state, stat);
+              const canDecrease = value > CREATION_STAT_MIN && !locked;
+              const canIncrease = value < CREATION_STAT_MAX && (!pointBuy || pointsRemaining > 0) && !locked;
+
+              return (
+                <div key={stat} className="flex items-center gap-2">
+                  {/* Stat Label */}
+                  <span className="w-16 text-text font-medium">{stat}</span>
+
+                  {/* Minus Button */}
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    disabled={!canDecrease}
+                    onClick={() => handleStatChange(stat, -1)}
+                  >
+                    −
+                  </Button>
+
+                  {/* Value Display */}
+                  <div className="w-10 text-center text-neon-cyan font-bold text-lg">
+                    {value}
+                  </div>
+
+                  {/* Plus Button */}
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    disabled={!canIncrease}
+                    onClick={() => handleStatChange(stat, 1)}
+                  >
+                    +
+                  </Button>
+
+                  {/* Lock Toggle */}
+                  <LockToggle
+                    locked={locked}
+                    onToggle={() =>
+                      dispatch({ type: 'TOGGLE_LOCK', field: stat })
+                    }
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {/* Derived Values Panel */}
       <div className="rounded-none border border-border bg-surface p-4">

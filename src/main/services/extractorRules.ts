@@ -22,7 +22,7 @@ export const COSTED_CATEGORIES: readonly CatalogCategory[] = [
 export const NO_ROUTING_TARGET = 'none';
 
 /** Categories gated on a bounded evidence regex: no LLM call without evidence. */
-export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers'] as const;
+export const EVIDENCE_CATEGORIES = ['skills', 'critical-injuries', 'lifepath', 'situational-modifiers', 'role-templates'] as const;
 export type EvidenceCategory = typeof EVIDENCE_CATEGORIES[number];
 
 export function isEvidenceCategory(category: CatalogCategory): category is EvidenceCategory {
@@ -52,7 +52,7 @@ const X2_SUFFIX_RE = /[ \t]{0,3}\(x2\)$/i;
 const COST_UNIT_RE = /\b(?:for|box of)[ \t]{1,3}10\b/i;
 const GRENADE_ROCKET_RE = /\b(?:grenade|rocket)s?\b/i;
 const INTEGER_STRING_RE = /^\d{1,6}$/;
-const SEPARATOR_ROW_RE = /^\|(?:\s*[-:]+\s*\|)+$/;
+export const SEPARATOR_ROW_RE = /^\|(?:\s*[-:]+\s*\|)+$/;
 /** #260 document evidence: a heading line naming Lifepath ("## Lifepath ...", "## Role-Based Lifepaths"). */
 const LIFEPATH_HEADING_RE = /^#{1,6}[^\n]{0,80}lifepath/i;
 /** #260 chunk evidence: a "Roll 1d6" / "Roll 1d10" line (most lifepath table chunks never repeat the word Lifepath). */
@@ -62,6 +62,8 @@ const LIFEPATH_ROLL_RE = /\broll[ \t]{1,3}1d(?:6|10)\b/i;
  * with a glyph, e.g. "## ▶ neGAtive Modifier Examples"). Bounded and linear; run per line on lines <= 2000 chars.
  */
 const SITUATIONAL_HEADING_RE = /^#{1,6}[^\n]{0,80}\bmodifier examples?\b/i;
+/** #484 document and chunk evidence: the header of a role STAT table (`Roll`, `INT`, `REF`, ...). Anchored, bounded. */
+const ROLE_STAT_HEADER_RE = /^\|[ \t]{0,40}Roll[ \t]{0,40}\|[ \t]{0,40}INT[ \t]{0,40}\|[ \t]{0,40}REF[ \t]{0,40}\|/i;
 /** #468 a signed integer cell; U+2212 minus and U+2013 en dash count as minus. */
 const SIGNED_INT_RE = /^[+\-\u2212\u2013]?\d{1,2}$/;
 const ROLE_BY_LOWER: ReadonlyMap<string, string> = new Map(CYBERPUNK_ROLES.map(r => [r.toLowerCase(), r]));
@@ -79,6 +81,7 @@ const DOCUMENT_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] }
   'critical-injuries': [INJURY_HEADING_RE],
   lifepath: [LIFEPATH_HEADING_RE],
   'situational-modifiers': [SITUATIONAL_HEADING_RE],
+  'role-templates': [ROLE_STAT_HEADER_RE],
 };
 /** Chunk evidence (chunk filter and retry anchors): lifepath also accepts a Roll 1d6/1d10 line. */
 const CHUNK_EVIDENCE: { readonly [K in EvidenceCategory]: readonly RegExp[] } = {
@@ -124,7 +127,7 @@ export interface InjuryTableRow {
   treatment: string;
 }
 
-function splitCells(line: string): string[] {
+export function splitCells(line: string): string[] {
   const t = line.trim();
   return t.slice(1, t.endsWith('|') ? -1 : undefined).split('|').map(c => c.trim());
 }

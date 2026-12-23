@@ -27,7 +27,7 @@ import { CATEGORY_ERROR } from '../../shared/types/gamedata.js';
 
 const ALL_KEYS = [
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles',
-  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers',
+  'skills', 'critical-injuries', 'ammunition', 'weapon-attachments', 'lifepath', 'situational-modifiers', 'role-templates',
 ];
 const VALID_UUID = '00000000-0000-4000-8000-0000000000aa';
 
@@ -104,7 +104,7 @@ describe('GET /api/catalog (#250 phase 2)', () => {
     expect(res.body.catalogVersion).toBe(svc.getCatalogVersion());
   });
 
-  it('#468: ?category=situational-modifiers returns the synthetic rows; CATEGORY_ERROR lists all 13 keys', async () => {
+  it('#468: ?category=situational-modifiers returns the synthetic rows; CATEGORY_ERROR lists all 14 keys', async () => {
     const { svc } = makeService();
     const res = await request(buildApp(svc)).get('/api/catalog?category=situational-modifiers');
     expect(res.status).toBe(200);

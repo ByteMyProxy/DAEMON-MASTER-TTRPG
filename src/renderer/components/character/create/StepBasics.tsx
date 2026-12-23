@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { CatalogNotice } from '@/components/catalog/CatalogNotice';
+import { MethodPicker } from './MethodPicker';
 import { LockToggle } from './LockToggle';
 import { isFieldLocked } from './wizardState';
 import { useWizardCatalog } from './useWizardCatalog';
@@ -74,6 +75,8 @@ export function StepBasics({ state, dispatch, warnings }: StepProps) {
 
   return (
     <div className="space-y-5">
+      {!state.editing && <MethodPicker state={state} dispatch={dispatch} />}
+
       {/* Name Field */}
       <div>
         <label className="text-sm font-medium text-text-muted mb-1 block">

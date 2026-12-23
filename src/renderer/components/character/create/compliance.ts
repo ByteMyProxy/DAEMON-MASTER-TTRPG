@@ -6,13 +6,14 @@ import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET, PATRON_CYBERWARE_BUDGET, CREATION_ERRORS } from '@shared/schemas/moneyLimits';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
 import {
-  getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles,
+  getWeapons, getArmor, getCyberware, getGear, getNetrunnerPrograms, getFashion, getAmmunition, getWeaponAttachments, getVehicles, getRoleTemplates,
 } from '@shared/data/GameDataLoader';
 import {
   resolveCreationPurchases, creationCharge, creationTotals, creationQty, patronInstallMissing, patronSpent,
   UNKNOWN_SHIELD_ERROR, CREATION_AMMO_CATEGORY,
   type CreationLookup,
 } from '@shared/data/creationPurchases';
+import { roleStatTable } from '@shared/data/creationMethods';
 import { cleanPatronName } from '@shared/data/patron';
 import { AMMO_TYPES } from '@shared/data/catalogGuards';
 import { isPerRoomVehicle, VEHICLE_ERRORS } from '@shared/data/vehicles';
@@ -238,7 +239,8 @@ export function checkCompliance(state: WizardState): ComplianceWarning[] {
   // a-d) #480: the creation limits (STATs, skills, starting rank), the same check as the server. A new character only:
   // editing a saved one keeps the advancement rules.
   if (!state.editing) {
-    for (const p of creationProblems(character, getSkillCostMultiplier)) warnings.push({ ...p, severity: 'error' });
+    const templates = getRoleTemplates();
+    for (const p of creationProblems(character, getSkillCostMultiplier, (role) => roleStatTable(templates, role))) warnings.push({ ...p, severity: 'error' });
   }
 
   // e) HP override

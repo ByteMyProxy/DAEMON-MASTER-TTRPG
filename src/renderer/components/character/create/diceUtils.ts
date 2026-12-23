@@ -7,6 +7,11 @@ export function secureRandomInt(max: number): number {
   return array[0] % max;
 }
 
+/** `count` rolls of a d10, each 1-10. */
+export function rollD10s(count: number): number[] {
+  return Array.from({ length: count }, () => secureRandomInt(10) + 1);
+}
+
 export interface DiceResult {
   average: number;
   min: number;

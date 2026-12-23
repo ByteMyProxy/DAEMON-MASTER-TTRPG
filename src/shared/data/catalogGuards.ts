@@ -6,7 +6,7 @@
 // VEHICLES_SCHEMA), never stricter, except where noted. Enum allowlists and length caps are kept so
 // free-form values can never become prototype-named map keys (SEC-4, F1).
 import type { CatalogCategory, CatalogItemMap } from '../types/gamedata.js';
-import { LIFEPATH_SLUG_RE } from '../types/gamedata.js';
+import { LIFEPATH_SLUG_RE, ROLE_STAT_ROLLS } from '../types/gamedata.js';
 import { CYBERPUNK_ROLES } from '../types/character.js';
 import { validShieldHp } from './shields.js';
 import { iceStatInRange } from './iceStats.js';
@@ -436,6 +436,24 @@ function isSituationalModifier(i: unknown): i is CatalogItemMap['situational-mod
     (i.source === undefined || typeof i.source === 'string');
 }
 
+const ROLE_TEMPLATE_KEYS: ReadonlySet<string> = new Set(['name', 'role', 'kind', 'rows', 'source']);
+/** #484 bounds of one STAT in a role template (invented; the book's tables stay inside them). */
+export const ROLE_TEMPLATE_STAT = { min: 1, max: 10 } as const;
+
+// #484 role templates: own keys are an allowlist at both levels, and a STAT table has all ten rolls with all ten STATs.
+function isRoleTemplate(i: unknown): i is CatalogItemMap['role-templates'] {
+  if (!isRec(i)) return false;
+  if (!Object.keys(i).every(k => ROLE_TEMPLATE_KEYS.has(k))) return false;
+  return keyStr(i.name, 200) &&
+    (CYBERPUNK_ROLES as readonly unknown[]).includes(i.role) &&
+    i.kind === 'stats' &&
+    Array.isArray(i.rows) && i.rows.length === ROLE_STAT_ROLLS &&
+    i.rows.every(r => isRec(r) && Object.keys(r).length === CHARACTER_STATS.length &&
+      CHARACTER_STATS.every(st => Object.hasOwn(r, st) && intIn(r[st], ROLE_TEMPLATE_STAT.min, ROLE_TEMPLATE_STAT.max))) &&
+    // `source` is set by GameDataService at load (as for lifepath): no length cap
+    (i.source === undefined || typeof i.source === 'string');
+}
+
 export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is CatalogItemMap[K] } = {
   weapons: isWeapon,
   armor: isArmor,
@@ -450,4 +468,5 @@ export const CATALOG_VALIDATORS: { [K in CatalogCategory]: (i: unknown) => i is 
   'weapon-attachments': isWeaponAttachment,
   lifepath: isLifepathEntry,
   'situational-modifiers': isSituationalModifier,
+  'role-templates': isRoleTemplate,
 };

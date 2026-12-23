@@ -3,7 +3,7 @@ import path from 'path';
 import type { CorrectionStoreService } from './CorrectionStoreService.js';
 import type { CoreRulebookStatus, GameDataCorrection } from '../../shared/types/rag.js';
 import { CATALOG_CATEGORIES, CORE_SLUG, PRECEDENCE_CATEGORIES, catalogItemKey, parseInjuryKey, precedenceKey, programNameKey } from '../../shared/types/gamedata.js';
-import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, SituationalModifier } from '../../shared/types/gamedata.js';
+import type { CatalogCategory, CriticalInjuryRecord, NetrunnerProgram, RoleTemplate, SituationalModifier } from '../../shared/types/gamedata.js';
 import { CATALOG_VALIDATORS, KEY_DENY, stripProtoKeys } from '../../shared/data/catalogGuards.js';
 import { normalizeCriticalInjuries } from '../../shared/data/criticalInjuries.js';
 import { RESERVED_SOURCE_NAMES } from '../../shared/data/reservedSourceNames.js';
@@ -68,7 +68,7 @@ const DEFAULT_EXPANSIONS_DIR = `${getDataDir()}/expansions`;
 const VALID_CATEGORIES = new Set<CatalogCategory>(CATALOG_CATEGORIES);
 
 // 9 purchasable categories, the only ones getItemByKey resolves; #474 adds ammunition and weapon-attachments
-// (#260 lifepath, #468 situational-modifiers, skills and critical-injuries are never purchasable).
+// (#260 lifepath, #468 situational-modifiers, #484 role-templates, skills and critical-injuries are never purchasable).
 const PURCHASABLE_CATEGORIES = new Set<CatalogCategory>([
   'weapons', 'armor', 'cyberware', 'gear', 'fashion', 'programs', 'vehicles', 'ammunition', 'weapon-attachments',
 ]);
@@ -695,6 +695,11 @@ export class GameDataService {
     return (this.getAll()['situational-modifiers'] as SituationalModifier[]).filter(r => r.source !== 'template');
   }
 
+  /** #484: role templates of the guided creation methods; hand-made template rows never count. */
+  getRoleTemplates(): RoleTemplate[] {
+    return (this.getAll()['role-templates'] as RoleTemplate[]).filter(r => r.source !== 'template');
+  }
+
   getProgramByName(name: string): NetrunnerProgram | undefined {
     return (this.getAll().programs as NetrunnerProgram[]).find(p => p.name === name);
   }
@@ -719,7 +724,7 @@ export class GameDataService {
    * Returns the full item object and the catalog category key.
    * Used by InventoryService to derive server-side prices (never trust client prices).
    * Only the 9 purchasable categories resolve (#474 adds ammunition and weapon-attachments; skills, injuries,
-   * lifepath and situational modifiers are not items).
+   * lifepath, situational modifiers and role templates are not items).
    * Names match in canonical form (`canonicalCyberwareName`: NFKC, trim, lowercase); first row wins.
    */
   getItemByKey(itemKey: string): { item: Record<string, unknown>; catalogCategory: string } | undefined {

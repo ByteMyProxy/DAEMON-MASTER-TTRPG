@@ -1,5 +1,6 @@
 import type { CampaignTone } from './campaign.js';
 import type { AmmoType } from '../data/ammoUnit.js';
+import type { CreationMethod } from '../data/creationMethods.js';
 import type { StatRank } from '../data/creationRules.js';
 import type { Patron } from '../data/patron.js';
 
@@ -105,6 +106,8 @@ export interface CyberpunkCharacter {
   role: CyberpunkRole;
   handle?: string;
   stats?: CharacterStats;
+  /** How it was created (#484, Core PDF p.41), fixed at creation; absent = Complete Package. */
+  creation_method?: CreationMethod;
   /** Rank of character whose STAT points built it (Core PDF p.79), fixed at creation; absent = the starting rank. */
   stat_rank?: StatRank;
   /** Who paid for cyberware at creation in exchange for service (#483, Core PDF p.119); fixed at creation. */

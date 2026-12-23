@@ -14,6 +14,7 @@ import {
   dumpAllowed, evaluateRun, guardMessage, otherBookIds, parseAllowlist, parseManifest, parseTargets, probeSettings, staleRegressions,
   validateCorrectionsDump, type EvaluateInput, type TableColumn,
 } from '../../../scripts/release-gate.js';
+import { SYN_ROLE_TEMPLATES } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 
 const repoFile = (rel: string): string => fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
 const readJson = (rel: string): unknown => JSON.parse(fs.readFileSync(repoFile(rel), 'utf-8'));
@@ -22,6 +23,7 @@ const sha = (b: Buffer | string): string => createHash('sha256').update(b).diges
 // One valid row per category: the template fixtures (schema examples) plus hand-made lifepath and situational rows.
 function goodRow(cat: CatalogCategory): Record<string, unknown> {
   if (cat === 'situational-modifiers') return { name: '[EXAMPLE] Thick Fog', value: -2 }; // #468: no template file
+  if (cat === 'role-templates') return { ...SYN_ROLE_TEMPLATES[0] }; // #484: no template file
   if (cat === 'lifepath') {
     return { table: 'cultural_origins', table_label: 'Cultural Origins', die: 10, roll_min: 1, roll_max: 1, result: 'North American' };
   }
@@ -69,7 +71,7 @@ describe('release gate: tracked inputs', () => {
   it('targets.json parses to the owner baseline counts', () => {
     expect(parseTargets(readJson('scripts/release-gate/targets.json'))).toEqual({
       weapons: 29, armor: 9, cyberware: 96, gear: 56, fashion: 90, programs: 39, vehicles: 14, skills: 66,
-      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10,
+      'critical-injuries': 22, ammunition: 13, 'weapon-attachments': 8, lifepath: 522, 'situational-modifiers': 10, 'role-templates': 10,
     });
   });
 

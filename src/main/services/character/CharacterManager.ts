@@ -10,8 +10,8 @@ import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
 const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
-/** What a sheet save cannot change: the purchases, the rank the character was built at (#482) and its patron (#483). */
-const CREATION_FIELDS = [...PURCHASE_FIELDS, 'stat_rank', 'patron'] as const;
+/** What a sheet save cannot change: the purchases, how it was created (#484, #482) and its patron (#483). */
+const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -70,7 +70,7 @@ export class CharacterManager {
 
     const seedMoney = options.seedMoney ?? 'catalog';
     if (seedMoney === 'catalog'
-      && creationProblems(input.data, this.inventoryService.skillCostMultiplier()).length > 0) {
+      && creationProblems(input.data, this.inventoryService.skillCostMultiplier(), this.inventoryService.roleStatTable()).length > 0) {
       throw new ValidationError(CREATION_ERRORS.RULES);
     }
 

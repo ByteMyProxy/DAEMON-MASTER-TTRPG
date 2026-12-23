@@ -6,6 +6,9 @@ import fs from 'fs';
 import path from 'path';
 import { CATALOG_CATEGORIES } from '../../types/gamedata.js';
 import type { CatalogCategory } from '../../types/gamedata.js';
+import { CYBERPUNK_ROLES } from '../../types/character.js';
+import type { CharacterStats } from '../../types/character.js';
+import { CHARACTER_STATS } from '../catalogGuards.js';
 import { ICE_TYPES } from '../../types/netrun.js';
 import type { ICEType } from '../../types/netrun.js';
 
@@ -241,6 +244,16 @@ export const SYN_SITUATIONAL = [
   { name: '[EXAMPLE] Synthetic Tremor', value: -4, description: 'An invented condition.' },
 ];
 
+/**
+ * #484: an invented STAT template per role (never the book's numbers): a counter through 2-8, shifted per roll and role,
+ * so two neighbouring rows never share a value in a column.
+ */
+export const SYN_ROLE_TEMPLATES = CYBERPUNK_ROLES.map((role, r) => ({
+  name: `${role} STAT template`, role, kind: 'stats' as const,
+  rows: Array.from({ length: 10 }, (_, n) =>
+    Object.fromEntries(CHARACTER_STATS.map((s, i) => [s, 2 + ((n + r + i) % 7)])) as unknown as CharacterStats),
+}));
+
 /** The whole synthetic Core catalog. No category is empty. */
 export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]>> = {
   weapons: [SYN_WEAPON_MELEE_LIGHT, SYN_WEAPON_MELEE_MEDIUM, SYN_WEAPON_PISTOL],
@@ -260,6 +273,7 @@ export const SYNTHETIC_CORE: Readonly<Record<CatalogCategory, readonly unknown[]
   'weapon-attachments': [SYN_ATTACHMENT],
   lifepath: SYN_LIFEPATH,
   'situational-modifiers': SYN_SITUATIONAL,
+  'role-templates': SYN_ROLE_TEMPLATES,
 };
 
 /** Catalog item key (`<category>:<lowercase name>`) of a synthetic row, as GameDataService.getItemByKey reads it. */

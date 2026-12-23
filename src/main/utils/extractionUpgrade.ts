@@ -50,6 +50,7 @@ export function readUpgradeAttempts(meta: unknown): { version: number; count: nu
  * - (Core Rulebook only, #476, UPGRADE_VERSION 8) `fashion` when it has rows and none has an own `style_descriptors`
  *   (the trend table pass; no LLM call when the price matrix is complete); `vehicles` when it has rows and none has an
  *   own `sdp`; `programs` when a `demon` row exists and no row has an own `demon_stats`. No gear signal.
+ * - `role-templates` (Core Rulebook only) when the metadata has no own entry for it (#484, UPGRADE_VERSION 9; no LLM call).
  * `[]` when the file's own `upgrade_version` is at least `currentUpgrade`, when `upgrade_attempts` records
  * UPGRADE_MAX_ATTEMPTS failed runs at `currentUpgrade` (an upgrade that keeps failing is not retried every boot), and
  * for any shape `readExpansionSnapshot` would reject (so a hand-edited file never ends a book `error` at boot). Own
@@ -88,6 +89,7 @@ export function upgradeCategories(
   if (canonical.length !== lifepath.length || canonical.some((r, i) => r !== lifepath[i])) needs.add('lifepath');
 
   if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'situational-modifiers')) needs.add('situational-modifiers');
+  if (sourceName === CORE_SLUG && !Object.hasOwn(m, 'role-templates')) needs.add('role-templates');
 
   if (sourceName === CORE_SLUG && rows('programs').some(r =>
     isRecord(r) && typeof own(r, 'type') === 'string' && COMBAT_PROGRAM_TYPES.includes(own(r, 'type') as string)
