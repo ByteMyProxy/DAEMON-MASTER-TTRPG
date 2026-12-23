@@ -1,5 +1,6 @@
 import { motion } from 'framer-motion'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
+import { NETRUN_ERRORS } from '@shared/netrunning/rules'
 import { useNetrunningStore } from '@/state/netrunningStore'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
@@ -24,7 +25,7 @@ const ABILITIES = [
   { name: 'Control', desc: 'Operate a Control Node (cameras, drones, etc.)', actions: 1, formula: 'Interface vs Node DV' },
   { name: 'Eye-Dee', desc: 'Identify found data and its value', actions: 1, formula: 'Interface vs DV' },
   { name: 'Pathfinder', desc: 'Scout the Architecture ahead; higher roll = more floors revealed', actions: 1, formula: 'Interface vs DV' },
-  { name: 'Virus', desc: 'Leave a persistent Virus at the Architecture bottom (up to 2 effects)', actions: 2, formula: 'Interface vs DV' },
+  { name: 'Virus', desc: 'Leave a persistent Virus at the Architecture bottom (up to 2 effects)', actions: 1, formula: 'Interface vs DV' },
   { name: 'Zap', desc: 'Deal 1d6 REZ damage to a Program or enemy Netrunner', actions: 1, formula: 'Interface vs DEF+d10' },
 ] as const
 
@@ -36,7 +37,8 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
   const roll = useInterfaceRollStore((s) => s.roll)
   const busy = useInterfaceRollStore((s) => s.busy)
   const error = useInterfaceRollStore((s) => (s.errorFor === 'abilities' ? s.error : null))
-  const programs = useNetrunningStore((s) => s.state?.programs ?? [])
+  const programs = useNetrunningStore((s) => s.state?.programs) ?? []
+  const spent = useNetrunningStore((s) => (s.state?.net_actions_remaining ?? 0) < 1)
 
   // Collect +2 bonuses from each rezzed Booster program
   const boosterBonuses: Record<string, number> = {}
@@ -71,7 +73,8 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
             <motion.button
               key={ability.name}
               onClick={() => handleAbility(ability.name)}
-              disabled={busy}
+              disabled={busy || spent}
+              title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
               initial={{ opacity: 0, x: -4 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ duration: 0.2, delay: i * 0.03 }}

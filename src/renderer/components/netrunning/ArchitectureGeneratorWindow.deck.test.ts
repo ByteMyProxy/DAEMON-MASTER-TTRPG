@@ -14,6 +14,7 @@ import { apiClient } from '@/lib/api';
 import { ArchitectureGeneratorWindow } from './ArchitectureGeneratorWindow';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import { SYN_PROGRAM_CYBERDECK } from '@shared/data/__fixtures__/syntheticCatalog';
+import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules';
 import { useCampaignStore } from '@/state/campaignStore';
 import { useCharacterStore } from '@/state/characterStore';
 import { useNetrunningStore } from '@/state/netrunningStore';
@@ -26,6 +27,12 @@ const OLD = '[EXAMPLE] Old Deck';
 const NEW = '[EXAMPLE] New Deck';
 const get = apiClient.get as unknown as ReturnType<typeof vi.fn>;
 const jackIn = vi.fn(async () => undefined);
+const kitRow = (item_category: string, item_name: string, data = {}) =>
+  ({ id: item_name, item_key: `${item_category}:${item_name}`, item_name, item_category, item_data: JSON.stringify({ name: item_name, ...data }), equipped: item_category === 'cyberware' ? 1 : 0, slot: null });
+const LINK = kitRow('cyberware', 'Neural Link', { foundational: true, slots_provided: 5 });
+const PLUGS = kitRow('cyberware', 'Interface Plugs', { requires: 'Neural Link', slot_cost: 1 });
+const GOGGLES = kitRow('gear', 'Virtuality Goggles');
+const KIT = [LINK, PLUGS, GOGGLES];
 const deckRow = (name: string, equipped = 0) =>
   ({ item_key: `programs:${name}`, item_name: name, item_category: 'programs', item_data: JSON.stringify({ name, type: 'cyberdeck' }), equipped });
 
@@ -66,29 +73,55 @@ describe('jack-in window deck (#658)', () => {
   });
 
   it('creation deck sold, another bought: the dive uses the new deck', async () => {
-    inventory = async () => ({ items: [deckRow(NEW)] });
+    inventory = async () => ({ items: [...KIT, deckRow(NEW)] });
     await mount();
     expect(get).toHaveBeenCalledWith(`/api/inventory/${CHAR}/items`);
     await pickArchitecture();
     await dive();
-    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', 4, NEW]]);
+    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', NEW]]);
   });
 
   it('two decks: the equipped one is preselected and the other can be picked', async () => {
-    inventory = async () => ({ items: [deckRow(OLD), deckRow(NEW, 1)] });
+    inventory = async () => ({ items: [...KIT, deckRow(OLD), deckRow(NEW, 1)] });
     await mount();
     await pickArchitecture();
     await dive();
     await act(async () => { button(OLD).click(); });
     await dive();
-    expect(jackIn.mock.calls.map((c) => (c as unknown[])[3])).toEqual([NEW, OLD]);
+    expect(jackIn.mock.calls.map((c) => (c as unknown[])[2])).toEqual([NEW, OLD]);
   });
 
-  it('no deck owned: no deck name is sent', async () => {
+  it.each([
+    ['no deck', KIT, NETRUN_ERRORS.NO_DECK],
+    ['no Neural Link', [PLUGS, GOGGLES, deckRow(NEW)], NETRUN_ERRORS.NO_NEURAL_LINK],
+    ['no Interface Plugs', [LINK, GOGGLES, deckRow(NEW)], NETRUN_ERRORS.NO_PLUGS],
+  ])('%s: Start Dive is disabled with the reason (#561)', async (_name, items, text) => {
+    inventory = async () => ({ items });
     await mount();
     await pickArchitecture();
-    await dive();
-    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', 4, undefined]]);
+    expect(button('Start Dive').disabled).toBe(true);
+    expect(container.querySelector('[role=note]')?.textContent).toBe(text);
+  });
+
+  it('no goggles: the dive is allowed with a warning', async () => {
+    inventory = async () => ({ items: [LINK, PLUGS, deckRow(NEW)] });
+    await mount();
+    await pickArchitecture();
+    expect(button('Start Dive').disabled).toBe(false);
+    expect(container.querySelector('[role=note]')?.textContent).toBe(BLIND_IN_MEATSPACE);
+  });
+
+  it.each([
+    ['another Role', { role: 'Solo', role_ability_rank: 4 }, NETRUN_ERRORS.NOT_NETRUNNER, '—'],
+    ['no rank', { role: 'Netrunner' }, NETRUN_ERRORS.RANK_MISSING, '—'],
+    ['rank 3', { role: 'Netrunner', role_ability_rank: 3 }, undefined, '3 (2 NET Actions)'],
+  ])('the Interface rank is read from the sheet: %s', async (_name, sheet, text, rank) => {
+    useCharacterStore.setState({ activeCharacter: { name: '[EXAMPLE] V', gear: [], ...sheet } } as never);
+    inventory = async () => ({ items: [...KIT, deckRow(NEW)] });
+    await mount();
+    expect(container.querySelector('[data-testid=interface-rank]')?.textContent).toBe(rank);
+    expect(container.querySelector('input[type=number]')).toBeNull();
+    expect(container.querySelector('[role=note]')?.textContent).toBe(text);
   });
 
   it('Start Dive waits for the rows', async () => {
@@ -97,7 +130,7 @@ describe('jack-in window deck (#658)', () => {
     await mount();
     await pickArchitecture();
     expect(button('Start Dive').disabled).toBe(true);
-    await act(async () => { answer({ items: [deckRow(NEW)] }); });
+    await act(async () => { answer({ items: [...KIT, deckRow(NEW)] }); });
     expect(button('Start Dive').disabled).toBe(false);
   });
 
@@ -108,7 +141,7 @@ describe('jack-in window deck (#658)', () => {
     await pickArchitecture();
     expect(button('Start Dive').disabled).toBe(false);
     await dive();
-    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', 4, undefined]]);
+    expect(jackIn.mock.calls).toEqual([[CAMP, 'net-1', undefined]]);
     expect(log.mock.calls).toEqual([['[inventory] rows request failed']]);
   });
 });

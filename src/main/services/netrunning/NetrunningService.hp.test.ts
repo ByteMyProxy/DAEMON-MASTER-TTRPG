@@ -6,6 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { NetrunningService, NO_CHARACTER_HP_LOG } from './NetrunningService.js';
 import { CombatService } from '../combat/CombatService.js';
+import { freshDive } from './__fixtures__/dive.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { DatabaseService } from '../database/sqlite.js';
 import { GameDataService } from '../GameDataService.js';
@@ -69,7 +70,7 @@ async function dive(type: ICEType, overrides: Partial<CyberpunkCharacter> = {}):
   const campaign = await campaignManager.create({ name: '[EXAMPLE] Dive', tone: 'gritty' });
   const state: WorldState = {
     character: {
-      name: 'V', role: 'Netrunner',
+      name: 'V', role: 'Netrunner', role_ability_rank: 4,
       stats: { INT: 8, REF: 7, DEX: 6, TECH: 5, COOL: 7, WILL: 8, LUCK: 5, MOVE: 6, BODY: 5, EMP: 6 },
       hp: { current: 30, max: 40 },
       armor: { head_sp: { current: 0, max: 0 }, body_sp: { current: 11, max: 11 } },
@@ -83,7 +84,7 @@ async function dive(type: ICEType, overrides: Partial<CyberpunkCharacter> = {}):
   await writeJsonAtomic(wsPath(campaign.id), state, dir);
   const node: ICENode = { name: `[EXAMPLE] ${type}`, type, status: 'active', ...synIceNodeStats(type) };
   await service.saveArchitecture(campaign.id, 'test', [{ level: '0', floor_type: 'black_ice', ice: [node] }]);
-  await service.initiateDive(campaign.id, 'test');
+  await freshDive(service, dir, campaign.id, 'test');
   return campaign.id;
 }
 

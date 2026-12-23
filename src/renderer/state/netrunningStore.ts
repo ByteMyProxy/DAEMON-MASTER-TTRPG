@@ -29,7 +29,7 @@ interface NetrunningState {
   fetchArchitectures: (campaignId: string) => Promise<void>;
   generateArchitecture: (campaignId: string, name: string, difficulty: number, context?: string, floor_count?: number) => Promise<ArchitectureOutcome>;
   deleteArchitecture: (campaignId: string, name: string) => Promise<void>;
-  jackIn: (campaignId: string, architectureId: string, interfaceRank: number, deckName?: string) => Promise<void>;
+  jackIn: (campaignId: string, architectureId: string, deckName?: string) => Promise<void>;
   jackOut: (campaignId: string, safe: boolean) => Promise<void>;
   moveFloor: (campaignId: string, direction: 'up' | 'down') => Promise<void>;
   navigateToFloor: (campaignId: string, targetIndex: number) => Promise<void>;
@@ -166,12 +166,12 @@ export const useNetrunningStore = create<NetrunningState>((set) => ({
     }
   },
 
-  jackIn: async (campaignId, architectureId, interfaceRank, deckName) => {
+  jackIn: async (campaignId, architectureId, deckName) => {
     set({ loading: true, error: null, iceDataMissing: false });
     try {
       const data = await apiClient.post<{ netrun_state: NetrunState }>(
         `/api/netrunning/jack-in/${campaignId}`,
-        { architectureId, interfaceRank, ...(deckName ? { deckName } : {}) }
+        { architectureId, ...(deckName ? { deckName } : {}) }
       );
       applyDive(campaignId, data.netrun_state, { generatedFloors: null });
       refreshPlayerHp(campaignId);

@@ -38,7 +38,7 @@ const actions: [string, () => Promise<unknown>][] = [
   ['fetchState', () => store().fetchState(LEFT)],
   ['fetchArchitectures', () => store().fetchArchitectures(LEFT)],
   ['deleteArchitecture', () => store().deleteArchitecture(LEFT, '[EXAMPLE] Shown')],
-  ['jackIn', () => store().jackIn(LEFT, 'arch', 4)],
+  ['jackIn', () => store().jackIn(LEFT, 'arch')],
   ['endTurn', () => store().endTurn(LEFT)],
   ['jackOut', () => store().jackOut(LEFT, false)],
 ];

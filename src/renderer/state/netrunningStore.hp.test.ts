@@ -43,7 +43,7 @@ describe('netrunningStore HP (#472)', () => {
 
   it('jackIn re-reads the combat status once', async () => {
     api.post.mockResolvedValue({ netrun_state: dive(0) });
-    await useNetrunningStore.getState().jackIn(CAMPAIGN, 'arch', 4);
+    await useNetrunningStore.getState().jackIn(CAMPAIGN, 'arch');
     expect(fetchStatus).toHaveBeenCalledTimes(1);
     expect(fetchStatus).toHaveBeenCalledWith(CAMPAIGN);
   });

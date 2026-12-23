@@ -4,7 +4,7 @@ import { useNetrunningStore } from '@/state/netrunningStore'
 import { useCampaignStore } from '@/state/campaignStore'
 import { useCharacterStore } from '@/state/characterStore'
 import { useWindowManagerStore } from '@/state/windowManagerStore'
-import { getProgramByName, getNetrunnerPrograms, getBlackICE } from '@shared/data/GameDataLoader'
+import { getProgramByName, getNetrunnerPrograms, getBlackICE, getCyberware } from '@shared/data/GameDataLoader'
 import { useCatalogStore } from '@/state/catalogStore'
 import { useInventoryRows } from '@/lib/useInventoryRows'
 import { ownedDecks } from '@/components/character/tabs/deckView'
@@ -14,6 +14,8 @@ import { catalogAvailability } from '@/components/catalog/catalogAvailability'
 import { BLACK_ICE_DATA_MISSING_ERROR, catalogIceStatsComplete } from '@shared/data/iceStats'
 
 import { ICE_TYPES } from '@shared/types/netrun'
+import { cachedCyberwareLookup } from '@shared/data/cyberwareInstall'
+import { BLIND_IN_MEATSPACE, NETRUN_ERRORS, interfaceRank, netActionsForRank, netrunningKit } from '@shared/netrunning/rules'
 
 /** ICE types the backend can run (shared ICE_TYPES); a row of another type never counts as usable. */
 const VALID_ICE_TYPES: readonly string[] = ICE_TYPES
@@ -30,8 +32,8 @@ export function ArchitectureGeneratorWindow() {
     loading, error, iceDataMissing, clearError,
   } = useNetrunningStore()
   const campaignId = useCampaignStore((s) => s.activeCampaign?.id ?? '')
-  const characterRoleAbilityRank = useCharacterStore((s) => s.activeCharacter?.role_ability_rank ?? 4)
-  const gear = useCharacterStore((s) => s.activeCharacter?.gear)
+  const character = useCharacterStore((s) => s.activeCharacter)
+  const gear = character?.gear
   const catalogStatus = useCatalogStore((s) => s.status)
   const catalogVersion = useCatalogStore((s) => s.snapshotVersion)
   // #658: the decks owned now, not the ones bought at creation (gear only when the character has no inventory).
@@ -42,6 +44,15 @@ export function ArchitectureGeneratorWindow() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
     [gear, rows, rowsStatus, catalogVersion],
   )
+  // The same rules the server applies at jack-in; without loaded rows the server decides about the kit.
+  const sheet = interfaceRank(character)
+  const kit = useMemo(
+    () => (rowsStatus === 'ready' ? netrunningKit(rows, cachedCyberwareLookup(getCyberware())) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- catalogVersion invalidates the catalog read
+    [rows, rowsStatus, catalogVersion],
+  )
+  const blocked = 'error' in sheet ? sheet.error
+    : kit?.error ?? (kit !== null && cyberdecks.length === 0 ? NETRUN_ERRORS.NO_DECK : null)
   // Usable Black ICE only: a runnable type with all five stats (matches the backend checks)
   const { programRows, usableIce } = useMemo(
     () => ({
@@ -59,7 +70,6 @@ export function ArchitectureGeneratorWindow() {
 
   // Dive state
   const [selectedArchitecture, setSelectedArchitecture] = useState('')
-  const [interfaceRank, setInterfaceRank] = useState(characterRoleAbilityRank)
   const [pickedDeck, setPickedDeck] = useState<string>('')
   // A pick that is no longer owned is dropped; without decks no name is sent and the server decides.
   const selectedDeck = cyberdecks.includes(pickedDeck) ? pickedDeck : cyberdecks[0]
@@ -93,7 +103,7 @@ export function ArchitectureGeneratorWindow() {
   const handleStartDive = async () => {
     if (!campaignId || !selectedArchitecture) return
     clearError()
-    await jackIn(campaignId, selectedArchitecture, interfaceRank, selectedDeck)
+    await jackIn(campaignId, selectedArchitecture, selectedDeck)
     // Only open the window if jack-in succeeded (state.active will be true)
     if (useNetrunningStore.getState().state?.active) {
       useWindowManagerStore.getState().openWindow('netrunningWindow')
@@ -313,15 +323,14 @@ export function ArchitectureGeneratorWindow() {
           <span className="text-[11px] text-[#4A7A9A] tracking-[0.15em] uppercase font-['Rajdhani',sans-serif] font-semibold">
             Interface Rank
           </span>
-          <input
-            type="number"
-            min={1}
-            max={10}
-            value={interfaceRank}
-            onChange={(e) => setInterfaceRank(Math.min(10, Math.max(1, parseInt(e.target.value) || 1)))}
-            className="w-16 bg-[#030810] border border-[#152233] rounded-sm px-2 py-1 text-[#D4EEF8] focus:border-[#1E3D5C] focus:outline-none transition-colors text-center"
-          />
+          <span data-testid="interface-rank" className="text-[#D4EEF8]">
+            {'rank' in sheet ? `${sheet.rank} (${netActionsForRank(sheet.rank)} NET Actions)` : '—'}
+          </span>
         </div>
+        {blocked && <p role="note" className="text-[11px] text-[#FF6B00]">{blocked}</p>}
+        {!blocked && kit?.seesMeatspace === false && (
+          <p role="note" className="text-[11px] text-[#FF6B00]">{BLIND_IN_MEATSPACE}</p>
+        )}
 
         {selectedArchitecture && (
           <div className="text-[11px] text-[#00FF94] truncate">
@@ -331,7 +340,7 @@ export function ArchitectureGeneratorWindow() {
 
         <button
           onClick={() => void handleStartDive()}
-          disabled={loading || !selectedArchitecture || !campaignId || rowsStatus === 'loading'}
+          disabled={loading || blocked !== null || !selectedArchitecture || !campaignId || rowsStatus === 'loading'}
           className="w-full py-2 text-xs font-semibold tracking-[0.15em] uppercase rounded-sm transition-colors font-['Rajdhani',sans-serif] disabled:opacity-30 disabled:cursor-not-allowed"
           style={{
             color: '#030810',

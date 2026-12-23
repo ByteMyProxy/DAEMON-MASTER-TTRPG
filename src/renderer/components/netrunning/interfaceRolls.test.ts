@@ -33,7 +33,7 @@ const ANSWER = { d10Roll: 5, total: 9, critical: false, fumble: false, stat: 0, 
 const OTHER_ROLL = { label: '[EXAMPLE] Other', total: 3 } as unknown as PlayerRollBlock;
 
 const dive = (over: Partial<NetrunState> = {}) => ({
-  active: true, brain_damage: 0, current_floor: 0, encounter_log: [], interface_rank: 6, status_effects: [],
+  active: true, brain_damage: 0, current_floor: 0, encounter_log: [], interface_rank: 6, net_actions_remaining: 3, status_effects: [],
   floors: [{ level: '1', ice: [ICE] }], programs: [], ...over,
 }) as unknown as NetrunState;
 const pending = () => useDiceStore.getState().pendingRoll;
@@ -73,6 +73,12 @@ afterEach(() => {
 });
 
 describe('netrunning panels (#652)', () => {
+  it('#561: without NET Actions left only Defend and the encounter roll stay usable', () => {
+    act(() => useNetrunningStore.setState({ state: dive({ net_actions_remaining: 0 }) }));
+    for (const b of ['Attack', 'Slide', 'Backdoor', 'Virus', 'Zap']) expect(buttons(b)[0].disabled).toBe(true);
+    for (const b of ['Defend', 'Initiative']) expect(buttons(b)[0].disabled).toBe(false);
+  });
+
   it('an ability posts a role roll and the chip is the server block with its wound term', async () => {
     api.post.mockResolvedValue(ANSWER);
     await click('Backdoor');

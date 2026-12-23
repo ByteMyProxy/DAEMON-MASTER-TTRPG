@@ -7,6 +7,8 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { NetrunningService } from './NetrunningService.js';
+import { installKit } from './__fixtures__/dive.js';
+import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
 import { CampaignManager } from '../campaign/CampaignManager.js';
 import { CharacterManager } from '../character/CharacterManager.js';
 import { InventoryService } from '../inventory/InventoryService.js';
@@ -75,6 +77,7 @@ async function createAndAssign(data: CyberpunkCharacter, beforeAssign?: (library
   await campaigns.assignCharacter(campaign.id, c.data, c.id);
   await service.saveArchitecture(campaign.id, ARCH, FLOORS);
   const charId = (db.getDatabase().prepare('SELECT id FROM characters WHERE campaign_id = ?').get(campaign.id) as { id: string }).id;
+  installKit(db, charId);
   return { libraryId: c.id, campaignId: campaign.id, charId };
 }
 
@@ -89,8 +92,13 @@ function insertRow(characterId: string, category: string, name: string, equipped
 const setEquipped = (characterId: string, name: string) =>
   db.getDatabase().prepare('UPDATE character_inventory SET equipped = 1 WHERE character_id = ? AND item_name = ?').run(characterId, name);
 
-const programNames = async (campaignId: string, deckName?: string) =>
-  (await service.jackIn(campaignId, ARCH, 4, deckName)).programs.map(p => p.name);
+const programNames = async (campaignId: string, deckName?: string) => {
+  const { programs } = await service.jackIn(campaignId, ARCH, deckName);
+  await service.jackOutUnsafe(campaignId);
+  return programs.map(p => p.name);
+};
+const refusedDeck = (campaignId: string, deckName?: string) =>
+  expect(service.jackIn(campaignId, ARCH, deckName)).rejects.toMatchObject({ statusCode: 409, message: NETRUN_ERRORS.NO_DECK });
 
 describe('jack-in after character creation (#473)', () => {
   it('a created Netrunner jacks in with the bought deck and programs', async () => {
@@ -141,10 +149,10 @@ describe('jack-in fallback deck rule (A4)', () => {
     expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
   });
 
-  it('no deck owned: nothing is loaded', async () => {
+  it('no deck owned: refused', async () => {
     const { campaignId, charId } = await createAndAssign(makeChar());
     insertRow(charId, 'programs', 'Glimmerscan', 1);
-    expect(await programNames(campaignId)).toEqual([]);
+    await refusedDeck(campaignId);
   });
 
   it('two decks: the unequipped one passed as deckName gets []; the equipped one (named or alone equipped) loads', async () => {
@@ -157,12 +165,12 @@ describe('jack-in fallback deck rule (A4)', () => {
     expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
   });
 
-  it('two unequipped decks and no deckName: nothing is loaded', async () => {
+  it('two unequipped decks and no deckName: refused', async () => {
     const { campaignId, charId } = await createAndAssign(makeChar());
     insertRow(charId, 'programs', SYN_PROGRAM_CYBERDECK.name, 0);
     insertRow(charId, 'programs', SPARE_DECK.name, 0);
     insertRow(charId, 'programs', 'Glimmerscan', 1);
-    expect(await programNames(campaignId)).toEqual([]);
+    await refusedDeck(campaignId);
   });
 
   it('a loadout entry does not load an unpriced row by the name of a catalog program', async () => {
@@ -182,7 +190,7 @@ describe('jack-in fallback deck rule (A4)', () => {
       gear: [program(SYN_PROGRAM_CYBERDECK.name), program('Glimmerscan'), program('Lattice Wall')],
     }));
     insertRow(charId, 'programs', 'Spikefork', 0);
-    expect(inv.getInventory(charId).filter(r => r.equipped === 1)).toHaveLength(3);
+    expect(inv.getInventory(charId).filter(r => r.item_category === 'programs' && r.equipped === 1)).toHaveLength(3);
     await updateJson<WorldState>(
       path.join(root, 'campaigns', campaignId, 'world-state.json'),
       (state) => ({ ...state, cyberdeck_loadout: [{ deck: SYN_PROGRAM_CYBERDECK.name, programs: ['Spikefork'] }] }),
@@ -209,10 +217,10 @@ describe('jack-in fallback deck rule (A4)', () => {
       return { campaignId, charId };
     };
 
-    it('is not used, unnamed or named', async () => {
+    it('is not used, unnamed or named: no deck, no jack-in', async () => {
       const { campaignId } = await soldDeck();
-      expect(await programNames(campaignId)).toEqual([]);
-      expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual([]);
+      await refusedDeck(campaignId);
+      await refusedDeck(campaignId, SYN_PROGRAM_CYBERDECK.name);
     });
 
     it('a newly bought deck runs the equipped programs instead', async () => {
@@ -220,7 +228,7 @@ describe('jack-in fallback deck rule (A4)', () => {
       insertRow(charId, 'programs', SPARE_DECK.name, 0);
       expect(await programNames(campaignId)).toEqual(['Glimmerscan']);
       expect(await programNames(campaignId, SPARE_DECK.name)).toEqual(['Glimmerscan']);
-      expect(await programNames(campaignId, SYN_PROGRAM_CYBERDECK.name)).toEqual([]);
+      await refusedDeck(campaignId, SYN_PROGRAM_CYBERDECK.name);
     });
   });
 

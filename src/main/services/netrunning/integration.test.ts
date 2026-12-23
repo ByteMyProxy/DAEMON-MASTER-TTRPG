@@ -30,6 +30,7 @@ async function createCampaignWithCharacter(campaignManager: CampaignManager) {
     character: {
       name: 'V',
       role: 'Netrunner',
+      role_ability_rank: 4,
       stats: { INT: 8, REF: 7, DEX: 6, COOL: 7, WILL: 8, LUCK: 5, MOVE: 6, BODY: 5, EMP: 6 },
       hp: { current: 35, max: 35 },
       armor: { head: 7, body: 11 },
@@ -104,7 +105,7 @@ describe.skipIf(!RUN_LIVE)('NetrunningService Integration', () => {
       console.log('Architecture saved');
 
       // Initiate dive
-      const diveState = await service.initiateDive(campaign.id, 'test-net');
+      const diveState = await service.jackIn(campaign.id, 'test-net');
       expect(diveState.active).toBe(true);
       expect(diveState.current_floor).toBe(0);
       expect(diveState.floor_count).toBe(floors.length);

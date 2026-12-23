@@ -292,6 +292,7 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
       interface_rank: netrunState.interface_rank,
       net_actions_remaining: netrunState.net_actions_remaining,
       net_actions_per_turn: netrunState.net_actions_per_turn,
+      ...(netrunState.blind_in_meatspace ? { blind_in_meatspace: true } : {}),
       brain_damage: netrunState.brain_damage,
       pursuing_ice: netrunState.pursuing_ice,
       // #395: every pursuer acts; the GM sees the first 20 names (pursuing_ice) and the count of the rest
