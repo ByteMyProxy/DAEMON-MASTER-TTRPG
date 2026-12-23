@@ -1,18 +1,19 @@
 import type { CharacterSkill, CharacterStats, CyberpunkCharacter } from '../../types/character.js';
 import { CHARACTER_STATS } from '../catalogGuards.js';
 import {
-  BASIC_SKILLS, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN, CREATION_STAT_POINTS,
-  CULTURAL_LANGUAGE,
+  BASIC_SKILLS, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN,
+  CULTURAL_LANGUAGE, statPointBudget,
 } from '../creationRules.js';
+import type { StatRank } from '../creationRules.js';
 
 /** Test fixtures: an [EXAMPLE] build that passes the creation limits (#480). */
 
 /** The given STATs plus the rest filled in, one point each in turn, up to the point total. Throws when it cannot fit. */
-export function legalStats(fixed: Partial<CharacterStats> = {}): CharacterStats {
+export function legalStats(fixed: Partial<CharacterStats> = {}, rank?: StatRank): CharacterStats {
   const given = new Map<string, number | undefined>(Object.entries(fixed));
   const free = CHARACTER_STATS.filter((s) => !given.has(s));
   const stats = Object.fromEntries(CHARACTER_STATS.map((s) => [s, given.get(s) ?? CREATION_STAT_MIN])) as unknown as CharacterStats;
-  let left = CREATION_STAT_POINTS - CHARACTER_STATS.reduce((sum, s) => sum + stats[s], 0);
+  let left = statPointBudget(rank) - CHARACTER_STATS.reduce((sum, s) => sum + stats[s], 0);
   while (left > 0) {
     const open = free.filter((s) => stats[s] < CREATION_STAT_MAX);
     if (open.length === 0) break;

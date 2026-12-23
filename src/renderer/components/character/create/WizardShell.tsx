@@ -8,6 +8,7 @@ import { blockingErrors, checkCompliance, severityTextClass } from './compliance
 import type { ComplianceWarning } from './compliance';
 import { StepProgress } from './StepProgress';
 import { randomizeStats, randomizeSkills } from './randomize';
+import { statPointBudget } from '@shared/data/creationRules';
 import { mergeSkills } from './mergeSkills';
 import { getSkills } from '@shared/data/GameDataLoader';
 import { useCatalogStore } from '@/state/catalogStore';
@@ -92,20 +93,20 @@ export function WizardShell({ onComplete, onCancel, initialCharacter, editMode }
   const handleRandomizeStep = useCallback(() => {
     if (state.step === 1) {
       // Stats step
-      const newStats = randomizeStats(state.character.stats ?? {}, state.locks);
+      const newStats = randomizeStats(state.character.stats ?? {}, state.locks, statPointBudget(state.character.stat_rank));
       dispatch({ type: 'SET_CHARACTER', character: { stats: newStats } });
     } else if (state.step === 2) {
       // Skills step
       const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
       dispatch({ type: 'SET_CHARACTER', character: { skills: newSkills } });
     }
-  }, [state.step, state.character.stats, state.character.skills, state.locks, state.editing]);
+  }, [state.step, state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
 
   const handleRandomizeAll = useCallback(() => {
-    const newStats = randomizeStats(state.character.stats ?? {}, state.locks);
+    const newStats = randomizeStats(state.character.stats ?? {}, state.locks, statPointBudget(state.character.stat_rank));
     const newSkills = randomizeSkills(mergeSkills(getSkills(), state.character.skills ?? []), state.locks, state.editing);
     dispatch({ type: 'SET_CHARACTER', character: { stats: newStats, skills: newSkills } });
-  }, [state.character.stats, state.character.skills, state.locks, state.editing]);
+  }, [state.character.stats, state.character.stat_rank, state.character.skills, state.locks, state.editing]);
 
   const handleClearStep = useCallback(() => {
     dispatch({ type: 'CLEAR_STEP', step: state.step });

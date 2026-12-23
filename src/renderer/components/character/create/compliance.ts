@@ -1,7 +1,7 @@
 import type { WizardState } from './wizardState';
 import type { CharacterStats, CharacterSkill, CyberpunkCharacter, GearItem } from '@shared/types/character';
 import { getSkillCostMultiplier } from './wizardState';
-import { CREATION_SKILL_POINTS, CREATION_STAT_POINTS, creationProblems, skillPointCost } from '@shared/data/creationRules';
+import { CREATION_SKILL_POINTS, creationProblems, skillPointCost } from '@shared/data/creationRules';
 import { parseDiceExpression } from './diceUtils';
 import { MAX_CHARACTER_MONEY, EQUIPMENT_BUDGET, FASHION_BUDGET } from '@shared/schemas/moneyLimits';
 import { canonicalCyberwareName } from '@shared/utils/cyberware';
@@ -41,7 +41,6 @@ export interface DerivedValues {
   humanity: number;
 }
 
-export const STAT_POINTS_TOTAL = CREATION_STAT_POINTS;
 export const SKILL_POINTS_TOTAL = CREATION_SKILL_POINTS;
 export { EQUIPMENT_BUDGET, FASHION_BUDGET };
 
