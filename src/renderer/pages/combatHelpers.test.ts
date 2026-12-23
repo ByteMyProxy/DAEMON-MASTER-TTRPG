@@ -90,6 +90,8 @@ describe('attack kind helpers', () => {
   it('BODY damage: BODY 7 => 3d6, missing BODY => 1d6', () => {
     expect(bodyDamageDice('brawling', char({ stats: { BODY: 7 } as CyberpunkCharacter['stats'] }))).toBe('3d6');
     expect(bodyDamageDice('martial_arts', char({}))).toBe('1d6');
+    // #487: BODY raised by an implant comes from the combat status
+    expect(bodyDamageDice('brawling', char({ stats: { BODY: 6 } as CyberpunkCharacter['stats'] }), 12)).toBe('4d6');
   });
 
   it('Cracked Skull counts only on the head while its effect is active', () => {
@@ -298,13 +300,13 @@ describe('inventory weapons and derived STATs (#470)', () => {
 
   it('effectiveStatLine names the base, the armor penalty and the wound', () => {
     const status: Pick<CombatStatus, 'effective_stats' | 'armor_penalty' | 'wound_state' | 'wound_penalty'> = {
-      effective_stats: { REF: 4, DEX: 2, MOVE: 3, EMP: 5 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,
+      effective_stats: { REF: 4, DEX: 2, MOVE: 3, EMP: 5, BODY: 6 }, armor_penalty: -4, wound_state: 'serious', wound_penalty: -2,
     };
     expect(effectiveStatLine(status, { REF: 8, DEX: 6, MOVE: 7 }))
       .toBe('REF 4 (8, armor -4) · DEX 2 (6, armor -4) · MOVE 3 (7, armor -4) · Seriously Wounded -2 to Actions');
-    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: null, EMP: 5 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0 },
+    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: null, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'full', wound_penalty: 0 },
       { REF: 8, DEX: 6 })).toBe('REF 8 · DEX 6');
-    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: 1, EMP: 5 }, armor_penalty: 0, wound_state: 'mortal', wound_penalty: -4 },
+    expect(effectiveStatLine({ effective_stats: { REF: 8, DEX: 6, MOVE: 1, EMP: 5, BODY: 6 }, armor_penalty: 0, wound_state: 'mortal', wound_penalty: -4 },
       { REF: 8, DEX: 6, MOVE: 4 })).toBe('REF 8 · DEX 6 · MOVE 1 (4, Mortally Wounded) · Mortally Wounded -4 to Actions');
   });
 });

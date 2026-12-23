@@ -1,4 +1,5 @@
 import { ICE_ID_PATTERN } from '../types/netrun.js';
+import { REPUTATION_EVENTS_MAX, REPUTATION_REASON_MAX } from '../types/reputation.js';
 
 export const WorldStateSchema = {
   type: 'object' as const,
@@ -52,6 +53,21 @@ export const WorldStateSchema = {
           type: 'object' as const,
           additionalProperties: { type: 'number' as const },
           maxProperties: 50
+        },
+        events: {
+          type: 'array' as const,
+          maxItems: REPUTATION_EVENTS_MAX,
+          items: {
+            type: 'object' as const,
+            required: ['at', 'amount', 'reason'] as const,
+            properties: {
+              at: { type: 'string' as const, maxLength: 40 },
+              amount: { type: 'number' as const },
+              reason: { type: 'string' as const, maxLength: REPUTATION_REASON_MAX },
+              faction: { type: 'string' as const, maxLength: 100 }
+            },
+            additionalProperties: false
+          }
         }
       },
       additionalProperties: false

@@ -42,6 +42,23 @@ describe('ReputationService', () => {
       expect(result.new_base).toBe(2);
     });
 
+    it('records events, oldest first, cleaned and capped (#487)', async () => {
+      const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
+      await service.modifyReputation(campaign.id, 2, `Saved\u202e a\nnomad ${'x'.repeat(400)}`);
+      await service.modifyFactionRep(campaign.id, 'Tygers', -1, 'Bad deal');
+      await service.modifyReputation(campaign.id, 0, 'Nothing');
+      const { events } = await service.getReputation(campaign.id);
+      expect(events).toHaveLength(2);
+      expect(events[0]).toMatchObject({ amount: 2 });
+      expect(events[0].reason).toMatch(/^Saved a nomad x+$/);
+      expect([...events[0].reason]).toHaveLength(200);
+      expect(events[1]).toMatchObject({ amount: -1, reason: 'Bad deal', faction: 'Tygers' });
+      for (let i = 0; i < 52; i += 1) await service.modifyReputation(campaign.id, 1, `Deed ${i}`);
+      const later = (await service.getReputation(campaign.id)).events;
+      expect(later).toHaveLength(50);
+      expect(later.at(-1)!.reason).toBe('Deed 51');
+    });
+
     it('persists to world-state.json', async () => {
       const campaign = await campaignManager.create({ name: 'Test', tone: 'gritty' });
       await service.modifyReputation(campaign.id, 7, 'Fame');

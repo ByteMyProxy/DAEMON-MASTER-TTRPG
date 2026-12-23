@@ -128,13 +128,13 @@ describe('humanity overlay and mirror (#292)', () => {
 
   it('mirror writes the absolute current value', async () => {
     setData(d => { d.humanity = 33; });
-    await cm.mirrorCharacterHumanity(campaignId);
+    await cm.mirrorCharacterSheet(campaignId);
     expect(readWs().character?.humanity).toBe(33);
     setData(d => { d.humanity = 30; });
-    await cm.mirrorCharacterHumanity(campaignId);
+    await cm.mirrorCharacterSheet(campaignId);
     expect(readWs().character?.humanity).toBe(30);
     setData(d => { delete d.humanity; });
-    await cm.mirrorCharacterHumanity(campaignId);
+    await cm.mirrorCharacterSheet(campaignId);
     expect(readWs().character).not.toHaveProperty('humanity');
   });
 
@@ -142,7 +142,7 @@ describe('humanity overlay and mirror (#292)', () => {
     writeWs(ws => { ws.character = null; });
     setData(d => { d.humanity = 33; });
     const before = fs.readFileSync(wsPath(), 'utf8');
-    await cm.mirrorCharacterHumanity(campaignId);
+    await cm.mirrorCharacterSheet(campaignId);
     expect(JSON.parse(fs.readFileSync(wsPath(), 'utf8'))).toEqual(JSON.parse(before));
     expect(readWs().character).toBeNull();
   });
@@ -154,7 +154,7 @@ describe('humanity overlay and mirror (#292)', () => {
       db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?').run(restored, rowId);
       return state;
     }, readWs(), root);
-    const mirror = cm.mirrorCharacterHumanity(campaignId);
+    const mirror = cm.mirrorCharacterSheet(campaignId);
     await Promise.all([first, mirror]);
     expect(readWs().character?.humanity).toBe(40);
   });
@@ -174,7 +174,7 @@ describe('snapshots and humanity (#292)', () => {
     const [nl] = inv.checkout(rowId, [{ itemKey: 'cyberware:Neural Link', quantity: 1 }], 'street').items.map(i => i.id);
     const snap = await sm.saveSnapshot(campaignId, 'before-install');
     inv.installCyberware(rowId, nl, undefined, 'average');
-    await cm.mirrorCharacterHumanity(campaignId);
+    await cm.mirrorCharacterSheet(campaignId);
     expect(dataHumanity()).toBe(33);
     expect(readWs().character?.humanity).toBe(33);
     await sm.restoreSnapshot(snap.id, campaignId);
@@ -182,6 +182,20 @@ describe('snapshots and humanity (#292)', () => {
     expect(readWs().character?.humanity).toBe(40);
     const row = db.getDatabase().prepare('SELECT equipped FROM character_inventory WHERE id = ?').get(nl) as { equipped: number };
     expect(row.equipped).toBe(0);
+  });
+
+  it('restore writes maximum HP, Death Save and the sheet areas back to the row (#487)', async () => {
+    const stored = () => JSON.parse(rawData()) as Record<string, unknown>;
+    writeWs(ws => { Object.assign(ws.character!, { hp: { current: 12, max: 35 }, death_save: 5, housing: '[EXAMPLE] Cube' }); });
+    setData(d => { Object.assign(d, { hp: { current: 35, max: 35 }, death_save: 5, housing: '[EXAMPLE] Cube' }); });
+    const snap = await sm.saveSnapshot(campaignId, 'vitals');
+    setData(d => { Object.assign(d, { hp: { current: 60, max: 60 }, death_save: 9, housing: 'Moved', hp_max_override: 60 }); });
+    await cm.mirrorCharacterSheet(campaignId);
+    expect(readWs().character).toMatchObject({ hp: { current: 37, max: 60 }, death_save: 9, housing: 'Moved' });
+    await sm.restoreSnapshot(snap.id, campaignId);
+    expect(stored()).toMatchObject({ hp: { current: 12, max: 35 }, death_save: 5, housing: '[EXAMPLE] Cube' });
+    expect(stored()).not.toHaveProperty('hp_max_override');
+    expect(readWs().character).toMatchObject({ hp: { current: 12, max: 35 }, housing: '[EXAMPLE] Cube' });
   });
 
   it('restore writes humanity when the envelope has no inventory', async () => {
@@ -207,6 +221,23 @@ describe('snapshots and humanity (#292)', () => {
     await sm.restoreSnapshot(snap2.id, bare.campaignId);
     expect(readWs(bare.campaignId).character?.humanity).toBe(20);
     expect(db.getDatabase().prepare('SELECT id, data FROM characters ORDER BY id').all()).toEqual(allBefore);
+  });
+
+  it('an older envelope never clears the sheet areas, and its maximum HP takes the override with it (#487)', async () => {
+    writeWs(ws => { Object.assign(ws.character!, { hp: { current: 50, max: 40 }, death_save: 5 }); });
+    const snap = await sm.saveSnapshot(campaignId, 'v4-areas');
+    editSnapshot(snap.data_path, env => {
+      env.snapshot_version = 4;
+      const ch = (env.world_state as { character: Record<string, unknown> }).character;
+      Object.assign(ch, { hp: { current: 50, max: 40 } });
+      for (const k of ['housing', 'hp_max_override']) delete ch[k];
+    });
+    setData(d => { Object.assign(d, { hp: { current: 60, max: 60 }, housing: '[EXAMPLE] Loft', hp_max_override: 60 }); });
+    await sm.restoreSnapshot(snap.id, campaignId);
+    const row = JSON.parse(rawData());
+    expect(row).toMatchObject({ hp: { current: 40, max: 40 }, housing: '[EXAMPLE] Loft' });
+    expect(row).not.toHaveProperty('hp_max_override');
+    expect(readWs().character!.hp).toEqual({ current: 40, max: 40 });
   });
 
   it('restore keeps a living pending roll', async () => {

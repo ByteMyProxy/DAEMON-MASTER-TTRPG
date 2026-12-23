@@ -26,7 +26,7 @@ import {
   ablationTargets, allowedArmorSlots, clampCurrentSp, cyberwareArmorSp, resolveArmorSlot, wornArmorCovers, wornArmorSp,
   type ArmorLocation, type ArmorSlot, type ArmorSource, type WornRowInput,
 } from '../../../shared/combat/armorSources.js';
-import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { capCodePoints, stripInvisible } from '../../../shared/utils/displayText.js';
 import { inventoryArmorPenalty, weaponRowFacts, wornArmorPenalty, type WeaponRowFacts } from '../../../shared/combat/derivedStats.js';
 import { CPR_STATS, WEAPON_ERRORS, type CprStat } from '../../../shared/combat/combatants.js';
@@ -36,6 +36,8 @@ import {
   isValidHumanity, makeHumanityLossLookup, maxHumanity, parseHumanityLoss, rollHumanityLoss, rowHumanityCost, sameHlDice,
   THERAPY, therapyResult, type HlInstallRecord, type ParsedHl,
 } from '../../../shared/rules/humanity.js';
+import { derivedVitals, shiftHp, type BodyEffects, type Vitals } from '../../../shared/rules/derived.js';
+import { inventoryBodyEffects, raisedStats } from '../../../shared/data/bodyEffects.js';
 import { MAX_CHARACTER_DATA_LENGTH, MAX_CHARACTER_MONEY } from '../../../shared/schemas/character-library.js';
 import { CREATION_ERRORS, CREATION_MAX_ROWS, EQUIPMENT_BUDGET } from '../../../shared/schemas/moneyLimits.js';
 import { sanitizeLog } from '../../utils/sanitizeLog.js';
@@ -509,12 +511,61 @@ export class InventoryService {
 
   // ── Cyberware install (#288) ───────────────────────────────────────────────
 
-  /** The character's cyberware rows as install-state input (inside the caller's transaction). */
-  private cyberwareStates(characterId: string) {
-    const rows = this.db.getDatabase()
+  private cyberwareRows(characterId: string): CyberwareRowInput[] {
+    return this.db.getDatabase()
       .prepare(`SELECT id, item_name, item_key, item_data, equipped, slot, acquired_at FROM character_inventory WHERE character_id = ? AND item_category = 'cyberware'`)
       .all(characterId) as CyberwareRowInput[];
-    return readCyberware(rows, cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** The character's cyberware rows as install-state input (inside the caller's transaction). */
+  private cyberwareStates(characterId: string) {
+    return readCyberware(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  // ── BODY implants, maximum HP and Death Save (#487) ───────────────────────
+
+  /** What the character's installed cyberware does to BODY. Synchronous (also read inside `updateJson` updaters). */
+  bodyEffects(characterId: string): BodyEffects {
+    return inventoryBodyEffects(this.cyberwareRows(characterId), cachedCyberwareLookup(this.gameDataService.getCyberware()));
+  }
+
+  /** The STATs an install prerequisite is checked against: BODY as raised by the working implants. */
+  private installStats(characterId: string, stats: CharacterHumanity['stats']): CharacterHumanity['stats'] {
+    return raisedStats(stats, this.bodyEffects(characterId));
+  }
+
+  private storedVitals(characterId: string): { data: Record<string, unknown>; vitals: Vitals } | null {
+    const row = this.db.getDatabase().prepare('SELECT data FROM characters WHERE id = ?').get(characterId) as { data: string } | undefined;
+    const data = row ? parseJsonObject(row.data) : null;
+    return data && { data, vitals: derivedVitals(data, this.bodyEffects(characterId)) };
+  }
+
+  /**
+   * Runs a cyberware change inside the caller's transaction and moves the stored maximum HP and Death Save when the
+   * change moved the derived ones. A stored value that already differed from the rule is otherwise left alone.
+   */
+  private withVitals<T>(characterId: string, change: () => T): T {
+    const before = this.storedVitals(characterId)?.vitals;
+    const result = change();
+    const after = this.storedVitals(characterId);
+    if (!before || !after) return result;
+    const { data, vitals } = after;
+    const hpMoved = vitals.hpMax !== null && vitals.hpMax !== before.hpMax;
+    const saveMoved = vitals.deathSave !== null && vitals.deathSave !== before.deathSave;
+    if (!hpMoved && !saveMoved) return result;
+    if (hpMoved) data.hp = shiftHp(asObject(data.hp), vitals.hpMax as number);
+    if (saveMoved) data.death_save = vitals.deathSave;
+    const json = JSON.stringify(data);
+    if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+    this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
+      .run(json, new Date(this.now()).toISOString(), characterId);
+    return result;
+  }
+
+  /** The campaign a character row belongs to (null for a library character or an unknown id), for the route's mirror. */
+  campaignOf(characterId: string): string | null {
+    const row = this.db.getDatabase().prepare('SELECT campaign_id FROM characters WHERE id = ?').get(characterId) as { campaign_id: string | null } | undefined;
+    return row?.campaign_id ?? null;
   }
 
   /** Owned cyberware row by id AND character_id (404 otherwise, 400 for a non-cyberware row). */
@@ -610,7 +661,7 @@ export class InventoryService {
   rollHumanityLossForInstall(characterId: string, inventoryId: string, side?: Side, host?: string): HlRollResult {
     return this.db.getDatabase().transaction((): HlRollResult => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
-      const { stats } = this.readCharacterHumanity(characterId);
+      const stats = this.installStats(characterId, this.readCharacterHumanity(characterId).stats);
       const nowIso = new Date(this.now()).toISOString();
       this.db.getDatabase()
         .prepare('DELETE FROM cyberware_hl_pending WHERE character_id = ? AND expires_at <= ?')
@@ -650,10 +701,11 @@ export class InventoryService {
   installCyberware(characterId: string, inventoryId: string, side?: Side, choice?: 'roll' | 'average', host?: string): {
     installed: InventoryItem; humanity: HlInstallSummary; campaignId: string | null;
   } {
-    return this.db.getDatabase().transaction(() => {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const character = this.readCharacterHumanity(characterId);
-      const opts: InstallOptions = host === undefined ? { stats: character.stats } : { host, stats: character.stats };
+      const stats = this.installStats(characterId, character.stats);
+      const opts: InstallOptions = host === undefined ? { stats } : { host, stats };
       const check = validateInstall(this.cyberwareStates(characterId), inventoryId, side, opts);
       if (!check.ok) throw new ValidationError(INSTALL_ERROR_MESSAGES[check.reason]);
       const hlLookup = makeHumanityLossLookup(this.gameDataService.getCyberware());
@@ -714,7 +766,7 @@ export class InventoryService {
         },
         campaignId: character.campaignId,
       };
-    })();
+    }))();
   }
 
   /**
@@ -757,7 +809,7 @@ export class InventoryService {
    * (no await inside). Ids are bound, one placeholder each; they are never interpolated into SQL text.
    */
   uninstallCyberware(characterId: string, inventoryId: string): { uninstalled: InventoryItem[] } {
-    return this.db.getDatabase().transaction(() => {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       if (item.equipped !== 1) return { uninstalled: [] };
       const ids = uninstallCascade(this.cyberwareStates(characterId), inventoryId);
@@ -768,7 +820,7 @@ export class InventoryService {
       const select = this.db.getDatabase()
         .prepare('SELECT * FROM character_inventory WHERE id = ? AND character_id = ?');
       return { uninstalled: ids.map(id => select.get(id, characterId) as InventoryItem) };
-    })();
+    }))();
   }
 
   // ── Cyberware condition (#293) ─────────────────────────────────────────────
@@ -779,7 +831,7 @@ export class InventoryService {
    * synchronous transaction; no await may be added inside.
    */
   markCyberwareDestroyed(characterId: string, inventoryId: string): { item: InventoryItem; changed: boolean } {
-    return this.db.getDatabase().transaction(() => {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const data = parseCyberwareData(item.item_data);
       if (readCyberwareCondition(data).destroyed) return { item, changed: false };
@@ -793,7 +845,7 @@ export class InventoryService {
         .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
         .run(itemJson, inventoryId, characterId);
       return { item: { ...item, item_data: itemJson }, changed: true };
-    })();
+    }))();
   }
 
   /**
@@ -802,7 +854,7 @@ export class InventoryService {
    * options, Humanity, money or rng. One synchronous transaction; no await may be added inside.
    */
   repairCyberware(characterId: string, inventoryId: string): { item: InventoryItem; repaired: boolean; hint: ItemRepairHint | null } {
-    return this.db.getDatabase().transaction(() => {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const data = parseCyberwareData(item.item_data);
       const hint = repairHintForCost(cyberwareRepairCost(item));
@@ -814,7 +866,7 @@ export class InventoryService {
         .prepare('UPDATE character_inventory SET item_data = ? WHERE id = ? AND character_id = ?')
         .run(itemJson, inventoryId, characterId);
       return { item: { ...item, item_data: itemJson }, repaired: true, hint };
-    })();
+    }))();
   }
 
   /**
@@ -824,7 +876,7 @@ export class InventoryService {
    * one synchronous transaction; no await may be added inside. Cascade ids are bound placeholders.
    */
   replaceWithMedicalGrade(characterId: string, inventoryId: string): { item: InventoryItem; uninstalled: InventoryItem[]; cost: number; balance: number } {
-    return this.db.getDatabase().transaction(() => {
+    return this.db.getDatabase().transaction(() => this.withVitals(characterId, () => {
       const item = this.ownedCyberwareRow(characterId, inventoryId);
       const data = parseCyberwareData(item.item_data);
       if (!readCyberwareCondition(data).destroyed) throw new ValidationError('Only destroyed cyberware can be replaced');
@@ -867,7 +919,7 @@ export class InventoryService {
         cost: MEDICAL_GRADE_COST,
         balance: newBalance,
       };
-    })();
+    }))();
   }
 
   // ── Shields (#286) ─────────────────────────────────────────────────────────

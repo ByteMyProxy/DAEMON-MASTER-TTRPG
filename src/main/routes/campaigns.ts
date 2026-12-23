@@ -5,6 +5,7 @@ import { exportRateLimiter } from '../middleware/rateLimiter.js';
 import type { ServiceRequest } from '../server.js';
 import { isValidUUID } from '../server.js';
 import type { CampaignTone } from '../../shared/types/campaign.js';
+import { effectiveBody } from '../../shared/rules/derived.js';
 import type { CyberpunkCharacter } from '../../shared/types/character.js';
 
 const router = Router();
@@ -158,13 +159,15 @@ router.post(
 
       // The library copy starts fresh: the running Death Save penalty belongs to the campaign's
       // current dying state and is not exported. A legacy `death_save` above BODY (from the old
-      // per-failure increment) is clamped to BODY, then to the library cap of 14.
+      // per-failure increment) is clamped to BODY as raised by the working implants (#487).
       const exported: CyberpunkCharacter & { death_save_penalty?: unknown } = { ...character };
       delete exported.death_save_penalty;
       if (typeof exported.death_save === 'number') {
         const body = exported.stats?.BODY;
-        if (typeof body === 'number') exported.death_save = Math.min(exported.death_save, body);
-        exported.death_save = Math.min(exported.death_save, 14);
+        const rowId = svc.campaignManager.getCampaignCharacterId(campaignId);
+        const effects = rowId ? svc.inventoryService.bodyEffects(rowId).working : [];
+        if (typeof body === 'number') exported.death_save = Math.min(exported.death_save, effectiveBody(body, effects));
+        exported.death_save = Math.min(exported.death_save, 20);
       }
 
       // Size validation before export

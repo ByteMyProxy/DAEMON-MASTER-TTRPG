@@ -311,8 +311,11 @@ export interface CombatStatus {
   /** #470: the world-state wound state and its Action penalty (0, -2 or -4). */
   wound_state: WoundState;
   wound_penalty: number;
-  /** #470: REF, DEX, MOVE and EMP after armor, wound and Humanity; null when the base STAT is missing. */
-  effective_stats: Record<'REF' | 'DEX' | 'MOVE' | 'EMP', number | null>;
+  /**
+   * #470: REF, DEX, MOVE and EMP after armor, wound and Humanity, and BODY as raised by working implants (#487); null
+   * when the base STAT is missing.
+   */
+  effective_stats: Record<'REF' | 'DEX' | 'MOVE' | 'EMP' | 'BODY', number | null>;
   /** #470: the character's weapon rows (at most 100, equipped first; empty without a character row). */
   weapons: InventoryWeaponStatus[];
 }

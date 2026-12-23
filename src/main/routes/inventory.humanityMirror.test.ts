@@ -1,7 +1,7 @@
 // Issue #292 (plan: .omc/02_plans/issue-292.md, Phase 3): campaign character mirror through the routes.
 // Harness: supertest against the server.ts app (per-file DATA_DIR), a campaign with an assigned character so the
 // inventory characterId is the campaign `characters` row. Mirror-failure seam: the exported singleton from
-// server.ts, `vi.spyOn(campaignManager, 'mirrorCharacterHumanity').mockRejectedValueOnce(new Error('disk'))`
+// server.ts, `vi.spyOn(campaignManager, 'mirrorCharacterSheet').mockRejectedValueOnce(new Error('disk'))`
 // (restored in afterEach).
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import request from 'supertest';
@@ -22,7 +22,6 @@ const baseCharacter = {
   name: 'Chrome',
   role: 'Solo',
   ...legalBuild({ BODY: 6, EMP: 4 }),
-  hp: { current: 35, max: 35 },
   humanity: 40,
   cyberware: [], gear: [], weapons: [],
 };
@@ -85,12 +84,12 @@ describe('campaign character mirror (#292)', () => {
   it('a failed mirror does not fail the request and reads stay consistent', async () => {
     const { campaignId, rowId } = await campaignWithCharacter();
     const item = await buy(rowId);
-    vi.spyOn(campaignManager, 'mirrorCharacterHumanity').mockRejectedValueOnce(new Error('disk'));
+    vi.spyOn(campaignManager, 'mirrorCharacterSheet').mockRejectedValueOnce(new Error('disk'));
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await request(app).post(`/api/inventory/${rowId}/cyberware/${item}/install`).send({ choice: 'average' });
     expect(res.status).toBe(200);
     const lines = errors.mock.calls.map(c => c.map(String).join(' '));
-    expect(lines).toContain('[inventory] world-state humanity mirror failed');
+    expect(lines).toContain('[inventory] world-state character mirror failed');
     for (const line of lines.filter(l => l.includes('mirror'))) {
       expect(line).not.toMatch(/Chrome|disk|33|humanity":/);
     }

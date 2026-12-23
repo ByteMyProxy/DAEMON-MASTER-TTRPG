@@ -3,6 +3,7 @@
  * References are Core Rulebook sections; every input is treated as untrusted (`unknown`).
  */
 import { ownValue } from '../utils/rawObject.js';
+import { seriouslyWoundedAt } from '../rules/derived.js';
 
 export type HealSkill = 'First Aid' | 'Paramedic' | 'Surgery';
 export const HEAL_SKILLS: readonly HealSkill[] = ['First Aid', 'Paramedic', 'Surgery'];
@@ -76,7 +77,7 @@ export type WoundState = 'full' | 'light' | 'serious' | 'mortal';
 /** Lightly: less than full HP; Seriously: less than 1/2 HP (round up); Mortally: less than 1 HP. */
 export function woundState(hp: number, max: number): WoundState {
   if (hp < 1) return 'mortal';
-  if (hp < Math.ceil(max / 2)) return 'serious';
+  if (hp < seriouslyWoundedAt(max)) return 'serious';
   if (hp < max) return 'light';
   return 'full';
 }
@@ -106,6 +107,29 @@ export const stabilizationDv: Readonly<Record<Exclude<WoundState, 'full'>, numbe
 /** `treated` = removed permanently; `quick_fixed` = removed until the end of the day (Rest). */
 export function injuryEffectActive(injury: { treated?: unknown; quick_fixed?: unknown }): boolean {
   return !injury.treated && !injury.quick_fixed;
+}
+
+/** Caps of the running Death Save Penalty and of one injury's share (invented bounds; the schema's values). */
+export const MAX_RUNNING_PENALTY = 50;
+export const MAX_INJURY_PENALTY = 10;
+
+/** A finite number truncated and clamped to `lo..hi`; anything else is `lo`. */
+export function clampInt(value: unknown, lo: number, hi: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return lo;
+  return Math.min(hi, Math.max(lo, Math.trunc(value)));
+}
+
+/**
+ * The Death Save Penalty now (Core Rulebook PDF p.187-188): the running penalty plus the share of every injury whose
+ * effect is active. Shared by the server and the sheet (#487).
+ */
+export function deathSavePenalty(
+  running: unknown, injuries: readonly { treated?: unknown; quick_fixed?: unknown; death_save_penalty?: unknown }[],
+): number {
+  return injuries.reduce(
+    (sum, i) => sum + (injuryEffectActive(i) ? clampInt(i.death_save_penalty, 0, MAX_INJURY_PENALTY) : 0),
+    clampInt(running, 0, MAX_RUNNING_PENALTY),
+  );
 }
 
 export type BodyDamageDice = '1d6' | '2d6' | '3d6' | '4d6';

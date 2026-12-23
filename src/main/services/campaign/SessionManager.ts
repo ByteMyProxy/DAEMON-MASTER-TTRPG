@@ -15,27 +15,33 @@ import { getDataDir } from '../../utils/dataDir.js';
 import { shieldRowHp } from '../../../shared/data/shields.js';
 import { isSeededCyberwareShape, seededInstallColumns } from '../../../shared/data/cyberwareInstall.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
-import { parseJsonObject } from '../../../shared/utils/rawObject.js';
-import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
+import { asObject, ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
+import { overlayAuthoritativeCharacterFields, restoreVitals } from '../../utils/characterOverlay.js';
 
 /**
  * #292: write the restored Humanity to the DB-verified owner row (inside the caller's transaction). Only called when
  * the restored world-state character is a non-null, non-array object; a valid value is set. Anything else removes
- * the key (absent = EMP x 10) only for `snapshot_version >= 4` envelopes (`exactRewind`); older snapshots leave the
- * stored Humanity untouched (#294). Unreadable `characters.data` is left unchanged.
+ * the key (absent = EMP x 10) only for `snapshot_version >= 4` envelopes; older snapshots leave the
+ * stored Humanity untouched (#294). HP, Death Save and the sheet areas follow (#487, `restoreVitals`); only version 5
+ * envelopes know the sheet areas, so an older one never clears them. Unreadable `characters.data` is left unchanged.
  */
-function restoreCharacterHumanity(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, exactRewind: boolean): void {
-  const humanity = Object.prototype.hasOwnProperty.call(wsCharacter, 'humanity') ? (wsCharacter as { humanity: unknown }).humanity : undefined;
-  if (!isValidHumanity(humanity) && !exactRewind) return;
-  let data: unknown;
-  try { data = JSON.parse(owner.data); } catch { return; }
-  if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
-  const record = data as Record<string, unknown>;
+function restoreCharacterSheet(db: ReturnType<DatabaseService['getDatabase']>, owner: { id: string; data: string }, wsCharacter: object, version: number): void {
+  const record = parseJsonObject(owner.data);
+  if (!record) return;
+  const humanity = ownValue(wsCharacter, 'humanity');
   if (isValidHumanity(humanity)) record.humanity = humanity;
-  else delete record.humanity;
+  else if (version >= 4) delete record.humanity;
+  restoreVitals(wsCharacter, record, version >= 5);
+  clampHp(wsCharacter);
   const json = JSON.stringify(record);
   if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
   db.prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?').run(json, new Date().toISOString(), owner.id);
+}
+
+/** A damaged envelope never leaves the world state with more HP than its maximum, as in the row (#487). */
+function clampHp(wsCharacter: object): void {
+  const hp = asObject(ownValue(wsCharacter, 'hp')) as { current?: unknown; max?: unknown } | null;
+  if (hp && typeof hp.current === 'number' && typeof hp.max === 'number') hp.current = Math.min(hp.current, hp.max);
 }
 
 const isCharacterObject = (v: unknown): v is object => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -292,7 +298,7 @@ export class SessionManager {
 
     const capturedAt = new Date().toISOString();
     const envelope: SnapshotEnvelope = {
-      snapshot_version: 4,
+      snapshot_version: 5,
       captured_at: capturedAt,
       world_state: worldState,
       session: sessionRow ?? null,
@@ -544,7 +550,7 @@ export class SessionManager {
 
         // #292: Humanity is authoritative in characters.data; restore it with the world state (pending rolls untouched).
         if (owner && isCharacterObject(envelope.world_state.character)) {
-          restoreCharacterHumanity(db, owner, envelope.world_state.character, envelope.snapshot_version >= 4);
+          restoreCharacterSheet(db, owner, envelope.world_state.character, envelope.snapshot_version);
         }
       });
       restoreTxn();
@@ -566,7 +572,7 @@ export class SessionManager {
       const db = this.db.getDatabase();
       db.transaction(() => {
         const owner = db.prepare('SELECT id, data FROM characters WHERE campaign_id = ?').get(snapshot.campaign_id) as { id: string; data: string } | undefined;
-        if (owner && isCharacterObject(worldState.character)) restoreCharacterHumanity(db, owner, worldState.character, false);
+        if (owner && isCharacterObject(worldState.character)) restoreCharacterSheet(db, owner, worldState.character, 1);
       })();
       await replaceJson(
         path.join(campaignDir, 'world-state.json'), // nosemgrep: path-join-resolve-traversal

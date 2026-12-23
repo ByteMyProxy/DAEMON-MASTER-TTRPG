@@ -15,7 +15,9 @@ import { statDisplay } from '@/lib/statDisplay';
 import { useInventoryRows } from '@/lib/useInventoryRows';
 import { inventoryArmorPenalty } from '@shared/combat/derivedStats';
 import { woundState } from '@shared/combat/rules';
-import { snapshotCreationLookup } from '../create/compliance';
+import { inventoryBodyEffects } from '@shared/data/bodyEffects';
+import { complianceCyberwareLookup, snapshotCreationLookup } from '../create/compliance';
+import { WoundTracker } from './WoundTracker';
 import { patronText } from '@shared/data/patron';
 import { CHARACTER_STATS } from '@shared/data/catalogGuards';
 
@@ -57,10 +59,14 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
   const catalogMap = useMemo(() => buildSkillCatalogMap(getSkills()), [catalogVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // #653: this character's own rows; switching characters shows the base values until the new rows arrive.
-  const { rows: armorRows } = useInventoryRows(characterId);
+  const { rows } = useInventoryRows(characterId);
   const armorPenalty = useMemo(
-    () => inventoryArmorPenalty(armorRows, snapshotCreationLookup()),
-    [armorRows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
+    () => inventoryArmorPenalty(rows, snapshotCreationLookup()),
+    [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const bodyEffects = useMemo(
+    () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
+    [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   async function handleUpgradeRoleAbility() {
@@ -107,7 +113,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
           <div className="grid grid-cols-5 gap-1.5">
             {CHARACTER_STATS.map((stat) => {
               // Effective value: armor penalty and wounds (#653), EMP lowered by Humanity (#471); base when it differs
-              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity });
+              const shown = statDisplay(stat, stats?.[stat], { armorPenalty, wound, humanity: character.humanity, body: bodyEffects.working });
               const value = shown.value ?? undefined;
               return (
                 <div key={stat as string} className="flex flex-col items-center border border-[#1a2a3a] py-2 px-1">
@@ -157,6 +163,7 @@ export function OverviewTab({ character, characterId }: OverviewTabProps) {
                 style={{ width: `${Math.min(100, hpPct)}%`, backgroundColor: hpBarColor, boxShadow: `0 0 6px ${hpBarColor}50` }}
               />
             </div>
+            <WoundTracker hp={hp} />
           </div>
         ) : (
           <p

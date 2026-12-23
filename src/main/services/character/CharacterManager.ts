@@ -5,13 +5,18 @@ import { validateCharacterData, formatValidationErrors, MAX_CHARACTER_DATA_LENGT
 import type { LibraryCharacter, CreateCharacterInput, UpdateCharacterInput, CyberpunkCharacter, CyberpunkRole, CharacterOrigin } from '../../../shared/types/character.js';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
+import { parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { creationProblems } from '../../../shared/data/creationRules.js';
 import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
+import { carriedDamage, derivedVitals, shiftHp, type Vitals } from '../../../shared/rules/derived.js';
+import { copySheetFields, SHEET_ERRORS, SHEET_FIELDS, type SheetPatch } from '../../../shared/data/sheetNotes.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
 const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
 /** What a sheet save cannot change: the purchases, how it was created (#484, #482, #486) and its patron (#483). */
 const CREATION_FIELDS = [...PURCHASE_FIELDS, 'creation_method', 'stat_rank', 'patron', 'kit_choices'] as const;
+/** #487: the sheet areas are written only by `updateSheet` and the Death Save is derived; the character PUT keeps the stored values like the creation fields. */
+const SERVER_FIELDS = [...CREATION_FIELDS, ...SHEET_FIELDS, 'death_save'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -35,6 +40,12 @@ function normalizeArmorShape(data: Record<string, unknown>): void {
     armorObj.body_name = armorObj.name;
     delete armorObj.name;
   }
+}
+
+/** Writes the derived maximum HP and Death Save (#487); a value that cannot be derived stays as stored (#252). */
+function applyVitals(data: CyberpunkCharacter, vitals: Vitals): void {
+  if (vitals.hpMax !== null) data.hp = shiftHp(data.hp, vitals.hpMax);
+  if (vitals.deathSave !== null) data.death_save = vitals.deathSave;
 }
 
 export class CharacterManager {
@@ -74,6 +85,10 @@ export class CharacterManager {
       throw new ValidationError(CREATION_ERRORS.RULES);
     }
 
+    // #487: only the sheet route records a maximum-HP override.
+    if (seedMoney === 'catalog') delete input.data.hp_max_override;
+    copySheetFields(input.data, input.data, false); // stored cleaned, as the sheet route does
+
     const origin = input.origin || null;
     const now = new Date().toISOString();
     const character: LibraryCharacter = {
@@ -105,9 +120,18 @@ export class CharacterManager {
           if (seeded.humanity !== undefined) character.data.humanity = seeded.humanity;
           // #483: so is what the patron paid.
           if (character.data.patron) character.data.patron.paid_eb = seeded.patronSpent;
-          this.db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?')
-            .run(JSON.stringify(character.data), character.id);
         }
+      }
+      // #487: a new character starts unhurt, with the maximum HP and Death Save of its BODY, WILL and implants. An
+      // export (`'payload'`) keeps the HP it was played with.
+      if (seedMoney === 'catalog') {
+        const vitals = derivedVitals(character.data, this.inventoryService.bodyEffects(character.id));
+        const sent = character.data.hp?.max;
+        if (sent !== undefined && vitals.hpMax !== null && sent !== vitals.hpMax) throw new ValidationError(SHEET_ERRORS.HP_MAX);
+        if (vitals.hpMax !== null) character.data.hp = { current: vitals.hpMax, max: vitals.hpMax };
+        applyVitals(character.data, vitals);
+        this.db.getDatabase().prepare('UPDATE characters SET data = ? WHERE id = ?')
+          .run(JSON.stringify(character.data), character.id);
       }
       // A promise here would settle after the commit, outside the transaction: fail loudly and roll back instead.
       const hookResult: unknown = options.afterInsert?.(character.id);
@@ -174,13 +198,30 @@ export class CharacterManager {
     const next = input.data as unknown as Record<string, unknown>;
     const stored = existing.data as unknown as Record<string, unknown>;
     normalizeArmorShape(stored);
-    for (const field of CREATION_FIELDS) {
+    for (const field of SERVER_FIELDS) {
       if (Object.hasOwn(stored, field)) next[field] = stored[field];
       else delete next[field];
     }
     for (const field of KEPT_FIELDS) {
       if (!Object.hasOwn(next, field) && Object.hasOwn(stored, field)) next[field] = stored[field];
     }
+    // #487: the maximum HP follows BODY and WILL. The client may leave it out, send the stored or the derived one; only
+    // the stored one when none can be derived.
+    const vitals = derivedVitals(input.data, this.inventoryService.bodyEffects(id));
+    const storedHp = existing.data.hp;
+    const sentMax = input.data.hp?.max;
+    if (sentMax !== undefined && sentMax !== storedHp?.max && sentMax !== vitals.hpMax) {
+      throw new ValidationError(SHEET_ERRORS.HP_MAX);
+    }
+    const hp = { ...storedHp, ...input.data.hp };
+    delete hp.carried_damage; // server-kept
+    // A maximum sent alone moves the stored HP like any other new maximum.
+    if (input.data.hp?.current === undefined && storedHp?.max !== undefined) hp.max = storedHp.max;
+    const carried = carriedDamage(storedHp);
+    if (carried > 0) hp.carried_damage = carried;
+    if (hp.current !== undefined && hp.max !== undefined) hp.current = Math.min(hp.current, hp.max);
+    if (hp.current !== undefined || hp.max !== undefined) input.data.hp = hp;
+    applyVitals(input.data, vitals);
     // The merge is no longer bounded by the request body limit.
     const json = JSON.stringify(input.data);
     if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
@@ -193,6 +234,26 @@ export class CharacterManager {
     if (result.changes === 0) throw new NotFoundError('Character');
 
     return { id, name: input.data.name, role: input.data.role, origin: existing.origin, created_at: existing.created_at, updated_at: now, data: input.data };
+  }
+
+  /**
+   * The player-kept sheet areas and the maximum-HP override (#487), for a library or a campaign character. One
+   * synchronous transaction. `campaignId` is for the route's world-state mirror only.
+   */
+  updateSheet(id: string, patch: SheetPatch): { campaignId: string | null } {
+    return this.db.getDatabase().transaction(() => {
+      const row = this.db.getDatabase().prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
+        .get(id) as { data: string; campaign_id: string | null } | undefined;
+      const data = row && parseJsonObject(row.data) as CyberpunkCharacter | null;
+      if (!row || !data) throw new NotFoundError('Character');
+      copySheetFields(patch, data, false);
+      if (Object.hasOwn(patch, 'hp_max_override')) applyVitals(data, derivedVitals(data, this.inventoryService.bodyEffects(id)));
+      const json = JSON.stringify(data);
+      if (json.length > MAX_CHARACTER_DATA_LENGTH) throw new ValidationError('Character data exceeds size limit');
+      this.db.getDatabase().prepare('UPDATE characters SET data = ?, updated_at = ? WHERE id = ?')
+        .run(json, new Date().toISOString(), id);
+      return { campaignId: row.campaign_id };
+    })();
   }
 
   async delete(id: string): Promise<void> {

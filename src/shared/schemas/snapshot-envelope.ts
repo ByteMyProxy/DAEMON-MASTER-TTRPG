@@ -2,7 +2,7 @@ export const SnapshotEnvelopeSchema = {
   type: 'object',
   required: ['snapshot_version', 'captured_at', 'world_state', 'messages'],
   properties: {
-    snapshot_version: { type: 'number', enum: [2, 3, 4] },
+    snapshot_version: { type: 'number', enum: [2, 3, 4, 5] },
     captured_at: { type: 'string' },
     world_state: { type: 'object' },
     session: { type: ['object', 'null'] },

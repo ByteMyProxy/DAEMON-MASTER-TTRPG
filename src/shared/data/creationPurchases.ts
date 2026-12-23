@@ -12,6 +12,7 @@ import { validCost } from './catalogGuards.js';
 import { catalogItemJson, exceedsItemDataCap } from './catalogItemJson.js';
 import { isShield } from './shields.js';
 import { seededInstallColumns, type CyberwareLookup } from './cyberwareInstall.js';
+import { statMinimumsMet } from './bodyEffects.js';
 import { unpricedKey } from './unpricedKey.js';
 import { ammoRoundsPerPurchase } from './ammoUnit.js';
 import { assertPurchasable } from './vehicles.js';
@@ -212,32 +213,23 @@ function resolveArmor(data: CyberpunkCharacter, lookup: CreationLookup, out: Res
   }
 }
 
-/**
- * #477 (R-S4, AS14): true when every STAT minimum of the row's derived rules is met by the payload's own `stats`
- * (own property, integer 1-20; anything else is unmet, #252). No rules or no `stat_min` is met.
- */
-function statMinMet(data: CyberpunkCharacter, name: string, installRules: CyberwareLookup | undefined): boolean {
-  const mins = installRules?.(name)?.stat_min;
-  if (mins === undefined || mins.length === 0) return true;
-  const stats = ownField(data, 'stats');
-  if (stats === null || typeof stats !== 'object' || Array.isArray(stats)) return false;
-  return mins.every(({ stat, min }) => {
-    const v = ownField(stats, stat);
-    return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 20 && v >= min;
-  });
-}
-
 function resolveCyberware(
   data: CyberpunkCharacter, lookup: CreationLookup, out: ResolvedPurchase[], installRules?: CyberwareLookup,
 ): void {
-  for (const cw of data.cyberware ?? []) {
-    if (typeof cw === 'string') continue;
+  const chosen = (data.cyberware ?? []).flatMap((cw) => {
+    if (typeof cw === 'string') return [];
+    const hit = lookup(`cyberware:${cw.name}`);
+    return [{ cw, match: hit && hit.catalogCategory === 'cyberware' ? hit.item : null }];
+  });
+  // #477 (R-S4, AS14), #487: the STAT minimums against the payload's own `stats`, BODY as raised by the other pieces.
+  const met = installRules
+    ? statMinimumsMet(chosen.map(({ cw, match }) => (match ? catalogName(match, cw.name) : '')), ownField(data, 'stats'), installRules)
+    : null;
+  for (const [i, { cw, match }] of chosen.entries()) {
     const key = `cyberware:${cw.name}`;
-    const hit = lookup(key);
-    const match = hit && hit.catalogCategory === 'cyberware' ? hit.item : null;
     // S4: the catalog row plus the allowlisted install fields; the client's humanity_cost/type are never stored.
     // #477 (R-S4): a catalog row whose STAT minimum the payload's stats do not meet is bought but seeded uninstalled.
-    const statUnmet = match !== null && !statMinMet(data, catalogName(match, cw.name), installRules);
+    const statUnmet = match !== null && met !== null && !met[i];
     const install = statUnmet ? {} : cyberwareInstallFields(cw);
     const itemJson = match
       ? JSON.stringify({ ...parsed(catalogItemJson(match)), ...install })

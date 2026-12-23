@@ -98,7 +98,7 @@ describe('destroyed / medical-grade state across snapshots and assignment (#293)
     flaggedEyes();
     const snap = await sessionManager.saveSnapshot(campaignId, 'condition-version');
     const written = JSON.parse(await fsp.readFile(path.join(root, snap.data_path), 'utf8'));
-    expect(written.snapshot_version).toBe(4);
+    expect(written.snapshot_version).toBe(5);
     expect(new Ajv().compile(SnapshotEnvelopeSchema)(written)).toBe(true);
   });
 

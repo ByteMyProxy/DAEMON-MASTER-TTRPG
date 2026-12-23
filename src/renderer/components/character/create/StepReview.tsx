@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { CreationBudgets } from './CreationBudgets';
 import { withKit } from './kitState';
 import {
+  creationBodyEffects,
   getDerivedValues,
   computeEquipmentBudget,
   startingMoney,
@@ -49,7 +50,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
   const snapshotVersion = useCatalogStore((s) => s.snapshotVersion);
   const state = useMemo(() => withKit(wizard), [wizard, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const stats = state.character.stats ?? {};
-  const derived = useMemo(() => getDerivedValues(stats), [stats]);
+  const derived = useMemo(() => getDerivedValues(stats, creationBodyEffects(state)), [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const budget = useMemo(() => computeEquipmentBudget(wizard), [wizard, snapshotVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const skills = state.character.skills ?? [];
@@ -176,7 +177,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
           <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">HP:</span>{' '}
-            <span className="font-medium">{state.character.hp?.max ?? derived.hp}</span>
+            <span className="font-medium">{derived.hp}</span>
           </div>
           <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">Seriously Wounded:</span>{' '}
@@ -185,7 +186,7 @@ export function StepReview({ state: wizard, dispatch, warnings }: StepProps) {
           <div className="bg-surface rounded-none px-2 py-1.5">
             <span className="text-text-muted text-xs">Death Save:</span>{' '}
             <span className="font-medium">
-              {state.character.death_save ?? derived.deathSave}
+              {derived.deathSave}
             </span>
           </div>
           <div className="bg-surface rounded-none px-2 py-1.5">

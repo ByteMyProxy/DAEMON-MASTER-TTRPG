@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import { apiClient } from '@/lib/api';
 
-/** The inventory row fields the read-only consumers use (Overview penalty, Cyberdeck tab, jack-in deck list). */
+/** The inventory row fields the read-only consumers use (Overview and Status, Cyberdeck tab, jack-in deck list). */
 export interface InventoryRow {
+  id: string;
   item_key: string;
   item_name: string;
   item_category: string;
   item_data: string;
   equipped: number;
+  quantity: number;
+  slot: string | null;
+  acquired_at?: string;
 }
 
 export type InventoryRowsStatus = 'idle' | 'loading' | 'ready' | 'failed';

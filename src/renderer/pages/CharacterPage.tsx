@@ -10,6 +10,7 @@ import { useWindowManagerStore } from '@/state/windowManagerStore';
 import { useWindowContext } from '@/components/layout/WindowFrame';
 import { useGMContextStore } from '@/state/gmContextStore';
 import { useInventoryStore } from '@/state/inventoryStore';
+import { useFollowCombatStatus } from '@/lib/useFollowCombatStatus';
 import { DeleteConfirmDialog } from '@/components/dashboard/DeleteConfirmDialog';
 import { CharacterEmptyState } from '@/components/character/CharacterEmptyState';
 import { CharacterSheet } from '@/components/character/CharacterSheet';
@@ -145,9 +146,10 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
   }, [activeCharacter, inventoryItems, registerContext, unregisterContext]);
 
   // #292: install and therapy change Humanity on the server; refetch the character shown.
-  const refreshCampaignCharacter = useCallback(() => {
-    if (selectedCampaignId) void fetchCharacter(selectedCampaignId);
+  const refreshCampaignCharacter = useCallback(async () => {
+    if (selectedCampaignId) await fetchCharacter(selectedCampaignId);
   }, [selectedCampaignId, fetchCharacter]);
+  useFollowCombatStatus(selectedCampaignId);
   const refreshLibraryCharacter = useCallback(async () => {
     const id = selectedLibraryChar?.id;
     if (!id) return;
@@ -298,7 +300,7 @@ export function CharacterPage({ defaultTab, campaignId: initialCampaignId }: Cha
           <CharacterSheet
             character={selectedLibraryChar!.data}
             characterId={selectedLibraryChar!.id}
-            onCharacterChanged={() => void refreshLibraryCharacter()}
+            onCharacterChanged={refreshLibraryCharacter}
           />
         </CoreGate>
       )}

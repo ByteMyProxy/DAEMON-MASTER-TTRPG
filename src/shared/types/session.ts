@@ -1,3 +1,4 @@
+import type { ReputationEvent } from './reputation.js';
 import type { CyberpunkCharacter } from './character.js';
 import type { NetrunState } from './netrun.js';
 import type { MissionState } from './mission.js';
@@ -50,7 +51,7 @@ export interface SnapshotNpcState {
 }
 
 export interface SnapshotEnvelope {
-  snapshot_version: 2 | 3 | 4;
+  snapshot_version: 2 | 3 | 4 | 5;
   captured_at: string;
   world_state: WorldState;
   session: Session | null;
@@ -105,6 +106,8 @@ export interface WorldStateFact {
 export interface ReputationState {
   base: number;
   faction_modifiers?: Record<string, number>;
+  /** What changed the character's Reputation (#487), oldest first, the newest `REPUTATION_EVENTS_MAX` kept. */
+  events?: ReputationEvent[];
 }
 
 export interface CorpoHeatState {

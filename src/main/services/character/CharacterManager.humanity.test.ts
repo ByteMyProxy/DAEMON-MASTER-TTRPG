@@ -19,7 +19,6 @@ const makeChar = (humanity?: number): CyberpunkCharacter => ({
   name: 'Sheet',
   role: 'Solo',
   ...legalBuild({ BODY: 5, EMP: 6 }),
-  hp: { current: 25, max: 25 },
   cyberware: [], gear: [], weapons: [],
   ...(humanity === undefined ? {} : { humanity }),
 });

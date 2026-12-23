@@ -10,7 +10,8 @@ import type { CyberpunkCharacter } from '../../../shared/types/character.js';
 import DOMPurify from 'isomorphic-dompurify';
 import type { InventoryService } from '../inventory/InventoryService.js';
 import { getDataDir } from '../../utils/dataDir.js';
-import { overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
+import { mirrorVitals, overlayAuthoritativeCharacterFields } from '../../utils/characterOverlay.js';
+import { ownValue, parseJsonObject } from '../../../shared/utils/rawObject.js';
 import { isValidHumanity } from '../../../shared/rules/humanity.js';
 
 export class CampaignManager {
@@ -386,11 +387,12 @@ export class CampaignManager {
   }
 
   /**
-   * Mirror the campaign character's authoritative Humanity (`characters.data`) into world-state.json (#292).
+   * Mirror the campaign character's authoritative Humanity (#292), maximum HP, Death Save and sheet areas (#487) from
+   * `characters.data` into world-state.json. Current HP belongs to the world state: only the maximum moves it.
    * Called after the DB commit. The DB is read INSIDE the synchronous updater, i.e. after every earlier queued
    * update of this file, so the file always gets the latest committed value. Invalid or absent -> key removed.
    */
-  async mirrorCharacterHumanity(campaignId: string): Promise<void> {
+  async mirrorCharacterSheet(campaignId: string): Promise<void> {
     const wsPath = path.join(this.dataDir, 'campaigns', campaignId, 'world-state.json'); // nosemgrep: path-join-resolve-traversal -- campaignId comes from the DB-verified characters row; validatePath() below enforces path confinement
     validatePath(wsPath, this.dataDir);
     await updateJson<WorldState>(
@@ -400,16 +402,11 @@ export class CampaignManager {
           .prepare('SELECT data FROM characters WHERE campaign_id = ?')
           .get(campaignId) as { data: string } | undefined;
         if (!state.character || !row) return state;
-        let humanity: unknown;
-        try {
-          const data: unknown = JSON.parse(row.data);
-          humanity = data !== null && typeof data === 'object' && !Array.isArray(data)
-            && Object.prototype.hasOwnProperty.call(data, 'humanity') ? (data as { humanity: unknown }).humanity : undefined;
-        } catch {
-          humanity = undefined;
-        }
+        const data = parseJsonObject(row.data);
+        const humanity = ownValue(data, 'humanity');
         if (isValidHumanity(humanity)) state.character.humanity = humanity;
         else delete state.character.humanity;
+        if (data) mirrorVitals(data, state.character);
         return state;
       },
       CampaignManager.DEFAULT_WORLD_STATE,

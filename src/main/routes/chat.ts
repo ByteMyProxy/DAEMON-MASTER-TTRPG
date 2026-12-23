@@ -414,11 +414,14 @@ router.post('/:campaignId/message', async (req: Request, res: Response, next: Ne
         ...character,
         ...(liveBalance !== null ? { money: liveBalance } : {}),
         role_ability_name: roleAbilityName(character.role),
+        // #487: bookkeeping for a changed maximum, not HP the GM can use
+        hp: character.hp && { ...character.hp, carried_damage: undefined },
         // #483: rebuilt the same way (undefined: no key)
         patron: patronForGM(character.patron),
       },
       inventory: inventoryCompact,
-      reputation,
+      // #487: the event log is for the sheet; the GM reads the resulting values
+      reputation: reputation && { ...reputation, events: undefined },
       ...(npcContext.length > 0        ? { npcs: npcContext }               : {}),
       ...(activeNpcContexts.length > 0 ? { active_npcs: activeNpcContexts } : {}),
       ...(architectureList.length > 0  ? { net_architectures: architectureList } : {}),

@@ -1,24 +1,32 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { useInventoryStore } from '@/state/inventoryStore';
 import { useWindowManagerStore } from '@/state/windowManagerStore';
+import { useCampaignStore } from '@/state/campaignStore';
+import { useCatalogStore } from '@/state/catalogStore';
+import { useReputationStore } from '@/state/reputationStore';
+import { useInventoryRows } from '@/lib/useInventoryRows';
 import type { CyberpunkCharacter } from '@shared/types/character';
+import type { ReputationEvent } from '@shared/types/reputation';
+import { deathSavePenalty } from '@shared/combat/rules';
+import { inventoryBodyEffects } from '@shared/data/bodyEffects';
+import { derivedVitals } from '@shared/rules/derived';
+import { complianceCyberwareLookup } from '../create/compliance';
+import { SheetNotes } from './SheetNotes';
+import { WoundTracker } from './WoundTracker';
 import { ScanPanel, SectionLabel } from '@/components/ui/scan-panel';
 
 interface StatusTabProps {
   character: CyberpunkCharacter;
   characterId?: string;
+  campaignId?: string;
+  /** Re-reads the character after a sheet change; absent = the sheet areas are read-only here. */
+  onSheetSaved?: () => void | Promise<void>;
 }
 
-/** Color-scales death save urgency against BODY stat. */
-function deathSaveColor(value: number, body: number): string {
-  if (value === 0) return '#00f0ff';
-  if (value >= 6 || (body > 0 && value / body >= 0.75)) return '#f03a47';
-  if (value >= 3 || (body > 0 && value / body >= 0.4)) return '#ffb627';
-  return '#5ba4d8';
-}
+const ID_TEXT = 'text-[10px] tracking-[0.14em] uppercase text-[#2a4a5a]';
 
-export function StatusTab({ character, characterId }: StatusTabProps) {
+export function StatusTab({ character, characterId, campaignId, onSheetSaved }: StatusTabProps) {
   const { balance, refreshBalance } = useInventoryStore();
   const openWindow = useWindowManagerStore((s) => s.openWindow);
   const injuries = character.critical_injuries;
@@ -29,13 +37,31 @@ export function StatusTab({ character, characterId }: StatusTabProps) {
     if (characterId) refreshBalance(characterId);
   }, [characterId, refreshBalance]);
 
-  const deathSave = character.death_save ?? 0;
-  const body = character.stats?.BODY ?? 0;
-  const dsColor = deathSaveColor(deathSave, body);
+  const catalogVersion = useCatalogStore((s) => s.snapshotVersion);
+  const { rows, status: rowsStatus } = useInventoryRows(characterId);
+  const bodyEffects = useMemo(
+    () => inventoryBodyEffects(rows, complianceCyberwareLookup()),
+    [rows, catalogVersion], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  // The Death Save as Combat rolls it: BODY with its working implants. Until the inventory is read: the stored one.
+  const rowsKnown = rowsStatus === 'ready' || rowsStatus === 'idle';
+  const deathSave = (rowsKnown ? derivedVitals(character, bodyEffects).deathSave : null) ?? character.death_save ?? null;
+  const penalty = deathSavePenalty(character.death_save_penalty, injuries ?? []);
+  const fashionRows = rows.filter((r) => r.item_category === 'fashion');
+  const activeCampaignId = useCampaignStore((s) => s.activeCampaign?.id);
+  const reputation = useReputationStore((s) => s.status);
   const ebAmount = (characterId ? (balance ?? character.money ?? 0) : character.money ?? 0);
 
   return (
     <div className="space-y-2 pt-3">
+
+      {/* Wound tracker (#487) */}
+      <ScanPanel>
+        <SectionLabel label="Wound State" />
+        <div className="px-3 py-2">
+          {character.hp ? <WoundTracker hp={character.hp} showHp /> : <p className={ID_TEXT}>No HP data</p>}
+        </div>
+      </ScanPanel>
 
       {/* Critical Injuries */}
       <ScanPanel>
@@ -142,11 +168,15 @@ export function StatusTab({ character, characterId }: StatusTabProps) {
           <SectionLabel label="Death Save" />
           <div className="px-3 py-2">
             <span
-              className="text-2xl font-bold tabular-nums"
-              style={{ color: dsColor, fontFamily: "'JetBrains Mono', monospace" }}
+              className="text-2xl font-bold tabular-nums text-[#a8c4d4]"
+              style={{ fontFamily: "'JetBrains Mono', monospace" }}
             >
-              {deathSave}
+              {deathSave ?? '—'}
             </span>
+            <p className="text-[10px] text-[#5a8a9a]">
+              {deathSave === null ? 'BODY unknown' : `Roll 1d10${penalty > 0 ? ` + ${penalty}` : ''} under ${deathSave}`}
+            </p>
+            <p className={`text-[10px] ${penalty > 0 ? 'text-[#ffb627]' : 'text-[#5a8a9a]'}`}>Death Save Penalty: {penalty}</p>
           </div>
         </ScanPanel>
 
@@ -201,6 +231,63 @@ export function StatusTab({ character, characterId }: StatusTabProps) {
         )}
       </div>
 
+      {/* Addictions, housing, Lifestyle, rent and the maximum-HP override (#487) */}
+      <SheetNotes character={character} characterId={characterId} onSaved={onSheetSaved} />
+
+      {/* Fashion: the inventory rows; the creation list only without an inventory character */}
+      <ScanPanel>
+        <SectionLabel label="Fashion" />
+        <div className="px-3 py-2">
+          {characterId ? (
+            <FashionList
+              empty={rowsStatus === 'loading' ? 'Loading' : rowsStatus === 'failed' ? 'Could not read the inventory' : 'None'}
+              items={fashionRows.map((r) => ({ key: r.id, text: `${r.item_name}${r.quantity > 1 ? ` x${r.quantity}` : ''}${r.equipped === 1 ? ' (worn)' : ''}` }))}
+            />
+          ) : (
+            <FashionList empty="None" items={(character.fashion ?? []).map((f, i) => ({ key: String(i), text: typeof f === 'string' ? f : f.name }))} />
+          )}
+        </div>
+      </ScanPanel>
+
+      {/* Reputation events: the store holds the active campaign only */}
+      {campaignId && (
+        <ScanPanel>
+          <SectionLabel label="Reputation Events" />
+          <div className="px-3 py-2">
+            {campaignId !== activeCampaignId ? (
+              <p className={ID_TEXT}>Activate this campaign to see its Reputation</p>
+            ) : (
+              <ReputationEvents events={reputation?.events} />
+            )}
+          </div>
+        </ScanPanel>
+      )}
+
     </div>
+  );
+}
+
+function FashionList({ items, empty }: { items: { key: string; text: string }[]; empty: string }) {
+  if (items.length === 0) return <p className={ID_TEXT}>{empty}</p>;
+  return (
+    <ul className="text-xs text-[#a8c4d4] space-y-0.5">
+      {items.map((i) => <li key={i.key}>{i.text}</li>)}
+    </ul>
+  );
+}
+
+function ReputationEvents({ events }: { events: readonly ReputationEvent[] | undefined }) {
+  if (!events) return <p className={ID_TEXT}>Reputation not loaded</p>;
+  if (events.length === 0) return <p className={ID_TEXT}>None yet</p>;
+  return (
+    <ul className="text-xs text-[#a8c4d4] space-y-0.5 max-h-48 overflow-y-auto">
+      {[...events].reverse().map((e, i) => (
+        <li key={`${e.at}-${i}`}>
+          <span className="tabular-nums text-[#5a8a9a]">{e.at.slice(0, 10)}</span>{' '}
+          <span className="tabular-nums font-bold">{e.amount > 0 ? `+${e.amount}` : e.amount}</span>{' '}
+          {e.faction ? `${e.faction}: ` : ''}{e.reason}
+        </li>
+      ))}
+    </ul>
   );
 }

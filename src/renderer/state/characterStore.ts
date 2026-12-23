@@ -21,6 +21,9 @@ interface CharacterState {
   applyCharacterFieldDelta: (field: string, delta: number) => void;
 }
 
+/** The newest `fetchCharacter`: a later call or `clear` makes older answers stale, so a left campaign never shows. */
+let latestFetch = 0;
+
 export const useCharacterStore = create<CharacterState>((set) => ({
   characters: [],
   activeCharacter: null,
@@ -44,6 +47,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
       set({ error: 'Invalid campaign ID format', loading: false });
       return;
     }
+    const mine = ++latestFetch;
     set({ loading: true, error: null });
     try {
       const data = await apiClient.get<{
@@ -51,6 +55,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         source_character_id: string | null;
         campaign_character_id: string | null;
       }>(`/api/game/character/${encodeURIComponent(campaignId)}`);
+      if (mine !== latestFetch) return;
       set({
         activeCharacter: data.character,
         sourceCharacterId: data.source_character_id ?? null,
@@ -58,6 +63,7 @@ export const useCharacterStore = create<CharacterState>((set) => ({
         loading: false,
       });
     } catch (err) {
+      if (mine !== latestFetch) return;
       set({ error: err instanceof Error ? err.message : 'Failed to fetch character', loading: false });
     }
   },
@@ -136,12 +142,10 @@ export const useCharacterStore = create<CharacterState>((set) => ({
     }
   },
 
-  clear: () => set({
-    activeCharacter: null,
-    sourceCharacterId: null,
-    campaignCharacterId: null,
-    error: null,
-  }),
+  clear: () => {
+    latestFetch++;
+    set({ activeCharacter: null, sourceCharacterId: null, campaignCharacterId: null, loading: false, error: null });
+  },
 
   applyCharacterFieldDelta: (field, delta) =>
     set((s) => {

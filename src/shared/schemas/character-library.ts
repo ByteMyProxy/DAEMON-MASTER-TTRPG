@@ -5,6 +5,8 @@ import { STAT_RANKS } from '../data/creationRules.js';
 import { KIT_PARTS } from '../data/roleKits.js';
 import { PATRON_KINDS, PATRON_NAME_MAX } from '../data/patron.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
+import { SHEET_FIELDS, SHEET_LIMITS } from '../data/sheetNotes.js';
+import { HP_MAX_LIMIT } from '../rules/derived.js';
 
 // Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
 
@@ -144,10 +146,11 @@ export const LibraryCharacterSchema = {
     hp: {
       type: 'object' as const,
       properties: {
-        current: { type: 'number' as const, minimum: -10, maximum: 100 },
-        max: { type: 'number' as const, minimum: 0, maximum: 100 }
+        current: { type: 'number' as const, minimum: -10, maximum: HP_MAX_LIMIT },
+        max: { type: 'number' as const, minimum: 0, maximum: HP_MAX_LIMIT },
+        carried_damage: { type: 'integer' as const, minimum: 1, maximum: HP_MAX_LIMIT }
       },
-      maxProperties: 2,
+      maxProperties: 3,
       additionalProperties: false
     },
     skills: { type: 'array' as const, maxItems: 100, items: skillItemSchema },
@@ -182,22 +185,39 @@ export const LibraryCharacterSchema = {
     money: { type: 'number' as const, minimum: 0, maximum: MAX_CHARACTER_MONEY },
     lifepath: { type: 'string' as const, maxLength: 5000 },
     humanity: { type: 'number' as const, minimum: -100, maximum: 100 },
-    // Death Save threshold = BODY, which can reach 14 (Implanted Linear Frame; "cannot increase to 15")
-    death_save: { type: 'number' as const, minimum: 0, maximum: 14 },
+    // Death Save threshold = BODY with implants (#487); a STAT is at most 20 here
+    death_save: { type: 'number' as const, minimum: 0, maximum: 20 },
     death_save_penalty: { type: 'integer' as const, minimum: 0, maximum: 50 },
     stabilized: { type: 'boolean' as const },
     ip: { type: 'number' as const, minimum: 0, maximum: 10000 },
     wounds: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     conditions: { type: 'array' as const, maxItems: 50, items: { type: 'string' as const, maxLength: 200 } },
     critical_injuries: { type: 'array' as const, maxItems: 50, items: criticalInjuryItemSchema },
-    role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 }
+    role_ability_rank: { type: 'number' as const, minimum: 1, maximum: 10 },
+    // #487: the player-kept sheet areas and the GM's maximum-HP override
+    addictions: { type: 'array' as const, maxItems: SHEET_LIMITS.addictions, items: { type: 'string' as const, maxLength: SHEET_LIMITS.text } },
+    housing: { type: 'string' as const, maxLength: SHEET_LIMITS.text },
+    lifestyle: { type: 'string' as const, maxLength: SHEET_LIMITS.text },
+    rent_due_eb: { type: 'integer' as const, minimum: 0, maximum: SHEET_LIMITS.rent },
+    hp_max_override: { type: 'integer' as const, minimum: 1, maximum: SHEET_LIMITS.hpMax }
   },
   additionalProperties: false,
-  maxProperties: 25
+  maxProperties: 35
+};
+
+/** Body of `PATCH /api/characters/:id/sheet` (#487): at least one sheet field; null clears it. */
+const nullable = <T extends { type: string }>(schema: T) => ({ anyOf: [schema, { type: 'null' as const }] });
+const sheetProperties = LibraryCharacterSchema.properties;
+export const SheetPatchSchema = {
+  type: 'object' as const,
+  minProperties: 1,
+  properties: Object.fromEntries(SHEET_FIELDS.map((f) => [f, nullable(sheetProperties[f])])),
+  additionalProperties: false
 };
 
 const ajv = new Ajv();
 export const validateCharacterData = ajv.compile(LibraryCharacterSchema);
+export const validateSheetPatch = ajv.compile(SheetPatchSchema);
 
 /**
  * Format Ajv validation errors into a human-readable summary.

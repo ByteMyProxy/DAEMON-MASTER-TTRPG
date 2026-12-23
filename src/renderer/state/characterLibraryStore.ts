@@ -4,10 +4,12 @@ import { CREATION_ERRORS } from '@shared/schemas/moneyLimits';
 import { VEHICLE_ERRORS } from '@shared/data/vehicles';
 import { UNKNOWN_SHIELD_ERROR } from '@shared/data/creationPurchases';
 import type { LibraryCharacter, CyberpunkCharacter } from '@shared/types/character';
+import { SHEET_ERRORS } from '@shared/data/sheetNotes';
 
 /** #473/#476 (C4): fixed server texts a refused create shows as is (a Set of known texts; never a server message). */
 const CREATE_REFUSALS: ReadonlySet<string> = new Set([
   CREATION_ERRORS.BUDGET, CREATION_ERRORS.TOO_MANY_ITEMS, CREATION_ERRORS.RULES, CREATION_ERRORS.PATRON, CREATION_ERRORS.KIT,
+  SHEET_ERRORS.HP_MAX,
   UNKNOWN_SHIELD_ERROR, VEHICLE_ERRORS.PER_ROOM,
 ]);
 

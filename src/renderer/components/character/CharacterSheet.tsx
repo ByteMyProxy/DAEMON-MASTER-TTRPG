@@ -19,7 +19,7 @@ interface CharacterSheetProps {
   campaignId?: string;
   defaultTab?: string;
   /** Refetch the character after a Humanity change (cyberware install, therapy; #292). */
-  onCharacterChanged?: () => void;
+  onCharacterChanged?: () => void | Promise<void>;
   /** False hides Humanity Loss install and therapy (campaign view without a campaign character row; #292). */
   hlActionsEnabled?: boolean;
 }
@@ -132,7 +132,13 @@ export function CharacterSheet({ character, characterId, campaignId, defaultTab,
           </TabsContent>
         )}
         <TabsContent value="status">
-          <StatusTab character={character} characterId={characterId} />
+          <StatusTab
+            key={characterId}
+            character={character}
+            characterId={characterId}
+            campaignId={campaignId}
+            onSheetSaved={hlActionsEnabled === false ? undefined : onCharacterChanged}
+          />
         </TabsContent>
         {characterId && (
           <TabsContent value="market">

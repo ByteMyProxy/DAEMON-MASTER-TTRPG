@@ -15,7 +15,6 @@ const validCharacter = {
   name: 'V',
   role: 'Solo',
   ...legalBuild({ BODY: 7, EMP: 5 }),
-  hp: { current: 40, max: 40 },
   cyberware: [],
   gear: [],
   weapons: [],
@@ -126,14 +125,11 @@ describe('Character Library API - combat fields (#259)', () => {
   const create = (data: Record<string, unknown>) =>
     request(app).post('/api/characters').send({ data: { ...validCharacter, ...data } });
 
-  it('accepts death_save 14 (BODY can reach 14)', async () => {
+  it('takes the Death Save from BODY, whatever the client sends (#487)', async () => {
     const res = await create({ name: 'DS14', death_save: 14 });
     expect(res.status).toBe(201);
-    expect(res.body.data.death_save).toBe(14);
-  });
-
-  it('rejects death_save 15', async () => {
-    expect((await create({ name: 'DS15', death_save: 15 })).status).toBe(400);
+    expect(res.body.data.death_save).toBe(res.body.data.stats.BODY);
+    expect((await create({ name: 'DS21', death_save: 21 })).status).toBe(400);
   });
 
   it('accepts death_save_penalty 0-50 integers, rejects 51 and 1.5', async () => {
