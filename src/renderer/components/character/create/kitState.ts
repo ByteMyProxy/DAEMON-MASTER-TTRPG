@@ -15,6 +15,7 @@ import { isPatronInstall } from '@shared/data/patron';
 import { isShield } from '@shared/data/shields';
 import type { CharacterArmor, CharacterCyberware, GearItem } from '@shared/types/character';
 import type { Cyberware } from '@shared/types/gamedata';
+import { hostKey } from './cyberwareLimbs';
 import { parseDiceExpression } from './diceUtils';
 import { programSlots } from './slotCount';
 import { activeGuidedMethod, type WizardState } from './wizardState';
@@ -154,8 +155,6 @@ export function withKit(state: WizardState): WizardState {
   };
 }
 
-/** The `installed_in` key a foundation gives its options. */
-const hostKey = (c: CharacterCyberware): string => (c.location ? `${c.name}:${c.location}` : c.name);
 /** Foundations worn on a side: eyes and limbs. */
 const isSided = (row: Cyberware): boolean =>
   !!row.foundational && (row.type === 'cyberoptics' || limbKindOf(row.name) !== undefined || (row.max_per_character ?? 0) >= 2);

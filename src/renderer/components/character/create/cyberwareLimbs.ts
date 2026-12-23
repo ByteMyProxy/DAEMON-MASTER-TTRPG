@@ -24,6 +24,9 @@ export const BORGWARE_NEEDS_TEXT = 'Needs other cyberware first';
 /** Upper bound on the re-key lists a wizard action carries (the reducer also caps them). */
 export const REKEY_MAX = 20;
 
+/** The `installed_in` key a foundation gives its options. */
+export const hostKey = (c: CharacterCyberware): string => (c.location ? `${c.name}:${c.location}` : c.name);
+
 /** `installed_in` key of the natural limb of a kind on a side. */
 export function naturalLimbKey(kind: LimbKind, side: Side): string {
   return `natural-${kind}:${side}`;
@@ -150,7 +153,7 @@ export function cyberwarePrereqProblems(state: WizardState, lookup: CyberwareLoo
   for (const c of entries) {
     const r = lookup(c.name);
     if (limbKindOf(c.name) === undefined && r?.foundational !== true && r?.chipware_socket !== true) continue;
-    const key = c.location ? `${c.name}:${c.location}` : c.name;
+    const key = hostKey(c);
     capacity.set(key, (capacity.get(key) ?? 0) + foundationCapacity(r ?? { name: c.name }));
   }
   for (const [key, slots] of capacity) {

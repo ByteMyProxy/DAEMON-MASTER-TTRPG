@@ -46,3 +46,40 @@ it('an assign or unassign that settles after the player moved on leaves the show
     }
   }
 });
+
+it('an assign or unassign answer still counts when the same campaign was read meanwhile', async () => {
+  const store = useCharacterStore.getState();
+  const answer = (name: string | null) => ({ character: name && { name }, source_character_id: null, campaign_character_id: null });
+  let onServer: string | null = null;
+  vi.mocked(apiClient.get).mockImplementation(async () => answer(onServer) as never);
+  for (const [act, after] of [[() => store.assignCharacter(A, A), '[EXAMPLE] A'], [() => store.unassignCharacter(A), null]] as const) {
+    let settle: () => void = () => {};
+    vi.mocked(apiClient.post).mockImplementation(() => new Promise((ok) => { settle = () => { onServer = after; ok({}); }; }) as never);
+    const change = act();
+    await store.fetchCharacter(A);
+    settle();
+    await change;
+    expect(useCharacterStore.getState()).toMatchObject({ activeCharacter: after && { name: after }, loading: false });
+  }
+});
+
+it('a refused assign to another campaign keeps the read it overtook out; of two changes the later one counts', async () => {
+  const store = useCharacterStore.getState();
+  store.clear();
+  const gets: Array<(v: unknown) => void> = [];
+  vi.mocked(apiClient.get).mockImplementation(() => new Promise((r) => { gets.push(r as never); }));
+  const late = { character: { name: '[EXAMPLE] late' }, source_character_id: null, campaign_character_id: null };
+  vi.mocked(apiClient.post).mockRejectedValueOnce(new Error('x'));
+  const read = store.fetchCharacter(B);
+  await store.assignCharacter(A, A).catch(() => {});
+  gets[0](late);
+  await read;
+  expect(useCharacterStore.getState()).toMatchObject({ activeCharacter: null, loading: false });
+  vi.mocked(apiClient.post).mockResolvedValue({});
+  const assign = store.assignCharacter(A, A);
+  await vi.waitFor(() => expect(gets).toHaveLength(2));
+  await store.unassignCharacter(A);
+  gets[1](late);
+  await assign;
+  expect(useCharacterStore.getState()).toMatchObject({ activeCharacter: null, loading: false });
+});
