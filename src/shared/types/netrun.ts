@@ -55,6 +55,7 @@ export interface ActiveProgram {
   rez?: { current: number; max: number } | null;  // Boosters/Defenders track REZ; null for Attackers
   slots?: number;             // 1 for programs, 2 for Black ICE, varies for hardware
   status?: 'ready' | 'rezzed' | 'deactivated' | 'derezzed' | 'spent' | 'destroyed';
+  used_this_run?: boolean;    // a once-per-Netrun copy that was used (Core PDF p.204)
   used_this_round?: boolean;  // a Booster or Defender activated this Round (Core PDF p.202: once per Round and copy)
 }
 

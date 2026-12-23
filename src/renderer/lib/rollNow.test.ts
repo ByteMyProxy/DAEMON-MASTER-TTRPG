@@ -130,6 +130,18 @@ describe('planRollNow (#471)', () => {
     }
   });
 
+  it('#564: an Interface request sends the one ability its label names, so the server adds its Boosters', () => {
+    const runner = { ...CHAR, role: 'Netrunner' } as RollNowCharacter;
+    const body = (label: string, char = runner, skill = 'Interface') => {
+      const plan = planRollNow(req(JSON.stringify({ label, skill })), char, MAP);
+      if (plan.kind !== 'role') throw new Error('expected role');
+      return rollNowBody(plan, 'c1');
+    };
+    expect(body('Pathfinder check').interface_ability).toBe('pathfinder');
+    expect(body('Interface check')).not.toHaveProperty('interface_ability');
+    expect(body('Cloak check', CHAR, 'Combat Awareness')).not.toHaveProperty('interface_ability');
+  });
+
   it('the pre-#479 Solo ability name is an unknown skill', () => {
     expect(planRollNow(req('{"label":"[EXAMPLE] Sense","skill":"Combat Sense"}'), CHAR, MAP))
       .toEqual({ kind: 'refused', error: ROLL_NOW_ERRORS.UNKNOWN_SKILL });

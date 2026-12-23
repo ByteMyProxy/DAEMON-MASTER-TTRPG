@@ -1,3 +1,5 @@
+import { boosterTerms } from '../../../shared/netrunning/programEffects.js';
+import type { InterfaceAbility } from '../../../shared/netrunning/programEffects.js';
 import path from 'path';
 import Ajv from 'ajv';
 import { CampaignManager } from '../campaign/CampaignManager.js';
@@ -1629,14 +1631,18 @@ export class CombatService {
    */
   async characterRoll(
     campaignId: string,
-    opts: ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true })
+    opts: ({ statName: CprStat; roleAbility?: undefined } | { statName?: undefined; roleAbility: true; interfaceAbility?: InterfaceAbility })
       & { skill: number; dv?: number; terms: readonly RollModifier[] },
     rng?: RngFn,
   ): Promise<SkillRollResponse> {
     await this.validateCampaign(campaignId);
     const state = await readJson<WorldState>(this.getWorldStatePath(campaignId), DEFAULT_WORLD_STATE, this.dataDir);
     if (opts.roleAbility) {
-      return resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(state), ...opts.terms]), opts.dv, rng);
+      // #564: the Rezzed Boosters of the active run on that Interface Ability (Core PDF p.204)
+      const boosts = opts.interfaceAbility !== undefined && state.netrun_state?.active
+        ? boosterTerms(state.netrun_state.programs, opts.interfaceAbility, (name) => this.gameDataService.getProgramByName(name))
+        : [];
+      return resolveSkillRoll(0, opts.skill, combineTerms([...this.woundTerms(state), ...boosts, ...opts.terms]), opts.dv, rng);
     }
     if (!state.character) throw new ValidationError(ENCOUNTER_ERRORS.NO_CHARACTER);
     const hp = this.getCharacterHp(state);

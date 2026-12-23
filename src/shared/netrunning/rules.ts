@@ -23,6 +23,8 @@ export const NETRUN_ERRORS = {
   PROGRAM_RUNNING: 'That program is already running. Deactivate it first.',
   PROGRAM_NOT_RUNNING: 'That program is not running.',
   PROGRAM_USED: 'That copy was already activated this Round.',
+  PROGRAM_RUN_USED: 'That copy was already used in this Netrun.',
+  DEFENDER_RUNNING: 'Another copy of that Defender is already running.',
   NO_ATTACKER: 'No copy of that program can attack this Round.',
 } as const;
 
@@ -77,14 +79,6 @@ export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup):
   return { error, seesMeatspace };
 }
 
-/** Speedy Gonzalvez raises the Netrunner's Speed by 2 while rezzed (Core PDF p.204). */
-export const SPEEDY_GONZALVEZ_SPEED_BONUS = 2;
-
-/** Active SPEED bonus from rezzed Boosters (#411): it counts when Black ICE is met (Core PDF p.206), not for Slide. */
-export function activeSpeedBonus(programs: readonly ActiveProgram[] | undefined): number {
-  return (programs ?? []).some((p) => p.name === 'Speedy Gonzalvez' && p.status === 'rezzed') ? SPEEDY_GONZALVEZ_SPEED_BONUS : 0;
-}
-
 /** One Black ICE row of the Initiative Queue. */
 export interface IceQueueRow { id: string; name: string; initiative: number | null }
 
@@ -114,11 +108,16 @@ export function withProgramIds(programs: readonly ActiveProgram[]): ActiveProgra
 /** A Derezzed program is useless but still running until it is deactivated (Core PDF p.202). */
 const running = (p: ActiveProgram): boolean => p.status === 'rezzed' || p.status === 'derezzed';
 
-/** Why a copy cannot be activated now, or null (Core PDF p.202: not while it runs, and once per Round). */
-export function activationProblem(p: ActiveProgram): string | null {
+/**
+ * Why a copy cannot be activated now, or null: not while it runs, once per Round (Core PDF p.202), a once-per-Netrun
+ * program once, and one running copy of a Defender (p.204). `all` is the whole deck.
+ */
+export function activationProblem(p: ActiveProgram, all: readonly ActiveProgram[]): string | null {
   if (p.type !== 'booster' && p.type !== 'defender') return NETRUN_ERRORS.PROGRAM_KIND;
   if (p.status === 'destroyed') return NETRUN_ERRORS.PROGRAM_DESTROYED;
   if (running(p)) return NETRUN_ERRORS.PROGRAM_RUNNING;
+  if (p.used_this_run) return NETRUN_ERRORS.PROGRAM_RUN_USED;
+  if (p.type === 'defender' && all.some((o) => o !== p && running(o) && sameProgram(o.name, p.name))) return NETRUN_ERRORS.DEFENDER_RUNNING;
   return p.used_this_round ? NETRUN_ERRORS.PROGRAM_USED : null;
 }
 
@@ -128,9 +127,9 @@ export function deactivationProblem(p: ActiveProgram): string | null {
   return running(p) ? null : NETRUN_ERRORS.PROGRAM_NOT_RUNNING;
 }
 
-/** An Attacker that has not been used this Round. */
+/** An Attacker that has not been used this Round, nor this Netrun when it works only once. */
 export function attackerReady(p: ActiveProgram): boolean {
-  return p.type === 'attacker' && !['spent', 'derezzed', 'destroyed'].includes(p.status ?? 'ready');
+  return p.type === 'attacker' && !p.used_this_run && !['spent', 'derezzed', 'destroyed'].includes(p.status ?? 'ready');
 }
 
 /** A new Round: every copy may be activated once again. */

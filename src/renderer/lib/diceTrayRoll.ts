@@ -12,6 +12,7 @@ import type { RequestTerm, RollModifier } from '@shared/dice/modifiers';
 import type { PlayerRollBlock } from '@shared/types/chat';
 import type { CyberpunkCharacter } from '@shared/types/character';
 import type { SkillCatalogMap } from '@shared/rules/improvement';
+import type { InterfaceAbility } from '@shared/netrunning/programEffects';
 import type { BodyEffect } from '@shared/rules/derived';
 import { linkedStat, statDisplay } from './statDisplay';
 
@@ -53,9 +54,14 @@ export function diceTrayRollBody(i: DiceTrayRollInput): Record<string, unknown> 
 /** #652: a role-ability check, 1d10 + rank and no STAT; with a campaign the server adds the wound term. */
 export function roleRollBody(i: {
   campaignId: string | null | undefined; rank: number; dv?: number; terms: readonly RequestTerm[];
+  /** #564: the server adds this ability's Rezzed Boosters (a campaign roll only). */
+  ability?: InterfaceAbility;
 }): Record<string, unknown> {
   const body: Record<string, unknown> = { role_ability: true, skill: i.rank };
-  if (i.campaignId) body.campaign_id = i.campaignId;
+  if (i.campaignId) {
+    body.campaign_id = i.campaignId;
+    if (i.ability !== undefined) body.interface_ability = i.ability;
+  }
   if (validDv(i.dv)) body.dv = i.dv;
   if (i.terms.length > 0) body.modifiers = [...i.terms];
   return body;

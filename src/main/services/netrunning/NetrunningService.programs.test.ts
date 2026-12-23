@@ -12,7 +12,7 @@ import { GameDataService } from '../GameDataService.js';
 import type { LLMClient } from '../llm/LLMClient.js';
 import { __queueSize, readJson, writeJsonAtomic } from '../../utils/json.js';
 import { NETRUN_ERRORS } from '../../../shared/netrunning/rules.js';
-import { SYN_ICE, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_BOOSTER, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_ICE, SYN_PROGRAM_ATTACKER_SIMPLE, SYN_PROGRAM_BOOSTER, SYN_PROGRAM_DEFENDER, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { ActiveProgram, ICENode, ICEType, NetrunState } from '../../../shared/types/netrun.js';
 import type { WorldState } from '../../../shared/types/session.js';
@@ -254,5 +254,45 @@ describe('once per Round and copy', () => {
     await setRun(id, { programs: [wall('p1'), wall('p1', { name: 'DNA Lock' })] });
     await expect(service.rezzProgram(id, { id: 'p2', name: '[EXAMPLE] Wall' })).rejects.toMatchObject({ statusCode: 404 });
     expect((await service.rezzProgram(id, { name: 'dnalock' })).program.id).toBe('p2');
+  });
+});
+
+describe('Defenders (Core PDF p.204, #564)', () => {
+  const DEF = SYN_PROGRAM_DEFENDER.name; // its catalog text: once per Netrun
+  const jackedIn = async () => {
+    const id = await campaign([]);
+    await load(id, DEF, DEF);
+    await freshDive(service, dir, id, 'net');
+    return id;
+  };
+
+  it('a second running copy is refused, a Derezzed first copy included; after Deactivate the second one runs', async () => {
+    const id = await jackedIn();
+    await service.rezzProgram(id, { id: 'p1' });
+    await refused(service.rezzProgram(id, { id: 'p2' }), NETRUN_ERRORS.DEFENDER_RUNNING);
+    const { programs } = await run(id);
+    await setRun(id, { programs: [{ ...programs[0], status: 'derezzed' }, programs[1]] });
+    await refused(service.rezzProgram(id, { id: 'p2' }), NETRUN_ERRORS.DEFENDER_RUNNING);
+    await service.deactivateProgram(id, { id: 'p1' });
+    expect((await service.rezzProgram(id, { id: 'p2' })).program.status).toBe('rezzed');
+  });
+
+  it('a once-per-Netrun copy never comes back in this run, but does in the next one', async () => {
+    const id = await jackedIn();
+    expect((await service.rezzProgram(id, { id: 'p1' })).program.used_this_run).toBe(true);
+    await service.deactivateProgram(id, { id: 'p1' });
+    await service.endTurn(id);
+    await refused(service.rezzProgram(id, { id: 'p1' }), NETRUN_ERRORS.PROGRAM_RUN_USED);
+    await service.jackOutSafe(id);
+    await freshDive(service, dir, id, 'net');
+    expect((await service.rezzProgram(id, { id: 'p1' })).program.status).toBe('rezzed');
+  });
+
+  it('two copies of a Booster run at once', async () => {
+    const id = await campaign([]);
+    await load(id, BOOST, BOOST);
+    await freshDive(service, dir, id, 'net');
+    await service.rezzProgram(id, { id: 'p1' });
+    expect((await service.rezzProgram(id, { id: 'p2' })).netrun.programs.map((p) => p.status)).toEqual(['rezzed', 'rezzed']);
   });
 });

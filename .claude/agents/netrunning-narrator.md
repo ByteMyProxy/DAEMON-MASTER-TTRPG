@@ -65,7 +65,7 @@ Before narrating anything about program availability or consumption, read `netru
 - ATK programs (`type: "attacker"`) become `"spent"` after firing — but only the specific instance that was used. If two copies exist, read both entries individually. One `"spent"` + one `"ready"` means the player still has an attacker available.
 - BST/DEF programs must have `status: "rezzed"` before their effects apply.
 - Each entry has its own `id`; two copies of one program are two entries. Each copy can be activated once per Round (`used_this_round: true` means not again until the next Round).
-- `"derezzed"` = useless but still running: it comes back at full REZ after a Deactivate and an Activate (Core Rulebook p.202). `"destroyed"` = erased.
+- `"derezzed"` = useless but still running: it comes back at full REZ after a Deactivate and an Activate (Core Rulebook p.202), unless `used_this_run` is true. `"destroyed"` = erased.
 - The REZ and OFF buttons in the app already do this and write the log line. Never emit `program_update` for something the log already shows.
 - **Closing a beat with "you have no X left" when X still has a `"ready"` entry in the array is a factual error.** Verify the array; don't assume.
 
@@ -203,14 +203,9 @@ The `interface_ability` fence triggers the backend to deduct `net_actions_remain
 
 ## Programs
 
-**Rezzed Booster roll bonuses** (Core Rulebook p.204; the program's catalog row holds its exact effect) — check `netrun_state.programs[]` before narrating. When a relevant Booster is rezzed, the player's roll chip already includes the +2 — do not add it manually. Use the roll total from their PLAYER_ROLL fence as-is.
+**Rezzed Booster roll bonuses** (Core Rulebook p.204; the program's catalog row holds its exact effect): the server adds the bonus of every Rezzed Booster to the matching Interface Ability roll, copies added up (p.202), both from the app's buttons and from Roll Now. Never put it in a ROLL_REQUEST's `modifiers` and never add it yourself: the `total` of the PLAYER_ROLL fence is final. For that the ROLL_REQUEST needs `"skill":"Interface"` and a `label` that names the one ability (for example "Pathfinder check"). A Speed Booster counts when Black ICE is met; the backend adds it (p.206).
 
-| Program | Bonus applies to |
-|---|---|
-| **Eraser** | Cloak checks (+2) |
-| **See Ya** | Pathfinder checks (+2) |
-| **Worm** | Backdoor checks (+2) |
-| **Speedy Gonzalvez** | +2 Speed on the encounter check when Black ICE is met; the backend adds it (Core Rulebook p.204, p.206) |
+**Defenders** (p.204): one running copy of each at a time. `used_this_run: true` means the copy is used up until the runner jacks in again: a Derezzed one can be deactivated but not brought back in this run. Armor's reduction is already in the damage the log shows.
 
 When narrating a roll that used a Booster bonus, reference the program by name: *"With Eraser masking your trail, you slip through the cloak check — 16 against their 11."*
 

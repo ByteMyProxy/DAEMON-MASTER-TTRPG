@@ -8,7 +8,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { app, db, gameDataService, combatService, campaignManager } from '../server.js';
 import { getDataDir } from '../utils/dataDir.js';
-import { SYNTHETIC_CORE, SYN_SHIELD, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYNTHETIC_CORE, SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_WEAPON_EXOTIC, writeSyntheticCore } from '../../shared/data/__fixtures__/syntheticCatalog.js';
 import { WEAPON_ERRORS } from '../../shared/combat/combatants.js';
 
 const JUNK_PISTOL = {
@@ -357,5 +357,43 @@ describe('GET /api/game/combat-status (#470)', () => {
       inventory_id: pistol, name: JUNK_PISTOL.name, damage: '2d6', skill: 'Handgun', kind: 'ranged',
       quality: 'poor', jammed: true, equipped: true, quantity: 1,
     }]);
+  });
+});
+
+describe('POST /api/game/roll with interface_ability (#564)', () => {
+  const programs = (status: string) => [1, 2].map((i) => ({ id: `p${i}`, name: SYN_PROGRAM_BOOSTER.name, type: 'booster', active: false, status }));
+  async function running(active: boolean, status = 'rezzed'): Promise<string> {
+    const { campaignId } = await campaign(false);
+    const file = path.join(getDataDir(), 'campaigns', campaignId, 'world-state.json'); // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture: the id is a server-generated UUID inside the per-file temp DATA_DIR
+    const ws = JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>;
+    await fs.writeFile(file, JSON.stringify({ ...ws, netrun_state: { active, programs: programs(status) } }));
+    return campaignId;
+  }
+  const roll = (body: Record<string, unknown>) => request(app).post('/api/game/roll').send({ role_ability: true, skill: 4, ...body });
+  const WOUND = { source: 'wound', label: 'Seriously Wounded', value: -2 };
+
+  it('adds the Rezzed Boosters of the run to that ability only, beside the wound term', async () => {
+    const campaign_id = await running(true);
+    const res = await roll({ campaign_id, interface_ability: 'pathfinder' });
+    expect(res.status).toBe(200);
+    expect(res.body.applied_modifiers).toEqual([WOUND, { source: 'program', label: `${SYN_PROGRAM_BOOSTER.name} x2`, value: 6 }]);
+    expect((await roll({ campaign_id, interface_ability: 'cloak' })).body.applied_modifiers).toEqual([WOUND]);
+    expect((await roll({ campaign_id })).body.applied_modifiers).toEqual([WOUND]);
+  });
+
+  it('no running program or no active run adds nothing', async () => {
+    for (const campaign_id of [await running(true, 'ready'), await running(false)]) {
+      expect((await roll({ campaign_id, interface_ability: 'pathfinder' })).body.applied_modifiers).toEqual([WOUND]);
+    }
+  });
+
+  it('refuses an unknown ability, a missing campaign, a STAT roll and a client program term', async () => {
+    const campaign_id = await running(true);
+    for (const body of [
+      { campaign_id, interface_ability: 'speed' }, { campaign_id, interface_ability: ['zap'] }, { interface_ability: 'zap' },
+      { campaign_id, interface_ability: 'zap', modifiers: [{ source: 'program', label: 'x', value: 5 }] },
+    ]) expect((await roll(body)).status).toBe(400);
+    const stat = await request(app).post('/api/game/roll').send({ campaign_id, stat_name: 'REF', skill: 4, interface_ability: 'zap' });
+    expect(stat.status).toBe(400);
   });
 });

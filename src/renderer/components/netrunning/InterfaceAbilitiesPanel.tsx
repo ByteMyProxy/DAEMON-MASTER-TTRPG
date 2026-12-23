@@ -1,6 +1,10 @@
 import { motion } from 'framer-motion'
 import { useInterfaceRollStore } from '@/state/interfaceRollStore'
 import { NETRUN_ERRORS } from '@shared/netrunning/rules'
+import { boosterTerms, type InterfaceAbility } from '@shared/netrunning/programEffects'
+import { sumModifiers } from '@shared/dice/modifiers'
+import { getProgramByName } from '@shared/data/GameDataLoader'
+import { useCatalogStore } from '@/state/catalogStore'
 import { useNetrunningStore } from '@/state/netrunningStore'
 
 function PanelHeader({ label, accent }: { label: string; accent?: string }) {
@@ -12,21 +16,14 @@ function PanelHeader({ label, accent }: { label: string; accent?: string }) {
   )
 }
 
-// Rezzed Booster programs grant +2 to a specific Interface Ability (CPR p.201)
-const BOOSTER_ABILITY_MAP: Record<string, string> = {
-  'Eraser': 'Cloak',
-  'See Ya': 'Pathfinder',
-  'Worm': 'Backdoor',
-}
-
 const ABILITIES = [
-  { name: 'Backdoor', desc: 'Break through Passwords and obstructions', actions: 1, formula: 'Interface vs Password DV' },
-  { name: 'Cloak', desc: 'Hide traces of actions and any Virus left', actions: 1, formula: 'Interface vs DV' },
-  { name: 'Control', desc: 'Operate a Control Node (cameras, drones, etc.)', actions: 1, formula: 'Interface vs Node DV' },
-  { name: 'Eye-Dee', desc: 'Identify found data and its value', actions: 1, formula: 'Interface vs DV' },
-  { name: 'Pathfinder', desc: 'Scout the Architecture ahead; higher roll = more floors revealed', actions: 1, formula: 'Interface vs DV' },
-  { name: 'Virus', desc: 'Leave a persistent Virus at the Architecture bottom (up to 2 effects)', actions: 1, formula: 'Interface vs DV' },
-  { name: 'Zap', desc: 'Deal 1d6 REZ damage to a Program or enemy Netrunner', actions: 1, formula: 'Interface vs DEF+d10' },
+  { id: 'backdoor', name: 'Backdoor', desc: 'Break through Passwords and obstructions', actions: 1, formula: 'Interface vs Password DV' },
+  { id: 'cloak', name: 'Cloak', desc: 'Hide traces of actions and any Virus left', actions: 1, formula: 'Interface vs DV' },
+  { id: 'control', name: 'Control', desc: 'Operate a Control Node (cameras, drones, etc.)', actions: 1, formula: 'Interface vs Node DV' },
+  { id: 'eye-dee', name: 'Eye-Dee', desc: 'Identify found data and its value', actions: 1, formula: 'Interface vs DV' },
+  { id: 'pathfinder', name: 'Pathfinder', desc: 'Scout the Architecture ahead; higher roll = more floors revealed', actions: 1, formula: 'Interface vs DV' },
+  { id: 'virus', name: 'Virus', desc: 'Leave a persistent Virus at the Architecture bottom (up to 2 effects)', actions: 1, formula: 'Interface vs DV' },
+  { id: 'zap', name: 'Zap', desc: 'Deal 1d6 REZ damage to a Program or enemy Netrunner', actions: 1, formula: 'Interface vs DEF+d10' },
 ] as const
 
 interface InterfaceAbilitiesPanelProps {
@@ -40,22 +37,12 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
   const programs = useNetrunningStore((s) => s.state?.programs) ?? []
   const spent = useNetrunningStore((s) => (s.state?.net_actions_remaining ?? 0) < 1)
 
-  // Collect +2 bonuses from each rezzed Booster program
-  const boosterBonuses: Record<string, number> = {}
-  for (const prog of programs) {
-    if (prog.type === 'booster' && prog.status === 'rezzed') {
-      const ability = BOOSTER_ABILITY_MAP[prog.name]
-      if (ability) boosterBonuses[ability] = (boosterBonuses[ability] ?? 0) + 2
-    }
-  }
+  // The server adds the Rezzed Boosters to the roll (#564); the badge reads the same catalog text
+  useCatalogStore((c) => c.snapshotVersion)
+  const boosterBonus = (ability: InterfaceAbility) => sumModifiers(boosterTerms(programs, ability, getProgramByName))
 
-  function handleAbility(abilityName: string) {
-    const bonus = boosterBonuses[abilityName] ?? 0
-    const boosterName = Object.entries(BOOSTER_ABILITY_MAP).find(([, v]) => v === abilityName)?.[0]
-    const label = bonus > 0
-      ? `${abilityName} — Interface [+${bonus} ${boosterName}]`
-      : `${abilityName} — Interface`
-    void roll('abilities', { label, rank: interfaceRank, program: { name: boosterName, bonus } })
+  function handleAbility({ id, name }: (typeof ABILITIES)[number]) {
+    void roll('abilities', { label: `${name} — Interface`, rank: interfaceRank, ability: id })
   }
 
   return (
@@ -68,11 +55,11 @@ export function InterfaceAbilitiesPanel({ interfaceRank }: InterfaceAbilitiesPan
       <PanelHeader label="Interface Abilities" accent={`RANK ${interfaceRank}`} />
       <div className="p-1.5 flex flex-col gap-0.5">
         {ABILITIES.map((ability, i) => {
-          const bonus = boosterBonuses[ability.name] ?? 0
+          const bonus = boosterBonus(ability.id)
           return (
             <motion.button
               key={ability.name}
-              onClick={() => handleAbility(ability.name)}
+              onClick={() => handleAbility(ability)}
               disabled={busy || spent}
               title={spent ? NETRUN_ERRORS.NO_NET_ACTIONS : undefined}
               initial={{ opacity: 0, x: -4 }}

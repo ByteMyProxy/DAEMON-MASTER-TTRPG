@@ -115,11 +115,11 @@ export function synInjury(location: 'body' | 'head', roll: number): Injury {
 // ── programs ─────────────────────────────────────────────────────────────────
 export const SYN_PROGRAM_BOOSTER = {
   name: 'Glimmerscan', type: 'booster', class: 'Booster', cost: 120, availability: 'premium', slot_cost: 1,
-  stats: { atk: 0, def: 0, rez: 6 }, effect: 'Adds a synthetic bonus to Pathfinder checks.',
+  stats: { atk: 0, def: 0, rez: 6 }, effect: 'Increases synthetic Pathfinder checks by +3.',
 };
 export const SYN_PROGRAM_DEFENDER = {
   name: 'Lattice Wall', type: 'defender', class: 'Defender', cost: 160, availability: 'premium', slot_cost: 1,
-  stats: { atk: 0, def: 0, rez: 8 }, effect: 'Absorbs the first synthetic hit each turn.',
+  stats: { atk: 0, def: 0, rez: 8 }, effect: 'Lowers all brain damage by 2. A synthetic copy works once per Netrun.',
 };
 export const SYN_PROGRAM_CYBERDECK = {
   name: 'Practice Deck', type: 'cyberdeck', class: 'Cyberdeck', cost: 400, availability: 'premium', slot_cost: 0,

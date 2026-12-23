@@ -14,7 +14,7 @@ import { LLMClient } from '../llm/LLMClient.js';
 import { writeJsonAtomic } from '../../utils/json.js';
 import { ValidationError } from '../../../shared/errors.js';
 import { isValidUUID } from '../../../shared/utils/uuid.js';
-import { synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
+import { SYN_PROGRAM_DEFENDER, synIceNodeStats, writeSyntheticCore } from '../../../shared/data/__fixtures__/syntheticCatalog.js';
 import type { RngFn } from '../../../shared/dice/index.js';
 import type { WorldState } from '../../../shared/types/session.js';
 import type { CyberpunkCharacter } from '../../../shared/types/character.js';
@@ -118,16 +118,17 @@ describe('Black ICE brain damage is saved HP (#472)', () => {
     expect(hpOf(before) - hpOf(after)).toBe(Math.min(expected, hpOf(before)));
   });
 
-  it('a rezzed Armor program lowers the hit by 4 for HP and tally alike', async () => {
+  it('a running program that lowers brain damage does so for HP and tally alike, found by its catalog text (#564)', async () => {
     const id = await dive('kraken');
     const ws = read(id);
-    const armor: ActiveProgram = { name: 'Armor', type: 'defender', active: true, status: 'rezzed', rez: { current: 7, max: 7 } };
+    const armor: ActiveProgram = { name: SYN_PROGRAM_DEFENDER.name, type: 'defender', active: false, status: 'rezzed', rez: { current: 7, max: 7 } };
     ws.netrun_state.programs = [...ws.netrun_state.programs, armor];
     write(id, ws);
-    await failDefend(id, [2, 3, 4]); // 9 - 4 = 5
+    await failDefend(id, [2, 3, 4]); // 9 - 2 = 7
     const after = read(id);
-    expect(after.netrun_state.brain_damage).toBe(5);
-    expect(hpOf(after)).toBe(25);
+    expect(after.netrun_state.brain_damage).toBe(7);
+    expect(hpOf(after)).toBe(23);
+    expect(after.netrun_state.encounter_log.at(-1)).toBe(`${SYN_PROGRAM_DEFENDER.name} absorbs 2 brain damage (9 → 7)`);
   });
 
   it('brain damage on a Mortally Wounded netrunner: HP 0, no injury, penalty unchanged', async () => {
