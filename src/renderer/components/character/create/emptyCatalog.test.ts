@@ -1,5 +1,6 @@
 // #251 Phase 2: wizard logic on empty, partial and full catalogs.
 // Expected values come from .omc/02_plans/resolved/issue-251.md (Testing Strategy), hand-derived.
+import { DEFAULT_STAT_RANK, STAT_RANKS, statPointBudget } from '@shared/data/creationRules';
 import { afterEach } from 'vitest';
 import { setCatalogSnapshot } from '@shared/data/GameDataLoader';
 import type { CyberpunkCharacter } from '@shared/types/character';
@@ -15,7 +16,6 @@ import {
   checkCompliance,
   computeEquipmentBudget,
   skillCreationCost,
-  STAT_POINTS_TOTAL,
   SKILL_POINTS_TOTAL,
   EQUIPMENT_BUDGET,
   FASHION_BUDGET,
@@ -205,8 +205,9 @@ describe('randomizeSkills with an empty skill catalog', () => {
 });
 
 describe('creation budgets are unchanged', () => {
-  it('62 stat points, 86 skill points, 2550eb equipment, 800eb fashion', () => {
-    expect(STAT_POINTS_TOTAL).toBe(62);
+  it('62 stat points for a starting character and the other ranks\' pools, 86 skill points, 2550eb equipment, 800eb fashion', () => {
+    expect(STAT_RANKS.map((r) => r.points)).toEqual([50, 62, 70, 75, 80]);
+    expect(statPointBudget(DEFAULT_STAT_RANK)).toBe(62);
     expect(SKILL_POINTS_TOTAL).toBe(86);
     expect(EQUIPMENT_BUDGET).toBe(2550);
     expect(FASHION_BUDGET).toBe(800);

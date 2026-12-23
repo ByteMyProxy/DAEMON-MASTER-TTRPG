@@ -113,7 +113,7 @@ function initialSkills(): CharacterSkill[] {
 
 /** Runtime allowlist for SET_FIELD — rejects unknown field names at dispatch time. */
 const ALLOWED_CHARACTER_FIELDS = new Set<keyof CyberpunkCharacter>([
-  'name', 'role', 'handle', 'stats', 'hp', 'humanity',
+  'name', 'role', 'handle', 'stats', 'stat_rank', 'hp', 'humanity',
   'death_save', 'skills', 'cyberware', 'gear', 'weapons',
   'armor', 'money', 'lifepath', 'role_ability_rank',
 ]);
@@ -545,6 +545,7 @@ export function buildWizardStateFromCharacter(character: CyberpunkCharacter): Wi
       handle: character.handle,
       lifepath: character.lifepath,
       stats: character.stats,
+      stat_rank: character.stat_rank,
       skills: character.skills && character.skills.length > 0 ? character.skills : initialSkills(),
       weapons: character.weapons || [],
       cyberware: character.cyberware || [],

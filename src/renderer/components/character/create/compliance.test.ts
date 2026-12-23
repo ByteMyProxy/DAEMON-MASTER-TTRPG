@@ -7,7 +7,7 @@ import {
   SYN_PROGRAM_BOOSTER, SYN_SHIELD, SYN_VEHICLE, SYN_WEAPON_PISTOL,
 } from '@shared/data/__fixtures__/syntheticCatalog';
 import type { WizardState } from './wizardState';
-import { initialWizardState } from './wizardState';
+import { buildWizardStateFromCharacter, initialWizardState } from './wizardState';
 import { legalBuild, legalStats } from '@shared/data/__fixtures__/legalCharacter';
 
 // ── getAffordabilityVariant ─────────────────────────────────────────────────
@@ -284,6 +284,17 @@ describe('budget overruns block Finish in create mode only (#473)', () => {
     expect(blockingErrors(checkCompliance(state))).toEqual([
       { field: 'equipmentBudget', message: 'Equipment budget exceeded by 700eb', severity: 'error' },
     ]);
+  });
+});
+
+describe('rank of character (#482)', () => {
+  it('sends a chosen rank, not the starting one, and keeps it through edit mode', () => {
+    const build = (stat_rank?: 'starting' | 'major_hero') =>
+      buildCharacter(makeState({ character: { ...initialWizardState.character, stat_rank } }));
+    expect(build().stat_rank).toBeUndefined();
+    expect(build('starting').stat_rank).toBeUndefined();
+    expect(build('major_hero').stat_rank).toBe('major_hero');
+    expect(buildCharacter(buildWizardStateFromCharacter(build('major_hero'))).stat_rank).toBe('major_hero');
   });
 });
 

@@ -10,6 +10,8 @@ import { CREATION_ERRORS } from '../../../shared/schemas/moneyLimits.js';
 
 /** #658: what a character bought at creation. The inventory rows were seeded from these; a sheet save never changes them. */
 const PURCHASE_FIELDS = ['weapons', 'armor', 'cyberware', 'gear', 'fashion'] as const;
+/** What a sheet save cannot change: the purchases, and the rank the character was built at (#482). */
+const CREATION_FIELDS = [...PURCHASE_FIELDS, 'stat_rank'] as const;
 /** Play state the wizard does not send: a sheet save that omits a key keeps the stored value (#658). */
 const KEPT_FIELDS = ['ip', 'wounds', 'conditions', 'critical_injuries', 'stabilized', 'death_save_penalty'] as const;
 
@@ -164,11 +166,11 @@ export class CharacterManager {
       delete input.data.money;
     }
     // #658: purchases are server-authoritative as well. The stored fields replace the client's; a field that is not
-    // stored is dropped. Buying and selling go through the Market, which moves the inventory and the money together.
+    // stored is dropped (#482: `stat_rank` too). Buying and selling go through the Market, which moves the inventory and the money together.
     const next = input.data as unknown as Record<string, unknown>;
     const stored = existing.data as unknown as Record<string, unknown>;
     normalizeArmorShape(stored);
-    for (const field of PURCHASE_FIELDS) {
+    for (const field of CREATION_FIELDS) {
       if (Object.hasOwn(stored, field)) next[field] = stored[field];
       else delete next[field];
     }

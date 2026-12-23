@@ -1,20 +1,21 @@
 import type { CharacterStats, CharacterSkill } from '@shared/types/character';
 import {
   CREATION_MAX_SKILL_LEVEL, CREATION_SKILL_POINTS, CREATION_STAT_MAX as MAX_STAT, CREATION_STAT_MIN as MIN_STAT,
-  CREATION_STAT_POINTS, creationSkillFloor,
+  creationSkillFloor,
 } from '@shared/data/creationRules';
 import { STAT_NAMES, CULTURAL_LANGUAGE, getSkillCostMultiplier } from './wizardState';
 import { skillCreationCost } from './compliance';
 import { secureRandomInt } from './diceUtils';
 
 /**
- * Randomize character stats with a 62-point budget.
+ * Randomize character stats: spends `budget` STAT points (`statPointBudget` of the chosen rank).
  * Each stat ranges from 2-8.
  * Locked stats are preserved and subtracted from the budget.
  */
 export function randomizeStats(
   current: Partial<CharacterStats>,
-  locks: Record<string, boolean>
+  locks: Record<string, boolean>,
+  budget: number,
 ): Partial<CharacterStats> {
   const result = { ...current };
 
@@ -29,7 +30,7 @@ export function randomizeStats(
     }
   }
 
-  const remainingBudget = CREATION_STAT_POINTS - lockedPoints;
+  const remainingBudget = budget - lockedPoints;
 
   // Initialize all unlocked stats to minimum
   for (const statName of unlockedStats) {

@@ -1,10 +1,13 @@
 import { useMemo } from 'react';
 import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { LockToggle } from './LockToggle';
 import { ComplianceBadge } from './ComplianceBadge';
 import { STAT_NAMES, isFieldLocked } from './wizardState';
-import { getDerivedValues, STAT_POINTS_TOTAL } from './compliance';
-import { CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN } from '@shared/data/creationRules';
+import { getDerivedValues } from './compliance';
+import {
+  CREATION_ROLE_RANK, CREATION_STAT_MAX, CREATION_STAT_MIN, DEFAULT_STAT_RANK, STAT_RANKS, statPointBudget,
+} from '@shared/data/creationRules';
 import type { StepProps } from './WizardShell';
 import type { CharacterStats, CyberpunkRole } from '@shared/types/character';
 import { ROLE_ABILITIES } from '@shared/types/character';
@@ -20,7 +23,8 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
     return STAT_NAMES.reduce((sum, stat) => sum + (stats[stat] ?? 2), 0);
   }, [stats]);
 
-  const pointsRemaining = STAT_POINTS_TOTAL - pointsUsed;
+  const statPoints = statPointBudget(state.character.stat_rank);
+  const pointsRemaining = statPoints - pointsUsed;
 
   // Calculate derived values
   const derivedValues = useMemo(() => {
@@ -48,12 +52,35 @@ export function StepStats({ state, dispatch, warnings }: StepProps) {
 
   return (
     <div className="space-y-6">
+      {/* STAT points by rank of character (#482): chosen once, for a new character */}
+      {!state.editing && (
+        <div>
+          <span id="stat-rank-label" className="text-sm font-medium text-text-muted mb-1 block">Rank of character</span>
+          <Select
+            value={state.character.stat_rank ?? DEFAULT_STAT_RANK}
+            onValueChange={(value) => dispatch({ type: 'SET_FIELD', field: 'stat_rank', value })}
+          >
+            <SelectTrigger aria-labelledby="stat-rank-label" className="max-w-md">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {STAT_RANKS.map((r) => (
+                <SelectItem key={r.id} value={r.id}>{r.label} ({r.points} points)</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="mt-1 text-xs text-text-muted">
+            The book recommends Starting Character for a new character; another rank changes the play balance (Core PDF p.79).
+          </p>
+        </div>
+      )}
+
       {/* Points Counter */}
       <div className="flex items-center justify-between">
         <h3 className="text-xl font-bold text-text">
           Points Remaining:{' '}
           <span className={pointsColor}>
-            {pointsRemaining} / {STAT_POINTS_TOTAL}
+            {pointsRemaining} / {statPoints}
           </span>
         </h3>
         <ComplianceBadge warnings={warnings} field="stats" />

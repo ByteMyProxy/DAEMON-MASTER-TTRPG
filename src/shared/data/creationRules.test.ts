@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   BASIC_SKILLS, CREATION_BASIC_SKILL_MIN, CREATION_MAX_SKILL_LEVEL, CREATION_ROLE_RANK, CREATION_SKILL_POINTS,
-  CREATION_STAT_MAX, CREATION_STAT_MIN, CREATION_STAT_POINTS, CULTURAL_LANGUAGE, creationProblems, creationSkillFloor,
+  CREATION_STAT_MAX, CREATION_STAT_MIN, CULTURAL_LANGUAGE, creationProblems, creationSkillFloor, statPointBudget,
 } from './creationRules';
 import { CHARACTER_STATS } from './catalogGuards';
 import { legalBuild, legalSkills, legalStats } from './__fixtures__/legalCharacter';
@@ -19,7 +19,7 @@ describe('creation limits', () => {
   });
 
   it('the numbers of the book', () => {
-    expect([CREATION_STAT_POINTS, CREATION_STAT_MIN, CREATION_STAT_MAX]).toEqual([62, 2, 8]);
+    expect([statPointBudget(undefined), CREATION_STAT_MIN, CREATION_STAT_MAX]).toEqual([62, 2, 8]);
     expect([CREATION_SKILL_POINTS, CREATION_BASIC_SKILL_MIN, CREATION_MAX_SKILL_LEVEL]).toEqual([86, 2, 6]);
     expect(CREATION_ROLE_RANK).toBe(4);
     expect(BASIC_SKILLS).toHaveLength(13);
@@ -67,6 +67,30 @@ describe('creation limits', () => {
   it('the free language raised with points, and an (x2) skill paid in full, are legal', () => {
     expect(fields({ skills: withLevel(LANGUAGE, 6).filter((s) => s.name !== 'Shoulder Arms') })).toEqual([]);
     expect(fields({ skills: [...without('Shoulder Arms'), { name: 'Martial Arts (Karate)', level: 1, stat: 'DEX' }] })).toEqual([]);
+  });
+
+  // #482 (Core PDF p.79)
+  it.each([
+    ['minor_supporting', 50], ['starting', 62], ['major_supporting', 70], ['minor_hero', 75],
+  ] as const)('the %s rank takes exactly %i STAT points', (stat_rank, points) => {
+    const stats = legalStats({ LUCK: 5 }, stat_rank);
+    expect(Object.values(stats).reduce((a, b) => a + b, 0)).toBe(points);
+    expect(fields({ stat_rank, stats })).toEqual([]);
+    expect(fields({ stat_rank, stats: { ...stats, LUCK: 4 } })).toEqual(['stats']);
+    expect(fields({ stat_rank, stats: { ...stats, LUCK: 6 } })).toEqual(['stats']);
+  });
+
+  it('the major_hero rank takes 80, every STAT at 8', () => {
+    const stats = legalStats({}, 'major_hero');
+    expect(new Set(Object.values(stats))).toEqual(new Set([8]));
+    expect(fields({ stat_rank: 'major_hero', stats })).toEqual([]);
+    expect(fields({ stat_rank: 'major_hero', stats: { ...stats, LUCK: 7 } })).toEqual(['stats']);
+    expect(fields({ stats })).toEqual(['stats']);
+  });
+
+  it.each([null, 62, '', 'hero', '__proto__', 'toString', {}])('an unknown STAT rank %s is refused', (stat_rank) => {
+    expect(fields({ stat_rank })).toEqual(['stat_rank']);
+    expect(statPointBudget(stat_rank)).toBe(62);
   });
 
   it.each([3, 5, 4.5, '4', undefined, null])('rank %s is refused', (role_ability_rank) => {

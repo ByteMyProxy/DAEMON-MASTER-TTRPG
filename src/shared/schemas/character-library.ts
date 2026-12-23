@@ -1,5 +1,6 @@
 import Ajv from 'ajv';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
+import { STAT_RANKS } from '../data/creationRules.js';
 import { CHECKOUT_MAX_QUANTITY } from './checkoutLimits.js';
 
 // Sub-schemas for mixed-type arrays (string | object) matching CyberpunkCharacter types
@@ -116,6 +117,7 @@ export const LibraryCharacterSchema = {
       },
       additionalProperties: { type: 'number' as const, minimum: 0, maximum: 20 }
     },
+    stat_rank: { type: 'string' as const, enum: STAT_RANKS.map((r) => r.id) },
     hp: {
       type: 'object' as const,
       properties: {

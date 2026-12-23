@@ -25,7 +25,7 @@ import type { CyberpunkCharacter } from '../../shared/types/character.js';
 import type { WorldState } from '../../shared/types/session.js';
 import type { Campaign } from '../../shared/types/campaign.js';
 import type { LibraryCharacter } from '../../shared/types/character.js';
-import { legalBuild } from '../../shared/data/__fixtures__/legalCharacter.js';
+import { legalBuild, legalStats } from '../../shared/data/__fixtures__/legalCharacter.js';
 
 // Set test environment to prevent server from listening
 process.env.NODE_ENV = 'test';
@@ -206,7 +206,9 @@ describe('Character-Campaign Integration E2E', () => {
   describe('Export Flow (Service Layer)', () => {
     it('should export campaign character as new library entry', async () => {
       // Create character with specific name for this test
-      const originalChar = await createTestCharacter({ name: 'Export Test Char' });
+      const originalChar = await createTestCharacter({
+        name: 'Export Test Char', stat_rank: 'major_hero', stats: legalStats({}, 'major_hero'), // #482
+      });
       const campaign = await createTestCampaign();
 
       // Assign character
@@ -236,6 +238,7 @@ describe('Character-Campaign Integration E2E', () => {
       // Verify mutations were preserved in export
       expect(libraryChar.data.hp.current).toBe(20);
       expect(libraryChar.data.hp.max).toBe(40);
+      expect(libraryChar.data.stat_rank).toBe('major_hero');
       expect(libraryChar.data.skills).toHaveLength(3);
       expect(libraryChar.data.skills.find(s => s.name === 'Handgun')?.level).toBe(7);
 

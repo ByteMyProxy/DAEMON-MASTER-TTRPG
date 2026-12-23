@@ -6,8 +6,29 @@ import type { CharacterSkill } from '../types/character.js';
 import { CHARACTER_STATS } from './catalogGuards.js';
 import { isSpecialisationBase, normSkillName, parseSpecialised } from '../rules/improvement.js';
 
-/** STAT points and the range of each STAT (Core Rulebook PDF p.79). */
-export const CREATION_STAT_POINTS = 62;
+/**
+ * STAT points by rank of character (Core Rulebook PDF p.79). The rank changes nothing else: skills, money and the Role
+ * Ability rank stay the same. One table for player characters and for NPC tools that spend STAT points.
+ */
+export const STAT_RANKS = [
+  { id: 'minor_supporting', label: 'Minor Supporting Character', points: 50 },
+  { id: 'starting', label: 'Starting Character', points: 62 },
+  { id: 'major_supporting', label: 'Major Supporting Character', points: 70 },
+  { id: 'minor_hero', label: 'Minor Hero', points: 75 },
+  { id: 'major_hero', label: 'Major Hero', points: 80 },
+] as const satisfies readonly { id: string; label: string; points: number }[];
+export type StatRank = (typeof STAT_RANKS)[number]['id'];
+
+/** The rank the book recommends for a new player character (p.79); an absent rank means this one. */
+export const DEFAULT_STAT_RANK: StatRank = 'starting';
+
+/** STAT points of a rank; the starting rank's for an absent or unknown one. */
+export function statPointBudget(rank: unknown): number {
+  const row = STAT_RANKS.find((r) => r.id === rank) ?? STAT_RANKS.find((r) => r.id === DEFAULT_STAT_RANK)!;
+  return row.points;
+}
+
+/** The range of each STAT (Core Rulebook PDF p.79). */
 export const CREATION_STAT_MIN = 2;
 export const CREATION_STAT_MAX = 8;
 
@@ -79,7 +100,7 @@ export function skillPointCost(skills: readonly SkillLevel[], multiplierOf: (nam
 }
 
 export interface CreationProblem {
-  /** `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
+  /** `stat_rank`, `stats`, `stats.<STAT>`, `skills`, `skills.<name>` or `role_ability_rank`. */
   field: string;
   message: string;
 }
@@ -88,7 +109,7 @@ function overUnder(value: number, target: number): string {
   return `${value > target ? 'over' : 'under'} by ${Math.abs(value - target)}`;
 }
 
-function statProblems(stats: unknown): CreationProblem[] {
+function statProblems(stats: unknown, budget: number): CreationProblem[] {
   const own = stats !== null && typeof stats === 'object' ? new Map(Object.entries(stats)) : new Map<string, unknown>();
   const problems: CreationProblem[] = [];
   let total = 0;
@@ -105,10 +126,10 @@ function statProblems(stats: unknown): CreationProblem[] {
       problems.push({ field: `stats.${name}`, message: `${name} exceeds maximum (${CREATION_STAT_MAX})` });
     }
   }
-  if (total !== CREATION_STAT_POINTS) {
+  if (total !== budget) {
     problems.unshift({
       field: 'stats',
-      message: `Stats total is ${total}/${CREATION_STAT_POINTS} (${overUnder(total, CREATION_STAT_POINTS)})`,
+      message: `Stats total is ${total}/${budget} (${overUnder(total, budget)})`,
     });
   }
   return problems;
@@ -158,10 +179,15 @@ function skillProblems(skills: unknown, multiplierOf: (name: string) => number):
  * `multiplierOf` is the catalog's skill cost multiplier ((x2) skills give 2, unresolved 1).
  */
 export function creationProblems(
-  character: { stats?: unknown; skills?: unknown; role_ability_rank?: unknown },
+  character: { stats?: unknown; stat_rank?: unknown; skills?: unknown; role_ability_rank?: unknown },
   multiplierOf: (name: string) => number,
 ): CreationProblem[] {
-  const problems = [...statProblems(character.stats), ...skillProblems(character.skills, multiplierOf)];
+  const problems = [
+    ...statProblems(character.stats, statPointBudget(character.stat_rank)), ...skillProblems(character.skills, multiplierOf),
+  ];
+  if (character.stat_rank !== undefined && !STAT_RANKS.some((r) => r.id === character.stat_rank)) {
+    problems.push({ field: 'stat_rank', message: 'Unknown character rank' });
+  }
   if (character.role_ability_rank !== CREATION_ROLE_RANK) {
     problems.push({ field: 'role_ability_rank', message: `Role Ability rank must be ${CREATION_ROLE_RANK} at creation` });
   }

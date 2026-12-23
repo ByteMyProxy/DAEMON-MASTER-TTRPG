@@ -321,6 +321,37 @@ describe('Character Library API - server-priced creation (#473)', () => {
 });
 
 // #480 (Core PDF p.43, p.79, p.91): a new character must fit the creation limits. Synthetic (x2) skill row.
+describe('Character Library API - rank of character (#482)', () => {
+  const hero = { ...validCharacter, name: 'Big Name', stats: legalStats({}, 'major_hero'), stat_rank: 'major_hero' };
+  const post = (data: object) => request(app).post('/api/characters').send({ data });
+
+  it('stores the rank and checks the STAT total against it', async () => {
+    const res = await post(hero);
+    expect(res.status).toBe(201);
+    expect(res.body.data.stat_rank).toBe('major_hero');
+    for (const bad of [{ ...hero, stat_rank: undefined }, { ...hero, stat_rank: 'minor_hero' }]) {
+      const refused = await post(bad);
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toBe('Character breaks the creation rules');
+    }
+    const unknown = await post({ ...hero, stat_rank: 'legend' });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error).toContain('/stat_rank');
+  });
+
+  it('a sheet save neither changes, drops nor adds the rank', async () => {
+    const saved = async (data: object, change: object) => {
+      const { id } = (await post(data)).body as { id: string };
+      const res = await request(app).put(`/api/characters/${id}`).send({ data: { ...data, ...change } });
+      expect(res.status).toBe(200);
+      return res.body.data.stat_rank as unknown;
+    };
+    expect(await saved(hero, { stat_rank: 'starting' })).toBe('major_hero');
+    expect(await saved(hero, { stat_rank: undefined })).toBe('major_hero');
+    expect(await saved({ ...validCharacter, name: 'Plain' }, { stat_rank: 'major_hero' })).toBeUndefined();
+  });
+});
+
 describe('Character Library API - creation limits (#480)', () => {
   const dir = path.join(getDataDir(), 'expansions');
   const count = () => (db.getDatabase().prepare('SELECT COUNT(*) AS n FROM characters').get() as { n: number }).n;
