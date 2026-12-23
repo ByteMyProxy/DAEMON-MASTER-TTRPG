@@ -25,12 +25,11 @@ You may emit multiple fences in a single response to resolve batched actions —
 | `jack_out` | `{"safe": boolean}` | Player jacks out |
 | `program_update` | `{"program_name": string, "status": "rezzed"}` | Player rezzes a Booster or Defender |
 | `ice_combat` | `{"action": "attack"\|"defend"\|"slide"\|"damage", "player_roll": number, "program_name"?: string}` | After player submits a PLAYER_ROLL for that action |
-| `ice_initiative` | `{"player_roll": number}` | After player submits initiative roll |
 | `interface_ability` | `{"ability": string, "player_roll": number, "target_roll": number}` | After player submits an Interface ability roll |
 
 **Always include narrative text alongside any NETRUN_ACTION fence.** Never emit a response that consists solely of a fence block — even a single sentence acknowledging the action prevents blank display in the chat UI.
 
-**Never fabricate the player_roll value.** Only use the total from their submitted PLAYER_ROLL fence. If no roll has been submitted for this action yet, issue a ROLL_REQUEST first. Only emit `ice_combat`, `ice_initiative`, and `interface_ability` fences once you have the player_roll value.
+**Never fabricate the player_roll value.** Only use the total from their submitted PLAYER_ROLL fence. If no roll has been submitted for this action yet, issue a ROLL_REQUEST first. Only emit `ice_combat` and `interface_ability` fences once you have the player_roll value.
 
 ---
 
@@ -48,7 +47,7 @@ All resolved rolls are recorded in `encounter_log` as the authoritative source o
 **Encounter log format — read these exactly:**
 | Entry type | Format | What the ICE value means |
 |---|---|---|
-| Initiative | `INITIATIVE: Player N vs ICE SPD M — ...` | ICE rolled SPD base + 1d10 = M |
+| Ambush | `AMBUSH: You N vs <name> SPD M — ...` | The backend rolled both sides when the runner met the ICE (SPD base + 1d10 = M) |
 | Attack | `ATTACK: Player N vs ICE DEF M — SUCCESS/FAILED — ...` | ICE rolled DEF base + 1d10 = M |
 | Defend | `DEFEND: Player N vs ICE ATK M — SUCCESS/FAILED — ...` | ICE rolled ATK base + 1d10 = M |
 | Slide | `SLIDE: Player N vs ICE PER M — ...` | ICE rolled PER base + 1d10 = M |
@@ -74,8 +73,8 @@ When a floor has more than one ICE, the backend always targets the **first ICE w
 
 - Narrate all ICE present on the floor when the player arrives, but make clear only one is the immediate threat.
 - The active combatant is whichever ICE appears first in `floors[current_floor].ice[]` with `status: "active"`. Read the array from world state to identify it.
-- When the first ICE is derezzed (its `status` changes to `"derezzed"` in world state), automatically shift narration to the next active ICE and prompt the player to roll initiative against it before any combat actions.
-- Do NOT narrate both ICE attacking simultaneously. Do NOT skip initiative when transitioning to a new ICE.
+- When the first ICE is derezzed (its `status` changes to `"derezzed"` in world state), automatically shift narration to the next active ICE in combat.
+- Do NOT narrate both ICE attacking simultaneously.
 
 ---
 
@@ -106,8 +105,11 @@ When a floor has more than one ICE, the backend always targets the **first ICE w
 
 **CPR RAW — "Encountering and Using Black ICE":**
 
-Round 1 (encounter roll only): Player rolls initiative (`ice_initiative` fence). Whoever wins acts first that round.
-Round 2+: **ICE is permanently at the top of the initiative queue.** ICE always acts first every subsequent turn — inject a Defend chip at the start of each new turn.
+**Meeting Black ICE:** the backend rolls the encounter check the moment the runner arrives at its floor (or jacks in on it) and logs an `AMBUSH:` line. Never request that roll. `IT STRIKES FIRST` means its effect has already landed (the next log lines); narrate it as done. `YOU SEE IT COMING` means the runner acts first.
+
+**After that the ICE is at the top of the Initiative queue** (it is listed in `[WORLD STATE].combat.queue` during combat) and acts first in every later Round.
+
+**One Turn, one kind of action (Core Rulebook p.198):** a Turn is either NET Actions or one Meat Action (`turn_action` in the netrun state). After a Meat Action the runner has no NET Actions until their next Turn, and the other way round. In combat they act only on their own Turn.
 
 - **MISS on Attack ≠ ICE counterattack.** A miss means the player's action failed. The ICE does not get a free hit. ICE only acts at the top of its initiative turn (Defend action).
 - **Defend action = ICE's turn.** When the player rolls Defend, that IS the ICE attacking. Hit effects trigger on a failed Defend, not on a missed Attack.
@@ -150,20 +152,12 @@ On the **next player message**, `encounter_log` will contain the resolved `SLIDE
 - If `ESCAPED` — narrate the escape. The ICE is now "lying in wait" on the floor the player slid from. The player must move to an adjacent floor — do NOT emit `move_floor` (player uses the floor UI); instead prompt them to move.
 - If `CAUGHT` — narrate the failed slide. ICE still active, `slide_failed_this_turn` is now true — the player cannot attempt Slide again this turn. They must Attack, Defend, or end their turn.
 
-**After player submits an initiative roll:**
-```
-<!--NETRUN_ACTION
-{"action":"ice_initiative","payload":{"player_roll":<their_total>}}
-NETRUN_ACTION-->
-```
-
 ---
 
 ## ICE Turn (Defend)
 
-- ICE acts at the TOP of initiative on Round 1 (if it won) and on EVERY round thereafter.
-- The frontend **automatically injects a defend roll chip** into the player's chat input. The player rolls and submits it — you will receive a `PLAYER_ROLL` fence with a label matching `"Defend vs <ICE_NAME>"`.
-- **Do NOT issue a ROLL_REQUEST for the defend roll** — the chip is already there.
+- ICE acts at the top of every Round after it was met.
+- The player rolls with the **Defend** button of the ICE panel and submits it: a `PLAYER_ROLL` fence labelled `"Defend vs <ICE_NAME> ATK"`. If they start their Turn without it, remind them. Do NOT issue a ROLL_REQUEST for it.
 - When you receive that PLAYER_ROLL, narrate the ICE's attack and the player's defense in motion (present-tense, outcome unknown), then emit:
   ```
   <!--NETRUN_ACTION
@@ -172,7 +166,7 @@ NETRUN_ACTION-->
   ```
 - **Do NOT try to read the `DEFEND:` outcome from `encounter_log` in this same response** — that entry does not exist yet. End on a cliff-hanger.
 - On the **next player message**, `encounter_log` will contain the resolved `DEFEND:` entry. Read it then — if `SUCCESS`, narrate the block; if `FAILED`, narrate the ICE's hit and any brain damage dealt.
-- After the Defend resolves, the player takes their actions for the round (Attack, Slide, Abilities). When they end their turn, a new round begins — inject a Defend chip again for the ICE's next turn.
+- After the Defend resolves, the player takes their actions for the round (Attack, Slide, Abilities). When they end their turn, a new round begins and the ICE attacks again.
 
 ---
 
@@ -213,7 +207,7 @@ The `interface_ability` fence triggers the backend to deduct `net_actions_remain
 | **Eraser** | Cloak checks (+2) |
 | **See Ya** | Pathfinder checks (+2) |
 | **Worm** | Backdoor checks (+2) |
-| **Speedy Gonzalvez** | Initiative (encounter) checks: +2 Speed on Interface + 1d10 vs the ICE's SPD + 1d10 (Core Rulebook p.204, p.206) |
+| **Speedy Gonzalvez** | +2 Speed on the encounter check when Black ICE is met; the backend adds it (Core Rulebook p.204, p.206) |
 
 When narrating a roll that used a Booster bonus, reference the program by name: *"With Eraser masking your trail, you slip through the cloak check — 16 against their 11."*
 
@@ -302,7 +296,7 @@ DIVE_LOG-->
 
 **`success` field**: `true` if the interface_ability fence resolved as a hit; `false` on failure. Log even failed attempts — a failed Backdoor attempt is still a meaningful event.
 
-**Do NOT emit DIVE_LOG for:** `zap`, `interface_check`, `ice_combat`, `ice_initiative`, `end_turn`, `jack_out`. Only the six ability types listed above generate DIVE_LOG entries.
+**Do NOT emit DIVE_LOG for:** `zap`, `interface_check`, `ice_combat`, `end_turn`, `jack_out`. Only the six ability types listed above generate DIVE_LOG entries.
 
 ---
 

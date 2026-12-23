@@ -1,4 +1,5 @@
 /** Interface rank, NET Action budget and jack-in kit (Core Rulebook PDF p.33, p.148, p.197-199). Pure; server and renderer. */
+import type { ActiveProgram, NetFloor } from '../types/netrun.js';
 import { readCyberware, type CyberwareLookup, type CyberwareRowInput } from '../data/cyberwareInstall.js';
 import { canonicalCyberwareName as canon } from '../utils/cyberware.js';
 
@@ -10,6 +11,10 @@ export const NETRUN_ERRORS = {
   NO_PLUGS: 'Jacking in needs installed, working Interface Plugs.',
   NO_DECK: 'Jacking in needs a cyberdeck you own. With several, equip or pick one.',
   NO_NET_ACTIONS: 'No NET Actions left this Turn.',
+  NOT_YOUR_TURN: 'It is not your Turn in the Initiative queue.',
+  MEAT_TAKEN: 'You took a Meat Action this Turn, so your NET Actions are gone.',
+  NET_TAKEN: 'You used NET Actions this Turn, so you have no Meat Action.',
+  BLIND_MEAT: 'Without goggles you are Unconscious in Meatspace until you Jack Out.',
   ALREADY_IN: 'You are already jacked in. Jack out first.',
 } as const;
 
@@ -62,4 +67,26 @@ export function netrunningKit(rows: readonly KitRow[], lookup: CyberwareLookup):
     || rows.some((r) => r.item_category === 'gear' && canon(r.item_name) === VIEWERS.gear);
   const error = !working.has(NEURAL_LINK) ? NETRUN_ERRORS.NO_NEURAL_LINK : !working.has(PLUGS) ? NETRUN_ERRORS.NO_PLUGS : null;
   return { error, seesMeatspace };
+}
+
+/** Speedy Gonzalvez raises the Netrunner's Speed by 2 while rezzed (Core PDF p.204). */
+export const SPEEDY_GONZALVEZ_SPEED_BONUS = 2;
+
+/** Active SPEED bonus from rezzed Boosters (#411): it counts when Black ICE is met (Core PDF p.206), not for Slide. */
+export function activeSpeedBonus(programs: readonly ActiveProgram[] | undefined): number {
+  return (programs ?? []).some((p) => p.name === 'Speedy Gonzalvez' && p.status === 'rezzed') ? SPEEDY_GONZALVEZ_SPEED_BONUS : 0;
+}
+
+/** One Black ICE row of the Initiative Queue. */
+export interface IceQueueRow { id: string; name: string; initiative: number | null }
+
+/**
+ * Black ICE enters the queue above everybody when it is met, so the last one met is on top (Core PDF p.206).
+ * `highest` is the highest rolled Initiative (null: not rolled, only the order is known).
+ */
+export function iceQueue(floors: readonly NetFloor[], highest: number | null): IceQueueRow[] {
+  const met = floors.flatMap((f) => f.ice)
+    .filter((i) => i.status === 'active' && i.met !== undefined)
+    .sort((a, b) => (b.met ?? 0) - (a.met ?? 0));
+  return met.map((i, at) => ({ id: i.id ?? `${i.name}-${at}`, name: i.name, initiative: highest === null ? null : highest + met.length - at }));
 }

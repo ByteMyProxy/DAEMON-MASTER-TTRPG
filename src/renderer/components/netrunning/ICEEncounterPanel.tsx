@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
 import type { ICENode, ActiveProgram } from '@shared/types/netrun'
-import { activeSpeedBonus } from './speedBonus'
 import type { PlayerRollBlock } from '@shared/types/chat'
 import { NETRUN_ERRORS } from '@shared/netrunning/rules'
 import { RollFeedback } from './RollFeedback'
@@ -90,16 +89,6 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
     // player sends the roll card to the GM, GM emits the ice_combat fence, backend resolves.
   }
 
-  function handleInitiative() {
-    // #411: the encounter check is Interface + any active SPEED bonus + 1d10 vs the ICE's SPD + 1d10 (Core Rulebook
-    // PDF p.206); a rezzed Speedy Gonzalvez adds +2 Speed (PDF p.204).
-    const speedBonus = activeSpeedBonus(state?.programs)
-    const label = speedBonus > 0
-      ? `Initiative vs ${ice?.name ?? 'ICE'} SPD [+${speedBonus} Speedy Gonzalvez]`
-      : `Initiative vs ${ice?.name ?? 'ICE'}`
-    void roll('ice', { label, rank: interfaceRank, program: { name: 'Speedy Gonzalvez', bonus: speedBonus } })
-  }
-
   return (
     <motion.div
       initial={{ opacity: 0, y: 8 }}
@@ -180,15 +169,7 @@ export function ICEEncounterPanel({ ice, isPursuing = false, interfaceRank, last
             const slideBlocked = slideTried || spent
             return (
               <div className="mb-3">
-                <div className="grid grid-cols-2 gap-1.5 mb-1.5">
-                  <button
-                    onClick={handleInitiative}
-                    disabled={busy}
-                    className="disabled:opacity-50 py-1.5 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00FF94]/50 text-[#00FF94] rounded-sm hover:bg-[#00FF94]/10 transition-colors font-['Rajdhani',sans-serif]"
-                  >
-                    <div>Initiative</div>
-                    <div className="text-[9px] text-[#00FF94]/60 font-normal">Interface vs SPD+d10</div>
-                  </button>
+                <div className="grid grid-cols-3 gap-1.5 mb-1.5">
                   {showAttackerPicker ? (
                     <div className="bg-[#0D1F36] border border-[#FF2040]/30 rounded-sm p-2 flex flex-col gap-1">
                       <div className="text-[9px] text-[#FF2040]/70 tracking-[0.15em] uppercase font-['Rajdhani',sans-serif] mb-0.5">

@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { updateJson } from '../../../utils/json.js';
+import type { RngFn } from '../../../../shared/dice/index.js';
 import type { DatabaseService } from '../../database/sqlite.js';
 import type { NetrunningService } from '../NetrunningService.js';
 import type { WorldState } from '../../../../shared/types/session.js';
@@ -23,20 +24,26 @@ export function installKit(db: DatabaseService, characterId: string, without: re
   }
 }
 
+/** Ambush dice the runner always wins: the runner's d10 (9), then the ICE's (2), and so on. */
+export function seesItComing(): RngFn {
+  let i = 0;
+  return () => (i++ % 2 === 0 ? 9 : 2);
+}
+
 const BLANK: NetFloor[] = ['0', '1', '2'].map((level) => ({ level, floor_type: 'empty', description: '[EXAMPLE] Floor', ice: [] }));
 
 /**
  * Jacks in (three empty floors without an `architecture`) and puts the NET Action that Jack In cost back, so a test
- * starts at the beginning of a Turn.
+ * starts at the beginning of a Turn. Black ICE on the first floor never catches the runner.
  */
 export async function freshDive(service: NetrunningService, dataDir: string, campaignId: string, architecture?: string): Promise<NetrunState> {
   if (architecture === undefined) await service.saveArchitecture(campaignId, 'blank', BLANK);
-  await service.jackIn(campaignId, architecture ?? 'blank');
+  await service.jackIn(campaignId, architecture ?? 'blank', undefined, seesItComing());
   let run!: NetrunState;
   await updateJson<WorldState>(
     path.join(dataDir, 'campaigns', campaignId, 'world-state.json'), // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- test fixture: temp DATA_DIR and a generated id
     (state) => {
-      run = { ...state.netrun_state!, net_actions_remaining: state.netrun_state!.net_actions_per_turn };
+      run = { ...state.netrun_state!, net_actions_remaining: state.netrun_state!.net_actions_per_turn, turn_action: undefined };
       return { ...state, netrun_state: run };
     },
     {} as WorldState,

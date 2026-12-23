@@ -243,10 +243,13 @@ router.post('/attack', async (req: Request, res: Response, next: NextFunction) =
       weaponDamage = weapon_damage;
     }
 
-    const result = await svc.combatService.resolveAttack(validCampaignId, {
+    const attack = () => svc.combatService.resolveAttack(validCampaignId, {
       encounterId, attackerId, targetId, weaponDamage, weaponSkill, dv: validDv,
       location: validLocation, attackKind: validKind, dodge: validDodge, modifiers, weaponInventoryId,
     });
+    // #562: for a jacked-in character an attack is the Meat Action of the Turn
+    const byPlayer = svc.encounterService.getActive(validCampaignId)?.combatants.some((c) => c.kind === 'player' && c.id === attackerId);
+    const result = byPlayer ? await svc.netrunningService.meatAction(validCampaignId, attack) : await attack();
 
     res.json(result);
   } catch (error) {
@@ -286,7 +289,7 @@ router.patch('/encounter/:campaignId/combatants/:combatantId', async (req: Reque
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
-    res.json({ combatant: svc.encounterService.patch(campaignId, combatantId, req.body) });
+    res.json({ combatant: await svc.netrunningService.withTurn(campaignId, () => svc.encounterService.patch(campaignId, combatantId, req.body)) });
   } catch (error) { next(error); }
 });
 
@@ -295,7 +298,7 @@ router.delete('/encounter/:campaignId/combatants/:combatantId', async (req: Requ
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const combatantId = validateUuidField(req.params.combatantId, 'combatant_id');
-    svc.encounterService.remove(campaignId, combatantId);
+    await svc.netrunningService.withTurn(campaignId, () => svc.encounterService.remove(campaignId, combatantId));
     res.status(204).end();
   } catch (error) { next(error); }
 });
@@ -345,7 +348,7 @@ router.post('/encounter/:campaignId/initiative', async (req: Request, res: Respo
     const svc = (req as ServiceRequest).services;
     const campaignId = validateUuidField(req.params.campaignId, 'campaign_id');
     const terms = parseModifiers((req.body ?? {}) as Record<string, unknown>, svc);
-    res.json({ encounter: await svc.combatService.rollInitiative(campaignId, terms) });
+    res.json({ encounter: await svc.combatService.rollInitiative(campaignId, terms, (act) => svc.netrunningService.withTurn(campaignId, act)) });
   } catch (error) { next(error); }
 });
 
@@ -372,7 +375,7 @@ router.post('/encounter/:campaignId/next-turn', async (req: Request, res: Respon
     if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 0 || version > TURN_VERSION_MAX) {
       throw new ValidationError('expected_version must be a non-negative integer');
     }
-    svc.encounterService.nextTurn(campaignId, { activeId, version });
+    await svc.netrunningService.withTurn(campaignId, () => svc.encounterService.nextTurn(campaignId, { activeId, version }));
     res.json({ encounter: await svc.combatService.getEncounterView(campaignId) });
   } catch (error) { next(error); }
 });
@@ -552,7 +555,7 @@ router.post('/clear-jam', async (req: Request, res: Response, next: NextFunction
     const { campaign_id, inventory_id } = req.body as Record<string, unknown>;
     const validCampaignId = validateCampaignId(campaign_id);
     const validInventoryId = validateInventoryId(inventory_id);
-    res.json(await svc.combatService.clearJam(validCampaignId, validInventoryId));
+    res.json(await svc.netrunningService.meatAction(validCampaignId, () => svc.combatService.clearJam(validCampaignId, validInventoryId), (r) => r.was_jammed));
   } catch (error) {
     next(error);
   }

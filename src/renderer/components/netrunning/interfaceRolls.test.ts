@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #652: Interface Checks roll on the server (wound term), from both netrunning panels and the automatic Defend chip.
+// #652: Interface Checks roll on the server (wound term), from both netrunning panels.
 // Network calls are stubs; names and numbers are invented [EXAMPLE] data.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
@@ -20,7 +20,6 @@ import { useCampaignStore } from '@/state/campaignStore';
 import { useDiceStore } from '@/state/diceStore';
 import type { Campaign } from '@shared/types/campaign';
 import type { ICENode, NetrunState } from '@shared/types/netrun';
-import type { PlayerRollBlock } from '@shared/types/chat';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,7 +29,6 @@ const api = apiClient as unknown as { get: ReturnType<typeof vi.fn>; post: Retur
 const ICE = { name: '[EXAMPLE] Hound', type: 'hellhound', status: 'active', per: 4, spd: 6, atk: 6, def: 2, rez: { current: 20, max: 20 } } as unknown as ICENode;
 const WOUND = { source: 'wound', label: 'Seriously Wounded', value: -2 };
 const ANSWER = { d10Roll: 5, total: 9, critical: false, fumble: false, stat: 0, skill: 6, modifier: -2, applied_modifiers: [WOUND] };
-const OTHER_ROLL = { label: '[EXAMPLE] Other', total: 3 } as unknown as PlayerRollBlock;
 
 const dive = (over: Partial<NetrunState> = {}) => ({
   active: true, brain_damage: 0, current_floor: 0, encounter_log: [], interface_rank: 6, net_actions_remaining: 3, status_effects: [],
@@ -73,10 +71,11 @@ afterEach(() => {
 });
 
 describe('netrunning panels (#652)', () => {
-  it('#561: without NET Actions left only Defend and the encounter roll stay usable', () => {
+  it('#561: without NET Actions left only Defend stays usable', () => {
     act(() => useNetrunningStore.setState({ state: dive({ net_actions_remaining: 0 }) }));
     for (const b of ['Attack', 'Slide', 'Backdoor', 'Virus', 'Zap']) expect(buttons(b)[0].disabled).toBe(true);
-    for (const b of ['Defend', 'Initiative']) expect(buttons(b)[0].disabled).toBe(false);
+    expect(buttons('Defend')[0].disabled).toBe(false);
+    expect(buttons('Initiative')).toEqual([]); // #562: the server rolls the ambush
   });
 
   it('an ability posts a role roll and the chip is the server block with its wound term', async () => {
@@ -98,7 +97,7 @@ describe('netrunning panels (#652)', () => {
     ]);
   });
 
-  it.each(['Initiative', 'Defend', 'Slide'])('%s posts a role roll', async (name) => {
+  it.each(['Defend', 'Slide'])('%s posts a role roll', async (name) => {
     api.post.mockResolvedValue(ANSWER);
     await click(name);
     expect(rollBodies()).toEqual([{ role_ability: true, skill: 6, campaign_id: A }]);
@@ -153,34 +152,6 @@ describe('netrunning panels (#652)', () => {
 });
 
 describe('GM netrun fences (#652)', () => {
-  const iceFirst = () => dive({ encounter_log: ['INITIATIVE: Player 5 vs ICE — ICE ACTS FIRST'] as never });
-  const initiative = () => dispatchNetrunAction(A, { action: 'ice_initiative', payload: { player_roll: 5 } });
-  /** Netrunning posts answer {}; the roll route answers through `roll`. */
-  const answerRoll = (roll: () => Promise<unknown>) =>
-    api.post.mockImplementation((url: string) => (url === '/api/game/roll' ? roll() : Promise.resolve({ result: {} })));
-
-  it('ICE acts first: the Defend chip is a server roll, even while a panel roll is in flight', async () => {
-    useInterfaceRollStore.setState({ busy: true });
-    api.get.mockResolvedValue({ state: iceFirst() });
-    answerRoll(async () => ANSWER);
-    await initiative();
-    expect(rollBodies()).toEqual([{ role_ability: true, skill: 6, campaign_id: A }]);
-    expect(pending()).toMatchObject({ label: 'Defend vs [EXAMPLE] Hound', total: 9 });
-    expect(useInterfaceRollStore.getState().busy).toBe(true);
-  });
-
-  it.each([
-    ['a newer pending roll', () => useDiceStore.setState({ pendingRoll: OTHER_ROLL }), OTHER_ROLL],
-    ['another campaign', () => useCampaignStore.setState({ activeCampaign: { id: B } as Campaign }), null],
-    ['an ended dive', () => useNetrunningStore.setState({ state: dive({ active: false }) }), null],
-    ['a derezzed ICE', () => useNetrunningStore.setState({ state: dive({ floors: [{ level: '1', ice: [{ ...ICE, status: 'derezzed' }] }] as never }) }), null],
-  ])('the Defend chip yields to %s', async (_name, change, expected) => {
-    api.get.mockResolvedValue({ state: iceFirst() });
-    answerRoll(async () => { change(); return ANSWER; });
-    await initiative();
-    expect(pending()).toEqual(expected);
-  });
-
   it('a refused Zap injects no damage chip, even when the last log line is an older successful Zap', async () => {
     const zapped = dive({ encounter_log: ['ZAP: SUCCESS'] as never });
     const zap = () => dispatchNetrunAction(A, { action: 'interface_ability', payload: { ability: 'zap', player_roll: 61, target_roll: 5 } });
@@ -213,25 +184,14 @@ describe('GM netrun fences (#652)', () => {
     expect(pending()).toBeNull();
   });
 
-  it('a failed Defend roll leaves no chip and one fixed log line', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    api.get.mockResolvedValue({ state: iceFirst() });
-    answerRoll(async () => { throw new Error('socket detail'); });
-    await initiative();
-    expect(pending()).toBeNull();
-    expect(warn.mock.calls).toEqual([['[netrunning] automatic Defend roll failed']]);
-  });
-
-  it.each([
-    ['ice_initiative', { player_roll: 99 }, iceFirst()],
-    ['ice_combat', { action: 'attack', player_roll: 99 }, dive({ encounter_log: ['ATTACK: Player 9 — SUCCESS — HIT — Roll 3d6 damage'] as never })],
-  ])('a refused %s post re-reads the dive, injects no chip and does not reject', async (action, payload, state) => {
+  it('a refused ice_combat post re-reads the dive, injects no chip and does not reject', async () => {
+    const state = dive({ encounter_log: ['ATTACK: Player 9 — SUCCESS — HIT — Roll 3d6 damage'] as never });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     api.get.mockResolvedValue({ state });
     api.post.mockRejectedValue(new ApiError(400, 'refused'));
-    await dispatchNetrunAction(A, { action, payload });
+    await dispatchNetrunAction(A, { action: 'ice_combat', payload: { action: 'attack', player_roll: 99 } });
     expect(api.get).toHaveBeenCalledWith(`/api/netrunning/status/${A}`);
     expect(pending()).toBeNull();
-    expect(warn.mock.calls).toEqual([[`[netrunning] ${action} refused`]]);
+    expect(warn.mock.calls).toEqual([['[netrunning] ice_combat refused']]);
   });
 });

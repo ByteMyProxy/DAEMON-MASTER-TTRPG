@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { motion } from 'framer-motion'
 import type { NetrunState } from '@shared/types/netrun'
-import { BLIND_IN_MEATSPACE } from '@shared/netrunning/rules'
+import { BLIND_IN_MEATSPACE, NETRUN_ERRORS } from '@shared/netrunning/rules'
 import { useCombatStore } from '@/state/combatStore'
 
 function RezBar({ current, max, color = '#00BFFF' }: { current: number; max: number; color?: string }) {
@@ -25,15 +25,28 @@ interface DiveStatusBarProps {
   onJackOut: () => void
   onEndTurn: () => void
   onExtinguishFire?: () => void
+  onMeatAction: () => void
 }
 
-export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtinguishFire }: DiveStatusBarProps) {
+export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtinguishFire, onMeatAction }: DiveStatusBarProps) {
   const combatHp = useCombatStore((s) => s.status?.hp)
   const fetchStatus = useCombatStore((s) => s.fetchStatus)
   // #472: HP is the saved character HP (the server writes brain damage and fire to it); read it on mount and jack-in
   useEffect(() => {
     void fetchStatus(campaignId)
   }, [fetchStatus, campaignId, state.active])
+  const fetchEncounter = useCombatStore((s) => s.fetchEncounter);
+  useEffect(() => { void fetchEncounter(campaignId) }, [fetchEncounter, campaignId])
+  // #562: in combat the NET Actions are the character's Turn in the Initiative queue
+  const waiting = useCombatStore((s) => {
+    const e = s.encounter
+    return !!e && e.round !== null
+      && e.combatants.find((c) => c.id === e.active_combatant_id)?.kind !== 'player'
+  })
+  const meatBlocked = waiting ? NETRUN_ERRORS.NOT_YOUR_TURN
+    : state.blind_in_meatspace ? NETRUN_ERRORS.BLIND_MEAT
+    : state.turn_action === 'net' ? NETRUN_ERRORS.NET_TAKEN
+    : null
   const visitedFloors = state.visited_floors ?? [state.current_floor]
   const hasHiddenFloors = state.floors.some((f, i) =>
     i !== state.current_floor &&
@@ -107,6 +120,12 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
         )}
       </div>
 
+      {(waiting || state.turn_action === 'meat') && (
+        <span role="status" className="px-1.5 py-0.5 rounded-sm text-[10px] font-semibold tracking-[0.1em] uppercase text-[#8BBFD4] border border-[#8BBFD4]/30">
+          {waiting ? 'Waiting for your Turn' : 'Meat Action taken'}
+        </span>
+      )}
+
       {state.blind_in_meatspace && (
         <span title={BLIND_IN_MEATSPACE} className="px-1.5 py-0.5 rounded-sm text-[10px] font-semibold tracking-[0.1em] uppercase bg-[#FF6B00]/10 text-[#FF6B00] border border-[#FF6B00]/30">
           No goggles
@@ -138,18 +157,32 @@ export function DiveStatusBar({ state, campaignId, onJackOut, onEndTurn, onExtin
           animate={{ opacity: [1, 0.6, 1] }}
           transition={{ duration: 0.8, repeat: Infinity, ease: 'easeInOut' }}
           onClick={onExtinguishFire}
-          className="flex flex-col items-center px-3 py-1 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/20 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/30 transition-colors leading-tight"
+          disabled={meatBlocked !== null}
+          title={meatBlocked ?? undefined}
+          className="disabled:cursor-not-allowed flex flex-col items-center px-3 py-1 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#FF2040] bg-[#FF2040]/20 text-[#FF2040] rounded-sm hover:bg-[#FF2040]/30 transition-colors leading-tight"
           style={{ color: '#FF2040', borderColor: '#FF2040' }}
         >
           <span>EXTINGUISH FIRE</span>
-          <span className="text-[9px] font-normal tracking-[0.1em] opacity-70">Costs full turn</span>
+          <span className="text-[9px] font-normal tracking-[0.1em] opacity-70">Meat Action</span>
         </motion.button>
       )}
+
+      {/* Meat Action (Core PDF p.198): instead of the NET Actions of this Turn */}
+      <button
+        onClick={onMeatAction}
+        disabled={meatBlocked !== null || state.turn_action === 'meat'}
+        title={meatBlocked ?? 'Do something in Meatspace instead of your NET Actions this Turn'}
+        className="disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#8BBFD4]/50 text-[#8BBFD4] rounded-sm hover:bg-[#8BBFD4]/10 transition-colors"
+      >
+        Meat Action
+      </button>
 
       {/* End Turn */}
       <button
         onClick={onEndTurn}
-        className="px-3 py-1 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors"
+        disabled={waiting}
+        title={waiting ? NETRUN_ERRORS.NOT_YOUR_TURN : undefined}
+        className="disabled:opacity-40 px-3 py-1 text-[11px] font-semibold tracking-[0.15em] uppercase border border-[#00BFFF]/50 text-[#00BFFF] rounded-sm hover:bg-[#00BFFF]/10 transition-colors"
       >
         End Turn
       </button>

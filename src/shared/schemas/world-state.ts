@@ -86,6 +86,7 @@ export const WorldStateSchema = {
       },
       additionalProperties: false
     },
+    meat_turn_key: { type: 'string' as const, maxLength: 60 },
     cyberdeck_loadout: {
       type: 'array' as const,
       maxItems: 10,
@@ -132,6 +133,7 @@ export const WorldStateSchema = {
                     name: { type: 'string' as const, maxLength: 100 },
                     id: { type: 'string' as const, pattern: ICE_ID_PATTERN, maxLength: 20 },
                     pursuing: { type: 'boolean' as const },
+                    met: { type: 'integer' as const, minimum: 1, maximum: 100000 },
                     type: { type: 'string' as const, enum: ['raven', 'wisp', 'scorpion', 'asp', 'hellhound', 'skunk', 'liche', 'kraken', 'giant', 'sabertooth', 'killer', 'dragon'] },
                     status: { type: 'string' as const, enum: ['active', 'derezzed', 'destroyed', 'bypassed'] },
                     per: { type: 'number' as const, minimum: 0, maximum: 20 },
@@ -225,6 +227,8 @@ export const WorldStateSchema = {
         },
         interface_rank: { type: 'number' as const, minimum: 1, maximum: 10 },
         blind_in_meatspace: { type: 'boolean' as const },
+        turn_action: { type: 'string' as const, enum: ['net', 'meat'] },
+        turn_key: { type: 'string' as const, maxLength: 60 },
         slide_failed_this_turn: { type: 'boolean' as const },
         current_dive_log: {
           type: 'array' as const,

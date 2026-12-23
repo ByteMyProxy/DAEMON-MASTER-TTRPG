@@ -1,7 +1,7 @@
 // #411: Speedy Gonzalvez raises the Netrunner's Speed (Core Rulebook PDF p.204), and Speed applies to the Black ICE
 // encounter check: Interface + any active SPEED bonus + 1d10 vs the ICE's SPEED + 1d10 (PDF p.206). Not to Slide.
 import { describe, it, expect } from 'vitest';
-import { activeSpeedBonus } from './speedBonus';
+import { activeSpeedBonus } from './rules';
 
 const prog = (name: string, status: string) => ({ name, status }) as never;
 

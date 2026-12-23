@@ -352,7 +352,7 @@ const entityExtractor = new EntityExtractor(llmClient, db);
 const ragSearch = new RAGSearchService(vectorService, db, hydeService, decompositionService, rerankerService);
 const chatService = new ChatService(db, llmClient, ragSearch, sessionManager);
 // #472: the routes' CombatService, so Black ICE brain damage and fire share its one player hit writer
-const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService, getDataDir(), combatService);
+const netrunningService = new NetrunningService(db, campaignManager, llmClient, gameDataService, getDataDir(), combatService, encounterService);
 const npcService = new NpcService(db, llmClient);
 const intelService = new IntelService(db);
 // Merged catalog (base + expansions + corrections) on every spend, so IP costs follow corrections.
