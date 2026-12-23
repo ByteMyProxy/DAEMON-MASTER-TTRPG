@@ -3,7 +3,7 @@
 // result are rolled. Synthetic rows only (no book text). `dice(...)` yields the given faces in order, then repeats the last.
 import { describe, it, expect } from 'vitest';
 import {
-  chooseOn, EMPTY_LIFEPATH, lifepathTables, rollCount, rollMissing, rollOn, rollResultDice, rowOf, withCount, withEntry, withoutEntry,
+  chooseOn, EMPTY_LIFEPATH, lifepathTables, rollCount, rollMissing, rollOn, rollResultDice, rowOf, withBranch, withCount, withEntry, withoutEntry,
   type LifepathRow,
 } from './lifepathRoller';
 import { LIFEPATH_GENERIC_TABLES } from '@shared/types/gamedata';
@@ -135,4 +135,52 @@ it('two rows with the same text: the rolled one is shown', () => {
   const [t] = lifepathTables(rows, undefined);
   expect(rowOf(t, rollOn(t, undefined, dice(10)))?.roll_min).toBe(10);
   expect(rowOf(t, chooseOn(t, t.rows[9], undefined, dice(1)))?.result).toBe('same');
+});
+
+// #491 (Core PDF p.55-70). Slugs shaped like an import writes them, invented results.
+describe('branches of the role lifepaths', () => {
+  const role = (r: CyberpunkRole, ...names: string[]) => names.flatMap((n) => table(`${r.toLowerCase()}_${n}`, n, 6, r));
+  /** Tables rolled when every question and table rolls these faces. */
+  const rolled = (rows: LifepathRow[], r: CyberpunkRole, ...faces: number[]) => {
+    const out = roll(rows, r, ...faces);
+    return { branches: out.branches, tables: out.entries.map((e) => e.table.replace(`${r.toLowerCase()}_`, '')) };
+  };
+  it.each(['Netrunner', 'Tech', 'Medtech', 'Fixer'] as const)('%s: alone means no partner table', (r) => {
+    for (const slug of ['if_you_have_a_partner_who', 'about_your_partners', 'partner']) {
+      const rows = role(r, 'type', slug);
+      expect(rolled(rows, r, 1)).toEqual({ branches: { partner: 'partner' }, tables: ['type', slug] });
+      expect(rolled(rows, r, 2)).toEqual({ branches: { partner: 'alone' }, tables: ['type'] });
+    }
+  });
+  it('Rockerboy: the reason for leaving only for a solo act that was once in a group', () => {
+    expect(rolled(role('Rockerboy', 'leaving_reason'), 'Rockerboy', 1).tables).toEqual([]);
+    const rows = role('Rockerboy', 'type', 'why_did_you_leave');
+    expect(rolled(rows, 'Rockerboy', 1)).toEqual({ branches: { act: 'group' }, tables: ['type'] });
+    expect(rolled(rows, 'Rockerboy', 2, 1)).toEqual({ branches: { act: 'solo', once_in_group: 'yes' }, tables: ['type', 'why_did_you_leave'] });
+    expect(rolled(rows, 'Rockerboy', 2)).toEqual({ branches: { act: 'solo', once_in_group: 'no' }, tables: ['type'] });
+  });
+  it.each([[1, 'land', 'if_on_land_what'], [2, 'air', 'if_in_air_what'], [3, 'sea', 'if_at_sea_what']])('Nomad: answer %i is a %s pack with only its own activity', (face, pack, slug) => {
+    expect(rolled(role('Nomad', 'pack_size', 'if_in_air_what', 'if_at_sea_what', 'if_on_land_what'), 'Nomad', face)).toEqual({ branches: { pack }, tables: ['pack_size', slug] });
+  });
+  it('a role table no question names is still rolled, and a role without questions has none', () => {
+    expect(rolled(role('Tech', 'from_another_book'), 'Tech', 2).tables).toEqual(['from_another_book']);
+    expect(rolled(role('Solo', 'type', 'your_partner'), 'Solo', 1)).toEqual({ branches: undefined, tables: ['type', 'your_partner'] });
+  });
+  it('an answer already given stays; another one hides the result until it is saved', () => {
+    const tables = lifepathTables(role('Tech', 'type', 'your_partner'), 'Tech');
+    const alone = rollMissing(withBranch(EMPTY_LIFEPATH, 'partner', 'alone'), tables, dice(1));
+    expect(results(alone)).toEqual(['tech_type-1']);
+    const both = rollMissing(withBranch(alone, 'partner', 'partner'), tables, dice(4));
+    expect(results(both)).toEqual(['tech_type-1', 'tech_your_partner-4']);
+    const back = withBranch(both, 'partner', 'alone');
+    expect(results(back)).toHaveLength(2);
+    expect(results(readLifepath(back)!)).toEqual(['tech_type-1']);
+  });
+  it('a stored result that waits for an answer is never rolled away', () => {
+    const tables = lifepathTables(role('Tech', 'type', 'your_partner'), 'Tech');
+    const old = withEntry(EMPTY_LIFEPATH, chooseOn(tables[1], tables[1].rows[0], undefined, dice(1)));
+    const r = rollMissing(old, tables, dice(2));
+    expect(r.branches).toBeUndefined();
+    expect(results(r)).toEqual(['tech_your_partner-1', 'tech_type-2']);
+  });
 });

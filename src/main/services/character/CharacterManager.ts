@@ -215,7 +215,7 @@ export class CharacterManager {
     }
     // #490: another role leaves the old role's own lifepath results behind.
     if (input.data.role !== existing.data.role && Object.hasOwn(next, 'lifepath_record')) {
-      next.lifepath_record = readLifepath(withoutRoleTables(readLifepath(stored.lifepath_record), input.data.role));
+      next.lifepath_record = readLifepath(withoutRoleTables(readLifepath(stored.lifepath_record), existing.data.role, input.data.role));
     }
     // #489: once chosen, the native language stands; an older character without one may still name it.
     if (Object.hasOwn(stored, 'cultural_origin')) next.cultural_origin = stored.cultural_origin;
@@ -259,8 +259,9 @@ export class CharacterManager {
    * synchronous transaction. `campaignId` is for the route's world-state mirror only.
    */
   updateSheet(id: string, patch: SheetPatch): { campaignId: string | null } {
-    // Entries that all fail the reader's rules must not silently clear the stored lifepath.
-    if (patch.lifepath_record?.entries.length && !readLifepath(patch.lifepath_record)) throw new ValidationError(SHEET_ERRORS.INVALID);
+    // Entries that all fail the reader's rules must not silently clear the stored lifepath, whatever counts come with them.
+    const sent = patch.lifepath_record?.entries;
+    if (sent?.length && !readLifepath({ entries: sent })) throw new ValidationError(SHEET_ERRORS.INVALID);
     return this.db.getDatabase().transaction(() => {
       const row = this.db.getDatabase().prepare('SELECT data, campaign_id FROM characters WHERE id = ?')
         .get(id) as { data: string; campaign_id: string | null } | undefined;

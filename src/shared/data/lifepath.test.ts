@@ -82,7 +82,26 @@ describe('lifepathForGM', () => {
 
 it("another role drops the old role's results only", () => {
   const r = readLifepath({ entries: [e('personality'), e('solo_type', { role: 'Solo' })] })!;
-  expect(withoutRoleTables(r, 'Tech')).toEqual({ entries: [e('personality')] });
-  expect(withoutRoleTables(r, 'Solo')).toEqual(r);
-  expect(withoutRoleTables(undefined, 'Tech')).toBeUndefined();
+  expect(withoutRoleTables(r, 'Solo', 'Tech')).toEqual({ entries: [e('personality')] });
+  expect(withoutRoleTables(r, 'Solo', 'Solo')).toEqual(r);
+  expect(withoutRoleTables({ ...r, branches: { pack: 'air' } }, 'Nomad', 'Tech')).not.toHaveProperty('branches');
+  expect(withoutRoleTables(undefined, 'Solo', 'Tech')).toBeUndefined();
+});
+
+describe('answers of the role lifepath (#491)', () => {
+  const tech = (branches?: unknown) => readLifepath({ branches, entries: [e('tech_type', { role: 'Tech' }), e('tech_your_partner', { role: 'Tech' })] })!;
+  it('drops what the answer rules out, keeps what waits for one', () => {
+    expect(tech({ partner: 'alone' }).entries.map((x) => x.table)).toEqual(['tech_type']);
+    expect(tech({ partner: 'partner' }).entries).toHaveLength(2);
+    expect(tech().entries).toHaveLength(2);
+  });
+  it.each([[{ partner: 'both' }], [{ other: 'x' }], ['alone'], [null], [{ once_in_group: 'yes' }], [{ act: 'group', once_in_group: 'yes', x: 1 }]])('unusable answers in %j go', (branches) => {
+    const read = tech(branches).branches;
+    expect(read === undefined || JSON.stringify(read) === '{"act":"group"}').toBe(true);
+  });
+  it('come first in the role block and reach the GM', () => {
+    expect(lifepathForGM({ branches: { act: 'solo', once_in_group: 'no' }, entries: [e('rockerboy_type', { role: 'Rockerboy', label: 'Type' })] }))
+      .toEqual(['Role lifepath: Group or solo act? Solo act | Were you ever in a group? No, always solo | Type [EXAMPLE] rockerboy_type']);
+    expect(lifepathForGM({ branches: { pack: 'sea' }, entries: [] })).toEqual(['Role lifepath: Where does your pack work? At sea']);
+  });
 });

@@ -4,6 +4,7 @@
  * - every table may be rolled or chosen;
  * - friends, enemies and tragic loves are 1d10 - 7 each (minimum 0), and each is rolled once on its tables, an enemy on
  *   every column and then on Sweet Revenge.
+ * - a role's own tables follow its questions, answered or rolled with even chances (#491, p.54-70).
  * The cultural region is not here: `OriginPicker` owns it, with the native language (#489).
  */
 import { LIFEPATH_GENERIC_TABLES, isCompleteLifepathTable, type LifepathEntry } from '@shared/types/gamedata';
@@ -12,6 +13,7 @@ import {
   cleanLifepathText, isRoleTable, LIFEPATH_LIMITS, LIFEPATH_SECTIONS, lifepathCount, lifepathKey, lifepathSection, WRONGED_TABLE,
   type LifepathDice, type LifepathGroup, type LifepathRecord, type LifepathResult,
 } from '@shared/data/lifepath';
+import { branchOf, lifepathQuestions, type LifepathBranch, type LifepathBranchId } from '@shared/data/lifepathBranches';
 import type { CyberpunkRole } from '@shared/types/character';
 
 /** The backstory text's cap (StepBasics). */
@@ -115,17 +117,37 @@ export function rollCount(record: LifepathRecord, group: LifepathGroup, randomIn
   return withCount(record, group, lifepathCount(roll), roll);
 }
 
-/** Rolls every table without a result, counts first; what is already there stays. */
+/** Answers a question of the role lifepath. Results the answer rules out are hidden, and dropped on saving (`readLifepath`). */
+export const withBranch = (record: LifepathRecord, id: LifepathBranchId, answer: string): LifepathRecord =>
+  ({ ...record, branches: { ...record.branches, [id]: answer } });
+/** The book gives no die for these questions: every answer is as likely. */
+export const rollBranch = (record: LifepathRecord, b: LifepathBranch, randomInt: RandomInt): LifepathRecord =>
+  withBranch(record, b.id, b.options[randomInt(b.options.length)].id);
+
+/** Rolls the role's open questions in order, unless a result already there waits for one: a roll could rule it out. */
+function rollBranches(record: LifepathRecord, role: CyberpunkRole, randomInt: RandomInt): LifepathRecord {
+  let next = record;
+  while (!next.entries.some((e) => branchOf(e.role, e.table, next.branches) === 'open')) {
+    const open = lifepathQuestions(role, next.branches).find((b) => next.branches?.[b.id] === undefined);
+    if (!open) break;
+    next = rollBranch(next, open, randomInt);
+  }
+  return next;
+}
+
+/** Rolls every open question and every table without a result that applies, counts first; what is already there stays. */
 export function rollMissing(record: LifepathRecord, tables: readonly LifepathTable[], randomInt: RandomInt): LifepathRecord {
   let next = record;
   for (const s of LIFEPATH_SECTIONS) {
     const own = tables.filter((t) => lifepathSection(t.table) === s);
     if (own.length === 0) continue;
+    const role = own.find((t) => t.role)?.role;
+    if (role) next = rollBranches(next, role, randomInt);
     if (s.group && !next.counts?.[s.group]) next = rollCount(next, s.group, randomInt);
     const people = s.group ? Array.from({ length: next.counts?.[s.group]?.count ?? 0 }, (_, i) => i + 1) : [undefined];
     for (const n of people) {
       for (const t of own) {
-        if (!next.entries.some((e) => e.table === t.table && e.n === n)) next = withEntry(next, rollOn(t, n, randomInt));
+        if (branchOf(t.role, t.table, next.branches) === 'on' && !next.entries.some((e) => e.table === t.table && e.n === n)) next = withEntry(next, rollOn(t, n, randomInt));
       }
     }
   }

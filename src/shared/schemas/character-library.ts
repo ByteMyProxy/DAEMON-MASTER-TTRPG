@@ -1,4 +1,5 @@
 import Ajv from 'ajv';
+import { BRANCH_SCHEMA } from '../data/lifepathBranches.js';
 import { AMMO_TYPES, CHARACTER_STATS } from '../data/catalogGuards.js';
 import { CREATION_METHODS } from '../data/creationMethods.js';
 import { STAT_RANKS } from '../data/creationRules.js';
@@ -52,6 +53,7 @@ const lifepathRecordSchema = {
       properties: { friends: lifepathCountSchema, enemies: lifepathCountSchema, loves: lifepathCountSchema },
       additionalProperties: false
     },
+    branches: { type: 'object' as const, properties: BRANCH_SCHEMA, additionalProperties: false },
     entries: {
       type: 'array' as const,
       maxItems: LIFEPATH_LIMITS.entries,

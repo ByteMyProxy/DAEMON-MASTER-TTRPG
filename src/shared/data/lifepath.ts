@@ -8,6 +8,7 @@ import { CYBERPUNK_ROLES, type CyberpunkRole } from '../types/character.js';
 import { capCodePoints, stripInvisible } from '../utils/displayText.js';
 import { asObject, ownValue } from '../utils/rawObject.js';
 import { ORIGIN_TABLE } from './culturalOrigin.js';
+import { branchLines, branchOf, readBranches, type LifepathBranches } from './lifepathBranches.js';
 
 export type LifepathGroup = 'friends' | 'enemies' | 'loves';
 export interface LifepathDice {
@@ -34,6 +35,8 @@ export interface LifepathResult {
 export interface LifepathRecord {
   /** How many friends, enemies and loves (1d10 - 7, minimum 0), with the d10 when it was rolled. */
   counts?: Partial<Record<LifepathGroup, { count: number; roll?: number }>>;
+  /** The answers to the role lifepath's questions (#491). */
+  branches?: LifepathBranches;
   entries: LifepathResult[];
 }
 
@@ -118,14 +121,16 @@ function readEntry(v: unknown): LifepathResult | null {
   };
 }
 
-/** A role's own results go when the character takes another role. */
-export function withoutRoleTables(record: LifepathRecord | undefined, role: unknown): LifepathRecord | undefined {
-  return record && { ...record, entries: record.entries.filter((e) => e.role === undefined || e.role === role) };
+/** A role's own answers and results go when the character takes another role. */
+export function withoutRoleTables(record: LifepathRecord | undefined, was: unknown, role: unknown): LifepathRecord | undefined {
+  if (!record || was === role) return record;
+  const { branches: _old, ...rest } = record;
+  return { ...rest, entries: record.entries.filter((e) => e.role === undefined || e.role === role) };
 }
 
 /**
  * A stored or sent record, rebuilt field by field: one entry per table and person, none beyond a given count (without
- * one, the count is the highest number used). Undefined when nothing is left.
+ * one, the count is the highest number used) and none on a branch the answers rule out. Undefined when nothing is left.
  */
 export function readLifepath(v: unknown): LifepathRecord | undefined {
   const o = asObject(v);
@@ -147,12 +152,14 @@ export function readLifepath(v: unknown): LifepathRecord | undefined {
     const total = count ?? most;
     counts[group] = { count: total, ...(roll !== undefined && lifepathCount(roll) === total && { roll }) };
   }
+  const answers = asObject(ownValue(o, 'branches'));
+  const branches = readBranches((id) => ownValue(answers, id));
   for (const [key, e] of entries) {
     const { group } = lifepathSection(e.table);
-    if (group && (e.n ?? 0) > (counts[group]?.count ?? 0)) entries.delete(key);
+    if ((group && (e.n ?? 0) > (counts[group]?.count ?? 0)) || branchOf(e.role, e.table, branches) === 'off') entries.delete(key);
   }
-  if (entries.size === 0 && Object.keys(counts).length === 0) return undefined;
-  return { ...(Object.keys(counts).length > 0 && { counts }), entries: [...entries.values()] };
+  if (entries.size === 0 && Object.keys(counts).length === 0 && !branches) return undefined;
+  return { ...(Object.keys(counts).length > 0 && { counts }), ...(branches && { branches }), entries: [...entries.values()] };
 }
 
 /** What an entry says: result, detail, its own dice and who was wronged. */
@@ -176,7 +183,10 @@ export function lifepathBlocks(record: LifepathRecord): LifepathBlock[] {
   };
   return LIFEPATH_SECTIONS.flatMap((s): LifepathBlock[] => {
     if (!s.group) {
-      const own = lines(s);
+      const own = [
+        ...(s === ROLE_SECTION ? branchLines(record.branches).map((b) => ({ key: b.id, label: b.question, text: b.answer })) : []),
+        ...lines(s),
+      ];
       return own.length > 0 ? [{ title: s.label, lines: own }] : [];
     }
     const count = record.counts?.[s.group]?.count;

@@ -14,7 +14,7 @@ import type { StepProps } from './WizardShell';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
 
-const table = (name: string, label: string, role?: 'Solo') => Array.from({ length: 10 }, (_, i) => ({
+const table = (name: string, label: string, role?: 'Solo' | 'Tech') => Array.from({ length: 10 }, (_, i) => ({
   table: name, table_label: label, die: 10 as const, roll_min: i + 1, roll_max: i + 1, result: `[EXAMPLE] ${label} ${i + 1}`, ...(role && { role }),
 }));
 
@@ -42,7 +42,7 @@ describe('lifepath in the wizard (#490)', () => {
   const saved = () => buildCharacter(state).lifepath_record;
 
   beforeEach(async () => {
-    setCatalogSnapshot({ lifepath: [...table('personality', 'Mood'), ...table('enemies_who', 'Who'), ...table('enemies_cause', 'Cause'), ...table('solo_type', 'Kind', 'Solo')] });
+    setCatalogSnapshot({ lifepath: [...table('personality', 'Mood'), ...table('enemies_who', 'Who'), ...table('enemies_cause', 'Cause'), ...table('solo_type', 'Kind', 'Solo'), ...table('tech_type', 'Craft', 'Tech'), ...table('tech_your_partner', 'Your pal', 'Tech')] });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -95,6 +95,25 @@ describe('lifepath in the wizard (#490)', () => {
     expect(select('Mood').matches(':disabled')).toBe(true);
     await act2(() => send({ type: 'TOGGLE_LOCK', field: 'lifepath' }));
     await act2(() => send({ type: 'CLEAR_STEP', step: 0 }));
+    expect(saved()).toBeUndefined();
+  });
+
+  it('asks partner or alone and offers only the tables of the answer; another role asks its own (#491)', async () => {
+    const question = 'Partner or alone?';
+    expect(select(question)).toBeNull();
+    await act2(() => send({ type: 'SET_FIELD', field: 'role', value: 'Tech' }));
+    expect(select('Craft')).not.toBeNull();
+    expect(select('Your pal')).toBeNull();
+    await pick(question, 'partner');
+    await pick('Your pal', '3');
+    expect(saved()).toMatchObject({ branches: { partner: 'partner' }, entries: [{ table: 'tech_your_partner', role: 'Tech' }] });
+    await pick(question, 'alone');
+    expect(select('Your pal')).toBeNull();
+    expect(saved()).toEqual({ branches: { partner: 'alone' }, entries: [] });
+    await press(`Re-roll ${question}`);
+    expect(['partner', 'alone']).toContain(select(question).value);
+    await act2(() => send({ type: 'SET_FIELD', field: 'role', value: 'Solo' }));
+    expect(select(question)).toBeNull();
     expect(saved()).toBeUndefined();
   });
 
